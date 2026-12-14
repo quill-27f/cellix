@@ -264,7 +264,7 @@ fn delete_on_the_selection_deletes_every_row_after_one_question() {
     choose_from_menu(&mut app, "Delete 3 Items");
     let text = screen(&app).text();
     assert!(text.contains("Delete 3 items?"), "{text}");
-    let Overlay::Confirm(question) = &app.overlay else {
+    let Overlay::Confirm(question) = &app.view.overlay else {
         panic!("no question:\n{text}");
     };
     assert_eq!(
@@ -316,7 +316,7 @@ fn copy_path_on_the_selection_copies_a_path_a_line() {
     right(&mut app, "gamma.txt");
     choose_from_menu(&mut app, "Copy Relative Path");
     assert_eq!(
-        app.outgoing_clipboard.take().as_deref(),
+        app.view.outgoing_clipboard.take().as_deref(),
         Some("alpha.txt\ngamma.txt")
     );
     assert!(screen(&app).text().contains("Copied 2 relative paths"));
@@ -329,7 +329,7 @@ fn copy_path_on_the_selection_copies_a_path_a_line() {
         root.join("alpha.txt").display(),
         root.join("gamma.txt").display()
     );
-    assert_eq!(app.outgoing_clipboard.take(), Some(whole));
+    assert_eq!(app.view.outgoing_clipboard.take(), Some(whole));
 }
 
 /// Cut File on the selection and Paste Files on a folder moves every file chosen into it.

@@ -16,10 +16,10 @@ impl App {
     /// workspace is in front, or while Cellix's window is behind another. It follows the order
     /// `App::key` hands a key on in.
     pub(crate) fn session_with_keys(&self) -> Option<usize> {
-        if !self.window_focused() || !self.in_front {
+        if !self.window_focused() || !self.view.in_front {
             return None;
         }
-        let taken = !matches!(self.overlay, Overlay::None)
+        let taken = !matches!(self.view.overlay, Overlay::None)
             || self.side_field_open()
             || self.dock.draft.is_some()
             || self.source.focused;
@@ -61,10 +61,10 @@ impl App {
     /// line has it (`keep_keys_in_file`). Once settled, it's never moved from here again: a
     /// workspace used in this run keeps the keyboard where the person left it.
     pub fn place_keys(&mut self) {
-        if std::mem::replace(&mut self.keys_placed, true) {
+        if std::mem::replace(&mut self.view.keys_placed, true) {
             return;
         }
-        let free = matches!(self.overlay, Overlay::None) && self.settings_page.is_none();
+        let free = matches!(self.view.overlay, Overlay::None) && self.settings_page.is_none();
         let front = self.dock.open && self.dock.front == Front::Session && !self.dock.listing();
         let agent = self.dock.session().is_some_and(|session| {
             let own = session.agent() && !session.task();
@@ -78,7 +78,7 @@ impl App {
     /// A file the person named at the command line keeps the keyboard, whatever the pane has:
     /// it isn't moved to the agent in front.
     pub fn keep_keys_in_file(&mut self) {
-        self.keys_placed = true;
+        self.view.keys_placed = true;
     }
 
     /// The side pane, for a test of the workspaces around this one.

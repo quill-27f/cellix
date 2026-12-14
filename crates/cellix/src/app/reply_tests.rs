@@ -147,9 +147,9 @@ fn a_reply_is_deleted_and_the_agent_is_told_what_it_hasnt_had() {
     );
     // Delete asks first, as deleting a comment does.
     app.thread_hit(ThreadHit::DeleteReply(id, 1));
-    assert!(matches!(app.overlay, Overlay::Confirm(_)));
+    assert!(matches!(app.view.overlay, Overlay::Confirm(_)));
     assert!(screen(&app).text().contains("Delete this reply?"));
-    app.overlay = Overlay::None;
+    app.view.overlay = Overlay::None;
     app.choose(Choice::DeleteReply(id, 1));
     let thread = &saved(&dir)[0];
     assert_eq!(thread.replies.len(), 1);

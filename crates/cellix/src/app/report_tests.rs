@@ -149,7 +149,7 @@ fn copy_review_puts_the_markdown_on_the_clipboard() {
     let (_dir, mut app) = reviewed();
     assert!(app.can_run(Command::CopyReview));
     app.run(Command::CopyReview);
-    assert_eq!(app.outgoing_clipboard.take().as_deref(), Some(REVIEW));
+    assert_eq!(app.view.outgoing_clipboard.take().as_deref(), Some(REVIEW));
     assert_eq!(app.clipboard, REVIEW, "Paste in Cellix has it too");
     let grid = screen(&app);
     assert!(
@@ -176,13 +176,13 @@ fn copy_review_puts_the_markdown_on_the_clipboard() {
     );
     let (x, y) = find(&grid, "Copy Review as Markdown");
     app.handle(mouse(MouseKind::Left, x + 1, y));
-    assert_eq!(app.outgoing_clipboard.take().as_deref(), Some(REVIEW));
+    assert_eq!(app.view.outgoing_clipboard.take().as_deref(), Some(REVIEW));
 
     // Suggestions alone aren't a review.
     app.threads.retain(|t| !t.suggested_by.is_empty());
     assert!(!app.can_run(Command::CopyReview));
     app.run(Command::CopyReview);
-    assert_eq!(app.outgoing_clipboard.take(), None);
+    assert_eq!(app.view.outgoing_clipboard.take(), None);
     assert!(screen(&app).text().contains("No comments to copy"));
 }
 
@@ -209,7 +209,7 @@ fn save_review_writes_it_into_the_project_and_opens_it() {
     // Again: review.md is taken, so it offers review-2.md.
     app.threads[2].text = "Say what's new in the first paragraph.".into();
     app.run(Command::SaveReview);
-    let Overlay::Prompt(prompt) = &app.overlay else {
+    let Overlay::Prompt(prompt) = &app.view.overlay else {
         panic!("no prompt");
     };
     assert_eq!(prompt.input, "review-2.md");

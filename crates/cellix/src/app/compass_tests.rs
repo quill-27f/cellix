@@ -256,7 +256,7 @@ fn a_workspace_is_tracked_from_the_sidebar() {
     let dir = project();
     let mut app = App::new(dir.path().to_path_buf(), (160, 44));
     app.run(Command::ShowCompass);
-    assert!(app.sidebar_view == SidebarView::Compass);
+    assert!(app.view.sidebar_view == SidebarView::Compass);
     let grid = screen(&app);
     let text = grid.text();
     for words in [
@@ -505,7 +505,7 @@ fn a_project_row_opens_its_map_and_a_mark_shows_its_detail() {
     press(&mut spaces, place(&grid, "Fix the sync retry loop.", true));
     assert!(spaces.layer.is_none(), "the layer went");
     let mut app = spaces.list.remove(0).app;
-    assert!(app.sidebar_view == SidebarView::Compass);
+    assert!(app.view.sidebar_view == SidebarView::Compass);
     let grid = until(&mut app, "opened the project", |t| {
         t.contains("← All projects")
     });
@@ -678,7 +678,7 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
     if let Some(page) = &mut app.compass_page {
         page.seen_before.insert(root, Some(0));
     }
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     // Drawn as it is: a poll could read the projects again, without the one made up here.
     let grid = screen(&app);
     // The paragraph's lines as one, without the marks the grid's text has at rows' starts.
@@ -693,7 +693,7 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
         "{flat}"
     );
     assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
-    app.show_sidebar = true;
+    app.view.show_sidebar = true;
     let text = screen(&app).text();
     assert!(text.contains("Since you last looked"), "{text}");
     assert!(!text.contains("here needs you"), "{text}");
@@ -3450,7 +3450,7 @@ fn wheel_to(app: &mut App, (x, y): (u16, u16), words: &str) -> Grid {
 /// The rows past the Compass page's sheet with a card's panel painted on them: the bar at the
 /// foot, which a card opened under a long list was drawn over.
 fn cards_past_the_sheet(app: &App, grid: &Grid) -> Vec<u16> {
-    let popup = app.theme.popup;
+    let popup = app.view.theme.popup;
     let card = |paint: &cellix_render::Paint| matches!(paint, cellix_render::Paint::Panel { fill: Some(fill), .. } if *fill == popup);
     (app.sheet_area().bottom()..grid.height())
         .filter(|y| grid.paint_on_row(*y).any(card))
@@ -3924,7 +3924,7 @@ fn compass_brief_opens_requested_work_in_the_native_todo_editor() {
         t.contains("Awaiting approval") && t.contains("Open To-do")
     });
     click(&mut app, place(&grid, "Open To-do", true));
-    let super::Overlay::TodoForm(form) = &app.overlay else {
+    let super::Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("no native To-do editor:\n{}", screen(&app).text());
     };
     assert_eq!(form.id.as_deref(), Some(id.as_str()));

@@ -60,7 +60,7 @@ fn click(app: &mut App, x: u16, y: u16) {
 
 /// The clock `ms` milliseconds after `start`, as the app's blink reads it.
 fn at(app: &mut App, start: Instant, ms: u64) {
-    app.blink.now = Some(start + Duration::from_millis(ms));
+    app.view.blink.now = Some(start + Duration::from_millis(ms));
 }
 
 /// The caret in a file is drawn, then not after half a second, then is again after another;
@@ -140,7 +140,7 @@ fn the_caret_stays_shown_behind_another_window() {
     );
     at(&mut app, start, 1900);
     assert_eq!(screen(&app).cursor, None, "and blinking");
-    app.in_pane = true;
+    app.view.in_pane = true;
     let grid = screen(&app);
     assert_eq!(grid.cursor, shown, "in Claude Code's pane it stays");
     assert_eq!(app.next_blink(&grid), None);

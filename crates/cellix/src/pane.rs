@@ -672,8 +672,8 @@ pub fn run(root: &Path) -> io::Result<()> {
     }
     let started_by = parent();
     let mut app = App::new(root.to_path_buf(), DEFAULT_SIZE);
-    app.compact_width = PANE_COMPACT_WIDTH;
-    app.in_pane = true;
+    app.view.compact_width = PANE_COMPACT_WIDTH;
+    app.view.in_pane = true;
     let var = |name: &str| std::env::var(name).ok();
     let mut output = match (var("CELLIX_TIER").as_deref(), prepare_tmux(var)) {
         (Some("cells"), _) => Output::Cells,

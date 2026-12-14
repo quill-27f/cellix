@@ -24,7 +24,7 @@ impl App {
             &self.settings.disabled_agents,
             &self.side_path(),
         );
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let mut items: Vec<MenuItem> = self
             .agents
             .installed_agents()
@@ -46,18 +46,18 @@ impl App {
         } else {
             more.after_rule()
         });
-        let screen = Rect::new(0, 0, self.size.0.saturating_sub(1), self.size.1);
-        let mut menu = Menu::new(at, items, &*self.measure, screen);
+        let screen = Rect::new(0, 0, self.view.size.0.saturating_sub(1), self.view.size.1);
+        let mut menu = Menu::new(at, items, &*self.view.measure, screen);
         // Under the button, which all but fills its row, it hangs 8 px clear of its foot, as a
         // menu under a line does (`Menu::hang`): it stood 3 px under the button's foot, and
         // then, hung as from a line at the row's top, 15.
-        if let Some((_, row)) = self.measure.cell_pixels().filter(|_| button) {
+        if let Some((_, row)) = self.view.measure.cell_pixels().filter(|_| button) {
             let row = row as f32;
-            let line = row / self.measure.row_air().max(1.0);
+            let line = row / self.view.measure.row_air().max(1.0);
             let clear = cellix_render::air_under_button(row, line);
-            menu.hang_under(&*self.measure, screen, clear);
+            menu.hang_under(&*self.view.measure, screen, clear);
         }
-        self.overlay = Overlay::Menu(menu);
+        self.view.overlay = Overlay::Menu(menu);
     }
 
     /// Review with… from the palette: Review opens on the changes, and the menu drops from
@@ -464,7 +464,7 @@ mod tests {
         settle(&mut app);
         let at = place_of(&screen(&app), "Review with");
         press(&mut app, at);
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("a menu drops");
         };
         let labels: Vec<String> = menu.labels();
@@ -488,7 +488,7 @@ mod tests {
         // Review's list has Review with…, which drops a menu of the agents.
         let at = place_of(&screen(&app), "Review with");
         press(&mut app, at);
-        assert!(matches!(app.overlay, Overlay::Menu(_)), "a menu drops");
+        assert!(matches!(app.view.overlay, Overlay::Menu(_)), "a menu drops");
         let text = screen(&app).text();
         assert!(text.contains("Gemini CLI"), "{text}");
         assert!(
@@ -669,11 +669,11 @@ mod tests {
 
         // Three wait, so the + offers to review them before starting more.
         app.show_start_menu((10, 2));
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("the + drops its menu");
         };
         assert_eq!(menu.labels()[0], "Review 3 Waiting Turns First");
-        app.overlay = Overlay::None;
+        app.view.overlay = Overlay::None;
 
         // A press opens what that turn changed, and it leaves the list.
         let at = place_of(&screen(&app), "Refunds · Claude");
@@ -872,7 +872,7 @@ mod tests {
         let (_dir, _aside, mut app, _) = project();
         app.run(Command::ReviewWith);
         assert!(app.review.is_some());
-        assert!(matches!(app.overlay, Overlay::Menu(_)), "a menu drops");
+        assert!(matches!(app.view.overlay, Overlay::Menu(_)), "a menu drops");
     }
 
     /// A turn's changes are named by its checkpoints, in place of the last commit.

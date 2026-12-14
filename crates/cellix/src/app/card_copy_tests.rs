@@ -19,7 +19,7 @@ fn commented() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("alpha.txt"), "first line\nsecond line\n").unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (130, 30));
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&dir.path().join("alpha.txt")).unwrap();
     let thread = r#"{"id": 4, "file": "alpha.txt", "line": 1, "quote": "first line",
         "text": "Rename the thing here.\nThen say why.",
@@ -77,7 +77,7 @@ fn end_of(grid: &Grid, text: &str) -> (u16, u16) {
 
 /// What the copy key put on the clipboard and handed to the terminal to send on.
 fn copied(app: &mut App) -> Option<String> {
-    let sent = app.outgoing_clipboard.take();
+    let sent = app.view.outgoing_clipboard.take();
     if let Some(sent) = &sent {
         assert_eq!(&app.clipboard, sent, "Cellix's own clipboard has it too");
     }
@@ -117,7 +117,7 @@ fn a_cards_words_are_selected_with_the_mouse_and_copied() {
     assert!(
         band != ground && contrast(band, ground) >= SELECTION_APART,
         "tinted {band:?} on {ground:?}: {:?} shown {:?} at {from:?} in {:?}\n{}",
-        app.card_selection,
+        app.view.card_selection,
         app.card_selected(panel),
         app.dock.tops.of(crate::dock::Front::Comments),
         grid.text()
@@ -172,7 +172,7 @@ fn a_cards_words_are_selected_with_the_mouse_and_copied() {
 
     // Another key, and it's let go: the copy key is the file's again.
     app.handle(Event::Key(KeyEvent::plain(Key::Right)));
-    assert!(app.card_selection.is_none());
+    assert!(app.view.card_selection.is_none());
     assert_ne!(
         screen(&app)
             .cell(find(&grid, "Rename").0, find(&grid, "Rename").1)
@@ -196,7 +196,7 @@ fn a_right_click_on_a_card_copies_it_its_quote_or_whats_selected() {
         (at.0 + 1, at.1),
         Mods::default(),
     );
-    let labels = match &app.overlay {
+    let labels = match &app.view.overlay {
         Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu:\n{}", screen(&app).text()),
     };
@@ -221,7 +221,7 @@ fn a_right_click_on_a_card_copies_it_its_quote_or_whats_selected() {
     click(&mut app, (x + 2, y));
     click(&mut app, (x + 2, y));
     press(&mut app, MouseKind::Right, (x + 2, y), Mods::default());
-    let labels = match &app.overlay {
+    let labels = match &app.view.overlay {
         Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu"),
     };
@@ -263,13 +263,15 @@ fn where_there_are_pictures_a_cards_selection_is_tinted_under_its_words() {
             _ => None,
         })
         .collect();
-    let tinted = fills
-        .iter()
-        .any(|band| fills.iter().any(|g| *band == app.theme.selection_on(*g)));
+    let tinted = fills.iter().any(|band| {
+        fills
+            .iter()
+            .any(|g| *band == app.view.theme.selection_on(*g))
+    });
     assert!(
         tinted,
         "{:?} shown {:?}",
-        app.card_selection,
+        app.view.card_selection,
         app.card_selected(panel)
     );
     app.run(Command::Copy);
@@ -288,7 +290,7 @@ fn a_selection_on_a_card_is_seen_and_its_words_read_on_it() {
         for lit in [false, true] {
             let (_dir, mut app) = commented();
             if light {
-                app.theme = Theme::named(Some("light"));
+                app.view.theme = Theme::named(Some("light"));
             }
             app.set_measure(std::rc::Rc::new(
                 cellix_render::FontMeasure::new(17, 50).with_type_row(36),
@@ -318,7 +320,7 @@ fn a_selection_on_a_card_is_seen_and_its_words_read_on_it() {
             assert!(contrast(band, ground) >= SELECTION_APART, "{case}");
             assert!(ink >= 4.5, "{case}: the words at {ink}");
             // And the card is the one meant: lit, the accent's tint.
-            assert_eq!(lit, ground != app.theme.popup, "{case}");
+            assert_eq!(lit, ground != app.view.theme.popup, "{case}");
         }
     }
 }
@@ -327,7 +329,10 @@ fn a_selection_on_a_card_is_seen_and_its_words_read_on_it() {
 fn choose(app: &mut App, label: &str) {
     let (x, y) = find(&screen(app), label);
     click(app, (x + 1, y));
-    assert!(matches!(app.overlay, Overlay::None), "the menu stayed open");
+    assert!(
+        matches!(app.view.overlay, Overlay::None),
+        "the menu stayed open"
+    );
 }
 
 /// What's pasted into a comment being written goes in whole, its lines and all: as the

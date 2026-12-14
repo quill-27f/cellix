@@ -108,7 +108,7 @@ fn a_tasks_box_is_square_with_air_before_its_words() {
     airy(&mut app);
     app.open(&path).unwrap();
     let grid = screen(&app);
-    let theme = app.theme;
+    let theme = app.view.theme;
     let boxes: Vec<Bounds> = panels(&grid)
         .into_iter()
         .filter(|(_, fill, border, _)| {
@@ -139,7 +139,7 @@ fn a_status_message_uses_the_room_the_details_leave() {
     let (dir, mut app) = project((150, 40));
     app.open(&dir.path().join("alpha.txt")).unwrap();
     app.message.borrow_mut().clear();
-    app.maximized = Some(Maximized::Editor);
+    app.view.maximized = Some(Maximized::Editor);
     let grid = screen(&app);
     let said = grid.paint.iter().find_map(|p| match p {
         Paint::Text { text, .. } if text.starts_with("Sidebar and panes hidden") => {
@@ -150,7 +150,7 @@ fn a_status_message_uses_the_room_the_details_leave() {
     let said = said.expect("the bar says what's hidden");
     assert!(said.ends_with("to restore"), "{said}");
     // One that can't fit ends in an ellipsis, short of the details.
-    app.maximized = None;
+    app.view.maximized = None;
     app.say(format!("Couldn't open {}", "a-very-long-name/".repeat(20)));
     let grid = screen(&app);
     let said = grid.paint.iter().find_map(|p| match p {
@@ -165,7 +165,7 @@ fn a_status_message_uses_the_room_the_details_leave() {
         size: 90,
         ..cellix_render::Font::default()
     };
-    let end = px(x) + app.measure.width(&said, font) * CELL;
+    let end = px(x) + app.view.measure.width(&said, font) * CELL;
     let (bell, _) = app.status_bell().expect("the bell");
     assert!(
         end <= f32::from(bell) * CELL,
@@ -192,7 +192,7 @@ fn a_program_in_the_pane_keeps_a_column_of_air_by_the_windows_edge() {
 /// here. Returns the gaps between those lines' far sides and a band.
 fn gaps(app: &App, band: Bounds) -> (f32, f32) {
     let pane = app.dock_area().unwrap();
-    let line = measures::line_pixels(&*app.measure);
+    let line = measures::line_pixels(&*app.view.measure);
     let left_line = (f32::from(pane.x) + SHEET_EDGE) * CELL + line;
     let right_line = f32::from(pane.right()) * CELL - line;
     (px(band.x) - left_line, right_line - px(band.x + band.w))
@@ -258,7 +258,7 @@ fn bands_and_cards_stand_as_far_in_from_both_sides_of_the_sheet() {
         .expect("the problem's row");
     app.handle(mouse(MouseKind::Move, app.dock_area().unwrap().x + 6, y));
     let grid = screen(&app);
-    let hover = app.theme.row_hover;
+    let hover = app.view.theme.row_hover;
     let band = panels(&grid)
         .into_iter()
         .find(|(_, fill, ..)| *fill == Some(hover))
@@ -304,7 +304,7 @@ fn a_comments_card_is_as_far_from_both_sides_of_the_sheet() {
     app.add_comment("alpha.txt".to_string(), 0, "worth a look".to_string());
     app.run(Command::ShowComments);
     let grid = screen(&app);
-    let card = app.theme.popup;
+    let card = app.view.theme.popup;
     let found = panels(&grid)
         .into_iter()
         .find(|(_, fill, ..)| *fill == Some(card))
@@ -327,7 +327,7 @@ fn a_comments_card_is_as_far_from_both_sides_of_the_sheet() {
         .expect("a card")
         .0;
     // Both quiet: the order's chip the first on the left, Check My Review the last on the right.
-    let quiet = app.theme.quiet_button(app.theme.sidebar.bg);
+    let quiet = app.view.theme.quiet_button(app.view.theme.sidebar.bg);
     let head: Vec<Bounds> = panels(&grid)
         .into_iter()
         .filter(|(b, fill, ..)| *fill == Some(quiet) && b.y < found.y && b.x + UNIT >= found.x)
@@ -361,8 +361,8 @@ fn nothing_under_a_tab_row_stands_within_8_px_of_its_line() {
     let (dir, mut app) = project((150, 40));
     app.open(&dir.path().join("alpha.txt")).unwrap();
     app.run(Command::ListAgents);
-    assert_eq!(measures::line_pixels(&*app.measure), 2.0);
-    let line = row_top(1) + measures::line_pixels(&*app.measure);
+    assert_eq!(measures::line_pixels(&*app.view.measure), 2.0);
+    let line = row_top(1) + measures::line_pixels(&*app.view.measure);
     // The tooltip under the button that maximizes the pane.
     let area = app.title_of(app.dock_area().unwrap());
     let button = app.dock.maximize_button(area);
@@ -391,7 +391,7 @@ fn nothing_under_a_tab_row_stands_within_8_px_of_its_line() {
         .next()
         .expect("the file's tab");
     app.handle(mouse(MouseKind::Right, x + 1, 0));
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "a menu");
+    assert!(matches!(app.view.overlay, Overlay::Menu(_)), "a menu");
     let grid = screen(&app);
     let menu = grid.paint.iter().find_map(|p| match p {
         Paint::Panel {
@@ -418,12 +418,12 @@ fn nothing_under_a_tab_row_stands_within_8_px_of_its_line() {
         (over - crate::menu::PADDING).abs() < 0.02,
         "{over} rows over its first row"
     );
-    app.overlay = Overlay::None;
+    app.view.overlay = Overlay::None;
     // The menu the pane's + drops.
     let area = app.title_of(app.dock_area().unwrap());
     let plus = app.dock.plus_x(area);
     app.handle(mouse(MouseKind::Left, plus + 1, area.y));
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "the + menu");
+    assert!(matches!(app.view.overlay, Overlay::Menu(_)), "the + menu");
     let grid = screen(&app);
     let menu = grid.paint.iter().find_map(|p| match p {
         Paint::Panel {
@@ -439,9 +439,9 @@ fn nothing_under_a_tab_row_stands_within_8_px_of_its_line() {
         "the + menu: {} px under the line",
         top - line
     );
-    app.overlay = Overlay::None;
+    app.view.overlay = Overlay::None;
     // Find over a list in the pane.
-    app.overlay = Overlay::Find(Find {
+    app.view.overlay = Overlay::Find(Find {
         listed: true,
         looked: Looked::Pane,
         ..Find::default()
@@ -496,7 +496,7 @@ fn show_source_keeps_clear_of_the_tab_line() {
         .expect("its chip");
     assert!(chip.3, "a button inside its row");
     let (top, _) = cellix_render::inset(chip.0.y, chip.0.h, ROW, LINE);
-    let line = measures::line_pixels(&*app.measure);
+    let line = measures::line_pixels(&*app.view.measure);
     let under = top - (row_top(1) + line);
     let side = f32::from(app.main_area().right()) * CELL - line - px(chip.0.x + chip.0.w);
     assert!(under >= 8.0, "{under} px under the line");
@@ -525,7 +525,7 @@ fn the_scrollbar_starts_clear_of_show_source() {
     };
     let thumb_top = |app: &App| {
         let grid = screen(app);
-        let scrollbar = app.theme.scrollbar;
+        let scrollbar = app.view.theme.scrollbar;
         let thumb = panels(&grid)
             .into_iter()
             .find(|(_, fill, ..)| *fill == Some(scrollbar))
@@ -577,7 +577,7 @@ fn the_scrollbar_starts_clear_of_show_source() {
 #[test]
 fn finds_marks_in_a_list_leave_the_status_bars_paint_its_own() {
     let (dir, mut app) = project((150, 40));
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&dir.path().join("alpha.txt")).unwrap();
     for n in 1..=3 {
         let text = format!("note {n} about needles");
@@ -588,7 +588,7 @@ fn finds_marks_in_a_list_leave_the_status_bars_paint_its_own() {
     app.handle(mouse(MouseKind::Left, panel.x + 3, panel.y));
     app.handle(mouse(MouseKind::Up, panel.x + 3, panel.y));
     app.handle(Event::Key(cellix_input::KeyEvent::ctrl('f')));
-    assert!(matches!(&app.overlay, Overlay::Find(find) if find.listed));
+    assert!(matches!(&app.view.overlay, Overlay::Find(find) if find.listed));
     for c in "needles".chars() {
         app.handle(Event::Key(cellix_input::KeyEvent::plain(Key::Char(c))));
     }
@@ -599,7 +599,7 @@ fn finds_marks_in_a_list_leave_the_status_bars_paint_its_own() {
         .filter(|p| matches!(p, Paint::Panel { radius: 8, .. }))
         .count();
     assert!(marks >= 3, "marks behind the letters: {marks}");
-    let (from, to) = app.status_paint.get();
+    let (from, to) = app.view.status_paint.get();
     assert!(from < to, "the status bar painted");
     let bar = i32::from(app.size().1 - 1) * UNIT;
     for paint in &grid.paint[from..to] {
@@ -650,17 +650,17 @@ fn words_top(grid: &Grid, start: &str) -> f32 {
 fn boxes_hold_what_they_hold_in_their_middle() {
     let (dir, mut app) = project((150, 40));
     app.open(&dir.path().join("alpha.txt")).unwrap();
-    let (caps, tails) = measures::words_in_row(&*app.measure).unwrap();
+    let (caps, tails) = measures::words_in_row(&*app.view.measure).unwrap();
     // The New file prompt.
     app.menu_action(MenuAction::NewFile(dir.path().to_path_buf()));
-    assert!(matches!(app.overlay, Overlay::Prompt(_)));
+    assert!(matches!(app.view.overlay, Overlay::Prompt(_)));
     let grid = screen(&app);
     let bar = last_raised(&grid);
     let (top, high) = tall(bar);
     let over = words_top(&grid, "New file") + caps - top;
     let field = panels(&grid)
         .into_iter()
-        .filter(|(b, fill, ..)| *fill == Some(app.theme.input) && b.y > bar.y)
+        .filter(|(b, fill, ..)| *fill == Some(app.view.theme.input) && b.y > bar.y)
         .map(|(b, ..)| b)
         .next()
         .expect("its box");
@@ -677,10 +677,10 @@ fn boxes_hold_what_they_hold_in_their_middle() {
         (left - line).abs() >= measures::LINE_AIR,
         "{left} by {line}"
     );
-    app.overlay = Overlay::None;
+    app.view.overlay = Overlay::None;
     // The symbols panel.
-    let panel = crate::panels::MathPanel::new((30, 4), &*app.measure);
-    app.overlay = Overlay::Math(panel);
+    let panel = crate::panels::MathPanel::new((30, 4), &*app.view.measure);
+    app.view.overlay = Overlay::Math(panel);
     let grid = screen(&app);
     let raised = last_raised(&grid);
     let (top, high) = tall(raised);
@@ -707,7 +707,7 @@ fn boxes_hold_what_they_hold_in_their_middle() {
         (under - side).abs() <= 2.0,
         "{under} px under its last line, {side} round its buttons"
     );
-    app.overlay = Overlay::None;
+    app.view.overlay = Overlay::None;
 }
 
 /// Find over a list in the pane has no chevron, and its box starts where the chevron would
@@ -718,7 +718,7 @@ fn find_over_a_list_starts_its_box_at_its_edge() {
     app.open(&dir.path().join("alpha.txt")).unwrap();
     app.add_comment("alpha.txt".to_string(), 0, "needles".to_string());
     app.run(Command::ShowComments);
-    app.overlay = Overlay::Find(Find {
+    app.view.overlay = Overlay::Find(Find {
         listed: true,
         looked: Looked::Pane,
         ..Find::default()
@@ -729,7 +729,9 @@ fn find_over_a_list_starts_its_box_at_its_edge() {
     let grid = screen(&app);
     let field = panels(&grid)
         .into_iter()
-        .filter(|(b, fill, ..)| *fill == Some(app.theme.input) && b.y >= i32::from(bar.y) * UNIT)
+        .filter(|(b, fill, ..)| {
+            *fill == Some(app.view.theme.input) && b.y >= i32::from(bar.y) * UNIT
+        })
         .map(|(b, ..)| b)
         .next()
         .expect("its box");
@@ -778,7 +780,7 @@ fn apart(a: Rgb, b: Rgb) -> bool {
 fn card_air(app: &App, area: Rect, main: Rgb) -> (usize, usize, usize) {
     let grid = screen(app);
     let rows = picture(&grid, area.y..area.bottom());
-    let popup = app.theme.popup;
+    let popup = app.view.theme.popup;
     // Down its right side, past its words: the panel's own colour from its top to its foot.
     let side = usize::from(area.right()) * 17 - 12;
     let inside: Vec<usize> = (0..rows.len())
@@ -793,7 +795,7 @@ fn card_air(app: &App, area: Rect, main: Rgb) -> (usize, usize, usize) {
     let caps = (top..foot).find(|y| inked(*y)).expect("its title");
     // Its buttons' rows: the main one's colour or a quiet one's, whole. The blended row at
     // their edge isn't counted as words.
-    let quiet = app.theme.quiet_button(popup);
+    let quiet = app.view.theme.quiet_button(popup);
     let button_rows: Vec<usize> = (top..foot)
         .filter(|y| {
             let row = &rows[*y][from..to];
@@ -826,7 +828,7 @@ fn a_card_has_a_dialogs_air_round_it() {
     app.open(&dir.path().join("Main.java")).unwrap();
     app.servers.clear();
     app.note_missing("Java");
-    let button = app.theme.button;
+    let button = app.view.theme.button;
     let (over, under, gap) = card_air(&app, app.offer_area(), button);
     assert!((21..=27).contains(&over), "{over} px over its title");
     assert!(over.abs_diff(under) <= 3, "{over} px over, {under} under");
@@ -862,7 +864,10 @@ fn a_card_over_the_pane_stands_16_px_from_its_sides_with_its_words_24_in() {
     app.run(Command::ListAgents);
     app.servers.clear();
     app.note_missing("Java");
-    let buttons = [app.theme.button, app.theme.quiet_button(app.theme.popup)];
+    let buttons = [
+        app.view.theme.button,
+        app.view.theme.quiet_button(app.view.theme.popup),
+    ];
     // The card under `title`: its panel, and where its words start, in pixels.
     let card = |app: &App, grid: &Grid, title: &str| {
         let words = words_at(grid, title);
@@ -916,7 +921,7 @@ fn a_card_over_the_pane_stands_16_px_from_its_sides_with_its_words_24_in() {
     let (_, words) = card(&app, &grid, "Agents here stop");
     let well = panels(&grid)
         .into_iter()
-        .find(|(_, fill, ..)| *fill == Some(app.theme.input))
+        .find(|(_, fill, ..)| *fill == Some(app.view.theme.input))
         .expect("the command's box")
         .0;
     // The box on the card's insets, 24 px of its ground in from both its sides past its line
@@ -953,7 +958,7 @@ fn a_corner_card_stands_as_far_over_its_sheets_foot_as_from_its_side() {
     app.open(&dir.path().join("Main.java")).unwrap();
     app.servers.clear();
     app.note_missing("Java");
-    let line = measures::line_pixels(&*app.measure);
+    let line = measures::line_pixels(&*app.view.measure);
     // The raised panel holding `title`: how far its foot is over the line at the foot of
     // `sheet`, and its side from the line at the sheet's side.
     let air = |app: &App, title: &str, sheet: Rect| {
@@ -1069,7 +1074,7 @@ fn a_cards_buttons_end_at_its_right_with_the_answer_last() {
         .expect("its buttons");
     assert_eq!(
         right.1,
-        Some(app.theme.button),
+        Some(app.view.theme.button),
         "the filled one rightmost: {chips:?}"
     );
     // The logout card's too, under it.
@@ -1086,7 +1091,7 @@ fn a_cards_buttons_end_at_its_right_with_the_answer_last() {
     let y = app.linger_button_row();
     app.handle(mouse(MouseKind::Left, at, y));
     app.handle(mouse(MouseKind::Up, at, y));
-    assert!(app.outgoing_clipboard.is_some(), "Copy Command copied");
+    assert!(app.view.outgoing_clipboard.is_some(), "Copy Command copied");
 }
 
 /// A row of a list that holds a button is washed its whole height when pointed at, so the
@@ -1118,8 +1123,8 @@ fn a_pointed_row_with_a_button_is_washed_whole_round_it() {
     let (chip, ..) = app.problem_ask_at(y).expect("Ask Agent");
     let grid = screen(&app);
     let rows = picture(&grid, y..y + 1);
-    let wash = app.theme.row_hover;
-    let quiet = app.theme.quiet_button(wash);
+    let wash = app.view.theme.row_hover;
+    let quiet = app.view.theme.quiet_button(wash);
     // Down a column inside the button, clear of its corners and its words.
     let column: Vec<Rgb> = rows
         .iter()
@@ -1188,7 +1193,7 @@ fn every_floating_card_keeps_24_px_inside_its_edges() {
             .fold(0.0, f32::max);
         (words - px(card.x), px(card.x + card.w) - ends)
     };
-    let main = app.theme.button;
+    let main = app.view.theme.button;
     let room = measures::CARD_INSET + CARD_LINE_INK;
     for over_pane in [false, true] {
         if over_pane {
@@ -1252,7 +1257,7 @@ fn every_floating_card_keeps_24_px_inside_its_edges() {
                 fill: Some(fill),
                 border: Some(_),
                 ..
-            } if *fill == app.theme.popup_input() && bounds.y > card.y => Some(*bounds),
+            } if *fill == app.view.theme.popup_input() && bounds.y > card.y => Some(*bounds),
             _ => None,
         })
         .expect("its field");
@@ -1276,9 +1281,9 @@ fn a_panels_grid_is_as_far_from_its_top_as_its_sides() {
     let mut app = App::new(dir.path().to_path_buf(), (150, 40));
     airy(&mut app);
     app.open(&path).unwrap();
-    let picker = TablePicker::new((40, 3), &*app.measure);
+    let picker = TablePicker::new((40, 3), &*app.view.measure);
     let area = picker.area();
-    app.overlay = Overlay::TablePicker(picker);
+    app.view.overlay = Overlay::TablePicker(picker);
     let grid = screen(&app);
     let squares: Vec<Bounds> = panels(&grid)
         .into_iter()
@@ -1297,7 +1302,7 @@ fn a_panels_grid_is_as_far_from_its_top_as_its_sides() {
     );
     // A press on the first square still picks one by one.
     app.handle(mouse(MouseKind::Move, area.x + 2, area.y));
-    let Overlay::TablePicker(picker) = &app.overlay else {
+    let Overlay::TablePicker(picker) = &app.view.overlay else {
         panic!("still open");
     };
     let fine = (top + 4.0) / ROW;
@@ -1315,11 +1320,11 @@ fn the_table_pickers_label_stands_under_its_squares() {
     let mut app = App::new(dir.path().to_path_buf(), (150, 40));
     airy(&mut app);
     app.open(&path).unwrap();
-    let picker = TablePicker::new((40, 3), &*app.measure);
+    let picker = TablePicker::new((40, 3), &*app.view.measure);
     let area = picker.area();
-    app.overlay = Overlay::TablePicker(picker);
+    app.view.overlay = Overlay::TablePicker(picker);
     let grid = screen(&app);
-    let theme = app.theme;
+    let theme = app.view.theme;
     let squares: Vec<Bounds> = panels(&grid)
         .into_iter()
         .filter(|(bounds, _, border, _)| {
@@ -1405,7 +1410,7 @@ fn a_tip_at_the_windows_side_keeps_clear_of_the_sheets_line() {
         app.handle(mouse(MouseKind::Move, quit.x, quit.y));
         let grid = screen(&app);
         let tip = tip_pixels(&grid);
-        let line = f32::from(app.size().0) * CELL - measures::line_pixels(&*app.measure);
+        let line = f32::from(app.size().0) * CELL - measures::line_pixels(&*app.view.measure);
         assert!(
             line - tip.1 >= measures::LINE_AIR - 0.5,
             "pane {pane}: {} px from the side's line",
@@ -1429,7 +1434,7 @@ fn every_tip_under_a_bar_stands_10_px_under_its_line_under_its_control() {
     let path = dir.path().join("long.rs");
     fs::write(&path, long).unwrap();
     app.open(&path).unwrap();
-    let line = measures::line_pixels(&*app.measure);
+    let line = measures::line_pixels(&*app.view.measure);
     // Pointed at `(x, y)` on a bar's row, on a control from column `from` to `to`.
     let check = |app: &mut App, (x, y): (u16, u16), (from, to): (u16, u16), what: &str| {
         app.handle(mouse(MouseKind::Move, x, y));
@@ -1546,7 +1551,7 @@ fn a_pane_tabs_tip_stands_inside_the_pane_from_the_tabs_start() {
         "{over} px over its first line's box, {under} under its last's"
     );
     // Inside the pane, clear of its lines, from where the tab starts.
-    let near = measures::LINE_AIR + measures::line_pixels(&*app.measure);
+    let near = measures::LINE_AIR + measures::line_pixels(&*app.view.measure);
     let lines = app.sheet_lines();
     for line in &lines {
         let line = line * CELL;
@@ -1580,7 +1585,7 @@ fn an_open_formulas_picture_stands_clear_under_its_source() {
     let mut app = App::new(dir.path().to_path_buf(), (150, 40));
     airy(&mut app);
     app.open(&path).unwrap();
-    let theme = app.theme;
+    let theme = app.view.theme;
     let picture = |grid: &Grid| {
         grid.paint.iter().find_map(|p| match p {
             Paint::Image { bounds, .. } => Some(*bounds),
@@ -1612,7 +1617,7 @@ fn an_open_formulas_picture_stands_clear_under_its_source() {
 /// the thumb. Asserts 8 to 10 px for the first two and 8 or more for the last, and gives the
 /// box's foot in pixels.
 fn thumb_air(app: &App, grid: &Grid) -> f32 {
-    let theme = app.theme;
+    let theme = app.view.theme;
     let code = panels(grid)
         .into_iter()
         .find(|(_, fill, border, _)| *fill == Some(theme.code_bg) && *border == Some(theme.border))
@@ -1718,7 +1723,7 @@ fn a_drawings_note_stands_clear_under_its_box_and_thumb() {
     app.built_folder = dir.path().join("built");
     app.open(&dir.path().join("note.md")).unwrap();
     let grid = screen(&app);
-    let theme = app.theme;
+    let theme = app.view.theme;
     let foot = thumb_air(&app, &grid);
     // The note, the first ink under the box across its words.
     let note = grid
@@ -1770,7 +1775,7 @@ fn a_misspelt_word_in_a_tables_cell_keeps_its_dots_off_the_cells_line() {
     };
     editor.issues = (editor.buffer.revision(), vec![issue]);
     let grid = screen(&app);
-    let theme = app.theme;
+    let theme = app.view.theme;
     let (word, y) = (grid.paint.iter())
         .find_map(|p| match p {
             Paint::Text { x, y, text, .. } if text.starts_with("Minimapp") => {
@@ -1784,7 +1789,7 @@ fn a_misspelt_word_in_a_tables_cell_keeps_its_dots_off_the_cells_line() {
     let near = |p: Rgb, q: Rgb| {
         p.0.abs_diff(q.0) <= 30 && p.1.abs_diff(q.1) <= 30 && p.2.abs_diff(q.2) <= 30
     };
-    let wide = app.measure.width("Minimapp", Font::default()) * CELL;
+    let wide = app.view.measure.width("Minimapp", Font::default()) * CELL;
     let across = word..word + wide as usize;
     let reddish = |line: usize| across.clone().any(|x| near(rows[line][x], red));
     let dots: Vec<usize> = (0..rows.len()).filter(|line| reddish(*line)).collect();

@@ -117,7 +117,7 @@ fn copy_file_puts_the_chosen_file_on_the_persons_clipboard() {
     let root = dir.path().to_path_buf();
     copy_file(&mut app, &root.join("alpha.txt"));
     assert_eq!(
-        app.outgoing_clipboard.take().as_deref(),
+        app.view.outgoing_clipboard.take().as_deref(),
         Some("first line\nsecond line\n"),
         "the file's text goes to the terminal's clipboard"
     );
@@ -133,13 +133,13 @@ fn copy_file_puts_the_chosen_file_on_the_persons_clipboard() {
     app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
     printed(&mut app, "sent");
     let deadline = Instant::now() + WAIT;
-    while app.outgoing_clipboard.is_none() {
+    while app.view.outgoing_clipboard.is_none() {
         assert!(Instant::now() < deadline, "the agent's copy never came");
         app.poll();
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(
-        app.outgoing_clipboard.take().as_deref(),
+        app.view.outgoing_clipboard.take().as_deref(),
         Some("a codex response")
     );
 
@@ -150,7 +150,7 @@ fn copy_file_puts_the_chosen_file_on_the_persons_clipboard() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(
-        app.outgoing_clipboard.take().as_deref(),
+        app.view.outgoing_clipboard.take().as_deref(),
         Some("fn main() {}\n"),
         "the file chosen, not the agent's response"
     );
@@ -163,7 +163,7 @@ fn copy_file_puts_the_chosen_file_on_the_persons_clipboard() {
     // itself comes over.
     copy_file(&mut app, &root.join("photo.png"));
     let path = root.join("photo.png").display().to_string();
-    assert_eq!(app.outgoing_clipboard.take(), Some(path));
+    assert_eq!(app.view.outgoing_clipboard.take(), Some(path));
     let text = screen(&app).text();
     assert!(text.contains("Save to Local"), "{text}");
 
@@ -182,7 +182,7 @@ fn a_program_copying_on_its_own_leaves_the_persons_clipboard_alone() {
     let (dir, mut app) = project();
     let root = dir.path().to_path_buf();
     copy_file(&mut app, &root.join("alpha.txt"));
-    assert!(app.outgoing_clipboard.take().is_some());
+    assert!(app.view.outgoing_clipboard.take().is_some());
     let script = format!(
         "echo ready; sleep 1; {}; echo sent; sleep 9",
         osc52("behind your back")
@@ -194,7 +194,7 @@ fn a_program_copying_on_its_own_leaves_the_persons_clipboard_alone() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(
-        app.outgoing_clipboard, None,
+        app.view.outgoing_clipboard, None,
         "nothing more went to the terminal"
     );
     assert_eq!(app.clipboard, "first line\nsecond line\n");

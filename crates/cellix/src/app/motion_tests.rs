@@ -54,7 +54,7 @@ fn nothing_under_way_asks_for_no_frames() {
 fn inside_claude_codes_pane_a_spinner_stands_still() {
     let (_dir, mut app) = project();
     assert!(app.turn().is_some());
-    app.in_pane = true;
+    app.view.in_pane = true;
     assert_eq!(app.turn(), None);
     let mut grid = screen(&app);
     grid.spinner(4.0, 3, 0.65, cellix_render::Rgb(1, 2, 3), app.background());

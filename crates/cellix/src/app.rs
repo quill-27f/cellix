@@ -96,11 +96,13 @@ mod side;
 mod start;
 mod team;
 mod todos_form;
+pub mod view;
 mod vscode_ui;
 mod worktree;
 mod zooming;
 
 use self::todos_form::TodoForm;
+pub use self::view::View;
 use crate::theme::Theme;
 use crate::threads::{self, Draft, Hit as ThreadHit};
 use crate::toolbar::{self, Bar, Tool};
@@ -1781,46 +1783,19 @@ fn row_chars(grid: &Grid, rect: Rect, y: u16) -> (String, Vec<u16>) {
 }
 
 pub struct App {
+    /// What this window has of its own: its size, pointer, gestures, overlay and the
+    /// hand-offs to its client (`app/view.rs`). Shared state stays on `App`.
+    pub view: View,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
     /// The editor each side-by-side pane shows.
     panes: Vec<usize>,
-    focus: usize,
-    show_sidebar: bool,
-    overlay: Overlay,
-    /// The to-do dialog a tool of its description's toolbar opened a menu, a picker or a
-    /// question over: what they write goes in its description, and it comes back when they
-    /// close.
-    todo_under: Option<TodoForm>,
-    size: (u16, u16),
-    theme: Theme,
     registry: Rc<Registry>,
-    drag: Drag,
-    /// A selection's drag held past an edge, while it is.
-    autoscroll: Option<Autoscroll>,
     message: RefCell<String>,
     clipboard: String,
     /// The files copied or cut in the Explorer, waiting for a folder to paste into.
     file_clip: Option<crate::files::Clip>,
-    /// Whether the last press was on the Explorer's rows, so Esc lets go of its selection
-    /// there rather than meaning something to the file.
-    tree_pressed: bool,
-    /// Text for the terminal's clipboard, sent with OSC 52 by the terminal loop.
-    pub outgoing_clipboard: Option<String>,
-    /// OSC 5113 packets and cancels for the terminal, written by its loop.
-    pub outgoing_terminal: Vec<String>,
-    /// The terminal hands over a picture on its clipboard when asked, as Desktop does with
-    /// paste events on: Paste from Clipboard asks it there, since over SSH the clipboard a
-    /// tool here reads is the far machine's.
-    pub terminal_clipboard: bool,
-    /// When Paste from Clipboard asked the terminal for its picture, until the picture comes.
-    asking_clipboard: Option<std::time::Instant>,
-    /// A file going to or coming from the terminal, kitty's OSC 5113.
-    transfer: crate::transfer::Transfer,
-    /// Files copied on the person's machine and pasted here, being fetched by kitty's file
-    /// transfer one at a time, to be pasted by their paths here once all have come.
-    fetching_pasted: Option<FetchingPasted>,
     ticks: u32,
     review: Option<Review>,
     /// The Task page, kept while something else is in front so it comes back where it was.
@@ -1844,10 +1819,6 @@ pub struct App {
     /// What git said at the last look at the disk, for the commands that turn on it. `None`
     /// until the first look.
     git_now: Option<GitNow>,
-    /// How many workspaces the window holds, this one among them. An app can't see the
-    /// others, so `Workspaces` says.
-    pub workspaces: usize,
-    measure: Rc<dyn Measure>,
     agents: Agents,
     /// Set in the `neovim` keymap, when `nvim` could start.
     neovim: Option<Neovim>,
@@ -1856,31 +1827,15 @@ pub struct App {
     neovim_mode: String,
     /// The `:` line being typed.
     neovim_line: String,
-    wheel: crate::wheel::Wheel,
-    /// Lines a wheel notch moves. Set by the terminal loop for the tier in use.
-    pub wheel_lines: isize,
-    suggest: Option<Suggest>,
     /// The language server's latest answer, kept to rank against each new letter.
     server_words: Vec<String>,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
-    /// Running as a pane inside Claude Code.
-    pub in_pane: bool,
-    /// Where the caret's blink stands.
-    pub(crate) blink: blink::Blink,
-    /// Below this width the sidebar becomes a drawer. A pane beside an agent sets it higher.
-    pub compact_width: u16,
     /// Whether the agents on this machine were looked for, for the welcome page to offer them.
     agents_looked: bool,
-    /// A file pressed in the Explorer, which may be dragged onto an agent as context.
-    file_drag: Option<context_drop::FileDrag>,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
     pub(crate) vscode_found: bool,
-    /// Why a pane should come forward, for the mod.
-    attention: Option<&'static str>,
-    /// What the wheel has moved since the last frame.
-    scrolled: Option<(Rect, i32)>,
     /// The server Claude Code connects to. Set by the terminal loop.
     pub ide: Option<IdeServer>,
     proposal: Option<Proposal>,
@@ -1916,36 +1871,10 @@ pub struct App {
     /// What waits for the person here: permission asked, a plan, a finished turn, an answer,
     /// a failed test run.
     pub inbox: Inbox,
-    /// What waits in every workspace, as the workspaces around this one share it. Without
-    /// them, the inbox lists only what's here.
-    pub inbox_shared: Option<Vec<Listed>>,
-    /// The tab of the layer above the workspaces, while it's up over this one: the bar's
-    /// item for it shows it's open.
-    pub above: std::cell::Cell<Option<crate::above::Tab>>,
-    /// Where the pointer is, for hover highlights.
-    hover: Option<(u16, u16)>,
-    /// The same, with the fractions of a cell, for what's painted past its cells.
-    pointer: (f32, f32),
-    /// Whether Ctrl is held, as the last key or mouse event said: the pointer shows the hand
-    /// over a link only with Ctrl held, where a press needs it. A terminal sends nothing for
-    /// Ctrl pressed alone, so the shape changes at the next event that comes, a move or a key.
-    ctrl: bool,
-    /// The comment whose words the pointer rests on while the Comments pane is shut, which
-    /// shows on a card under them.
-    glance: Option<glance::Glance>,
-    /// The side pane or the editor taking the window.
-    maximized: Option<Maximized>,
-    /// A tab pressed, and perhaps being dragged.
-    tab_drag: Option<TabDrag>,
-    /// A press in the Preview, until it's let go.
-    preview_press: Option<PreviewPress>,
     /// A passage or region just picked in the Preview, with Comment and Ask by it.
     pdf_selected: Option<PickedAt>,
     /// The page and place last pointed at, with the PDF it was on.
     pdf_spotted: Option<(PathBuf, (usize, f32, f32))>,
-    /// The PDF a press in the pages belongs to, until it is let go, so a drag that leaves
-    /// the pane still moves the right pages.
-    pdf_drag: Option<PdfWhere>,
     /// The passage or region picked in the Preview, while its comment is being written.
     pdf_pick: Option<PickedAt>,
     /// A page an Ask waits for: its words were being read when the question was asked, and
@@ -1953,13 +1882,6 @@ pub struct App {
     pending_page_ask: Option<PendingPageAsk>,
     /// The uncertain anchor already told of, so its warning is said once.
     told_uncertain: Option<String>,
-    /// The last press in text, with where it was and how many it made in a row.
-    last_click: Option<(std::time::Instant, u16, u16, u8)>,
-    /// A press in the text box with the keyboard is held: a drag selects in it.
-    box_drag: bool,
-    /// The folder a click last opened or closed in the explorer, and when, so the second
-    /// press of a double click doesn't close it again.
-    last_toggle: Option<(std::time::Instant, PathBuf)>,
     /// The Settings page, when it stands in place of the file.
     settings_page: Option<SettingsPage>,
     /// Compass: what's tracked and the projects as read, its page when it stands in place of
@@ -1971,29 +1893,6 @@ pub struct App {
     catch_up: Option<compass_ui::CatchUpRun>,
     /// An agent writing a project's Brief summary, followed until its turn on it is over.
     briefing: Option<compass_ui::BriefingRun>,
-    /// What the terminal said of itself, kept for when the theme changes.
-    pub(crate) desktop: bool,
-    terminal_look: (Option<bool>, Option<(u8, u8, u8)>),
-    /// Columns of the status bar's row that the bar of workspaces has, where the two share
-    /// one: at the row's start, for the workspaces, and before the bell, for the machine's
-    /// name. Nothing of either where that bar has a row of its own.
-    pub(crate) status_room: std::cell::Cell<(u16, u16)>,
-    /// What the status bar painted, as a run of the grid's paint: the bar of workspaces
-    /// raises it with its own where the two share a row.
-    pub(crate) status_paint: std::cell::Cell<(usize, usize)>,
-    /// Where the status bar last drew its "Zoom 125%", its words' left and right edges in
-    /// columns with their fractions, for a press on it to open its menu. Where it goes is
-    /// the bar's to work out as it lays its details out, beside a message or not.
-    status_zoom: std::cell::Cell<Option<(f32, f32)>>,
-    /// A change to smooth scrolling for the terminal loop to pick up.
-    smooth_change: Option<bool>,
-    /// A row height just chosen in Settings, as how many of the terminal's lines a row is
-    /// tall, for the terminal's loop to act on.
-    row_height_change: Option<f32>,
-    /// An Interface size chosen, in per cent, for the terminal loop to lay everything out at.
-    interface_size_change: Option<u16>,
-    /// What the sidebar shows, as in VS Code's activity bar.
-    sidebar_view: SidebarView,
     outline: Outline,
     source: SourceControl,
     /// The file in view's commits, under the Explorer.
@@ -2012,8 +1911,6 @@ pub struct App {
     /// The commit and files the open files' committed text was last read for.
     committed_at: Option<ReadAt>,
     search: Search,
-    /// In the compact layout, whether the sidebar is open over the code.
-    drawer: bool,
     /// Languages that could have a server here and don't, with the server's index.
     missing_servers: HashMap<&'static str, usize>,
     /// Languages put off until the next run.
@@ -2061,23 +1958,8 @@ pub struct App {
     /// The pane had the window when the last run here ended, so it takes it again once
     /// what ran in it is back.
     kept_maximized: bool,
-    /// The pane had the window when it was hidden, so it takes it again when it's shown.
-    hid_maximized: bool,
-    /// Cellix runs at the far end of an SSH connection, so everything it draws crosses a link.
-    over_ssh: bool,
-    /// Where the pane's edge would stand if it were let go now, and the width or height
-    /// that asks for, while it's dragged over such a link.
-    dock_guide: Option<(u16, u16)>,
-    /// The sidebar's width, once its edge is dragged: None takes a quarter of the window,
-    /// within its bounds.
-    sidebar_asked: Option<u16>,
-    /// Where a dragged sidebar's edge would land, while it's dragged over an SSH link.
-    sidebar_guide: Option<u16>,
     /// The comment whose words were last pressed in the document, lit in the Comments pane.
     lit_thread: Option<u32>,
-    /// What's selected among the cards' words in the Comments pane: where it was begun, where
-    /// it reaches, and the mark of the rows it was made on, which it holds for.
-    card_selection: Option<(threads::Spot, threads::Spot, u64)>,
     /// The words a click on a comment's card selected in the file: the comment's own, so the
     /// buttons that offer to comment on a selection stay away from them.
     lit_range: Option<(usize, usize)>,
@@ -2133,10 +2015,6 @@ pub struct App {
     neovim_z: bool,
     /// A review check waiting for an agent to be started.
     pending_review: Option<(String, Vec<u32>)>,
-    /// A prompt for the agent this Cellix is a pane in, for the mod to submit.
-    outgoing_prompt: Option<String>,
-    /// Words for the mod to put in Claude Code's prompt box, unsent, once.
-    outgoing_fill: Option<String>,
     /// The walk under way while Quick Open is open.
     finding: Option<Finding>,
     /// How long Quick Open waits for the walk before it shows what it has, so a small folder
@@ -2157,16 +2035,6 @@ pub struct App {
     /// What the workspace's servers found for what's typed after `#`, gathered as each
     /// answers.
     workspace_found: (String, Vec<Item>),
-    /// Where the pointer rests, since when, and whether the server has been asked about it.
-    rest: Option<((u16, u16), std::time::Instant, bool)>,
-    /// What the server said about the symbol there, and the cell it's about.
-    hover_info: Option<(String, (u16, u16))>,
-    /// The call being typed, as the server describes it, over the place it opened.
-    signature: Option<Signature>,
-    /// Where signature help opened, while it's wanted: the file and the place after the `(`.
-    signature_at: Option<(PathBuf, usize)>,
-    /// The cell a hover was asked for, so its answer lands there.
-    hover_at: Option<(u16, u16)>,
     /// Places left by jumps, for Go Back, and the ones Go Back left, for Go Forward.
     back: Vec<(PathBuf, usize)>,
     forward: Vec<(PathBuf, usize)>,
@@ -2184,13 +2052,8 @@ pub struct App {
     sync_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// What runs sessions so they can outlive Cellix: Cellix itself, away from tests.
     host_program: Option<PathBuf>,
-    /// Whether this workspace is the one on screen.
-    pub in_front: bool,
     /// Whether another Cellix opened this folder since this one did, and so serves its agents.
     pub agents_elsewhere: bool,
-    /// Where the keyboard starts was settled, the first time this workspace was in front
-    /// (`App::place_keys`).
-    keys_placed: bool,
     /// The session on screen printed, and sessions out of sight did, since the loop asked.
     printed: bool,
     behind: bool,
@@ -2229,9 +2092,6 @@ pub struct App {
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
-    /// Where the wheel turned the strip of tabs to, as (its first tab, the tab in front then),
-    /// which holds while that tab stays in front.
-    strip_first: std::cell::Cell<Option<(usize, usize)>>,
     /// The step spinners stand at, in place of the clock's, for a test to choose.
     #[cfg(test)]
     pub(crate) turn_at: Option<u8>,
@@ -2268,8 +2128,6 @@ pub struct App {
     browser_socket: Option<crate::browser_socket::Listener>,
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
     browser_offer: bool,
-    /// The last press landed on the side pane, so Find looks through the list in front of it.
-    pane_pressed: bool,
     /// terminal-browser's installer, running, and what it said.
     browser_install: Option<std::sync::mpsc::Receiver<String>>,
     /// Saving on its own, and saving after formatting.
@@ -2298,25 +2156,78 @@ impl App {
             explorer,
             editors: Vec::new(),
             panes: vec![0],
-            focus: 0,
-            show_sidebar: true,
-            overlay: Overlay::None,
-            todo_under: None,
-            size,
-            theme: Theme::named(settings.theme.as_deref()),
+            view: View {
+                size,
+                measure: Rc::new(CellMeasure),
+                theme: Theme::named(settings.theme.as_deref()),
+                terminal_look: (None, None),
+                desktop: false,
+                over_ssh: !cfg!(test) && crate::pane::over_ssh(),
+                wheel_lines: WHEEL_LINES,
+                compact_width: COMPACT_WIDTH,
+                in_pane: false,
+                hover: None,
+                pointer: (0.0, 0.0),
+                ctrl: false,
+                rest: None,
+                hover_info: None,
+                hover_at: None,
+                glance: None,
+                drag: Drag::None,
+                autoscroll: None,
+                tab_drag: None,
+                preview_press: None,
+                pdf_drag: None,
+                file_drag: None,
+                box_drag: false,
+                last_click: None,
+                last_toggle: None,
+                card_selection: None,
+                dock_guide: None,
+                sidebar_guide: None,
+                overlay: Overlay::None,
+                todo_under: None,
+                suggest: None,
+                signature: None,
+                signature_at: None,
+                focus: 0,
+                show_sidebar: true,
+                drawer: false,
+                sidebar_view: SidebarView::Explorer,
+                sidebar_asked: None,
+                maximized: None,
+                hid_maximized: false,
+                wheel: crate::wheel::Wheel::default(),
+                scrolled: None,
+                blink: blink::Blink::default(),
+                strip_first: std::cell::Cell::new(None),
+                status_room: std::cell::Cell::new((0, 0)),
+                status_paint: std::cell::Cell::new((0, 0)),
+                status_zoom: std::cell::Cell::new(None),
+                above: std::cell::Cell::new(None),
+                inbox_shared: None,
+                workspaces: 1,
+                in_front: true,
+                outgoing_clipboard: None,
+                outgoing_terminal: Vec::new(),
+                terminal_clipboard: false,
+                asking_clipboard: None,
+                transfer: crate::transfer::Transfer::default(),
+                fetching_pasted: None,
+                smooth_change: None,
+                row_height_change: None,
+                interface_size_change: None,
+                attention: None,
+                outgoing_prompt: None,
+                outgoing_fill: None,
+                pane_pressed: false,
+                tree_pressed: false,
+                keys_placed: false,
+            },
             registry: Rc::default(),
-            drag: Drag::None,
-            autoscroll: None,
             message: RefCell::new(String::new()),
             clipboard: String::new(),
             file_clip: None,
-            tree_pressed: false,
-            outgoing_clipboard: None,
-            outgoing_terminal: Vec::new(),
-            terminal_clipboard: false,
-            asking_clipboard: None,
-            transfer: crate::transfer::Transfer::default(),
-            fetching_pasted: None,
             ticks: 0,
             review: None,
             task_page: None,
@@ -2333,8 +2244,6 @@ impl App {
             alone: Vec::new(),
             pending_review: None,
             neovim_z: false,
-            outgoing_prompt: None,
-            outgoing_fill: None,
             finding: None,
             finding_wait: if cfg!(test) {
                 std::time::Duration::from_secs(10)
@@ -2349,13 +2258,8 @@ impl App {
             code_actions: Vec::new(),
             symbols: HashMap::new(),
             symbols_asked: None,
-            rest: None,
-            hover_info: None,
             symbol_origin: None,
-            signature: None,
-            signature_at: None,
             workspace_found: (String::new(), Vec::new()),
-            hover_at: None,
             sync_result: None,
             keep_running: false,
             closing_workspace: false,
@@ -2371,13 +2275,7 @@ impl App {
             #[cfg(test)]
             state_copies: std::cell::Cell::new(0),
             kept_maximized: false,
-            hid_maximized: false,
-            over_ssh: !cfg!(test) && crate::pane::over_ssh(),
-            dock_guide: None,
-            sidebar_asked: None,
-            sidebar_guide: None,
             lit_thread: None,
-            card_selection: None,
             lit_range: None,
             pointed_change: None,
             comment_sort: (settings.comment_sort.as_deref())
@@ -2407,9 +2305,7 @@ impl App {
             kernel_command: None,
             pane_explained: false,
             host_program: std::env::current_exe().ok().filter(|_| !cfg!(test)),
-            in_front: true,
             agents_elsewhere: false,
-            keys_placed: false,
             printed: false,
             behind: false,
             meters: Arc::default(),
@@ -2429,7 +2325,6 @@ impl App {
             clashes: clashes::Watch::default(),
             #[cfg(test)]
             turn_at: None,
-            strip_first: std::cell::Cell::new(None),
             kept_names: std::collections::BTreeMap::new(),
             spell: None,
             spell_on: cfg!(not(test)) && settings.spell_check != Some(false),
@@ -2443,7 +2338,6 @@ impl App {
             #[cfg(unix)]
             browser_socket: None,
             browser_offer: false,
-            pane_pressed: false,
             browser_install: None,
             missing_servers: HashMap::new(),
             not_now: Vec::new(),
@@ -2465,22 +2359,11 @@ impl App {
             pending_rename: None,
             branch: None,
             git_now: None,
-            workspaces: 1,
-            measure: Rc::new(CellMeasure),
             agents: Agents::default(),
-            in_pane: false,
-            blink: blink::Blink::default(),
-            compact_width: COMPACT_WIDTH,
             agents_looked: false,
-            file_drag: None,
             vscode_found: false,
-            attention: None,
-            suggest: None,
             server_words: Vec::new(),
             suggest_asked: false,
-            wheel: crate::wheel::Wheel::default(),
-            wheel_lines: WHEEL_LINES,
-            scrolled: None,
             ide: None,
             proposal: None,
             queued_diffs: VecDeque::new(),
@@ -2499,39 +2382,17 @@ impl App {
             threads_broken,
             tests: Vec::new(),
             inbox: Inbox::default(),
-            inbox_shared: None,
-            above: std::cell::Cell::new(None),
-            hover: None,
-            pointer: (0.0, 0.0),
-            ctrl: false,
-            glance: None,
-            last_click: None,
-            box_drag: false,
-            last_toggle: None,
-            preview_press: None,
             pdf_selected: None,
             pdf_spotted: None,
-            pdf_drag: None,
             pdf_pick: None,
             pending_page_ask: None,
             told_uncertain: None,
-            maximized: None,
-            tab_drag: None,
             settings_page: None,
             compass: crate::compass::Compass::load(),
             compass_page: None,
             compass_side: crate::compass_view::Side::default(),
             catch_up: None,
             briefing: None,
-            desktop: false,
-            terminal_look: (None, None),
-            status_room: std::cell::Cell::new((0, 0)),
-            status_paint: std::cell::Cell::new((0, 0)),
-            status_zoom: std::cell::Cell::new(None),
-            smooth_change: None,
-            row_height_change: None,
-            interface_size_change: None,
-            sidebar_view: SidebarView::Explorer,
             outline: Outline::default(),
             source: SourceControl::default(),
             timeline: crate::timeline::Timeline::default(),
@@ -2542,7 +2403,6 @@ impl App {
             disk_seen: Arc::default(),
             committed_at: None,
             search,
-            drawer: false,
             workflow: workflow::State::default(),
             quit: false,
         };
@@ -2676,17 +2536,17 @@ impl App {
             review.measure = Some(measure.clone());
         }
         self.dock.measure = Some(measure.clone());
-        self.measure = measure;
+        self.view.measure = measure;
     }
 
     pub(crate) fn use_desktop(&mut self, theme: String) {
-        self.desktop = true;
+        self.view.desktop = true;
         self.settings.theme = Some(theme);
         self.apply_theme();
     }
 
     fn desktop_command(&self, command: Command) -> bool {
-        self.desktop
+        self.view.desktop
             && matches!(
                 command,
                 Command::ShowWorkspaces
@@ -2699,28 +2559,28 @@ impl App {
 
     /// In `auto`, matches the terminal's background. Terminals that don't say stay dark.
     pub fn follow_terminal_theme(&mut self, light: Option<bool>) {
-        self.terminal_look.0 = light;
+        self.view.terminal_look.0 = light;
         let chosen = self.settings.theme.as_deref();
         if chosen.is_none() || chosen == Some("auto") {
             let name = if light == Some(true) { "light" } else { "dark" };
-            self.theme = Theme::named(Some(name));
+            self.view.theme = Theme::named(Some(name));
         }
     }
 
     /// Lines the theme up with the terminal, so no seam shows around the app.
     pub fn match_terminal_background(&mut self, background: Option<(u8, u8, u8)>) {
-        self.terminal_look.1 = background;
-        if self.desktop {
+        self.view.terminal_look.1 = background;
+        if self.view.desktop {
             // The desktop paints its own frame in the unshifted palette.
             return;
         }
         let chosen = self.settings.theme.as_deref();
         // A chosen theme that agrees with the terminal can sit on it too.
-        let light = self.terminal_look.0 == Some(true);
+        let light = self.view.terminal_look.0 == Some(true);
         let agrees = chosen == Some(if light { "light" } else { "dark" });
         let follows = chosen.is_none() || chosen == Some("auto") || agrees;
         if let Some((r, g, b)) = background.filter(|_| follows) {
-            self.theme = self.theme.on_background(cellix_render::Rgb(r, g, b));
+            self.view.theme = self.view.theme.on_background(cellix_render::Rgb(r, g, b));
         }
     }
 
@@ -2734,13 +2594,13 @@ impl App {
     }
 
     fn active(&self) -> usize {
-        self.panes[self.focus]
+        self.panes[self.view.focus]
     }
 
     fn set_active(&mut self, index: usize) {
-        self.panes[self.focus] = index;
+        self.panes[self.view.focus] = index;
         // A tab chosen brings the strip of tabs back to it, wherever the wheel had turned it.
-        self.strip_first.set(None);
+        self.view.strip_first.set(None);
         // A file brought to the front stands where the Task page was.
         self.task_shown = false;
         let path = self.editors.get(index).and_then(|e| e.buffer.path());
@@ -2836,7 +2696,7 @@ impl App {
             Some(book) => Buffer::open_as(path, &book.page())?,
             None => buffer,
         };
-        let mut editor = Editor::new(buffer, self.measure.clone(), self.registry.clone());
+        let mut editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         editor.minimap_on = self.settings.minimap != Some(false);
         editor.reading_width = self.settings.reading_width != Some(false);
         editor.page_line_numbers = self.settings.page_line_numbers == Some(true);
@@ -2883,7 +2743,7 @@ impl App {
         }
         let mut buffer = Buffer::open_as(path, "")?;
         buffer.read_only = true;
-        let mut editor = Editor::new(buffer, self.measure.clone(), self.registry.clone());
+        let mut editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         editor.rendered = false;
         editor.minimap_on = false;
         editor.label = path
@@ -2907,7 +2767,7 @@ impl App {
         if self.panes.is_empty() {
             return;
         }
-        let cell = self.measure.cell_pixels();
+        let cell = self.view.measure.cell_pixels();
         let widths: Vec<u16> = (0..self.panes.len())
             .map(|pane| self.pane_area(pane).w)
             .collect();
@@ -3206,7 +3066,7 @@ impl App {
                     ..Font::default()
                 };
                 let room = if code { inside * 2.0 + outside } else { 0.0 };
-                self.measure.width(part, font) + room
+                self.view.measure.width(part, font) + room
             })
             .sum()
     }
@@ -3217,7 +3077,7 @@ impl App {
     /// from its ends and a stop after it touched it (the release review of 0.12.0,
     /// 108-install-card-needs). Nothing on cells.
     fn code_pill_room(&self) -> (f32, f32) {
-        let columns = |pixels: f32| measures::columns(pixels, &*self.measure).unwrap_or(0.0);
+        let columns = |pixels: f32| measures::columns(pixels, &*self.view.measure).unwrap_or(0.0);
         (columns(CODE_PILL.0), columns(CODE_PILL.1))
     }
 
@@ -3233,11 +3093,11 @@ impl App {
         (style, right): (Style, u16),
     ) {
         let plain = line.replace('`', "");
-        if !line.contains('`') || self.measure.in_cells() {
+        if !line.contains('`') || self.view.measure.in_cells() {
             grid.label(x, y, &plain, style, right);
             return;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let hidden = Style {
             painted: true,
             ..style
@@ -3254,7 +3114,7 @@ impl App {
             if part.is_empty() {
                 continue;
             }
-            let wide = self.measure.width(part, font);
+            let wide = self.view.measure.width(part, font);
             let color = if code {
                 let pill = Bounds::cells(at, row + 0.05, wide + inside * 2.0, 0.9);
                 grid.panel(pill, 14, Some(theme.code_bg), None);
@@ -3282,7 +3142,7 @@ impl App {
         // The window's corner, so opening the side pane doesn't move it over the writing,
         // and inside one sheet, never across the line between two.
         let (x, width) = self.corner_frame(OFFER_WIDTH);
-        let end = self.corner_card_end(x, self.size.1.saturating_sub(2));
+        let end = self.corner_card_end(x, self.view.size.1.saturating_sub(2));
         Rect::new(x, end.saturating_sub(height), width, height)
     }
 
@@ -3466,7 +3326,7 @@ impl App {
         let Some((title, detail, busy_title, busy_detail, busy)) = self.offer_words() else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.offer_area();
         self.draw_card(grid, area, measures::DialogLast::Words);
         // What it holds goes down with its panel.
@@ -3822,8 +3682,8 @@ impl App {
 
     /// The Run button on the code cell under the pointer, and a line in that cell.
     fn run_button(&self) -> Option<(Rect, usize)> {
-        let (x, y) = self.hover?;
-        if !matches!(self.overlay, Overlay::None) {
+        let (x, y) = self.view.hover?;
+        if !matches!(self.view.overlay, Overlay::None) {
             return None;
         }
         let pane = self.pane_at(x, y)?;
@@ -3854,7 +3714,9 @@ impl App {
             self.source.refresh(self.workspace.root());
             changed = true;
         }
-        if self.agents_layout() || (self.sidebar_view == SidebarView::Source && self.show_sidebar) {
+        if self.agents_layout()
+            || (self.view.sidebar_view == SidebarView::Source && self.view.show_sidebar)
+        {
             self.source_age += 1;
             if self.source_age >= EVERY_TICKS {
                 self.source_age = 0;
@@ -3868,9 +3730,9 @@ impl App {
     fn show_agent_context(&mut self) {
         self.search.focus = None;
         self.review = None;
-        self.sidebar_view = SidebarView::Context;
-        self.show_sidebar = true;
-        self.drawer = self.view_drawer();
+        self.view.sidebar_view = SidebarView::Context;
+        self.view.show_sidebar = true;
+        self.view.drawer = self.view_drawer();
         let mut running = self.dock.sessions.iter().filter(|s| s.agent());
         let found = running.find_map(|s| Some((ContextAgent::named(&s.name)?, s)));
         let agent = found.map_or(self.context.agent, |(agent, _)| agent);
@@ -3886,9 +3748,9 @@ impl App {
         self.search.focus = None;
         self.source.focused = false;
         self.review = None;
-        self.sidebar_view = SidebarView::Todos;
-        self.show_sidebar = true;
-        self.drawer = self.view_drawer();
+        self.view.sidebar_view = SidebarView::Todos;
+        self.view.show_sidebar = true;
+        self.view.drawer = self.view_drawer();
         self.todos.show(self.workspace.root());
     }
 
@@ -3898,7 +3760,7 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        let measure = self.measure.clone();
+        let measure = self.view.measure.clone();
         let at = match self.todos.hit(area, x, y, measure.as_ref()) {
             Some(
                 crate::todos::Hit::Box { at }
@@ -3942,7 +3804,7 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        let measure = self.measure.clone();
+        let measure = self.view.measure.clone();
         let hit = self.todos.hit(area, x, y, measure.as_ref());
         // A press anywhere else takes the keyboard from an open box; a press on the box
         // itself was the box's before it came here.
@@ -4033,7 +3895,7 @@ impl App {
                     self.say(format!("Could not open: {e}"));
                     return;
                 }
-                self.drawer = false;
+                self.view.drawer = false;
                 let text = self.focused_area();
                 if let (Some(line), Some(editor)) = (line, self.editor_mut()) {
                     editor.go_to_line(line, text);
@@ -4049,12 +3911,12 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        let hit = self.source.hit(area, (x, y), &*self.measure);
+        let hit = self.source.hit(area, (x, y), &*self.view.measure);
         self.source.focused = hit == Some(SourceHit::Message);
         // A press on the message puts its caret at the letter pressed.
         if self.source.focused {
             let at = (mouse.fine_x, y);
-            self.source.press_message(area, at, &*self.measure);
+            self.source.press_message(area, at, &*self.view.measure);
         }
         let root = self.workspace.root().to_path_buf();
         let result = match hit {
@@ -4077,7 +3939,7 @@ impl App {
             }
             Some(SourceHit::Discard(path, untracked)) => {
                 let name = path.display().to_string();
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: format!("Discard changes to {name}?"),
                     detail: if untracked {
                         "This file isn't in git, so it will be deleted.".to_string()
@@ -4192,7 +4054,7 @@ impl App {
 
     /// Keys for the commit message. Returns true if it took the key.
     fn source_key(&mut self, key: KeyEvent) -> bool {
-        if !self.source.focused || !matches!(self.overlay, Overlay::None) {
+        if !self.source.focused || !matches!(self.view.overlay, Overlay::None) {
             return false;
         }
         match key.key {
@@ -4259,7 +4121,7 @@ impl App {
         let pan_hint = self.dock.pan_hint.is_some() && !self.dock.pan_hint_done;
         self.pending_ask.is_some()
             || self.pending_review.is_some()
-            || self.autoscroll.is_some()
+            || self.view.autoscroll.is_some()
             || spell
             || pan_hint
             || self.team_soon()
@@ -4297,7 +4159,7 @@ impl App {
 
     fn poll_rest(&mut self) -> bool {
         self.tidy_inbox();
-        if self.sidebar_view == SidebarView::Outline {
+        if self.view.sidebar_view == SidebarView::Outline {
             self.refresh_outline();
         }
         for editor in &mut self.editors {
@@ -4328,7 +4190,7 @@ impl App {
             calls.extend(ide.calls.try_iter());
         }
         let called = !calls.is_empty();
-        let shown = self.maximized.map(|_| self.in_view());
+        let shown = self.view.maximized.map(|_| self.in_view());
         let was_open = self.dock.open;
         for call in calls {
             self.ide_call(call);
@@ -4343,7 +4205,7 @@ impl App {
                 *slot = self.visible_tab(g);
             }
         }
-        let polled = self.dock.poll(&self.theme, &visible);
+        let polled = self.dock.poll(&self.view.theme, &visible);
         self.printed |= polled.shown;
         self.behind |= polled.behind;
         // A comment whose words were read and are gone says so once the page's text is in.
@@ -4379,7 +4241,7 @@ impl App {
         }
         let terminal = polled.shown | self.hear_programs();
         // What a terminal prints while Find looks through it is looked through as it comes.
-        if terminal && matches!(&self.overlay, Overlay::Find(find) if find.pane) {
+        if terminal && matches!(&self.view.overlay, Overlay::Find(find) if find.pane) {
             self.refresh_pane_find();
         }
         for name in std::mem::take(&mut self.dock.ended) {
@@ -4629,12 +4491,12 @@ impl App {
         if !self.review.as_ref().is_some_and(Review::is_proposal) {
             self.review = None;
         }
-        if self.maximized == Some(Maximized::Pane) {
-            self.maximized = None;
+        if self.view.maximized == Some(Maximized::Pane) {
+            self.view.maximized = None;
             self.fit_dock();
         }
         if self.compact() {
-            self.drawer = false;
+            self.view.drawer = false;
         }
         Ok(())
     }
@@ -4644,7 +4506,7 @@ impl App {
         let file = self.relative(path);
         if self.review.as_ref().is_some_and(Review::is_proposal) {
             format!("Opened {file}, behind the proposed change the reviewer has in front")
-        } else if !self.in_front {
+        } else if !self.view.in_front {
             let name = self.workspace.root().file_name().unwrap_or_default();
             let name = name.to_string_lossy();
             format!("Opened {file} in Cellix's workspace {name}, which isn't the one on screen")
@@ -4756,12 +4618,12 @@ impl App {
             old,
             new,
         ));
-        self.drawer = false;
+        self.view.drawer = false;
         self.proposal = Some(Proposal {
             tab,
             reply: call.reply,
         });
-        self.attention = Some("change");
+        self.view.attention = Some("change");
         self.say("Claude Code is proposing a change");
     }
 
@@ -4859,7 +4721,7 @@ impl App {
                 self.code_actions = found;
                 self.show_menu(at, items);
                 // Asked for from the keyboard, so Enter takes the first, as in VS Code.
-                if let Overlay::Menu(menu) = &mut self.overlay {
+                if let Overlay::Menu(menu) = &mut self.view.overlay {
                     menu.selected = Some(0);
                 }
             }
@@ -4872,7 +4734,9 @@ impl App {
             }
             LspEvent::WorkspaceSymbols(query, found) => self.found_in_workspace(&query, found),
             LspEvent::Signature(found) => match found {
-                Some(found) if self.signature_at.is_some() => self.signature = Some(found),
+                Some(found) if self.view.signature_at.is_some() => {
+                    self.view.signature = Some(found)
+                }
                 _ => self.close_signature(),
             },
             LspEvent::InlayHints(path, revision, found) => {
@@ -4896,8 +4760,8 @@ impl App {
                 self.fill_symbol_palette(&path);
             }
             LspEvent::Hover(text) => {
-                if let Some(at) = self.hover_at.take() {
-                    self.hover_info = Some((text, at));
+                if let Some(at) = self.view.hover_at.take() {
+                    self.view.hover_info = Some((text, at));
                 }
             }
             LspEvent::Completion(labels) => {
@@ -4954,7 +4818,7 @@ impl App {
     /// their buffers and stay unsaved, and closed files change on disk.
     fn apply_edits(&mut self, path: &Path, mut edits: Vec<TextEdit>) -> io::Result<()> {
         edits.sort_by_key(|e| std::cmp::Reverse(e.start));
-        let (measure, registry) = (self.measure.clone(), self.registry.clone());
+        let (measure, registry) = (self.view.measure.clone(), self.registry.clone());
         let open = self
             .editors
             .iter_mut()
@@ -5009,9 +4873,9 @@ impl App {
             });
         }
         self.search.show(word, found);
-        self.sidebar_view = SidebarView::Search;
-        self.show_sidebar = true;
-        self.drawer = self.view_drawer();
+        self.view.sidebar_view = SidebarView::Search;
+        self.view.show_sidebar = true;
+        self.view.drawer = self.view_drawer();
     }
 
     /// The word at the caret.
@@ -5166,7 +5030,7 @@ impl App {
                 source: Source::Key,
             });
             let items = complete::rank(&typed, all.collect());
-            self.suggest = (!items.is_empty()).then_some(Suggest {
+            self.view.suggest = (!items.is_empty()).then_some(Suggest {
                 items,
                 selected: 0,
                 from: Some(from),
@@ -5221,7 +5085,7 @@ impl App {
             }
         }
         let items = complete::rank(&typed, all);
-        self.suggest = (!items.is_empty()).then_some(Suggest {
+        self.view.suggest = (!items.is_empty()).then_some(Suggest {
             items,
             selected: 0,
             from: None,
@@ -5245,14 +5109,15 @@ impl App {
     }
 
     fn close_suggestions(&mut self) {
-        self.suggest = None;
+        self.view.suggest = None;
         self.suggest_asked = false;
         self.server_words.clear();
     }
 
     fn accept_suggestion(&mut self, index: usize) {
-        let from = self.suggest.as_ref().and_then(|s| s.from);
+        let from = self.view.suggest.as_ref().and_then(|s| s.from);
         let label = self
+            .view
             .suggest
             .as_ref()
             .and_then(|s| s.items.get(index))
@@ -5265,7 +5130,7 @@ impl App {
 
     /// Handles a key while suggestions show. Returns true if it was theirs.
     fn suggest_key(&mut self, key: KeyEvent) -> bool {
-        let Some(suggest) = &mut self.suggest else {
+        let Some(suggest) = &mut self.view.suggest else {
             return false;
         };
         let count = suggest.items.len();
@@ -5283,26 +5148,26 @@ impl App {
     }
 
     fn suggest_area(&self) -> Option<Rect> {
-        let suggest = self.suggest.as_ref()?;
+        let suggest = self.view.suggest.as_ref()?;
         let editor = self.editors.get(self.active())?;
         let (x, y) = editor.caret_cell(self.focused_area())?;
         let height = suggest.items.len() as u16;
-        let bottom = self.size.1.saturating_sub(1);
+        let bottom = self.view.size.1.saturating_sub(1);
         // A row clear of the caret, so the panel's paint stays off the line being typed.
         let y = if y + 2 + height <= bottom {
             y + 2
         } else {
             y.saturating_sub(height + 1)
         };
-        let x = (x as u16).min(self.size.0.saturating_sub(SUGGEST_WIDTH + 1));
-        Some(Rect::new(x, y, SUGGEST_WIDTH.min(self.size.0), height))
+        let x = (x as u16).min(self.view.size.0.saturating_sub(SUGGEST_WIDTH + 1));
+        Some(Rect::new(x, y, SUGGEST_WIDTH.min(self.view.size.0), height))
     }
 
     fn draw_suggest(&self, grid: &mut Grid) {
-        let (Some(suggest), Some(area)) = (&self.suggest, self.suggest_area()) else {
+        let (Some(suggest), Some(area)) = (&self.view.suggest, self.suggest_area()) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         crate::palette::raised(grid, area, theme);
         for (i, item) in suggest.items.iter().enumerate() {
             let y = area.y + i as u16;
@@ -5312,7 +5177,7 @@ impl App {
                 bg: theme.popup,
                 ..theme.bar
             };
-            let hovered = self.hover.is_some_and(|h| row.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| row.contains(h.0, h.1));
             if hovered && i != suggest.selected {
                 // A menu's hover, as every pointed row is: the quiet button's fill was
                 // lighter than the picked row beside it.
@@ -5384,8 +5249,8 @@ impl App {
     }
 
     fn compact(&self) -> bool {
-        self.size.0 < self.compact_width
-            || (self.size.0 < PAGE_COMPACT_WIDTH && self.on_page_view())
+        self.view.size.0 < self.view.compact_width
+            || (self.view.size.0 < PAGE_COMPACT_WIDTH && self.on_page_view())
     }
 
     /// Whether a page of the app's own stands in the main area: Review, Settings, Project
@@ -5399,13 +5264,13 @@ impl App {
 
     /// Whether the window is laid out to be docked, about as wide as Claude Code leaves it.
     fn docked(&self) -> bool {
-        self.size.0 < DOCK_WIDTH
+        self.view.size.0 < DOCK_WIDTH
     }
 
     /// Whether the sidebar can't stand beside the agent and isn't compact either: 70 to 119
     /// columns with the pane open. A view opened there comes as a drawer over the file.
     fn crowded(&self) -> bool {
-        !self.compact() && self.dock.open && self.size.0 < CROWDED_WIDTH
+        !self.compact() && self.dock.open && self.view.size.0 < CROWDED_WIDTH
     }
 
     /// Whether a view opened now comes as a drawer.
@@ -5415,20 +5280,20 @@ impl App {
 
     /// Whether the sidebar is showing as a drawer over the file.
     fn in_drawer(&self) -> bool {
-        self.drawer && self.view_drawer()
+        self.view.drawer && self.view_drawer()
     }
 
     /// Whether the views run across the top of the sidebar, level with the tabs. They do
     /// wherever there are pictures. Without them an icon is block art two rows tall, so the
     /// views stay down the left edge.
     fn views_on_top(&self) -> bool {
-        !self.measure.in_cells()
+        !self.view.measure.in_cells()
     }
 
     /// The rail down the left edge, where the views are on a terminal without pictures: the
     /// window's left edge, or the pane's right where that stands at the left.
     fn rail(&self) -> Rect {
-        let height = self.size.1.saturating_sub(1);
+        let height = self.view.size.1.saturating_sub(1);
         Rect::new(self.frame_left(), 0, self.rail_width(), height)
     }
 
@@ -5450,18 +5315,21 @@ impl App {
     /// the file. Under the file, or with the window to itself, it stands where it does on the
     /// right, since there's no side to it.
     pub(crate) fn pane_on_left(&self) -> bool {
-        self.pane_side_left() && self.dock.open && self.maximized.is_none() && !self.dock_under()
+        self.pane_side_left()
+            && self.dock.open
+            && self.view.maximized.is_none()
+            && !self.dock_under()
     }
 
     /// The sidebar's width where it stands beside the file, not as a drawer over it.
     fn sidebar_beside(&self) -> Option<u16> {
-        if self.maximized.is_some() || self.compact() || self.crowded() {
+        if self.view.maximized.is_some() || self.compact() || self.crowded() {
             return None;
         }
         // Review uses the explorer's width: side-by-side code needs it more. Source Control
         // stays, since it's what the diff was opened from.
-        let beside = self.review.is_none() || self.sidebar_view == SidebarView::Source;
-        (self.show_sidebar && beside).then(|| self.sidebar_width())
+        let beside = self.review.is_none() || self.view.sidebar_view == SidebarView::Source;
+        (self.view.show_sidebar && beside).then(|| self.sidebar_width())
     }
 
     /// A column of the frame between the pane at the left and the file, where neither the
@@ -5481,7 +5349,7 @@ impl App {
     /// The pane's width beside the file.
     fn pane_width(&self) -> u16 {
         self.dock
-            .width_in(self.size.0.saturating_sub(self.frame_width()))
+            .width_in(self.view.size.0.saturating_sub(self.frame_width()))
     }
 
     /// Where the frame starts: the window's left edge, or the pane's right where that stands
@@ -5565,7 +5433,7 @@ impl App {
     /// where the views went with a sidebar that's closed.
     fn sidebar_button(&self) -> bool {
         let closed = self.views_on_top() && self.sidebar_frame().is_none();
-        self.compact() || ((closed || self.button_at_tabs()) && self.maximized.is_none())
+        self.compact() || ((closed || self.button_at_tabs()) && self.view.maximized.is_none())
     }
 
     /// Whether column `x` of the top row is on the button at the start of the tabs.
@@ -5605,9 +5473,9 @@ impl App {
     fn press_sidebar_button(&mut self) {
         if self.sidebar_area().is_some() {
             self.hide_sidebar();
-        } else if self.maximized.take().is_some() {
+        } else if self.view.maximized.take().is_some() {
             self.fit_dock();
-            self.show_sidebar = true;
+            self.view.show_sidebar = true;
         } else if !self.compact() && self.review.is_some() {
             self.run(Command::ShowSourceControl);
         } else {
@@ -5617,27 +5485,28 @@ impl App {
 
     /// The sidebar's whole column, the views' row included where it's at its top.
     fn sidebar_frame(&self) -> Option<Rect> {
-        if self.maximized.is_some() {
+        if self.view.maximized.is_some() {
             return None;
         }
         let activity = self.rail();
         if self.compact() {
             return self
+                .view
                 .drawer
-                .then_some(Rect::new(0, 0, self.size.0, activity.h));
+                .then_some(Rect::new(0, 0, self.view.size.0, activity.h));
         }
         // Beside an agent, a crowded window gives its room to the two things being compared:
         // a view opened there comes as a drawer over the file, stopping at the pane's edge,
         // and the rail stays where the cell tier has one.
         if self.crowded() {
-            return self.drawer.then(|| {
+            return self.view.drawer.then(|| {
                 let left = activity.right();
-                let height = self.size.1.saturating_sub(1);
+                let height = self.view.size.1.saturating_sub(1);
                 let (right, bottom) = match self.dock_area() {
-                    Some(dock) if self.dock_under() => (self.size.0, dock.y),
-                    Some(_) if self.pane_on_left() => (self.size.0, height),
+                    Some(dock) if self.dock_under() => (self.view.size.0, dock.y),
+                    Some(_) if self.pane_on_left() => (self.view.size.0, height),
                     Some(dock) => (dock.x, height),
-                    None => (self.size.0, height),
+                    None => (self.view.size.0, height),
                 };
                 Rect::new(left, 0, right.saturating_sub(left), bottom)
             });
@@ -5649,11 +5518,10 @@ impl App {
     /// Every sidebar's width, Review's list's too: a quarter of the window within its bounds,
     /// or what its edge was dragged to, which may be wider than the quarter would be.
     fn sidebar_width(&self) -> u16 {
-        match self.sidebar_asked {
+        match self.view.sidebar_asked {
             Some(asked) => asked.clamp(SIDEBAR_MIN_WIDTH, self.sidebar_most()),
-            None => {
-                (self.size.0 / 4).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH.min(self.sidebar_most()))
-            }
+            None => (self.view.size.0 / 4)
+                .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH.min(self.sidebar_most())),
         }
     }
 
@@ -5665,7 +5533,8 @@ impl App {
         } else {
             0
         };
-        self.size
+        self.view
+            .size
             .0
             .saturating_sub(self.rail_width() + crate::dock::MIN_MAIN + pane)
             .max(SIDEBAR_MIN_WIDTH)
@@ -5691,25 +5560,25 @@ impl App {
         let Some(frame) = self.sidebar_frame() else {
             return false;
         };
-        match (mouse.kind, self.drag) {
+        match (mouse.kind, self.view.drag) {
             (MouseKind::Left, _) if self.on_sidebar_edge(mouse.x, mouse.y) => {
-                self.drag = Drag::Sidebar;
-                self.sidebar_guide = None;
+                self.view.drag = Drag::Sidebar;
+                self.view.sidebar_guide = None;
                 true
             }
             (MouseKind::Drag, Drag::Sidebar) => {
-                if self.over_ssh {
-                    self.sidebar_guide = Some(mouse.x.clamp(frame.x, self.size.0));
+                if self.view.over_ssh {
+                    self.view.sidebar_guide = Some(mouse.x.clamp(frame.x, self.view.size.0));
                 } else {
-                    self.sidebar_asked = Some(mouse.x.saturating_sub(frame.x));
+                    self.view.sidebar_asked = Some(mouse.x.saturating_sub(frame.x));
                 }
                 true
             }
             (MouseKind::Up, Drag::Sidebar) => {
-                if let Some(landing) = self.sidebar_guide.take() {
-                    self.sidebar_asked = Some(landing.saturating_sub(frame.x));
+                if let Some(landing) = self.view.sidebar_guide.take() {
+                    self.view.sidebar_asked = Some(landing.saturating_sub(frame.x));
                 }
-                self.drag = Drag::None;
+                self.view.drag = Drag::None;
                 true
             }
             _ => false,
@@ -5719,12 +5588,12 @@ impl App {
     /// The sidebar's edge while it's dragged over SSH, in the accent as the pane's is:
     /// where it would land.
     fn draw_sidebar_drag(&self, grid: &mut Grid) {
-        let (Some(landing), Drag::Sidebar) = (self.sidebar_guide, self.drag) else {
+        let (Some(landing), Drag::Sidebar) = (self.view.sidebar_guide, self.view.drag) else {
             return;
         };
-        let height = self.size.1.saturating_sub(1);
-        let accent = self.theme.accent;
-        if !self.measure.in_cells() {
+        let height = self.view.size.1.saturating_sub(1);
+        let accent = self.view.theme.accent;
+        if !self.view.measure.in_cells() {
             let left = f32::from(landing) - DRAG_LINE / 4.0;
             let line = Bounds::cells(left, 0.0, DRAG_LINE / 2.0, f32::from(height));
             grid.panel(line, 0, Some(accent), None);
@@ -5760,21 +5629,21 @@ impl App {
 
     fn main_area(&self) -> Rect {
         let x = self.main_left();
-        let height = self.size.1.saturating_sub(1);
-        if self.maximized == Some(Maximized::Pane) && self.dock.open {
+        let height = self.view.size.1.saturating_sub(1);
+        if self.view.maximized == Some(Maximized::Pane) && self.dock.open {
             return Rect::new(x, 0, 0, height);
         }
         match self.dock_area() {
             Some(dock) if self.dock_under() => {
-                Rect::new(x, 0, self.size.0.saturating_sub(x), dock.y)
+                Rect::new(x, 0, self.view.size.0.saturating_sub(x), dock.y)
             }
             Some(_) if self.pane_on_left() => {
-                Rect::new(x, 0, self.size.0.saturating_sub(x), height)
+                Rect::new(x, 0, self.view.size.0.saturating_sub(x), height)
             }
             dock => Rect::new(
                 x,
                 0,
-                self.size.0.saturating_sub(x + dock.map_or(0, |a| a.w)),
+                self.view.size.0.saturating_sub(x + dock.map_or(0, |a| a.w)),
                 height,
             ),
         }
@@ -5784,12 +5653,12 @@ impl App {
     /// side, as when it's sharing a terminal with an agent. A short one has no room for that
     /// either, so there the pane takes the window.
     fn dock_under(&self) -> bool {
-        if self.maximized.is_some() {
+        if self.view.maximized.is_some() {
             return false;
         }
-        let room = self.size.0.saturating_sub(self.frame_width());
+        let room = self.view.size.0.saturating_sub(self.frame_width());
         let chosen = self.dock.open && self.dock.under;
-        (chosen || self.dock.too_narrow(room)) && self.size.1 > STACK_HEIGHT
+        (chosen || self.dock.too_narrow(room)) && self.view.size.1 > STACK_HEIGHT
     }
 
     fn tabs_area(&self) -> Rect {
@@ -5830,16 +5699,16 @@ impl App {
         // room for the first tab and its controls even after a manual split.
         let tail = PANE_CLOSE + ACTION_MARGIN + ACTION_END;
         let roomy = [4; PANE_ACTIONS.len()];
-        let spans = if !self.measure.in_cells()
-            && self.size.0 >= 160
-            && self.size.0.saturating_sub(least) >= roomy.iter().sum::<u16>() + tail + 16
+        let spans = if !self.view.measure.in_cells()
+            && self.view.size.0 >= 160
+            && self.view.size.0.saturating_sub(least) >= roomy.iter().sum::<u16>() + tail + 16
         {
             roomy
         } else {
             ACTION_SPANS
         };
         let wide = spans.iter().sum::<u16>() + tail;
-        let Some(start) = self.size.0.checked_sub(wide).filter(|x| *x >= least) else {
+        let Some(start) = self.view.size.0.checked_sub(wide).filter(|x| *x >= least) else {
             return Vec::new();
         };
         let cell = |i: usize| Rect::new(start + spans[..i].iter().sum::<u16>(), 0, spans[i], 1);
@@ -5877,12 +5746,12 @@ impl App {
             // Where the pane's first tab would start, so a stacked pane's icons line up with the
             // files; with pictures a column in, or the chip of the view showing stood 2 px from
             // the sheet's edge.
-            let mut x = self.dock.tabs_start(area) + u16::from(!self.measure.in_cells());
+            let mut x = self.dock.tabs_start(area) + u16::from(!self.view.measure.in_cells());
             for (icon, command, name) in PANE_ACTIONS {
                 let label = self.panel_label(command);
                 let width = ACTION_WIDTH
                     + label.map_or(0, |l| {
-                        self.measure.width(&l, Font::default()).ceil() as u16 + 1
+                        self.view.measure.width(&l, Font::default()).ceil() as u16 + 1
                     });
                 actions.push((Rect::new(x, area.y, width, 1), icon, command, name));
                 x += width;
@@ -5890,7 +5759,7 @@ impl App {
         }
         let toggle = ACTION_MARGIN + ACTION_WIDTH;
         let least = self.main_left() + MENU_BUTTON + PANE_TABS_ROOM;
-        if let Some(x) = self.size.0.checked_sub(toggle).filter(|x| *x >= least) {
+        if let Some(x) = self.view.size.0.checked_sub(toggle).filter(|x| *x >= least) {
             let (icon, command, name) = PANEL_TOGGLE;
             actions.push((Rect::new(x, 0, ACTION_WIDTH, 1), icon, command, name));
         }
@@ -5932,10 +5801,10 @@ impl App {
 
     /// The button that quits Cellix, at the far end of the status bar.
     fn quit_button(&self) -> Option<Rect> {
-        if self.desktop {
+        if self.view.desktop {
             return None;
         }
-        quit_cell(self.size)
+        quit_cell(self.view.size)
     }
 
     /// The pane's tab row: after the frame's column between the sheets, and after the
@@ -5944,7 +5813,7 @@ impl App {
     pub(crate) fn title_of(&self, area: Rect) -> Rect {
         // At the window's left, its row ends at the sheet's edge, where the corner's air is
         // kept as at the window's right.
-        let end = if area.right() >= self.size.0 || self.pane_on_left() {
+        let end = if area.right() >= self.view.size.0 || self.pane_on_left() {
             ACTION_END.min(area.w)
         } else {
             0
@@ -5970,14 +5839,14 @@ impl App {
     fn rail_on(&self, command: Command) -> bool {
         let shown = self.sidebar_area().is_some();
         match command {
-            Command::ToggleSidebar => shown && self.sidebar_view == SidebarView::Explorer,
-            Command::FindInProject => shown && self.sidebar_view == SidebarView::Search,
-            Command::ShowOutline => shown && self.sidebar_view == SidebarView::Outline,
-            Command::ShowAgentContext => shown && self.sidebar_view == SidebarView::Context,
-            Command::ShowTodos => shown && self.sidebar_view == SidebarView::Todos,
-            Command::ShowCompass => shown && self.sidebar_view == SidebarView::Compass,
+            Command::ToggleSidebar => shown && self.view.sidebar_view == SidebarView::Explorer,
+            Command::FindInProject => shown && self.view.sidebar_view == SidebarView::Search,
+            Command::ShowOutline => shown && self.view.sidebar_view == SidebarView::Outline,
+            Command::ShowAgentContext => shown && self.view.sidebar_view == SidebarView::Context,
+            Command::ShowTodos => shown && self.view.sidebar_view == SidebarView::Todos,
+            Command::ShowCompass => shown && self.view.sidebar_view == SidebarView::Compass,
             Command::ShowSourceControl => {
-                self.review.is_some() || (shown && self.sidebar_view == SidebarView::Source)
+                self.review.is_some() || (shown && self.view.sidebar_view == SidebarView::Source)
             }
             Command::OpenSettings => self.settings_page.is_some(),
             _ => false,
@@ -6009,27 +5878,27 @@ impl App {
         let first = actions.iter().filter(|a| a.0.y == 0).map(|a| a.0.x).min();
         let bg = first
             .filter(|x| *x > 0 && *x <= grid.width())
-            .map_or(self.theme.tab.bg, |x| grid.cell(x - 1, 0).style.bg);
+            .map_or(self.view.theme.tab.bg, |x| grid.cell(x - 1, 0).style.bg);
         Style {
             bg,
-            ..self.theme.tab
+            ..self.view.theme.tab
         }
     }
 
     fn draw_pane_actions(&self, grid: &mut Grid) {
         let ground = self.action_ground(grid);
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         // The button that shows a hidden pane stands just where the one that hides it does,
         // half a column left of its cell's middle, with that button's chip: the window with
         // its side in outline, or its foot when the pane stands under the file.
         if let Some(cell) = self.show_pane() {
-            let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             grid.fill(cell, ground);
             if hovered {
                 let wide = crate::dock::BESIDE_LINE_PILL.0;
                 let left = cell.x as f32 + 1.0 - wide / 2.0;
                 let look = (PILL_RADIUS, theme.row_hover);
-                measures::bar_chip(grid, (left, cell.y, wide), look, self.measure.as_ref());
+                measures::bar_chip(grid, (left, cell.y, wide), look, self.view.measure.as_ref());
             }
             let color = if hovered {
                 theme.text.fg
@@ -6052,7 +5921,7 @@ impl App {
             toolbar::draw_icon(grid, (icon, ACTION_ICON), mark, color, ground);
         }
         for (cell, icon, command, _) in self.pane_actions() {
-            let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let on = self.action_on(command);
             // Docked, the panels' icons lead the pane's header, on its ground.
             let ground = if cell.y == 0 { ground } else { theme.tab };
@@ -6093,7 +5962,7 @@ impl App {
                 let wide = ACTION_PILL.0;
                 let left = cell.x as f32 + (cell.w as f32 - wide) / 2.0;
                 let at = (left, cell.y, wide);
-                measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.measure.as_ref());
+                measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.view.measure.as_ref());
             }
             let color = if on || hovered {
                 theme.text.fg
@@ -6165,7 +6034,7 @@ impl App {
 
     /// Rows above the code: tabs, and breadcrumbs when there's room for them.
     fn chrome_rows(&self) -> u16 {
-        if !self.compact() && self.size.1 >= 16 {
+        if !self.compact() && self.view.size.1 >= 16 {
             2
         } else {
             1
@@ -6177,8 +6046,8 @@ impl App {
         let main = self.main_area();
         let rows = self.chrome_rows();
         let (y, h) = (main.y + rows, main.h.saturating_sub(rows));
-        if self.compact() || self.maximized == Some(Maximized::Editor) {
-            let w = if pane == self.focus { main.w } else { 0 };
+        if self.compact() || self.view.maximized == Some(Maximized::Editor) {
+            let w = if pane == self.view.focus { main.w } else { 0 };
             return Rect::new(main.x, y, w, h);
         }
         let count = self.panes.len() as u16;
@@ -6193,22 +6062,22 @@ impl App {
     }
 
     fn focused_area(&self) -> Rect {
-        self.pane_area(self.focus)
+        self.pane_area(self.view.focus)
     }
 
     pub fn take_attention(&mut self) -> Option<&'static str> {
-        self.attention.take()
+        self.view.attention.take()
     }
 
     /// The editor region the wheel just moved, and by how many rows.
     pub fn take_scroll(&mut self) -> Option<(Rect, i32)> {
-        self.scrolled.take()
+        self.view.scrolled.take()
     }
 
     /// Rows one wheel event moves a page by, and whatever else scrolls as a page does: a
     /// line an event in a trackpad's flood, more as a wheel keeps turning (`wheel.rs`).
     pub(crate) fn wheel_step(&mut self, down: bool) -> usize {
-        self.wheel.lines(down, self.clock.now())
+        self.view.wheel.lines(down, self.clock.now())
     }
 
     pub fn handle(&mut self, event: Event) {
@@ -6216,8 +6085,8 @@ impl App {
         // Whether Ctrl is held, for the pointer's link look. A key or a move carries it; a
         // terminal sends nothing when Ctrl alone goes down, so the shape follows at the next.
         match &event {
-            Event::Key(key) => self.ctrl = key.mods.ctrl,
-            Event::Mouse(mouse) => self.ctrl = mouse.mods.ctrl,
+            Event::Key(key) => self.view.ctrl = key.mods.ctrl,
+            Event::Mouse(mouse) => self.view.ctrl = mouse.mods.ctrl,
             _ => {}
         }
         // Ticks and pointer moves aren't the user moving on, so they leave messages up.
@@ -6238,7 +6107,7 @@ impl App {
         }
         let event = self.on_sidebar_heading(event);
         self.follow_rest(&event);
-        let shown = self.maximized.map(|_| self.in_view());
+        let shown = self.view.maximized.map(|_| self.in_view());
         let was_open = self.dock.open;
         let wheel = matches!(
             event,
@@ -6252,7 +6121,7 @@ impl App {
         );
         // Anything else may change the page, and then the two frames don't line up.
         if !passive && !wheel {
-            self.scrolled = None;
+            self.view.scrolled = None;
         }
         // What the person does to a page, as against what a file changing on disk does.
         let had_keys = self.keyboard_editor();
@@ -6267,13 +6136,13 @@ impl App {
             Event::Key(key) => {
                 // Typing into a file takes Find back to it.
                 let typing = matches!(key.key, Key::Char(_)) && !key.mods.ctrl && !key.mods.alt;
-                if typing && matches!(self.overlay, Overlay::None) && !self.dock.focused {
-                    self.pane_pressed = false;
+                if typing && matches!(self.view.overlay, Overlay::None) && !self.dock.focused {
+                    self.view.pane_pressed = false;
                 }
-                self.glance = None;
+                self.view.glance = None;
                 // The keys are for something else now, but a copy's.
                 if self.workflow.keys.command(key) != Some(Command::Copy) {
-                    self.card_selection = None;
+                    self.view.card_selection = None;
                 }
                 self.key(key);
             }
@@ -6285,7 +6154,7 @@ impl App {
             }
             Event::Paste(text) => self.paste(&text),
             Event::Resize(w, h) => {
-                self.size = (w, h);
+                self.view.size = (w, h);
                 self.dock.docked = self.docked();
                 self.agents.docked = self.docked();
             }
@@ -6293,22 +6162,23 @@ impl App {
         }
         // A to-do's dialog comes back once the menu, picker or question its toolbar opened
         // over it is closed, whatever closed it.
-        if matches!(self.overlay, Overlay::None)
-            && let Some(form) = self.todo_under.take()
+        if matches!(self.view.overlay, Overlay::None)
+            && let Some(form) = self.view.todo_under.take()
         {
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
         }
         // A key, a press or a tool that moved a to-do description's caret brings its row
         // into the box's view; the wheel, which moves no caret, scrolls it freely.
-        if matches!(self.overlay, Overlay::TodoForm(_))
-            && let Overlay::TodoForm(mut form) = std::mem::replace(&mut self.overlay, Overlay::None)
+        if matches!(self.view.overlay, Overlay::TodoForm(_))
+            && let Overlay::TodoForm(mut form) =
+                std::mem::replace(&mut self.view.overlay, Overlay::None)
         {
             self.follow_todo_description(&mut form);
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
         }
         // A menu open takes the pointer from what's under it, from the moment it opens.
-        if matches!(self.overlay, Overlay::Menu(_)) {
-            self.hover = None;
+        if matches!(self.view.overlay, Overlay::Menu(_)) {
+            self.view.hover = None;
         }
         self.poll_pan_hint();
         self.keep_in_view(shown);
@@ -6333,7 +6203,7 @@ impl App {
     fn paste(&mut self, text: &str) {
         // A list or a box over everything has the keyboard, so it has what's pasted too,
         // whatever was being written under it.
-        match &mut self.overlay {
+        match &mut self.view.overlay {
             Overlay::Emoji(picker) => {
                 picker.paste(text);
                 return;
@@ -6454,7 +6324,8 @@ impl App {
     /// asked for, in Quick Open and the folder finder, the path that names without what it
     /// was copied with.
     fn paste_into_palette(&mut self, text: &str) {
-        let Overlay::Palette(mut palette) = std::mem::replace(&mut self.overlay, Overlay::None)
+        let Overlay::Palette(mut palette) =
+            std::mem::replace(&mut self.view.overlay, Overlay::None)
         else {
             return;
         };
@@ -6486,9 +6357,9 @@ impl App {
     /// path, which an agent attaches as an image. A kind agents don't read, such as the TIFF a
     /// Mac screenshot can be, is kept as PNG.
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
-        self.asking_clipboard = None;
+        self.view.asking_clipboard = None;
         // Into the comment being written, where it stands on the card once it's sent.
-        if self.dock.draft.is_some() && matches!(self.overlay, Overlay::None) {
+        if self.dock.draft.is_some() && matches!(self.view.overlay, Overlay::None) {
             let folder = self.workspace.root().join(PASTED);
             match keep_pasted(&folder, bytes, mime, true) {
                 Ok(path) => self.attach_picture(&path),
@@ -6500,7 +6371,7 @@ impl App {
             && !self.dock.focused
             && self.dock.draft.is_none()
             && !self.source.focused
-            && matches!(self.overlay, Overlay::None);
+            && matches!(self.view.overlay, Overlay::None);
         let folder = if to_page {
             self.document_folder().join(IMAGE_FOLDER)
         } else {
@@ -6541,7 +6412,7 @@ impl App {
             return;
         }
         if crate::transfer::supported() {
-            self.fetching_pasted = Some(FetchingPasted {
+            self.view.fetching_pasted = Some(FetchingPasted {
                 waiting: paths.into(),
                 got: Vec::new(),
             });
@@ -6570,12 +6441,12 @@ impl App {
 
     /// Asks the terminal for the next file of a paste, into the project's pasted folder.
     fn fetch_next_pasted(&mut self) {
-        let Some(fetch) = &mut self.fetching_pasted else {
+        let Some(fetch) = &mut self.view.fetching_pasted else {
             return;
         };
         let Some(local) = fetch.waiting.pop_front() else {
             let got = std::mem::take(&mut fetch.got);
-            self.fetching_pasted = None;
+            self.view.fetching_pasted = None;
             let shown: Vec<String> = got
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
@@ -6603,7 +6474,7 @@ impl App {
             }
         });
         if let Err(e) = ready {
-            self.fetching_pasted = None;
+            self.view.fetching_pasted = None;
             self.say(format!("Couldn't make {PASTED} for the pasted file: {e}"));
             return;
         }
@@ -6612,7 +6483,7 @@ impl App {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let target = fetch_target(&folder, &name);
-        match self.transfer.receive(local, target, false) {
+        match self.view.transfer.receive(local, target, false) {
             Ok(()) => {
                 self.poll_transfer();
                 self.say(format!(
@@ -6621,7 +6492,7 @@ impl App {
                 ));
             }
             Err(why) => {
-                self.fetching_pasted = None;
+                self.view.fetching_pasted = None;
                 self.say(format!("{why}, so the copied file wasn't pasted"));
             }
         }
@@ -6630,16 +6501,17 @@ impl App {
     fn tick(&mut self) {
         // A terminal that never answered Paste from Clipboard isn't waited for.
         if self
+            .view
             .asking_clipboard
             .is_some_and(|asked| asked.elapsed() > std::time::Duration::from_secs(10))
         {
-            self.asking_clipboard = None;
+            self.view.asking_clipboard = None;
             self.say("Your computer didn't answer: paste the picture instead");
         }
         // A drawer belongs to a compact or crowded window; once the pane closes or the window
         // has room again, the sidebar stands as it did.
-        if self.drawer && !self.view_drawer() {
-            self.drawer = false;
+        if self.view.drawer && !self.view_drawer() {
+            self.view.drawer = false;
         }
         // An agent killed without a word is no longer asking anything.
         for session in self.agents.prune() {
@@ -6884,7 +6756,7 @@ impl App {
     /// Ask's field, the comment being written and the commit message under no overlay; the
     /// box of the overlay that's open; Settings' filter; the Search sidebar's box.
     pub(crate) fn focused_box(&self) -> Option<&TextBox> {
-        let bare = matches!(self.overlay, Overlay::None);
+        let bare = matches!(self.view.overlay, Overlay::None);
         if bare && let Some(field) = self.side.as_ref().and_then(|s| s.field.as_ref()) {
             return Some(field);
         }
@@ -6894,7 +6766,7 @@ impl App {
         if bare && self.source.focused {
             return Some(&self.source.message);
         }
-        match &self.overlay {
+        match &self.view.overlay {
             Overlay::Palette(palette) => return Some(&palette.query),
             Overlay::Prompt(prompt) => return Some(&prompt.input),
             Overlay::Find(find) => return Some(find.field()),
@@ -6934,13 +6806,15 @@ impl App {
     /// commit message's (the ui-expert's review of 13-source-message-select).
     fn sidebar_box_has_keyboard(&self) -> bool {
         let shown = self.sidebar_area().is_some();
-        (self.source.focused && self.sidebar_view == SidebarView::Source)
-            || (shown && self.search.focus.is_some() && self.sidebar_view == SidebarView::Search)
+        (self.source.focused && self.view.sidebar_view == SidebarView::Source)
+            || (shown
+                && self.search.focus.is_some()
+                && self.view.sidebar_view == SidebarView::Search)
     }
 
     /// `focused_box`, to change.
     pub(crate) fn focused_box_mut(&mut self) -> Option<&mut TextBox> {
-        let bare = matches!(self.overlay, Overlay::None);
+        let bare = matches!(self.view.overlay, Overlay::None);
         if bare && self.side.as_ref().is_some_and(|s| s.field.is_some()) {
             return self.side.as_mut().and_then(|s| s.field.as_mut());
         }
@@ -6951,7 +6825,7 @@ impl App {
             return Some(&mut self.source.message);
         }
         if !bare {
-            return match &mut self.overlay {
+            return match &mut self.view.overlay {
                 Overlay::Palette(palette) => Some(&mut palette.query),
                 Overlay::Prompt(prompt) => Some(&mut prompt.input),
                 Overlay::Find(find) => Some(find.field_mut()),
@@ -6987,8 +6861,8 @@ impl App {
     /// unless `clamp`, as a drag that's left it, which goes to the nearest place in it.
     fn box_place(&self, mouse: MouseEvent, clamp: bool) -> Option<usize> {
         let (x, y) = (mouse.x, mouse.y);
-        let bare = matches!(self.overlay, Overlay::None);
-        let measure = &*self.measure;
+        let bare = matches!(self.view.overlay, Overlay::None);
+        let measure = &*self.view.measure;
         if bare && self.side_field_open() {
             return self.side_field_place(mouse, clamp);
         }
@@ -7014,7 +6888,7 @@ impl App {
             return threads::input_place(screen, shown, top, (mouse.fine_x, y), measure, clamp);
         }
         if bare && self.source.focused {
-            if self.sidebar_view != SidebarView::Source {
+            if self.view.sidebar_view != SidebarView::Source {
                 return None;
             }
             let area = self.sidebar_area()?;
@@ -7022,7 +6896,7 @@ impl App {
                 .source
                 .message_place(area, (mouse.fine_x, y), measure, clamp);
         }
-        match &self.overlay {
+        match &self.view.overlay {
             Overlay::Palette(palette) => {
                 let screen = self.palette_screen();
                 let area = Palette::area(screen);
@@ -7040,12 +6914,12 @@ impl App {
                 let (field, switches, _, _) = Self::find_layout(area, find.replaces());
                 if find.in_replace {
                     let row = Rect::new(field.x, area.y + 1, field.w, 1);
-                    let shown = find_replacement(find, &self.theme)?;
+                    let shown = find_replacement(find, &self.view.theme)?;
                     (clamp || row.contains(x, y))
                         .then(|| input_press(row, &shown, mouse.fine_x, measure))
                 } else {
                     let on = field.contains(x, y) && x < switches;
-                    let shown = find_query(find, field, switches, &self.theme);
+                    let shown = find_query(find, field, switches, &self.view.theme);
                     (clamp || on).then(|| input_press(field, &shown, mouse.fine_x, measure))
                 }
             }
@@ -7066,12 +6940,12 @@ impl App {
                 }
                 if let Some(area) = self
                     .sidebar_area()
-                    .filter(|_| self.sidebar_view == SidebarView::Search)
+                    .filter(|_| self.view.sidebar_view == SidebarView::Search)
                 {
                     return self.search.place(
                         area,
                         (mouse.fine_x, y),
-                        (measure, &self.theme),
+                        (measure, &self.view.theme),
                         clamp,
                     );
                 }
@@ -7088,7 +6962,7 @@ impl App {
     fn box_mouse(&mut self, mouse: MouseEvent) -> bool {
         match mouse.kind {
             MouseKind::Left => {
-                self.box_drag = false;
+                self.view.box_drag = false;
                 let Some(at) = self.box_place(mouse, false) else {
                     return false;
                 };
@@ -7102,7 +6976,7 @@ impl App {
                 if let Some(page) = self
                     .settings_page
                     .as_mut()
-                    .filter(|_| matches!(self.overlay, Overlay::None))
+                    .filter(|_| matches!(self.view.overlay, Overlay::None))
                 {
                     page.focus = None;
                 }
@@ -7115,10 +6989,10 @@ impl App {
                     3 => field.select_line_at(at),
                     _ => field.set_caret(at),
                 }
-                self.box_drag = true;
+                self.view.box_drag = true;
                 true
             }
-            MouseKind::Drag if self.box_drag => {
+            MouseKind::Drag if self.view.box_drag => {
                 if let Some(at) = self.box_place(mouse, true)
                     && let Some(field) = self.focused_box_mut()
                 {
@@ -7126,8 +7000,8 @@ impl App {
                 }
                 true
             }
-            MouseKind::Up if self.box_drag => {
-                self.box_drag = false;
+            MouseKind::Up if self.view.box_drag => {
+                self.view.box_drag = false;
                 true
             }
             _ => false,
@@ -7144,7 +7018,7 @@ impl App {
     fn box_vim_key(&mut self, key: KeyEvent) -> bool {
         let wanted = matches!(self.settings.keymap.as_deref(), Some("vim" | "neovim"));
         let writing = self.side_field_open() || self.dock.draft.is_some() || self.source.focused;
-        if !wanted || !writing || !matches!(self.overlay, Overlay::None) {
+        if !wanted || !writing || !matches!(self.view.overlay, Overlay::None) {
             return false;
         }
         let Some(field) = self.focused_box_mut() else {
@@ -7182,7 +7056,7 @@ impl App {
                     field.delete_selection();
                 }
                 self.clipboard.clone_from(&text);
-                self.outgoing_clipboard = Some(text);
+                self.view.outgoing_clipboard = Some(text);
             }
             // After the letter under the caret, as Vim's `p` puts it.
             Command::Paste | Command::PasteLine => {
@@ -7217,7 +7091,7 @@ impl App {
             return false;
         };
         self.clipboard.clone_from(&text);
-        self.outgoing_clipboard = Some(text);
+        self.view.outgoing_clipboard = Some(text);
         if command == Some(Command::Cut) {
             self.key(KeyEvent::plain(Key::Delete));
         }
@@ -7255,7 +7129,7 @@ impl App {
             _ => {
                 draft.text.key_as(key, command);
                 // A name's second colon makes it its emoji, where the screen draws them.
-                let closed = (key.key == Key::Char(':') && self.measure.shows_emoji())
+                let closed = (key.key == Key::Char(':') && self.view.measure.shows_emoji())
                     .then(|| crate::emoji::close_code_in(&mut draft.text))
                     .flatten();
                 if let Some(emoji) = closed {
@@ -7461,14 +7335,15 @@ impl App {
     /// where there are pixels, none on cells, where a row is the least anything moves.
     fn bar_room(&self) -> (f32, (f32, f32)) {
         let Some((wide, row)) = self
+            .view
             .measure
             .cell_pixels()
-            .filter(|_| !self.measure.in_cells())
+            .filter(|_| !self.view.measure.in_cells())
         else {
             return (1.0, (0.0, 0.0));
         };
         let (wide, row) = (wide.max(1) as f32, row.max(1) as f32);
-        let line = row / self.measure.row_air().max(1.0);
+        let line = row / self.view.measure.row_air().max(1.0);
         let (_, tall) = cellix_render::stood(0, cellix_render::units(SELECTION_CHIP.1), row, line);
         let air = measures::LINE_AIR;
         (tall / row, (air / wide, air / row))
@@ -7476,8 +7351,8 @@ impl App {
 
     /// `SELECTION_BAR_AIR` in rows, where there are pixels; none on cells.
     fn bar_air(&self) -> f32 {
-        (self.measure.cell_pixels())
-            .filter(|_| !self.measure.in_cells())
+        (self.view.measure.cell_pixels())
+            .filter(|_| !self.view.measure.in_cells())
             .map_or(0.0, |(_, row)| {
                 measures::SELECTION_BAR_AIR / row.max(1) as f32
             })
@@ -7575,7 +7450,7 @@ impl App {
     /// of something else stands over the first line, a paper's "Abstract", they stand right
     /// under the last line, or beside its end, before anywhere past what's in the way.
     fn selection_bar_at(&self) -> Option<(Rect, Rect, (f32, f32))> {
-        let idle = matches!(self.overlay, Overlay::None) && self.drag != Drag::Text;
+        let idle = matches!(self.view.overlay, Overlay::None) && self.view.drag != Drag::Text;
         let plain = self.review.is_none() && self.settings_page.is_none();
         if !idle || !plain || self.dock.draft.is_some() || self.side_field_open() {
             return None;
@@ -7752,7 +7627,7 @@ impl App {
     /// the one the caret is in or right after, on a page in front with nothing else going on.
     /// None while something is selected, since the selection's own buttons stand there then.
     fn chips_change(&self) -> Option<Change> {
-        let idle = matches!(self.overlay, Overlay::None) && self.drag == Drag::None;
+        let idle = matches!(self.view.overlay, Overlay::None) && self.view.drag == Drag::None;
         let plain = self.review.is_none() && self.settings_page.is_none();
         if !idle || !plain || self.dock.draft.is_some() || self.task_shown() {
             return None;
@@ -7811,7 +7686,7 @@ impl App {
     /// selected instead, and at their lift these stood 5 px under the line over a suggestion
     /// and 31 over its words.
     fn change_chip_lift(&self, over: bool) -> (f32, f32) {
-        let toward = if measures::roomy(self.measure.as_ref()) {
+        let toward = if measures::roomy(self.view.measure.as_ref()) {
             CHANGE_CHIP_LEAN
         } else {
             0.0
@@ -7876,10 +7751,10 @@ impl App {
     /// The columns a button by a selection takes for its words: a column either side where
     /// every letter is a cell, and the room every button has where they're measured.
     fn chip_width(&self, label: &str) -> u16 {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return label.chars().count() as u16 + 2;
         }
-        let wide = self.measure.width(label, Font::default()) + measures::BUTTON_ROOM * 2.0;
+        let wide = self.view.measure.width(label, Font::default()) + measures::BUTTON_ROOM * 2.0;
         // Its letters' room, and the column its edge takes, at the least, so no chip drops
         // its last letter from the screen's text; the paint itself has the whole label.
         (wide.ceil() as u16).max(label.chars().count() as u16 + 1)
@@ -7899,7 +7774,7 @@ impl App {
     /// their shadow on it (108-terminal-ask); and how far along their cells they're painted, so
     /// a box that ends where the selection does ends where it's painted to, not 4 px short.
     fn output_bar_at(&self) -> Option<(Rect, Rect, (f32, f32))> {
-        let idle = matches!(self.overlay, Overlay::None) && self.drag != Drag::Session;
+        let idle = matches!(self.view.overlay, Overlay::None) && self.view.drag != Drag::Session;
         // A terminal keeps its selection after a click elsewhere, as terminals do, but the
         // buttons go with the focus, so they don't stand over the pane while the file is worked on.
         let front = self.dock.open && self.dock.focused && self.dock.front == Front::Session;
@@ -8018,7 +7893,7 @@ impl App {
         // At the selection's end, the box's edge is the end of its cells, where the
         // selection's is, and not the chip's side inside them.
         let at_end = x == wanted && (from.1 != to.1 || wanted > screen.x);
-        let along = if at_end && !self.measure.in_cells() {
+        let along = if at_end && !self.view.measure.in_cells() {
             CHIP_SIDE
         } else {
             0.0
@@ -8033,10 +7908,10 @@ impl App {
     /// How far a line of words reaches over and under its row's middle, in rows: on cells,
     /// the whole row.
     fn words_reach(&self) -> (f32, f32) {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return (0.5, 0.5);
         }
-        let letters = cellix_render::INTERFACE_SIZE / self.measure.row_air().max(1.0);
+        let letters = cellix_render::INTERFACE_SIZE / self.view.measure.row_air().max(1.0);
         (editor::ASCENT * letters, editor::DESCENT * letters)
     }
 
@@ -8080,8 +7955,8 @@ impl App {
         let whole = text.trim().to_string();
         let places = self.places_named(&whole);
         let quote = whole.lines().next().unwrap_or_default().trim().to_string();
-        if ask && self.in_pane {
-            self.outgoing_fill = Some(output_in_prompt(&tab, &command, &places, &whole));
+        if ask && self.view.in_pane {
+            self.view.outgoing_fill = Some(output_in_prompt(&tab, &command, &places, &whole));
             self.say(asked_in_prompt(&quote, 0));
             return;
         }
@@ -8119,7 +7994,7 @@ impl App {
     /// The Ask Agent button on the row of the Problems tab at `y`, when it's a problem, and
     /// that problem.
     fn problem_ask_at(&self, y: u16) -> Option<(Rect, PathBuf, Diagnostic)> {
-        if self.dock.front != Front::Problems || !matches!(self.overlay, Overlay::None) {
+        if self.dock.front != Front::Problems || !matches!(self.view.overlay, Overlay::None) {
             return None;
         }
         let screen = self.problems_screen()?;
@@ -8133,7 +8008,7 @@ impl App {
         };
         // As far from the row's end as the dot is from its start, and as wide as any
         // button with its words.
-        let width = measures::button_cells("Ask Agent", &*self.measure)
+        let width = measures::button_cells("Ask Agent", &*self.view.measure)
             .chars()
             .count() as u16;
         let left = screen.right().saturating_sub(width + 2);
@@ -8161,8 +8036,9 @@ impl App {
             .map(|l| l.trim().to_string())
             .unwrap_or_default();
         let message = problem.message.trim().to_string();
-        if self.in_pane {
-            self.outgoing_fill = Some(problem_in_prompt(&file, line, &message, (first, &code)));
+        if self.view.in_pane {
+            self.view.outgoing_fill =
+                Some(problem_in_prompt(&file, line, &message, (first, &code)));
             let said = message.lines().next().unwrap_or_default();
             self.say(asked_in_prompt(said, line));
             return;
@@ -8187,8 +8063,8 @@ impl App {
 
     /// The button on the picture under the pointer, and the line that picture is on.
     fn picture_comment(&self) -> Option<(Rect, usize)> {
-        let (x, y) = self.hover?;
-        if !matches!(self.overlay, Overlay::None) || self.review.is_some() {
+        let (x, y) = self.view.hover?;
+        if !matches!(self.view.overlay, Overlay::None) || self.review.is_some() {
             return None;
         }
         let pane = self.pane_at(x, y)?;
@@ -8196,7 +8072,7 @@ impl App {
             .editors
             .get(*self.panes.get(pane)?)
             .filter(|e| e.rendered)?;
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return None;
         }
         let area = self.pane_area(pane);
@@ -8245,8 +8121,8 @@ impl App {
         along: f32,
     ) {
         const SIDE: f32 = CHIP_SIDE;
-        let theme = &self.theme;
-        let on_it = self.hover.is_some_and(|h| chip.contains(h.0, h.1));
+        let theme = &self.view.theme;
+        let on_it = self.view.hover.is_some_and(|h| chip.contains(h.0, h.1));
         let words = if main {
             theme.button_text
         } else {
@@ -8264,15 +8140,15 @@ impl App {
         let style = Style {
             fg: words,
             bold: false,
-            painted: !self.measure.in_cells(),
-            bg: if self.measure.in_cells() {
+            painted: !self.view.measure.in_cells(),
+            bg: if self.view.measure.in_cells() {
                 rest
             } else {
                 ground
             },
             ..theme.bar
         };
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             grid.fill(chip, style);
         } else {
             let fill = match (on_it, main) {
@@ -8293,7 +8169,7 @@ impl App {
                 grid.panel(bounds, 20, Some(fill), Some(edge));
             }
             let font = Font::default();
-            let width = self.measure.width(name, font);
+            let width = self.view.measure.width(name, font);
             let x = chip.x as f32 + (chip.w as f32 - width) / 2.0 + along;
             // Its ink in the chip's middle, as a button's words are, so the tail of "Agent"
             // keeps off its edge and "Comment" doesn't stand high: at 0.04 of a row over the
@@ -8343,7 +8219,7 @@ impl App {
                     .panes
                     .iter()
                     .position(|shown| *shown == index)
-                    .unwrap_or(self.focus);
+                    .unwrap_or(self.view.focus);
                 Some(self.pane_area(pane))
             }
             PdfWhere::Dock => self.dock_screen(),
@@ -8425,9 +8301,9 @@ impl App {
     fn view_comment(&self) -> Option<Rect> {
         let screen = self.dock_screen()?;
         let showing = self.dock.front == Front::Pdf && self.dock.pdf.is_some();
-        self.hover.filter(|h| screen.contains(h.0, h.1))?;
+        self.view.hover.filter(|h| screen.contains(h.0, h.1))?;
         let ready = showing && self.dock.pdf_spot.is_some();
-        (ready && matches!(self.overlay, Overlay::None)).then(|| {
+        (ready && matches!(self.view.overlay, Overlay::None)).then(|| {
             let left = screen.right().saturating_sub(COMMENT_WIDTH + 2);
             Rect::new(left, screen.y + VIEW_COMMENT_ROW, COMMENT_WIDTH, 1)
         })
@@ -8445,7 +8321,7 @@ impl App {
     /// picked it centres on the ring, which stands a little under the words' box, so the
     /// buttons stood 12 px over its middle on the picked page (the third look's 171).
     fn pdf_bar_at(&self) -> Option<(Rect, Rect, f32)> {
-        if !matches!(self.overlay, Overlay::None)
+        if !matches!(self.view.overlay, Overlay::None)
             || self.dock.draft.is_some()
             || self.side_field_open()
         {
@@ -8700,7 +8576,7 @@ impl App {
             self.say("No comments on this PDF yet");
             return;
         }
-        let cells = self.measure.in_cells();
+        let cells = self.view.measure.in_cells();
         self.pdf_selected = None;
         let Some(view) = self.pdf_view_at_mut(at) else {
             return;
@@ -8951,24 +8827,24 @@ impl App {
     fn key(&mut self, key: KeyEvent) {
         // The desktop settings link targets this workspace even when a session
         // has keyboard focus. Never send its shortcut to the running program.
-        if self.desktop
+        if self.view.desktop
             && key.mods.ctrl
             && !key.mods.alt
             && !key.mods.shift
             && key.key == Key::Char(',')
         {
-            if matches!(self.overlay, Overlay::None) {
+            if matches!(self.view.overlay, Overlay::None) {
                 self.run(Command::OpenSettings);
             }
             return;
         }
         // Desktop's Copy button must never interrupt a foreground process.
-        if self.desktop
+        if self.view.desktop
             && key.mods.ctrl
             && key.mods.shift
             && !key.mods.alt
             && matches!(key.key, Key::Char('c' | 'C'))
-            && matches!(self.overlay, Overlay::None)
+            && matches!(self.view.overlay, Overlay::None)
         {
             if self.pane_has_keyboard() {
                 if let Some((text, ..)) = self.dock.session().and_then(|s| s.selection()) {
@@ -8981,7 +8857,7 @@ impl App {
             }
             return;
         }
-        if matches!(self.overlay, Overlay::None)
+        if matches!(self.view.overlay, Overlay::None)
             && let Some(cmd @ (Command::NextLayout | Command::PreviousLayout)) =
                 self.workflow.keys.command(key)
         {
@@ -8989,8 +8865,8 @@ impl App {
             return;
         }
         // Esc stops a file transfer under way, before it means anything else.
-        if self.transfer.active() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
-            self.transfer.cancel();
+        if self.view.transfer.active() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
+            self.view.transfer.cancel();
             self.poll_transfer();
             return;
         }
@@ -9009,8 +8885,8 @@ impl App {
         // it does in VS Code's tree, leaving the focused row.
         if key.key == Key::Esc
             && key.mods == Mods::default()
-            && self.tree_pressed
-            && matches!(self.overlay, Overlay::None)
+            && self.view.tree_pressed
+            && matches!(self.view.overlay, Overlay::None)
             && !self.pane_has_keyboard()
             && !self.explorer.chosen.is_empty()
         {
@@ -9023,21 +8899,21 @@ impl App {
         if self.box_vim_key(key) {
             return;
         }
-        if matches!(self.overlay, Overlay::None) && self.side_key(key) {
+        if matches!(self.view.overlay, Overlay::None) && self.side_key(key) {
             return;
         }
-        if matches!(self.overlay, Overlay::None) && self.draft_key(key) {
+        if matches!(self.view.overlay, Overlay::None) && self.draft_key(key) {
             return;
         }
         if self.dock.focused
             && self.dock.showing(Front::Pdf)
-            && matches!(self.overlay, Overlay::None)
+            && matches!(self.view.overlay, Overlay::None)
             && self.preview_key(key)
         {
             return;
         }
         if !self.dock.focused
-            && matches!(self.overlay, Overlay::None)
+            && matches!(self.view.overlay, Overlay::None)
             && self
                 .editors
                 .get(self.active())
@@ -9051,7 +8927,7 @@ impl App {
         }
         // Jupyter's keys, for a notebook: Shift+Enter runs and moves on, Ctrl+Enter stays.
         let in_notebook = !self.dock.focused
-            && matches!(self.overlay, Overlay::None)
+            && matches!(self.view.overlay, Overlay::None)
             && self
                 .editors
                 .get(self.active())
@@ -9066,7 +8942,7 @@ impl App {
         }
         // A helper looked at over the pane has the keys while it's open, as it has the pastes,
         // and not the tab under its card.
-        if self.dock.focused && matches!(self.overlay, Overlay::None) && self.peek.is_none() {
+        if self.dock.focused && matches!(self.view.overlay, Overlay::None) && self.peek.is_none() {
             // The session gets everything but what moves away from it.
             let command = self.workflow.keys.command(key);
             let leaves = matches!(
@@ -9106,7 +8982,7 @@ impl App {
         // written in, Ctrl+W takes the word before the caret, as it does in a shell and in a
         // comment, and leaves the tab under the box be.
         let boxed = matches!(
-            self.overlay,
+            self.view.overlay,
             Overlay::Palette(_)
                 | Overlay::Prompt(_)
                 | Overlay::Find(_)
@@ -9118,12 +8994,12 @@ impl App {
             Some(Command::CloseTab) => !(boxed && crate::field::takes_word(key)),
             _ => false,
         };
-        if !matches!(self.overlay, Overlay::None) && !leaving {
+        if !matches!(self.view.overlay, Overlay::None) && !leaving {
             self.overlay_key(key);
             return;
         }
         if leaving {
-            self.overlay = Overlay::None;
+            self.view.overlay = Overlay::None;
         }
         if self.settings_page.is_some() && self.settings_key(key) {
             return;
@@ -9167,7 +9043,7 @@ impl App {
             }
         }
         if let Some(command) = self.workflow.keys.command(key) {
-            let open = self.suggest.is_some();
+            let open = self.view.suggest.is_some();
             self.run(command);
             match command {
                 Command::Complete => {}
@@ -9198,7 +9074,7 @@ impl App {
     /// call, `)` and Esc put it away, and anything else while it shows asks again, so the
     /// parameter being typed stays right and it goes once the caret leaves the call.
     fn follow_signature(&mut self, typed: Option<char>, command: Option<Command>) {
-        let showing = self.signature_at.is_some();
+        let showing = self.view.signature_at.is_some();
         match (typed, command) {
             (Some(')'), _) | (_, Some(Command::Cancel)) => self.close_signature(),
             (Some('(' | ','), _) => self.ask_signature(),
@@ -9221,15 +9097,15 @@ impl App {
             .editors
             .get(self.active())
             .map_or(0, |e| e.selections.primary().head);
-        match &self.signature_at {
+        match &self.view.signature_at {
             Some((at, _)) if *at == path => {}
-            _ => self.signature_at = Some((path, head)),
+            _ => self.view.signature_at = Some((path, head)),
         }
     }
 
     fn close_signature(&mut self) {
-        self.signature = None;
-        self.signature_at = None;
+        self.view.signature = None;
+        self.view.signature_at = None;
     }
 
     /// The call being typed, over the line, as VS Code shows it: the signature with the
@@ -9239,7 +9115,9 @@ impl App {
         // As wide as VS Code's, about 900 pixels; longer docs wrap.
         const WIDTH: usize = 52;
         const ABOUT: usize = 3;
-        let (Some(signature), Some((path, anchor))) = (&self.signature, &self.signature_at) else {
+        let (Some(signature), Some((path, anchor))) =
+            (&self.view.signature, &self.view.signature_at)
+        else {
             return;
         };
         let Some(editor) = self.editors.get(self.active()) else {
@@ -9254,8 +9132,8 @@ impl App {
         else {
             return;
         };
-        let theme = &self.theme;
-        let (width, height) = self.size;
+        let theme = &self.view.theme;
+        let (width, height) = self.view.size;
         let room = (width as usize).saturating_sub(4).min(WIDTH);
         let overloads = (signature.count > 1)
             .then(|| format!("{} of {}", signature.index + 1, signature.count));
@@ -9275,18 +9153,18 @@ impl App {
                 .collect();
             parameter = name.split(':').next().unwrap_or("").trim().to_string();
             let text = format!("{parameter} — {}", signature.parameter_doc);
-            let lines = crate::threads::wrap(&text, room as f32, &*self.measure);
+            let lines = crate::threads::wrap(&text, room as f32, &*self.view.measure);
             about.extend(lines.into_iter().map(|line| (line, true)));
         }
         let mut quiet = if signature.documentation.is_empty() {
             Vec::new()
         } else {
-            crate::threads::wrap(&signature.documentation, room as f32, &*self.measure)
+            crate::threads::wrap(&signature.documentation, room as f32, &*self.view.measure)
         };
         quiet.truncate(ABOUT);
         about.extend(quiet.into_iter().map(|line| (line, false)));
         // Measured, since on the pixel tiers text is narrower than its cells.
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         let mono = Font {
             mono: true,
             ..Font::default()
@@ -9597,7 +9475,7 @@ impl App {
             [one] => one.clone(),
             many => format!("{} files", many.len()),
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title: format!("Save changes to {what}?"),
             detail: "Your changes will be lost if you don't save them.".to_string(),
             buttons: vec![
@@ -9779,12 +9657,12 @@ impl App {
         };
         match picked.and_then(|i| confirm.buttons.get(i)) {
             Some((_, choice)) => self.choose(choice.clone()),
-            None => self.overlay = Overlay::Confirm(confirm),
+            None => self.view.overlay = Overlay::Confirm(confirm),
         }
     }
 
     fn confirm_area(&self, confirm: &Confirm) -> Rect {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let width = CONFIRM_WIDTH.min(screen.w);
         let height = self.confirm_button_row(confirm) + self.dialog_foot();
         let y = (screen.h / 3).min(screen.h.saturating_sub(height));
@@ -9795,7 +9673,7 @@ impl App {
     /// with a row between only where a button all but fills its row (`card_gap`). A detail
     /// that doesn't fit one row wraps, and the buttons stand under its last line.
     fn confirm_button_row(&self, confirm: &Confirm) -> u16 {
-        let width = CONFIRM_WIDTH.min(self.size.0);
+        let width = CONFIRM_WIDTH.min(self.view.size.0);
         2 + self.confirm_lines(confirm, width).len() as u16 + self.card_gap()
     }
 
@@ -9809,7 +9687,7 @@ impl App {
     /// has room, since its parts are raised to share the air round them
     /// (`measures::dialog_lifts`), and an empty row under it on the terminal's line.
     pub(crate) fn dialog_foot(&self) -> u16 {
-        if measures::roomy(&*self.measure) && !self.measure.in_cells() {
+        if measures::roomy(&*self.view.measure) && !self.view.measure.in_cells() {
             1
         } else {
             2
@@ -9818,8 +9696,8 @@ impl App {
 
     /// Whether the pointer is on a large button at `(x, y)` that's painted `raised` rows up.
     pub(crate) fn over_raised_button(&self, (x, y): (u16, u16), width: u16, raised: f32) -> bool {
-        let (px, py) = self.pointer;
-        self.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
+        let (px, py) = self.view.pointer;
+        self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
     /// Each button as (cells, x), laid out from the right edge.
@@ -9829,7 +9707,7 @@ impl App {
         let mut placed = Vec::new();
         for (label, _) in confirm.buttons.iter().rev() {
             // The same room in each, which only a measured width gives proportional text.
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
             placed.push((cells, x));
             x = x.saturating_sub(BUTTON_GAP);
@@ -9839,10 +9717,11 @@ impl App {
     }
 
     fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.confirm_area(confirm);
         popup(grid, area, theme);
-        let (lift, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.measure);
+        let (lift, raise) =
+            measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
         let words = grid.painted_so_far();
         let base = Style {
             fg: theme.text.fg,
@@ -9913,7 +9792,7 @@ impl App {
     fn overlay_key(&mut self, key: KeyEvent) {
         // Ctrl+V pastes into a list's field or a box, as it does into a file.
         let boxed = matches!(
-            self.overlay,
+            self.view.overlay,
             Overlay::Palette(_)
                 | Overlay::Prompt(_)
                 | Overlay::Find(_)
@@ -9925,7 +9804,7 @@ impl App {
             self.paste(&text);
             return;
         }
-        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
+        let overlay = std::mem::replace(&mut self.view.overlay, Overlay::None);
         match overlay {
             Overlay::Palette(mut palette) => match key.key {
                 Key::Esc => self.restore_symbol_origin(),
@@ -9936,10 +9815,10 @@ impl App {
                         Some(Item::NewFolder(_, _, crate::folders::Making::Cant(_)))
                     ) =>
                 {
-                    self.overlay = Overlay::Palette(palette);
+                    self.view.overlay = Overlay::Palette(palette);
                 }
                 Key::Enter if palette.toggle_new_option() => {
-                    self.overlay = Overlay::Palette(palette);
+                    self.view.overlay = Overlay::Palette(palette);
                 }
                 Key::Enter if palette.folders.is_some() => match palette.folder_item() {
                     Ok(item) => self.pick(Some(item)),
@@ -9947,14 +9826,14 @@ impl App {
                 },
                 Key::Enter => self.pick_at(palette.current().cloned(), palette.place),
                 key if palette.navigate(key) => {
-                    self.overlay = Overlay::Palette(palette);
+                    self.view.overlay = Overlay::Palette(palette);
                     self.preview_symbol();
                 }
                 // The field is a text box like any other: letters go in at the caret, and
                 // the arrows, Home, End and the deletes do what they do everywhere.
                 _ => match palette.key(key) {
                     true => self.palette_typed(palette),
-                    false => self.overlay = Overlay::Palette(palette),
+                    false => self.view.overlay = Overlay::Palette(palette),
                 },
             },
             Overlay::Prompt(mut prompt) => match key.key {
@@ -9964,7 +9843,7 @@ impl App {
                 // End, the moves by word and the deletes do what they do everywhere.
                 _ => {
                     prompt.input.line_key(key);
-                    self.overlay = Overlay::Prompt(prompt);
+                    self.view.overlay = Overlay::Prompt(prompt);
                 }
             },
             Overlay::Find(find) => self.find_key(find, key),
@@ -9977,7 +9856,7 @@ impl App {
                 Key::Enter => self.insert_table(picker.size),
                 other => {
                     picker.key(other);
-                    self.overlay = Overlay::TablePicker(picker);
+                    self.view.overlay = Overlay::TablePicker(picker);
                 }
             },
             Overlay::Math(mut panel) => match key.key {
@@ -9985,7 +9864,7 @@ impl App {
                 Key::Enter => self.insert_math(panel.selected),
                 other => {
                     panel.key(other);
-                    self.overlay = Overlay::Math(panel);
+                    self.view.overlay = Overlay::Math(panel);
                 }
             },
             Overlay::Emoji(mut picker) => match key.key {
@@ -9997,19 +9876,19 @@ impl App {
                 }
                 // What edits its field, as in any box; else a letter with Ctrl or Alt is
                 // nothing here.
-                _ if picker.edit(key) => self.overlay = Overlay::Emoji(picker),
+                _ if picker.edit(key) => self.view.overlay = Overlay::Emoji(picker),
                 Key::Char(_) if key.mods.ctrl || key.mods.alt => {
-                    self.overlay = Overlay::Emoji(picker);
+                    self.view.overlay = Overlay::Emoji(picker);
                 }
                 other => {
                     picker.key(other);
-                    self.overlay = Overlay::Emoji(picker);
+                    self.view.overlay = Overlay::Emoji(picker);
                 }
             },
             Overlay::Menu(mut menu) => match menu.key(key.key) {
                 MenuOutcome::Chose(action) => self.menu_action(action),
                 MenuOutcome::Outside => {}
-                MenuOutcome::Stay => self.overlay = Overlay::Menu(menu),
+                MenuOutcome::Stay => self.view.overlay = Overlay::Menu(menu),
             },
             Overlay::None => {}
         }
@@ -10038,12 +9917,12 @@ impl App {
             }
             Key::Tab | Key::BackTab if find.replace.is_some() => find.in_replace = !find.in_replace,
             Key::Enter if find.in_replace && key.mods.alt => {
-                self.overlay = Overlay::Find(find);
+                self.view.overlay = Overlay::Find(find);
                 self.replace_in_file(true);
                 return;
             }
             Key::Enter if find.in_replace => {
-                self.overlay = Overlay::Find(find);
+                self.view.overlay = Overlay::Find(find);
                 self.replace_in_file(false);
                 return;
             }
@@ -10053,7 +9932,7 @@ impl App {
             // Either field is a box like any other, and what's found follows the query.
             _ => searched = find.key(key),
         }
-        self.overlay = Overlay::Find(find);
+        self.view.overlay = Overlay::Find(find);
         if searched {
             self.search_file();
         } else {
@@ -10063,7 +9942,7 @@ impl App {
 
     /// Replaces the match in view and moves to the next, or replaces every one, as one edit.
     fn replace_in_file(&mut self, all: bool) {
-        let Overlay::Find(find) = &self.overlay else {
+        let Overlay::Find(find) = &self.view.overlay else {
             return;
         };
         let with = find.replace.clone().unwrap_or_default();
@@ -10124,7 +10003,7 @@ impl App {
             start + replacement.chars().count()
         };
         let text = editor.buffer.text();
-        if let Overlay::Find(find) = &mut self.overlay {
+        if let Overlay::Find(find) = &mut self.view.overlay {
             find.search(&text, from);
         }
         if all {
@@ -10140,7 +10019,7 @@ impl App {
             return;
         };
         let text = session.lines().join("\n");
-        if let Overlay::Find(find) = &mut self.overlay {
+        if let Overlay::Find(find) = &mut self.view.overlay {
             find.search(&text, 0);
             find.current = find.matches.len().saturating_sub(1);
         }
@@ -10154,7 +10033,7 @@ impl App {
             return;
         };
         let text = session.lines().join("\n");
-        if let Overlay::Find(find) = &mut self.overlay {
+        if let Overlay::Find(find) = &mut self.view.overlay {
             let on = find.selected();
             let newest = find.current + 1 >= find.matches.len();
             find.search(&text, 0);
@@ -10168,7 +10047,7 @@ impl App {
 
     /// Marks what Find found in the terminal tab in front, and brings the one it's on into view.
     fn show_pane_match(&mut self) {
-        let Overlay::Find(find) = &self.overlay else {
+        let Overlay::Find(find) = &self.view.overlay else {
             return;
         };
         let (matches, current) = (find.matches.clone(), find.current);
@@ -10231,7 +10110,7 @@ impl App {
                     stretch(self.task_area()),
                     rows.last().copied().unwrap_or(0),
                     &self.task_context(),
-                    &self.theme,
+                    &self.view.theme,
                 )
             }),
         }
@@ -10268,7 +10147,7 @@ impl App {
                 rect
             }
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         match looked {
             Looked::Pane => {
                 if let (Some(area), Some(screen), Some(panel)) =
@@ -10301,7 +10180,7 @@ impl App {
         for part in 0..parts.len() {
             self.looked_scroll(looked, part, 0);
         }
-        let mut grid = Grid::new(self.size.0, LIST_ROWS, self.theme.sidebar);
+        let mut grid = Grid::new(self.view.size.0, LIST_ROWS, self.view.theme.sidebar);
         self.looked_draw(&mut grid, looked, true);
         let (mut rows, mut counts) = (Vec::new(), Vec::new());
         for (rect, ..) in self.looked_parts(looked, true, &[]) {
@@ -10323,11 +10202,11 @@ impl App {
     /// Searches the screen Find is on for the query as it stands: all it holds, each part
     /// from its top.
     fn search_list(&mut self) {
-        let Overlay::Find(find) = &self.overlay else {
+        let Overlay::Find(find) = &self.view.overlay else {
             return;
         };
         let (rows, parts) = self.looked_rows(find.looked);
-        if let Overlay::Find(find) = &mut self.overlay {
+        if let Overlay::Find(find) = &mut self.view.overlay {
             find.search(&rows.join("\n"), 0);
             find.rows = rows;
             find.parts = parts;
@@ -10339,7 +10218,7 @@ impl App {
     /// way down where it goes that far. Each part scrolls in its own rows, so the place is
     /// found by looking.
     fn show_list_match(&mut self) {
-        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
+        let overlay = std::mem::replace(&mut self.view.overlay, Overlay::None);
         if let Overlay::Find(find) = &overlay
             && let Some((part, ..)) = find.listed_matches().get(find.current)
         {
@@ -10350,7 +10229,8 @@ impl App {
                 // The row the match shows on with the part scrolled to `top`, if it shows.
                 let shows = |app: &mut Self, top: usize| -> Option<u16> {
                     app.looked_scroll(looked, part, top);
-                    let mut grid = Grid::new(app.size.0, app.size.1, app.theme.sidebar);
+                    let mut grid =
+                        Grid::new(app.view.size.0, app.view.size.1, app.view.theme.sidebar);
                     app.looked_draw(&mut grid, looked, false);
                     let on = app.listed_marks(&grid, find).into_iter().find(|m| m.3);
                     on.map(|(y, ..)| y)
@@ -10381,7 +10261,7 @@ impl App {
                 self.looked_scroll(looked, part, best.map_or(was, |(_, top)| top));
             }
         }
-        self.overlay = overlay;
+        self.view.overlay = overlay;
     }
 
     /// Each match in view on the screen Find is on, as it's drawn on `grid`: its row, its
@@ -10442,19 +10322,19 @@ impl App {
         for (y, x, w, on) in self.listed_marks(grid, find) {
             // The one Find is on is the blue, ringed where there are pixels, as in a file.
             let (color, ring) = if on {
-                (self.theme.current_match(), Some(self.theme.focus))
+                (self.view.theme.current_match(), Some(self.view.theme.focus))
             } else {
-                (self.theme.found, None)
+                (self.view.theme.found, None)
             };
             let spot = Rect::new(x, y, w, 1);
             // One or the other: painted letters aren't over their cells, so a mark on the
             // cells too would show beside them. Code is its cells' own letters in pixels too.
-            let painted = !self.measure.in_cells() && grid.cell(x, y).style.painted;
+            let painted = !self.view.measure.in_cells() && grid.cell(x, y).style.painted;
             if painted {
                 self.mark_painted(grid, spot, (color, ring));
             } else {
                 grid.set_style(spot, |style| Style { bg: color, ..style });
-                if let Some(ring) = ring.filter(|_| !self.measure.in_cells()) {
+                if let Some(ring) = ring.filter(|_| !self.view.measure.in_cells()) {
                     let shape = Bounds::cells(f32::from(x), f32::from(y), f32::from(w), 1.0);
                     grid.panel(shape, 4, None, Some(ring));
                 }
@@ -10488,7 +10368,7 @@ impl App {
             if (*y - row).abs() > unit / 2 {
                 continue;
             }
-            let wide = |text: &str| self.measure.width(text, *font);
+            let wide = |text: &str| self.view.measure.width(text, *font);
             let right = *x as f32 / unit as f32;
             let left = if *align_right {
                 right - wide(text)
@@ -10526,21 +10406,21 @@ impl App {
         // What the status bar painted is moved later with the bar's row, by its place in the
         // paint, which the mark has just moved along: left as it was, the pane's foot line
         // went down with the bar and the bar's last words stayed.
-        let (from, to) = self.status_paint.get();
+        let (from, to) = self.view.status_paint.get();
         if index <= from {
-            self.status_paint.set((from + 1, to + 1));
+            self.view.status_paint.set((from + 1, to + 1));
         } else if index < to {
-            self.status_paint.set((from, to + 1));
+            self.view.status_paint.set((from, to + 1));
         }
     }
 
     /// Searches the open file for the query as it stands.
     fn search_file(&mut self) {
-        if matches!(&self.overlay, Overlay::Find(find) if find.listed) {
+        if matches!(&self.view.overlay, Overlay::Find(find) if find.listed) {
             self.search_list();
             return;
         }
-        if matches!(&self.overlay, Overlay::Find(find) if find.pane) {
+        if matches!(&self.view.overlay, Overlay::Find(find) if find.pane) {
             self.search_pane();
             return;
         }
@@ -10550,24 +10430,24 @@ impl App {
         };
         let from = editor.selections.primary().start();
         let text = editor.buffer.text();
-        if let Overlay::Find(find) = &mut self.overlay {
+        if let Overlay::Find(find) = &mut self.view.overlay {
             find.search(&text, from);
         }
         self.show_match();
     }
 
     fn show_match(&mut self) {
-        if matches!(&self.overlay, Overlay::Find(find) if find.listed) {
+        if matches!(&self.view.overlay, Overlay::Find(find) if find.listed) {
             self.show_list_match();
             return;
         }
-        if matches!(&self.overlay, Overlay::Find(find) if find.pane) {
+        if matches!(&self.view.overlay, Overlay::Find(find) if find.pane) {
             self.show_pane_match();
             return;
         }
         let area = self.focused_area();
         let index = self.active();
-        let Overlay::Find(find) = &self.overlay else {
+        let Overlay::Find(find) = &self.view.overlay else {
             return;
         };
         let (matches, selected) = (find.matches.clone(), find.selected());
@@ -10598,7 +10478,7 @@ impl App {
         // The last press was on the side pane and a list is in front of it: Find looks
         // through all that list holds. Review and the Task page are looked through the same
         // way when one of them is what's showing.
-        let on_list = self.pane_pressed
+        let on_list = self.view.pane_pressed
             && !self.in_session()
             && self.dock.open
             && self.pane_scroll().is_some();
@@ -10614,7 +10494,7 @@ impl App {
             None
         };
         if let Some(looked) = looked {
-            self.overlay = Overlay::Find(Find {
+            self.view.overlay = Overlay::Find(Find {
                 listed: true,
                 looked,
                 ..Find::default()
@@ -10635,7 +10515,7 @@ impl App {
                     self.dock.focused = false;
                 }
                 None => {
-                    self.overlay = Overlay::Find(Find {
+                    self.view.overlay = Overlay::Find(Find {
                         pane: true,
                         ..Find::default()
                     });
@@ -10652,7 +10532,7 @@ impl App {
             .selected_text()
             .filter(|text| !text.contains('\n'))
             .unwrap_or_default();
-        self.overlay = Overlay::Find(Find {
+        self.view.overlay = Overlay::Find(Find {
             query: TextBox::new(query),
             ..Find::default()
         });
@@ -10660,13 +10540,13 @@ impl App {
     }
 
     fn find_bar(&self) -> Rect {
-        let replacing = matches!(&self.overlay, Overlay::Find(f) if f.replace.is_some());
+        let replacing = matches!(&self.view.overlay, Overlay::Find(f) if f.replace.is_some());
         self.find_bar_for(replacing)
     }
 
     /// Whether Find looks through what's in the pane.
     fn find_on_pane(&self) -> bool {
-        matches!(&self.overlay, Overlay::Find(find)
+        matches!(&self.view.overlay, Overlay::Find(find)
             if find.pane || (find.listed && find.looked == Looked::Pane))
     }
 
@@ -10704,8 +10584,8 @@ impl App {
 
     /// One of the Find bar's icon buttons, with a wash under the pointer and a lit chip when on.
     fn find_button(&self, grid: &mut Grid, cell: Rect, icon: Icon, lit: bool) {
-        let theme = &self.theme;
-        let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
+        let theme = &self.view.theme;
+        let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
         let chip = Bounds::inset(cell, 0.1, 0.1);
         if lit {
             grid.panel(chip, 14, Some(theme.pick), Some(theme.focus));
@@ -10727,7 +10607,7 @@ impl App {
     }
 
     fn draw_find(&self, grid: &mut Grid, find: &Find) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.find_bar_for(find.replace.is_some());
         // A pane narrower than the bar leaves a column or two of what's under it either
         // side, and the ends of a terminal's line stuck out of it: those are cleared. Before
@@ -10765,7 +10645,7 @@ impl App {
             grid,
             line,
             &find_query(find, line, switches, theme),
-            &*self.measure,
+            &*self.view.measure,
             theme,
         );
         let base = Style {
@@ -10778,17 +10658,17 @@ impl App {
             grid,
             (switches, area.y),
             find.options,
-            self.hover,
+            self.view.hover,
             Style {
                 bg: theme.input,
                 ..base
             },
             theme,
-            self.measure.as_ref(),
+            self.view.measure.as_ref(),
         );
         grid.label(count_x + 1, area.y, &find.count_label(), base, first);
         // On the line of the words in the box beside it, which are raised.
-        grid.drop_last(-crate::measures::field_lift(self.measure.as_ref()));
+        grid.drop_last(-crate::measures::field_lift(self.view.measure.as_ref()));
         let mut x = first;
         for icon in FIND_BUTTONS {
             self.find_button(grid, Rect::new(x, area.y, FIND_BUTTON, 1), icon, false);
@@ -10796,7 +10676,7 @@ impl App {
         }
         if let Some(text) = find_replacement(find, theme) {
             let row = Rect::new(line.x, area.y + 1, line.w, 1);
-            input(grid, row, &text, &*self.measure, theme);
+            input(grid, row, &text, &*self.view.measure, theme);
             let mut x = row.right() + 1;
             for icon in [Icon::Replace, Icon::ReplaceAll] {
                 self.find_button(grid, Rect::new(x, area.y + 1, FIND_BUTTON, 1), icon, false);
@@ -10813,17 +10693,18 @@ impl App {
         let chevron = find.replaces();
         let (field, switches, _, first) = Self::find_layout(area, chevron);
         let row = Rect::new(field.x, area.y + 1, field.w, 1);
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         if field.contains(x, y) && x < switches {
             let at = input_press(
                 field,
-                &find_query(&find, field, switches, &self.theme),
+                &find_query(&find, field, switches, &self.view.theme),
                 mouse.fine_x,
                 measure,
             );
             find.query.set_caret(at);
         }
-        if let Some(text) = find_replacement(&find, &self.theme).filter(|_| row.contains(x, y)) {
+        if let Some(text) = find_replacement(&find, &self.view.theme).filter(|_| row.contains(x, y))
+        {
             let at = input_press(row, &text, mouse.fine_x, measure);
             if let Some(with) = &mut find.replace {
                 with.set_caret(at);
@@ -10836,13 +10717,13 @@ impl App {
                 None => Some(TextBox::default()),
             };
             find.in_replace = find.replace.is_some() && !find.query.is_empty();
-            self.overlay = Overlay::Find(find);
+            self.view.overlay = Overlay::Find(find);
             return;
         }
         if find.replace.is_some() && y == area.y + 1 && area.contains(x, y) {
             let buttons = field.right() + 1;
             find.in_replace = true;
-            self.overlay = Overlay::Find(find);
+            self.view.overlay = Overlay::Find(find);
             if x >= buttons && x < buttons + 2 * FIND_BUTTON {
                 self.replace_in_file(x >= buttons + FIND_BUTTON);
             }
@@ -10850,7 +10731,7 @@ impl App {
         }
         if y == area.y && x >= switches && x < switches + SWITCHES_WIDTH {
             find.options.flip(((x - switches) / 3) as usize);
-            self.overlay = Overlay::Find(find);
+            self.view.overlay = Overlay::Find(find);
             self.search_file();
             return;
         }
@@ -10864,7 +10745,7 @@ impl App {
             if area.contains(x, y) && y == area.y {
                 find.in_replace = false;
             }
-            self.overlay = Overlay::Find(find);
+            self.view.overlay = Overlay::Find(find);
             return;
         };
         find.current = find.current.min(find.matches.len());
@@ -10892,9 +10773,9 @@ impl App {
             Some(Item::NewBranch) => self.ask("New branch", PromptAction::NewBranch),
             // A picture for a to-do's description: its path from the project's top, which is
             // where the description's Markdown is read from.
-            Some(Item::Image(path, _, _)) if self.todo_under.is_some() => {
+            Some(Item::Image(path, _, _)) if self.view.todo_under.is_some() => {
                 let link = self.relative(&path).replace(std::path::MAIN_SEPARATOR, "/");
-                if let Some(form) = self.todo_under.as_mut() {
+                if let Some(form) = self.view.todo_under.as_mut() {
                     form.description.insert_block(&format!("![]({link})"), 2);
                 }
             }
@@ -10982,7 +10863,7 @@ impl App {
                 .map(|(i, name)| Item::SavedLayout(format!("Layout: {name}"), i)),
         );
         let keys = crate::keys::shortcuts(&self.settings.keybindings);
-        self.overlay = Overlay::Palette(Palette::new(items).with_keys(&keys));
+        self.view.overlay = Overlay::Palette(Palette::new(items).with_keys(&keys));
     }
 
     /// Picks a row of Quick Open and, where a place was typed after the file's name, as in
@@ -11126,7 +11007,7 @@ impl App {
         // this to; one given other words keeps its caret as far from their end.
         let field = palette.query.clone();
         self.list_for_typed(palette);
-        if let Overlay::Palette(now) = &mut self.overlay {
+        if let Overlay::Palette(now) = &mut self.view.overlay {
             if now.query == field {
                 now.query = field;
             } else {
@@ -11142,23 +11023,23 @@ impl App {
                 let query = palette.query.clone();
                 self.quick_open();
                 if let Overlay::Palette(mut files) =
-                    std::mem::replace(&mut self.overlay, Overlay::None)
+                    std::mem::replace(&mut self.view.overlay, Overlay::None)
                 {
                     files.query = query;
                     self.seek(&mut files);
                     files.refresh();
-                    self.overlay = Overlay::Palette(files);
+                    self.view.overlay = Overlay::Palette(files);
                 }
             }
             Some('#') => {
                 palette.refresh();
                 let typed = palette.typed().to_string();
-                self.overlay = Overlay::Palette(palette);
+                self.view.overlay = Overlay::Palette(palette);
                 self.ask_workspace(&typed);
             }
             Some(_) => {
                 palette.refresh();
-                self.overlay = Overlay::Palette(palette);
+                self.view.overlay = Overlay::Palette(palette);
                 self.preview_symbol();
             }
             None if palette.quick && palette.query.starts_with('@') => {
@@ -11174,7 +11055,7 @@ impl App {
             None if palette.quick && palette.query.starts_with('>') => {
                 let typed = palette.query.clone();
                 self.command_palette();
-                if let Overlay::Palette(commands) = &mut self.overlay {
+                if let Overlay::Palette(commands) = &mut self.view.overlay {
                     commands.prefix = Some('>');
                     commands.quick = true;
                     commands.query = typed;
@@ -11186,7 +11067,7 @@ impl App {
                     self.seek(&mut palette);
                 }
                 palette.refresh();
-                self.overlay = Overlay::Palette(palette);
+                self.view.overlay = Overlay::Palette(palette);
             }
         }
     }
@@ -11219,7 +11100,7 @@ impl App {
             }
             _ => palette.status = Some("No language server for this file".to_string()),
         }
-        self.overlay = Overlay::Palette(palette);
+        self.view.overlay = Overlay::Palette(palette);
         if let Some(path) = path {
             self.fill_symbol_palette(&path);
         }
@@ -11238,7 +11119,7 @@ impl App {
         if self.servers.is_empty() {
             palette.status = Some("No language server running".to_string());
         }
-        self.overlay = Overlay::Palette(palette);
+        self.view.overlay = Overlay::Palette(palette);
         self.ask_workspace(typed);
     }
 
@@ -11251,7 +11132,7 @@ impl App {
             client.workspace_symbols(typed);
         }
         self.workspace_found = (typed.to_string(), Vec::new());
-        if let Overlay::Palette(palette) = &mut self.overlay {
+        if let Overlay::Palette(palette) = &mut self.view.overlay {
             palette.status = Some("Searching…".to_string());
         }
     }
@@ -11259,7 +11140,7 @@ impl App {
     /// Adds what one server found to Go to Symbol in the workspace, if it's still for what's
     /// typed there.
     fn found_in_workspace(&mut self, query: &str, found: Vec<Symbol>) {
-        let Overlay::Palette(palette) = &mut self.overlay else {
+        let Overlay::Palette(palette) = &mut self.view.overlay else {
             return;
         };
         if palette.prefix != Some('#')
@@ -11313,7 +11194,7 @@ impl App {
         let Some(found) = self.symbols.get(path) else {
             return;
         };
-        let Overlay::Palette(palette) = &mut self.overlay else {
+        let Overlay::Palette(palette) = &mut self.view.overlay else {
             return;
         };
         if palette.prefix != Some('@') {
@@ -11345,7 +11226,7 @@ impl App {
     /// Moves the file to the symbol picked out in Go to Symbol, its name selected, as VS Code
     /// does while you choose.
     fn preview_symbol(&mut self) {
-        let Overlay::Palette(palette) = &self.overlay else {
+        let Overlay::Palette(palette) = &self.view.overlay else {
             return;
         };
         let Some(Item::Symbol(symbol)) = palette.current().filter(|_| palette.prefix == Some('@'))
@@ -11354,7 +11235,7 @@ impl App {
         };
         let (line, column) = (symbol.line, symbol.column);
         let area = self.focused_area();
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         if let Some(editor) = self.editor_mut() {
             let at = editor.buffer.position(line, column);
             let (start, end) = editor.buffer.word_at(at);
@@ -11418,7 +11299,7 @@ impl App {
                 self.say(format!("On {name}"));
             }
             Err(reason) => {
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: format!("Couldn't switch to {name}"),
                     detail: reason,
                     buttons: vec![("OK", Choice::Cancel)],
@@ -11443,16 +11324,16 @@ impl App {
         items.sort_by_key(|i| !matches!(i, Item::Branch(_, when) if when == "current"));
         items.push(Item::Gap);
         items.push(Item::NewBranch);
-        self.overlay = Overlay::Palette(Palette::asking(items, "Switch branch"));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Switch branch"));
     }
 
     fn finish_prompt(&mut self, prompt: Prompt) {
         let name = prompt.input.trim();
         let result = match &prompt.action {
             // The description's link and picture: in its Markdown, not a page's.
-            PromptAction::Link | PromptAction::Image if self.todo_under.is_some() => {
+            PromptAction::Link | PromptAction::Image if self.view.todo_under.is_some() => {
                 let link = matches!(prompt.action, PromptAction::Link);
-                if let Some(form) = self.todo_under.as_mut().filter(|_| !name.is_empty()) {
+                if let Some(form) = self.view.todo_under.as_mut().filter(|_| !name.is_empty()) {
                     if link {
                         form.description.make_link(name);
                     } else {
@@ -11632,10 +11513,10 @@ impl App {
                 | Command::ShowTodos
                 | Command::ShowCompass
         );
-        if sidebar && self.maximized.take().is_some() {
+        if sidebar && self.view.maximized.take().is_some() {
             self.fit_dock();
             if command == Command::ToggleSidebar {
-                self.show_sidebar = true;
+                self.view.show_sidebar = true;
                 return;
             }
         }
@@ -11654,7 +11535,7 @@ impl App {
                     (0, 0)
                 };
                 if desktop + others > 0 {
-                    self.overlay = Overlay::Confirm(Confirm {
+                    self.view.overlay = Overlay::Confirm(Confirm {
                         title: if desktop > 0 {
                             "Cellix Desktop is also showing this workspace".to_string()
                         } else {
@@ -11675,7 +11556,7 @@ impl App {
                     buttons.push(("Keep Running", Choice::KeepRunning));
                 }
                 buttons.push(("Stop and Quit", Choice::Stop));
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: "Stop what's running?".to_string(),
                     detail: self.quit_detail(can_keep),
                     buttons,
@@ -11826,11 +11707,11 @@ impl App {
                     Some(_) => None,
                     None => {
                         let left = self.rail().right() + self.sidebar_width();
-                        let room = self.size.0.saturating_sub(left);
+                        let room = self.view.size.0.saturating_sub(left);
                         if !self.compact() && room >= crate::review::MIN_SIDE_BY_SIDE {
                             self.search.focus = None;
-                            self.show_sidebar = true;
-                            self.sidebar_view = SidebarView::Source;
+                            self.view.show_sidebar = true;
+                            self.view.sidebar_view = SidebarView::Source;
                             self.source_age = 0;
                             // Read now, so the two lists agree from the first frame.
                             self.source.entries =
@@ -11855,7 +11736,7 @@ impl App {
             Command::GoForward => self.travel(false),
             Command::ReplaceInFile => {
                 self.open_find();
-                if let Overlay::Find(find) = &mut self.overlay {
+                if let Overlay::Find(find) = &mut self.view.overlay {
                     find.in_replace = !find.query.is_empty();
                     find.replace = Some(TextBox::default());
                 }
@@ -12084,7 +11965,7 @@ impl App {
             }
             Command::SaveLayout => self.ask("Save layout", PromptAction::SaveLayout(true, false)),
             Command::ManageLayouts => {
-                self.maximized = None;
+                self.view.maximized = None;
                 self.settings_page = None;
                 self.run(Command::OpenSettings);
                 if let Some(page) = &mut self.settings_page {
@@ -12106,9 +11987,9 @@ impl App {
             Command::OpenSettings => {
                 let closing = self.settings_page.is_some();
                 if !closing {
-                    if self.desktop {
-                        if self.maximized == Some(Maximized::Pane) {
-                            self.maximized = None;
+                    if self.view.desktop {
+                        if self.view.maximized == Some(Maximized::Pane) {
+                            self.view.maximized = None;
                             self.fit_dock();
                         }
                         self.dock.focused = false;
@@ -12117,7 +11998,7 @@ impl App {
                 }
                 self.settings_page = (!closing).then(|| {
                     let mut page = SettingsPage::new(Found::look(&self.machine));
-                    page.desktop = self.desktop;
+                    page.desktop = self.view.desktop;
                     page
                 });
                 self.refresh_layouts();
@@ -12127,7 +12008,7 @@ impl App {
                 self.refresh_shortcuts();
                 if !closing {
                     self.review = None;
-                    self.drawer = false;
+                    self.view.drawer = false;
                 }
             }
             Command::SwitchBranch => self.switch_branch_list(),
@@ -12179,7 +12060,7 @@ impl App {
                     .editors
                     .get(self.active())
                     .and_then(|e| e.caret_cell(area));
-                self.hover_at = caret.map(|(x, y)| (x as u16, y));
+                self.view.hover_at = caret.map(|(x, y)| (x as u16, y));
                 self.lsp_request(command);
             }
             Command::FormatDocument => self.format_document(),
@@ -12212,9 +12093,9 @@ impl App {
             Command::ShowSourceControl => {
                 self.search.focus = None;
                 self.review = None;
-                self.sidebar_view = SidebarView::Source;
-                self.show_sidebar = true;
-                self.drawer = self.view_drawer();
+                self.view.sidebar_view = SidebarView::Source;
+                self.view.show_sidebar = true;
+                self.view.drawer = self.view_drawer();
                 self.source_age = 0;
                 self.source.refresh(self.workspace.root());
             }
@@ -12265,9 +12146,9 @@ impl App {
             Command::ShowOutline => {
                 self.search.focus = None;
                 self.review = None;
-                self.sidebar_view = SidebarView::Outline;
-                self.show_sidebar = true;
-                self.drawer = self.view_drawer();
+                self.view.sidebar_view = SidebarView::Outline;
+                self.view.show_sidebar = true;
+                self.view.drawer = self.view_drawer();
             }
             Command::SplitPane if self.compact() => self.say("Not enough room to split"),
             Command::Save => self.save(),
@@ -12276,9 +12157,9 @@ impl App {
             Command::PreviousTab => self.cycle_tab(-1),
             Command::SplitPane => {
                 self.panes.push(self.active());
-                self.focus = self.panes.len() - 1;
+                self.view.focus = self.panes.len() - 1;
             }
-            Command::FocusNextPane => self.focus = (self.focus + 1) % self.panes.len(),
+            Command::FocusNextPane => self.view.focus = (self.view.focus + 1) % self.panes.len(),
             Command::QuickOpen => self.quick_open(),
             Command::GoToSymbol => self.go_to_symbol(""),
             Command::GoToWorkspaceSymbol => self.workspace_symbol(""),
@@ -12359,7 +12240,7 @@ impl App {
     fn pane_browser(&self) -> Option<Vec<String>> {
         let chosen = self.settings.browser.as_ref().and_then(|c| c.first());
         let wanted = chosen.is_none_or(|program| program.ends_with("terminal-browser"));
-        self.measure.cell_pixels().and(wanted.then(|| {
+        self.view.measure.cell_pixels().and(wanted.then(|| {
             let program = chosen.map_or("terminal-browser", String::as_str);
             vec![program.to_string(), "open".into(), "--no-merge".into()]
         }))
@@ -12451,7 +12332,7 @@ impl App {
                 if !opens_a_page(&command) {
                     return Err("Cellix runs only terminal-browser's pages in its side pane".into());
                 }
-                if self.measure.cell_pixels().is_none() {
+                if self.view.measure.cell_pixels().is_none() {
                     return Err(
                         "Cellix can't show pages in its side pane here, as this terminal \
                                 doesn't show pictures; `cellix open <url>` has the machine's \
@@ -12571,28 +12452,38 @@ impl App {
     fn dock_area(&self) -> Option<Rect> {
         if self.agents_layout() {
             let rail = self.agents_rail();
-            return Some(Rect::new(rail, 1, self.size.0 - rail, self.size.1 - 2));
+            return Some(Rect::new(
+                rail,
+                1,
+                self.view.size.0 - rail,
+                self.view.size.1 - 2,
+            ));
         }
         let left = self.main_left();
-        let height = self.size.1.saturating_sub(1);
-        match self.maximized {
+        let height = self.view.size.1.saturating_sub(1);
+        match self.view.maximized {
             Some(Maximized::Editor) => return None,
             Some(Maximized::Pane) if self.dock.open => {
-                return Some(Rect::new(left, 0, self.size.0.saturating_sub(left), height));
+                return Some(Rect::new(
+                    left,
+                    0,
+                    self.view.size.0.saturating_sub(left),
+                    height,
+                ));
             }
             _ => {}
         }
         if self.dock_under() {
             let rows = self.dock.height.unwrap_or(height * STACK_SHARE / 100);
             let rows = rows.clamp(STACK_LEAST, height - STACK_LEAST);
-            let room = self.size.0.saturating_sub(left);
+            let room = self.view.size.0.saturating_sub(left);
             return Some(Rect::new(left, height - rows, room, rows));
         }
         let width = self.pane_width();
         let x = if self.pane_on_left() {
             0
         } else {
-            self.size.0 - width
+            self.view.size.0 - width
         };
         (width > 0).then(|| Rect::new(x, 0, width, height))
     }
@@ -12600,7 +12491,7 @@ impl App {
     /// How far into the pane's first column its sheet starts, where there are pictures:
     /// half the frame's column beside the file, none under it, where it shares the file's.
     fn pane_edge(&self) -> f32 {
-        if self.measure.in_cells() || self.dock_under() {
+        if self.view.measure.in_cells() || self.dock_under() {
             0.0
         } else {
             SHEET_EDGE
@@ -13214,7 +13105,7 @@ impl App {
                     } else {
                         format!("{shown} matches; Enter opens one")
                     });
-                    self.overlay = Overlay::Palette(Palette::asking(
+                    self.view.overlay = Overlay::Palette(Palette::asking(
                         items,
                         "Find in every turn · Enter opens one",
                     ));
@@ -13338,11 +13229,11 @@ impl App {
 
     pub(crate) fn request_desktop_quit(&mut self, keep: bool) -> bool {
         let (can_keep, has_jobs, _) = self.desktop_work();
-        if !self.desktop
+        if !self.view.desktop
             || self.quit
             || (keep && has_jobs && !can_keep)
             || !matches!(
-                self.overlay,
+                self.view.overlay,
                 Overlay::None | Overlay::Palette(_) | Overlay::Menu(_) | Overlay::Find(_)
             )
         {
@@ -13404,7 +13295,7 @@ impl App {
         #[cfg(unix)]
         if let Some(showing) = cellix_agent::route::showing(self.workspace.root()) {
             // This window is one of them.
-            return if self.desktop {
+            return if self.view.desktop {
                 (showing.desktop.saturating_sub(1), showing.terminal)
             } else {
                 (showing.desktop, showing.terminal.saturating_sub(1))
@@ -13588,7 +13479,7 @@ impl App {
         }
         // Left with the window, the pane takes it again, once there's something in it.
         if std::mem::take(&mut self.kept_maximized) && self.dock.open {
-            self.maximized = Some(Maximized::Pane);
+            self.view.maximized = Some(Maximized::Pane);
             self.dock.focused |= self.pane_takes_keys();
             self.fit_dock();
         }
@@ -13672,8 +13563,8 @@ impl App {
     /// is (`card_lead`): two columns in and capped, the install and logout cards stood 24 px
     /// from the pane's left and 33 from its right.
     fn corner_frame(&self, wide: u16) -> (u16, u16) {
-        let width = wide.min(self.size.0.saturating_sub(4));
-        let x = self.size.0.saturating_sub(width + 2);
+        let width = wide.min(self.view.size.0.saturating_sub(4));
+        let x = self.view.size.0.saturating_sub(width + 2);
         // The pane at the left leaves the corner to the file.
         match self.dock_area().filter(|_| !self.pane_on_left()) {
             Some(dock) if !self.dock_under() && x + width > dock.x => {
@@ -13692,7 +13583,7 @@ impl App {
     fn linger_area(&self) -> Rect {
         let (x, width) = self.linger_frame();
         let height = self.linger_detail().len() as u16 + 5 + 2 * self.card_gap();
-        let end = self.corner_card_end(x, self.size.1.saturating_sub(2));
+        let end = self.corner_card_end(x, self.view.size.1.saturating_sub(2));
         Rect::new(x, end.saturating_sub(height), width, height)
     }
 
@@ -13729,7 +13620,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, label)| {
-                let cells = measures::button_cells(label, &*self.measure);
+                let cells = measures::button_cells(label, &*self.view.measure);
                 let at = x;
                 let gap = match labels.get(i + 1) {
                     None => 0,
@@ -13758,7 +13649,7 @@ impl App {
     /// is then 16 px from the pane's lines, and over the file its words stood 32 px in where
     /// over the pane they stood 24 (the release review of next). Nothing on cells.
     fn card_lead(&self, _area: Rect) -> f32 {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             0.0
         } else {
             PANE_CARD_LEAD
@@ -13771,7 +13662,7 @@ impl App {
     /// review of next), and from `CARD_INSET` alone they kept 22 px of ground where the words
     /// kept 24. Nothing on cells, where the words and the buttons are both two columns in.
     fn card_button_nudge(&self) -> f32 {
-        measures::columns(Self::card_room(), &*self.measure)
+        measures::columns(Self::card_room(), &*self.view.measure)
             .map_or(0.0, |inset| (2.0 - inset).max(0.0))
     }
 
@@ -13812,7 +13703,7 @@ impl App {
     /// foot against 16 px at its sides (0.11.0's release check, P6). A press lands where it's
     /// painted (`card_at`). Nothing on cells or on the terminal's line.
     fn card_drop(&self, area: Rect, last: measures::DialogLast) -> f32 {
-        let Some((wide, tall)) = self.measure.cell_pixels() else {
+        let Some((wide, tall)) = self.view.measure.cell_pixels() else {
             return 0.0;
         };
         if !self.corner_cards_stand() || tall == 0 {
@@ -13820,7 +13711,7 @@ impl App {
         }
         let (wide, tall) = (wide as f32, tall as f32);
         let sheet = self.card_sheet(area);
-        let line = measures::line_pixels(&*self.measure);
+        let line = measures::line_pixels(&*self.view.measure);
         let (_, foot) = self.card_ends(last, self.card_lead(area));
         let side = f32::from(sheet.right().saturating_sub(area.right())) * wide - line;
         let rows = f32::from(sheet.bottom().saturating_sub(area.bottom()));
@@ -13832,7 +13723,7 @@ impl App {
     /// Whether a card in a sheet's corner stands over the sheet's foot (`card_drop`): where
     /// there are pictures and a row has room.
     fn corner_cards_stand(&self) -> bool {
-        let measure = self.measure.as_ref();
+        let measure = self.view.measure.as_ref();
         !measure.in_cells() && measure.cell_pixels().is_some() && measures::roomy(measure)
     }
 
@@ -13855,8 +13746,8 @@ impl App {
         area: Rect,
         (lead, last, drop): (f32, measures::DialogLast, f32),
     ) {
-        let theme = &self.theme;
-        let plain = self.measure.in_cells();
+        let theme = &self.view.theme;
+        let plain = self.view.measure.in_cells();
         let lead = if plain { 0.0 } else { lead };
         let base = Style {
             fg: theme.text.fg,
@@ -13933,13 +13824,13 @@ impl App {
     /// Moved to the nearest whole pixel where the cell's size is known, so the lines along its
     /// top and bottom are as sharp as its sides'.
     fn card_ends(&self, last: measures::DialogLast, lead: f32) -> (f32, f32) {
-        let parts = measures::card_parts(last, self.card_side(lead), self.measure.as_ref());
+        let parts = measures::card_parts(last, self.card_side(lead), self.view.measure.as_ref());
         let (top, bottom) = match parts {
             Some((_, top, bottom)) => (top, bottom),
-            None if measures::roomy(self.measure.as_ref()) => CARD_EDGE,
+            None if measures::roomy(self.view.measure.as_ref()) => CARD_EDGE,
             None => (CARD_TOP, CARD_BOTTOM),
         };
-        match self.measure.cell_pixels() {
+        match self.view.measure.cell_pixels() {
             Some((_, tall)) if tall > 0 => {
                 let tall = tall as f32;
                 ((top * tall).round() / tall, (bottom * tall).round() / tall)
@@ -13961,7 +13852,7 @@ impl App {
     /// buttons where a row has room (`measures::card_parts`); nothing on the terminal's line,
     /// where an empty row parts them. The words and a command's box move together with it.
     fn card_lift(&self, last: measures::DialogLast, lead: f32) -> f32 {
-        let parts = measures::card_parts(last, self.card_side(lead), self.measure.as_ref());
+        let parts = measures::card_parts(last, self.card_side(lead), self.view.measure.as_ref());
         parts.map_or(0.0, |(lift, ..)| lift)
     }
 
@@ -13969,7 +13860,7 @@ impl App {
     /// line, where a button all but fills its row, and none on a row with room, where it
     /// stands in air of its own. A whole empty row there was 50 px of nothing in a card.
     fn card_gap(&self) -> u16 {
-        u16::from(!measures::roomy(self.measure.as_ref()))
+        u16::from(!measures::roomy(self.view.measure.as_ref()))
     }
 
     /// A card's row of buttons, the first the one to press, on a card dropped `drop` rows under
@@ -13981,7 +13872,7 @@ impl App {
         placed: &[(String, u16)],
         (labels, filled): (&[&str], Option<usize>),
     ) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let base = Style {
             fg: theme.text.fg,
             bg: theme.popup,
@@ -13996,9 +13887,9 @@ impl App {
             // its rightmost button.
             let first = filled == Some(i);
             let width = cells.chars().count() as u16;
-            let (px, py) = self.pointer;
+            let (px, py) = self.view.pointer;
             let at = (px - nudge, py - drop);
-            let hovered = self.hover.is_some() && on_large_button((*x, y), width, at);
+            let hovered = self.view.hover.is_some() && on_large_button((*x, y), width, at);
             // A quiet button stands a step further off what's behind it when pointed at, as
             // every one that isn't the main one does.
             let quiet = theme.quiet_button(theme.popup);
@@ -14025,7 +13916,7 @@ impl App {
         if !self.offering_linger() {
             return;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.linger_area();
         self.draw_card(grid, area, measures::DialogLast::Control);
         let words = grid.painted_so_far();
@@ -14054,7 +13945,7 @@ impl App {
             bg: theme.input,
             ..base
         };
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             grid.fill(
                 Rect::new(area.x + 2, row, area.w.saturating_sub(4), 1),
                 well,
@@ -14064,7 +13955,7 @@ impl App {
             // Taller than its row on the terminal's line, with an empty row either side of
             // it. Where rows have room there are none, and it's a control in its own row:
             // taller, it stood on the buttons under it.
-            let (over, tall) = if measures::roomy(self.measure.as_ref()) {
+            let (over, tall) = if measures::roomy(self.view.measure.as_ref()) {
                 (-0.06, 0.88)
             } else {
                 (0.1, 1.2)
@@ -14073,8 +13964,8 @@ impl App {
             // with the command `COMMAND_PADDING` into it: 12 px outside the words, it ran 22 px
             // past the buttons once they stood at the right.
             let lead = self.card_lead(area);
-            let inset = measures::columns(Self::card_room(), &*self.measure).unwrap_or(2.0);
-            let pad = measures::columns(COMMAND_PADDING, &*self.measure).unwrap_or(0.0);
+            let inset = measures::columns(Self::card_room(), &*self.view.measure).unwrap_or(2.0);
+            let pad = measures::columns(COMMAND_PADDING, &*self.view.measure).unwrap_or(0.0);
             let left = f32::from(area.x) + lead + inset;
             let bounds = Bounds::cells(
                 left,
@@ -14141,7 +14032,7 @@ impl App {
             Some("Copy Command") => {
                 let command = crate::linger::command(&user);
                 self.clipboard = command.clone();
-                self.outgoing_clipboard = Some(command);
+                self.view.outgoing_clipboard = Some(command);
                 self.say("Copied. Run it in a terminal here, then disconnect as you like");
             }
             Some("Not Now") => self.linger = Linger::Settled,
@@ -14269,7 +14160,7 @@ impl App {
         let (mut x, mut row) = (start, 0);
         let mut placed: Vec<(String, u16, u16, Revive)> = Vec::new();
         for (label, choice) in buttons.iter().rev() {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             let width = cells.chars().count() as u16;
             // They end inside the card's words, two columns short of its edge.
             if x > start && x + width > end {
@@ -14318,7 +14209,7 @@ impl App {
     /// Whether the pointer is over a large button painted at `(x, y)`, `width` cells wide:
     /// anywhere it's painted, as a click there would take it.
     fn over_button(&self, (x, y): (u16, u16), width: u16) -> bool {
-        self.hover.is_some() && on_large_button((x, y), width, self.pointer)
+        self.view.hover.is_some() && on_large_button((x, y), width, self.view.pointer)
     }
 
     fn draw_stopped(&self, grid: &mut Grid) {
@@ -14327,7 +14218,7 @@ impl App {
         else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         // What it last showed stays readable, but dimmed, so it doesn't look alive.
         if let Some(screen) = self.dock_screen() {
             // Dimmed as far as the quiet text's colour and no further: at 150 its words
@@ -14383,7 +14274,9 @@ impl App {
     /// Breaks text into lines that fit `width` cells, by words.
     fn wrap(&self, text: &str, width: f32) -> Vec<String> {
         let font = Font::default();
-        wrap_words(text, width, &|line: &str| self.measure.width(line, font))
+        wrap_words(text, width, &|line: &str| {
+            self.view.measure.width(line, font)
+        })
     }
 
     /// Acts on the card of the session showing: resumes it, starts it fresh, or closes it.
@@ -14619,15 +14512,15 @@ impl App {
 
     /// Whether a question is waiting for an answer, as before quitting.
     pub fn asking(&self) -> bool {
-        matches!(self.overlay, Overlay::Confirm(_))
+        matches!(self.view.overlay, Overlay::Confirm(_))
     }
 
     pub fn theme(&self) -> &Theme {
-        &self.theme
+        &self.view.theme
     }
 
     pub fn measure(&self) -> Rc<dyn Measure> {
-        self.measure.clone()
+        self.view.measure.clone()
     }
 
     /// Opens the folder finder: suggestions first, and the folders inside a path as it's
@@ -14654,12 +14547,12 @@ impl App {
                 .collect()
         };
         let picker = crate::folders::Picker::new(root, self.home.clone(), running);
-        self.overlay = Overlay::Palette(picker.palette());
+        self.view.overlay = Overlay::Palette(picker.palette());
     }
 
     /// Pixels in a cell, for programs that draw pictures.
     fn cell_size(&self) -> CellPixels {
-        let cell = self.measure.cell_pixels().unwrap_or_default();
+        let cell = self.view.measure.cell_pixels().unwrap_or_default();
         (cell.0 as u16, cell.1 as u16)
     }
 
@@ -14670,8 +14563,8 @@ impl App {
         let screen = self.dock_screen()?;
         // At the window's left, its last column is as far from the sheet's edge as at the
         // window's right it is from the corner.
-        let edge = screen.right() >= self.size.0 || self.pane_on_left();
-        let air = u16::from(!self.measure.in_cells() && edge);
+        let edge = screen.right() >= self.view.size.0 || self.pane_on_left();
+        let air = u16::from(!self.view.measure.in_cells() && edge);
         Some((screen.w.saturating_sub(air).max(1), screen.h))
     }
 
@@ -14681,7 +14574,7 @@ impl App {
             let cell = self.cell_size();
             // A helper with no tab has the size peek gives it, not the pane's.
             let groups = self.group_rects();
-            let air = !self.measure.in_cells();
+            let air = !self.view.measure.in_cells();
             let agents = self.agents_layout();
             let inside: Vec<Rect> = groups.iter().map(|(_, r)| self.program_rect(*r)).collect();
             for session in self.dock.sessions.iter_mut().filter(|s| s.tabbed) {
@@ -14695,14 +14588,15 @@ impl App {
                             return (inside[at].w.max(1), inside[at].h);
                         }
                         (
-                            r.w.saturating_sub(1 + u16::from(air && r.right() >= self.size.0))
+                            r.w.saturating_sub(1 + u16::from(air && r.right() >= self.view.size.0))
                                 .max(1),
                             r.h.saturating_sub(1),
                         )
                     });
                 session.resize(actual, cell);
             }
-            if let (Some(view), Some(cell)) = (&mut self.dock.pdf, self.measure.cell_pixels()) {
+            if let (Some(view), Some(cell)) = (&mut self.dock.pdf, self.view.measure.cell_pixels())
+            {
                 view.fit((screen.w, screen.h), cell);
             }
         }
@@ -14715,11 +14609,11 @@ impl App {
         let under = self.dock_under();
         let left = self.pane_on_left();
         let asked = if under {
-            self.size.1.saturating_sub(y + 1)
+            self.view.size.1.saturating_sub(y + 1)
         } else if left {
             x
         } else {
-            self.size.0.saturating_sub(x)
+            self.view.size.0.saturating_sub(x)
         };
         let was = (self.dock.width, self.dock.height);
         if under {
@@ -14742,7 +14636,7 @@ impl App {
     /// The pane's edge while it's dragged, in the accent as VS Code's is: where it stands,
     /// or over SSH where it would land.
     fn draw_dock_drag(&self, grid: &mut Grid) {
-        if self.drag != Drag::Dock {
+        if self.view.drag != Drag::Dock {
             return;
         }
         let Some(area) = self.dock_area() else {
@@ -14755,9 +14649,9 @@ impl App {
             (false, true) => area.right(),
             (false, false) => area.x,
         };
-        let at = self.dock_guide.map_or(edge, |(landing, _)| landing);
-        let accent = self.theme.accent;
-        if !self.measure.in_cells() {
+        let at = self.view.dock_guide.map_or(edge, |(landing, _)| landing);
+        let accent = self.view.theme.accent;
+        if !self.view.measure.in_cells() {
             let line = if under {
                 let top = f32::from(at) - DRAG_LINE / 2.0;
                 Bounds::cells(f32::from(area.x), top, f32::from(area.w), DRAG_LINE)
@@ -14844,7 +14738,7 @@ impl App {
             return;
         }
         let name = self.dock.sessions[index].name.clone();
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title: format!("Stop {name}?"),
             detail: "What it's doing will stop.".to_string(),
             buttons: vec![
@@ -14858,7 +14752,7 @@ impl App {
     /// Sets the side pane as wide as dragging its edge would, for a picture of it at a width.
     /// As wide as the sidebar's edge is dragged, for pictures of what a wide one holds.
     pub fn set_sidebar_width(&mut self, columns: u16) {
-        self.sidebar_asked = Some(columns);
+        self.view.sidebar_asked = Some(columns);
     }
 
     pub fn set_pane_width(&mut self, columns: u16) {
@@ -14875,44 +14769,48 @@ impl App {
             return false;
         };
         let (x, y) = (mouse.x, mouse.y);
-        if self.drag == Drag::Cards && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
+        if self.view.drag == Drag::Cards && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
             if mouse.kind == MouseKind::Up {
-                self.drag = Drag::None;
+                self.view.drag = Drag::None;
             } else if let (Some(screen), Some((anchor, _, mark))) =
-                (self.dock_panel(), self.card_selection)
+                (self.dock_panel(), self.view.card_selection)
                 && let Some(spot) = self.card_spot(screen, mouse, Some(anchor))
             {
-                self.card_selection = Some((anchor, spot, mark));
+                self.view.card_selection = Some((anchor, spot, mark));
             }
             return true;
         }
-        let dragging = matches!(self.drag, Drag::Dock | Drag::Session);
-        if mouse.kind == MouseKind::Drag && self.drag == Drag::Dock {
+        let dragging = matches!(self.view.drag, Drag::Dock | Drag::Session);
+        if mouse.kind == MouseKind::Drag && self.view.drag == Drag::Dock {
             // A step of a live resize lays both sides out again, which is every row's
             // picture sent once more: about a first paint a step, where a scrolled line is
             // a thirtieth of that. Over SSH that shows as the edge jumping after the
             // pointer, so there the line alone follows it and the sides are laid out
             // once, when it's let go.
-            if self.over_ssh {
-                self.dock_guide = Some(self.dock_landing(x, y));
+            if self.view.over_ssh {
+                self.view.dock_guide = Some(self.dock_landing(x, y));
                 return true;
             }
             if self.dock_under() {
-                self.dock.height = Some(self.size.1.saturating_sub(y + 1));
+                self.dock.height = Some(self.view.size.1.saturating_sub(y + 1));
             } else if self.pane_on_left() {
                 self.dock.width = Some(x);
             } else {
-                self.dock.width = Some(self.size.0.saturating_sub(x));
+                self.dock.width = Some(self.view.size.0.saturating_sub(x));
             }
 
             self.fit_dock();
             return true;
         }
         if mouse.kind == MouseKind::Up && dragging {
-            self.autoscroll = None;
+            self.view.autoscroll = None;
             // Only the drag that held the line lets it go: a line left by one that never
             // ended mustn't be applied by the next thing released.
-            let held = self.dock_guide.take().filter(|_| self.drag == Drag::Dock);
+            let held = self
+                .view
+                .dock_guide
+                .take()
+                .filter(|_| self.view.drag == Drag::Dock);
             if let Some((_, asked)) = held {
                 if self.dock_under() {
                     self.dock.height = Some(asked);
@@ -14921,19 +14819,19 @@ impl App {
                 }
                 self.fit_dock();
             }
-            let was = std::mem::replace(&mut self.drag, Drag::None);
+            let was = std::mem::replace(&mut self.view.drag, Drag::None);
             if was == Drag::Session {
                 self.dock_session_mouse(mouse);
             }
             return true;
         }
-        if mouse.kind == MouseKind::Drag && self.drag == Drag::Session {
+        if mouse.kind == MouseKind::Drag && self.view.drag == Drag::Session {
             self.dock_session_mouse(mouse);
             // Held past the top or bottom of its screen, the scrollback scrolls that way.
             let screen = self.dock_screen().unwrap_or_default();
             let (row, past) = past_edge(screen, mouse);
-            let held = self.autoscroll;
-            self.autoscroll = past.map(|past| Autoscroll {
+            let held = self.view.autoscroll;
+            self.view.autoscroll = past.map(|past| Autoscroll {
                 x: mouse.fine_x,
                 row,
                 past,
@@ -14942,7 +14840,7 @@ impl App {
             });
             return true;
         }
-        let in_preview = matches!(self.drag, Drag::Preview | Drag::PreviewBar(_));
+        let in_preview = matches!(self.view.drag, Drag::Preview | Drag::PreviewBar(_));
         if in_preview && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
             self.preview_mouse(mouse);
             return true;
@@ -14950,8 +14848,8 @@ impl App {
         // The line between the two sides is easy to miss, so the column before it counts.
         let on_edge = self.on_dock_edge(x, y);
         if on_edge && mouse.kind == MouseKind::Left {
-            self.drag = Drag::Dock;
-            self.dock_guide = None;
+            self.view.drag = Drag::Dock;
+            self.view.dock_guide = None;
             return true;
         }
         if !area.contains(x, y) {
@@ -15120,7 +15018,7 @@ impl App {
                 let threads = (threads.as_slice(), draft, agent.as_str(), resolved, view);
                 let top = self.dock.tops.of(Front::Comments);
                 let at = (x, y, mouse.fine_y);
-                let hit = threads::hit(screen, threads, top, at, &*self.measure);
+                let hit = threads::hit(screen, threads, top, at, &*self.view.measure);
                 let on_words = matches!(hit, Some(ThreadHit::Open(_)))
                     && self.card_spot(screen, mouse, None).is_some();
                 match hit {
@@ -15136,7 +15034,7 @@ impl App {
                     // Every emoji, in a panel dropping from under the buttons that send what's
                     // written: from its own button it covered the hint between them.
                     Some(ThreadHit::Emoji) => {
-                        let send = threads::send_row(screen, threads, top, y, &*self.measure);
+                        let send = threads::send_row(screen, threads, top, y, &*self.view.measure);
                         // A row of air under the buttons, which the panel's edge stands in.
                         let under = send.map_or(y + 1, |row| row + 2);
                         self.show_emoji((x.saturating_sub(1), under));
@@ -15149,7 +15047,7 @@ impl App {
                 }
                 // A press anywhere else on the pane leaves what was selected on the cards.
                 if !on_words {
-                    self.card_selection = None;
+                    self.view.card_selection = None;
                 }
             }
             if mouse.kind == MouseKind::Right {
@@ -15218,7 +15116,7 @@ impl App {
                     (mouse.fine_x - f32::from(screen.x)).max(0.0),
                     (mouse.fine_y - f32::from(screen.y)).max(0.0),
                 );
-                let dragging = self.drag == Drag::Session;
+                let dragging = self.view.drag == Drag::Session;
                 if let Some(session) = self.dock.session_mut() {
                     session.wheel(up, spot, fine);
                     // Turned while a selection is dragged, it follows to what's under the
@@ -15237,7 +15135,7 @@ impl App {
             }
             MouseKind::Left => {
                 self.dock.focused = true;
-                self.drag = Drag::Session;
+                self.view.drag = Drag::Session;
                 self.dock_session_mouse(mouse);
             }
             _ => {}
@@ -15266,7 +15164,7 @@ impl App {
             (MouseKind::ScrollDown, true) | (MouseKind::ScrollRight, _) => crate::pdfview::SIDEWAYS,
             _ => 0.0,
         };
-        match (mouse.kind, self.drag) {
+        match (mouse.kind, self.view.drag) {
             (MouseKind::ScrollUp | MouseKind::ScrollDown, _) if sideways == 0.0 => {
                 let rows = if mouse.kind == MouseKind::ScrollUp {
                     -3.0
@@ -15343,8 +15241,8 @@ impl App {
                 if let Some(view) = self.pdf_view_at_mut(at) {
                     view.follow_bar(bar, screen, mouse.fine_x, mouse.y);
                 }
-                self.drag = Drag::PreviewBar(bar);
-                self.pdf_drag = Some(at);
+                self.view.drag = Drag::PreviewBar(bar);
+                self.view.pdf_drag = Some(at);
             }
             Some(PdfHit::Page(page, across, down)) => {
                 // Alt drags out a region, on a scan as on any page; a drag that starts on a
@@ -15368,7 +15266,7 @@ impl App {
                 } else {
                     PreviewGrab::Pan
                 };
-                self.preview_press = Some(PreviewPress {
+                self.view.preview_press = Some(PreviewPress {
                     x: mouse.x,
                     y: mouse.y,
                     fine_x: mouse.fine_x,
@@ -15378,15 +15276,15 @@ impl App {
                     grab,
                     page: Some((page, across, down)),
                 });
-                self.drag = Drag::Preview;
-                self.pdf_drag = Some(at);
+                self.view.drag = Drag::Preview;
+                self.view.pdf_drag = Some(at);
             }
             _ if mouse.y > screen.y => {
                 let Some((left, top)) = self.pdf_view_at(at).map(|view| (view.left, view.top))
                 else {
                     return;
                 };
-                self.preview_press = Some(PreviewPress {
+                self.view.preview_press = Some(PreviewPress {
                     x: mouse.x,
                     y: mouse.y,
                     fine_x: mouse.fine_x,
@@ -15396,8 +15294,8 @@ impl App {
                     grab: PreviewGrab::Pan,
                     page: None,
                 });
-                self.drag = Drag::Preview;
-                self.pdf_drag = Some(at);
+                self.view.drag = Drag::Preview;
+                self.view.pdf_drag = Some(at);
             }
             _ => {}
         }
@@ -15413,7 +15311,7 @@ impl App {
         dock: bool,
         wide: bool,
     ) {
-        let Some(mut press) = self.preview_press.take() else {
+        let Some(mut press) = self.view.preview_press.take() else {
             return;
         };
         let across = mouse.fine_x - press.fine_x;
@@ -15451,15 +15349,15 @@ impl App {
             }
             _ => {}
         }
-        self.preview_press = Some(press);
+        self.view.preview_press = Some(press);
     }
 
     /// Letting go of a press: a click goes to the source, and a drag picks its passage or
     /// region, its words tinted with Comment and Ask beside them.
     fn pdf_release(&mut self, mouse: MouseEvent, at: PdfWhere, screen: Rect) {
-        self.pdf_drag = None;
-        let was = std::mem::replace(&mut self.drag, Drag::None);
-        let Some(press) = self.preview_press.take() else {
+        self.view.pdf_drag = None;
+        let was = std::mem::replace(&mut self.view.drag, Drag::None);
+        let Some(press) = self.view.preview_press.take() else {
             return;
         };
         if was != Drag::Preview {
@@ -15526,7 +15424,7 @@ impl App {
     /// work anywhere.
     fn pdf_key(&mut self, key: KeyEvent, at: PdfWhere) -> bool {
         let dock = matches!(at, PdfWhere::Dock);
-        let cells = self.measure.in_cells();
+        let cells = self.view.measure.in_cells();
         // The keyboard's word caret and region: arrows move, Shift extends or resizes, and
         // Enter marks a region. They come before the cell tier's arrows, which turn and
         // scroll only while no caret or region is in hand.
@@ -15735,16 +15633,16 @@ impl App {
     /// Lets go of a press in the Preview, putting the pages back where they were. Returns
     /// whether there was one.
     fn cancel_drag(&mut self) -> bool {
-        if self.tab_drag.take().is_some_and(|drag| drag.moving) {
+        if self.view.tab_drag.take().is_some_and(|drag| drag.moving) {
             return true;
         }
-        let bar = matches!(self.drag, Drag::PreviewBar(_));
-        if self.drag != Drag::Preview && !bar {
+        let bar = matches!(self.view.drag, Drag::PreviewBar(_));
+        if self.view.drag != Drag::Preview && !bar {
             return false;
         }
-        self.drag = Drag::None;
-        let at = self.pdf_drag.take();
-        if let (Some(at), Some(press)) = (at, self.preview_press.take())
+        self.view.drag = Drag::None;
+        let at = self.view.pdf_drag.take();
+        if let (Some(at), Some(press)) = (at, self.view.preview_press.take())
             && let Some(view) = self.pdf_view_at_mut(at)
         {
             view.place(press.left, press.top);
@@ -15779,21 +15677,21 @@ impl App {
 
     /// The hint on moving a page wider than the pane, floating over the bottom of the pages.
     fn draw_pan_hint(&self, grid: &mut Grid, screen: Rect) {
-        if self.dock.pan_hint.is_none() || self.dock.pan_hint_done || self.measure.in_cells() {
+        if self.dock.pan_hint.is_none() || self.dock.pan_hint_done || self.view.measure.in_cells() {
             return;
         }
         let font = Font {
             size: TOOLTIP_SIZE,
             ..Font::default()
         };
-        let wide = self.measure.width(PAN_HINT_TEXT, font) + 3.0;
+        let wide = self.view.measure.width(PAN_HINT_TEXT, font) + 3.0;
         if wide + 2.0 > f32::from(screen.w) {
             return;
         }
         let left = f32::from(screen.x) + (f32::from(screen.w) - wide) / 2.0;
         // Clear of the scrollbar under it.
         let top = f32::from(screen.bottom()) - 1.0 - TOOLTIP_HEIGHT;
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let bounds = Bounds::cells(left, top, wide, TOOLTIP_HEIGHT);
         grid.popup(bounds, 24, theme.popup, theme.popup_border);
         let text_top = top + (TOOLTIP_HEIGHT - 1.0) / 2.0;
@@ -15923,7 +15821,7 @@ impl App {
         let (Some(area), Some(screen)) = (self.dock_area(), self.dock_screen()) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         // One colour for the pane whatever it shows, a view or a session.
         grid.fill(area, theme.sidebar);
         let threads = self.open_threads();
@@ -15948,7 +15846,7 @@ impl App {
         self.dock.icons_air.set(air);
         self.dock.tabs_flush.set(self.dock_under());
         self.dock.on_left.set(corner);
-        let maximized = self.maximized == Some(Maximized::Pane);
+        let maximized = self.view.maximized == Some(Maximized::Pane);
         // A line under the pane's tabs and the icons after them, as the file's tabs and the
         // views have: beside the file the three are level, one line across the window's top.
         // Before the tabs, so the line under the one in front lies on it.
@@ -15956,10 +15854,10 @@ impl App {
         // While the menu the + drops is open, the + stands lit as under the pointer.
         let title = self.title_of(area);
         let plus = (self.dock.plus_x(title) + 1, title.y);
-        let opened = matches!(&self.overlay, Overlay::Menu(menu) if menu.from == Some(plus));
-        let hover = if opened { Some(plus) } else { self.hover };
+        let opened = matches!(&self.view.overlay, Overlay::Menu(menu) if menu.from == Some(plus));
+        let hover = if opened { Some(plus) } else { self.view.hover };
         self.dock
-            .draw_tabs(grid, title, (hover, maximized), theme, &*self.measure);
+            .draw_tabs(grid, title, (hover, maximized), theme, &*self.view.measure);
         // Under the file the pane shares its sheet, with a line between the two. Beside it,
         // it's a sheet of its own: see `draw_sheets`.
         if self.dock_under() {
@@ -15975,9 +15873,9 @@ impl App {
     /// two. Under the file, the pane is the lower part of the same sheet. The line round
     /// each, and its round corners, come last: see `draw_sheet_edges`.
     fn draw_sheets(&self, grid: &mut Grid) {
-        let frame = self.theme.activity;
+        let frame = self.view.theme.activity;
         let under = self.dock_under();
-        let pictures = !self.measure.in_cells();
+        let pictures = !self.view.measure.in_cells();
         let Some(area) = self.dock_area().filter(|a| !under && a.w > SHEET_GAP) else {
             return;
         };
@@ -15991,9 +15889,9 @@ impl App {
             let frames = Bounds::cells(f32::from(area.x), y, SHEET_EDGE, h);
             grid.panel(frames, 0, Some(frame.bg), None);
             let own = Bounds::cells(x, y, f32::from(SHEET_GAP) - SHEET_EDGE, h);
-            grid.panel(own, 0, Some(self.theme.sidebar.bg), None);
+            grid.panel(own, 0, Some(self.view.theme.sidebar.bg), None);
             // Which covered the start of the line under the pane's tabs.
-            grid.hairline(self.pane_rule(area), self.theme.border);
+            grid.hairline(self.pane_rule(area), self.view.theme.border);
         }
     }
 
@@ -16009,10 +15907,10 @@ impl App {
     /// after what's on the sheets and before what floats over them, so nothing a sheet
     /// holds breaks its edge: a tab, a band of a diff, a block of a page.
     fn draw_sheet_edges(&self, grid: &mut Grid) {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return;
         }
-        let frame = self.theme.activity;
+        let frame = self.view.theme.activity;
         let main = self.main_area();
         let under = self.dock_under();
         let sheet = |area: Rect| Bounds::inset(area, 0.0, 0.0);
@@ -16049,7 +15947,7 @@ impl App {
             sheets
         };
         for bounds in sheets.into_iter().flatten() {
-            sheet_edge(grid, bounds, frame.bg, self.theme.border);
+            sheet_edge(grid, bounds, frame.bg, self.view.theme.border);
         }
         // The drawer's own right edge, where it stops at the pane: the rule the file sheet's
         // edge gives a sidebar beside it.
@@ -16058,11 +15956,12 @@ impl App {
             && let Some(drawer) = self.sidebar_frame()
         {
             let across = self
+                .view
                 .measure
                 .cell_pixels()
                 .map_or(2.0 / 17.0, |(width, _)| 2.0 / width as f32);
             let edge = Bounds::cells(f32::from(drawer.right()), 0.0, across, f32::from(drawer.h));
-            grid.panel(edge, 0, Some(self.theme.border), None);
+            grid.panel(edge, 0, Some(self.view.theme.border), None);
         }
     }
 
@@ -16070,14 +15969,14 @@ impl App {
     /// preview or a log on `screen`. Find draws a list this way into a grid tall enough for
     /// all of it, to read every row it holds.
     fn draw_pane_view(&self, grid: &mut Grid, (area, screen, panel): (Rect, Rect, Rect)) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         if let (Front::Pdf, Some(view)) = (self.dock.front, &self.dock.pdf) {
-            view.draw(grid, screen, self.measure.in_cells(), theme);
+            view.draw(grid, screen, self.view.measure.in_cells(), theme);
             self.draw_pan_hint(grid, screen);
             return;
         }
         if self.dock.front == Front::Log {
-            self.dock.draw_log(grid, screen, self.hover, theme);
+            self.dock.draw_log(grid, screen, self.view.hover, theme);
             return;
         }
         if self.dock.front == Front::Problems {
@@ -16085,7 +15984,7 @@ impl App {
             return;
         }
         if self.dock.front == Front::Comments {
-            let look = (&*self.measure, theme);
+            let look = (&*self.view.measure, theme);
             let top = self.dock.tops.of(Front::Comments);
             let agent = self.comment_agent().0;
             let (listed, resolved) = self.shown_threads();
@@ -16093,7 +15992,7 @@ impl App {
             let mut view = self.comments_view();
             view.selected = self.card_selected(panel);
             let shown = (listed.as_slice(), draft, agent.as_str(), resolved, view);
-            threads::draw(grid, panel, shown, top, self.hover, look);
+            threads::draw(grid, panel, shown, top, self.view.hover, look);
             return;
         }
         match self.dock.session().filter(|_| !self.dock.listing()) {
@@ -16114,15 +16013,15 @@ impl App {
                     self.draw_stopped(grid);
                 } else if session.exited {
                     let another = self.dock.another(self.title_of(area));
-                    session.draw_ended(grid, screen, another, (theme, self.measure.as_ref()));
+                    session.draw_ended(grid, screen, another, (theme, self.view.measure.as_ref()));
                 }
             }
             None => {
                 let top = self.dock.tops.of(Front::Agents);
-                let look = (&*self.measure, theme);
+                let look = (&*self.view.measure, theme);
                 let rows = self.agent_rows();
                 let shown = (top, rows.as_slice(), self.pane_edge());
-                self.agents.draw(grid, panel, shown, self.hover, look);
+                self.agents.draw(grid, panel, shown, self.view.hover, look);
             }
         }
     }
@@ -16209,7 +16108,7 @@ impl App {
         if screen.h < 3 || screen.w < 12 {
             return;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
         let row = Rect::new(screen.x, screen.y, screen.w, 1);
         let style = Style {
@@ -16219,7 +16118,7 @@ impl App {
             ..theme.text
         };
         grid.fill(row, style);
-        if !self.measure.in_cells() {
+        if !self.view.measure.in_cells() {
             let band = Bounds::cells(
                 f32::from(screen.x),
                 f32::from(screen.y),
@@ -16258,7 +16157,7 @@ impl App {
     /// tier are as they were: the cells don't move, and on the terminal's own line a row has
     /// no air to give.
     fn inset_program(&self, grid: &mut Grid, screen: Rect, from: usize) {
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         let (Some((_, row)), Some((caps, _))) =
             (measure.cell_pixels(), measures::words_in_row(measure))
         else {
@@ -16275,7 +16174,7 @@ impl App {
             f32::from(screen.w),
             band / row as f32,
         );
-        grid.exact_fill_under(from, band, self.theme.sidebar.bg);
+        grid.exact_fill_under(from, band, self.view.theme.sidebar.bg);
     }
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.
@@ -16421,8 +16320,8 @@ impl App {
             return;
         }
         // Inside Claude Code the mod submits a turn, and the prompt hook adds them to it.
-        if self.in_pane {
-            self.outgoing_prompt = Some(SEND_PROMPT.to_string());
+        if self.view.in_pane {
+            self.view.outgoing_prompt = Some(SEND_PROMPT.to_string());
             self.say(format!(
                 "Sending {} to Claude Code",
                 comments_counted(count)
@@ -16456,7 +16355,7 @@ impl App {
         let mut review = Review::new(root, self.registry.clone());
         review.tests.clone_from(&self.tests);
         review.list_width.set(self.sidebar_width() - 1);
-        review.measure = Some(self.measure.clone());
+        review.measure = Some(self.view.measure.clone());
         review
     }
 
@@ -16468,7 +16367,7 @@ impl App {
         };
         match target {
             Some(turn) => {
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: format!("Undo back to \u{201c}{}\u{201d}?", turn.label),
                     detail: "Files go back to that point. A checkpoint is kept, so you can redo."
                         .to_string(),
@@ -16485,9 +16384,9 @@ impl App {
 
     fn show_search(&mut self, field: Field) {
         self.review = None;
-        self.sidebar_view = SidebarView::Search;
-        self.show_sidebar = true;
-        self.drawer = self.view_drawer();
+        self.view.sidebar_view = SidebarView::Search;
+        self.view.show_sidebar = true;
+        self.view.drawer = self.view_drawer();
         self.search.focus = Some(field);
     }
 
@@ -16550,7 +16449,7 @@ impl App {
         {
             return;
         }
-        self.drawer = false;
+        self.view.drawer = false;
         let text = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             editor.go_to_line(line + 1, text);
@@ -16559,15 +16458,15 @@ impl App {
 
     /// Whether Source Control's panel is what the left side shows.
     fn source_showing(&self) -> bool {
-        self.sidebar_view == SidebarView::Source && self.sidebar_area().is_some()
+        self.view.sidebar_view == SidebarView::Source && self.sidebar_area().is_some()
     }
 
     /// Closes the left side. Review takes back the list it gave up to the panel, and stays
     /// until its own × or Esc.
     fn hide_sidebar(&mut self) {
         self.search.focus = None;
-        self.show_sidebar = false;
-        self.drawer = false;
+        self.view.show_sidebar = false;
+        self.view.drawer = false;
         if let Some(review) = &mut self.review {
             review.beside_panel = false;
         }
@@ -16577,10 +16476,10 @@ impl App {
         if self.sidebar_area().is_some() {
             self.hide_sidebar();
         } else if self.view_drawer() {
-            self.show_sidebar = true;
-            self.drawer = true;
+            self.view.show_sidebar = true;
+            self.view.drawer = true;
         } else {
-            self.show_sidebar = true;
+            self.view.show_sidebar = true;
         }
     }
 
@@ -16611,7 +16510,7 @@ impl App {
     fn show_explorer(&mut self) {
         self.search.focus = None;
         self.review = None;
-        self.sidebar_view = SidebarView::Explorer;
+        self.view.sidebar_view = SidebarView::Explorer;
     }
 
     /// Keys for the search boxes, each a text box like any other. Returns false to let a
@@ -16629,7 +16528,7 @@ impl App {
         match key.key {
             Key::Esc if plain => {
                 self.search.focus = None;
-                self.drawer = false;
+                self.view.drawer = false;
             }
             Key::Tab | Key::BackTab if plain => {
                 self.search.focus = Some(match self.search.focus {
@@ -16701,7 +16600,7 @@ impl App {
             self.say(format!("Could not open: {e}"));
             return;
         }
-        self.drawer = false;
+        self.view.drawer = false;
         self.search.focus = None;
         let area = self.focused_area();
         let length = self.search.query.chars().count();
@@ -16723,7 +16622,7 @@ impl App {
         };
         let text = format!("$ {}\n\n{}", run.command, run.output);
         let buffer = Buffer::from_text(&text);
-        let editor = Editor::new(buffer, self.measure.clone(), self.registry.clone());
+        let editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         self.editors.push(editor);
         self.set_active(self.editors.len() - 1);
         self.review = None;
@@ -16736,7 +16635,7 @@ impl App {
             Some(search::Hit::Field(field)) => {
                 let pressed = (field, mouse.fine_x);
                 self.search
-                    .press_field(area, pressed, &*self.measure, &self.theme);
+                    .press_field(area, pressed, &*self.view.measure, &self.view.theme);
             }
             Some(search::Hit::Switch(switch)) => {
                 self.search.options.flip(switch);
@@ -16750,7 +16649,7 @@ impl App {
     }
 
     fn ask(&mut self, label: &str, action: PromptAction) {
-        self.overlay = Overlay::Prompt(Prompt::new(label, String::new(), action));
+        self.view.overlay = Overlay::Prompt(Prompt::new(label, String::new(), action));
     }
 
     fn save_dirty(&mut self, only_active: bool) -> io::Result<()> {
@@ -17081,7 +16980,7 @@ impl App {
         self.follow_comment_sort();
         // The check in a column of its own, as an icon is, so every order's words start in
         // one place: written into the words, it pushed the one in use 8 px along.
-        let colour = self.theme.text.fg;
+        let colour = self.view.theme.text.fg;
         let items = threads::Sort::ALL
             .iter()
             .map(|sort| {
@@ -17097,24 +16996,24 @@ impl App {
             self.show_menu(at, items);
             return;
         };
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let mut menu = Menu::new(
             (left.floor() as u16, row + 1),
             items,
-            &*self.measure,
+            &*self.view.measure,
             screen,
         );
-        if let Some((_, tall)) = self.measure.cell_pixels() {
+        if let Some((_, tall)) = self.view.measure.cell_pixels() {
             let tall = tall as f32;
-            let line = tall / self.measure.row_air().max(1.0);
+            let line = tall / self.view.measure.row_air().max(1.0);
             // The button's foot, from the top of its own row; the menu's first row is under.
             // Its drop in whole sixty-fourths of a row, rounded up, as paint may place it.
             let unit = cellix_render::UNIT as f32;
             let drop = (drop * unit).ceil() / unit;
             let foot = drop * tall + cellix_render::button_in_row(tall, line).1;
-            menu.under(left, tall - foot, &*self.measure, screen);
+            menu.under(left, tall - foot, &*self.view.measure, screen);
         }
-        self.overlay = Overlay::Menu(menu);
+        self.view.overlay = Overlay::Menu(menu);
     }
 
     /// Where the Comments pane's order button is painted: the column its chip starts at,
@@ -17130,7 +17029,7 @@ impl App {
         let view = self.comments_view();
         let shown = (threads.as_slice(), draft, agent.as_str(), resolved, view);
         let top = self.dock.tops.of(Front::Comments);
-        let (x, row, drop) = threads::order_button(screen, shown, top, &*self.measure)?;
+        let (x, row, drop) = threads::order_button(screen, shown, top, &*self.view.measure)?;
         Some((f32::from(x), row, drop))
     }
 
@@ -17152,7 +17051,11 @@ impl App {
             compact: self.comments_compact(),
             now: cellix_review::threads::now(),
             quick: self.quick_emoji(),
-            pictures: self.measure.cell_pixels().map(|_| &self.comment_pictures),
+            pictures: self
+                .view
+                .measure
+                .cell_pixels()
+                .map(|_| &self.comment_pictures),
             laid: Some(&self.comment_rows),
             edge: self.pane_edge(),
             selected: None,
@@ -17172,7 +17075,7 @@ impl App {
         let view = self.comments_view();
         then(
             (listed.as_slice(), draft, agent.as_str(), resolved, view),
-            &*self.measure,
+            &*self.view.measure,
         )
     }
 
@@ -17186,7 +17089,7 @@ impl App {
     ) -> Option<threads::Spot> {
         let top = self.dock.tops.of(Front::Comments);
         // On cells a column is a letter, and a press on one is before it.
-        let x = if self.measure.in_cells() {
+        let x = if self.view.measure.in_cells() {
             f32::from(mouse.x)
         } else {
             mouse.fine_x
@@ -17201,26 +17104,26 @@ impl App {
     fn press_card_words(&mut self, screen: Rect, id: u32, mouse: MouseEvent) {
         let shift = mouse.mods.shift;
         let clicks = if shift {
-            self.last_click = None;
+            self.view.last_click = None;
             1
         } else {
             self.count_click(mouse.x, mouse.y)
         };
-        let held = self.card_selection.filter(|(.., mark)| {
+        let held = self.view.card_selection.filter(|(.., mark)| {
             self.card_rows(|shown, measure| threads::words_mark(screen, shown, measure)) == *mark
         });
         if let Some((anchor, _, mark)) = held.filter(|_| shift) {
             if let Some(spot) = self.card_spot(screen, mouse, Some(anchor)) {
-                self.card_selection = Some((anchor, spot, mark));
+                self.view.card_selection = Some((anchor, spot, mark));
             }
-            self.drag = Drag::Cards;
+            self.view.drag = Drag::Cards;
             return;
         }
         if clicks == 1 {
             self.thread_hit(ThreadHit::Open(id));
         }
         let Some(spot) = self.card_spot(screen, mouse, None) else {
-            self.card_selection = None;
+            self.view.card_selection = None;
             return;
         };
         let (anchor, head, mark) = self.card_rows(|shown, measure| {
@@ -17231,14 +17134,14 @@ impl App {
             };
             (anchor, head, threads::words_mark(screen, shown, measure))
         });
-        self.card_selection = Some((anchor, head, mark));
-        self.drag = Drag::Cards;
+        self.view.card_selection = Some((anchor, head, mark));
+        self.view.drag = Drag::Cards;
     }
 
     /// What's selected among the cards' words, first place to last, while the rows it was
     /// made on are the ones the pane shows.
     fn card_selected(&self, panel: Rect) -> Option<(threads::Spot, threads::Spot)> {
-        let (anchor, head, mark) = self.card_selection?;
+        let (anchor, head, mark) = self.view.card_selection?;
         let now = self.card_rows(|shown, measure| threads::words_mark(panel, shown, measure));
         (now == mark).then(|| {
             if anchor <= head {
@@ -17276,7 +17179,7 @@ impl App {
             };
             return (session.name.clone(), goes);
         }
-        if self.in_pane {
+        if self.view.in_pane {
             return ("Claude Code".to_string(), threads::Goes::Prompt);
         }
         match self.agents.outside() {
@@ -17358,7 +17261,7 @@ impl App {
     /// beside the file, where the pane's sheet starts half way into that column, and nothing
     /// under the file, where the sheet starts with it, or on cells.
     fn pane_card_lead(&self) -> f32 {
-        if self.measure.in_cells() || self.dock_under() {
+        if self.view.measure.in_cells() || self.dock_under() {
             0.0
         } else {
             PANE_CARD_LEAD
@@ -17380,7 +17283,7 @@ impl App {
     /// read yet, and any whose file has changed since. Only where the screen shows pictures
     /// and the Comments pane is the one in front.
     fn refresh_comment_pictures(&mut self) {
-        let Some(cell) = self.measure.cell_pixels() else {
+        let Some(cell) = self.view.measure.cell_pixels() else {
             return;
         };
         if !self.dock.open || self.dock.front != Front::Comments {
@@ -17492,7 +17395,7 @@ impl App {
         // the picture was copied on: there a picture comes through the terminal's own paste.
         if let Some(text) = system_clipboard() {
             self.paste(&text);
-        } else if self.over_ssh || !self.attach_clipboard_picture() {
+        } else if self.view.over_ssh || !self.attach_clipboard_picture() {
             let text = self.clipboard.clone();
             self.paste(&text);
         }
@@ -17503,18 +17406,18 @@ impl App {
     /// a pasted picture does, into the comment being written or onto the page. Returns whether
     /// it was asked.
     fn ask_terminal_for_picture(&mut self) -> bool {
-        if !self.terminal_clipboard {
+        if !self.view.terminal_clipboard {
             return false;
         }
         let ask = cellix_term::clipboard::read_request(".", None);
-        self.outgoing_terminal.push(ask);
-        self.asking_clipboard = Some(std::time::Instant::now());
+        self.view.outgoing_terminal.push(ask);
+        self.view.asking_clipboard = Some(std::time::Instant::now());
         true
     }
 
     /// Whether Paste from Clipboard is waiting for the terminal's answer.
     pub fn asking_clipboard(&self) -> bool {
-        self.asking_clipboard.is_some()
+        self.view.asking_clipboard.is_some()
     }
 
     /// The terminal's answer to Paste from Clipboard, what its clipboard holds: the read of
@@ -17523,7 +17426,7 @@ impl App {
         let picture = cellix_term::clipboard::picture(types);
         let ask = picture.map(|mime| cellix_term::clipboard::read_request(mime, None));
         if ask.is_none() {
-            self.asking_clipboard = None;
+            self.view.asking_clipboard = None;
             self.say("There's no picture on the clipboard");
         }
         ask
@@ -17531,7 +17434,7 @@ impl App {
 
     /// The terminal wouldn't hand the clipboard over to Paste from Clipboard.
     pub fn clipboard_refused(&mut self) {
-        self.asking_clipboard = None;
+        self.view.asking_clipboard = None;
         self.say("Your computer didn't hand over the clipboard: paste the picture instead");
     }
 
@@ -17561,7 +17464,7 @@ impl App {
             self.say("No pictures in this project yet: paste one, or drop its file here");
             return;
         }
-        self.overlay = Overlay::Palette(Palette::asking(items, "Picture"));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Picture"));
     }
 
     /// Opens a picture a comment names, where it can be seen whole.
@@ -17577,7 +17480,8 @@ impl App {
     /// The emoji that stand under a comment being written: the last used, then the usual.
     /// None where this screen can't draw them.
     fn quick_emoji(&self) -> Option<[&'static str; 8]> {
-        self.measure
+        self.view
+            .measure
             .shows_emoji()
             .then(|| crate::emoji::quick(&self.emoji_used))
     }
@@ -17623,15 +17527,15 @@ impl App {
         let Some(first) = self.quick_emoji() else {
             return;
         };
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        self.overlay = Overlay::Emoji(crate::emoji::Picker::new(at, screen, &first));
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+        self.view.overlay = Overlay::Emoji(crate::emoji::Picker::new(at, screen, &first));
     }
 
     /// A press on words a comment is about lights that comment in the Comments pane and
     /// scrolls the pane to it, bringing the Comments forward where the pane is open on
     /// something else. A press anywhere else in the file puts the light out.
     fn light_comment_at_caret(&mut self, x: u16, y: u16) {
-        if !matches!(self.overlay, Overlay::None) || !self.focused_area().contains(x, y) {
+        if !matches!(self.view.overlay, Overlay::None) || !self.focused_area().contains(x, y) {
             return;
         }
         let Some(editor) = self.editors.get(self.active()) else {
@@ -17660,7 +17564,7 @@ impl App {
             // that put the caret there: one on the scrollbar or a checkbox, with the caret
             // already in those words, is about something else. A pane that's shut stays
             // shut: nothing opens it but a press on what does.
-            let placed = self.drag == Drag::Text;
+            let placed = self.view.drag == Drag::Text;
             if placed && self.dock.open && self.dock.front != Front::Comments {
                 self.dock.show_comments();
                 self.dock.focused = false;
@@ -17683,8 +17587,8 @@ impl App {
             let draft = self.dock.draft.as_ref();
             let view = self.comments_view();
             let shown = (listed.as_slice(), draft, agent.as_str(), resolved, view);
-            let last = threads::last_top(panel, shown, &*self.measure);
-            threads::top_of(panel, shown, id, &*self.measure)
+            let last = threads::last_top(panel, shown, &*self.view.measure);
+            threads::top_of(panel, shown, id, &*self.view.measure)
                 .map(|row| row.saturating_sub(1).min(last))
         };
         if let Some(top) = top {
@@ -17887,9 +17791,9 @@ impl App {
                 // ordinary prompt or Send. It handed over every one that waited.
                 match (message, self.dock.agent_mut()) {
                     // Inside Claude Code the mod starts a turn with it now.
-                    (Some(message), None) if self.in_pane => {
+                    (Some(message), None) if self.view.in_pane => {
                         self.go_alone(&message);
-                        self.outgoing_prompt = Some(message);
+                        self.view.outgoing_prompt = Some(message);
                         self.mark_told(&[id]);
                         self.say("Sending it to Claude Code. Its answer lands here");
                     }
@@ -18043,7 +17947,7 @@ impl App {
                         reply.author
                     )
                 };
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: "Delete this reply?".to_string(),
                     detail,
                     buttons: vec![
@@ -18200,7 +18104,7 @@ impl App {
                     1 => "Its reply goes with it. This can't be undone.".to_string(),
                     n => format!("Its {n} replies go with it. This can't be undone."),
                 };
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: "Delete this comment?".to_string(),
                     detail,
                     buttons: vec![
@@ -18316,8 +18220,8 @@ impl App {
         // hook added them to it again, asking for a plain answer.
         let ids: Vec<u32> = mine.iter().map(|t| t.id).collect();
         // Inside Claude Code, the mod submits it; with an agent in the pane, it's typed there.
-        if self.in_pane {
-            self.outgoing_prompt = Some(text);
+        if self.view.in_pane {
+            self.view.outgoing_prompt = Some(text);
             self.mark_told(&ids);
             self.say("Asked the agent to check your review");
         } else if let Some(session) = self.dock.agent_mut() {
@@ -18334,12 +18238,12 @@ impl App {
 
     /// The prompt for the mod to submit to the agent it runs in, once.
     pub fn take_outgoing_prompt(&mut self) -> Option<String> {
-        self.outgoing_prompt.take()
+        self.view.outgoing_prompt.take()
     }
 
     /// What the mod puts in Claude Code's prompt box for the person to finish, once.
     pub fn take_outgoing_fill(&mut self) -> Option<String> {
-        self.outgoing_fill.take()
+        self.view.outgoing_fill.take()
     }
 
     fn comment_lines(&self, file: &str) -> Vec<usize> {
@@ -18400,8 +18304,8 @@ impl App {
                 };
                 // Inside Claude Code the agent is the conversation beside the pane, so the
                 // question is asked there: what it's about goes in the prompt box to finish.
-                if ask && self.in_pane {
-                    self.outgoing_fill = Some(ask_in_prompt(&file, line, &whole));
+                if ask && self.view.in_pane {
+                    self.view.outgoing_fill = Some(ask_in_prompt(&file, line, &whole));
                     // The bar goes, so the press shows it was taken; the words are in the prompt.
                     if let Some(editor) = self.editor_mut() {
                         let head = editor.selections.primary().head;
@@ -18707,7 +18611,7 @@ impl App {
                         self.note_plan(&path);
                         self.preview_fan_out(&path);
                         self.plan = Some(PendingPlan { path, reply });
-                        self.attention = Some("plan");
+                        self.view.attention = Some("plan");
                         if earlier == 0 {
                             self.say("An agent is waiting for you to review this plan");
                         } else {
@@ -18730,7 +18634,7 @@ impl App {
             return;
         };
         let action = PromptAction::RenameSession(index);
-        self.overlay = Overlay::Prompt(Prompt::new("Rename tab", session.label(), action));
+        self.view.overlay = Overlay::Prompt(Prompt::new("Rename tab", session.label(), action));
     }
 
     /// The tab of the side pane an agent's news is about: the one whose agent has that
@@ -18998,7 +18902,7 @@ impl App {
         let front = self.dock.active.filter(|_| {
             self.dock.open
                 && self.dock.front == Front::Session
-                && self.maximized != Some(Maximized::Editor)
+                && self.view.maximized != Some(Maximized::Editor)
         });
         let Some(session) = front.and_then(|index| self.dock.sessions.get_mut(index)) else {
             return false;
@@ -19316,7 +19220,7 @@ impl App {
     /// The inbox's rows, newest first: every workspace's when they're shared, else this one's,
     /// with what Compass has for the person in every tracked project (`Compass::listed`).
     pub fn inbox_listed(&self) -> Vec<Listed> {
-        if let Some(shared) = &self.inbox_shared {
+        if let Some(shared) = &self.view.inbox_shared {
             return shared.clone();
         }
         let root = self.workspace.root().to_path_buf();
@@ -19513,7 +19417,7 @@ impl App {
             width: self.dock.width,
             height: self.dock.height,
             under: self.dock.under,
-            maximized: self.maximized == Some(Maximized::Pane) && self.dock.open,
+            maximized: self.view.maximized == Some(Maximized::Pane) && self.dock.open,
             session: self.dock.session().and_then(Session::kept_as),
             names: self
                 .dock
@@ -19813,8 +19717,8 @@ impl App {
         const REST: std::time::Duration = std::time::Duration::from_millis(600);
         match event {
             Event::Key(_) => {
-                self.hover_info = None;
-                self.rest = None;
+                self.view.hover_info = None;
+                self.view.rest = None;
             }
             Event::Mouse(MouseEvent {
                 kind: MouseKind::Move,
@@ -19823,25 +19727,30 @@ impl App {
                 ..
             }) => {
                 let cell = (*x, *y);
-                if self.rest.map(|r| r.0) != Some(cell) {
-                    self.rest = Some((cell, std::time::Instant::now(), false));
-                    if self.hover_info.as_ref().is_some_and(|(_, at)| *at != cell) {
-                        self.hover_info = None;
+                if self.view.rest.map(|r| r.0) != Some(cell) {
+                    self.view.rest = Some((cell, std::time::Instant::now(), false));
+                    if self
+                        .view
+                        .hover_info
+                        .as_ref()
+                        .is_some_and(|(_, at)| *at != cell)
+                    {
+                        self.view.hover_info = None;
                     }
                 }
             }
             Event::Mouse(_) => {
-                self.hover_info = None;
+                self.view.hover_info = None;
                 self.close_signature();
             }
             Event::Tick => {
-                let Some((cell, since, false)) = self.rest else {
+                let Some((cell, since, false)) = self.view.rest else {
                     return;
                 };
-                if since.elapsed() < REST || !matches!(self.overlay, Overlay::None) {
+                if since.elapsed() < REST || !matches!(self.view.overlay, Overlay::None) {
                     return;
                 }
-                self.rest = Some((cell, since, true));
+                self.view.rest = Some((cell, since, true));
                 self.hover_on(cell);
             }
             _ => {}
@@ -19880,7 +19789,7 @@ impl App {
             return;
         }
         if let Some(client) = self.servers.get_mut(language) {
-            self.hover_at = Some((x, y));
+            self.view.hover_at = Some((x, y));
             client.hover(&path, line, column);
         }
     }
@@ -19889,7 +19798,7 @@ impl App {
     fn draw_hover(&self, grid: &mut Grid) {
         const WIDTH: usize = 72;
         const LINES: usize = 12;
-        let Some((text, (x, y))) = &self.hover_info else {
+        let Some((text, (x, y))) = &self.view.hover_info else {
             return;
         };
         let mut lines: Vec<String> = Vec::new();
@@ -19905,7 +19814,7 @@ impl App {
         lines.truncate(LINES);
         let wide = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16 + 2;
         let high = lines.len() as u16;
-        let (width, height) = self.size;
+        let (width, height) = self.view.size;
         let left = (*x).min(width.saturating_sub(wide + 1));
         // Under the line it's about, or over it when that runs off the bottom.
         let top = if y + 2 + high < height {
@@ -19914,8 +19823,8 @@ impl App {
             y.saturating_sub(high + 1)
         };
         let area = Rect::new(left, top, wide, high);
-        crate::palette::raised(grid, area, &self.theme);
-        let theme = &self.theme;
+        crate::palette::raised(grid, area, &self.view.theme);
+        let theme = &self.view.theme;
         for (n, line) in lines.iter().enumerate() {
             let style = Style {
                 fg: if n == 0 {
@@ -20338,12 +20247,12 @@ impl App {
     fn copy(&mut self) {
         if let Some(text) = self.card_selected_text() {
             self.clipboard.clone_from(&text);
-            self.outgoing_clipboard = Some(text);
+            self.view.outgoing_clipboard = Some(text);
             return;
         }
         if let Some(text) = self.selected_text() {
             self.clipboard.clone_from(&text);
-            self.outgoing_clipboard = Some(text);
+            self.view.outgoing_clipboard = Some(text);
         }
     }
 
@@ -20393,7 +20302,7 @@ impl App {
         let Some(editor) = self.editors.get(self.active()) else {
             return;
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title: format!("{} changed on disk", editor.title()),
             detail: "Something else edited it while you were. Saving replaces that edit."
                 .to_string(),
@@ -20488,8 +20397,8 @@ impl App {
             *pane = (*pane).min(last);
         }
         if self.panes.len() > 1 {
-            self.panes.remove(self.focus);
-            self.focus = self.focus.min(self.panes.len() - 1);
+            self.panes.remove(self.view.focus);
+            self.view.focus = self.view.focus.min(self.panes.len() - 1);
         }
     }
 
@@ -20509,7 +20418,7 @@ impl App {
 
         // Inside Claude Code the wheel comes with no position. Over the side pane it scrolls
         // the pane, which only the pointer's last move can tell; elsewhere it means the file.
-        let mouse = match self.hover {
+        let mouse = match self.view.hover {
             Some((x, y))
                 if mouse.x == u16::MAX
                     && matches!(mouse.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
@@ -20526,14 +20435,14 @@ impl App {
             _ => mouse,
         };
         if mouse.kind == MouseKind::Move {
-            self.hover = Some((mouse.x, mouse.y));
-            self.pointer = mouse.at();
+            self.view.hover = Some((mouse.x, mouse.y));
+            self.view.pointer = mouse.at();
             self.point_change(mouse.x, mouse.y);
             // A menu takes the pointer: nothing under it, or beside it, is lit by it while
             // it's open. Its own rows go by the place it keeps.
-            if let Overlay::Menu(menu) = &mut self.overlay {
+            if let Overlay::Menu(menu) = &mut self.view.overlay {
                 menu.hover(mouse.x, mouse.fine_y);
-                self.hover = None;
+                self.view.hover = None;
                 return;
             }
             self.follow_glance(mouse.x, mouse.y, mouse.fine_x);
@@ -20554,33 +20463,33 @@ impl App {
         }
         // Where the last press landed says what Find looks through: the side pane, or the file.
         if mouse.kind == MouseKind::Left {
-            self.pane_pressed = self
+            self.view.pane_pressed = self
                 .dock_area()
                 .is_some_and(|area| area.contains(mouse.x, mouse.y));
         }
         if mouse.kind == MouseKind::Left {
-            self.file_drag = None;
+            self.view.file_drag = None;
         }
-        if self.file_drag.is_some()
+        if self.view.file_drag.is_some()
             && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up)
             && self.drag_file(mouse)
         {
             return;
         }
-        if self.tab_drag.is_some() && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
+        if self.view.tab_drag.is_some() && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
             self.drag_tab(mouse);
             return;
         }
         if self.box_mouse(mouse) {
             return;
         }
-        if !matches!(self.overlay, Overlay::None) {
+        if !matches!(self.view.overlay, Overlay::None) {
             self.overlay_mouse(mouse);
             return;
         }
-        if matches!(self.drag, Drag::Preview | Drag::PreviewBar(_))
+        if matches!(self.view.drag, Drag::Preview | Drag::PreviewBar(_))
             && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up)
-            && let Some(at) = self.pdf_drag
+            && let Some(at) = self.view.pdf_drag
         {
             self.pdf_mouse(mouse, at);
             return;
@@ -20591,7 +20500,7 @@ impl App {
                 .dock_panel()
                 .is_some_and(|p| p.contains(mouse.x, mouse.y));
         if mouse.kind == MouseKind::Left && !on_cards {
-            self.card_selection = None;
+            self.view.card_selection = None;
         }
         if self.side_mouse(mouse) {
             return;
@@ -20627,7 +20536,7 @@ impl App {
                 .sidebar_frame()
                 .is_some_and(|area| area.contains(mouse.x, mouse.y))
         {
-            self.drawer = false;
+            self.view.drawer = false;
             return;
         }
         if mouse.x != u16::MAX && self.sidebar_edge_mouse(mouse) {
@@ -20665,12 +20574,12 @@ impl App {
         let (x, y, fine_x) = (mouse.x, mouse.y, mouse.fine_x);
         // A selection being dragged follows the pointer wherever it goes, onto the bar at the
         // foot or the tabs over the text too, which is how it's held past an edge.
-        if self.drag == Drag::Text && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
+        if self.view.drag == Drag::Text && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
             if mouse.kind == MouseKind::Drag {
                 self.drag_text(mouse);
             } else {
-                self.drag = Drag::None;
-                self.autoscroll = None;
+                self.view.drag = Drag::None;
+                self.view.autoscroll = None;
             }
             return;
         }
@@ -20684,7 +20593,7 @@ impl App {
             }
             return;
         }
-        let status_row = self.size.1.saturating_sub(1);
+        let status_row = self.view.size.1.saturating_sub(1);
         if y == status_row {
             let on_branch = self
                 .status_branch()
@@ -20739,7 +20648,7 @@ impl App {
             mouse.kind,
             MouseKind::Left | MouseKind::Right | MouseKind::Middle
         ) {
-            self.tree_pressed = in_sidebar && self.sidebar_view == SidebarView::Explorer;
+            self.view.tree_pressed = in_sidebar && self.view.sidebar_view == SidebarView::Explorer;
         }
         // The sidebar's button at the start of the tabs is its own before any page's: Compass's
         // page, Settings and the setup page each took the press on it as one on themselves.
@@ -20781,9 +20690,9 @@ impl App {
                 MouseKind::Right => self.review_line_menu(x, y),
                 MouseKind::ScrollUp | MouseKind::ScrollDown => {
                     let delta = if mouse.kind == MouseKind::ScrollUp {
-                        -self.wheel_lines
+                        -self.view.wheel_lines
                     } else {
-                        self.wheel_lines
+                        self.view.wheel_lines
                     };
                     if let Some(review) = &mut self.review {
                         review.scroll_by(delta);
@@ -20801,7 +20710,7 @@ impl App {
                 .get(self.panes[pane])
                 .is_some_and(|editor| editor.pdf.is_some())
         {
-            self.focus = pane;
+            self.view.focus = pane;
             self.pdf_mouse(mouse, PdfWhere::Tab(self.panes[pane]));
             return;
         }
@@ -20827,7 +20736,7 @@ impl App {
                     Command::ZoomOut
                 };
                 self.zoom(command);
-                self.scrolled = None;
+                self.view.scrolled = None;
             }
             // Tipped sideways, or turned with Shift held, the wheel moves the table or code
             // under the pointer across, when it's wider than the pane.
@@ -20851,24 +20760,24 @@ impl App {
                     .is_some_and(|editor| editor.scroll_sideways(area, y, columns));
                 if moved {
                     // What's on screen can't be slid up or down into the next frame.
-                    self.scrolled = None;
+                    self.view.scrolled = None;
                 }
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let down = mouse.kind == MouseKind::ScrollDown;
                 let step = self.wheel_step(down) as isize;
                 let delta = if down { step } else { -step };
-                if in_sidebar && self.sidebar_view == SidebarView::Search {
+                if in_sidebar && self.view.sidebar_view == SidebarView::Search {
                     self.search.scroll_by(delta);
-                } else if in_sidebar && self.sidebar_view == SidebarView::Outline {
+                } else if in_sidebar && self.view.sidebar_view == SidebarView::Outline {
                     self.outline.scroll_by(delta);
-                } else if in_sidebar && self.sidebar_view == SidebarView::Source {
+                } else if in_sidebar && self.view.sidebar_view == SidebarView::Source {
                     self.source.scroll_by(delta);
-                } else if in_sidebar && self.sidebar_view == SidebarView::Context {
+                } else if in_sidebar && self.view.sidebar_view == SidebarView::Context {
                     self.context.scroll_by(delta);
-                } else if in_sidebar && self.sidebar_view == SidebarView::Compass {
+                } else if in_sidebar && self.view.sidebar_view == SidebarView::Compass {
                     self.scroll_compass_side(delta);
-                } else if in_sidebar && self.sidebar_view == SidebarView::Todos {
+                } else if in_sidebar && self.view.sidebar_view == SidebarView::Todos {
                     self.todos.scroll_by(delta);
                 } else if in_sidebar {
                     self.explorer.scroll_by(delta);
@@ -20879,12 +20788,12 @@ impl App {
                         editor.scroll_by(delta);
                         let rows = editor.top() as i32 - before;
                         let text = editor.scroll_region(area);
-                        let total = self.scrolled.map_or(0, |(_, r)| r) + rows;
-                        self.scrolled = Some((text, total));
+                        let total = self.view.scrolled.map_or(0, |(_, r)| r) + rows;
+                        self.view.scrolled = Some((text, total));
                     }
                     // Turned while a selection is dragged, the selection follows to what's
                     // under the pointer now.
-                    if self.drag == Drag::Text {
+                    if self.view.drag == Drag::Text {
                         self.drag_text(MouseEvent {
                             kind: MouseKind::Drag,
                             ..mouse
@@ -20892,40 +20801,40 @@ impl App {
                     }
                 }
             }
-            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Search => {
+            MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Search => {
                 if let Some(area) = self.sidebar_area() {
                     self.click_search(area, mouse);
                 }
             }
             MouseKind::Left if !in_sidebar && self.click_welcome(x, y) => {}
-            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Source => {
+            MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Source => {
                 self.click_source(mouse);
             }
-            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Source => {}
-            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Context => {
+            MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Source => {}
+            MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Context => {
                 self.click_context(x, y);
             }
-            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Context => {}
-            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Outline => {
+            MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Context => {}
+            MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Outline => {
                 self.click_outline(y);
             }
-            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Outline => {}
-            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Compass => {
+            MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Outline => {}
+            MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Compass => {
                 self.click_compass_side(mouse.x, mouse.y);
             }
-            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Todos => {
+            MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Todos => {
                 self.click_todos(mouse.x, mouse.y);
             }
-            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Todos => {
+            MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Todos => {
                 self.todo_row_menu(x, y);
             }
-            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Explorer => {
+            MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Explorer => {
                 self.open_explorer_menu(x, y);
             }
             MouseKind::Right if self.tabs_area().contains(x, y) => self.open_tab_menu(x, y),
             MouseKind::Right if self.pane_at(x, y).is_some() => {
                 if let Some(pane) = self.pane_at(x, y) {
-                    self.focus = pane;
+                    self.view.focus = pane;
                 }
                 let area = self.focused_area();
                 let mut pointed = None;
@@ -20983,7 +20892,7 @@ impl App {
                     return;
                 };
                 self.search.focus = None;
-                self.focus = pane;
+                self.view.focus = pane;
                 let area = self.focused_area();
                 if self.click_conflict(area, x, y) {
                     return;
@@ -21013,7 +20922,7 @@ impl App {
                     None => {}
                 }
                 let clicks = if shift {
-                    self.last_click = None;
+                    self.view.last_click = None;
                     1
                 } else {
                     self.count_click(x, y)
@@ -21024,13 +20933,13 @@ impl App {
                 if let Some(editor) = self.editor_mut() {
                     if editor.on_scrollbar(area, x) {
                         editor.scroll_to_row(area, y);
-                        self.drag = Drag::Scrollbar;
+                        self.view.drag = Drag::Scrollbar;
                         return;
                     }
                     if shift {
                         let at = editor.position_at(area, fine_x, y);
                         editor.extend_selection_to(at);
-                        self.drag = Drag::Text;
+                        self.view.drag = Drag::Text;
                         return;
                     }
                     if editor.click_checkbox(area, fine_x, y) {
@@ -21044,7 +20953,7 @@ impl App {
                         return;
                     }
                     if let Some(line) = editor.image_edge(area, x as f32, y) {
-                        self.drag = Drag::Image(line);
+                        self.view.drag = Drag::Image(line);
                         return;
                     }
                     let at = editor.position_at(area, fine_x, y);
@@ -21054,7 +20963,7 @@ impl App {
                         } else {
                             editor.select_line_at(at);
                         }
-                        self.drag = Drag::Text;
+                        self.view.drag = Drag::Text;
                         return;
                     }
                     if mouse.mods.ctrl {
@@ -21074,23 +20983,23 @@ impl App {
                     } else {
                         editor.selections.set_single(Selection::cursor(at));
                     }
-                    self.drag = Drag::Text;
+                    self.view.drag = Drag::Text;
                 }
             }
-            MouseKind::Drag if self.drag == Drag::Scrollbar => {
+            MouseKind::Drag if self.view.drag == Drag::Scrollbar => {
                 let area = self.focused_area();
                 if let Some(editor) = self.editor_mut() {
                     editor.scroll_to_row(area, y);
                 }
             }
             MouseKind::Up => {
-                if let Drag::Image(line) = self.drag {
+                if let Drag::Image(line) = self.view.drag {
                     let area = self.focused_area();
                     if let Some(editor) = self.editor_mut() {
                         editor.drag_image(area, line, x as f32);
                     }
                 }
-                self.drag = Drag::None;
+                self.view.drag = Drag::None;
             }
             _ => {}
         }
@@ -21101,7 +21010,7 @@ impl App {
     /// scroll that way.
     fn drag_text(&mut self, mouse: MouseEvent) {
         let area = self.focused_area();
-        let held = self.autoscroll;
+        let held = self.view.autoscroll;
         let Some(editor) = self.editor_mut() else {
             return;
         };
@@ -21110,7 +21019,7 @@ impl App {
         let at = editor.position_at(area, mouse.fine_x, row);
         editor.extend_selection_to(at);
         editor.reveal(area);
-        self.autoscroll = past.map(|past| Autoscroll {
+        self.view.autoscroll = past.map(|past| Autoscroll {
             x: mouse.fine_x,
             row,
             past,
@@ -21118,18 +21027,18 @@ impl App {
             owed: held.map_or(0.0, |held| held.owed),
         });
         // What's on screen can't be slid into the next frame.
-        self.scrolled = None;
+        self.view.scrolled = None;
     }
 
     /// Moves the text a drag is held past the edge of, by how long it's been held there and
     /// how far past, and takes the selection on to what comes onto the edge row. Says whether
     /// anything moved.
     fn step_autoscroll(&mut self, now: std::time::Instant) -> bool {
-        let Some(mut held) = self.autoscroll else {
+        let Some(mut held) = self.view.autoscroll else {
             return false;
         };
-        if !matches!(self.drag, Drag::Text | Drag::Session) {
-            self.autoscroll = None;
+        if !matches!(self.view.drag, Drag::Text | Drag::Session) {
+            self.view.autoscroll = None;
             return false;
         }
         let seconds = now.saturating_duration_since(held.last).as_secs_f32();
@@ -21138,12 +21047,12 @@ impl App {
         let whole = rows.floor();
         held.owed = rows - whole;
         held.last = now;
-        self.autoscroll = Some(held);
+        self.view.autoscroll = Some(held);
         if whole < 1.0 {
             return false;
         }
         let rows = whole as isize * if held.past < 0.0 { -1 } else { 1 };
-        if self.drag == Drag::Session {
+        if self.view.drag == Drag::Session {
             let spot = self.session_spot(held.x as u16, held.row);
             let Some(session) = self.dock.session_mut() else {
                 return false;
@@ -21164,30 +21073,30 @@ impl App {
         // kept in view, so it's seen where it is.
         editor.reveal(area);
         let moved = before != (editor.top(), editor.selections.primary());
-        self.scrolled = None;
+        self.view.scrolled = None;
         moved
     }
 
     /// One, two or three, for a press in this place soon after the last.
     fn count_click(&mut self, x: u16, y: u16) -> u8 {
-        let again = self.last_click.filter(|(at, click_x, click_y, _)| {
+        let again = self.view.last_click.filter(|(at, click_x, click_y, _)| {
             at.elapsed() < MULTI_CLICK && *click_y == y && click_x.abs_diff(x) <= 1
         });
         let count = again.map_or(1, |(.., count)| count % 3 + 1);
-        self.last_click = Some((std::time::Instant::now(), x, y, count));
+        self.view.last_click = Some((std::time::Instant::now(), x, y, count));
         count
     }
 
     fn on_explorer_header(&self, y: u16) -> bool {
-        self.sidebar_view == SidebarView::Explorer
+        self.view.sidebar_view == SidebarView::Explorer
             && self.branch.is_some()
             && self.sidebar_area().is_some_and(|a| y == a.y)
     }
 
     fn overlay_mouse(&mut self, mouse: MouseEvent) {
         // Another right click moves the menu there, as it does everywhere else.
-        if mouse.kind == MouseKind::Right && matches!(self.overlay, Overlay::Menu(_)) {
-            self.overlay = Overlay::None;
+        if mouse.kind == MouseKind::Right && matches!(self.view.overlay, Overlay::Menu(_)) {
+            self.view.overlay = Overlay::None;
             self.mouse(mouse);
             return;
         }
@@ -21203,15 +21112,15 @@ impl App {
                 | MouseKind::ScrollLeft
                 | MouseKind::ScrollRight
         );
-        if wheel && matches!(self.overlay, Overlay::Find(_)) {
-            let find = std::mem::replace(&mut self.overlay, Overlay::None);
+        if wheel && matches!(self.view.overlay, Overlay::Find(_)) {
+            let find = std::mem::replace(&mut self.view.overlay, Overlay::None);
             self.mouse(mouse);
-            if matches!(self.overlay, Overlay::None) {
-                self.overlay = find;
+            if matches!(self.view.overlay, Overlay::None) {
+                self.view.overlay = find;
             }
             return;
         }
-        if let Overlay::Emoji(picker) = &mut self.overlay {
+        if let Overlay::Emoji(picker) = &mut self.view.overlay {
             match mouse.kind {
                 MouseKind::ScrollUp => picker.scroll(-2),
                 MouseKind::ScrollDown => picker.scroll(2),
@@ -21220,7 +21129,7 @@ impl App {
         }
         // A palette's list is the only thing that scrolls while it's open, wherever the
         // pointer is.
-        if let Overlay::Palette(palette) = &mut self.overlay {
+        if let Overlay::Palette(palette) = &mut self.view.overlay {
             match mouse.kind {
                 MouseKind::ScrollUp => palette.wheel(-1),
                 MouseKind::ScrollDown => palette.wheel(1),
@@ -21236,7 +21145,7 @@ impl App {
         if mouse.kind != MouseKind::Left {
             return;
         }
-        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
+        let overlay = std::mem::replace(&mut self.view.overlay, Overlay::None);
         match overlay {
             Overlay::Emoji(mut picker) => {
                 // A press in the panel that isn't on an emoji leaves it open.
@@ -21248,18 +21157,18 @@ impl App {
                             self.put_emoji(emoji, false);
                         }
                     }
-                    None if inside => self.overlay = Overlay::Emoji(picker),
+                    None if inside => self.view.overlay = Overlay::Emoji(picker),
                     None => {}
                 }
             }
             Overlay::Palette(mut palette) => {
                 use crate::palette::Press;
-                match palette.press(self.palette_screen(), mouse, &*self.measure) {
+                match palette.press(self.palette_screen(), mouse, &*self.view.measure) {
                     Press::Pick if palette.toggle_new_option() => {
-                        self.overlay = Overlay::Palette(palette)
+                        self.view.overlay = Overlay::Palette(palette)
                     }
                     Press::Pick => self.pick_at(palette.current().cloned(), palette.place),
-                    Press::Stay => self.overlay = Overlay::Palette(palette),
+                    Press::Stay => self.view.overlay = Overlay::Palette(palette),
                     Press::Outside => self.restore_symbol_origin(),
                 }
             }
@@ -21267,7 +21176,7 @@ impl App {
                 // A greyed row stays open, so a slip doesn't dismiss the menu.
                 match menu.click(mouse.x, mouse.fine_y) {
                     MenuOutcome::Chose(action) => self.menu_action(action),
-                    MenuOutcome::Stay => self.overlay = Overlay::Menu(menu),
+                    MenuOutcome::Stay => self.view.overlay = Overlay::Menu(menu),
                     MenuOutcome::Outside => {}
                 }
             }
@@ -21311,10 +21220,10 @@ impl App {
                 }
                 if line.contains(mouse.x, mouse.y) {
                     let field = self.prompt_field(&prompt);
-                    let at = input_press(line, &field, mouse.fine_x, &*self.measure);
+                    let at = input_press(line, &field, mouse.fine_x, &*self.view.measure);
                     prompt.input.set_caret(at);
                 }
-                self.overlay = Overlay::Prompt(prompt);
+                self.view.overlay = Overlay::Prompt(prompt);
             }
             Overlay::Confirm(confirm) => {
                 let y = self.confirm_area(&confirm).y + self.confirm_button_row(&confirm);
@@ -21322,7 +21231,7 @@ impl App {
                 let width = |cells: &String| cells.chars().count() as u16;
                 // Where it's painted, raised in its row.
                 let (_, raise) =
-                    measures::dialog_lifts(measures::DialogLast::Words, &*self.measure);
+                    measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
                 let (x, fine) = mouse.at();
                 let at = (x, fine + raise);
                 let on = spots
@@ -21330,29 +21239,29 @@ impl App {
                     .position(|(c, x)| on_large_button((*x, y), width(c), at));
                 match on {
                     Some(index) => self.choose(confirm.buttons[index].1.clone()),
-                    None => self.overlay = Overlay::Confirm(confirm),
+                    None => self.view.overlay = Overlay::Confirm(confirm),
                 }
             }
-            other => self.overlay = other,
+            other => self.view.overlay = other,
         }
     }
 
     fn show_menu(&mut self, at: (u16, u16), items: Vec<MenuItem>) {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        let mut menu = Menu::new(at, items, &*self.measure, screen);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+        let mut menu = Menu::new(at, items, &*self.view.measure, screen);
         // Opened on the row under a tab row, it would stand on the tab row's line.
         let top = menu.top();
         let under = self.dock_area().filter(|_| self.dock_under()).map(|a| a.y);
         if top == 1 || under.is_some_and(|row| top == row + 1) {
-            menu.hang(&*self.measure, screen);
+            menu.hang(&*self.view.measure, screen);
         }
         // Nor does either of its sides stand on a sheet's line, or within 8 px of one: a
         // tab's menu had its left line on the file's sheet's, the two merged.
-        let by = measures::clear_of_lines(&self.sheet_lines(), menu.edges(), &*self.measure);
+        let by = measures::clear_of_lines(&self.sheet_lines(), menu.edges(), &*self.view.measure);
         if by != 0 {
-            menu.move_along(by, &*self.measure, screen);
+            menu.move_along(by, &*self.view.measure, screen);
         }
-        self.overlay = Overlay::Menu(menu);
+        self.view.overlay = Overlay::Menu(menu);
     }
 
     /// Where the upright lines of the sheets are, in columns with their fractions, where
@@ -21360,7 +21269,7 @@ impl App {
     /// starts half way into its first column. A panel that floats over them keeps its edges
     /// off them (`measures::clear_of_lines`).
     fn sheet_lines(&self) -> Vec<f32> {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return Vec::new();
         }
         let main = self.main_area();
@@ -21375,10 +21284,10 @@ impl App {
     /// its edges would stand on a sheet's line (`measures::clear_of_lines`). Go to Symbol's
     /// left line was on the file's sheet's.
     fn palette_screen(&self) -> Rect {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let area = Palette::area(screen);
         let edges = (f32::from(area.x), f32::from(area.right()));
-        let by = measures::clear_of_lines(&self.sheet_lines(), edges, &*self.measure);
+        let by = measures::clear_of_lines(&self.sheet_lines(), edges, &*self.view.measure);
         let along = by.unsigned_abs();
         if by > 0 {
             Rect {
@@ -21772,7 +21681,7 @@ impl App {
             return;
         };
         if block.form == CellForm::Markdown && !asked {
-            self.overlay = Overlay::Confirm(Confirm {
+            self.view.overlay = Overlay::Confirm(Confirm {
                 title: "Make this an HTML table?".to_string(),
                 detail: "A Markdown table can't merge or colour cells, so Cellix will write \
                          this one as HTML in the file. GitHub shows the merged cells but not the \
@@ -21839,7 +21748,7 @@ impl App {
 
     fn copy_text(&mut self, text: String, note: &str) {
         self.clipboard.clone_from(&text);
-        self.outgoing_clipboard = Some(text);
+        self.view.outgoing_clipboard = Some(text);
         self.say(note);
     }
 
@@ -21860,7 +21769,7 @@ impl App {
             kept || e.buffer.is_dirty() || e.buffer.path() == plan.as_deref()
         });
         self.panes = vec![0];
-        self.focus = 0;
+        self.view.focus = 0;
         let unsaved = self
             .editors
             .len()
@@ -21893,7 +21802,7 @@ impl App {
             }
         }
         self.show_explorer();
-        self.show_sidebar = true;
+        self.view.show_sidebar = true;
         match self.explorer.entries.iter().position(|e| e.path == path) {
             Some(index) => self.explorer.choose_one(index),
             None => self.explorer.selected = None,
@@ -21920,8 +21829,8 @@ impl App {
                 }
             }
             // The description's heading menu: its lines' level, or a code block.
-            MenuAction::Run(Command::Format(format)) if self.todo_under.is_some() => {
-                if let Some(form) = self.todo_under.as_mut() {
+            MenuAction::Run(Command::Format(format)) if self.view.todo_under.is_some() => {
+                if let Some(form) = self.view.todo_under.as_mut() {
                     match format {
                         Format::Level(level) => form.description.set_level(level),
                         Format::CodeBlock => form.description.fence(),
@@ -21932,8 +21841,8 @@ impl App {
             MenuAction::Run(command) => self.run(command),
             MenuAction::Zoom(size) => self.zoom_to(size),
             // A tool from the description's More: used on the description as its button is.
-            MenuAction::Tool(tool) if self.todo_under.is_some() => {
-                if let Some(form) = self.todo_under.take() {
+            MenuAction::Tool(tool) if self.view.todo_under.is_some() => {
+                if let Some(form) = self.view.todo_under.take() {
                     self.todo_form_tool(form, tool);
                 }
             }
@@ -22043,12 +21952,12 @@ impl App {
             }
             MenuAction::ReplaceImage => self.choose_image(true),
             MenuAction::PasteImage if self.ask_terminal_for_picture() => {}
-            MenuAction::PasteImage if self.over_ssh => self.say(OVER_SSH_CLIPBOARD),
+            MenuAction::PasteImage if self.view.over_ssh => self.say(OVER_SSH_CLIPBOARD),
             MenuAction::PasteImage => self.paste_image(),
             MenuAction::AttachPicture => self.choose_comment_picture(),
             MenuAction::AttachClipboard if self.ask_terminal_for_picture() => {}
             MenuAction::AttachClipboard => {
-                if self.over_ssh {
+                if self.view.over_ssh {
                     self.say(OVER_SSH_CLIPBOARD);
                 } else if !self.attach_clipboard_picture() {
                     self.say("There's no picture on the clipboard");
@@ -22057,11 +21966,12 @@ impl App {
             MenuAction::ChooseImage => self.choose_image(false),
             MenuAction::TypeImagePath => {
                 let action = PromptAction::Image;
-                self.overlay = Overlay::Prompt(Prompt::new("Image file", String::new(), action));
+                self.view.overlay =
+                    Overlay::Prompt(Prompt::new("Image file", String::new(), action));
             }
-            MenuAction::Diagram(index) if self.todo_under.is_some() => {
+            MenuAction::Diagram(index) if self.view.todo_under.is_some() => {
                 let (_, language, source) = cellix_doc::diagram::TEMPLATES[index];
-                if let Some(form) = self.todo_under.as_mut() {
+                if let Some(form) = self.view.todo_under.as_mut() {
                     let block = format!("```{language}\n{source}\n```");
                     form.description
                         .insert_block(&block, language.chars().count() + 4);
@@ -22092,14 +22002,15 @@ impl App {
             }
             MenuAction::Cells(edit) => self.edit_cells(edit, false),
             MenuAction::NewFile(dir) => {
-                self.overlay = prompt("New file", String::new(), PromptAction::NewFile(dir));
+                self.view.overlay = prompt("New file", String::new(), PromptAction::NewFile(dir));
             }
             MenuAction::NewFolder(dir) => {
-                self.overlay = prompt("New folder", String::new(), PromptAction::NewFolder(dir));
+                self.view.overlay =
+                    prompt("New folder", String::new(), PromptAction::NewFolder(dir));
             }
             MenuAction::Rename(target) => {
                 let input = name(&target);
-                self.overlay = prompt("Rename", input, PromptAction::Rename(target));
+                self.view.overlay = prompt("Rename", input, PromptAction::Rename(target));
             }
             MenuAction::Delete(targets) => self.ask_delete(targets),
             MenuAction::CopyPath(path) => {
@@ -22246,14 +22157,14 @@ impl App {
             self.use_control(control);
         } else if let Some(page) = &mut self.settings_page {
             // A press in the filter puts its caret at the letter pressed.
-            page.press_filter(area, (mouse.fine_x, mouse.y), &*self.measure);
+            page.press_filter(area, (mouse.fine_x, mouse.y), &*self.view.measure);
         }
     }
 
     /// Picks up a change to the theme, keeping the frame on the terminal's own colour.
     fn apply_theme(&mut self) {
-        self.theme = Theme::named(self.settings.theme.as_deref());
-        let (light, background) = self.terminal_look;
+        self.view.theme = Theme::named(self.settings.theme.as_deref());
+        let (light, background) = self.view.terminal_look;
         self.follow_terminal_theme(light);
         self.match_terminal_background(background);
     }
@@ -22288,7 +22199,7 @@ impl App {
                     page.focus = None;
                 }
             }
-            Control::Theme(_) if self.desktop => return,
+            Control::Theme(_) if self.view.desktop => return,
             Control::Theme(name) => {
                 self.settings.theme = Some(name.to_string());
                 self.apply_theme();
@@ -22296,7 +22207,7 @@ impl App {
             }
             Control::RowHeight(name) => {
                 self.settings.row_height = Some(name.to_string());
-                self.row_height_change = Some(crate::settings::row_height_times(Some(name)));
+                self.view.row_height_change = Some(crate::settings::row_height_times(Some(name)));
                 note = store("row_height", name.into());
             }
             Control::InterfaceSize(size) => {
@@ -22314,7 +22225,7 @@ impl App {
             Control::SmoothScroll => {
                 let on = self.settings.smooth_scroll == Some(false);
                 self.settings.smooth_scroll = Some(on);
-                self.smooth_change = Some(on);
+                self.view.smooth_change = Some(on);
                 note = store("smooth_scroll", on.into());
             }
             Control::Motion => {
@@ -22524,7 +22435,7 @@ impl App {
             }
             // The MCP servers Claude Code knows, the one in use marked, to pick the doc tool's.
             Control::RemoteDocs => {
-                let at = self.hover.unwrap_or((self.main_area().x + 2, 2));
+                let at = self.view.hover.unwrap_or((self.main_area().x + 2, 2));
                 self.pick_remote_server((at.0, at.1 + 1));
                 return;
             }
@@ -22634,18 +22545,18 @@ impl App {
     /// A row height chosen in Settings, once, for the terminal loop to act on: how many of
     /// the terminal's lines a row is to be tall.
     pub fn take_row_height_change(&mut self) -> Option<f32> {
-        self.row_height_change.take()
+        self.view.row_height_change.take()
     }
 
     /// An Interface size chosen in Settings or the palette, once, for the terminal loop to
     /// act on: in per cent of the terminal's own size.
     pub fn take_interface_size_change(&mut self) -> Option<u16> {
-        self.interface_size_change.take()
+        self.view.interface_size_change.take()
     }
 
     /// The new smooth scrolling setting, once, for the terminal loop to act on.
     pub fn take_smooth_change(&mut self) -> Option<bool> {
-        self.smooth_change.take()
+        self.view.smooth_change.take()
     }
 
     /// The tab in front's own style. Tabs stand on their sheet, so it isn't a colour that
@@ -22653,8 +22564,8 @@ impl App {
     /// that, its cells are underlined.
     fn front_tab(&self) -> Style {
         Style {
-            underline: self.measure.in_cells(),
-            ..self.theme.tab_active
+            underline: self.view.measure.in_cells(),
+            ..self.view.theme.tab_active
         }
     }
 
@@ -22666,7 +22577,7 @@ impl App {
     /// The line under a strip of tabs, between them and what they're tabs of.
     fn rule_under_tabs(&self, grid: &mut Grid, main: Rect) {
         let (x, y, w) = (main.x as f32, main.y as f32 + 1.0, main.w as f32);
-        grid.hairline(Bounds::cells(x, y, w, 0.0), self.theme.border);
+        grid.hairline(Bounds::cells(x, y, w, 0.0), self.view.theme.border);
     }
 
     fn draw_settings_tab(&self, grid: &mut Grid) {
@@ -22677,17 +22588,17 @@ impl App {
     /// its ×.
     fn draw_page_tab(&self, grid: &mut Grid, name: &str, icon: Icon) {
         let main = self.main_area();
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
         self.draw_tabs_button(grid, main);
         let area = self.tabs_area();
-        let wide = self.measure.width(name, Font::default());
+        let wide = self.view.measure.width(name, Font::default());
         let width = self.tab_columns(wide);
         let tab = Rect::new(area.x, area.y, width, 1);
         let style = self.front_tab();
         grid.fill(tab, style);
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             let close = tab.right().saturating_sub(2);
             let (x, y) = (area.x, area.y);
             grid.label_at(f32::from(x) + 1.5, x + 2, y, name, style, close, 100);
@@ -22751,21 +22662,22 @@ impl App {
             // A double click opens a folder, as one click does, rather than opening and
             // closing it: VS Code lets the second press go.
             let again = self
+                .view
                 .last_toggle
                 .as_ref()
                 .is_some_and(|(at, path)| *path == entry.path && at.elapsed() < MULTI_CLICK);
             if again {
                 return;
             }
-            self.last_toggle = Some((std::time::Instant::now(), entry.path.clone()));
+            self.view.last_toggle = Some((std::time::Instant::now(), entry.path.clone()));
             self.workspace.toggle(&entry.path);
             self.explorer.refresh(&self.workspace);
         } else if let Err(e) = self.open(&entry.path) {
             self.say(format!("Could not open {}: {e}", entry.name));
         } else {
-            self.drawer = false;
+            self.view.drawer = false;
             // Held and dragged on, the file goes to an agent it's dropped on.
-            self.file_drag = Some(context_drop::FileDrag {
+            self.view.file_drag = Some(context_drop::FileDrag {
                 path: entry.path.clone(),
                 moved: false,
             });
@@ -22810,7 +22722,7 @@ impl App {
             .join("\n");
         self.file_clip = Some(crate::files::Clip { paths, cut });
         self.clipboard.clone_from(&text);
-        self.outgoing_clipboard = Some(text);
+        self.view.outgoing_clipboard = Some(text);
         self.say(if cut {
             format!("Cut {count} files. Choose a folder and paste them there")
         } else {
@@ -22864,7 +22776,7 @@ impl App {
                 )
             }
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title,
             detail,
             buttons: vec![
@@ -22912,7 +22824,7 @@ impl App {
             None => (path.display().to_string(), false),
         };
         self.clipboard.clone_from(&text);
-        self.outgoing_clipboard = Some(text);
+        self.view.outgoing_clipboard = Some(text);
         self.say(match (cut, whole) {
             (true, _) => format!("Cut {name}. Choose a folder and paste it there"),
             (false, true) => {
@@ -22962,7 +22874,7 @@ impl App {
         } else {
             format!("{} files are already there", names.len())
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title,
             detail: format!(
                 "Pasting into {} would write over {}. Write over {}, or keep both?",
@@ -23037,7 +22949,7 @@ impl App {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        match self.transfer.send(path) {
+        match self.view.transfer.send(path) {
             Ok(()) => {
                 self.poll_transfer();
                 self.say(format!(
@@ -23066,7 +22978,7 @@ impl App {
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| self.workspace.root().to_path_buf())
         };
-        self.overlay = Overlay::Prompt(Prompt::new(
+        self.view.overlay = Overlay::Prompt(Prompt::new(
             "Local file to receive",
             String::new(),
             PromptAction::ReceiveFiles(dir),
@@ -23085,7 +22997,7 @@ impl App {
         };
         let target = dir.join(&name);
         if target.exists() {
-            self.overlay = Overlay::Confirm(Confirm {
+            self.view.overlay = Overlay::Confirm(Confirm {
                 title: format!("{} is already there", name.to_string_lossy()),
                 detail: format!(
                     "Receiving into {} would write over it. Write over it, or keep both?",
@@ -23138,7 +23050,7 @@ impl App {
             }
         }
         let replace = matches!(conflict, crate::files::Conflict::Replace);
-        match self.transfer.receive(local, target, replace) {
+        match self.view.transfer.receive(local, target, replace) {
             Ok(()) => {
                 self.poll_transfer();
                 self.say(
@@ -23152,32 +23064,34 @@ impl App {
 
     /// Whether the terminal's OSC 5113 messages are to be read: a transfer is waiting on it.
     pub fn transfer_waiting(&self) -> bool {
-        self.transfer.active()
+        self.view.transfer.active()
     }
 
     /// One of the terminal's OSC 5113 packets, its body after `5113;`.
     pub fn transfer_message(&mut self, body: &str) {
-        self.transfer.message(body);
+        self.view.transfer.message(body);
         self.poll_transfer();
     }
 
     /// Moves the transfer along: sends what's due, writes its packets out, and says how it
     /// ended. Called each turn, so a file streams without holding the window.
     fn poll_transfer(&mut self) {
-        self.transfer.tick();
-        self.outgoing_terminal.append(&mut self.transfer.outgoing);
-        let Some(outcome) = self.transfer.take_outcome() else {
+        self.view.transfer.tick();
+        self.view
+            .outgoing_terminal
+            .append(&mut self.view.transfer.outgoing);
+        let Some(outcome) = self.view.transfer.take_outcome() else {
             return;
         };
         // A file fetched for a paste: the next one is asked for, or all are pasted.
-        if let Some(fetch) = &mut self.fetching_pasted {
+        if let Some(fetch) = &mut self.view.fetching_pasted {
             if let crate::transfer::Outcome::Received { path } = outcome {
                 fetch.got.push(path);
                 self.explorer.refresh(&self.workspace);
                 self.fetch_next_pasted();
                 return;
             }
-            self.fetching_pasted = None;
+            self.view.fetching_pasted = None;
             let why = match outcome {
                 crate::transfer::Outcome::Declined => "The terminal's user declined".to_string(),
                 crate::transfer::Outcome::Failed(why) => format!("The file transfer failed: {why}"),
@@ -23225,8 +23139,8 @@ impl App {
             match command {
                 Command::ToggleSidebar => {
                     self.show_explorer();
-                    self.show_sidebar = true;
-                    self.drawer = self.view_drawer();
+                    self.view.show_sidebar = true;
+                    self.view.drawer = self.view_drawer();
                 }
                 command => self.run(*command),
             }
@@ -23236,7 +23150,7 @@ impl App {
     /// Columns a tab takes, which hug its name: proportional text is narrower than its cells.
     /// Where there are pictures, what it paints, the anatomy every tab has (`measures`).
     fn tab_width(&self, editor: &Editor) -> u16 {
-        let name = self.measure.width(&editor.title(), Font::default());
+        let name = self.view.measure.width(&editor.title(), Font::default());
         self.tab_columns(name)
     }
 
@@ -23244,7 +23158,7 @@ impl App {
     /// round them; where there are pictures, its mark, its name, its × and the air every tab
     /// has, rounded as the side pane's tabs are.
     fn tab_columns(&self, name: f32) -> u16 {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return name.ceil() as u16 + TAB_PADDING;
         }
         crate::dock::columns(crate::measures::tab_painted(name, 0.0))
@@ -23253,7 +23167,7 @@ impl App {
     /// The column between two tabs of the file's strip: on cells, where nothing else parts
     /// them. Where there are pictures they abut, each with its own air, as the side pane's do.
     fn tab_gap(&self) -> u16 {
-        u16::from(self.measure.in_cells())
+        u16::from(self.view.measure.in_cells())
     }
 
     /// Tabs that fit, as (index, x, width), starting late enough to show the active one.
@@ -23278,7 +23192,7 @@ impl App {
             Some(task) if self.task_shown() => task,
             _ => self.active().min(self.editors.len().saturating_sub(1)),
         };
-        self.strip_first.set(Some((next, active)));
+        self.view.strip_first.set(Some((next, active)));
     }
 
     /// What a "‹ 3 more" or "2 more ›" at the end of the tabs says, for tabs out of view.
@@ -23294,9 +23208,10 @@ impl App {
     /// pictures, the one at the strip's start has its 8 px from the sheet's edge too.
     fn more_width(&self, count: usize, before: bool) -> u16 {
         let text = self
+            .view
             .measure
             .width(&Self::more_label(count, before), MORE_FONT);
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return text.ceil() as u16 + MORE_PADDING * 2 + 1;
         }
         let edge = if before { MORE_EDGE } else { 0.0 };
@@ -23370,7 +23285,7 @@ impl App {
             ((tabs, before, after), end)
         };
         // Turned by the wheel, it stays where it was turned to until another tab is chosen.
-        if let Some((first, then)) = self.strip_first.get()
+        if let Some((first, then)) = self.view.strip_first.get()
             && then == active
             && first < count
         {
@@ -23407,7 +23322,7 @@ impl App {
         new.rule = true;
         items.push(new);
         self.show_menu((x, title.y + 1), items);
-        if let Overlay::Menu(menu) = &mut self.overlay {
+        if let Overlay::Menu(menu) = &mut self.view.overlay {
             menu.selected = lit;
         }
     }
@@ -23531,7 +23446,7 @@ impl App {
     /// nothing turns: each step would be a new picture of its row crossing the connection,
     /// or the whole pane's picture written again (see "Motion" in docs/DESIGN.md).
     pub fn turn(&self) -> Option<u8> {
-        if self.settings.motion == Some(false) || self.in_pane {
+        if self.settings.motion == Some(false) || self.view.in_pane {
             return None;
         }
         #[cfg(test)]
@@ -23552,9 +23467,9 @@ impl App {
         grid.turn = self.turn();
         grid.bands = self.tile_bands();
         grid.cursor = None;
-        grid.roomy = measures::roomy(self.measure.as_ref());
-        grid.row_air = (self.measure.row_air() * 100.0).round() as u16;
-        let theme = &self.theme;
+        grid.roomy = measures::roomy(self.view.measure.as_ref());
+        grid.row_air = (self.view.measure.row_air() * 100.0).round() as u16;
+        let theme = &self.view.theme;
         // The frame, which the views, the sidebar and the bar are and the sheets stand on.
         grid.fill(grid.area(), theme.activity);
         grid.edge = Some(theme.activity.bg);
@@ -23596,42 +23511,42 @@ impl App {
             // The sidebar is the frame: the panels' colours, on its ground.
             let side = theme.on_frame();
             let theme = &side;
-            match self.sidebar_view {
+            match self.view.sidebar_view {
                 SidebarView::Explorer => {
                     let header = (name.as_str(), self.branch.as_deref());
-                    let measure = &*self.measure;
+                    let measure = &*self.view.measure;
                     let (tree, below) = self.timeline.split(area);
                     self.explorer
-                        .draw(grid, tree, header, measure, self.hover, theme);
+                        .draw(grid, tree, header, measure, self.view.hover, theme);
                     if let Some(below) = below {
                         self.draw_timeline(grid, below);
                     }
                 }
                 SidebarView::Search => {
                     self.search
-                        .draw(grid, area, self.hover, &*self.measure, theme);
+                        .draw(grid, area, self.view.hover, &*self.view.measure, theme);
                 }
                 SidebarView::Outline => {
                     let here = (self.outline_here(), !self.editors.is_empty());
-                    let measure = self.measure.clone();
+                    let measure = self.view.measure.clone();
                     let look = (theme, measure.as_ref());
-                    self.outline.draw(grid, area, here, self.hover, look);
+                    self.outline.draw(grid, area, here, self.view.hover, look);
                 }
                 SidebarView::Context => {
                     let root = self.workspace.root();
-                    self.context.draw(grid, area, root, self.hover, theme);
+                    self.context.draw(grid, area, root, self.view.hover, theme);
                 }
                 SidebarView::Compass => self.draw_compass_side(grid, area, theme),
                 SidebarView::Todos => {
-                    let measure = self.measure.clone();
+                    let measure = self.view.measure.clone();
                     self.todos
-                        .draw(grid, area, self.hover, (theme, measure.as_ref()));
+                        .draw(grid, area, self.view.hover, (theme, measure.as_ref()));
                 }
                 SidebarView::Source => {
                     let branch = self.branch.as_deref();
-                    let measure = self.measure.clone();
+                    let measure = self.view.measure.clone();
                     let source = &self.source;
-                    source.draw(grid, area, branch, self.hover, measure.as_ref(), theme);
+                    source.draw(grid, area, branch, self.view.hover, measure.as_ref(), theme);
                 }
             }
             self.raise_sidebar_heading(grid, painted, area);
@@ -23645,7 +23560,7 @@ impl App {
         }
         // From here every way out draws the sheets' edges after what's on them, and then
         // the bar, and what floats.
-        if self.maximized == Some(Maximized::Pane) && self.dock.open {
+        if self.view.maximized == Some(Maximized::Pane) && self.dock.open {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             // The card asking whether an agent may start another stands in the pane, so it
@@ -23717,7 +23632,13 @@ impl App {
                 custom_agents: &custom_names,
             };
             let area = self.sheet_area();
-            page.draw(grid, area, &values, (self.hover, &*self.measure), theme);
+            page.draw(
+                grid,
+                area,
+                &values,
+                (self.view.hover, &*self.view.measure),
+                theme,
+            );
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -23742,7 +23663,7 @@ impl App {
             // Beside Source Control, Review's list is on the file's sheet and Source Control
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
-            review.draw(grid, area, self.hover, theme, &comments);
+            review.draw(grid, area, self.view.hover, theme, &comments);
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -23781,8 +23702,8 @@ impl App {
                 if let Some(pdf) = &editor.pdf {
                     // A PDF opened as a document: its pages stand where its text would, and
                     // its bar stays above them as a page's does.
-                    pdf.draw(grid, area, self.measure.in_cells(), theme);
-                    if pane + 1 < self.panes.len() && self.maximized.is_none() {
+                    pdf.draw(grid, area, self.view.measure.in_cells(), theme);
+                    if pane + 1 < self.panes.len() && self.view.maximized.is_none() {
                         let line = Rect::new(area.right(), area.y, 1, area.h);
                         grid.fill(line, theme.tab);
                     }
@@ -23804,19 +23725,19 @@ impl App {
                 // While a comment is being written the keys go to it, and so does the caret; and
                 // while the side pane has them, its program shows where typing goes, so the file
                 // has no caret of its own, as an unfocused editor has none in VS Code.
-                let focused = pane == self.focus
+                let focused = pane == self.view.focus
                     && self.dock.draft.is_none()
                     && !self.side_field_open()
                     && !self.pane_has_keyboard()
                     && !self.sidebar_box_has_keyboard();
                 editor.scrollbar_clear.set(self.scrollbar_clear(area));
                 editor.draw(grid, area, theme, focused, &self.registry, &marks);
-                let look = (self.hover, &*self.measure);
+                let look = (self.view.hover, &*self.view.measure);
                 crate::conflicts::draw(grid, editor, area, look, theme);
-                if let Some(hover) = self.hover.filter(|h| area.contains(h.0, h.1)) {
-                    editor.draw_hover(grid, area, hover, &self.theme);
+                if let Some(hover) = self.view.hover.filter(|h| area.contains(h.0, h.1)) {
+                    editor.draw_hover(grid, area, hover, &self.view.theme);
                 }
-                if pane + 1 < self.panes.len() && self.maximized.is_none() {
+                if pane + 1 < self.panes.len() && self.view.maximized.is_none() {
                     let line = Rect::new(area.right(), area.y, 1, area.h);
                     grid.fill(line, theme.tab);
                 }
@@ -23824,7 +23745,7 @@ impl App {
         }
         if let Some(row) = self.toolbar_row().filter(|_| self.page_scrolled()) {
             let line = Bounds::cells(row.x as f32, row.y as f32 + 1.0, row.w as f32, 0.0);
-            grid.hairline(line, self.theme.popup_border);
+            grid.hairline(line, self.view.theme.popup_border);
         }
         if self.plan_in_view() {
             self.draw_plan_bar(grid);
@@ -23856,7 +23777,7 @@ impl App {
         if self.problem_tip(grid) {
             return;
         }
-        let Some((x, y)) = self.hover else {
+        let Some((x, y)) = self.view.hover else {
             return;
         };
         let rail = self.activity_area();
@@ -23864,7 +23785,7 @@ impl App {
             size: TOOLTIP_SIZE,
             ..Font::default()
         };
-        let wide = |name: &str| self.measure.width(name, font) + 3.0;
+        let wide = |name: &str| self.view.measure.width(name, font) + 3.0;
         // A pane's tab's tip stands under the tab from where it starts, inside the pane, cut
         // with "…" where it's longer than that leaves: from the pointer, the context's ran
         // over the file's sheet's line and to 9 px from the window's side.
@@ -23879,13 +23800,14 @@ impl App {
             }
             let start = f32::from(self.dock.tab_start_at(title, x).unwrap_or(x));
             // `LINE_AIR` from a line, its own included, as `tip_end` keeps from the side.
-            let near = f32::from(self.size.0) - self.tip_end(0.0);
+            let near = f32::from(self.view.size.0) - self.tip_end(0.0);
             let left = (self.sheet_lines().into_iter())
                 .filter(|line| (line - start).abs() < near)
                 .fold(start.max(0.5), |left, line| left.max(line + near));
             let end = f32::from(area.right()) - near;
             let room = end - left - wide("");
-            let wrap = |text: &str| wrap_tip(text, room, |text| self.measure.width(text, font));
+            let wrap =
+                |text: &str| wrap_tip(text, room, |text| self.view.measure.width(text, font));
             let said: Vec<String> = whole.iter().chain(&context).map(|t| wrap(t)).collect();
             Some((said.join("\n"), left))
         });
@@ -23893,9 +23815,9 @@ impl App {
         // it, for the pointer. The keyboard's way to the same is To-dos: Open a To-do….
         let todo_tip = self
             .sidebar_area()
-            .filter(|_| self.sidebar_view == SidebarView::Todos)
+            .filter(|_| self.view.sidebar_view == SidebarView::Todos)
             .and_then(|area| {
-                let at = match self.todos.hit(area, x, y, &*self.measure)? {
+                let at = match self.todos.hit(area, x, y, &*self.view.measure)? {
                     crate::todos::Hit::Box { at }
                     | crate::todos::Hit::Words { at }
                     | crate::todos::Hit::Remove { at }
@@ -23911,9 +23833,9 @@ impl App {
                 // Its words keep to the sidebar: 8 px and a line clear of its panel's right
                 // border, rather than running on over the file beside it.
                 let left = f32::from(area.x) + 1.0;
-                let margin = match self.measure.cell_pixels() {
+                let margin = match self.view.measure.cell_pixels() {
                     Some((cell, _)) => {
-                        (measures::LINE_AIR + measures::line_pixels(&*self.measure))
+                        (measures::LINE_AIR + measures::line_pixels(&*self.view.measure))
                             / cell.max(1) as f32
                             + 0.01
                     }
@@ -23923,7 +23845,7 @@ impl App {
                 // The title in as many lines as the sidebar needs, never cut, and the id
                 // and owner on a line of their own so a name isn't split across two:
                 // keeping inside the panel is what the clamp is for, not losing the words.
-                let wide = |text: &str| self.measure.width(text, font);
+                let wide = |text: &str| self.view.measure.width(text, font);
                 let room = room.max(8.0);
                 let mut said = wrap_words(&item.text, room, &wide);
                 let number = crate::todos::number_label(item.number);
@@ -23941,7 +23863,7 @@ impl App {
             |keys| format!("{SETTINGS_TIP}  {keys}"),
         );
         // Where each one goes: its name, left edge and top, in cells and rows.
-        let spot = match &self.overlay {
+        let spot = match &self.view.overlay {
             Overlay::Find(find) => {
                 let area = self.find_bar();
                 let (field, _, _, first) = Self::find_layout(area, find.replaces());
@@ -23966,25 +23888,25 @@ impl App {
                 found.map(|(name, left, _)| {
                     // Under its button, clear of the bar's edge.
                     let middle = left as f32 + 1.5;
-                    let right_edge = self.size.0 as f32 - wide(name) - 0.5;
+                    let right_edge = self.view.size.0 as f32 - wide(name) - 0.5;
                     let start = (middle - wide(name) / 2.0).min(right_edge);
                     (name, start, area.bottom() as f32 + 0.3)
                 })
             }
             Overlay::None if self.agents_layout() && self.layouts_button().contains(x, y) => {
                 let name = "Layouts (Ctrl+Alt+L · Ctrl+Alt+Shift+L)";
-                Some((name, self.size.0 as f32 - wide(name) - 1., 1.2))
+                Some((name, self.view.size.0 as f32 - wide(name) - 1., 1.2))
             }
             Overlay::None if self.split_zoom_at(x, y) => {
                 let name = "Zoom Split";
                 Some((
                     name,
-                    (x as f32 - wide(name) / 2.).min(self.size.0 as f32 - wide(name) - 1.),
+                    (x as f32 - wide(name) / 2.).min(self.view.size.0 as f32 - wide(name) - 1.),
                     y as f32 + 1.2,
                 ))
             }
             Overlay::None if self.group_rects().is_empty() && self.on_maximize_button(x, y) => {
-                let name = if self.maximized == Some(Maximized::Pane) {
+                let name = if self.view.maximized == Some(Maximized::Pane) {
                     RESTORE_TIP
                 } else {
                     MAXIMIZE_TIP
@@ -23992,7 +23914,7 @@ impl App {
                 // Starting where the button's chip does, clear of the bar's text to its left.
                 let area = self.title_of(self.dock_area().unwrap_or_default());
                 let start = self.dock.maximize_button(area) as f32 + 0.5;
-                let left = start.min(self.size.0 as f32 - wide(name) - 0.5);
+                let left = start.min(self.view.size.0 as f32 - wide(name) - 0.5);
                 Some((name, left.max(0.5), area.y as f32 + 1.2))
             }
             Overlay::None if todo_tip.is_some() => {
@@ -24006,20 +23928,21 @@ impl App {
             // On the row over the bar, since there's none under it.
             Overlay::None if self.quit_button().is_some_and(|cell| cell.contains(x, y)) => Some((
                 QUIT_TIP,
-                self.size.0 as f32 - wide(QUIT_TIP) - 0.5,
+                self.view.size.0 as f32 - wide(QUIT_TIP) - 0.5,
                 f32::from(y) - TOOLTIP_HEIGHT,
             )),
             // Settings' too, over its icon's middle, clear of the window's edge.
             Overlay::None
                 if self
                     .status_settings()
-                    .is_some_and(|(at, end)| y + 1 == self.size.1 && x >= at && x < end) =>
+                    .is_some_and(|(at, end)| y + 1 == self.view.size.1 && x >= at && x < end) =>
             {
                 let (at, _) = self.status_settings().unwrap_or_default();
-                let icon = status_icon(self.measure.as_ref());
+                let icon = status_icon(self.view.measure.as_ref());
                 let middle = f32::from(at + SETTINGS_WIDTH) - icon - STATUS_PAD;
                 let name = settings_tip.as_str();
-                let left = (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
+                let left =
+                    (middle - wide(name) / 2.0).min(self.view.size.0 as f32 - wide(name) - 0.5);
                 Some((name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
             }
             // The icons before Settings: Workspaces, Compass and the bell, each named over its
@@ -24027,19 +23950,20 @@ impl App {
             Overlay::None if self.status_icon_name(x, y).is_some() => {
                 let (name, at, end) = self.status_icon_name(x, y).unwrap_or_default();
                 let middle = (f32::from(at) + f32::from(end)) / 2.0;
-                let left = (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
+                let left =
+                    (middle - wide(name) / 2.0).min(self.view.size.0 as f32 - wide(name) - 0.5);
                 Some((name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
             }
             // The zoom's, over its words, clear of the window's edge.
             Overlay::None
                 if self
                     .status_zoom()
-                    .is_some_and(|(at, end)| y + 1 == self.size.1 && x >= at && x < end) =>
+                    .is_some_and(|(at, end)| y + 1 == self.view.size.1 && x >= at && x < end) =>
             {
-                let (start, end) = self.status_zoom.get().unwrap_or_default();
+                let (start, end) = self.view.status_zoom.get().unwrap_or_default();
                 let middle = (start + end) / 2.0;
-                let left =
-                    (middle - wide(ZOOM_TIP) / 2.0).min(self.size.0 as f32 - wide(ZOOM_TIP) - 0.5);
+                let left = (middle - wide(ZOOM_TIP) / 2.0)
+                    .min(self.view.size.0 as f32 - wide(ZOOM_TIP) - 0.5);
                 Some((ZOOM_TIP, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
             }
             Overlay::None if self.show_pane().is_some_and(|cell| cell.contains(x, y)) => {
@@ -24048,7 +23972,7 @@ impl App {
                 } else {
                     SHOW_PANE_TIP
                 };
-                Some((name, self.size.0 as f32 - wide(name) - 0.5, 1.2))
+                Some((name, self.view.size.0 as f32 - wide(name) - 0.5, 1.2))
             }
             Overlay::None if self.action_at(x, y).is_some() => {
                 let actions = self.pane_actions();
@@ -24056,7 +23980,9 @@ impl App {
                 found.map(|(cell, _, _, name)| {
                     let middle = cell.x as f32 + cell.w as f32 / 2.0;
                     let left = middle - wide(name) / 2.0;
-                    let left = left.max(0.5).min(self.size.0 as f32 - wide(name) - 0.5);
+                    let left = left
+                        .max(0.5)
+                        .min(self.view.size.0 as f32 - wide(name) - 0.5);
                     (*name, left, cell.y as f32 + 1.2)
                 })
             }
@@ -24068,7 +23994,7 @@ impl App {
             {
                 Some((
                     HIDE_PANE_TIP,
-                    self.size.0 as f32 - wide(HIDE_PANE_TIP) - 0.5,
+                    self.view.size.0 as f32 - wide(HIDE_PANE_TIP) - 0.5,
                     1.2,
                 ))
             }
@@ -24130,7 +24056,7 @@ impl App {
                     let name = button.name;
                     let middle = button.x as f32 + button.width as f32 / 2.0;
                     let left =
-                        (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
+                        (middle - wide(name) / 2.0).min(self.view.size.0 as f32 - wide(name) - 0.5);
                     (name, left.max(0.5), 2.2)
                 }),
             _ => None,
@@ -24141,13 +24067,13 @@ impl App {
         // On the row nearest where it was asked for: the one under its icon. A view's is on
         // its heading, which isn't on a row.
         let on_hide = self.sidebar_hide().is_some_and(|cell| cell.contains(x, y));
-        let on_view = matches!(self.overlay, Overlay::None)
+        let on_view = matches!(self.view.overlay, Overlay::None)
             && self.views_on_top()
             && rail.contains(x, y)
             && (self.view_at(x, y).is_some() || on_hide);
         let top = if on_view { top } else { top.round() };
         // Over the bar at the foot, at the top of its row where a row has room (`tip_box`).
-        let foot = self.size.1.saturating_sub(1);
+        let foot = self.view.size.1.saturating_sub(1);
         let over_bar = top + TOOLTIP_HEIGHT >= f32::from(foot);
         let top = if over_bar || on_view {
             top
@@ -24162,12 +24088,12 @@ impl App {
         // more from the window's side where it ends at it.
         let lines = self.sheet_lines();
         let left = left.min(self.tip_end(tip_wide));
-        let along = measures::clear_of_lines(&lines, (left, left + tip_wide), &*self.measure);
+        let along = measures::clear_of_lines(&lines, (left, left + tip_wide), &*self.view.measure);
         let left = left + f32::from(along);
         // Under its control, 10 px under the line over it, it's a layer over what's under it,
         // a chip or a minimap's first lines: moved past them, the rail's tip stood 85 px under
         // its icon and cut a folder's name in half.
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         // A hair short of its row, which is what lets it keep its own height on a taller
         // row and stand in the middle of it, clear of a line over or under. A line more is
         // the terminal's line more, in rows, the box growing down by it.
@@ -24215,12 +24141,12 @@ impl App {
     /// edge. On the terminal's line it's a
     /// hair short of its row, and nothing is raised.
     fn tip_box(&self, top: f32, more: f32, raised: bool) -> ((Option<i32>, f32), f32, f32) {
-        let tip = measures::tip_box(&*self.measure, TOOLTIP_SIZE);
-        let (Some((over, tall)), Some((_, row))) = (tip, self.measure.cell_pixels()) else {
+        let tip = measures::tip_box(&*self.view.measure, TOOLTIP_SIZE);
+        let (Some((over, tall)), Some((_, row))) = (tip, self.view.measure.cell_pixels()) else {
             return ((None, TOOLTIP_HEIGHT - TIP_INSET * 2.0 + more), 1.0, 0.0);
         };
         let row = row as f32;
-        let line = row / self.measure.row_air().max(1.0);
+        let line = row / self.view.measure.row_air().max(1.0);
         let unit = cellix_render::UNIT as f32;
         // Its top and foot each on the 64th of a row nearest its pixel, so its line stands on
         // that pixel.
@@ -24230,8 +24156,11 @@ impl App {
         // (13-quit-hover). Its words go up with it.
         let middle = over;
         let over = if raised {
-            let line = measures::line_pixels(&*self.measure);
-            (row - line - measures::LINE_AIR - tall - row / self.measure.row_air().max(1.0) * more)
+            let line = measures::line_pixels(&*self.view.measure);
+            (row - line
+                - measures::LINE_AIR
+                - tall
+                - row / self.view.measure.row_air().max(1.0) * more)
                 .min(0.0)
         } else {
             over
@@ -24255,15 +24184,15 @@ impl App {
         (name, wide): (&str, f32),
         font: Font,
     ) {
-        let theme = &self.theme;
-        if self.measure.in_cells() {
+        let theme = &self.view.theme;
+        if self.view.measure.in_cells() {
             let style = Style {
                 fg: theme.text.fg,
                 bg: theme.popup,
                 ..theme.bar
             };
             let (x, y) = (left as u16 + 1, text_top.round() as u16);
-            grid.put_str(x, y, name, style, self.size.0);
+            grid.put_str(x, y, name, style, self.view.size.0);
             return;
         }
         let end = left + wide;
@@ -24274,7 +24203,7 @@ impl App {
         let start = (left + 1.5, text_top);
         grid.text_run(start, end, head, (theme.text.fg, false), font);
         if !tail.is_empty() {
-            let after = left + 1.5 + self.measure.width(head, font);
+            let after = left + 1.5 + self.view.measure.width(head, font);
             let quiet = (theme.popup_dim, false);
             grid.text_run((after, text_top), end, tail, quiet, font);
         }
@@ -24292,11 +24221,11 @@ impl App {
     /// corner over a colour does.
     fn cover_tip_corners(&self, grid: &mut Grid, (tip, exact): (Bounds, bool), radius: u8) {
         use cellix_render::{BOTTOM_LEFT, BOTTOM_RIGHT, TOP_LEFT, TOP_RIGHT, UNIT};
-        let Some((wide, tall)) = self.measure.cell_pixels() else {
+        let Some((wide, tall)) = self.view.measure.cell_pixels() else {
             return;
         };
         let (wide, tall) = (wide as f32, tall as f32);
-        let line = tall / self.measure.row_air().max(1.0);
+        let line = tall / self.view.measure.row_air().max(1.0);
         let unit = UNIT as f32;
         // Where the rasterizer stands it: exactly where it's placed (`Grid::exact_popup`), or a
         // control's height in its row, and with a line round it, on whole pixels.
@@ -24377,8 +24306,8 @@ impl App {
         let under = grid.cell(x, y);
         let symbol = under.symbol.to_string();
         let style = Style {
-            fg: self.theme.text.fg,
-            bg: self.theme.sidebar.bg,
+            fg: self.view.theme.text.fg,
+            bg: self.view.theme.sidebar.bg,
             ..under.style
         };
         grid.put_str(x, y, &symbol, style, x + 1);
@@ -24405,27 +24334,27 @@ impl App {
     /// the window's side, inside it, where there are pictures. Half a column short of the
     /// side, Quit's tip stood 7 px from the pane's line.
     fn tip_end(&self, wide: f32) -> f32 {
-        let margin = match self.measure.cell_pixels() {
+        let margin = match self.view.measure.cell_pixels() {
             Some((cell, _)) => {
-                let line = measures::line_pixels(&*self.measure);
+                let line = measures::line_pixels(&*self.view.measure);
                 (measures::LINE_AIR + line) / cell.max(1) as f32 + 0.01
             }
             None => 0.5,
         };
-        self.size.0 as f32 - wide - margin
+        self.view.size.0 as f32 - wide - margin
     }
 
     fn tip_drop(&self) -> f32 {
-        let Some((_, row)) = self.measure.cell_pixels() else {
+        let Some((_, row)) = self.view.measure.cell_pixels() else {
             return 0.0;
         };
         let row = row as f32;
-        let line = row / self.measure.row_air().max(1.0);
+        let line = row / self.view.measure.row_air().max(1.0);
         let unit = cellix_render::UNIT as f32;
         let tall = TOOLTIP_HEIGHT - TIP_INSET * 2.0;
         // Where its box stands in its row: `measures::tip_box` where a row has room, on the
         // 64th of a row paint puts it at (`tip_box`), or as a control stands.
-        let (top, drawn) = match measures::tip_box(&*self.measure, TOOLTIP_SIZE) {
+        let (top, drawn) = match measures::tip_box(&*self.view.measure, TOOLTIP_SIZE) {
             Some((over, drawn)) => ((over * unit / row).round() * row / unit, drawn),
             None => {
                 let (top, high) = (TIP_INSET * unit, tall * unit);
@@ -24434,7 +24363,7 @@ impl App {
         };
         // The air, and the line, in whole sixty-fourths of a row as paint places them, and
         // half a pixel more, so a box placed between pixels isn't drawn a pixel short of it.
-        let air = measures::LINE_AIR + measures::line_pixels(&*self.measure);
+        let air = measures::LINE_AIR + measures::line_pixels(&*self.view.measure);
         let drop = ((air + 0.5 - top) / row * unit).ceil() / unit;
         // Into the row under it only as far as that row's air over its words.
         let fits = air + drawn <= row + (row - line) / 2.0;
@@ -24442,7 +24371,7 @@ impl App {
     }
 
     fn press_tab(&mut self, what: Dragged, x: u16, y: u16) {
-        self.tab_drag = Some(TabDrag {
+        self.view.tab_drag = Some(TabDrag {
             what,
             from: (x, y),
             at: (x, y),
@@ -24453,14 +24382,14 @@ impl App {
 
     /// Follows a tab being dragged, and lands it when it's let go.
     fn drag_tab(&mut self, mouse: MouseEvent) {
-        let Some(mut drag) = self.tab_drag.take() else {
+        let Some(mut drag) = self.view.tab_drag.take() else {
             return;
         };
         drag.at = (mouse.x, mouse.y);
         drag.fine_x = mouse.fine_x;
         drag.moving |= mouse.x.abs_diff(drag.from.0) >= DRAG_START || mouse.y != drag.from.1;
         if mouse.kind == MouseKind::Drag {
-            self.tab_drag = Some(drag);
+            self.view.tab_drag = Some(drag);
         } else if drag.moving {
             let landing = self.landing(&drag);
             self.land(drag.what, landing);
@@ -24514,25 +24443,28 @@ impl App {
                 if let Some(area) = self.dock_area().filter(|a| y == a.y && a.contains(x, y)) {
                     return Landing::PaneTabs(self.dock.slot(self.title_of(area), x, views).0);
                 }
-                if self.maximized.is_some() {
+                if self.view.maximized.is_some() {
                     return Landing::Nowhere;
                 }
-                let room = self.size.0.saturating_sub(self.frame_width());
-                let edge = (self.size.0 / 12).max(6);
+                let room = self.view.size.0.saturating_sub(self.frame_width());
+                let edge = (self.view.size.0 / 12).max(6);
                 if self.dock_under() {
                     let fits = !self.dock.too_narrow(room);
                     let on_edge = if self.pane_side_left() {
                         x < edge
                     } else {
-                        x + edge >= self.size.0
+                        x + edge >= self.view.size.0
                     };
-                    return if fits && on_edge && y + 1 < self.size.1 {
+                    return if fits && on_edge && y + 1 < self.view.size.1 {
                         Landing::Beside
                     } else {
                         Landing::Nowhere
                     };
                 }
-                if main.contains(x, y) && y >= main.y + main.h / 2 && self.size.1 > STACK_HEIGHT {
+                if main.contains(x, y)
+                    && y >= main.y + main.h / 2
+                    && self.view.size.1 > STACK_HEIGHT
+                {
                     return Landing::Under;
                 }
                 Landing::Nowhere
@@ -24574,12 +24506,12 @@ impl App {
                 let at = pane + usize::from(right);
                 self.move_out_of_panes(editor);
                 self.panes.insert(at, editor);
-                self.focus = at;
+                self.view.focus = at;
             }
             (Dragged::Editor(editor), Landing::Show(pane)) => {
                 self.move_out_of_panes(editor);
                 self.panes[pane] = editor;
-                self.focus = pane;
+                self.view.focus = pane;
             }
             (Dragged::Session(i), Landing::Group(g, side)) => self.place_session(i, g, side),
             (Dragged::View(view), Landing::PaneTabs(to)) => self.dock.move_view(view, to),
@@ -24622,10 +24554,10 @@ impl App {
 
     /// Where a dragged tab would land, and the tab under the pointer.
     fn draw_tab_drag(&self, grid: &mut Grid) {
-        let Some(drag) = self.tab_drag.filter(|d| d.moving) else {
+        let Some(drag) = self.view.tab_drag.filter(|d| d.moving) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         match self.landing(&drag) {
             Landing::Tabs(slot) => {
                 let tabs = self.visible_tabs();
@@ -24638,7 +24570,7 @@ impl App {
                     // where the line between two tabs stands: at the start of the strip it
                     // stood on the sheet's line and read as that line lit (0.11.0's release
                     // check, 97-tab-drag-reorder).
-                    Some(at) if !self.measure.in_cells() => {
+                    Some(at) if !self.view.measure.in_cells() => {
                         let (index, x, width) = tabs[at];
                         let (mark_at, ..) = self.tab_places(&self.tab_title(index), x, width);
                         let ink = mark_at + MARK_INK;
@@ -24651,7 +24583,7 @@ impl App {
                             }
                             // The button at the start of the tabs, to its icon's ink.
                             None if self.sidebar_button() && x == area.x => {
-                                let measure = self.measure.as_ref();
+                                let measure = self.view.measure.as_ref();
                                 let side = ACTION_ICON * measures::rows_to_columns(measure)
                                     / measure.row_air();
                                 let middle =
@@ -24662,9 +24594,10 @@ impl App {
                             }
                             // The sheet's line, as thick as it's painted.
                             None if x == area.x => {
-                                let line = measures::line_pixels(self.measure.as_ref());
+                                let line = measures::line_pixels(self.view.measure.as_ref());
                                 f32::from(x)
-                                    + measures::columns(line, self.measure.as_ref()).unwrap_or(0.0)
+                                    + measures::columns(line, self.view.measure.as_ref())
+                                        .unwrap_or(0.0)
                             }
                             None => f32::from(x) - 1.0,
                         };
@@ -24695,21 +24628,21 @@ impl App {
             Landing::Under => {
                 // Where the pane will stand: under the file and across where it stands now.
                 let left = self.main_left();
-                let height = self.size.1.saturating_sub(1);
+                let height = self.view.size.1.saturating_sub(1);
                 let rows = self.dock.height.unwrap_or(height * STACK_SHARE / 100);
                 let rows = rows.clamp(STACK_LEAST, height.saturating_sub(STACK_LEAST));
-                let zone = Rect::new(left, height - rows, self.size.0 - left, rows);
+                let zone = Rect::new(left, height - rows, self.view.size.0 - left, rows);
                 self.drop_zone(grid, zone);
             }
             Landing::Beside => {
-                let room = self.size.0.saturating_sub(self.frame_width());
+                let room = self.view.size.0.saturating_sub(self.frame_width());
                 let width = self.dock.width.unwrap_or(room * 46 / 100).clamp(1, room);
                 let x = if self.pane_side_left() {
                     0
                 } else {
-                    self.size.0 - width
+                    self.view.size.0 - width
                 };
-                let zone = Rect::new(x, 1, width, self.size.1.saturating_sub(2));
+                let zone = Rect::new(x, 1, width, self.view.size.1.saturating_sub(2));
                 self.drop_zone(grid, zone);
             }
             Landing::Nowhere => {}
@@ -24736,15 +24669,21 @@ impl App {
             }
         };
         let font = Font::default();
-        let wide = self.measure.width(&name, font) + 4.5;
+        let wide = self.view.measure.width(&name, font) + 4.5;
         // Below and right of the pointer, so what it's aiming at stays in sight.
-        let left = (drag.fine_x + 0.7).min(f32::from(self.size.0) - wide - 0.5);
+        let left = (drag.fine_x + 0.7).min(f32::from(self.view.size.0) - wide - 0.5);
         let top = f32::from(drag.at.1) + 1.0;
-        let top = top.min(f32::from(self.size.1) - 2.4);
-        if self.measure.in_cells() {
+        let top = top.min(f32::from(self.view.size.1) - 2.4);
+        if self.view.measure.in_cells() {
             let style = theme.tab_active;
             let label = format!(" {name} ");
-            grid.put_str(left as u16, top.round() as u16, &label, style, self.size.0);
+            grid.put_str(
+                left as u16,
+                top.round() as u16,
+                &label,
+                style,
+                self.view.size.0,
+            );
             return;
         }
         let bounds = Bounds::cells(left, top, wide, 1.0);
@@ -24761,13 +24700,13 @@ impl App {
 
     /// The thin accent bar between tabs where a dragged one would go.
     fn insertion_bar(&self, grid: &mut Grid, x: f32, y: u16) {
-        let theme = &self.theme;
-        if self.measure.in_cells() {
+        let theme = &self.view.theme;
+        if self.view.measure.in_cells() {
             let style = Style {
                 fg: theme.accent,
                 ..theme.tab
             };
-            grid.put_str(x.round() as u16, y, "▏", style, self.size.0);
+            grid.put_str(x.round() as u16, y, "▏", style, self.view.size.0);
             return;
         }
         let bounds = Bounds::cells(x - 0.06, f32::from(y) + 0.18, 0.12, 0.64);
@@ -24776,11 +24715,11 @@ impl App {
 
     /// The accent wash, with a border, over where a dragged tab would land.
     fn drop_zone(&self, grid: &mut Grid, zone: Rect) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         if zone.w < 3 || zone.h < 2 {
             return;
         }
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             grid.set_style(zone, |style| Style {
                 bg: theme.tint,
                 ..style
@@ -24806,8 +24745,8 @@ impl App {
 
     /// Lets the side pane or the editor in front take the window, or gives it back.
     fn toggle_maximized(&mut self, which: Maximized) {
-        if self.maximized == Some(which) {
-            self.maximized = None;
+        if self.view.maximized == Some(which) {
+            self.view.maximized = None;
         } else {
             match which {
                 Maximized::Editor if self.editors.is_empty() => {
@@ -24824,8 +24763,8 @@ impl App {
                     self.dock.focused |= self.pane_takes_keys();
                 }
             }
-            self.maximized = Some(which);
-            self.drawer = false;
+            self.view.maximized = Some(which);
+            self.view.drawer = false;
         }
         self.fit_dock();
     }
@@ -24839,7 +24778,11 @@ impl App {
     fn in_view(&self) -> InView {
         InView {
             dock: (self.dock.open, self.dock.front),
-            sidebar: (self.show_sidebar, self.sidebar_view, self.drawer),
+            sidebar: (
+                self.view.show_sidebar,
+                self.view.sidebar_view,
+                self.view.drawer,
+            ),
             editor: (self.active(), self.editors.len()),
             panes: self.panes.len(),
             review: self.review.is_some(),
@@ -24851,7 +24794,7 @@ impl App {
     /// so nothing opens out of sight: the pane or the sidebar behind an editor, or a file
     /// behind the pane.
     fn keep_in_view(&mut self, before: Option<InView>) {
-        let (Some(before), Some(which)) = (before, self.maximized) else {
+        let (Some(before), Some(which)) = (before, self.view.maximized) else {
             return;
         };
         let now = self.in_view();
@@ -24866,8 +24809,8 @@ impl App {
         };
         if around || behind {
             // Hidden with the window, the pane is owed it when it's shown again.
-            self.hid_maximized = which == Maximized::Pane && !self.dock.open && !around;
-            self.maximized = None;
+            self.view.hid_maximized = which == Maximized::Pane && !self.dock.open && !around;
+            self.view.maximized = None;
             self.fit_dock();
         }
     }
@@ -24875,26 +24818,26 @@ impl App {
     /// A pane hidden while it had the window takes the window again when it's shown, as it
     /// was. It came back at its default width, which read as the pane having lost its place.
     fn bring_back_maximized(&mut self, was_open: bool) {
-        if !self.hid_maximized || was_open || !self.dock.open {
+        if !self.view.hid_maximized || was_open || !self.dock.open {
             return;
         }
-        self.hid_maximized = false;
-        self.maximized = Some(Maximized::Pane);
+        self.view.hid_maximized = false;
+        self.view.maximized = Some(Maximized::Pane);
         self.dock.focused |= self.pane_takes_keys();
         self.fit_dock();
     }
 
     fn draw_overlay(&self, grid: &mut Grid) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         self.draw_dock_drag(grid);
         self.draw_sidebar_drag(grid);
         // The to-do dialog a menu or a picker of its toolbar stands over, under it.
-        if let Some(form) = &self.todo_under {
+        if let Some(form) = &self.view.todo_under {
             self.draw_todo_form(grid, form);
         }
         // The text's caret would stand on top of anything that floats over it.
         if matches!(
-            self.overlay,
+            self.view.overlay,
             Overlay::Menu(_)
                 | Overlay::Confirm(_)
                 | Overlay::TablePicker(_)
@@ -24904,11 +24847,11 @@ impl App {
             grid.caret = None;
             grid.cursor = None;
         }
-        match &self.overlay {
+        match &self.view.overlay {
             Overlay::Palette(palette) => {
-                let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
+                let hover = self.view.hover.map(|(x, _)| (x, self.view.pointer.1));
                 let screen = self.palette_screen();
-                palette.draw_on(grid, screen, hover, (&*self.measure, theme));
+                palette.draw_on(grid, screen, hover, (&*self.view.measure, theme));
             }
             Overlay::Menu(menu) => menu.draw(grid, menu.pointer, theme),
             Overlay::Prompt(prompt) => self.draw_prompt(grid, prompt),
@@ -24921,16 +24864,18 @@ impl App {
             }
             Overlay::Confirm(confirm) => self.draw_confirm(grid, confirm),
             Overlay::TablePicker(picker) => {
-                let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
+                let hover = self.view.hover.map(|(x, _)| (x, self.view.pointer.1));
                 picker.draw(grid, hover, theme);
             }
             Overlay::Math(panel) => {
-                let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
+                let hover = self.view.hover.map(|(x, _)| (x, self.view.pointer.1));
                 panel.draw(grid, hover, theme);
             }
             // It drops from under the card the comment is written on, onto the pane, so it's a
             // menu's colour as any other.
-            Overlay::Emoji(picker) => picker.draw(grid, self.hover, &*self.measure, theme),
+            Overlay::Emoji(picker) => {
+                picker.draw(grid, self.view.hover, &*self.view.measure, theme)
+            }
             Overlay::NewWorktree(form) => self.draw_new_worktree(grid, form),
             Overlay::AgentForm(form) => self.draw_agent_form(grid, form),
             Overlay::TodoForm(form) => self.draw_todo_form(grid, form),
@@ -24950,9 +24895,9 @@ impl App {
     fn prompt_area_for(&self, prompt: &Prompt) -> (Rect, Rect) {
         let (mut area, mut line) = self.prompt_area();
         if matches!(prompt.action, PromptAction::SaveLayout(..)) {
-            let roomy = self.size.1 >= 15;
+            let roomy = self.view.size.1 >= 15;
             area.h = if roomy { 11 } else { 7 };
-            area.y = area.y.min(self.size.1.saturating_sub(area.h));
+            area.y = area.y.min(self.view.size.1.saturating_sub(area.h));
             line.y = area.y + if roomy { 4 } else { 1 };
         }
         (area, line)
@@ -24969,7 +24914,7 @@ impl App {
             text: &prompt.input,
             hint: "",
             focused: true,
-            behind: self.theme.popup,
+            behind: self.view.theme.popup,
             caret: prompt.caret(),
             kept: 0,
             selection: prompt.input.selection(),
@@ -24979,15 +24924,15 @@ impl App {
     /// Asks in a floating box at the top, as VS Code's quick input does.
     fn draw_prompt(&self, grid: &mut Grid, prompt: &Prompt) {
         let (area, line) = self.prompt_area_for(prompt);
-        crate::palette::raised_bar(grid, area, &self.theme);
+        crate::palette::raised_bar(grid, area, &self.view.theme);
         let parts = grid.painted_so_far();
         let base = Style {
-            fg: self.theme.text.fg,
-            bg: self.theme.popup,
-            ..self.theme.bar
+            fg: self.view.theme.text.fg,
+            bg: self.view.theme.popup,
+            ..self.view.theme.bar
         };
         let dim = Style {
-            fg: self.theme.popup_dim,
+            fg: self.view.theme.popup_dim,
             ..base
         };
         if let PromptAction::SaveLayout(start, default) = prompt.action {
@@ -25052,7 +24997,7 @@ impl App {
                     row,
                     x + 3,
                     on,
-                    (&self.theme, &*self.measure),
+                    (&self.view.theme, &*self.view.measure),
                 );
                 grid.label(x + 5, row, label, base, right);
             }
@@ -25062,7 +25007,7 @@ impl App {
                     buttons,
                     " Cancel ",
                     "Cancel",
-                    self.theme.popup_hover,
+                    self.view.theme.popup_hover,
                     base,
                 );
                 grid.button(
@@ -25070,9 +25015,9 @@ impl App {
                     buttons,
                     " Save  ",
                     "Save",
-                    self.theme.accent,
+                    self.view.theme.accent,
                     Style {
-                        fg: self.theme.button_text,
+                        fg: self.view.theme.button_text,
                         ..base
                     },
                 );
@@ -25091,16 +25036,16 @@ impl App {
             );
         }
         let field = self.prompt_field(prompt);
-        input(grid, line, &field, &*self.measure, &self.theme);
+        input(grid, line, &field, &*self.view.measure, &self.view.theme);
         // Raised so its box's foot is as far from the bar's as the question's capitals are
         // from its top: it stood 10 px from the foot and 19 from the top. The caret goes up
         // with them.
         if let (Some((caps, _)), Some((_, row))) = (
-            measures::words_in_row(&*self.measure),
-            self.measure.cell_pixels(),
+            measures::words_in_row(&*self.view.measure),
+            self.view.measure.cell_pixels(),
         ) {
             let row = row as f32;
-            let line = row / self.measure.row_air().max(1.0);
+            let line = row / self.view.measure.row_air().max(1.0);
             let (_, foot) = cellix_render::button_in_row(row, line);
             let lift = ((caps - (row - foot)) / 2.0).max(0.0) / row;
             grid.lift_since(parts, lift);
@@ -25165,7 +25110,7 @@ impl App {
     /// The views across the top of the sidebar: an icon each, the one in front underlined,
     /// and how many files have changed at the corner of Source Control's.
     fn draw_views(&self, grid: &mut Grid, area: Rect) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(area, theme.activity);
         // A line between them and what the one in front shows, level with the one under
         // the tabs.
@@ -25176,6 +25121,7 @@ impl App {
             let x = self.view_x(i, area);
             let on = self.rail_on(*command);
             let hovered = self
+                .view
                 .hover
                 .is_some_and(|h| self.view_at(h.0, h.1) == Some(i));
             let fg = if on || hovered {
@@ -25250,14 +25196,14 @@ impl App {
     /// right, quiet until pointed at, and then on their chip. `cell` is the columns it
     /// takes, which it stands in the middle of.
     fn draw_header_icon(&self, grid: &mut Grid, cell: Rect, icon: Icon, ground: Style) {
-        let theme = &self.theme;
-        let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
+        let theme = &self.view.theme;
+        let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
         let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
         if hovered {
             let wide = crate::dock::BESIDE_LINE_PILL.0;
             let at = (middle - wide / 2.0, cell.y, wide);
             let look = (PILL_RADIUS, theme.row_hover);
-            measures::bar_chip(grid, at, look, self.measure.as_ref());
+            measures::bar_chip(grid, at, look, self.view.measure.as_ref());
         }
         let color = if hovered {
             theme.text.fg
@@ -25288,7 +25234,7 @@ impl App {
             ..Font::default()
         };
         let (least, tall) = BADGE_CHIP;
-        let text = self.measure.width(count, font);
+        let text = self.view.measure.width(count, font);
         let width = (text + 0.6).max(least);
         let left = right - width;
         let ring = Bounds::cells(left - 0.12, top - 0.06, width + 0.24, tall + 0.12);
@@ -25320,7 +25266,7 @@ impl App {
             return;
         }
         // From here on icons are cells: where there are pictures the views are drawn above.
-        grid.fill(area, self.theme.activity);
+        grid.fill(area, self.view.theme.activity);
         for (i, (icon, command)) in ACTIVITY.iter().enumerate() {
             let top = self.rail_top(i, area);
             let y = top.floor() as u16;
@@ -25330,25 +25276,26 @@ impl App {
             let on = self.rail_on(*command);
             let row = Rect::new(area.x, y, area.w, ACTIVITY_ICON.1 as u16);
             let hovered = self
+                .view
                 .hover
                 .is_some_and(|h| self.view_at(h.0, h.1) == Some(i));
             let style = Style {
                 fg: if on || hovered {
-                    self.theme.text.fg
+                    self.view.theme.text.fg
                 } else {
-                    self.theme.activity.fg
+                    self.view.theme.activity.fg
                 },
-                ..self.theme.activity
+                ..self.view.theme.activity
             };
-            let wash = on.then_some(self.theme.tint);
-            let wash = wash.or(hovered.then_some(self.theme.row_hover));
+            let wash = on.then_some(self.view.theme.tint);
+            let wash = wash.or(hovered.then_some(self.view.theme.row_hover));
             let style = wash.map_or(style, |bg| Style { bg, ..style });
             if on {
                 // A bar down the edge beside the view in front.
                 let bar = Style {
-                    fg: self.theme.accent,
+                    fg: self.view.theme.accent,
                     painted: true,
-                    ..self.theme.activity
+                    ..self.view.theme.activity
                 };
                 for row in 0..u16::from(ACTIVITY_ICON.1) {
                     grid.put_str(area.x, y + row, "▌", bar, area.right());
@@ -25359,7 +25306,7 @@ impl App {
                 // bringing it in half a column at each side.
                 let across = Rect::new(area.x, y, area.w, row.h);
                 grid.fill(across, style);
-                let ground = self.theme.activity.bg;
+                let ground = self.view.theme.activity.bg;
                 let (h, top) = (row.h as f32, y as f32);
                 let inset = 0.5;
                 let right = area.right() as f32 - inset;
@@ -25384,7 +25331,7 @@ impl App {
                 let chip_right = area.x as f32 + (area.w as f32 + wide) / 2.0;
                 let chip_bottom = top + (1.0 + high) / 2.0;
                 let top = chip_bottom - 0.12 - BADGE_CHIP.1;
-                let theme = &self.theme;
+                let theme = &self.view.theme;
                 let look = (theme.activity.bg, theme.accent, theme.button_text);
                 let clip = area.right() as f32 + 1.0;
                 self.draw_badge(grid, (chip_right, top), &count, look, clip);
@@ -25394,19 +25341,19 @@ impl App {
         // hidden: the window with its left part filled, and in outline to bring it back.
         if let Some(cell) = self.sidebar_hide() {
             let shown = self.sidebar_area().is_some();
-            let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let style = Style {
                 fg: if hovered {
-                    self.theme.text.fg
+                    self.view.theme.text.fg
                 } else {
-                    self.theme.activity.fg
+                    self.view.theme.activity.fg
                 },
                 bg: if hovered {
-                    self.theme.row_hover
+                    self.view.theme.row_hover
                 } else {
-                    self.theme.activity.bg
+                    self.view.theme.activity.bg
                 },
-                ..self.theme.activity
+                ..self.view.theme.activity
             };
             let inside = Rect::new(cell.x + 1, cell.y, cell.w.saturating_sub(2), 1);
             grid.fill(inside, style);
@@ -25425,7 +25372,7 @@ impl App {
     /// pictures, as (its mark, its name, its ×): the anatomy every tab has, a third of its whole
     /// columns' slack before the mark, a third before the × and a third after it.
     fn tab_places(&self, name: &str, x: u16, width: u16) -> (f32, f32, f32) {
-        let wide = self.measure.width(name, Font::default());
+        let wide = self.view.measure.width(name, Font::default());
         let painted = crate::measures::tab_painted(wide, 0.0);
         let slack = f32::from(width) - painted;
         let third = if (-1.0..1.0).contains(&slack) {
@@ -25461,8 +25408,8 @@ impl App {
         if dirty && shown {
             return close + DIRTY_DOT.0 + DIRTY_DOT.1;
         }
-        let wide = self.measure.width(name, Font::default());
-        let run_on = measures::words_run_on(self.measure.as_ref());
+        let wide = self.view.measure.width(name, Font::default());
+        let run_on = measures::words_run_on(self.view.measure.as_ref());
         (name_at + wide - run_on).min(close)
     }
 
@@ -25480,12 +25427,12 @@ impl App {
         } else {
             Icon::ShowSidebar
         };
-        self.draw_header_icon(grid, cell, icon, self.theme.tab);
+        self.draw_header_icon(grid, cell, icon, self.view.theme.tab);
     }
 
     fn draw_tabs(&self, grid: &mut Grid) {
         let main = self.main_area();
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
         self.draw_tabs_button(grid, main);
@@ -25494,7 +25441,7 @@ impl App {
             return;
         }
         let area = self.tabs_area();
-        let pictures = !self.measure.in_cells();
+        let pictures = !self.view.measure.in_cells();
         // The tab before, where it ended, whether it was in front or under the pointer, and
         // where what it paints ends, for the line between two behind it side by side, as the
         // side pane's have.
@@ -25503,6 +25450,7 @@ impl App {
             let active = self.tab_in_front(i);
             let task = self.task_tab() == Some(i);
             let hovered = self
+                .view
                 .hover
                 .is_some_and(|h| h.1 == area.y && h.0 >= x && h.0 < x + width);
             let style = if active {
@@ -25602,6 +25550,7 @@ impl App {
                 } else if active || hovered {
                     let from = close.floor() as u16;
                     let on_close = self
+                        .view
                         .hover
                         .is_some_and(|h| h.1 == area.y && h.0 >= from && h.0 < x + width);
                     if on_close {
@@ -25610,8 +25559,8 @@ impl App {
                         // was 37 px with its foot 3 px over the line under the tab in
                         // front (0.11.0's release review, 29 and 41).
                         let side = cellix_render::GLYPH
-                            * crate::measures::rows_to_columns(self.measure.as_ref())
-                            / self.measure.row_air();
+                            * crate::measures::rows_to_columns(self.view.measure.as_ref())
+                            / self.view.measure.row_air();
                         let middle = close - GLYPH_LEAD + side / 2.0;
                         let (wide, high) = CLOSE_CHIP;
                         let top = area.y as f32 + (1.0 - high) / 2.0;
@@ -25642,16 +25591,16 @@ impl App {
             let Some((rect, count)) = chip else {
                 continue;
             };
-            let hovered = self.hover.is_some_and(|h| rect.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| rect.contains(h.0, h.1));
             // A chip of its own, so it can't be taken for a tab: as wide as its words and their
             // air, the one at the strip's start 8 px in from the sheet's edge.
             let fill = if hovered { theme.tint } else { theme.row_hover };
             let label = Self::more_label(count, side);
-            let words = self.measure.width(&label, MORE_FONT);
+            let words = self.view.measure.width(&label, MORE_FONT);
             let left = f32::from(rect.x) + if side { MORE_EDGE } else { 0.15 };
             // As tall as the row's other chips, the icons' and the sidebar button's.
             let at = (left, rect.y, words + MORE_AIR * 2.0);
-            measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.measure.as_ref());
+            measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.view.measure.as_ref());
             let style = Style {
                 fg: if hovered {
                     theme.text.fg
@@ -25697,7 +25646,7 @@ impl App {
             // line; never wider than leaves two cells clear of the sheet's sides.
             Some(words) => {
                 use crate::fanout::Mode;
-                let text = |t: &str| self.measure.width(t, Font::default()).ceil() as u16;
+                let text = |t: &str| self.view.measure.width(t, Font::default()).ceil() as u16;
                 let [a, b] = self.plan_mode_widths();
                 let line = text(Mode::Subagents.line()).max(text(Mode::Team.line()));
                 let inner = text(&words).max(a + b + 2 + line);
@@ -25744,14 +25693,14 @@ impl App {
         [Mode::Subagents, Mode::Team].map(|mode| {
             let label = mode.label();
             let letters = label.chars().count() as u16;
-            if self.measure.in_cells() {
+            if self.view.measure.in_cells() {
                 return letters + 2;
             }
             let font = Font {
                 size: 90,
                 ..Font::default()
             };
-            ((self.measure.width(label, font) + 2.4).ceil() as u16).max(letters)
+            ((self.view.measure.width(label, font) + 2.4).ceil() as u16).max(letters)
         })
     }
 
@@ -25772,7 +25721,7 @@ impl App {
 
     /// Stands in for the tabs while a plan waits, because this is the one thing to do.
     fn draw_plan_banner(&self, grid: &mut Grid) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let main = self.main_area();
         let dot = Bounds::cells(main.x as f32 + 1.0, main.y as f32 + 0.34, 0.45, 0.32);
         grid.panel(dot, 16, Some(theme.attention), None);
@@ -25799,7 +25748,7 @@ impl App {
 
     fn draw_plan_bar(&self, grid: &mut Grid) {
         let bar = self.plan_bar();
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         popup(grid, bar, theme);
         let base = Style {
             fg: theme.status.fg,
@@ -25820,7 +25769,7 @@ impl App {
             // from the verdict under the rule.
             let from = grid.painted_so_far();
             grid.label(bar.x + 2, bar.y + 1, &words, secondary, bar.right() - 2);
-            if !self.measure.in_cells() {
+            if !self.view.measure.in_cells() {
                 grid.lift_since(from, 0.5);
             }
             let rule = Bounds::cells(
@@ -25834,11 +25783,11 @@ impl App {
             let segments: Vec<(Rect, &str, bool)> = (modes.iter())
                 .map(|(rect, mode, on)| (*rect, mode.label(), *on))
                 .collect();
-            let cells = self.measure.in_cells();
+            let cells = self.view.measure.in_cells();
             crate::settings_page::draw_segments(
                 grid,
                 &segments,
-                (self.hover, theme.popup, cells),
+                (self.view.hover, theme.popup, cells),
                 theme,
             );
             if let Some((last, _, _)) = modes.last() {
@@ -25861,7 +25810,7 @@ impl App {
         let (approve_cells, back_cells) = (approve_cells.as_str(), back_cells.as_str());
         let lit = |x: u16, cells: &str, fill: Rgb| {
             let spot = Rect::new(x, y, cells.len() as u16, 1);
-            if self.hover.is_some_and(|h| spot.contains(h.0, h.1)) {
+            if self.view.hover.is_some_and(|h| spot.contains(h.0, h.1)) {
                 theme.quiet_button(fill)
             } else {
                 fill
@@ -25877,8 +25826,8 @@ impl App {
     /// Approve two columns in from the bar's end, as the bar's words are from its start.
     fn plan_buttons(&self) -> ((String, u16), (String, u16)) {
         let bar = self.plan_bar();
-        let approve = measures::button_cells("Approve", &*self.measure);
-        let back = measures::button_cells("Send back", &*self.measure);
+        let approve = measures::button_cells("Approve", &*self.view.measure);
+        let back = measures::button_cells("Send back", &*self.view.measure);
         let width = |cells: &str| cells.chars().count() as u16;
         let approve_x = bar.right().saturating_sub(width(&approve) + 2);
         let back_x = approve_x.saturating_sub(width(&back) + BUTTON_GAP);
@@ -25938,7 +25887,7 @@ impl App {
         } else {
             self.relative(path).replace('/', " › ")
         };
-        let style = self.theme.breadcrumb;
+        let style = self.view.theme.breadcrumb;
         grid.fill(Rect::new(main.x, 1, main.w, 1), style);
         if let Some(row) = self.toolbar_row() {
             let (paragraph, active) = self.editors[self.active()].caret_formats();
@@ -25948,22 +25897,22 @@ impl App {
             if self.page_scrolled() {
                 let edge = row.y as f32 + 1.0;
                 let line = Bounds::cells(row.x as f32, edge, row.w as f32, 0.0);
-                grid.hairline(line, self.theme.popup_border);
+                grid.hairline(line, self.view.theme.popup_border);
             }
             toolbar::draw(
                 grid,
                 row,
                 (paragraph, &active, tracking),
                 bar,
-                self.hover,
-                &self.theme,
+                self.view.hover,
+                &self.view.theme,
             );
             if bar == Bar::Notebook {
                 let status = self.kernel_status();
                 let right = row.right().saturating_sub(KERNEL_STATUS_END);
                 let quiet = Style {
-                    fg: self.theme.status.fg,
-                    ..self.theme.breadcrumb
+                    fg: self.view.theme.status.fg,
+                    ..self.view.theme.breadcrumb
                 };
                 grid.label_right(right, row.y, &status, quiet, 90);
             }
@@ -25981,17 +25930,17 @@ impl App {
         if let Some((cell, name)) = self.page_switch() {
             // A quiet button, lighter when pointed at, as every one that isn't the main one.
             let behind = grid.cell(cell.x, cell.y).style.bg;
-            let quiet = self.theme.quiet_button(behind);
-            let fill = if self.hover.is_some_and(|h| cell.contains(h.0, h.1)) {
-                self.theme.quiet_button(quiet)
+            let quiet = self.view.theme.quiet_button(behind);
+            let fill = if self.view.hover.is_some_and(|h| cell.contains(h.0, h.1)) {
+                self.view.theme.quiet_button(quiet)
             } else {
                 quiet
             };
             let cells = format!("{name:^width$}", width = cell.w as usize);
             // Painted, the cells keep their ground and the chip alone is filled.
             let label = Style {
-                fg: self.theme.text.fg,
-                bg: if self.measure.in_cells() {
+                fg: self.view.theme.text.fg,
+                bg: if self.view.measure.in_cells() {
                     fill
                 } else {
                     behind
@@ -26014,12 +25963,12 @@ impl App {
     /// stands, in rows from its row's top, where rows have room to lower it in. The line's
     /// own pixels and then the air the side has, which is a column less the side's line.
     fn page_switch_stands(&self) -> Option<(f32, f32)> {
-        let (wide, tall) = self
-            .measure
-            .cell_pixels()
-            .filter(|_| measures::roomy(&*self.measure) && !self.measure.in_cells())?;
+        let (wide, tall) =
+            self.view.measure.cell_pixels().filter(|_| {
+                measures::roomy(&*self.view.measure) && !self.view.measure.in_cells()
+            })?;
         let tall = tall as f32;
-        let line = tall / self.measure.row_air().max(1.0);
+        let line = tall / self.view.measure.row_air().max(1.0);
         let (top, foot) = cellix_render::row_button_in_row(tall, line);
         let unit = cellix_render::UNIT as f32;
         let drop = (((wide as f32 - top) / tall * unit).ceil() / unit).max(0.0);
@@ -26039,6 +25988,7 @@ impl App {
             return 0.0;
         }
         let row = self
+            .view
             .measure
             .cell_pixels()
             .map_or(1.0, |(_, row)| row.max(1) as f32);
@@ -26139,7 +26089,7 @@ impl App {
         let mut palette = Palette::asking(items, hint);
         palette.quick = true;
         palette.status = Some("0 files…".to_string());
-        self.overlay = Overlay::Palette(palette);
+        self.view.overlay = Overlay::Palette(palette);
         if let Some(old) = self.finding.take() {
             old.stop.store(true, Ordering::Relaxed);
         }
@@ -26185,7 +26135,7 @@ impl App {
             return false;
         };
         // Closed: nobody is waiting on the rest.
-        let Overlay::Palette(palette) = &mut self.overlay else {
+        let Overlay::Palette(palette) = &mut self.view.overlay else {
             finding.stop.store(true, Ordering::Relaxed);
             self.finding = None;
             return false;
@@ -26238,7 +26188,7 @@ impl App {
             self.say("No pictures in this project yet");
             return;
         }
-        self.overlay = Overlay::Palette(Palette::asking(items, "Image"));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Image"));
     }
 
     /// The folder this document's relative paths start from.
@@ -26363,7 +26313,7 @@ impl App {
             self.say("No .bib file in this project yet");
             return;
         }
-        self.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
     }
 
     /// What builds papers here, ready to take a file.
@@ -26619,7 +26569,7 @@ impl App {
             self.export_pdf_with(false);
             return;
         }
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title: "This document has suggestions".to_string(),
             detail: "The PDF can show them accepted, or as they stand.".to_string(),
             buttons: vec![
@@ -26684,7 +26634,7 @@ impl App {
         };
         let out = path.with_extension("docx");
         if out.exists() {
-            self.overlay = Overlay::Confirm(Confirm {
+            self.view.overlay = Overlay::Confirm(Confirm {
                 title: "Replace the Word document?".to_string(),
                 detail: format!(
                     "{} is already there. Exporting again writes over what is in it.",
@@ -26917,7 +26867,7 @@ impl App {
                 let draft = self.dock.draft.as_ref();
                 let view = self.comments_view();
                 let shown = (listed.as_slice(), draft, agent.as_str(), resolved, view);
-                (threads::last_top(panel, shown, &*self.measure), 3)
+                (threads::last_top(panel, shown, &*self.view.measure), 3)
             }
             Front::Agents | Front::Session if self.dock.listing() => {
                 let rows = self.agent_rows();
@@ -26929,7 +26879,7 @@ impl App {
     }
 
     fn draw_problems(&self, grid: &mut Grid, screen: Rect) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(screen, theme.sidebar);
         let rows = self.problem_rows();
         let quiet = Style {
@@ -26948,6 +26898,7 @@ impl App {
         }
         let shown = rows.iter().skip(self.problems_top());
         let ask = self
+            .view
             .hover
             .filter(|h| screen.contains(h.0, h.1))
             .and_then(|h| self.problem_ask_at(h.1))
@@ -26959,7 +26910,7 @@ impl App {
             let end = ask
                 .filter(|chip| chip.y == y)
                 .map_or(screen.right(), |chip| chip.x.saturating_sub(2));
-            let pointed = self.hover.is_some_and(|h| line.contains(h.0, h.1));
+            let pointed = self.view.hover.is_some_and(|h| line.contains(h.0, h.1));
             let quiet = if pointed {
                 // The gutter's grey on the pointed row's wash read 4.63 to 1; the floor is
                 // five, as quiet words elsewhere have.
@@ -26978,7 +26929,7 @@ impl App {
                 // once the button went down onto the row's baseline.
                 let pane = self.dock_area().unwrap_or(screen);
                 let whole = Rect::new(pane.x, y, pane.right().saturating_sub(pane.x), 1);
-                let band = measures::band(whole, self.pane_edge(), 0.0, &*self.measure);
+                let band = measures::band(whole, self.pane_edge(), 0.0, &*self.view.measure);
                 grid.panel(band, 12, Some(theme.row_hover), None);
             }
             match row {
@@ -27007,12 +26958,12 @@ impl App {
                     // count beside the dot (the ui-expert, 28 November).
                     let at = format!("Ln {}  ", problem.line + 1);
                     // In pixel mode the painted severity icon fills both columns.
-                    let inset = if self.measure.in_cells() { 4 } else { 5 };
+                    let inset = if self.view.measure.in_cells() { 4 } else { 5 };
                     let text = grid.label(screen.x + inset, y, &at, quiet, end);
                     // Cut with an ellipsis where it doesn't fit: cut at a letter, a column
                     // from the button, what was left read as a word of its own.
                     let room = f32::from(end.saturating_sub(text));
-                    let said = crate::context::elide(&problem.message, room, &*self.measure);
+                    let said = crate::context::elide(&problem.message, room, &*self.view.measure);
                     grid.label(text, y, &said, theme.sidebar, end);
                 }
             }
@@ -27022,19 +26973,19 @@ impl App {
             // at the end of a row is, and shorter than the wash where a row has room.
             let ground = theme.row_hover;
             let quiet = theme.quiet_button(ground);
-            let on_it = self.hover.is_some_and(|h| chip.contains(h.0, h.1));
+            let on_it = self.view.hover.is_some_and(|h| chip.contains(h.0, h.1));
             let fill = if on_it {
                 theme.quiet_button(quiet)
             } else {
                 quiet
             };
-            let cells = measures::button_cells("Ask Agent", &*self.measure);
+            let cells = measures::button_cells("Ask Agent", &*self.view.measure);
             // Painted, the cells keep the row's own ground and the chip alone is filled. Given
             // the wash's colour, the button's cells stood a whole row tall behind it, taller
             // than the wash they're on.
             let style = Style {
                 fg: theme.text.fg,
-                bg: if self.measure.in_cells() {
+                bg: if self.view.measure.in_cells() {
                     fill
                 } else {
                     theme.sidebar.bg
@@ -27044,7 +26995,7 @@ impl App {
             // On the row's baseline as far as keeps `LINE_AIR` from the band's foot.
             let from = grid.painted_so_far();
             grid.row_button((chip.x, chip.y), &cells, "Ask Agent", fill, style);
-            grid.lift_since(from, measures::row_button_foot_lift(&*self.measure));
+            grid.lift_since(from, measures::row_button_foot_lift(&*self.view.measure));
         }
     }
 
@@ -27060,6 +27011,7 @@ impl App {
             return false;
         };
         let Some((chip, file, problem)) = self
+            .view
             .hover
             .filter(|h| screen.contains(h.0, h.1))
             .and_then(|h| self.problem_ask_at(h.1))
@@ -27078,8 +27030,8 @@ impl App {
         file: &Path,
         problem: &Diagnostic,
     ) {
-        let theme = &self.theme;
-        let measure = &*self.measure;
+        let theme = &self.view.theme;
+        let measure = &*self.view.measure;
         let window = self.size();
         // As wide as the message needs, not a fixed 72 cells that left 300 px of empty card
         // and covered the panel it was meant to stand beside.
@@ -27228,7 +27180,7 @@ impl App {
             self.dock.pdf = Some(PdfView::new(path));
         }
         let width = self.dock_screen().map_or(40, |a| a.w);
-        match (self.dock.pdf.as_mut(), self.measure.cell_pixels()) {
+        match (self.dock.pdf.as_mut(), self.view.measure.cell_pixels()) {
             (Some(view), Some(cell)) => view.load(width, cell),
             // The cell tier draws no pixels: the pages come as their words, read the same.
             (Some(view), None) => view.load_text(),
@@ -27282,11 +27234,11 @@ impl App {
                 self.show_menu(below, items);
             }
             Tool::Table => {
-                let picker = TablePicker::new((x, 3), &*self.measure);
-                self.overlay = Overlay::TablePicker(picker);
+                let picker = TablePicker::new((x, 3), &*self.view.measure);
+                self.view.overlay = Overlay::TablePicker(picker);
             }
             Tool::Math => {
-                self.overlay = Overlay::Math(MathPanel::new((x, 3), &*self.measure));
+                self.view.overlay = Overlay::Math(MathPanel::new((x, 3), &*self.view.measure));
             }
             Tool::Image => {
                 let items = vec![
@@ -27341,7 +27293,7 @@ impl App {
     }
 
     fn insert_math(&mut self, index: usize) {
-        if let Some(form) = self.todo_under.as_mut() {
+        if let Some(form) = self.view.todo_under.as_mut() {
             if let Some(symbol) = SYMBOLS.get(index) {
                 let template = (symbol.text, symbol.caret, symbol.block);
                 form.description.insert_formula(template);
@@ -27356,7 +27308,7 @@ impl App {
     }
 
     fn insert_table(&mut self, (rows, columns): (usize, usize)) {
-        if let Some(form) = self.todo_under.as_mut() {
+        if let Some(form) = self.view.todo_under.as_mut() {
             // Below the caret's line, its first heading selected to type over, as on a page.
             let table = cellix_doc::table::new_table(rows, columns);
             form.description.insert_block(&table, 2);
@@ -27650,7 +27602,7 @@ impl App {
         if main.h < WELCOME_MIN_HEIGHT {
             return;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.welcome_box();
         let y = self.welcome_top();
         let x = area.x;
@@ -27686,7 +27638,7 @@ impl App {
         };
         let wash = |grid: &mut Grid, (left, right): (u16, u16), line: u16| {
             let row = Rect::new(left, line, right - left, 1);
-            if self.hover.is_some_and(|h| row.contains(h.0, h.1)) {
+            if self.view.hover.is_some_and(|h| row.contains(h.0, h.1)) {
                 let wash = Bounds::cells(
                     left as f32 - 0.6,
                     line as f32 + 0.04,
@@ -27747,13 +27699,13 @@ impl App {
     fn draw_status(&self, grid: &mut Grid) {
         let painted = grid.painted_so_far();
         self.draw_status_row(grid);
-        self.status_paint.set((painted, grid.painted_so_far()));
+        self.view.status_paint.set((painted, grid.painted_so_far()));
     }
 
     fn draw_status_row(&self, grid: &mut Grid) {
-        let y = self.size.1.saturating_sub(1);
-        let width = self.size.0;
-        let bar = self.theme.status;
+        let y = self.view.size.1.saturating_sub(1);
+        let width = self.view.size.0;
+        let bar = self.view.theme.status;
         grid.fill(Rect::new(0, y, width, 1), bar);
         let message = self.message.borrow();
         let at_cursor = self.cursor_line().and_then(|(path, line)| {
@@ -27782,7 +27734,7 @@ impl App {
         let waiting = self.needing_you();
         let attention = format!("An agent needs you ({waiting})");
         let typed = format!(":{}", self.neovim_line);
-        let hidden = match self.maximized {Some(Maximized::Pane) if self.dock.splits.agents_view=>None,
+        let hidden = match self.view.maximized {Some(Maximized::Pane) if self.dock.splits.agents_view=>None,
             Some(Maximized::Pane) => self
                 .editors
                 .get(self.active())
@@ -27794,6 +27746,7 @@ impl App {
             None => None,
         };
         let landing = self
+            .view
             .tab_drag
             .filter(|d| d.moving)
             .map(|d| self.landing_said(&d));
@@ -27815,7 +27768,7 @@ impl App {
             // Hints only help a window with nothing in it yet.
             if self.compact() {
                 "Ctrl+P open"
-            } else if self.desktop {
+            } else if self.view.desktop {
                 "Ctrl+P open  Ctrl+G review"
             } else {
                 "Ctrl+P open  Ctrl+G review  Ctrl+Q quit"
@@ -27828,7 +27781,7 @@ impl App {
         let mut right = Vec::new();
         // The zoom's words, where the tab in front isn't at 100%: a button among the details.
         let mut zoom_words = None;
-        self.status_zoom.set(None);
+        self.view.status_zoom.set(None);
         if let Some(editor) = self.editors.get(self.active()) {
             let head = editor.selections.primary().head;
             let rope = editor.buffer.rope();
@@ -27908,7 +27861,7 @@ impl App {
                 )
             }];
         }
-        if self.in_pane && self.review.is_some() {
+        if self.view.in_pane && self.review.is_some() {
             right = vec!["Esc returns to Claude".to_string()];
         }
         if self.settings_page.is_some() {
@@ -27947,13 +27900,13 @@ impl App {
         let quit = self.quit_button();
         // Short of Compass and the bell, or of the button that quits where there's neither,
         // and of the machine's name, where the bar of workspaces has put it before them.
-        let last = quit.map_or(width.saturating_sub(u16::from(self.desktop)), |cell| {
+        let last = quit.map_or(width.saturating_sub(u16::from(self.view.desktop)), |cell| {
             cell.x.saturating_sub(QUIT_LEAD)
         });
         let end = self
             .status_tail()
             .map_or(last, |at| at.saturating_sub(1))
-            .saturating_sub(self.status_room.get().1);
+            .saturating_sub(self.view.status_room.get().1);
         let status_font = STATUS_FONT;
         let span = |words: &str| self.status_span(words);
         // What Cellix itself waits on stands before the message, and gives way to one that
@@ -28015,13 +27968,14 @@ impl App {
         let mut right = shown.join("   ");
         let mut right_x = end.saturating_sub(span(&right) + 1);
         // The cursor's place is back when the message goes, at the next key.
-        let wide = self.measure.width(left, status_font).ceil() as u16;
+        let wide = self.view.measure.width(left, status_font).ceil() as u16;
         if !message.is_empty() && start + flagged + wide + 1 > right_x {
             right.clear();
             right_x = end.saturating_sub(1);
         }
         if let (Some((at, end)), Some(branch)) = (self.status_branch(), &self.branch) {
             let hovered = self
+                .view
                 .hover
                 .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
             if hovered {
@@ -28030,14 +27984,18 @@ impl App {
                 // much at its end, and with half the pad before the mark it had 5 px there
                 // against 12 after the name.
                 let room = f32::from(end.saturating_sub(at + 2));
-                let name = self.measure.width(branch, status_font).min(room);
-                let (from, to) = status_chip(self.measure.as_ref());
+                let name = self.view.measure.width(branch, status_font).min(room);
+                let (from, to) = status_chip(self.view.measure.as_ref());
                 let left = at as f32 - STATUS_PAD;
                 let right = at as f32 + 1.95 + name + STATUS_PAD;
                 let chip = Bounds::cells(left, y as f32 + from, right - left, to - from);
-                grid.panel(chip, 22, Some(self.theme.row_hover), None);
+                grid.panel(chip, 22, Some(self.view.theme.row_hover), None);
             }
-            let color = if hovered { self.theme.text.fg } else { bar.fg };
+            let color = if hovered {
+                self.view.theme.text.fg
+            } else {
+                bar.fg
+            };
             let shown = Style { fg: color, ..bar };
             grid.glyph(at as f32, y, Icon::Git, color, "⎇", bar);
             grid.label_at(at as f32 + 1.95, at + 2, y, branch, shown, end, 90);
@@ -28050,33 +28008,34 @@ impl App {
         if let Some(problems) = &problems {
             if let Some((at, end)) = self.status_problems()
                 && self
+                    .view
                     .hover
                     .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end)
             {
                 // Round the mark and the count as they're drawn. By the cells the chip
                 // began on the mark's own edge and ran well past the count.
                 let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
-                let wide = self.measure.width(count_mark, problem_font)
+                let wide = self.view.measure.width(count_mark, problem_font)
                     + 0.4
-                    + self.measure.width(count, status_font);
-                let (from, to) = status_chip(self.measure.as_ref());
+                    + self.view.measure.width(count, status_font);
+                let (from, to) = status_chip(self.view.measure.as_ref());
                 let left = at as f32 - STATUS_PAD;
                 let chip = Bounds::cells(left, y as f32 + from, wide + STATUS_PAD * 2.0, to - from);
-                grid.panel(chip, 22, Some(self.theme.row_hover), None);
+                grid.panel(chip, 22, Some(self.view.theme.row_hover), None);
             }
             // The mark at the size of the bar's other marks, and the count at its words'.
             // Both were at full size, the one thing in the bar that was.
             let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
             let mark_colour = if errors > 0 {
-                self.theme.deleted()
+                self.view.theme.deleted()
             } else {
-                self.theme.warning()
+                self.view.theme.warning()
             };
             let mark_style = Style {
                 fg: mark_colour,
                 ..bar
             };
-            let mark = self.measure.width(count_mark, problem_font);
+            let mark = self.view.measure.width(count_mark, problem_font);
             grid.label_at(
                 x as f32,
                 x,
@@ -28094,7 +28053,7 @@ impl App {
         if let Some(words) = waits {
             let from = x;
             let spin = crate::measures::WAIT_SPIN;
-            grid.spinner(x as f32 + 0.2, y, spin, self.theme.accent, bar);
+            grid.spinner(x as f32 + 0.2, y, spin, self.view.theme.accent, bar);
             let end = grid.label_at(x as f32 + 1.8, x + 2, y, &words, bar, right_x, 90);
             x = end + 2;
             grid.row_bands = Some((y, vec![from, x.saturating_sub(1)]));
@@ -28108,11 +28067,11 @@ impl App {
         let mut sooner = 0.0;
         let said = if needs_you {
             let spin = crate::measures::WAIT_SPIN;
-            grid.dot(x as f32 + 0.1, y, spin, self.theme.attention, bar);
+            grid.dot(x as f32 + 0.1, y, spin, self.view.theme.attention, bar);
             x += 2;
             sooner = 0.4;
             Style {
-                fg: self.theme.attention,
+                fg: self.view.theme.attention,
                 ..bar
             }
         } else {
@@ -28128,7 +28087,7 @@ impl App {
         // well before their cells, and end in an ellipsis only where even that's too short.
         // By the cells a message was cut mid-word with a fifth of the bar still free.
         let limit = right_x.saturating_sub(1);
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             // Cut at a word with an ellipsis where the room runs out, as painted words are,
             // never mid-word with Compass's item standing at the cut.
             let room = usize::from(limit.saturating_sub(x));
@@ -28138,11 +28097,11 @@ impl App {
             let details = if right.is_empty() {
                 0.0
             } else {
-                self.measure.width(&right, status_font) + STATUS_GAP
+                self.view.measure.width(&right, status_font) + STATUS_GAP
             };
             let edge = f32::from(right_end) - details;
             let from = f32::from(x) - sooner;
-            let left = crate::source::clip_as(left, edge - from, status_font, &*self.measure);
+            let left = crate::source::clip_as(left, edge - from, status_font, &*self.view.measure);
             let style = Style {
                 painted: true,
                 ..said
@@ -28175,8 +28134,13 @@ impl App {
             self.draw_status_settings(grid, spot, y);
         }
         if let Some(cell) = quit {
-            let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
-            draw_quit(grid, cell, hovered, (&self.theme, self.measure.as_ref()));
+            let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            draw_quit(
+                grid,
+                cell,
+                hovered,
+                (&self.view.theme, self.view.measure.as_ref()),
+            );
         }
     }
 
@@ -28190,7 +28154,7 @@ impl App {
         (shown, right): (&[String], &str),
         zoom: Option<&str>,
     ) {
-        let bar = self.theme.status;
+        let bar = self.view.theme.status;
         let at = zoom
             .filter(|_| !right.is_empty())
             .and_then(|words| shown.iter().position(|s| s == words));
@@ -28198,12 +28162,12 @@ impl App {
             grid.label_right(right_end, y, right, bar, 90);
             return;
         };
-        let in_cells = self.measure.in_cells();
+        let in_cells = self.view.measure.in_cells();
         let wide = |text: &str| {
             if in_cells {
                 text.chars().count() as f32
             } else {
-                self.measure.width(text, STATUS_FONT)
+                self.view.measure.width(text, STATUS_FONT)
             }
         };
         let cells = |text: &str| text.chars().count() as u16;
@@ -28214,12 +28178,14 @@ impl App {
         let head = shown[..at].join(PART);
         let end = f32::from(right_end) - wide(&tail) - parted(&tail);
         let start = end - wide(words);
-        self.status_zoom.set(Some((start, end)));
+        self.view.status_zoom.set(Some((start, end)));
         let (from, to) = (start.floor() as u16, end.ceil() as u16);
         let hovered = self
+            .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= from && h.0 < to);
-        let opened = matches!(&self.overlay, Overlay::Menu(menu) if menu.from == Some((from, y)));
+        let opened =
+            matches!(&self.view.overlay, Overlay::Menu(menu) if menu.from == Some((from, y)));
         if !hovered && !opened {
             grid.label_right(right_end, y, right, bar, 90);
             return;
@@ -28228,7 +28194,7 @@ impl App {
         // the details either side as they were. The chip is centred on the words' ink: the
         // "%" they end with stops well short of its advance, which left the chip 8 px of
         // air before the words and 14 after them (the ui-expert's review of the menu).
-        let (top, bottom) = status_chip(self.measure.as_ref());
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
         let chip = Bounds::cells(
             start - STATUS_PAD - PERCENT_BEARING,
             y as f32 + top,
@@ -28238,13 +28204,13 @@ impl App {
         // Open, on the tint as Settings' is: in the light theme the hover's colour is
         // lighter than the bar and the chip read as nothing.
         let fill = if opened {
-            self.theme.tint
+            self.view.theme.tint
         } else {
-            self.theme.row_hover
+            self.view.theme.row_hover
         };
         grid.panel(chip, 22, Some(fill), None);
         let lit = Style {
-            fg: self.theme.text.fg,
+            fg: self.view.theme.text.fg,
             ..bar
         };
         let gap = |text: &str| if text.is_empty() { 0 } else { cells(PART) };
@@ -28269,28 +28235,29 @@ impl App {
         if !zoomed || self.settings_page.is_some() {
             return None;
         }
-        let (start, end) = self.status_zoom.get()?;
+        let (start, end) = self.view.status_zoom.get()?;
         Some((start.floor() as u16, end.ceil() as u16))
     }
 
     /// The bell at the right end of the status bar, as VS Code has it, with how much waits in
     /// every workspace. It lights while something waits and the inbox isn't showing.
     fn draw_status_bell(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let bar = theme.status;
         let rows = self.inbox_listed();
         let count = crate::inbox::count(&rows);
-        let showing = self.above.get() == Some(crate::above::Tab::Notifications);
+        let showing = self.view.above.get() == Some(crate::above::Tab::Notifications);
         let hovered = self
+            .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         // The bell about as tall as the status text's capitals, centred in its chip, which
         // keeps 8 px clear of the edge above the status bar.
         // Columns its chip reaches either side of the bell's middle.
-        let icon = status_icon(self.measure.as_ref());
+        let icon = status_icon(self.view.measure.as_ref());
         let side = icon + STATUS_PAD;
         let middle = at as f32 + f32::from(BELL_WIDTH) - side;
-        let (top, bottom) = status_chip(self.measure.as_ref());
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
         let font = Font {
             size: 90,
@@ -28304,7 +28271,7 @@ impl App {
             let fill = if showing { theme.tint } else { theme.row_hover };
             // Round the bell and its count, with air on every side of them.
             let right = digits.as_ref().map_or(middle + side, |d| {
-                count_at + self.measure.width(d, font) + STATUS_PAD
+                count_at + self.view.measure.width(d, font) + STATUS_PAD
             });
             let left = middle - side;
             let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
@@ -28331,8 +28298,8 @@ impl App {
         // by a ring of the bar's own colour.
         if lit == Some(theme.attention) {
             // Columns to a row's height in the words' lines, as an icon's square is sized.
-            let across = self.measure.cell_pixels().map_or(2.0, |(wide, tall)| {
-                tall as f32 / self.measure.row_air().max(1.0) / wide.max(1) as f32
+            let across = self.view.measure.cell_pixels().map_or(2.0, |(wide, tall)| {
+                tall as f32 / self.view.measure.row_air().max(1.0) / wide.max(1) as f32
             });
             for (size, fill) in [(BELL_DOT + 0.1, bar.bg), (BELL_DOT, theme.attention)] {
                 let x = middle + icon * 0.6 - size * across / 2.0;
@@ -28353,7 +28320,7 @@ impl App {
 
     /// The name of the icon in the status bar under (`x`, `y`), with the columns it spans.
     pub(crate) fn status_icon_name(&self, x: u16, y: u16) -> Option<(&'static str, u16, u16)> {
-        if y + 1 != self.size.1 {
+        if y + 1 != self.view.size.1 {
             return None;
         }
         [
@@ -28371,7 +28338,7 @@ impl App {
     /// Where the bell sits in the status bar, as (start, end) columns: at the far right,
     /// before the button that quits, wide enough for its count.
     pub(crate) fn status_bell(&self) -> Option<(u16, u16)> {
-        if self.desktop || self.in_pane {
+        if self.view.desktop || self.view.in_pane {
             return None;
         }
         let count = crate::inbox::count(&self.inbox_listed());
@@ -28391,7 +28358,7 @@ impl App {
     /// Where the bar's items at its right end may go to: before the button that quits, with
     /// its line between, or a column short of the window's edge where it has none.
     pub(crate) fn status_last(&self) -> u16 {
-        let edge = self.size.0.saturating_sub(1);
+        let edge = self.view.size.0.saturating_sub(1);
         self.quit_button()
             .map_or(edge, |cell| cell.x.saturating_sub(QUIT_LEAD))
     }
@@ -28412,16 +28379,17 @@ impl App {
     /// Settings' button: the sliders, the bell's size and in its kind of chip, on the tint
     /// and in the accent while the page is open, and the gear where there are no pictures.
     fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let bar = theme.status;
         let hovered = self
+            .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.settings_page.is_some();
-        let icon = status_icon(self.measure.as_ref());
+        let icon = status_icon(self.view.measure.as_ref());
         let side = icon + STATUS_PAD;
         let middle = at as f32 + f32::from(SETTINGS_WIDTH) - side;
-        let (top, bottom) = status_chip(self.measure.as_ref());
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
         if hovered || showing {
             let fill = if showing { theme.tint } else { theme.row_hover };
@@ -28476,16 +28444,16 @@ impl App {
         const ARROW: &str = "default";
         const HAND: &str = "pointer";
         const TEXT: &str = "text";
-        let Some((x, y)) = self.hover else {
+        let Some((x, y)) = self.view.hover else {
             return ARROW;
         };
-        if !matches!(self.overlay, Overlay::None) {
+        if !matches!(self.view.overlay, Overlay::None) {
             return ARROW;
         }
-        if self.drag == Drag::Preview && self.preview_press.is_some_and(|p| p.panning) {
+        if self.view.drag == Drag::Preview && self.view.preview_press.is_some_and(|p| p.panning) {
             return "grabbing";
         }
-        if !self.measure.in_cells()
+        if !self.view.measure.in_cells()
             && let Some((at, area)) = self.pdf_target_at(x, y)
             && let Some(view) = self.pdf_view_at(at)
             && matches!(view.hit(area, x, y), Some(PdfHit::Page(..)))
@@ -28528,7 +28496,7 @@ impl App {
             || self
                 .page_switch()
                 .is_some_and(|(chip, _)| chip.contains(x, y));
-        let status = y + 1 == self.size.1
+        let status = y + 1 == self.view.size.1
             && (self
                 .status_branch()
                 .is_some_and(|(at, end)| x >= at && x < end)
@@ -28583,10 +28551,10 @@ impl App {
     /// column a letter, "rust-analyzer: fetching" left "Spaces: 4" no room with 600 px of the
     /// bar free (0.11.0's release check, P9 and R6).
     pub(crate) fn status_span(&self, words: &str) -> u16 {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             words.chars().count() as u16
         } else {
-            self.measure.width(words, STATUS_FONT).ceil() as u16
+            self.view.measure.width(words, STATUS_FONT).ceil() as u16
         }
     }
 
@@ -28612,7 +28580,7 @@ impl App {
     /// Where the status bar's own words start: a column in, or after the workspaces where
     /// they lead its row.
     fn status_start(&self) -> u16 {
-        1 + u16::from(self.desktop) + self.status_room.get().0
+        1 + u16::from(self.view.desktop) + self.view.status_room.get().0
     }
 
     /// The soonest a program's synchronized update runs out of time here.
@@ -28623,7 +28591,7 @@ impl App {
     /// The session the side pane shows, if it shows one: what any other prints is out of
     /// sight until its tab is chosen.
     fn shown_session(&self) -> Option<usize> {
-        if !self.in_front {
+        if !self.view.in_front {
             return None;
         }
         self.dock_area()?;
@@ -28677,9 +28645,9 @@ impl App {
         }
         self.agents.mark().hash(&mut mark);
         self.comment_pictures.len().hash(&mut mark);
-        self.rest.map(|rest| rest.2).hash(&mut mark);
-        self.hover_info.is_some().hash(&mut mark);
-        std::mem::discriminant(&self.overlay).hash(&mut mark);
+        self.view.rest.map(|rest| rest.2).hash(&mut mark);
+        self.view.hover_info.is_some().hash(&mut mark);
+        std::mem::discriminant(&self.view.overlay).hash(&mut mark);
         self.dock.pan_hint.is_some().hash(&mut mark);
         (self.dock.problems, self.dock.log.len()).hash(&mut mark);
         mark.finish()
@@ -28690,15 +28658,15 @@ impl App {
     }
 
     pub fn overlay_is_open(&self) -> bool {
-        !matches!(self.overlay, Overlay::None) || self.suggest.is_some()
+        !matches!(self.view.overlay, Overlay::None) || self.view.suggest.is_some()
     }
 
     pub fn size(&self) -> (u16, u16) {
-        self.size
+        self.view.size
     }
 
     pub fn background(&self) -> Style {
-        self.theme.text
+        self.view.theme.text
     }
 }
 
@@ -29172,7 +29140,7 @@ impl App {
                 .unwrap_or(0);
             form.editing = Some(index);
         }
-        self.overlay = Overlay::AgentForm(form);
+        self.view.overlay = Overlay::AgentForm(form);
     }
 
     /// How wide the Add Agent dialog is: room for the agents it can work like in two
@@ -29180,7 +29148,7 @@ impl App {
     fn agent_form_width(&self) -> u16 {
         // A cell of the window shows either side where it's narrow, so it reads as a dialog
         // over the page rather than a band across it.
-        AGENT_FORM_WIDTH.min(self.size.0.saturating_sub(2))
+        AGENT_FORM_WIDTH.min(self.view.size.0.saturating_sub(2))
     }
 
     /// The columns of the works-like list at a dialog `width` columns wide: two where both
@@ -29195,7 +29163,7 @@ impl App {
 
     /// The Add Agent dialog's place on screen.
     fn agent_form_area(&self, form: &AgentForm) -> Rect {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let width = self.agent_form_width();
         let height = self.agent_form_button_row(form) + self.dialog_foot();
         let y = (screen.h / 4).min(screen.h.saturating_sub(height));
@@ -29221,7 +29189,7 @@ impl App {
     /// room: the works-like segments are the last control over its buttons, so the air round
     /// them is shared as a card's is.
     fn agent_form_lifts(&self) -> (f32, f32) {
-        measures::dialog_lifts(measures::DialogLast::Control, &*self.measure)
+        measures::dialog_lifts(measures::DialogLast::Control, &*self.view.measure)
     }
 
     /// Where each of the two fields stands, as its line and the field itself, shown as a box
@@ -29235,7 +29203,12 @@ impl App {
         } else {
             (&form.command, "Command")
         };
-        let input = Input::of(field, hint, form.cycle == (which == 1), self.theme.popup);
+        let input = Input::of(
+            field,
+            hint,
+            form.cycle == (which == 1),
+            self.view.theme.popup,
+        );
         (line, input)
     }
 
@@ -29276,7 +29249,7 @@ impl App {
             },
         ];
         for label in labels.into_iter().rev() {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
             placed.push((cells, x));
             x = x.saturating_sub(BUTTON_GAP);
@@ -29314,7 +29287,7 @@ impl App {
         };
         if let Some(error) = refused {
             form.error = Some(error);
-            self.overlay = Overlay::AgentForm(form);
+            self.view.overlay = Overlay::AgentForm(form);
             return;
         }
         let agent = crate::settings::CustomAgent {
@@ -29333,7 +29306,7 @@ impl App {
             serde_json::to_value(&self.settings.agents).unwrap_or_default(),
         );
         self.refresh_settings_agents();
-        self.overlay = Overlay::None;
+        self.view.overlay = Overlay::None;
         self.say("Your agents kept: Settings › Integrations lists them");
     }
 
@@ -29342,7 +29315,7 @@ impl App {
         let Some(agent) = self.settings.agents.get(index) else {
             return;
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.view.overlay = Overlay::Confirm(Confirm {
             title: format!("Remove {}?", agent.name),
             detail: "It isn't offered anywhere after this. What's already running of it \
                       keeps its tab."
@@ -29409,7 +29382,7 @@ impl App {
     /// close, Enter to add or save.
     fn agent_form_key(&mut self, mut form: AgentForm, key: KeyEvent) {
         if key.key == Key::Esc {
-            self.overlay = Overlay::None;
+            self.view.overlay = Overlay::None;
             return;
         }
         if key.key == Key::Enter && (key.mods.shift || key.mods.alt) {
@@ -29419,7 +29392,7 @@ impl App {
         }
         if key.key == Key::Tab {
             form.cycle = !form.cycle;
-            self.overlay = Overlay::AgentForm(form);
+            self.view.overlay = Overlay::AgentForm(form);
             return;
         }
         if key.key == Key::Enter {
@@ -29432,7 +29405,7 @@ impl App {
             &mut form.name
         };
         field.key(key);
-        self.overlay = Overlay::AgentForm(form);
+        self.view.overlay = Overlay::AgentForm(form);
     }
 
     /// What a press in the Add Agent form does: puts the caret in a field, picks the
@@ -29448,7 +29421,7 @@ impl App {
             let (line, _) = self.agent_form_field(&form, which);
             if line.contains(x, y) {
                 form.cycle = which == 1;
-                self.overlay = Overlay::AgentForm(form);
+                self.view.overlay = Overlay::AgentForm(form);
                 return;
             }
         }
@@ -29457,7 +29430,7 @@ impl App {
                 form.like = crate::agents::likes()
                     .position(|(_, p)| p == program)
                     .unwrap_or(form.like);
-                self.overlay = Overlay::AgentForm(form);
+                self.view.overlay = Overlay::AgentForm(form);
                 return;
             }
         }
@@ -29470,18 +29443,18 @@ impl App {
                 if index == 1 {
                     self.add_agent_from_form(form);
                 } else {
-                    self.overlay = Overlay::None;
+                    self.view.overlay = Overlay::None;
                 }
                 return;
             }
         }
-        self.overlay = Overlay::AgentForm(form);
+        self.view.overlay = Overlay::AgentForm(form);
     }
 
     /// Draws the Add Agent dialog: a title, the two fields, the works-like pick and the
     /// buttons.
     pub(super) fn draw_agent_form(&self, grid: &mut Grid, form: &AgentForm) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.agent_form_area(form);
         popup(grid, area, theme);
         let (lift, raise) = self.agent_form_lifts();
@@ -29513,10 +29486,10 @@ impl App {
         };
         small(grid, area.y + 2, "Name");
         let (line, field) = self.agent_form_field(form, 0);
-        crate::palette::input(grid, line, &field, &*self.measure, theme);
+        crate::palette::input(grid, line, &field, &*self.view.measure, theme);
         small(grid, area.y + 4, "Command");
         let (line, field) = self.agent_form_field(form, 1);
-        crate::palette::input(grid, line, &field, &*self.measure, theme);
+        crate::palette::input(grid, line, &field, &*self.view.measure, theme);
         // Whether the command is found, said at the field's end where the words leave room:
         // a runner that isn't on the PATH is offered nowhere.
         let command = form.command.text().trim();
@@ -29886,9 +29859,13 @@ mod tests {
         app.explorer.refresh(&app.workspace);
         let grid = screen(&app);
         let (x, y) = find(&grid, "build");
-        assert_eq!(grid.cell(x, y).style.fg, app.theme.ignored, "dimmed");
+        assert_eq!(grid.cell(x, y).style.fg, app.view.theme.ignored, "dimmed");
         let (x, y) = find(&grid, "src");
-        assert_ne!(grid.cell(x, y).style.fg, app.theme.ignored, "src isn't");
+        assert_ne!(
+            grid.cell(x, y).style.fg,
+            app.view.theme.ignored,
+            "src isn't"
+        );
 
         // Ctrl+P lists what isn't ignored, and nothing from inside what is.
         app.run(Command::QuickOpen);
@@ -30009,7 +29986,7 @@ mod tests {
         app.run(Command::SelectAll);
         app.run(Command::Copy);
         assert_eq!(
-            app.outgoing_clipboard.take().as_deref(),
+            app.view.outgoing_clipboard.take().as_deref(),
             Some("first line\nsecond line\n")
         );
         app.run(Command::Cut);
@@ -30089,7 +30066,7 @@ mod tests {
         let text = screen(&app).text();
         assert!(text.contains("needle.rs"), "found while typing");
         assert!(!text.contains("files…"), "and it says when it's done");
-        let Overlay::Palette(palette) = &app.overlay else {
+        let Overlay::Palette(palette) = &app.view.overlay else {
             panic!("Quick Open closed");
         };
         assert_eq!(palette.len(), 10_004, "every file once");
@@ -30159,7 +30136,7 @@ mod tests {
         app.run(Command::CommandPalette);
         typed(&mut app, "open");
         let unit = cellix_render::UNIT;
-        let (focus, pick) = (app.theme.focus, app.theme.pick);
+        let (focus, pick) = (app.view.theme.focus, app.view.theme.pick);
         // The panel, the field's box and the picked row's band, as (top, bottom).
         let parts = |app: &App| {
             let grid = screen(app);
@@ -30232,7 +30209,7 @@ mod tests {
         typed(&mut app, "sidebar");
         press(&mut app, x + 1, f32::from(y) + 0.9);
         assert!(
-            matches!(app.overlay, Overlay::Palette(_)),
+            matches!(app.view.overlay, Overlay::Palette(_)),
             "a press in the panel and off the list leaves it open"
         );
         key(&mut app, Key::Esc);
@@ -30267,8 +30244,8 @@ mod tests {
         let (_, field) = find(&grid, "sidebar");
         let (x, y) = find(&grid, "Toggle Sidebar");
         assert_eq!(y, field + 2);
-        assert_eq!(grid.cell(x, y).style.bg, app.theme.pick);
-        assert_eq!(grid.cell(x, field).style.bg, app.theme.input);
+        assert_eq!(grid.cell(x, y).style.bg, app.view.theme.pick);
+        assert_eq!(grid.cell(x, field).style.bg, app.view.theme.input);
     }
 
     /// The user knew a file's name from the chat and couldn't get to it: Ctrl+V did nothing
@@ -30315,7 +30292,7 @@ mod tests {
                 head - rope.line_to_char(line) + 1,
             )
         };
-        let query = |app: &App| match &app.overlay {
+        let query = |app: &App| match &app.view.overlay {
             Overlay::Palette(palette) => palette.query.clone(),
             _ => panic!("Quick Open isn't open"),
         };
@@ -30432,10 +30409,13 @@ mod tests {
             }));
         };
         ctrl_p(&mut app);
-        assert!(matches!(app.overlay, Overlay::Palette(_)), "Quick Open");
+        assert!(
+            matches!(app.view.overlay, Overlay::Palette(_)),
+            "Quick Open"
+        );
         // Esc leaves the keyboard where it was.
         key(&mut app, Key::Esc);
-        assert!(matches!(app.overlay, Overlay::None) && app.dock.focused);
+        assert!(matches!(app.view.overlay, Overlay::None) && app.dock.focused);
         ctrl_p(&mut app);
         typed(&mut app, "src/lib.rs:1");
         enter(&mut app);
@@ -30452,7 +30432,7 @@ mod tests {
                 ..Mods::default()
             },
         }));
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
     }
 
     /// Twelve rows were drawn and nothing moved them: the thirteenth match could be picked
@@ -30478,7 +30458,7 @@ mod tests {
             rows.map(|row| row.trim().trim_end_matches('▐').trim().to_string())
                 .collect()
         };
-        let picked = |app: &App| match &app.overlay {
+        let picked = |app: &App| match &app.view.overlay {
             Overlay::Palette(palette) => match palette.current() {
                 Some(Item::Command(label, _)) => *label,
                 other => panic!("{other:?}"),
@@ -30564,7 +30544,7 @@ mod tests {
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         app.run(Command::CommandPalette);
         let grid = screen(&app);
-        let (scrollbar, pick) = (app.theme.popup_thumb(), app.theme.pick);
+        let (scrollbar, pick) = (app.view.theme.popup_thumb(), app.view.theme.pick);
         let bar = |fill: Rgb| {
             grid.paint.iter().find_map(|p| match p {
                 Paint::Panel {
@@ -30592,7 +30572,7 @@ mod tests {
         let (dir, mut app) = project();
         // A file in front, for Go to Line to be among the commands.
         app.open(&dir.path().join("beta.rs")).unwrap();
-        let query = |app: &App| match &app.overlay {
+        let query = |app: &App| match &app.view.overlay {
             Overlay::Palette(palette) => palette.query.clone(),
             _ => panic!("the palette closed"),
         };
@@ -30651,9 +30631,9 @@ mod tests {
         assert_eq!(query(&app), "> go into lines");
         // A press on the air under the field leaves it open too, and one outside closes it.
         app.handle(mouse(MouseKind::Left, x, y + 1));
-        assert!(matches!(app.overlay, Overlay::Palette(_)));
+        assert!(matches!(app.view.overlay, Overlay::Palette(_)));
         app.handle(mouse(MouseKind::Left, 2, y));
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
 
         // A group's name is not a row to pick: a press on it leaves the list as it was.
         fs::write(
@@ -30665,7 +30645,10 @@ mod tests {
         let grid = screen(&app);
         let (x, y) = find(&grid, "MAKE");
         app.handle(mouse(MouseKind::Left, x + 1, y));
-        assert!(matches!(app.overlay, Overlay::Palette(_)), "still open");
+        assert!(
+            matches!(app.view.overlay, Overlay::Palette(_)),
+            "still open"
+        );
         key(&mut app, Key::Esc);
 
         // A query longer than the field keeps its caret in the box and shows its end.
@@ -30696,7 +30679,7 @@ mod tests {
         let deep = "a/long/way/down/into/the/folders/of/a/big/project/that/goes/on";
         fs::create_dir_all(dir.path().join(deep)).unwrap();
         fs::write(dir.path().join(deep).join("the_file_itself.rs"), "").unwrap();
-        let accent = app.theme.accent;
+        let accent = app.view.theme.accent;
         // The letters of `word` on screen that are picked out: in the accent and bold.
         let lit = |app: &App, word: &str| -> String {
             let grid = screen(app);
@@ -30764,7 +30747,7 @@ mod tests {
         // The rows of the list, as they're shown inside the panel.
         let rows = |app: &App| -> Vec<String> {
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.overlay else {
+            let Overlay::Palette(palette) = &app.view.overlay else {
                 panic!("Quick Open isn't open");
             };
             let area = palette.shown(grid.area());
@@ -30846,7 +30829,7 @@ mod tests {
         // The rows of the list, as they're shown inside the panel, without their keys.
         let rows = |app: &App| -> Vec<String> {
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.overlay else {
+            let Overlay::Palette(palette) = &app.view.overlay else {
                 panic!("the palette isn't open");
             };
             let area = palette.shown(grid.area());
@@ -30958,7 +30941,7 @@ mod tests {
         // The rows of the list, as they're shown inside the panel, without their keys.
         let rows = |app: &App| -> Vec<String> {
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.overlay else {
+            let Overlay::Palette(palette) = &app.view.overlay else {
                 panic!("the palette isn't open");
             };
             let area = palette.shown(grid.area());
@@ -31007,7 +30990,7 @@ mod tests {
         key(&mut app, Key::Esc);
         app.run(Command::CommandPalette);
         typed(&mut app, "ask");
-        let Overlay::Palette(palette) = &app.overlay else {
+        let Overlay::Palette(palette) = &app.view.overlay else {
             panic!("the palette isn't open");
         };
         let grid = screen(&app);
@@ -31079,7 +31062,7 @@ mod tests {
             app.run(Command::CommandPalette);
             typed(app, title);
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.overlay else {
+            let Overlay::Palette(palette) = &app.view.overlay else {
                 panic!("the palette isn't open");
             };
             let area = palette.shown(grid.area());
@@ -31263,7 +31246,7 @@ mod tests {
 
         // And with another workspace in the window, there's one to go to.
         assert!(!offers(&mut app, "Workspace: Next Workspace"));
-        app.workspaces = 2;
+        app.view.workspaces = 2;
         assert!(offers(&mut app, "Workspace: Next Workspace"));
     }
 
@@ -31313,9 +31296,9 @@ mod tests {
             });
             found.unwrap_or_else(|| panic!("{words} isn't painted"))
         };
-        let (quiet, name) = (app.theme.popup_dim, app.theme.text.fg);
+        let (quiet, name) = (app.view.theme.popup_dim, app.view.theme.text.fg);
         let folder = colour(&grid, "src");
-        assert_eq!(folder, app.theme.quiet_on_pick());
+        assert_eq!(folder, app.view.theme.quiet_on_pick());
         assert!(folder != quiet && folder != name, "{folder:?}");
         // The caret stands after the last letter, clear of it.
         let unit = cellix_render::UNIT;
@@ -31324,7 +31307,7 @@ mod tests {
             _ => None,
         });
         let font = cellix_render::Font::default();
-        let wide = (app.measure.width("lib", font) * unit as f32) as i32;
+        let wide = (app.view.measure.width("lib", font) * unit as f32) as i32;
         let caret = grid.caret.expect("a caret").x;
         let after = caret - (typed.expect("the query") + wide);
         assert!((1..unit / 4).contains(&after), "{after} units after the b");
@@ -31334,7 +31317,7 @@ mod tests {
                 bounds,
                 border: Some(b),
                 ..
-            } if *b == app.theme.focus => Some(bounds.h),
+            } if *b == app.view.theme.focus => Some(bounds.h),
             _ => None,
         });
         assert!((unit * 88 / 100..unit * 92 / 100).contains(&boxed.unwrap()));
@@ -31347,11 +31330,14 @@ mod tests {
                 fill: Some(fill),
                 border: Some(b),
                 ..
-            } if *b == app.theme.focus => Some(*fill),
+            } if *b == app.view.theme.focus => Some(*fill),
             _ => None,
         });
-        assert_eq!(app.theme.input, app.theme.popup, "both white");
-        assert!(fill.is_some_and(|fill| fill != app.theme.popup), "{fill:?}");
+        assert_eq!(app.view.theme.input, app.view.theme.popup, "both white");
+        assert!(
+            fill.is_some_and(|fill| fill != app.view.theme.popup),
+            "{fill:?}"
+        );
     }
 
     /// What the second design review found in the pictures. A light terminal's background
@@ -31364,8 +31350,11 @@ mod tests {
         app.follow_terminal_theme(Some(true));
         // Latte's own background, which the tour's light terminal has.
         app.match_terminal_background(Some((0xEF, 0xF1, 0xF5)));
-        let white = app.theme.popup;
-        assert_eq!((app.theme.text.bg, app.theme.input), (white, white));
+        let white = app.view.theme.popup;
+        assert_eq!(
+            (app.view.theme.text.bg, app.view.theme.input),
+            (white, white)
+        );
         app.run(Command::QuickOpen);
 
         // In cells: the field's band is darker than the panel, by enough to see, and the
@@ -31373,7 +31362,7 @@ mod tests {
         let grid = screen(&app);
         let area = Palette::area(grid.area());
         let band = grid.cell(area.x + 2, area.y).style.bg;
-        assert_eq!(band, app.theme.popup_input());
+        assert_eq!(band, app.view.theme.popup_input());
         let light = |c: cellix_render::Rgb| u16::from(c.0) + u16::from(c.1) + u16::from(c.2);
         assert!(light(white) >= light(band) + 36, "{band:?} in {white:?}");
         let field: String = (area.x..area.right())
@@ -31390,15 +31379,15 @@ mod tests {
                 fill: Some(fill),
                 border: Some(b),
                 ..
-            } if *b == app.theme.focus => Some(*fill),
+            } if *b == app.view.theme.focus => Some(*fill),
             _ => None,
         });
         assert_eq!(fill, Some(band));
 
         // The dark theme's box is the text box's own colour, as it was.
         app.follow_terminal_theme(Some(false));
-        assert_eq!(app.theme.popup_input(), app.theme.input);
-        assert_ne!(app.theme.input, app.theme.popup);
+        assert_eq!(app.view.theme.popup_input(), app.view.theme.input);
+        assert_ne!(app.view.theme.input, app.view.theme.popup);
     }
 
     /// `@` and `#` turned Quick Open to symbols, and `>`, which VS Code's users type for
@@ -31409,7 +31398,7 @@ mod tests {
         // What the panel shows, without what's behind it.
         let panel = |app: &App| -> String {
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.overlay else {
+            let Overlay::Palette(palette) = &app.view.overlay else {
                 panic!("Quick Open isn't open");
             };
             let area = palette.shown(grid.area());
@@ -31833,7 +31822,9 @@ mod tests {
                     bounds,
                     fill: Some(colour),
                     ..
-                } if *colour == app.theme.accent && bounds.h < cellix_render::UNIT => Some(*bounds),
+                } if *colour == app.view.theme.accent && bounds.h < cellix_render::UNIT => {
+                    Some(*bounds)
+                }
                 _ => None,
             })
             .expect("the front line");
@@ -31876,7 +31867,7 @@ mod tests {
 
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let grid = screen(&app);
-        let theme = &app.theme;
+        let theme = &app.view.theme;
         // Each on its own row, as the cells said.
         let (_, row) = find(&grid, "Commit · 1");
         let panel = |fill: Rgb, y: u16| {
@@ -31894,8 +31885,11 @@ mod tests {
         let button = panel(quiet, row + 1).expect("Review with…");
         // A button is as wide as the cells its label takes, which is its measured room
         // unless the label's own letters need more (see `button_cells`).
-        let width =
-            |label: &str| measures::button_cells(label, &*app.measure).chars().count() as u16;
+        let width = |label: &str| {
+            measures::button_cells(label, &*app.view.measure)
+                .chars()
+                .count() as u16
+        };
         assert_eq!(
             commit.w,
             i32::from(width("Commit · 1 staged")) * 64,
@@ -31946,7 +31940,7 @@ mod tests {
         }
         let grid = screen(&app);
         assert!(
-            matches!(app.overlay, Overlay::Menu(_)),
+            matches!(app.view.overlay, Overlay::Menu(_)),
             "no menu: {}",
             grid.text()
         );
@@ -33727,7 +33721,7 @@ mod tests {
         );
         let at = row.find("Couldn't").unwrap();
         let x = row[..at].chars().count() as u16;
-        assert_eq!(grid.cell(x, y).style.fg, app.theme.error);
+        assert_eq!(grid.cell(x, y).style.fg, app.view.theme.error);
         assert!(!grid.text().contains(why), "the bar's message has gone");
         // Nothing ran a package manager, so nothing asked for sudo.
         let asked = fs::read_to_string(dir.path().join("asked.log")).unwrap();
@@ -33800,12 +33794,12 @@ mod tests {
             })
             .collect();
         let wash = (panels.iter())
-            .find(|(_, fill)| *fill == app.theme.page_hover)
+            .find(|(_, fill)| *fill == app.view.theme.page_hover)
             .unwrap_or_else(|| panic!("the row's wash: {panels:?}"))
             .0;
         assert_eq!((wash.y, wash.h), (top, UNIT), "the whole row");
         let button = (panels.iter())
-            .find(|(_, fill)| *fill == app.theme.button)
+            .find(|(_, fill)| *fill == app.view.theme.button)
             .unwrap_or_else(|| panic!("the button: {panels:?}"))
             .0;
         // A row's button is drawn on the row's type line, inset as a row's chips are.
@@ -33844,7 +33838,7 @@ mod tests {
         app.set_measure(measure.clone());
         app.run(Command::OpenSettings);
         app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Editor;
-        let quiet = app.theme.gutter.fg;
+        let quiet = app.view.theme.gutter.fg;
         let px = |units: i32| units as f32 / UNIT as f32 * 17.0;
         // A server's row as painted: its program's start and end, and its tag's start, end and
         // words and colour, in pixels.
@@ -34280,7 +34274,7 @@ mod tests {
                 "under {label}: {button:?} in {bottom}"
             );
             // Inside the card's insets, 24 px (`card_inset`).
-            let inset = measures::card_inset(&*app.measure) - 0.05;
+            let inset = measures::card_inset(&*app.view.measure) - 0.05;
             assert!(button.0 >= left + inset, "{label} inside: {button:?}");
             assert!(button.2 <= right - inset, "{label} inside: {button:?}");
             // A row is left empty between the words and the buttons.
@@ -34291,7 +34285,7 @@ mod tests {
             bold,
             ..Font::default()
         };
-        let inset = measures::card_inset(&*app.measure) - 0.05;
+        let inset = measures::card_inset(&*app.view.measure) - 0.05;
         let words = "Install Java support?";
         let x = grid
             .paint
@@ -34301,7 +34295,7 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no {words} painted"));
-        let end = x + app.measure.width(words, font(true));
+        let end = x + app.view.measure.width(words, font(true));
         assert!(
             x >= left + inset && end <= right - inset,
             "{words}: {x} to {end}"
@@ -34335,7 +34329,7 @@ mod tests {
             .map(|(x, text, font, _)| (x, text, font))
             .collect();
         for (x, words, font) in &line {
-            let end = x + app.measure.width(words, *font);
+            let end = x + app.view.measure.width(words, *font);
             assert!(
                 *x >= left + inset && end <= right - inset,
                 "{words}: {x} to {end}"
@@ -34350,14 +34344,14 @@ mod tests {
                 bounds,
                 fill: Some(fill),
                 ..
-            } if *fill == app.theme.code_bg => Some(*bounds),
+            } if *fill == app.view.theme.code_bg => Some(*bounds),
             _ => None,
         });
         let pill = pill.expect("on the code's ground");
         // 8 px inside it either side of the command, and 4 after it to the stop: at a fifth of
         // a column, the stop touched it (the release review of 0.12.0, 108-install-card-needs).
         let (from, to) = (pill.x as f32 / unit, (pill.x + pill.w) as f32 / unit);
-        let ends = at + app.measure.width(words, *font);
+        let ends = at + app.view.measure.width(words, *font);
         let (before, after) = ((at - from) * 17.0, (to - ends) * 17.0);
         assert!(
             (before - 8.0).abs() < 1.0 && (after - 8.0).abs() < 1.0,
@@ -34446,7 +34440,7 @@ mod tests {
             let cells = &grid.row(row)[usize::from(area.x)..usize::from(area.right())];
             assert!(cells.iter().all(|c| c.symbol == " "), "row {row}");
             assert!(
-                cells.iter().all(|c| c.style.bg == app.theme.popup),
+                cells.iter().all(|c| c.style.bg == app.view.theme.popup),
                 "row {row}"
             );
         }
@@ -34505,7 +34499,7 @@ mod tests {
             // The install card.
             let (_dir, mut app) = java_project();
             themed(&mut app);
-            let popup = app.theme.popup;
+            let popup = app.view.theme.popup;
             let row = app.offer_button_row();
             let (rest, beside) = (button_fill(&app, "Not Now"), button_fill(&app, "Never"));
             assert_eq!(rest, beside, "at rest they're alike");
@@ -34530,7 +34524,7 @@ mod tests {
             // A dialog: Save changes?
             let (dir, mut app) = project();
             themed(&mut app);
-            let popup = app.theme.popup;
+            let popup = app.view.theme.popup;
             dirty(&dir, &mut app);
             app.run(Command::CloseTab);
             let rest = button_fill(&app, "Cancel");
@@ -34610,7 +34604,7 @@ mod tests {
         let cell: (usize, usize) = (17, 37);
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(cell.0, cell.1)));
         let area = app.offer_area();
-        let ground = app.theme.text;
+        let ground = app.view.theme.text;
         let ink = |card: bool| {
             let mut grid = Grid::new(app.size().0, app.size().1, ground);
             let words = Style {
@@ -34743,12 +34737,15 @@ mod tests {
         app.handle(mouse(MouseKind::Up, x, y));
         shows(&mut app, "sent");
         let deadline = std::time::Instant::now() + BACKGROUND;
-        while app.outgoing_clipboard.is_none() {
+        while app.view.outgoing_clipboard.is_none() {
             assert!(std::time::Instant::now() < deadline, "nothing copied");
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert_eq!(app.outgoing_clipboard.as_deref(), Some("from the agent"));
+        assert_eq!(
+            app.view.outgoing_clipboard.as_deref(),
+            Some("from the agent")
+        );
         assert_eq!(
             app.clipboard, "from the agent",
             "Ctrl+V in Cellix has it too"
@@ -34901,7 +34898,7 @@ mod tests {
             assert_eq!(y, 0);
             let (changes, _) = find(&grid, "Changes");
             assert!((11..=13).contains(&(x - changes)), "{row}");
-            let hover_color = app.theme.row_hover;
+            let hover_color = app.view.theme.row_hover;
             let hover = |grid: &Grid| {
                 grid.paint_on_row(0).find_map(|p| match p {
                     Paint::Panel {
@@ -34918,7 +34915,7 @@ mod tests {
                 })
             };
             assert!(hover(&grid).is_none());
-            assert_eq!(grid.cell(x, y).style.bg, app.theme.activity.bg);
+            assert_eq!(grid.cell(x, y).style.bg, app.view.theme.activity.bg);
             app.handle(mouse(MouseKind::Move, x, y));
             let grid = screen(&app);
             let chip = hover(&grid).unwrap();
@@ -34945,7 +34942,7 @@ mod tests {
             key(&mut app, Key::Esc);
             click(&mut app, changes, y);
             assert!(!app.agents_layout());
-            assert!(app.sidebar_view == SidebarView::Source);
+            assert!(app.view.sidebar_view == SidebarView::Source);
         }
     }
 
@@ -35120,7 +35117,7 @@ mod tests {
             typed(&mut a, "Pairing");
             let text = screen(&a).text();
             let row = |label: &str| text.lines().position(|l| l.contains(label)).unwrap() as u16;
-            let Overlay::Prompt(prompt) = &a.overlay else {
+            let Overlay::Prompt(prompt) = &a.view.overlay else {
                 panic!()
             };
             let (area, line) = a.prompt_area_for(prompt);
@@ -35128,7 +35125,7 @@ mod tests {
             click(&mut a, line.x + 1, row("Start the same agents"));
             click(&mut a, line.x + 1, row("Use for new workspaces"));
             assert!(matches!(
-                &a.overlay,
+                &a.view.overlay,
                 Overlay::Prompt(Prompt {
                     action: PromptAction::SaveLayout(false, true),
                     ..
@@ -35336,7 +35333,7 @@ mod tests {
         let wide = app.dock_area().unwrap();
         assert!(wide.w > area.w, "dragged wider: {area:?} {wide:?}");
         app.run(Command::MaximizePane);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         app.keep_state();
         app.dock.stop_all();
         drop(app);
@@ -35346,7 +35343,11 @@ mod tests {
         let mut again = App::new(root.clone(), (100, 30));
         again.restore_state();
         again.rejoin_sessions();
-        assert_eq!(again.maximized, Some(Maximized::Pane), "full screen again");
+        assert_eq!(
+            again.view.maximized,
+            Some(Maximized::Pane),
+            "full screen again"
+        );
         let full = again.dock_area().unwrap();
         assert_eq!(full.x, again.activity_area().right());
         assert!(again.sidebar_area().is_none());
@@ -35368,7 +35369,7 @@ mod tests {
         let mut third = App::new(root.clone(), (100, 30));
         third.restore_state();
         third.rejoin_sessions();
-        assert_eq!(third.maximized, None);
+        assert_eq!(third.view.maximized, None);
         assert!(third.dock.under);
         assert_eq!(third.dock_area(), Some(taller));
         let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
@@ -35448,7 +35449,8 @@ mod tests {
         let (x, y) = find(&screen(&app), "Copy Command");
         app.handle(mouse(MouseKind::Left, x, y));
         assert!(
-            app.outgoing_clipboard
+            app.view
+                .outgoing_clipboard
                 .as_deref()
                 .is_some_and(|c| c.starts_with("loginctl enable-linger"))
         );
@@ -35559,13 +35561,13 @@ mod tests {
                 app.keep_running = false;
                 app.stop_confirmed = false;
                 app.run(Command::Quit);
-                let Overlay::Confirm(confirm) = &app.overlay else {
+                let Overlay::Confirm(confirm) = &app.view.overlay else {
                     panic!("no dialog for {label}");
                 };
                 // Keep Running is there only for what can outlive Cellix.
                 if !confirm.buttons.iter().any(|(name, _)| *name == label) {
                     assert_eq!(label, "Keep Running");
-                    app.overlay = Overlay::None;
+                    app.view.overlay = Overlay::None;
                     continue;
                 }
                 let painted = painted_button(&app, label);
@@ -35573,7 +35575,7 @@ mod tests {
                 assert!(in_its_row(painted), "{painted:?}");
                 click_fine(&mut app, at);
                 assert!(
-                    matches!(app.overlay, Overlay::None),
+                    matches!(app.view.overlay, Overlay::None),
                     "{label} missed at {at:?}, painted {painted:?}"
                 );
                 assert_eq!(app.quit, label != "Cancel", "{label} at {at:?}");
@@ -35589,21 +35591,24 @@ mod tests {
         app.run(Command::Quit);
         let (left, top, right, _) = painted_button(&app, "Cancel");
         click_fine(&mut app, ((left + right) / 2.0, top - 0.05));
-        assert!(matches!(app.overlay, Overlay::Confirm(_)), "a miss above");
-        app.overlay = Overlay::None;
+        assert!(
+            matches!(app.view.overlay, Overlay::Confirm(_)),
+            "a miss above"
+        );
+        app.view.overlay = Overlay::None;
 
         // The logout card.
         app.linger_command = vec!["true".to_string()];
         for label in ["Turn On", "Copy Command", "Not Now"] {
             for edge in 0..4 {
                 app.linger = Linger::Offered;
-                app.outgoing_clipboard = None;
+                app.view.outgoing_clipboard = None;
                 let painted = painted_button(&app, label);
                 let at = button_edges(painted)[edge];
                 assert!(in_its_row(painted), "{painted:?}");
                 click_fine(&mut app, at);
                 let took = match label {
-                    "Copy Command" => app.outgoing_clipboard.is_some(),
+                    "Copy Command" => app.view.outgoing_clipboard.is_some(),
                     _ => matches!(app.linger, Linger::Settled),
                 };
                 assert!(took, "{label} missed at {at:?}, painted {painted:?}");
@@ -35643,11 +35648,14 @@ mod tests {
         let (x, y) = find(&screen(&app), "[Cancel]");
         app.handle(mouse(MouseKind::Left, x + 1, y - 1));
         assert!(
-            matches!(app.overlay, Overlay::Confirm(_)),
+            matches!(app.view.overlay, Overlay::Confirm(_)),
             "the row above misses"
         );
         app.handle(mouse(MouseKind::Left, x + 1, y));
-        assert!(matches!(app.overlay, Overlay::None), "its row takes it");
+        assert!(
+            matches!(app.view.overlay, Overlay::None),
+            "its row takes it"
+        );
         assert!(!app.quit);
     }
 
@@ -36126,7 +36134,7 @@ mod tests {
         assert_eq!(app.dock.sessions.len(), 1, "it asks first");
         let (x, y) = find(&screen(&app), "Stop");
         app.handle(mouse(MouseKind::Left, x + 1, y + 1));
-        let Overlay::Confirm(_) = app.overlay else {
+        let Overlay::Confirm(_) = app.view.overlay else {
             assert!(app.dock.sessions.is_empty());
             return;
         };
@@ -36247,7 +36255,7 @@ mod tests {
         app.run(Command::QuickOpen);
         typed(&mut app, "alpha txt");
         app.handle(Event::Key(KeyEvent::ctrl('w')));
-        let Overlay::Palette(palette) = &app.overlay else {
+        let Overlay::Palette(palette) = &app.view.overlay else {
             panic!("the palette closed");
         };
         assert_eq!(palette.query, "alpha ");
@@ -36934,7 +36942,7 @@ mod tests {
                 ..cellix_input::Mods::default()
             },
         }));
-        let Overlay::Find(find) = &app.overlay else {
+        let Overlay::Find(find) = &app.view.overlay else {
             panic!("Find is still open");
         };
         assert!(find.replace.is_some() && find.in_replace);
@@ -36993,7 +37001,7 @@ mod tests {
     #[test]
     fn inside_claude_code_the_wheel_scrolls_the_comments_under_the_pointer() {
         let (dir, mut app) = project();
-        app.in_pane = true;
+        app.view.in_pane = true;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         // More comments than fit, so there's somewhere to scroll to.
         for note in 0..12 {
@@ -37090,7 +37098,7 @@ mod tests {
     #[test]
     fn inside_claude_code_sending_starts_a_turn_for_the_comments() {
         let (dir, mut app) = project();
-        app.in_pane = true;
+        app.view.in_pane = true;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         app.run(Command::AddComment);
         typed(&mut app, "Now please");
@@ -37325,8 +37333,8 @@ mod tests {
     fn a_new_table_comes_from_the_size_picker() {
         let (_dir, mut app) = page_app("before\n");
         click_tool(&mut app, "Table");
-        assert!(matches!(app.overlay, Overlay::TablePicker(_)));
-        let Overlay::TablePicker(picker) = &app.overlay else {
+        assert!(matches!(app.view.overlay, Overlay::TablePicker(_)));
+        let Overlay::TablePicker(picker) = &app.view.overlay else {
             unreachable!();
         };
         let area = picker.area();
@@ -37787,7 +37795,7 @@ mod tests {
         app.run(Command::Save);
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n", "it asks");
         assert!(screen(&app).text().contains("changed on disk"));
-        app.overlay = Overlay::None;
+        app.view.overlay = Overlay::None;
         app.choose(Choice::Overwrite);
         assert!(fs::read_to_string(&path).unwrap().starts_with("mine"));
     }
@@ -37843,7 +37851,7 @@ mod tests {
         app.run(Command::Quit);
         assert!(!app.quit);
         assert!(screen(&app).text().contains("Stand-in will stop"));
-        app.overlay = Overlay::None;
+        app.view.overlay = Overlay::None;
         app.choose(Choice::Stop);
         assert!(app.quit);
     }
@@ -37917,7 +37925,7 @@ mod tests {
         let text = screen(&app).text();
         assert!(text.contains("the cache goes first"), "{text}");
         assert!(text.contains("Enter sends"), "{text}");
-        assert!(matches!(app.overlay, Overlay::None), "no floating box");
+        assert!(matches!(app.view.overlay, Overlay::None), "no floating box");
         typed(&mut app, "One");
         app.handle(Event::Key(KeyEvent {
             key: Key::Enter,
@@ -38451,7 +38459,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn find_looks_through_the_list_in_front_of_the_side_pane() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let thread = |id: u32, text: &str| -> Thread {
             let fields = format!(r#""id":{id},"file":"alpha.txt","line":1,"text":"{text}""#);
@@ -38477,7 +38485,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, panel.x + 3, panel.y));
         app.handle(mouse(MouseKind::Up, panel.x + 3, panel.y));
         app.handle(Event::Key(KeyEvent::ctrl('f')));
-        assert!(matches!(&app.overlay, Overlay::Find(find) if find.listed));
+        assert!(matches!(&app.view.overlay, Overlay::Find(find) if find.listed));
         typed(&mut app, "needles");
         let grid = screen(&app);
         assert!(grid.text().contains("1 of 3"), "{}", grid.text());
@@ -38487,12 +38495,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let bg = |grid: &Grid, x: u16, y: u16| grid.cell(x, y).style.bg;
         assert_eq!(
             bg(&grid, at, y),
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "the one Find is on"
         );
-        assert_eq!(bg(&grid, at + 6, y), app.theme.current_match());
-        assert_ne!(bg(&grid, at - 1, y), app.theme.current_match());
-        assert_ne!(bg(&grid, at + 7, y), app.theme.current_match());
+        assert_eq!(bg(&grid, at + 6, y), app.view.theme.current_match());
+        assert_ne!(bg(&grid, at - 1, y), app.view.theme.current_match());
+        assert_ne!(bg(&grid, at + 7, y), app.view.theme.current_match());
 
         // Enter goes on, and the list scrolls to what was far below.
         enter(&mut app);
@@ -38503,37 +38511,37 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let at = x + "note 12 about ".len() as u16;
         assert_eq!(
             bg(&grid, at, y),
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "scrolled to and marked"
         );
         // Another in view is marked as found, not as the one.
         if let Some(row) = (0..grid.height()).find(|r| grid.row_text(*r).contains("note 8 about")) {
             let x = grid.row_text(row).find("needles").unwrap();
             let x = grid.row_text(row)[..x].chars().count() as u16;
-            assert_eq!(bg(&grid, x, row), app.theme.found);
+            assert_eq!(bg(&grid, x, row), app.view.theme.found);
         }
 
         // Where text is set in pixels the mark is painted behind the letters themselves.
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let painted = screen(&app).paint.iter().any(|p| {
-            matches!(p, Paint::Panel { fill: Some(f), radius: 8, .. } if *f == app.theme.current_match())
+            matches!(p, Paint::Panel { fill: Some(f), radius: 8, .. } if *f == app.view.theme.current_match())
         });
         assert!(painted, "a mark behind the painted letters");
         app.set_measure(Rc::new(cellix_render::CellMeasure));
 
         // Escape puts Find away and the marks with it.
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
         let grid = screen(&app);
         let (x, y) = find(&grid, "note 12 about needles");
-        assert_ne!(bg(&grid, x + 14, y), app.theme.current_match());
+        assert_ne!(bg(&grid, x + 14, y), app.view.theme.current_match());
 
         // A press on the file, and Find is the file's again.
         let sheet = app.sheet_area();
         app.handle(mouse(MouseKind::Left, sheet.x + 10, sheet.y + 3));
         app.handle(mouse(MouseKind::Up, sheet.x + 10, sheet.y + 3));
         app.handle(Event::Key(KeyEvent::ctrl('f')));
-        assert!(matches!(&app.overlay, Overlay::Find(find) if !find.listed && !find.pane));
+        assert!(matches!(&app.view.overlay, Overlay::Find(find) if !find.listed && !find.pane));
     }
 
     /// Find in Review looks through every change it shows, not only those in view, and
@@ -38564,7 +38572,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
         app.handle(Event::Key(KeyEvent::ctrl('f')));
         assert!(
-            matches!(&app.overlay, Overlay::Find(find) if find.listed && find.looked == Looked::Review)
+            matches!(&app.view.overlay, Overlay::Find(find) if find.listed && find.looked == Looked::Review)
         );
         typed(&mut app, "needle");
         let grid = screen(&app);
@@ -38573,7 +38581,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let at = x + "line 3 ".len() as u16;
         assert_eq!(
             grid.cell(at, y).style.bg,
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "marked"
         );
 
@@ -38584,12 +38592,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let at = x + "line 110 ".len() as u16;
         assert_eq!(
             grid.cell(at, y).style.bg,
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "scrolled to"
         );
 
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
     }
 
     /// A press on words a comment is about lights that comment's card in the Comments pane
@@ -38597,7 +38605,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_press_on_commented_text_lights_its_comment_and_scrolls_the_pane_to_it() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         let text: String = (1..=20).map(|n| format!("row {n} of the note\n")).collect();
         fs::write(dir.path().join("note.txt"), text).unwrap();
         app.open(&dir.path().join("note.txt")).unwrap();
@@ -38625,7 +38633,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 .paint
                 .iter()
                 .filter(|p| {
-                    matches!(p, Paint::Panel { border: Some(edge), .. } if *edge == app.theme.accent)
+                    matches!(p, Paint::Panel { border: Some(edge), .. } if *edge == app.view.theme.accent)
                 })
                 .count()
         };
@@ -38673,7 +38681,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_long_list_of_comments_is_laid_out_once_however_far_the_wheel_turns() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let thread = |id: u32| -> Thread {
             let fields =
@@ -38725,7 +38733,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_press_on_commented_words_brings_the_comments_forward_in_an_open_pane() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         let text: String = (1..=20).map(|n| format!("row {n} of the note\n")).collect();
         fs::write(dir.path().join("note.txt"), text).unwrap();
         app.open(&dir.path().join("note.txt")).unwrap();
@@ -38765,7 +38773,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         assert!(grid.text().contains("remark 7"), "{}", grid.text());
         let lit = grid.paint.iter().any(
-            |p| matches!(p, Paint::Panel { border: Some(edge), .. } if *edge == app.theme.accent),
+            |p| matches!(p, Paint::Panel { border: Some(edge), .. } if *edge == app.view.theme.accent),
         );
         assert!(lit, "its card is lit");
         assert!(app.dock.agents_tab, "{}", grid.text());
@@ -38793,7 +38801,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn the_hint_under_no_open_comments_has_a_row_to_itself() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let thread = |id: u32, text: &str| -> Thread {
             let fields = format!(r#""id":{id},"file":"alpha.txt","line":1,"text":"{text}""#);
@@ -38860,7 +38868,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn the_resolved_comments_unfold_under_their_button_which_stays_where_it_is() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let thread = |id: u32, line: usize, text: &str, resolved: bool| -> Thread {
             let fields =
@@ -38881,7 +38889,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         };
         let grid = screen(&app);
         // Each is a button: a chip's fill under its words, its chevron on the chip.
-        let chip = app.theme.quiet_button(app.theme.sidebar.bg);
+        let chip = app.view.theme.quiet_button(app.view.theme.sidebar.bg);
         let (x, order) = find(&grid, "Document order \u{25be}");
         assert_eq!(grid.cell(x, order).style.bg, chip);
         assert_eq!(
@@ -38916,7 +38924,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn comments_are_listed_in_the_documents_order_or_by_which_was_made_when() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let thread = |id: u32, line: usize, text: &str| -> Thread {
             let fields = format!(r#""id":{id},"file":"alpha.txt","line":{line},"text":"{text}""#);
@@ -38971,7 +38979,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn the_order_menu_drops_from_its_button_with_its_check_in_a_column() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         let (row, line) = (50.0, 36.0);
         app.set_measure(Rc::new(
             cellix_render::FontMeasure::new(17, 50).with_type_row(36),
@@ -38984,7 +38992,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (x, y) = find(&screen(&app), "Document");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         app.handle(mouse(MouseKind::Up, x + 1, y));
-        assert!(matches!(app.overlay, Overlay::Menu(_)));
+        assert!(matches!(app.view.overlay, Overlay::Menu(_)));
         let grid = screen(&app);
         let menu = grid.paint.iter().find_map(|p| match p {
             Paint::Panel {
@@ -38996,7 +39004,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             _ => None,
         });
         let (menu, fill) = menu.expect("the menu's panel");
-        assert_eq!(fill, app.theme.popup, "a menu's colour, as every menu");
+        assert_eq!(fill, app.view.theme.popup, "a menu's colour, as every menu");
         // The button: the chip behind its words, the first "Document order" painted.
         let label = grid.paint.iter().find_map(|p| match p {
             Paint::Text { text, x, y, .. } if text == "Document order" => Some((*x, *y)),
@@ -39082,7 +39090,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_comment_takes_emoji_by_name_by_a_click_and_from_the_whole_set() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         app.run(Command::AddComment);
         let draft = |app: &App| app.dock.draft.as_ref().unwrap().text.clone();
@@ -39126,13 +39134,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let x = column_of(&grid, hint - 1, "☺");
         app.handle(mouse(MouseKind::Left, x, hint - 1));
-        assert!(matches!(app.overlay, Overlay::Emoji(_)));
+        assert!(matches!(app.view.overlay, Overlay::Emoji(_)));
         let grid = screen(&app);
         assert!(grid.text().contains("Search emoji"), "{}", grid.text());
         assert!(grid.text().contains("MOST USED") && grid.text().contains("SMILEYS"));
         // It drops from under the buttons that send what's written, a row clear of them: it
         // covered the hint over them, which went on under it mid-word.
-        let Overlay::Emoji(picker) = &app.overlay else {
+        let Overlay::Emoji(picker) = &app.view.overlay else {
             unreachable!()
         };
         // The kinds' chips stand between the hint and those buttons.
@@ -39148,7 +39156,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         typed(&mut app, "tada");
         assert!(screen(&app).text().contains("party popper"));
         enter(&mut app);
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
         assert!(draft(&app).ends_with("💯🎉"), "{}", draft(&app));
         // And a click in the list takes the one under it.
         let grid = screen(&app);
@@ -39183,7 +39191,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_link_in_a_comment_stands_out_and_opens_on_a_click() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         // A stand-in for the browser, which writes down what it was asked to open.
         let log = dir.path().join("opened.txt");
@@ -39203,11 +39211,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let (x, y) = find(&grid, "https://example.com/a");
         let style = grid.cell(x + 3, y).style;
-        assert_eq!(style.fg, app.theme.accent, "a link is the accent's");
+        assert_eq!(style.fg, app.view.theme.accent, "a link is the accent's");
         assert!(style.underline);
         let comma = grid.cell(x + "https://example.com/a".len() as u16, y).style;
         assert_ne!(
-            comma.fg, app.theme.accent,
+            comma.fg, app.view.theme.accent,
             "the comma after it isn't the link's"
         );
         // The second wrapped onto the next row, and is the one opened.
@@ -39234,7 +39242,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_long_link_in_a_comment_breaks_inside_the_card_and_opens_whole() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let log = dir.path().join("opened.txt");
         let script = format!("printf %s \"$1\" > '{}'", log.display());
@@ -39268,7 +39276,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 break;
             };
             assert!(last < panel.right(), "row {row} runs past the pane: {line}");
-            assert_eq!(grid.cell(first, row).style.fg, app.theme.accent);
+            assert_eq!(grid.cell(first, row).style.fg, app.view.theme.accent);
             let piece: String = (first..=last)
                 .map(|x| grid.cell(x, row).symbol.to_string())
                 .collect();
@@ -39292,7 +39300,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn with_no_file_in_view_comments_stand_under_a_heading_for_each_file() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         let thread = |id: u32, file: &str, line: usize, text: &str| -> Thread {
             let fields = format!(r#""id":{id},"file":"{file}","line":{line},"text":"{text}""#);
             serde_json::from_str(&format!("{{{fields},\"quote\":\"\"}}")).unwrap()
@@ -39389,7 +39397,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = page_app("x\n");
         app.run(Command::Move(cellix_input::Direction::LineEnd, false));
         click_tool(&mut app, "Formula");
-        let Overlay::Math(panel) = &app.overlay else {
+        let Overlay::Math(panel) = &app.view.overlay else {
             panic!("no panel");
         };
         let area = panel.area();
@@ -39653,7 +39661,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn over_ssh_a_pasted_picture_is_kept_here_and_pasted_as_its_path() {
         let (dir, mut app) = project();
-        app.over_ssh = true;
+        app.view.over_ssh = true;
         session(&mut app, "echo ready; cat");
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
@@ -39681,7 +39689,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn paste_from_clipboard_over_ssh_asks_the_terminal_that_hands_it_over() {
         let (dir, mut app) = picture_page("words here\n");
-        app.over_ssh = true;
+        app.view.over_ssh = true;
         let png = fs::read(dir.path().join("plot.png")).unwrap();
         let draft = |app: &App| app.dock.draft.as_ref().unwrap().text.clone();
         app.run(Command::AddComment);
@@ -39696,17 +39704,17 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         };
         // A terminal that doesn't: nothing asked of it, and what to do instead.
         choose_paste(&mut app);
-        assert!(app.outgoing_terminal.is_empty());
+        assert!(app.view.outgoing_terminal.is_empty());
         let status = screen(&app).row_text(app.size().1 - 1);
         assert!(
             status.contains("Over SSH the clipboard here is"),
             "{status}"
         );
         // One that does: it's asked what its clipboard holds, without a paste's password.
-        app.terminal_clipboard = true;
+        app.view.terminal_clipboard = true;
         choose_paste(&mut app);
         assert_eq!(
-            app.outgoing_terminal,
+            app.view.outgoing_terminal,
             vec![cellix_term::clipboard::read_request(".", None)]
         );
         assert!(app.asking_clipboard());
@@ -39719,7 +39727,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         assert!(!app.asking_clipboard());
         // Holding a picture beside words, the picture is read, and it comes into the comment.
-        app.outgoing_terminal.clear();
+        app.view.outgoing_terminal.clear();
         choose_paste(&mut app);
         let types = ["text/plain".to_string(), "image/png".to_string()];
         assert_eq!(
@@ -39795,7 +39803,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, x, hint - 1));
         let (x, y) = find(&screen(&app), "From This");
         app.handle(mouse(MouseKind::Left, x + 2, y));
-        assert!(matches!(app.overlay, Overlay::Palette(_)));
+        assert!(matches!(app.view.overlay, Overlay::Palette(_)));
         typed(&mut app, "plot");
         enter(&mut app);
         assert!(draft(&app).ends_with(" plot.png "), "{}", draft(&app));
@@ -39876,7 +39884,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             grid.paint_on_row(y)
                 .filter(|paint| {
                     matches!(paint, cellix_render::Paint::Panel { fill: Some(fill), .. }
-                        if *fill == app.theme.popup)
+                        if *fill == app.view.theme.popup)
                 })
                 .count()
         };
@@ -39898,7 +39906,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn a_comment_being_written_has_a_button_that_sends_it_and_one_that_drops_it() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         // A button's cells are its words with a space either side.
         let press = |app: &mut App, words: &str| {
@@ -39967,7 +39975,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn without_pictures_a_comments_picture_is_a_link_that_opens_it() {
         let (dir, mut app) = project();
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         let image = image::RgbaImage::from_pixel(8, 4, image::Rgba([20, 30, 200, 255]));
         image.save(dir.path().join("shot.png")).unwrap();
         app.open(&dir.path().join("alpha.txt")).unwrap();
@@ -39982,11 +39990,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let (x, y) = find(&grid, "shot.png, here");
         let style = grid.cell(x + 2, y).style;
-        assert_eq!(style.fg, app.theme.accent);
+        assert_eq!(style.fg, app.view.theme.accent);
         assert!(style.underline);
         assert_ne!(
             grid.cell(x + 8, y).style.fg,
-            app.theme.accent,
+            app.view.theme.accent,
             "the comma isn't its"
         );
         assert!(grid.text().contains("shot.png shows it"), "{}", grid.text());
@@ -41022,7 +41030,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn inside_claude_code_ask_is_a_side_question() {
         let (_dir, mut app) = page_app("# Plan\n\nThe cache goes first.\n");
-        app.in_pane = true;
+        app.view.in_pane = true;
         select_word(&mut app, "cache");
         let (x, y) = find(&screen(&app), "Ask (Alt");
         app.handle(mouse(MouseKind::Left, x, y));
@@ -41043,7 +41051,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let long = "word ".repeat(80);
         let page = format!("# Plan\n\n{long}end of one\n\nSecond paragraph here.\n");
         let (_dir, mut app) = page_app(&page);
-        app.in_pane = true;
+        app.view.in_pane = true;
         let start = "# Plan\n\n".chars().count();
         let end = page.find("here.").unwrap() + "here.".len();
         let editor = app.editor_mut().unwrap();
@@ -41060,7 +41068,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(!fill.contains('…'), "{fill}");
 
         // A comment for an agent in Cellix's own pane says all of it too.
-        app.in_pane = false;
+        app.view.in_pane = false;
         let editor = app.editor_mut().unwrap();
         editor.selections.set_single(Selection {
             anchor: start,
@@ -41244,7 +41252,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(showing(&app, "row 59").is_none(), "scrolled out of view");
 
         app.handle(Event::Key(KeyEvent::ctrl('f')));
-        assert!(matches!(&app.overlay, Overlay::Find(find) if find.pane));
+        assert!(matches!(&app.view.overlay, Overlay::Find(find) if find.pane));
         typed(&mut app, "row 5");
         // "row 5" and "row 50" to "row 59", starting from the newest.
         let grid = screen(&app);
@@ -41255,23 +41263,23 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             |grid: &Grid, row: usize, x: u16| grid.cell(pane.x + x, pane.y + row as u16).style.bg;
         assert_eq!(
             cell(&grid, row, 0),
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "marked as the one"
         );
         assert_eq!(
             cell(&grid, row, 4),
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "all of its letters"
         );
         assert_ne!(
             cell(&grid, row, 5),
-            app.theme.current_match(),
+            app.view.theme.current_match(),
             "and only those"
         );
         let other = showing(&app, "row 58").expect("beside it");
         assert_eq!(
             cell(&grid, other, 0),
-            app.theme.found,
+            app.view.theme.found,
             "the others marked too"
         );
 
@@ -41280,7 +41288,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         assert!(grid.text().contains("1 of 11"), "{}", grid.text());
         let row = showing(&app, "row 5").expect("scrolled up to it");
-        assert_eq!(cell(&grid, row, 0), app.theme.current_match());
+        assert_eq!(cell(&grid, row, 0), app.view.theme.current_match());
 
         // What the terminal prints while Find is open is looked through as it comes.
         for _ in 0.."row 5".len() {
@@ -41293,11 +41301,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
         // Escape puts Find away, the marks with it, and the keyboard is the terminal's still.
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
         assert!(app.dock.focused);
         let grid = screen(&app);
         let row = showing(&app, "late-needle").unwrap();
-        assert_ne!(cell(&grid, row, 0), app.theme.current_match());
+        assert_ne!(cell(&grid, row, 0), app.view.theme.current_match());
     }
 
     /// What the stand-in agent wrote down, once it has `want`.
@@ -41431,7 +41439,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn inside_claude_code_terminal_output_is_a_side_question_too() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (160, 40));
-        app.in_pane = true;
+        app.view.in_pane = true;
         shell(&mut app);
         let failing = r"printf '\102OOM failed\nat src/lib.rs:1:5\n'";
         run_in_shell(&mut app, failing, "BOOM failed");
@@ -41480,7 +41488,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (chip, ..) = app.problem_ask_at(y).unwrap();
 
         // Inside Claude Code it goes to its prompt.
-        app.in_pane = true;
+        app.view.in_pane = true;
         app.handle(mouse(MouseKind::Left, chip.x + 1, y));
         let fill = app
             .take_outgoing_fill()
@@ -41497,7 +41505,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "the button asks; it doesn't open the file"
         );
 
-        app.in_pane = false;
+        app.view.in_pane = false;
         app.handle(mouse(MouseKind::Left, chip.x + 1, y));
         typed(&mut app, "Fix it");
         enter(&mut app);
@@ -41993,7 +42001,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // Pressed under Instructions.
         click(&mut app, 12, listed[0]);
         assert!(app.active_text().unwrap().contains("Never run"));
-        let picked = app.theme.on_frame().row_active;
+        let picked = app.view.theme.on_frame().row_active;
         let grid = screen(&app);
         let lit: Vec<u16> = (0..grid.height())
             .filter(|y| {
@@ -42104,7 +42112,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn actions_that_were_words_are_buttons() {
         // Show Source, over a page that has one.
         let (_dir, app) = csv_app();
-        assert!(on_a_button(&screen(&app), "Show Source", app.theme.text.bg));
+        assert!(on_a_button(
+            &screen(&app),
+            "Show Source",
+            app.view.theme.text.bg
+        ));
         // Compare, beside a conflict's other choices, before it's pointed at.
         let (dir, mut app) = project();
         let file = dir.path().join("both.txt");
@@ -42163,7 +42175,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             changes,
             "Agent Context's as Source Control's"
         );
-        assert_eq!(changes, (app.theme.gutter.fg, true), "quiet and bold");
+        assert_eq!(changes, (app.view.theme.gutter.fg, true), "quiet and bold");
         assert_eq!(inset(&grid, "AGENT CONTEXT", "INSTRUCTIONS"), source_inset);
     }
 
@@ -42646,7 +42658,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
         assert_eq!(
             screen(&app).cell(fit, area.y).style.fg,
-            app.theme.accent,
+            app.view.theme.accent,
             "{bar}"
         );
         let plus = (0..area.w)
@@ -42721,7 +42733,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(shown_pdf(&app).lit, Some(anchor.id.clone()));
         let corner = anchor_corner(&app, &anchor);
         assert!(
-            ring_at(&app, app.theme.accent, corner),
+            ring_at(&app, app.view.theme.accent, corner),
             "the region is ringed"
         );
 
@@ -42736,7 +42748,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
         preview_page(&mut app, 0);
         shown_pdf_mut(&mut app).place(0.0, 10_000.0);
-        assert!(!ring_painted(&app, app.theme.accent), "out of view");
+        assert!(!ring_painted(&app, app.view.theme.accent), "out of view");
 
         // A restart: a new app reads the workspace's own files, then the comment is picked
         // from the list and the reader comes back to the same region, at the size it is now.
@@ -42758,7 +42770,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(view.page_in_view(), 1);
         let corner = anchor_corner(&app, &anchor);
         assert!(
-            ring_at(&app, app.theme.accent, corner),
+            ring_at(&app, app.view.theme.accent, corner),
             "the region is back at its place: {corner:?}"
         );
         assert_eq!(fs::read(&document).unwrap(), before, "still untouched");
@@ -43171,7 +43183,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         let corner = anchor_corner(&app, &anchor);
         assert!(
-            ring_at(&app, app.theme.accent, corner),
+            ring_at(&app, app.view.theme.accent, corner),
             "the passage's place at this zoom: {corner:?}"
         );
     }
@@ -43245,7 +43257,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(kept.quote, SENTENCE, "the words it was made on are kept");
         assert_eq!(app.threads.last().unwrap().text, "Check the count.");
         assert!(
-            ring_painted(&app, app.theme.warning()),
+            ring_painted(&app, app.view.theme.warning()),
             "the place is marked uncertain"
         );
         assert!(
@@ -43297,10 +43309,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let view = shown_pdf(&app);
         assert!(view.anchors().is_empty());
         assert!(
-            !ring_painted(&app, app.theme.accent),
+            !ring_painted(&app, app.view.theme.accent),
             "no rings on the draft"
         );
-        assert!(!ring_painted(&app, app.theme.accent), "none lit");
+        assert!(!ring_painted(&app, app.view.theme.accent), "none lit");
 
         // The comment opens the paper it was made on, at its ring, even with the draft's
         // tab in front: the Inbox's jump, as a reply there takes it.
@@ -43312,7 +43324,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let view = shown_pdf(&app);
         assert_eq!(view.path, paper);
         assert_eq!(view.lit, Some(anchor.id.clone()));
-        assert!(ring_painted(&app, app.theme.accent), "the ring is back");
+        assert!(
+            ring_painted(&app, app.view.theme.accent),
+            "the ring is back"
+        );
     }
 
     /// On the cell tier a text-layer PDF is read as its words: a page at a time on screen,
@@ -43465,7 +43480,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "the place's comment is said: {}",
             screen(&app).text()
         );
-        assert!(ring_painted(&app, app.theme.accent), "its ring is drawn");
+        assert!(
+            ring_painted(&app, app.view.theme.accent),
+            "its ring is drawn"
+        );
     }
 
     #[test]
@@ -43639,7 +43657,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "no wash dims the page"
         );
         assert!(
-            ring_painted(&app, app.theme.accent),
+            ring_painted(&app, app.view.theme.accent),
             "the picked region is ringed"
         );
     }
@@ -43835,7 +43853,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "{lines:?}"
         );
         assert!(
-            ring_painted(&app, app.theme.accent),
+            ring_painted(&app, app.view.theme.accent),
             "the selection is drawn"
         );
 
@@ -44040,7 +44058,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     bounds,
                     fill: Some(fill),
                     ..
-                } if *fill == app.theme.scrollbar && bounds.x >= left => Some(*bounds),
+                } if *fill == app.view.theme.scrollbar && bounds.x >= left => Some(*bounds),
                 _ => None,
             })
             .collect();
@@ -44097,7 +44115,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let below_bar = i32::from(screen_area.y + 1) * 64;
         let spills = screen(&app).paint.iter().any(|p| match p {
             Paint::Hairline { bounds, color } => {
-                *color == app.theme.border && bounds.x < dock_x - 64 && bounds.y > below_bar
+                *color == app.view.theme.border && bounds.x < dock_x - 64 && bounds.y > below_bar
             }
             Paint::Panel {
                 bounds,
@@ -44106,7 +44124,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             } => {
                 // The file's own sheet has a line round it too, and ends where the pane starts.
                 let across = bounds.x < dock_x && bounds.x + bounds.w > dock_x;
-                *color == app.theme.border && across
+                *color == app.view.theme.border && across
             }
             _ => false,
         });
@@ -44366,12 +44384,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.say("Saved");
         app.handle(mouse(MouseKind::ScrollDown, 50, 10));
         let top = app.editors[0].top();
-        let scrolled = app.scrolled;
+        let scrolled = app.view.scrolled;
         for kind in [MouseKind::ScrollRight, MouseKind::ScrollLeft] {
             app.handle(mouse(kind, 50, 10));
         }
         assert_eq!(app.editors[0].top(), top);
-        assert_eq!(app.scrolled, scrolled, "a scroll on its way isn't spoilt");
+        assert_eq!(
+            app.view.scrolled, scrolled,
+            "a scroll on its way isn't spoilt"
+        );
         // A wheel with no place, as inside Claude Code, never goes sideways into the file.
         app.handle(mouse(MouseKind::ScrollRight, u16::MAX, u16::MAX));
         assert_eq!(app.editors[0].top(), top);
@@ -44531,7 +44552,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 bounds,
                 fill: Some(fill),
                 ..
-            } if *fill == app.theme.tint => Some(*bounds),
+            } if *fill == app.view.theme.tint => Some(*bounds),
             _ => None,
         };
         // The rail's own, or the top right's: the same icons stand elsewhere too, as Agents
@@ -44570,7 +44591,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                         fill: Some(fill),
                         ..
                     } => {
-                        *fill == app.theme.accent
+                        *fill == app.view.theme.accent
                             && bounds.x <= middle
                             && bounds.x + bounds.w >= middle
                             && bounds.y >= inner.y + inner.h / 2
@@ -44640,7 +44661,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                         bounds,
                         fill: Some(fill),
                         ..
-                    } if *fill == app.theme.row_hover && bounds.y >= row => Some(*bounds),
+                    } if *fill == app.view.theme.row_hover && bounds.y >= row => Some(*bounds),
                     _ => None,
                 })
                 .expect("a chip under the pointer");
@@ -44690,7 +44711,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         for x in chip.x..chip.right() {
             assert_eq!(
                 grid.cell(x, y).style.bg,
-                app.theme.sidebar.bg,
+                app.view.theme.sidebar.bg,
                 "column {x} keeps the row's own ground"
             );
         }
@@ -44729,7 +44750,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.handle(mouse(MouseKind::Move, x, y));
             let (chip, ..) = app.problem_ask_at(y).expect("the button");
             let grid = screen(app);
-            let quiet = app.theme.quiet_button(app.theme.row_hover);
+            let quiet = app.view.theme.quiet_button(app.view.theme.row_hover);
             let top = i32::from(y) * cellix_render::UNIT;
             let stands = |fill: Rgb| {
                 let found = grid.paint.iter().find_map(|p| match p {
@@ -44752,7 +44773,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 };
                 (stood, bounds.x)
             };
-            let (wash, _) = stands(app.theme.row_hover);
+            let (wash, _) = stands(app.view.theme.row_hover);
             let (button, left) = stands(quiet);
             assert_eq!(left, i32::from(chip.x) * cellix_render::UNIT);
             (wash, button)
@@ -44949,13 +44970,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // Where it's drawn in a row of 50 px, exactly where it's placed (`Grid::exact_popup`):
         // from its top, with the rest of the row under it.
         let (y, h) = (raised as f32 * 50.0 / 64.0, height as f32 * 50.0 / 64.0);
-        let tall = measures::tip_box(&*app.measure, TOOLTIP_SIZE)
+        let tall = measures::tip_box(&*app.view.measure, TOOLTIP_SIZE)
             .expect("a box")
             .1;
         assert!((h - tall).abs() < 0.5, "{h} px tall");
         // The sheets' line is the row's last pixels; drawn on whole pixels, the box's foot
         // keeps `LINE_AIR` from it.
-        let line = measures::line_pixels(&*app.measure);
+        let line = measures::line_pixels(&*app.view.measure);
         let under = 50.0 - line - (y + h).round();
         assert!(
             under >= measures::LINE_AIR,
@@ -45002,7 +45023,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     .map(|x| grid.cell(x, y).style.fg);
                 (painted.expect("the bell"), digit)
             };
-            let theme = app.theme;
+            let theme = app.view.theme;
             // What needs the person has a dot on the bell too, so it isn't told by colour alone.
             let dotted = |app: &App| {
                 let grid = screen(app);
@@ -45080,7 +45101,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "the bell opens Notifications"
         );
         // As the workspaces around it say, while the layer is up on it.
-        app.above.set(Some(crate::above::Tab::Notifications));
+        app.view.above.set(Some(crate::above::Tab::Notifications));
         let grid = screen(&app);
         let row = i32::from(y) * 64;
         let chip = grid
@@ -45091,7 +45112,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     bounds,
                     fill: Some(fill),
                     ..
-                } if *fill == app.theme.tint && bounds.y >= row && bounds.y < row + 64 => {
+                } if *fill == app.view.theme.tint && bounds.y >= row && bounds.y < row + 64 => {
                     Some(*bounds)
                 }
                 _ => None,
@@ -45140,7 +45161,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let area = app.dock_area().unwrap();
         let button = app.dock.maximize_button(area);
         click(&mut app, button + 1, area.y);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         assert!(app.dock.focused);
         for c in "typed here".chars() {
             app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
@@ -45193,7 +45214,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         let chip = screen(&app).paint.iter().any(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.tint && bounds.x / 64 >= i32::from(button) - 1
+                if *fill == app.view.theme.tint && bounds.x / 64 >= i32::from(button) - 1
                     && bounds.x / 64 <= i32::from(button) + 1 && bounds.y / 64 == i32::from(full.y))
         });
         assert!(chip, "the restore button stands on a chip");
@@ -45204,12 +45225,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_, _, tab) = app.dock.view_tabs_for_test(area)[0];
         click(&mut app, tab.x + 2, area.y);
         click(&mut app, tab.x + 2, area.y);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         let full = app.dock_area().unwrap();
         let (_, _, tab) = app.dock.view_tabs_for_test(full)[0];
         click(&mut app, tab.x + 2, full.y);
         click(&mut app, tab.x + 2, full.y);
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
         assert!(same(&icons, &app.pane_actions()));
     }
 
@@ -45224,7 +45245,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_, x, _) = app.visible_tabs()[1];
         click(&mut app, x + 1, tab_y);
         click(&mut app, x + 1, tab_y);
-        assert_eq!(app.maximized, Some(Maximized::Editor));
+        assert_eq!(app.view.maximized, Some(Maximized::Editor));
         let rail = app.activity_area().right();
         let shown = app.focused_area();
         assert_eq!(
@@ -45232,22 +45253,22 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             (rail, 150),
             "the whole window past the rail"
         );
-        let others = (0..app.panes.len()).filter(|p| *p != app.focus);
+        let others = (0..app.panes.len()).filter(|p| *p != app.view.focus);
         assert!(others.into_iter().all(|p| app.pane_area(p).w == 0));
         assert!(app.dock_area().is_none() && app.sidebar_area().is_none());
         assert!(pictures(&app).is_empty(), "the Preview waits out of sight");
         let (_, x, _) = app.visible_tabs()[1];
         click(&mut app, x + 1, tab_y);
         click(&mut app, x + 1, tab_y);
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
         assert!(app.dock_area().is_some() && app.sidebar_area().is_some());
         // The palette has both.
         app.run(Command::MaximizeEditor);
-        assert_eq!(app.maximized, Some(Maximized::Editor));
+        assert_eq!(app.view.maximized, Some(Maximized::Editor));
         app.run(Command::MaximizePane);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         app.run(Command::MaximizePane);
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
     }
 
     #[test]
@@ -45261,13 +45282,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             .find(|(_, _, command, _)| *command == Command::ShowComments)
             .unwrap();
         click(&mut app, cell.x + 1, cell.y);
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
         assert!(app.dock.showing(Front::Comments));
         assert!(app.dock_area().is_some());
         // The sidebar, asked for while the pane is maximized, brings everything back.
         app.run(Command::MaximizePane);
         app.handle(Event::Key(KeyEvent::ctrl('b')));
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
         // Another view of the pane, while the pane is maximized, keeps it maximized.
         app.run(Command::MaximizePane);
         let area = app.dock_area().unwrap();
@@ -45278,7 +45299,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             .find(|t| t.0 == Front::Pdf)
             .unwrap();
         click(&mut app, preview.x + 2, area.y);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         assert!(app.dock.showing(Front::Pdf));
     }
 
@@ -45329,11 +45350,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let bar = grid.paint.iter().any(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.accent && bounds.w < bounds.h && bounds.y / 64 == i32::from(y))
+                if *fill == app.view.theme.accent && bounds.w < bounds.h && bounds.y / 64 == i32::from(y))
         });
         assert!(bar, "an accent bar where it would go");
         let ghost = grid.paint.iter().any(|p| {
-            matches!(p, Paint::Panel { fill: Some(fill), shadow: true, .. } if *fill == app.theme.tint)
+            matches!(p, Paint::Panel { fill: Some(fill), shadow: true, .. } if *fill == app.view.theme.tint)
         });
         assert!(ghost, "the tab follows the pointer");
         app.handle(mouse(MouseKind::Up, alpha, y));
@@ -45389,7 +45410,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Up, right.0, right.1));
         // gamma moves to a new pane on the right, and the first shows its neighbour.
         assert_eq!(app.panes, [1, 2]);
-        assert_eq!(app.focus, 1);
+        assert_eq!(app.view.focus, 1);
         // Dropped in the middle of another pane, a tab shows there instead. The press shows
         // it in the focused pane first, as a click does, and the drop moves it on.
         let (_, alpha, _) = app.visible_tabs()[0];
@@ -45400,7 +45421,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Drag, x, y2));
         assert!(status_line(&app).contains("Drop to show it in this pane"));
         app.handle(mouse(MouseKind::Up, x, y2));
-        assert_eq!((app.panes.clone(), app.focus), (vec![0, 1], 0));
+        assert_eq!((app.panes.clone(), app.view.focus), (vec![0, 1], 0));
         // On the left half of a pane, it splits to the left.
         let (_, beta, _) = app.visible_tabs()[1];
         app.handle(mouse(MouseKind::Left, beta + 2, y));
@@ -45408,7 +45429,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Drag, first.x + 3, first.y + 5));
         assert!(status_line(&app).contains("Drop to split left"));
         app.handle(mouse(MouseKind::Up, first.x + 3, first.y + 5));
-        assert_eq!((app.panes.len(), app.panes[0], app.focus), (3, 1, 0));
+        assert_eq!((app.panes.len(), app.panes[0], app.view.focus), (3, 1, 0));
     }
 
     #[test]
@@ -45753,7 +45774,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // The sheet has its outline, and the two stand on different grounds.
         let outlined = grid.paint.iter().any(|p| {
             matches!(p, Paint::Panel { bounds, fill: None, border: Some(line), .. }
-                if *line == app.theme.border && bounds.x == edge)
+                if *line == app.view.theme.border && bounds.x == edge)
         });
         assert!(outlined, "the sheet's own edge");
         let side = app.sidebar_area().expect("Source Control");
@@ -45787,7 +45808,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // the title's cells where none is painted, as a file tab does.
         let unit = cellix_render::UNIT;
         let (x, title_row) = find(&grid, "since the last commit");
-        if app.measure.in_cells() {
+        if app.view.measure.in_cells() {
             assert!(
                 grid.cell(x, title_row).style.underline,
                 "the active strip's underline"
@@ -45799,7 +45820,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     fill: Some(fill),
                     ..
                 } => {
-                    *fill == app.theme.accent
+                    *fill == app.view.theme.accent
                         && bounds.y >= i32::from(title_row) * unit
                         && bounds.y < (i32::from(title_row) + 1) * unit
                         && bounds.w >= unit
@@ -45875,7 +45896,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = page_app("somewhere\n\n");
         app.run(Command::Move(cellix_input::Direction::Bottom, false));
         typed(&mut app, "som");
-        assert!(app.suggest.is_none());
+        assert!(app.view.suggest.is_none());
     }
 
     #[test]
@@ -46010,7 +46031,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn the_icons_at_the_top_right_are_there_with_the_pane_shut() {
         let (_dir, mut app) = project();
         assert!(!app.dock.open);
-        let right = app.size.0 - ACTION_END - PANE_CLOSE - ACTION_MARGIN;
+        let right = app.view.size.0 - ACTION_END - PANE_CLOSE - ACTION_MARGIN;
         assert_eq!(app.pane_actions().last().unwrap().0.right(), right);
         assert!(
             app.tabs_area().right() <= app.pane_actions()[0].0.x,
@@ -46172,7 +46193,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(dir.path().to_path_buf(), (150, 40));
         app.open(&dir.path().join("alpha.txt")).unwrap();
         app.run(Command::ListAgents);
-        let theme = app.theme;
+        let theme = app.view.theme;
         let (frame, sheet) = (theme.activity.bg, theme.text.bg);
         assert_ne!(frame, sheet);
         let outline = |grid: &Grid, tall: i32| -> Vec<Bounds> {
@@ -46299,7 +46320,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::ListAgents);
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let unit = cellix_render::UNIT;
-        let border = app.theme.border;
+        let border = app.view.theme.border;
         // Where each sheet's line is in what's painted, and where the bar's paint starts.
         let edges = |app: &App| -> (Vec<usize>, usize, Grid) {
             let grid = screen(app);
@@ -46312,7 +46333,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 } if *line == border && bounds.h >= 2 * unit && bounds.y == 0 => Some(at),
                 _ => None,
             });
-            (lines.collect(), app.status_paint.get().0, grid)
+            (lines.collect(), app.view.status_paint.get().0, grid)
         };
         let (lines, bar, grid) = edges(&app);
         assert_eq!(lines.len(), 2, "the file's and the pane's");
@@ -46324,7 +46345,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         let accents = grid.paint.iter().enumerate().filter(|(_, p)| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.accent && bounds.y < unit)
+                if *fill == app.view.theme.accent && bounds.y < unit)
         });
         let accents: Vec<usize> = accents.map(|(at, _)| at).collect();
         assert!(accents.len() >= 2, "a line under each tab in front");
@@ -46347,7 +46368,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let left = i32::from(pane.x) * unit + unit / 2;
         let own = grid.paint.iter().rposition(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.sidebar.bg && bounds.x == left && bounds.w == unit / 2)
+                if *fill == app.view.theme.sidebar.bg && bounds.x == left && bounds.w == unit / 2)
         });
         let rule = grid.paint.iter().rposition(|p| {
             matches!(p, Paint::Hairline { bounds, .. }
@@ -46384,7 +46405,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     bounds,
                     fill: Some(fill),
                     ..
-                } if *fill == app.theme.accent
+                } if *fill == app.view.theme.accent
                     && bounds.h <= unit / 8
                     && bounds.x < i32::from(row.right()) * unit
                     && (bounds.y + bounds.h - unit).abs() <= 1 =>
@@ -46397,15 +46418,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(lines.len(), 1, "one view underlined: {lines:?}");
         assert!(lines[0].x < 4 * unit, "Explorer, which the sidebar shows");
         // Settings' icon is in the accent while its page is open, on a chip.
-        let foot = i32::from(app.size.1 - 1) * unit;
+        let foot = i32::from(app.view.size.1 - 1) * unit;
         let lit = grid.paint.iter().any(|p| {
             matches!(p, Paint::Icon { icon: Icon::Settings, bounds, color }
-                if *color == app.theme.accent && bounds.y >= foot)
+                if *color == app.view.theme.accent && bounds.y >= foot)
         });
         assert!(lit, "lit");
         let chip = grid.paint.iter().any(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.tint && bounds.y >= foot)
+                if *fill == app.view.theme.tint && bounds.y >= foot)
         });
         assert!(chip, "on the tint");
     }
@@ -46425,7 +46446,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     bounds,
                     fill: Some(fill),
                     ..
-                } if *fill == app.theme.accent
+                } if *fill == app.view.theme.accent
                     && bounds.y < unit / 2
                     && bounds.h > unit / 4
                     && bounds.x < i32::from(row.right()) * unit =>
@@ -46465,7 +46486,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let unit = cellix_render::UNIT;
         let boxes = |app: &App| -> Vec<Bounds> {
             let grid = screen(app);
-            let fill = app.theme.code_bg;
+            let fill = app.view.theme.code_bg;
             let found = grid.paint.iter().filter_map(|p| match p {
                 Paint::Panel {
                     bounds,
@@ -46527,7 +46548,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // Painted where there are pictures, as a palette's is.
         let painted = screen(&app).paint.iter().any(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.scrollbar && bounds.x / cellix_render::UNIT == i32::from(x))
+                if *fill == app.view.theme.scrollbar && bounds.x / cellix_render::UNIT == i32::from(x))
         });
         assert!(painted);
         // It goes down as the page does, and stops at the foot.
@@ -46569,7 +46590,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::ListAgents);
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let unit = cellix_render::UNIT;
-        let border = app.theme.border;
+        let border = app.view.theme.border;
         // The lines on the edge under a row, as (left, width), with where each is painted.
         let rules = |app: &App, row: u16| -> Vec<(usize, i32, i32)> {
             let grid = screen(app);
@@ -46593,7 +46614,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             .iter()
             .find(|(_, x, _)| *x == left)
             .unwrap_or_else(|| panic!("no line under the pane's tabs: {top:?}"));
-        assert_eq!(left + width, i32::from(app.size.0) * unit, "to the edge");
+        assert_eq!(
+            left + width,
+            i32::from(app.view.size.0) * unit,
+            "to the edge"
+        );
         // Level with the file's own and the views', so one line runs across the top.
         let main = i32::from(app.main_area().x) * unit;
         assert!(
@@ -46605,7 +46630,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let accent = grid.paint.iter().position(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.accent && bounds.x >= left && bounds.y < unit)
+                if *fill == app.view.theme.accent && bounds.x >= left && bounds.y < unit)
         });
         assert!(accent.is_some_and(|after| after > at), "painted after it");
         // Under the file the pane's tabs are a row of the file's sheet, and have theirs.
@@ -46667,7 +46692,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             // The tab is what it paints: its mark, its name, its × and the air every tab has,
             // where on cells it's its letters and the columns round them.
             let cells = in_cells.iter().find(|tab| tab.0 == index).unwrap().2;
-            let wide = app.measure.width(&name, Font::default());
+            let wide = app.view.measure.width(&name, Font::default());
             let painted = crate::measures::tab_painted(wide, 0.0);
             assert_eq!(width, crate::dock::columns(painted), "{name}");
             let letters = name.chars().count() as u16;
@@ -46702,7 +46727,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                         if bounds.w == 0
                             && bounds.h == unit
                             && bounds.y == i32::from(y) * unit
-                            && *color == app.theme.guide =>
+                            && *color == app.view.theme.guide =>
                     {
                         Some(bounds.x as f32 / unit as f32 - f32::from(side.x))
                     }
@@ -46875,7 +46900,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             .iter()
             .filter_map(|p| match p {
                 Paint::Hairline { bounds, color }
-                    if *color == app.theme.border && bounds.h == 0 && bounds.y == unit =>
+                    if *color == app.view.theme.border && bounds.h == 0 && bounds.y == unit =>
                 {
                     Some(*bounds)
                 }
@@ -47003,9 +47028,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.view_at(2, 1), None, "the row under them is the view's");
         // A press on an icon shows its view.
         click(&mut app, 5, 0);
-        assert!(app.sidebar_view == SidebarView::Search);
+        assert!(app.view.sidebar_view == SidebarView::Search);
         click(&mut app, 8, 0);
-        assert!(app.sidebar_view == SidebarView::Outline);
+        assert!(app.view.sidebar_view == SidebarView::Outline);
         // The one in front has a line under it, in the accent.
         let unit = cellix_render::UNIT;
         let line = screen(&app).paint.iter().find_map(|p| match p {
@@ -47013,7 +47038,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 bounds,
                 fill: Some(fill),
                 ..
-            } if *fill == app.theme.accent
+            } if *fill == app.view.theme.accent
                 && bounds.h <= unit / 8
                 && (bounds.y + bounds.h - unit).abs() <= 1 =>
             {
@@ -47047,7 +47072,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         assert_eq!(app.activity_area().w, row.w, "and the views with it");
         assert!(
-            app.sidebar_view == SidebarView::Outline,
+            app.view.sidebar_view == SidebarView::Outline,
             "on the view it had"
         );
     }
@@ -47073,7 +47098,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             }));
         };
         drag(&mut app, MouseKind::Left, edge);
-        assert!(matches!(app.drag, Drag::Sidebar), "the edge took the press");
+        assert!(
+            matches!(app.view.drag, Drag::Sidebar),
+            "the edge took the press"
+        );
         drag(&mut app, MouseKind::Drag, edge + 10);
         let widened = app.sidebar_frame().expect("the sidebar");
         assert_eq!(
@@ -47092,7 +47120,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.sidebar_frame().unwrap().w, app.sidebar_most());
         assert!(app.main_area().w >= crate::dock::MIN_MAIN);
         drag(&mut app, MouseKind::Up, most);
-        assert!(matches!(app.drag, Drag::None), "let go");
+        assert!(matches!(app.view.drag, Drag::None), "let go");
         let frame = app.sidebar_frame().unwrap();
         drag(&mut app, MouseKind::Left, frame.right());
         drag(&mut app, MouseKind::Drag, 1);
@@ -47150,7 +47178,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(said_here.contains("Ctrl+B"), "and its key: {said_here}");
         let chip = grid.paint.iter().any(|p| {
             matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
-                if *fill == app.theme.row_hover && bounds.y >= 0 && bounds.y + bounds.h <= unit
+                if *fill == app.view.theme.row_hover && bounds.y >= 0 && bounds.y + bounds.h <= unit
                     && bounds.x >= i32::from(hide.x) * unit)
         });
         assert!(chip, "a chip behind it under the pointer");
@@ -47356,7 +47384,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Up, 30, 10));
         let pane = app.dock_area().unwrap();
         assert_eq!((pane.y, app.main_area().bottom()), (10, 10));
-        app.hover = Some((30, pane.y - 1));
+        app.view.hover = Some((30, pane.y - 1));
         assert_eq!(app.pointer(), "ns-resize");
     }
 
@@ -47370,8 +47398,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         for width in [84, 92, 100, 106, 118, 130] {
             let (dir, _) = project();
             let mut app = App::new(dir.path().to_path_buf(), (width, 40));
-            app.in_pane = true;
-            app.compact_width = 110;
+            app.view.in_pane = true;
+            app.view.compact_width = 110;
             app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
             app.open(&dir.path().join("alpha.txt")).unwrap();
             app.run(Command::ShowComments);
@@ -47398,7 +47426,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             });
             assert!(painted, "{width}: its icon is drawn where it's clicked");
             click(&mut app, at + 1, area.y);
-            assert!(app.maximized == Some(Maximized::Pane), "{width}");
+            assert!(app.view.maximized == Some(Maximized::Pane), "{width}");
             // All of the window but the rail, where the window is wide enough to have one.
             let whole = app.dock_area().unwrap();
             let rail = app.rail_width();
@@ -47417,7 +47445,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 "{width}"
             );
             click(&mut app, back + 1, whole.y);
-            assert!(app.maximized.is_none(), "{width}");
+            assert!(app.view.maximized.is_none(), "{width}");
             assert_eq!(app.dock_area().unwrap(), area, "{width}: as it was");
         }
     }
@@ -47429,8 +47457,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn the_panes_edge_can_be_dragged_in_a_window_as_narrow_as_claude_codes_pane() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (92, 40));
-        app.in_pane = true;
-        app.compact_width = 110;
+        app.view.in_pane = true;
+        app.view.compact_width = 110;
         app.open(&dir.path().join("alpha.txt")).unwrap();
         with_a_shell(&mut app);
         let area = app.dock_area().unwrap();
@@ -47689,7 +47717,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             assert!(text.contains(name), "{name} listed: {text}");
         }
         // Picking the terminal brings it to the front, and its name is the tab now.
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("no list");
         };
         assert_eq!(menu.selected, Some(1), "the one in front is lit");
@@ -47865,7 +47893,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // A second export asks first.
         app.run(Command::ExportWord);
         assert!(
-            matches!(app.overlay, Overlay::Confirm(_)),
+            matches!(app.view.overlay, Overlay::Confirm(_)),
             "asking before replacing: {}",
             screen(&app).text()
         );
@@ -47921,7 +47949,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn a_hidden_pane_leaves_a_button_in_the_corner_that_brings_it_back() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (170, 40));
-        let button = app.size.0 - ACTION_END - 2;
+        let button = app.view.size.0 - ACTION_END - 2;
         let shows = |app: &App| {
             let grid = screen(app);
             let drawn = grid.paint.iter().any(|p| {
@@ -47955,7 +47983,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (dir, mut app) = project();
         app.open(&dir.path().join("alpha.txt")).unwrap();
         app.run(Command::ListAgents);
-        app.over_ssh = true;
+        app.view.over_ssh = true;
         let area = app.dock_area().unwrap();
         let before = screen(&app);
         app.handle(mouse(MouseKind::Left, area.x, 5));
@@ -47980,7 +48008,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "and nothing else moved: {changed:?}"
         );
         assert_eq!(during.cell(to, 5).symbol.as_str(), "│");
-        assert_eq!(during.cell(to, 5).style.fg, app.theme.accent);
+        assert_eq!(during.cell(to, 5).style.fg, app.view.theme.accent);
 
         app.handle(mouse(MouseKind::Up, to, 5));
         assert_eq!(
@@ -47988,18 +48016,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             to,
             "laid out where it was let go"
         );
-        assert_ne!(screen(&app).cell(to, 5).style.fg, app.theme.accent);
+        assert_ne!(screen(&app).cell(to, 5).style.fg, app.view.theme.accent);
 
         // Dragged past what the file keeps, the line stops where the edge would.
         app.handle(mouse(MouseKind::Left, to, 5));
         app.handle(mouse(MouseKind::Drag, 2, 5));
-        let (landing, _) = app.dock_guide.expect("held");
+        let (landing, _) = app.view.dock_guide.expect("held");
         assert!(landing > 2, "the file keeps its columns: {landing}");
         app.handle(mouse(MouseKind::Up, 2, 5));
         assert_eq!(app.dock_area().unwrap().x, landing);
 
         // With no link between, the sides follow the pointer as it moves.
-        app.over_ssh = false;
+        app.view.over_ssh = false;
         let edge = app.dock_area().unwrap().x;
         app.handle(mouse(MouseKind::Left, edge, 5));
         app.handle(mouse(MouseKind::Drag, edge + 4, 5));
@@ -48018,20 +48046,23 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::ListAgents);
         let beside = app.dock_area().unwrap().w;
         app.run(Command::MaximizePane);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         let whole = app.dock_area().unwrap().w;
         assert!(whole > beside, "{whole} against {beside}");
 
         // Its hide button, then the button it leaves in the corner.
         app.handle(mouse(MouseKind::Left, button, 0));
         assert!(!app.dock.open, "hidden");
-        assert_eq!(app.maximized, None, "the file has the window meanwhile");
+        assert_eq!(
+            app.view.maximized, None,
+            "the file has the window meanwhile"
+        );
         let text = screen(&app).text();
         assert!(text.contains("first line"), "and shows:\n{text}");
         app.handle(mouse(MouseKind::Left, button, 0));
         assert!(app.dock.open, "shown again");
         assert_eq!(
-            app.maximized,
+            app.view.maximized,
             Some(Maximized::Pane),
             "with the window, as it was"
         );
@@ -48039,12 +48070,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
         // Restored by hand, a later hide and show leaves it beside the file.
         app.run(Command::MaximizePane);
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
         app.handle(mouse(MouseKind::Left, button, 0));
         app.handle(mouse(MouseKind::Left, button, 0));
         assert!(app.dock.open);
         assert_eq!(
-            app.maximized, None,
+            app.view.maximized, None,
             "it wasn't maximized when it was hidden"
         );
         assert_eq!(app.dock_area().unwrap().w, beside);
@@ -48156,9 +48187,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn the_button_at_the_foot_quits_as_ctrl_q_does() {
         let (_dir, mut app) = project();
         let grid = screen(&app);
-        let foot = app.size.1 - 1;
+        let foot = app.view.size.1 - 1;
         let cell = app.quit_button().expect("a window this wide has it");
-        assert_eq!((cell.y, cell.right()), (foot, app.size.0 - QUIT_EDGE));
+        assert_eq!((cell.y, cell.right()), (foot, app.view.size.0 - QUIT_EDGE));
         // After the bell and Settings, with room between them, so a press meant for one
         // can't land on the other.
         let (_, settings_end) = app.status_settings().unwrap();
@@ -48176,13 +48207,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         });
         let (bounds, color) = mark.expect("the power mark");
         assert_eq!(
-            color, app.theme.status.fg,
+            color, app.view.theme.status.fg,
             "quiet, as the bell beside it is"
         );
         let unit = cellix_render::UNIT;
         let middle = (bounds.x + bounds.w / 2) as f32 / unit as f32;
         assert!(
-            f32::from(app.size.0) - middle >= 2.0,
+            f32::from(app.view.size.0) - middle >= 2.0,
             "two columns or more from the window's edge: {middle}"
         );
         // Nothing in the top row is an × while no tab is open: the corner it was in has the
@@ -48217,7 +48248,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
         // The corner it was in doesn't quit.
         let (_dir, mut app) = project();
-        app.handle(mouse(MouseKind::Left, app.size.0 - 1, 0));
+        app.handle(mouse(MouseKind::Left, app.view.size.0 - 1, 0));
         assert!(!app.quit);
 
         // A window too narrow for it goes without, and its status bar ends as it did.
@@ -48226,7 +48257,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.quit_button(), None);
         assert_eq!(app.status_settings(), None, "nor Settings");
         let (_, bell_end) = app.status_bell().unwrap();
-        assert_eq!(bell_end, app.size.0 - 1);
+        assert_eq!(bell_end, app.view.size.0 - 1);
     }
 
     #[test]
@@ -48284,7 +48315,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn a_narrow_window_puts_the_pane_under_the_file() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (70, 40));
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.run(Command::ListAgents);
         let (main, pane) = (app.main_area(), app.dock_area().unwrap());
         assert_eq!(main.bottom(), pane.y, "one under the other");
@@ -48298,7 +48329,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn a_session_under_the_file_is_told_its_real_size() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (70, 40));
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         with_a_shell(&mut app);
         let screen = app.dock_screen().unwrap();
         assert!(screen.h < 20 && screen.w > 60, "{screen:?}");
@@ -48308,7 +48339,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn a_short_narrow_window_gives_the_pane_all_of_it() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (70, 14));
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         app.run(Command::ListAgents);
         assert_eq!(app.dock_area().unwrap().y, 0);
     }
@@ -48333,7 +48364,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let plus = app.dock.new_button_for_test(area);
         app.handle(mouse(MouseKind::Left, plus, area.y));
         assert!(
-            matches!(app.overlay, Overlay::Menu(_)),
+            matches!(app.view.overlay, Overlay::Menu(_)),
             "a menu drops from it"
         );
         assert!(!app.dock.listing(), "over the pane as it was");
@@ -48588,7 +48619,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             }],
         );
         let (at, _) = app.status_problems().unwrap();
-        let bottom = app.size.1 - 1;
+        let bottom = app.view.size.1 - 1;
         app.handle(mouse(MouseKind::Left, at, bottom));
         assert_eq!(app.dock.front, Front::Problems);
         let grid = screen(&app);
@@ -48984,7 +49015,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // Drawn once as it opens, which reads the paper.
         screen(&app);
         let offered = |app: &App, key: &str| {
-            app.suggest
+            app.view
+                .suggest
                 .as_ref()
                 .is_some_and(|s| s.items.iter().any(|c| c.label == key))
         };
@@ -49147,7 +49179,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = page_app("x\n");
         app.run(Command::Move(cellix_input::Direction::LineEnd, false));
         click_tool(&mut app, "Formula");
-        let Overlay::Math(panel) = &app.overlay else {
+        let Overlay::Math(panel) = &app.view.overlay else {
             panic!("no panel");
         };
         let area = panel.area();
@@ -49350,7 +49382,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.open(&path).unwrap();
         let start = std::time::Instant::now();
         let plain = screen(&app);
-        let keyword = app.theme.keyword;
+        let keyword = app.view.theme.keyword;
         let code = app.main_area().x;
         let colored =
             |grid: &Grid| (code..grid.width()).any(|x| grid.cell(x, 2).style.fg == keyword);
@@ -49433,7 +49465,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let strips = grid.paint.iter().any(|p| matches!(p, Paint::Strips { .. }));
         assert!(strips, "its map");
         let marker = grid.paint.iter().any(|p| {
-            matches!(p, Paint::Panel { fill: Some(fill), .. } if *fill == app.theme.minimap_view)
+            matches!(p, Paint::Panel { fill: Some(fill), .. } if *fill == app.view.theme.minimap_view)
         });
         assert!(!marker, "no marker where there's nowhere to scroll");
     }
@@ -49446,7 +49478,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 bounds,
                 fill: Some(fill),
                 ..
-            } if *fill == app.theme.minimap_view
+            } if *fill == app.view.theme.minimap_view
                 && bounds.x >= code.x as i32 * cellix_render::UNIT =>
             {
                 Some(*bounds)
@@ -49807,7 +49839,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::AddComment);
         typed(&mut app, "By how much?");
         enter(&mut app);
-        app.in_pane = true;
+        app.view.in_pane = true;
         app.thread_hit(ThreadHit::Check);
         let prompt = app.take_outgoing_prompt().expect("a prompt for the agent");
         assert!(
@@ -49951,7 +49983,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.active_text().unwrap(),
             "a {~~cat~>dog~~}, a {~~cat~>dog~~}.\n"
         );
-        app.overlay = Overlay::None;
+        app.view.overlay = Overlay::None;
         app.run(Command::NextChange);
         assert!(
             screen(&app).text().contains(" of 2"),
@@ -49963,7 +49995,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn a_hover_shows_beside_its_place_until_a_key() {
         let (dir, mut app) = project();
         app.open(&dir.path().join("beta.rs")).unwrap();
-        app.hover_at = Some((40, 3));
+        app.view.hover_at = Some((40, 3));
         app.lsp_event(LspEvent::Hover("fn main()\nWhere it starts.".into()));
         let text = screen(&app).text();
         assert!(
@@ -50158,11 +50190,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (dir, mut app) = project();
         session(&mut app, "echo ready; sleep 30");
         app.run(Command::MaximizePane);
-        assert_eq!(app.maximized, Some(Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(Maximized::Pane));
         assert!(app.dock.focused);
         let path = dir.path().join("alpha.txt");
         assert_eq!(agent_opens(&mut app, &path), "Opened alpha.txt");
-        assert_eq!(app.maximized, None);
+        assert_eq!(app.view.maximized, None);
         assert!(screen(&app).text().contains("first line"));
         assert!(app.dock.focused, "the keyboard stays with the agent");
         // Already open and in front, behind the pane again: shown again.
@@ -50195,13 +50227,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (dir, mut app) = project();
         app.open(&dir.path().join("alpha.txt")).unwrap();
         app.handle(Event::Resize(60, 30));
-        if !app.drawer {
+        if !app.view.drawer {
             app.run(Command::ToggleSidebar);
         }
-        assert!(app.compact() && app.drawer);
+        assert!(app.compact() && app.view.drawer);
         assert!(!screen(&app).text().contains("first line"));
         agent_opens(&mut app, &dir.path().join("alpha.txt"));
-        assert!(!app.drawer);
+        assert!(!app.view.drawer);
         assert!(screen(&app).text().contains("first line"));
     }
 
@@ -50212,7 +50244,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (dir, mut app) = project();
         let said = agent_opens(&mut app, &dir.path().join("missing.txt"));
         assert!(said.starts_with("error: Could not open"), "{said}");
-        app.in_front = false;
+        app.view.in_front = false;
         let said = agent_opens(&mut app, &dir.path().join("alpha.txt"));
         let name = dir.path().file_name().unwrap().to_string_lossy();
         assert_eq!(
@@ -50283,9 +50315,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         git(dir.path(), &["init", "-q"]);
         let rail = app.activity_area();
         app.handle(mouse(MouseKind::Left, 1, app.rail_row(3, rail)));
-        assert!(app.sidebar_view == SidebarView::Source);
+        assert!(app.view.sidebar_view == SidebarView::Source);
         app.handle(mouse(MouseKind::Left, 1, app.rail_row(0, rail)));
-        assert!(app.sidebar_view == SidebarView::Explorer);
+        assert!(app.view.sidebar_view == SidebarView::Explorer);
     }
 
     #[test]
@@ -50340,8 +50372,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(app.dock.open, "the pane is open");
         assert!(app.sidebar_area().is_none(), "the sidebar stands aside");
         app.run(Command::ShowOutline);
-        assert!(app.sidebar_view == SidebarView::Outline);
-        assert!(app.drawer);
+        assert!(app.view.sidebar_view == SidebarView::Outline);
+        assert!(app.view.drawer);
         let main = app.main_area();
         let frame = app.sidebar_frame().expect("a drawer");
         assert_eq!(frame, main, "the drawer takes the file's area");
@@ -50360,16 +50392,16 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
         // A press on the agent closes it, and the view can come back.
         app.handle(mouse(MouseKind::Left, pane.x + 2, pane.y + 2));
-        assert!(!app.drawer, "a press on the agent closes the drawer");
+        assert!(!app.view.drawer, "a press on the agent closes the drawer");
         // The rail's Outline opens it too.
         let rail = app.activity_area();
         app.handle(mouse(MouseKind::Left, rail.x + 1, app.rail_row(2, rail)));
-        assert!(app.drawer);
+        assert!(app.view.drawer);
 
         // Closing the pane takes the drawer's reason away: the sidebar stands again.
         app.run(Command::CloseDock);
         app.tick();
-        assert!(!app.drawer);
+        assert!(!app.view.drawer);
         assert!(
             app.sidebar_area().is_some(),
             "the sidebar shows beside nothing"
@@ -50904,7 +50936,7 @@ while True:
         assert_eq!(line_of_caret(&app), 2, "previewing limit");
         typed(&mut app, "far");
         enter(&mut app);
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
         assert_eq!(line_of_caret(&app), 68);
         assert!(app.editors[app.active()].selected_text().is_none());
         app.run(Command::GoBack);
@@ -50955,7 +50987,7 @@ while True:
         // Picking one opens its file there.
         for _ in 0..4 {
             let on_push = matches!(
-                &app.overlay,
+                &app.view.overlay,
                 Overlay::Palette(p) if matches!(p.current(), Some(Item::Symbol(s)) if s.name == "push")
             );
             if on_push {
@@ -50997,7 +51029,7 @@ while True:
         let (x, y) = find(&grid, "index: usize");
         let cell = grid.cell(x, y);
         assert!(
-            cell.style.underline && cell.style.fg == app.theme.accent,
+            cell.style.underline && cell.style.fg == app.view.theme.accent,
             "the parameter being typed"
         );
         let (x, y) = find(&grid, "value: T");
@@ -51025,7 +51057,7 @@ while True:
         });
         // Esc closes what's on top, as in VS Code: the server's late word list, then this.
         key(&mut app, Key::Esc);
-        if app.suggest.is_none() {
+        if app.view.suggest.is_none() {
             assert!(!screen(&app).text().contains("fn other(index"));
         }
         key(&mut app, Key::Esc);
@@ -51060,7 +51092,7 @@ while True:
         );
         let grid = screen(&app);
         let (x, y) = find(&grid, ": i32");
-        let (fg, chip) = app.theme.hint(grid.cell(x - 1, y).style.bg);
+        let (fg, chip) = app.view.theme.hint(grid.cell(x - 1, y).style.bg);
         assert_eq!(
             (grid.cell(x, y).style.fg, grid.cell(x, y).style.bg),
             (fg, chip)
@@ -51069,7 +51101,7 @@ while True:
         let (a, _) = find(&grid, "a: 1");
         assert_eq!(
             grid.cell(a + 2, y).style.bg,
-            app.theme.text.bg,
+            app.view.theme.text.bg,
             "padding stays off the chip"
         );
         // The caret steps past a hint: after `total` it's before the hint, then after it.
@@ -51658,7 +51690,7 @@ while True:
         for thread in &mut app.threads {
             thread.kind = "Correctness".into();
         }
-        let outlined = (None, Some(app.theme.popup_border));
+        let outlined = (None, Some(app.view.theme.popup_border));
         let shown = |words: &str| {
             screen(&app)
                 .paint
@@ -51679,7 +51711,7 @@ while True:
         };
         assert_eq!(
             colour("Correctness"),
-            app.theme.text.fg,
+            app.view.theme.text.fg,
             "some, in the words' colour"
         );
     }
@@ -51759,7 +51791,7 @@ while True:
         // A comment's card.
         let (_dir, mut app) = project();
         app.set_measure(measure.clone());
-        app.show_sidebar = false;
+        app.view.show_sidebar = false;
         let fields = r#""id":1,"file":"alpha.txt","line":1,"text":"Why first","quote":"""#;
         app.threads = vec![serde_json::from_str(&format!("{{{fields}}}")).unwrap()];
         app.run(Command::ShowComments);
@@ -51792,7 +51824,7 @@ while True:
         app.open(&dir.path().join("alpha.txt")).unwrap();
         app.run(Command::ListAgents);
         let grid = screen(&app);
-        let theme = app.theme;
+        let theme = app.view.theme;
         // The accent's line on top of a tab, as (left, top, width) in paint units.
         let lines: Vec<(i32, i32, i32)> = grid
             .paint
@@ -51990,7 +52022,7 @@ while True:
         let (_dir, mut app) = project();
         app.use_desktop("light".into());
         app.follow_terminal_theme(Some(false));
-        assert_eq!(app.theme.text.bg, Theme::named(Some("light")).text.bg);
+        assert_eq!(app.view.theme.text.bg, Theme::named(Some("light")).text.bg);
         assert!(!app.can_run(Command::ShowWorkspaces));
         assert!(app.status_workspaces().is_none());
         assert!(app.status_settings().is_none());
@@ -52034,7 +52066,7 @@ while True:
     fn the_gear_opens_settings_and_they_apply_at_once() {
         let (_dir, mut app) = project();
         // On the bar at the foot, the gear where there are no pictures.
-        let foot = app.size.1 - 1;
+        let foot = app.view.size.1 - 1;
         let row = screen(&app).row_text(foot);
         let at = row.find(SETTINGS_MARK).expect("the gear on the foot");
         let x = row[..at].chars().count() as u16;
@@ -52044,7 +52076,7 @@ while True:
         app.handle(mouse(MouseKind::Left, x, y));
         assert_eq!(app.settings.theme.as_deref(), Some("light"));
         assert_eq!(
-            app.theme.text.bg,
+            app.view.theme.text.bg,
             Theme::named(Some("light")).text.bg,
             "at once"
         );
@@ -52198,7 +52230,7 @@ while True:
                         border: Some(edge),
                         ..
                     } if inside(bounds) && bounds.w > (right - left) - unit => {
-                        assert_eq!(*edge, app.theme.field_line(), "the track's line");
+                        assert_eq!(*edge, app.view.theme.field_line(), "the track's line");
                         tracks += 1;
                     }
                     Paint::Panel {
@@ -52215,16 +52247,16 @@ while True:
         assert_eq!(tracks, 1, "one track round the three");
         assert_eq!(
             fills,
-            vec![(i32::from(airy.x), app.theme.button)],
+            vec![(i32::from(airy.x), app.view.theme.button)],
             "only the chosen one is filled"
         );
         app.handle(mouse(MouseKind::Move, comfortable.x + 2, comfortable.y));
         let (_, fills) = row(&app);
-        let washed = app.theme.quiet_button(app.theme.text.bg);
+        let washed = app.view.theme.quiet_button(app.view.theme.text.bg);
         assert_eq!(
             fills,
             vec![
-                (i32::from(airy.x), app.theme.button),
+                (i32::from(airy.x), app.view.theme.button),
                 (i32::from(comfortable.x), washed)
             ],
             "the one pointed at is washed"
@@ -52232,7 +52264,7 @@ while True:
         // The chosen one doesn't change under the pointer: it's chosen either way.
         app.handle(mouse(MouseKind::Move, airy.x + 2, airy.y));
         let (_, fills) = row(&app);
-        assert_eq!(fills, vec![(i32::from(airy.x), app.theme.button)]);
+        assert_eq!(fills, vec![(i32::from(airy.x), app.view.theme.button)]);
         // Its cells keep the page's colour under the paint, or they'd show as a square block
         // round the rounded fill; on the cell tier, which has no paint, they're the accent's.
         let cell = |app: &App| {
@@ -52245,9 +52277,9 @@ while True:
             let rect = at.unwrap().0;
             screen(app).cell(rect.x + 1, rect.y).style.bg
         };
-        assert_eq!(cell(&app), app.theme.text.bg);
+        assert_eq!(cell(&app), app.view.theme.text.bg);
         app.set_measure(Rc::new(cellix_render::CellMeasure));
-        assert_eq!(cell(&app), app.theme.button);
+        assert_eq!(cell(&app), app.view.theme.button);
     }
 
     /// The dark theme's card in Settings shows its panels: the frame, a sidebar in what's
@@ -52286,7 +52318,7 @@ while True:
                 _ => None,
             })
             .collect();
-        let dark = app.theme;
+        let dark = app.view.theme;
         assert!(!dark.is_light());
         for (name, color) in [
             ("the frame", dark.activity.bg),
@@ -52374,7 +52406,7 @@ while True:
             (path.clone(), 0, 3),
             (dir.path().join("src/lib.rs"), 0, 7),
         ]);
-        assert!(app.sidebar_view == SidebarView::Search);
+        assert!(app.view.sidebar_view == SidebarView::Search);
         let text = screen(&app).text();
         assert!(text.contains("2 results in 2 files"), "{text}");
         assert!(text.contains("pub fn x"), "read from disk: {text}");
@@ -52385,7 +52417,7 @@ while True:
         let (_dir, mut app) = project();
         app.show_references(Vec::new());
         assert!(screen(&app).text().contains("No references found"));
-        assert!(app.sidebar_view != SidebarView::Search);
+        assert!(app.view.sidebar_view != SidebarView::Search);
     }
 
     #[test]
@@ -52424,7 +52456,7 @@ while True:
         let (x, y) = find(&grid, "beta.rs");
         assert!(hover_shows(&mut app, x, y), "a file in the tree");
         assert!(hover_shows(&mut app, 2, 1), "a rail icon");
-        let status = app.size.1 - 1;
+        let status = app.view.size.1 - 1;
         assert!(hover_shows(&mut app, 3, status), "the status bar's branch");
         app.handle(mouse(MouseKind::Move, 40, 12));
 
@@ -52590,7 +52622,7 @@ while True:
             !text.contains("Bold") && !text.contains("Insert Table"),
             "{text}"
         );
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("no menu");
         };
         assert!(menu.rows() <= 10, "{} rows", menu.rows());
@@ -52610,19 +52642,19 @@ while True:
         app.handle(mouse(MouseKind::Move, fx + 1, fy));
         let (hx, hy) = find(&screen(&app), "Heading");
         click(&mut app, hx + 1, hy);
-        assert!(matches!(app.overlay, Overlay::None));
+        assert!(matches!(app.view.overlay, Overlay::None));
         let source = app.active_text().unwrap();
         assert!(source.contains("# Some plain words here."), "{source}");
         // From the keyboard: down to Format, Right into it, Enter on its first row.
         app.handle(mouse(MouseKind::Right, x + 1, y));
-        let Overlay::Menu(menu) = &mut app.overlay else {
+        let Overlay::Menu(menu) = &mut app.view.overlay else {
             panic!("no menu");
         };
         while menu.selected_label() != Some("Format") {
             menu.step(1);
         }
         key(&mut app, Key::Right);
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("no menu");
         };
         assert_eq!(
@@ -52631,7 +52663,7 @@ while True:
             "the submenu has the keys"
         );
         key(&mut app, Key::Left);
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("Left goes back to the menu, which stays");
         };
         assert_eq!(menu.chosen_label(), Some("Format"));
@@ -52776,7 +52808,7 @@ while True:
 
         app.handle(Event::Key(KeyEvent::ctrl('f')));
         assert!(
-            matches!(&app.overlay, Overlay::Find(find) if !find.pane),
+            matches!(&app.view.overlay, Overlay::Find(find) if !find.pane),
             "Find is on a page, not the terminal"
         );
         typed(&mut app, "refund");

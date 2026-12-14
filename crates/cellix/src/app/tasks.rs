@@ -42,7 +42,7 @@ impl App {
             return;
         }
         let items = self.task_items(found);
-        self.overlay =
+        self.view.overlay =
             Overlay::Palette(Palette::asking(items, "Select the project command to run"));
     }
 
@@ -108,7 +108,8 @@ impl App {
             self.pick_task();
             return;
         }
-        self.overlay = Overlay::Palette(Palette::asking(builds, "Select the build task to run"));
+        self.view.overlay =
+            Overlay::Palette(Palette::asking(builds, "Select the build task to run"));
     }
 
     /// Rerun Last Task.

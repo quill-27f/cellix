@@ -334,7 +334,7 @@ fn finish_workspace(
         }
     }
     app.set_measure(look.measure.clone());
-    app.wheel_lines = look.wheel_lines;
+    app.view.wheel_lines = look.wheel_lines;
     app.follow_terminal_theme(look.light);
     app.rejoin_sessions();
     app.match_terminal_background(look.background);
@@ -2234,11 +2234,11 @@ pub fn run(options: Options) -> io::Result<()> {
                     display.write_screen(path, &grid, &foot);
                 }
                 shown = Some(grid);
-                if let Some(text) = spaces.app_mut().outgoing_clipboard.take() {
+                if let Some(text) = spaces.app_mut().view.outgoing_clipboard.take() {
                     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
                     write!(out, "\x1b]52;c;{encoded}\x07")?;
                 }
-                for packet in std::mem::take(&mut spaces.app_mut().outgoing_terminal) {
+                for packet in std::mem::take(&mut spaces.app_mut().view.outgoing_terminal) {
                     out.write_all(packet.as_bytes())?;
                 }
                 // The terminal's own idea of the pointer drifts, so it's told each time.
@@ -2362,7 +2362,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
                 // Desktop hands its clipboard's picture over when asked, which Paste from
                 // Clipboard does over SSH. Ghostty and kitty would ask the person first.
-                spaces.app_mut().terminal_clipboard = display.paste_events && desktop;
+                spaces.app_mut().view.terminal_clipboard = display.paste_events && desktop;
                 for (kind, body) in messages {
                     if kind == Msg::Transfer {
                         spaces.app_mut().transfer_message(&body);
@@ -2510,7 +2510,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     look.light = Some(light);
                     look.background = Some(background);
                     for workspace in &mut spaces.list {
-                        if workspace.app.desktop {
+                        if workspace.app.view.desktop {
                             workspace.app.use_desktop("auto".into());
                         }
                         workspace.app.follow_terminal_theme(Some(light));

@@ -55,7 +55,7 @@ impl App {
     /// Follows a file dragged from the Explorer, and lets it go on an agent. Says whether the
     /// event was this drag's: a press that never left the Explorer is its click's alone.
     pub(super) fn drag_file(&mut self, mouse: MouseEvent) -> bool {
-        let Some(mut drag) = self.file_drag.take() else {
+        let Some(mut drag) = self.view.file_drag.take() else {
             return false;
         };
         let name = drag
@@ -79,7 +79,7 @@ impl App {
                 }
             }
             let moved = drag.moved;
-            self.file_drag = Some(drag);
+            self.view.file_drag = Some(drag);
             return moved;
         }
         // Let go.
@@ -113,7 +113,7 @@ impl App {
         if queued.is_empty() || screen.w < 12 {
             return;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let font = Font {
             size: 90,
             ..Font::default()
@@ -127,14 +127,14 @@ impl App {
         grid.fill(Rect::new(screen.x, y, screen.w, 1), theme.sidebar);
         let mut x = f32::from(screen.x) + 1.0;
         grid.label_at(x, x as u16, y, "Queued", quiet, end, 90);
-        x += self.measure.width("Queued", font) + 1.5;
+        x += self.view.measure.width("Queued", font) + 1.5;
         for message in queued {
             let text: String = if message.chars().count() > 28 {
                 format!("{}…", message.chars().take(27).collect::<String>())
             } else {
                 message.clone()
             };
-            let wide = self.measure.width(&text, font) + 1.4;
+            let wide = self.view.measure.width(&text, font) + 1.4;
             if x + wide > f32::from(end) {
                 break;
             }

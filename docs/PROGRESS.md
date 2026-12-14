@@ -3966,3 +3966,9 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 - Desktop `global_compass_reads_the_machine_tracking_file...`: its deadline for the real binary's start and Compass read was 10 s, now 90 s (still a condition with a deadline).
 - `the_mod_passes_its_own_tests_in_claude_code`: not reproduced (load 26, six at once); a run that fails with test failures still fails at once, only a `claude` that never ran the tests is asked again, up to three times.
 - Unverified: none of these four reproduced a failure, so the causes for the Desktop and mod tests are not confirmed; full verify not run on this tree.
+
+## 2026-12-14 · Views in the App, step 1: each window's state moved into `View` (to-do #78, B1)
+
+- The server plan's state split (docs/plans/server-client.md §3.2): the 66 fields that describe one window rather than the workspace (its size, measure and theme, the pointer and hover, gestures under way, the overlay and completions it opened, the sidebar's arrangement, the wheel and blink, what the client's chrome asks of the status bar, the hand-offs back to its terminal, and where its last press landed) moved from `App` into `app/view.rs::View`, reached as `app.view.<field>`. Everything else stays on `App` and is shared.
+- Mechanical: `self.<field>` inside `impl App` and `app.<field>` everywhere became `self.view.<field>` / `app.view.<field>`, by a script that skipped comments and literals; the compiler found the rest (chains split over lines, `spaces.app()`, the snapshot example). No behaviour changes; there is still one view.
+- Tests: none new; every existing test passes unchanged except for the field paths. Next: the pinned view methods (`add_view`, `with_view`, `draw_view`…) once `cellix-wire`'s types land, `Overlay::Confirm` to a shared `App::asking`, the sizing gate, two-entry width caches and the four two-view tests.

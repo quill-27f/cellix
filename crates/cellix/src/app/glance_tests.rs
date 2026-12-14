@@ -214,7 +214,7 @@ fn painted_the_card_stands_on_its_own_rows_under_the_words() {
                 shadow: true,
                 fill: Some(fill),
                 ..
-            } if *fill == app.theme.popup => Some(*bounds),
+            } if *fill == app.view.theme.popup => Some(*bounds),
             _ => None,
         })
         .expect("the card's panel");

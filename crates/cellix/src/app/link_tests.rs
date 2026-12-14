@@ -73,7 +73,7 @@ fn place(grid: &Grid, text: &str) -> Option<(u16, u16)> {
 /// The rows of the menu that's open, in order, as the screen shows them.
 fn menu_rows(app: &App, labels: &[&str]) -> Vec<Option<u16>> {
     assert!(
-        matches!(app.overlay, Overlay::Menu(_)),
+        matches!(app.view.overlay, Overlay::Menu(_)),
         "no menu:\n{}",
         screen(app).text()
     );
@@ -88,7 +88,10 @@ fn menu_rows(app: &App, labels: &[&str]) -> Vec<Option<u16>> {
 fn choose(app: &mut App, label: &str) {
     let (x, y) = find(&screen(app), label);
     click(app, (x + 1, y));
-    assert!(matches!(app.overlay, Overlay::None), "the menu stayed open");
+    assert!(
+        matches!(app.view.overlay, Overlay::None),
+        "the menu stayed open"
+    );
 }
 
 /// Whether two paths name one file, however the temporary folder's name is written.
@@ -119,7 +122,7 @@ fn opened(log: &Path) -> String {
 /// sends it by OSC 52, and said so.
 fn copied(app: &mut App, address: &str) {
     assert_eq!(app.clipboard, address);
-    assert_eq!(app.outgoing_clipboard.take().as_deref(), Some(address));
+    assert_eq!(app.view.outgoing_clipboard.take().as_deref(), Some(address));
     assert_eq!(*app.message.borrow(), "Copied the link");
 }
 
@@ -129,7 +132,7 @@ fn copied(app: &mut App, address: &str) {
 #[test]
 fn a_comments_link_has_open_and_copy_on_a_right_click() {
     let (dir, mut app, log) = project();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&dir.path().join("alpha.txt")).unwrap();
     let text = "See https://example.com/spec/a, then the rest.";
     let fields = format!(r#""id":4,"file":"alpha.txt","line":1,"quote":"first","text":"{text}""#);
@@ -154,7 +157,7 @@ fn a_comments_link_has_open_and_copy_on_a_right_click() {
         } => Some(*fill),
         _ => None,
     });
-    assert_eq!(menu, Some(app.theme.popup), "a menu's colour");
+    assert_eq!(menu, Some(app.view.theme.popup), "a menu's colour");
     assert!(
         screen(&app)
             .row_text(y)
@@ -193,7 +196,7 @@ fn a_pages_link_puts_open_and_copy_at_the_top_of_its_menu() {
         "See [the docs](https://example.com/docs/page) first.\n\nAnd [notes](notes.md) too.\n";
     fs::write(dir.path().join("page.md"), page).unwrap();
     fs::write(dir.path().join("notes.md"), "# Notes\n").unwrap();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&dir.path().join("page.md")).unwrap();
     assert!(
         !screen(&app).text().contains("](https"),
@@ -245,7 +248,7 @@ fn a_papers_link_and_one_in_code_have_open_and_copy_too() {
     let (dir, mut app, log) = project();
     let paper = "\\documentclass{article}\n\\begin{document}\nRead \\href{https://example.com/paper}{the paper} first.\n\\end{document}\n";
     fs::write(dir.path().join("paper.tex"), paper).unwrap();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&dir.path().join("paper.tex")).unwrap();
     let (x, y) = find(&screen(&app), "the paper");
     right(&mut app, (x + 5, y));
@@ -297,7 +300,7 @@ fn a_citation_and_a_reference_open_their_entry_and_go_back_returns() {
     )
     .unwrap();
     let main = dir.path().join("main.tex");
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&main).unwrap();
     let grid = screen(&app);
     assert!(grid.text().contains("Knuth 1984"), "{}", grid.text());
@@ -400,7 +403,7 @@ fn terminal(app: &mut App, script: &str, want: &str) {
 #[cfg(unix)]
 fn a_terminals_link_has_open_and_copy_on_a_right_click() {
     let (dir, mut app, log) = project();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     let long = format!("https://example.com/long/{}/end", "a".repeat(90));
     let script = format!(
         "echo 'see https://example.com/term/a.'; echo '{long}'; echo 'at alpha.txt:2 here'; \
@@ -446,7 +449,7 @@ fn a_terminals_link_has_open_and_copy_on_a_right_click() {
     let (x, y) = find(&screen(&app), "here");
     right(&mut app, (x + 1, y));
     assert!(
-        matches!(app.overlay, Overlay::None),
+        matches!(app.view.overlay, Overlay::None),
         "{}",
         screen(&app).text()
     );
@@ -476,7 +479,7 @@ fn a_terminals_link_has_open_and_copy_on_a_right_click() {
 /// agent's answer naming the third, which is resolved, as "Comment 3".
 fn mentioning() -> (TempDir, App) {
     let (dir, mut app, _) = project();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     app.open(&dir.path().join("alpha.txt")).unwrap();
     let threads = r#"[
       {"id": 1, "file": "alpha.txt", "line": 1, "quote": "first", "text": "Rename this."},
@@ -507,7 +510,7 @@ fn a_mention_of_a_comment_goes_to_it() {
         "{}",
         grid.row_text(y)
     );
-    let gutter = app.theme.gutter.fg;
+    let gutter = app.view.theme.gutter.fg;
     assert_eq!(grid.cell(x, y).style.fg, gutter, "muted");
     // Painted in its own run, after who wrote it.
     assert!(
@@ -518,7 +521,7 @@ fn a_mention_of_a_comment_goes_to_it() {
     );
     // The mention is a link, in the accent.
     let (x, y) = find(&grid, "#1,");
-    assert_eq!(grid.cell(x, y).style.fg, app.theme.accent);
+    assert_eq!(grid.cell(x, y).style.fg, app.view.theme.accent);
 
     click(&mut app, (x, y));
     assert_eq!(app.lit_thread, Some(1), "{}", screen(&app).text());
@@ -593,7 +596,7 @@ fn the_review_says_each_comments_number() {
 #[cfg(unix)]
 fn the_pointer_takes_the_hand_over_a_link() {
     let (dir, mut app, _log) = project();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     let hover = |app: &mut App, (x, y): (u16, u16), ctrl: bool| {
         press(
             app,
@@ -783,7 +786,7 @@ fn opens(app: &mut App, row: &str, word: &str, file: &Path) {
 #[cfg(unix)]
 fn a_document_an_agent_wrote_opens_from_its_output() {
     let (dir, mut app, _log) = project();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     // Made by the stand-in after it started, as an agent writes a document.
     let script = "mkdir -p docs/notes; printf '# Plan\\nsteps\\n' > docs/notes/plan.md; \
          printf '# Report\\n' > report.md; \
@@ -821,7 +824,7 @@ fn a_document_an_agent_wrote_opens_from_its_output() {
 #[cfg(unix)]
 fn a_document_named_from_an_agents_own_folder_opens() {
     let (dir, mut app, _log) = project();
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     let away = dir.path().join("trees/agent");
     fs::create_dir_all(&away).unwrap();
     let script = "printf '# Own\\n' > own.md; echo 'Wrote own.md here'; mkdir -p later; \

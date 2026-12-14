@@ -208,7 +208,7 @@ fn only_the_lit_card_has_the_accent_and_a_suggestion_has_the_cards_ground() {
     for light in [false, true] {
         let (_dir, mut app) = page("The cache goes first.\n\nThe tests run last.\n");
         if light {
-            app.theme = Theme::named(Some("light"));
+            app.view.theme = Theme::named(Some("light"));
         }
         comment(&mut app, "cache", "Why first?");
         suggest(&mut app, (3, "run last"), "Evidence", "Name the tests.");
@@ -222,7 +222,7 @@ fn only_the_lit_card_has_the_accent_and_a_suggestion_has_the_cards_ground() {
         }
         assert_eq!(app.lit_thread, Some(mine), "the comment's card is lit");
         let grid = painted(&mut app);
-        let theme = app.theme;
+        let theme = app.view.theme;
         let found = cards(&app, &grid);
         let offered: Vec<_> = found.iter().filter(|card| card.3).collect();
         let lit: Vec<_> = found
@@ -263,10 +263,10 @@ fn words_that_went_are_in_the_removed_colour() {
     for light in [false, true] {
         let (dir, mut app) = page("The cache goes first.\n\nThe tests stay fast on every run.\n");
         if light {
-            app.theme = Theme::named(Some("light"));
+            app.view.theme = Theme::named(Some("light"));
         }
-        let removed = app.theme.error;
-        assert!(removed != app.theme.attention);
+        let removed = app.view.theme.error;
+        assert!(removed != app.view.theme.attention);
         comment_over(&mut app, ("tests", "every"), "Even on CI?");
         agent_writes(
             &mut app,
@@ -278,7 +278,11 @@ fn words_that_went_are_in_the_removed_colour() {
         press(&mut app, crate::threads::CHANGED_SINCE);
         let grid = painted(&mut app);
         assert_eq!(painted_in(&grid, "fast"), removed, "what went");
-        assert_eq!(painted_in(&grid, "quick"), app.theme.git_added, "what came");
+        assert_eq!(
+            painted_in(&grid, "quick"),
+            app.view.theme.git_added,
+            "what came"
+        );
         let struck = grid
             .paint
             .iter()
@@ -311,7 +315,7 @@ fn reject_and_accept_by_a_suggestion_have_no_shadow_between_them() {
     for light in [false, true] {
         let (_dir, mut app) = page("# Notes\n\nKeep {++added++} and end.\n");
         if light {
-            app.theme = Theme::named(Some("light"));
+            app.view.theme = Theme::named(Some("light"));
         }
         let (x, y) = on_page(&app, &screen(&app), "added");
         click(&mut app, x + 2, y);
@@ -350,9 +354,9 @@ fn reject_and_accept_by_a_suggestion_have_no_shadow_between_them() {
         };
         let (left, quiet, edge, left_shadow) = under(reject);
         let (right, filled, _, right_shadow) = under(accept);
-        assert_eq!(filled, app.theme.button, "Accept is the filled one");
-        assert_eq!(quiet, app.theme.popup);
-        assert_eq!(edge, Some(app.theme.popup_border), "Reject is edged");
+        assert_eq!(filled, app.view.theme.button, "Accept is the filled one");
+        assert_eq!(quiet, app.view.theme.popup);
+        assert_eq!(edge, Some(app.view.theme.popup_border), "Reject is edged");
         assert!(!left_shadow && !right_shadow, "no shadow under either");
         // Nothing else painted on their row, between them or round them.
         let (top, foot) = (left.y.min(right.y), left.y.max(right.y) + left.h);
@@ -384,7 +388,7 @@ fn a_selections_buttons_have_no_shadow_between_them() {
     for light in [false, true] {
         let (_dir, mut app) = page("# Notes\n\nThe cache goes first, then the rest of it.\n");
         if light {
-            app.theme = Theme::named(Some("light"));
+            app.view.theme = Theme::named(Some("light"));
         }
         let grid = screen(&app);
         let (x, y) = on_page(&app, &grid, "cache");
@@ -427,8 +431,8 @@ fn a_selections_buttons_have_no_shadow_between_them() {
         let (left, left_edge, left_shadow) = chip(&comment);
         let (right, right_edge, right_shadow) = chip(&ask);
         assert!(!left_shadow && !right_shadow, "light {light}: no shadow");
-        assert_eq!(left_edge, Some(app.theme.popup_border), "edged");
-        assert_eq!(right_edge, Some(app.theme.popup_border), "edged");
+        assert_eq!(left_edge, Some(app.view.theme.popup_border), "edged");
+        assert_eq!(right_edge, Some(app.view.theme.popup_border), "edged");
         // Nothing painted between or round them but the page.
         let (top, foot) = (left.y.min(right.y), left.y.max(right.y) + left.h);
         let round = (left.x - UNIT, right.x + right.w + UNIT);
@@ -474,8 +478,8 @@ fn the_picked_emoji_for_a_name_starts_on_the_boxs_column() {
             _ => None,
         })
     };
-    let field = found(app.theme.input).expect("the box");
-    let picked = found(app.theme.pick).expect("the picked emoji's ground");
+    let field = found(app.view.theme.input).expect("the box");
+    let picked = found(app.view.theme.pick).expect("the picked emoji's ground");
     near(
         px(picked.x),
         px(field.x),
@@ -491,12 +495,12 @@ fn a_cards_edit_and_delete_are_quiet_in_both_themes() {
     for light in [false, true] {
         let (_dir, mut app) = page("The cache goes first.\n");
         if light {
-            app.theme = Theme::named(Some("light"));
+            app.view.theme = Theme::named(Some("light"));
         }
         comment(&mut app, "cache", "Why first?");
         app.lit_thread = None;
         let grid = painted(&mut app);
-        let theme = &app.theme;
+        let theme = &app.view.theme;
         // Edit and Delete are behind the card's "⋯", which stands in their place, as quiet.
         let name = "\u{22ef}";
         {
@@ -564,7 +568,7 @@ fn a_cards_buttons_say_what_the_palette_calls_them() {
     let drawn = painted(&mut app);
     let filled = |name: &str| {
         let (x, y, wide) = run(&drawn, name);
-        chips_on(&drawn, y, app.theme.button)
+        chips_on(&drawn, y, app.view.theme.button)
             .into_iter()
             .any(|c| c.0 <= x && x + wide <= c.1)
     };
@@ -581,7 +585,7 @@ fn a_cards_buttons_say_what_the_palette_calls_them() {
         .find('\u{22ef}')
         .map(|at| buttons[..at].chars().count() as u16);
     click(&mut app, x.unwrap(), row);
-    let super::Overlay::Menu(menu) = &app.overlay else {
+    let super::Overlay::Menu(menu) = &app.view.overlay else {
         panic!("the ⋯ opens a menu");
     };
     let labels = menu.labels();
@@ -595,7 +599,7 @@ fn a_cards_buttons_say_what_the_palette_calls_them() {
     ] {
         assert!(labels.iter().any(|l| l == label), "{label}: {labels:?}");
     }
-    app.overlay = super::Overlay::None;
+    app.view.overlay = super::Overlay::None;
     // Send asks for an agent to send it to, with none here.
     press(&mut app, "Send to Agent");
     assert!(app.message.borrow().contains("Pick an agent"));
@@ -730,7 +734,7 @@ fn the_kinds_pills_are_outlines_and_the_head_says_the_kind_listed() {
     for light in [false, true] {
         let (_dir, mut app) = page("The cache goes first.\n\nThe tests run last.\n\nShip it.\n");
         if light {
-            app.theme = Theme::named(Some("light"));
+            app.view.theme = Theme::named(Some("light"));
         }
         comment(&mut app, "cache", "Why first?");
         comment(&mut app, "tests", "Which ones?");
@@ -738,7 +742,7 @@ fn the_kinds_pills_are_outlines_and_the_head_says_the_kind_listed() {
         app.threads[0].kind = "Clarity".into();
         app.threads[1].kind = "Evidence".into();
         show_comments(&mut app);
-        let theme = app.theme;
+        let theme = app.view.theme;
         let grid = painted(&mut app);
         let kinds: Vec<&str> = strip(&grid).iter().map(|p| p.0).collect();
         assert_eq!(
@@ -843,7 +847,9 @@ fn a_long_list_has_a_thumb_and_nothing_cut_at_the_panes_foot() {
             bounds,
             fill: Some(fill),
             ..
-        } if *fill == app.theme.scrollbar && bounds.y >= i32::from(pane.y) * UNIT => Some(*bounds),
+        } if *fill == app.view.theme.scrollbar && bounds.y >= i32::from(pane.y) * UNIT => {
+            Some(*bounds)
+        }
         _ => None,
     });
     let thumb = thumb.expect("a thumb, as the list runs past the pane");
@@ -1018,7 +1024,7 @@ fn every_card_keeps_one_inset_on_every_side() {
     comment(&mut app, "tests", "Which ones?");
     show_comments(&mut app);
     let grid = painted(&mut app);
-    let quiet = app.theme.secondary(app.theme.popup, false);
+    let quiet = app.view.theme.secondary(app.view.theme.popup, false);
     // The addressed card: its pill ends 24 px in.
     let (_, header_y, _) = run(&grid, "You");
     let (left, right, top, foot) = card_round(&app, &grid, header_y);
@@ -1039,7 +1045,7 @@ fn every_card_keeps_one_inset_on_every_side() {
             border: Some(edge),
             fill: None,
             ..
-        } if *edge == app.theme.git_added => Some(px(bounds.x + bounds.w)),
+        } if *edge == app.view.theme.git_added => Some(px(bounds.x + bounds.w)),
         _ => None,
     });
     near(
@@ -1082,7 +1088,7 @@ fn every_card_keeps_one_inset_on_every_side() {
             bounds,
             fill: Some(fill),
             ..
-        } if *fill == app.theme.input => Some(*bounds),
+        } if *fill == app.view.theme.input => Some(*bounds),
         _ => None,
     });
     let field = field.expect("the box");
@@ -1156,7 +1162,7 @@ fn an_answer_stands_on_the_cards_column_under_a_line() {
         "its chip from the column: {}",
         chip_x - text_x
     );
-    let block = app.theme.quiet_button(app.theme.popup);
+    let block = app.view.theme.quiet_button(app.view.theme.popup);
     let boxed = grid.paint.iter().any(|p| {
         matches!(p, Paint::Panel { fill: Some(f), bounds, .. }
             if *f == block && bounds.h >= UNIT && bounds.y <= said_y && said_y < bounds.y + bounds.h)
@@ -1201,7 +1207,7 @@ fn the_line_over_an_answer_has_16_px_either_side() {
     }
     let apart =
         |a: Rgb, b: Rgb| a.0.abs_diff(b.0) > 24 || a.1.abs_diff(b.1) > 24 || a.2.abs_diff(b.2) > 24;
-    let (card, border) = (app.theme.popup, app.theme.popup_border);
+    let (card, border) = (app.view.theme.popup, app.view.theme.popup_border);
     let (from, to) = (text_x as usize + 2, text_x as usize + 200);
     let inked = |l: usize| rows[l][from..to].iter().any(|p| apart(*p, card));
     // The line is the border's colour itself, which is near the card's in the dark theme.
@@ -1229,7 +1235,7 @@ fn the_line_over_an_answer_has_16_px_either_side() {
         "{over} px under the comment's tails, {below} over the answer's capitals"
     );
     // The rewrite's box: the first row that's mostly its fill.
-    let fill = app.theme.quiet_button(card);
+    let fill = app.view.theme.quiet_button(card);
     let boxed = (caps..rows.len())
         .find(|l| {
             rows[*l][from..to]
@@ -1266,10 +1272,10 @@ fn a_rewrite_stands_in_a_box_with_room_round_it() {
     show_comments(&mut app);
     app.lit_thread = None;
     let grid = painted(&mut app);
-    let quiet = app.theme.secondary(app.theme.popup, false);
+    let quiet = app.view.theme.secondary(app.view.theme.popup, false);
     let (words_x, words_y, _) = run(&grid, "improves by 3.6 points");
     let (left, right, ..) = card_round(&app, &grid, words_y);
-    let block = app.theme.quiet_button(app.theme.popup);
+    let block = app.view.theme.quiet_button(app.view.theme.popup);
     let found = grid.paint.iter().find_map(|p| match p {
         Paint::Panel {
             bounds,
@@ -1290,7 +1296,7 @@ fn a_rewrite_stands_in_a_box_with_room_round_it() {
     let (accept_x, accept_y, _) = run(&grid, "Accept Rewrite");
     let row = chips_on(&grid, accept_y, quiet);
     assert_eq!(row.len(), 2, "two quiet buttons: {row:?}");
-    let filled = chips_on(&grid, accept_y, app.theme.button);
+    let filled = chips_on(&grid, accept_y, app.view.theme.button);
     assert_eq!(filled.len(), 1, "one filled: {filled:?}");
     assert!(
         filled[0].0 <= accept_x && accept_x < filled[0].1,
@@ -1302,7 +1308,7 @@ fn a_rewrite_stands_in_a_box_with_room_round_it() {
     let (_, _, card_top, card_foot) = card_round(&app, &grid, words_y);
     let filled = grid.paint.iter().filter(|p| {
         matches!(p, Paint::Panel { fill: Some(f), bounds, .. }
-            if *f == app.theme.button && bounds.h < UNIT && bounds.w > UNIT
+            if *f == app.view.theme.button && bounds.h < UNIT && bounds.w > UNIT
                 && py(bounds.y) >= card_top && py(bounds.y) < card_foot)
     });
     assert_eq!(filled.count(), 1, "one filled button on the card");
@@ -1330,7 +1336,7 @@ fn one_button_in_view_is_filled_with_a_rewrite_to_decide() {
                 bounds,
                 fill: Some(f),
                 ..
-            } if *f == app.theme.button && chip(bounds) => Some(*bounds),
+            } if *f == app.view.theme.button && chip(bounds) => Some(*bounds),
             _ => None,
         })
         .collect();
@@ -1344,13 +1350,13 @@ fn one_button_in_view_is_filled_with_a_rewrite_to_decide() {
         "Accept Rewrite is the filled one"
     );
     let (check_x, check_y, _) = run(&grid, "Check My Review");
-    let quiet = app.theme.secondary(app.theme.sidebar.bg, false);
+    let quiet = app.view.theme.secondary(app.view.theme.sidebar.bg, false);
     let quiet_chip = grid.paint.iter().any(|p| {
         matches!(p, Paint::Panel { bounds, fill: Some(f), .. }
             if *f == quiet && on_it(bounds, check_x, check_y))
     });
     assert!(quiet_chip, "Check My Review's chip is the quiet fill");
-    assert_eq!(painted_in(&grid, "Check My Review"), app.theme.text.fg);
+    assert_eq!(painted_in(&grid, "Check My Review"), app.view.theme.text.fg);
     let icon = grid.paint.iter().find_map(|p| match p {
         Paint::Icon {
             icon: cellix_render::Icon::Agents,
@@ -1361,7 +1367,7 @@ fn one_button_in_view_is_filled_with_a_rewrite_to_decide() {
     });
     assert_eq!(
         icon,
-        Some(app.theme.text.fg),
+        Some(app.view.theme.text.fg),
         "its agent's icon, as its words"
     );
 }
@@ -1388,7 +1394,7 @@ fn a_narrow_cards_buttons_stay_inside_it_with_edit_and_delete_behind_more() {
     let (_, words_y, _) = run(&grid, "By how much?");
     let (left, right, ..) = card_round(&app, &grid, words_y);
     let inset = crate::measures::CARD_INSET;
-    let quiet = app.theme.secondary(app.theme.popup, false);
+    let quiet = app.view.theme.secondary(app.view.theme.popup, false);
     for name in [
         "Accept Rewrite",
         "Apply as Suggestion",
@@ -1399,7 +1405,7 @@ fn a_narrow_cards_buttons_stay_inside_it_with_edit_and_delete_behind_more() {
         let (x, y, wide) = run(&grid, name);
         // Accept Rewrite is the filled one.
         let fill = if name == "Accept Rewrite" {
-            app.theme.button
+            app.view.theme.button
         } else {
             quiet
         };

@@ -1123,7 +1123,7 @@ fn a_drag_held_past_the_foot_scrolls_the_page_and_the_selection_follows() {
     let foot = app.size().1 - 1;
     app.handle(pointer(MouseKind::Drag, 60.0, foot, false));
     assert!(
-        app.autoscroll.is_some() && app.soon(),
+        app.view.autoscroll.is_some() && app.soon(),
         "timed while it's held there"
     );
     let top = app.editors[0].top();
@@ -1153,10 +1153,10 @@ fn a_drag_held_past_the_foot_scrolls_the_page_and_the_selection_follows() {
     assert_eq!(app.editors[0].selections.primary().anchor, start);
     // Back inside it stops, and let go nothing is timed.
     app.handle(pointer(MouseKind::Drag, 60.0, 20, false));
-    assert!(app.autoscroll.is_none());
+    assert!(app.view.autoscroll.is_none());
     app.handle(pointer(MouseKind::Drag, 60.0, foot, false));
     app.handle(pointer(MouseKind::Up, 60.0, foot, false));
-    assert!(app.autoscroll.is_none(), "nothing left timed");
+    assert!(app.view.autoscroll.is_none(), "nothing left timed");
     assert!(
         screen(&app).text().contains("Ask (Alt"),
         "the bar, as after any drag"
@@ -1202,10 +1202,10 @@ fn a_drag_held_on_the_status_bar_scrolls_the_sample_page() {
         .find(|&y| grid.row_text(y).contains("UTF-8"))
         .expect("the status bar says the encoding");
     app.handle(pointer(MouseKind::Drag, 90.0, foot, false));
-    assert!(app.autoscroll.is_some(), "held past the page's foot");
+    assert!(app.view.autoscroll.is_some(), "held past the page's foot");
     hold(&mut app, |app| spot(app, tables).is_some());
     app.handle(pointer(MouseKind::Up, 90.0, foot, false));
-    assert!(app.autoscroll.is_none(), "let go, nothing's timed");
+    assert!(app.view.autoscroll.is_none(), "let go, nothing's timed");
     let picked = selected(&app);
     assert!(
         picked.starts_with("Plain words") && picked.contains("Callouts"),
@@ -1238,7 +1238,7 @@ fn turning_the_wheel_while_dragging_scrolls_and_the_selection_follows() {
             (start, under),
             "source: {source_view}"
         );
-        assert!(app.autoscroll.is_none(), "inside, nothing's timed");
+        assert!(app.view.autoscroll.is_none(), "inside, nothing's timed");
         app.handle(pointer(MouseKind::Up, 60.0, 20, false));
         assert_eq!(selected(&app), source(&app, start, under));
     }
@@ -1247,17 +1247,17 @@ fn turning_the_wheel_while_dragging_scrolls_and_the_selection_follows() {
 #[test]
 fn nothing_is_timed_unless_a_drag_is_held_past_an_edge() {
     let (_dir, mut app) = open("scan.md", &markdown(), false);
-    assert!(app.autoscroll.is_none());
+    assert!(app.view.autoscroll.is_none());
     let start = at(&app, "first paragraph");
     let (x, y) = spot(&app, start).unwrap();
     app.handle(pointer(MouseKind::Left, x + 0.1, y, false));
     app.handle(pointer(MouseKind::Drag, 60.0, 20, false));
     app.handle(pointer(MouseKind::Up, 60.0, 20, false));
-    assert!(app.autoscroll.is_none(), "a drag inside the page");
+    assert!(app.view.autoscroll.is_none(), "a drag inside the page");
     // Over the bar at the foot with no drag, nothing.
     let foot = app.size().1 - 1;
     app.handle(pointer(MouseKind::Move, 60.0, foot, false));
-    assert!(app.autoscroll.is_none());
+    assert!(app.view.autoscroll.is_none());
     assert!(
         !app.step_autoscroll(std::time::Instant::now()),
         "nothing to step"
@@ -1387,7 +1387,7 @@ mod terminal {
             "a".repeat(width)
         );
         run(&mut app, &script);
-        let selection = app.theme.selection;
+        let selection = app.view.theme.selection;
         // Where the box is painted to, and the selection on a row, in pixels.
         let bar_right = |app: &App| {
             let (comment, ask) = app.output_bar().expect("the buttons by the output");
@@ -1480,10 +1480,10 @@ mod terminal {
         let pane = app.dock_screen().unwrap();
         let above = (pane.x + 4, pane.y - 1);
         press(&mut app, MouseKind::Drag, above, false);
-        assert!(app.autoscroll.is_some());
+        assert!(app.view.autoscroll.is_some());
         super::hold(&mut app, |app| find(app, "out 100.").is_some());
         press(&mut app, MouseKind::Up, above, false);
-        assert!(app.autoscroll.is_none());
+        assert!(app.view.autoscroll.is_none());
         let copied = app.clipboard.clone();
         let first = copied.lines().next().unwrap_or_default().to_string();
         let n: usize = first
