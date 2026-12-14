@@ -11,6 +11,7 @@
 pub mod architecture;
 pub mod brief;
 pub mod runtime;
+pub mod scoreboard;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
@@ -1104,6 +1105,34 @@ pub struct Run {
     pub note: String,
     /// When the file last changed.
     pub at: u64,
+    /// The seed it ran with, as the file writes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
+    /// The idea it tests: a literature scout's suggestion by its id, or the idea's own name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idea: Option<String>,
+    /// What the idea expected, in the run's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hypothesis: Option<String>,
+    /// Whether the idea held, as the run records it: confirmed, refuted or inconclusive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome_why: Option<String>,
+    /// What an ablation leaves out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ablation: Option<String>,
+    /// Its config file, from the project's folder, where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
+    /// The commit and the command it ran from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Where it trains, for a run copied here from another machine as it goes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<scoreboard::Live>,
 }
 
 impl Run {
@@ -1131,6 +1160,18 @@ pub struct Reference {
     pub evaluation_protocol: Option<String>,
     #[serde(default)]
     pub metrics: BTreeMap<String, f64>,
+    /// A paper's numbers, or the serving system's.
+    #[serde(default)]
+    pub kind: scoreboard::ReferenceKind,
+    /// When the paper was published or production measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<u64>,
+    /// When the row was added, by the literature scout or a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    /// Where to read it: a link to the paper or the dashboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// How far a section of the manuscript has got.
@@ -1200,6 +1241,18 @@ pub struct Research {
     pub paper: Option<String>,
     /// Why the paper as a whole is behind the work, a plain sentence each.
     pub out_of_date: Vec<String>,
+    /// What the project planned each metric to reach, from `runs/targets.json`.
+    pub plan: scoreboard::Plan,
+    /// The best so far against the target, the best published result and production.
+    pub scoreboard: scoreboard::Scoreboard,
+    /// What the results support for a paper, and what's missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper_check: Option<scoreboard::PaperCheck>,
+    /// The literature scout's suggestions, from `runs/suggestions.json`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scout: Option<scoreboard::Scout>,
+    /// Each idea tried or suggested, with its runs and what came of them.
+    pub ledger: Vec<scoreboard::Idea>,
 }
 
 impl Research {
@@ -2293,7 +2346,23 @@ fn research(root: &Path) -> Research {
             .unwrap_or(&file)
             .display()
             .to_string();
-        runs.push(parse_run(fields, name, path, modified(&file).unwrap_or(0)));
+        let named_config = fields
+            .get("config_file")
+            .and_then(|v| v.as_str())
+            .filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && !n.starts_with('.'))
+            .map(str::to_string);
+        let mut run = parse_run(fields, name, path, modified(&file).unwrap_or(0));
+        let config = folder.join(named_config.as_deref().unwrap_or("config.json"));
+        if config.is_file() {
+            run.config = Some(
+                config
+                    .strip_prefix(root)
+                    .unwrap_or(&config)
+                    .display()
+                    .to_string(),
+            );
+        }
+        runs.push(run);
         texts.push(text);
     }
     let reference_text = fs::read(root.join(REFERENCE))
@@ -2332,7 +2401,11 @@ fn research(root: &Path) -> Research {
             .display()
             .to_string()
     });
-    Research {
+    let mut live = scoreboard::read_live(root);
+    for run in &mut runs {
+        run.live = live.remove(&run.folder);
+    }
+    let mut research = Research {
         runs,
         reference,
         columns,
@@ -2341,6 +2414,28 @@ fn research(root: &Path) -> Research {
         architecture: architecture::read(root),
         paper,
         out_of_date: Vec::new(),
+        plan: scoreboard::read_plan(root),
+        scoreboard: scoreboard::Scoreboard::default(),
+        paper_check: None,
+        scout: scoreboard::read_scout(root),
+        ledger: Vec::new(),
+    };
+    research.weigh();
+    research
+}
+
+impl Research {
+    /// Works out the scoreboard, the paper check, the scout's numbers and the ledger from
+    /// what was read.
+    pub fn weigh(&mut self) {
+        let checked = self.scout.as_ref().and_then(|s| s.checked);
+        self.scoreboard = scoreboard::scoreboard(self, &self.plan, checked);
+        self.paper_check = scoreboard::paper_check(self, &self.plan, &self.scoreboard);
+        if let Some(mut scout) = self.scout.take() {
+            scoreboard::weigh(&mut scout, self, &self.scoreboard);
+            self.scout = Some(scout);
+        }
+        self.ledger = scoreboard::ledger(self, self.scout.as_ref());
     }
 }
 
@@ -2431,6 +2526,16 @@ fn parse_run(
         finished: None,
         note: String::new(),
         at,
+        seed: None,
+        idea: None,
+        hypothesis: None,
+        outcome: None,
+        outcome_why: None,
+        ablation: None,
+        config: None,
+        commit: None,
+        command: None,
+        live: None,
     };
     let mut method = None;
     let mut has_status = false;
@@ -2439,8 +2544,19 @@ fn parse_run(
             ("method", Value::String(name)) => method = Some(name),
             ("name", Value::String(name)) => run.name = name,
             ("dataset", Value::String(name)) => run.dataset = Some(name),
-            ("evaluation_protocol", Value::String(value)) => run.evaluation_protocol = Some(value),
+            ("evaluation_protocol" | "protocol", Value::String(value)) => {
+                run.evaluation_protocol = Some(value)
+            }
             ("role", Value::String(value)) => run.role = Some(value),
+            ("seed", Value::Number(n)) => run.seed = Some(n.to_string()),
+            ("seed", Value::String(s)) => run.seed = Some(s),
+            ("idea", Value::String(s)) => run.idea = Some(s),
+            ("hypothesis", Value::String(s)) => run.hypothesis = Some(clip(&s)),
+            ("outcome", Value::String(s)) => run.outcome = Some(s),
+            ("outcome_why", Value::String(s)) => run.outcome_why = Some(clip(&s)),
+            ("ablation", Value::String(s)) => run.ablation = Some(s),
+            ("commit", Value::String(s)) => run.commit = Some(s),
+            ("command", Value::String(s)) => run.command = Some(clip(&s)),
             ("primary_metric", Value::String(value)) => run.primary_metric = Some(value),
             ("primary_metric_ci", value) => {
                 run.primary_metric_ci = serde_json::from_value(value).ok()
@@ -2513,6 +2629,19 @@ fn time_of(value: &serde_json::Value) -> Option<u64> {
     }
 }
 
+/// A paper's date: a year alone stands at its first day.
+fn year_or_time(value: &serde_json::Value) -> Option<u64> {
+    let year = match value {
+        serde_json::Value::Number(n) => n.as_u64().filter(|y| (1900..3000).contains(y)),
+        serde_json::Value::String(t) if t.len() == 4 => t.parse().ok(),
+        _ => None,
+    };
+    match year {
+        Some(year) => whole_date(&format!("{year}-01-01")).map(day_ms),
+        None => time_of(value),
+    }
+}
+
 /// The published rows, from a list of them or an object holding the list under `rows`; each
 /// named by `name` or `method`, its source as `source` or `from`, its metrics as `metrics`
 /// or as numbers beside its name.
@@ -2540,6 +2669,10 @@ fn parse_reference(value: serde_json::Value) -> Vec<Reference> {
             evaluation_protocol: None,
             dataset: None,
             metrics: BTreeMap::new(),
+            kind: scoreboard::ReferenceKind::Published,
+            date: None,
+            added: None,
+            link: None,
         };
         for (key, value) in fields {
             match (key.to_ascii_lowercase().as_str(), value) {
@@ -2548,8 +2681,23 @@ fn parse_reference(value: serde_json::Value) -> Vec<Reference> {
                     reference.source = words;
                 }
                 ("dataset", Value::String(name)) => reference.dataset = Some(name),
-                ("evaluation_protocol", Value::String(value)) => {
+                ("evaluation_protocol" | "protocol", Value::String(value)) => {
                     reference.evaluation_protocol = Some(value)
+                }
+                ("kind" | "role", Value::String(word)) => {
+                    if let Some(kind) = scoreboard::ReferenceKind::parse(&word) {
+                        reference.kind = kind;
+                    }
+                }
+                ("production", Value::Bool(true)) => {
+                    reference.kind = scoreboard::ReferenceKind::Production
+                }
+                ("date" | "published" | "year" | "measured", value) => {
+                    reference.date = year_or_time(&value)
+                }
+                ("added", value) => reference.added = time_of(&value),
+                ("link" | "url" | "arxiv" | "doi", Value::String(words)) => {
+                    reference.link = Some(words)
                 }
                 ("metrics" | "results", Value::Object(metrics)) => {
                     for (name, value) in metrics {
@@ -3141,6 +3289,9 @@ impl Stamp {
         paths.push(root.join(brief::TASK_LOG));
         if tracked.kind == Kind::Research {
             paths.push(root.join(REFERENCE));
+            paths.push(root.join(scoreboard::TARGETS));
+            paths.push(root.join(scoreboard::SUGGESTIONS));
+            paths.push(root.join(scoreboard::LIVE_STATE));
             paths.push(root.join(RUNS));
             paths.push(root.join(PAPER));
             if let Ok(folders) = fs::read_dir(root.join(RUNS)) {
@@ -3149,6 +3300,7 @@ impl Stamp {
                     // a file gone or replaced changes the times, and a read follows.
                     paths.push(folder.path().join("results.json"));
                     paths.push(folder.path().join(HISTORY));
+                    paths.push(folder.path().join("config.json"));
                 }
             }
             paths.extend(paper_files(root));

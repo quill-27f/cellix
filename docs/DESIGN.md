@@ -4384,6 +4384,80 @@ An agent in a research project is told at SessionStart, after the Compass paragr
 of a run's results file and of the published rows, and to say with `--kind paper` which
 section no longer matches the work; the skill has the same with an example.
 
+### Where research stands: can we beat them
+
+Asked for on 13 December 2026: "what are the latest numbers we planned against the baseline,
+are we able to beat them, do we have paper-worthy results, or better numbers against the prod
+baseline, with clear suggestions like try this from paper X to beat X, Y, Z". All of it is
+worked out in `compass::scoreboard` from the project's files, on Compass's thread, and carried
+by `cellix compass --json`; nothing is guessed, and a comparison is only ever between rows
+naming the same `dataset` and `evaluation_protocol`. Rows that don't are left out, and a note
+says how many.
+
+- **Targets.** `runs/targets.json`: `{seeds, datasets, targets: [{metric, dataset, protocol,
+  value, against?, primary?, set?, why}]}`, or the bare list. `against` names the published
+  row the target was set from; `seeds` (3) and `datasets` (2) are what the paper check asks.
+- **Production** is a reference row of its own kind (`"kind": "production"`, or
+  `"production": true`), apart from published rows; a run of the serving system measured here
+  (`"role": "production"`) stands before the reported row, said "Production, measured here".
+  Reference rows also take `date` (or `year`), `added` (when the scout or a person added it)
+  and `link`.
+- **The scoreboard**, a row per metric, dataset and protocol: each target's first, then each
+  run's primary metric, then each metric a finished run of the project's own shares with a
+  reference row (twelve at most). Each row has the best finished run of the project's own
+  (not baselines, production or ablations), a run still going as *live* (never the best), the
+  target, the best published row with a source, production, the finished runs' numbers in
+  order (the trend), and a verdict against each bar: beats it or not, by how much, in a
+  sentence. Under the row, the production verdict is said first, the "better than
+  production" answer.
+- **The bar moved.** Where the target names the row it was set against and a better published
+  row is there now, or (without one) a published row added after the target was set, or after
+  the best run finished, is above everything that was there before, the row says so in the
+  attention colour: a win isn't claimed against an old table. The scout's `checked` date over
+  60 days old says the published rows may be behind the field.
+- **The paper check**, on the deciding rows (primary targets', else the runs' primary
+  metrics', else all): beats the best published row; the deciding method repeated over the
+  seeds asked for (distinct `seed`s); a 95% t-interval for the difference that excludes zero
+  (paired by seed with a baseline run here where every seed has one, else against the bar's
+  single number, said which); ahead on the datasets asked for; an ablation (`"role":
+  "ablation"`); and the deciding run's config beside its results with its `commit` or
+  `command`. Each point is met, not met or unknown, with what the files show and the files;
+  the verdict lists what's missing ("Not yet: 1 more seed on Beauty and one more dataset.").
+  It checks the files, not the science, and says so.
+- **The literature scout** is an agent, as the catch-up is: **Scout the literature** on the
+  Research view starts the person's default agent in the side pane with the skill's
+  "Scouting the literature" (`compass::scout_prompt`). It reads papers' tables (Cellix reads
+  no web page), adds each comparable paper's row to `runs/reference.json` with its source,
+  and writes `runs/suggestions.json`: `{checked, by, suggestions: [{id, technique, paper,
+  link, metric, dataset, protocol, row, why, cost, risk}]}`. A suggestion carries no numbers
+  of its own: its reported number is its `row`'s, and Compass works out what that is past
+  (published rows, production, your best) and the gain over your best, said as the paper's
+  number, not reproduced. **Plan a run** makes it a to-do ("Try HSTU from Zhai et al. 2024
+  on Beauty to beat SASRec, TIGER, production and your best") whose description holds the
+  paper, the reported number, cost and risk, and asks the run to say `"idea": "<id>"`; a
+  second press says it's already planned.
+- **The experiment ledger**: each scout suggestion, then each `idea` a run names, with its
+  runs and what came of it: not tried, running, held, didn't hold or inconclusive. A run's
+  own `outcome` (`confirmed`, `refuted`, `inconclusive`, with `outcome_why`) stands and is
+  said to be its record; otherwise the idea's best finished run is set against the best
+  finished run that didn't test it on the same metric, dataset and protocol.
+- **Live runs elsewhere.** A run training on another machine says where in
+  `runs/<name>/remote.json`: `{"ssh": host, "path": folder}`, through the person's own SSH
+  setup with `BatchMode` (never a password), or `{"sagemaker": job, "region", "s3"}` through
+  their `aws` CLI. Each window's Compass thread, on its minute read, pulls each such run that
+  isn't finished here, at most every two minutes, on a thread of its own per project: over
+  SSH one connection prints the results and the history past what's here; from SageMaker,
+  `describe-training-job` gives the state, times and final metrics, and the trainer's
+  `results.json` and `history.jsonl` in S3 the numbers as it goes. What's there takes the
+  place of what's here, fields only here kept; only whole new history lines are appended, and
+  a remote history that doesn't continue the copy is left alone and said. Each pull is kept
+  in `.cellix/compass-remote.json` and shown under the live number ("Copied from gpu-box 2
+  min ago"). SageMaker's own metrics mid-run live in CloudWatch, which this doesn't read:
+  without the trainer writing to S3, a job shows its state until it finishes.
+
+The Brief has a **Scoreboard** finding from the same: each row's lead verdict, a bar that
+moved, and what a paper still needs.
+
 ### The plan then and now
 
 `drift(&project, since) -> Option<Drift>` compares the project's plan file, the first of
@@ -4504,7 +4578,12 @@ on its tab close it, as Settings'.
   it looks for.
 - Research, a fourth view a research project's page has and a product's never does, with its
   row under This project in the sidebar ("2 of 3 runs"), as board 6 has it. First whatever says
-  the paper is behind the work, in the attention colour. Then Table 1, as a paper's: a header
+  the paper is behind the work, in the attention colour. Then where the research stands
+  (above): the Scoreboard, a row of numbers under the bars' names with the gap to each under
+  it (✓ in green, ✗ in the attention colour) and the runs' trend as a line of bars; Paper-
+  worthy?, its verdict and each point with its mark; Try next, the scout's suggestions each
+  with Plan a run, and Scout the literature (Scout again) at the heading's right; and Ideas
+  tried, each idea's outcome as a chip. Then Table 1, as a paper's: a header
   of the model, a column for each metric that fits (the reference file's order first; a lower-
   is-better one marked ↓; those that don't fit are named in the last column's header and shown
   in the detail) and where each row is from, under a line; the published rows, under "From the

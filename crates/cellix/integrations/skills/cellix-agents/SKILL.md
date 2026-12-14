@@ -160,6 +160,31 @@ paper's Table 1, the manuscript's sections and its figures. Each run writes its 
   wherever it's the same) and `"primary_metric"` (the metric that decides). A reference row
   carries the `dataset` and `evaluation_protocol` it was measured under. Only rows with the
   same dataset and protocol are compared; set these only where the files or logs say so.
+- The scoreboard sets the best finished run against what was planned, the best published
+  row and production. What each metric should reach goes in `runs/targets.json`, set by the
+  person or from their plan, never made up:
+  `{"seeds": 3, "datasets": 2, "targets": [{"metric": "NDCG@10", "dataset": "Beauty",
+  "protocol": "leave-one-out", "value": 0.040, "against": "TIGER", "primary": true,
+  "set": "2026-11-01", "why": "Past TIGER by a clear margin"}]}`. `against` names the
+  published row the target was set from; `seeds` and `datasets` are what the paper check
+  asks for.
+- The system now serving is a reference row of its own kind, with where its number was
+  read: `{"name": "Serving ranker", "kind": "production", "source": "Serving dashboard",
+  "date": "2026-12-01", "dataset": "Beauty", "evaluation_protocol": "leave-one-out",
+  "metrics": {"NDCG@10": 0.035}}`. A run of the serving system measured here is
+  `"role": "production"` in its results file, and stands before the reported row.
+- For the paper check, a run says its `"seed"`; an ablation is `"role": "ablation"` with
+  `"ablation"` naming what it leaves out; and the run that decides keeps its `config.json`
+  (or `"config_file"`) beside its results and records the `"commit"` or `"command"` it ran.
+- A run that tests an idea names it: `"idea"` (a scout's suggestion by its id, or the
+  idea's own short name) and `"hypothesis"`. Compass's ledger says whether it held from the
+  numbers; where the run's own analysis says otherwise, record it with `"outcome"`
+  (`confirmed`, `refuted` or `inconclusive`) and `"outcome_why"`.
+- A run training on another machine can be followed live: put `runs/<name>/remote.json`
+  beside it, `{"ssh": "<host from ~/.ssh/config>", "path": "<the run's folder there>"}`,
+  or `{"sagemaker": "<training job name>", "region": "<region>", "s3": "s3://<bucket>/<run
+  folder>/"}`. While the run isn't finished, Compass copies its `results.json` and the new
+  lines of its `history.jsonl` from there every few minutes, so nobody has to bring them.
 - When the manuscript in `paper/` no longer matches the work, say so, naming the section:
   `cellix compass note --kind paper "Method still says IDs have four numbers"`.
 
@@ -235,6 +260,43 @@ cellix compass note --kind change "Search waits until sync is done" --why "Sync 
    first, so it takes the place of a closing summary of your own.
 
 Your notes wait for the person's yes, and they review them together.
+
+### Scouting the literature
+
+When the person asks you to scout the literature for a research project, find what recent
+papers report on its task and benchmark, and what's worth trying to beat them:
+
+1. Read where the project stands: `cellix compass --json` (its research part has the
+   scoreboard, the targets and the reference rows), `runs/reference.json`,
+   `runs/targets.json` and the plan. Note each dataset and evaluation protocol the runs
+   use, and the metrics they decide on.
+2. Search for recent papers on that task and those datasets: arXiv, Semantic Scholar,
+   Papers with Code, the papers' own tables. Read the tables themselves, not abstracts or
+   memory. Prefer the last two years, and the strongest results on the same benchmark.
+3. Add each paper's numbers to `runs/reference.json` as a row of its own, only where its
+   table reports the same dataset under the same evaluation protocol with the same metric
+   names: `{"name": "HSTU", "source": "Zhai et al. 2024", "year": 2024, "link":
+   "https://arxiv.org/abs/2402.17152", "added": "<today>", "dataset": "Beauty",
+   "evaluation_protocol": "leave-one-out", "metrics": {"NDCG@10": 0.0410}}`. A paper that
+   measured differently (another split, sampled negatives, other cutoffs) gets no row: its
+   numbers aren't comparable. Rows already there stay as they are.
+4. Write `runs/suggestions.json`, replacing the last one, with the few techniques most
+   likely to beat the current best, each tied to the reference row holding its number:
+
+```json
+{"checked": "<today>", "by": "<your name>", "suggestions": [
+  {"id": "hstu", "technique": "HSTU", "paper": "Zhai et al. 2024",
+   "link": "https://arxiv.org/abs/2402.17152", "metric": "NDCG@10", "dataset": "Beauty",
+   "protocol": "leave-one-out", "row": "HSTU",
+   "why": "Long-sequence attention beats ID-only models where histories are long",
+   "cost": "About 2 GPU days at this data size", "risk": "Needs histories over 50 items"}]}
+```
+
+   Compass reads each suggestion's reported number from its `row`, and works out what that
+   would beat and the gain over the best run here. Don't write numbers in the suggestion
+   itself. `cost` and `risk` are your estimate in plain words; say what they rest on.
+5. Say in a sentence or two what you added and suggested. Don't start any runs: a press on
+   a suggestion's Plan a run turns it into a to-do for the person to schedule.
 
 ## Clean up
 

@@ -593,6 +593,8 @@ impl App {
             }
             CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
             CompassHit::Todo(words) => self.compass_todo(&words),
+            CompassHit::PlanRun(id) => self.plan_suggested_run(&id),
+            CompassHit::Scout(root) => self.start_scout(root),
             CompassHit::CatchUp(root) => self.start_catch_up(root),
             CompassHit::CatchUpLater(root) => match model::catch_up_later(&root) {
                 Ok(()) => {
@@ -1551,6 +1553,75 @@ impl App {
 
     /// Makes a to-do in the project that names what it's about. The link goes one way: the
     /// to-do is the person's from then on, and nothing keeps the two in step.
+    /// The literature scout's suggestion made a planned run: a to-do saying what to try, from
+    /// which paper and what it should beat, with the paper, its reported number, the cost and
+    /// the risk in its description, and how to link the run back to the idea.
+    fn plan_suggested_run(&mut self, id: &str) {
+        let root = self.compass_root();
+        let Some(suggestion) = self
+            .compass
+            .project(&root)
+            .and_then(|p| p.research.as_ref())
+            .and_then(|r| r.scout.as_ref())
+            .and_then(|s| s.suggestions.iter().find(|s| s.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let words = suggestion.todo();
+        if cellix_review::todos::list(&root)
+            .iter()
+            .any(|item| item.text == words)
+        {
+            self.say(format!("Already planned: {words}"));
+            return;
+        }
+        let you = cellix_review::compass::YOU;
+        let description = suggestion.todo_description();
+        match cellix_review::todos::add_with(&root, &words, you, you, None, "", &description) {
+            Ok(_) => self.say(format!("Planned a run: {words}")),
+            Err(e) => self.say(format!("Couldn't add the to-do: {e}")),
+        }
+    }
+
+    /// Starts the person's agent in the side pane scouting the literature for the project:
+    /// it reads recent papers, adds their numbers to the reference file with their sources,
+    /// and writes its suggestions where Compass reads them. Cellix itself reads no web page.
+    pub(super) fn start_scout(&mut self, root: PathBuf) {
+        let cli = match self.side_cli() {
+            Ok(cli) => cli,
+            Err(_) => {
+                self.say("Scouting needs an agent: install Claude Code, Codex or Gemini CLI");
+                return;
+            }
+        };
+        let mut member = "scout".to_string();
+        let mut n = 2;
+        while self.member_index(&member).is_some() || self.team.gone.contains_key(&member) {
+            member = format!("scout-{n}");
+            n += 1;
+        }
+        let (reply, _answer) = std::sync::mpsc::channel();
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Run {
+                name: Some(member),
+                cwd: root.display().to_string(),
+                program: vec![cli.program().to_string()],
+                task: Some(crate::compass::scout_prompt()),
+                task_arg: cli == crate::ask::Cli::Claude,
+                outlive_parent: false,
+                env: Vec::new(),
+            },
+        };
+        self.agent_call(asked, reply);
+        self.say(format!(
+            "{} is scouting the literature for {} in the side pane",
+            cli.name(),
+            view::folder_name(&root)
+        ));
+    }
+
     fn compass_todo(&mut self, words: &str) {
         let root = self.compass_root();
         let you = cellix_review::compass::YOU;

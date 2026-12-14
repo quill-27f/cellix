@@ -2435,27 +2435,47 @@ def compass_projects(scratch):
                 f"## {date(4)}: the first full run started\n\n- going\n")
     commit(lumen, {"docs/PROGRESS.md": progress}, "Note progress", 4)
     # Its results: two rows copied from papers, and three runs, two done and one at 40%.
+    # Each on Amazon Beauty, leave one out, so the scoreboard sets them side by side: the
+    # papers, a newer one the scout added, and production's number.
+    beauty = {"dataset": "Amazon Beauty", "evaluation_protocol": "leave-one-out"}
     reference = [
-        {"name": "SASRec", "source": "Kang and McAuley 2018",
+        {"name": "SASRec", "source": "Kang and McAuley 2018", "year": 2018, **beauty,
          "metrics": {"Recall@5": 0.0387, "NDCG@5": 0.0249, "Recall@10": 0.0605, "NDCG@10": 0.0318}},
-        {"name": "TIGER", "source": "Rajput et al. 2023",
+        {"name": "TIGER", "source": "Rajput et al. 2023", "year": 2023, **beauty,
          "metrics": {"Recall@5": 0.0454, "NDCG@5": 0.0321, "Recall@10": 0.0648, "NDCG@10": 0.0384}},
+        {"name": "HSTU", "source": "Zhai et al. 2024", "year": 2024, "added": date(2), **beauty,
+         "metrics": {"NDCG@10": 0.0412}},
+        {"name": "Serving ranker", "kind": "production", "source": "Serving dashboard",
+         "date": date(10), **beauty, "metrics": {"Recall@10": 0.0612, "NDCG@10": 0.0352}},
     ]
     runs = {
-        "a-reproduce": {"method": "TIGER, reproduced", "dataset": "Amazon Beauty", "status": "done",
+        "a-reproduce": {"method": "TIGER, reproduced", **beauty, "role": "reproduced_baseline",
+                        "seed": 1, "status": "done",
                         "metrics": {"Recall@5": 0.0441, "NDCG@5": 0.0309, "Recall@10": 0.0633,
                                     "NDCG@10": 0.0371},
                         "started": date(9) + "T09:00", "finished": date(6) + "T18:40",
                         "note": "Three numbers per ID, as in the paper"},
-        "b-item-text": {"method": "Our item text", "dataset": "Amazon Beauty", "status": "done",
+        "b-item-text": {"method": "Our item text", **beauty, "seed": 1, "idea": "item-text",
+                        "primary_metric": "NDCG@10", "status": "done",
                         "metrics": {"Recall@5": 0.0472, "NDCG@5": 0.0330, "Recall@10": 0.0659,
                                     "NDCG@10": 0.0391},
                         "started": date(5) + "T08:30", "finished": date(3) + "T21:10"},
-        "c-user-token": {"method": "With a user token", "dataset": "Amazon Beauty",
+        "c-user-token": {"method": "With a user token", **beauty, "idea": "hstu",
                          "status": "running", "progress": 0.4, "metrics": {"Recall@10": 0.0702},
                          "started": date(1) + "T07:15"},
     }
     files = {"runs/reference.json": json.dumps(reference, indent=1)}
+    files["runs/targets.json"] = json.dumps({"seeds": 3, "targets": [
+        {"metric": "NDCG@10", **{"dataset": "Amazon Beauty", "protocol": "leave-one-out"},
+         "value": 0.0400, "against": "TIGER", "primary": True, "set": date(20),
+         "why": "Past TIGER by a clear margin"}]}, indent=1)
+    files["runs/suggestions.json"] = json.dumps({"checked": date(2), "by": "Claude Code", "suggestions": [
+        {"id": "hstu", "technique": "HSTU", "paper": "Zhai et al. 2024",
+         "link": "https://arxiv.org/abs/2402.17152", "metric": "NDCG@10",
+         "dataset": "Amazon Beauty", "protocol": "leave-one-out", "row": "HSTU",
+         "why": "Attention over the whole history, where ours sees the last fifty items",
+         "cost": "About two GPU days at this size", "risk": "Needs histories longer than most here"},
+    ]}, indent=1)
     for name, run in runs.items():
         files[f"runs/{name}/results.json"] = json.dumps(run, indent=1)
     # The Runs tab's charts: a falling loss for the reproduction, a shorter one for the
@@ -2602,7 +2622,9 @@ def compass_scenes(scratch):
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
              "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
-             "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
+             "210-compass-research-narrow", "300-compass-research-scoreboard",
+             "301-compass-research-try-next", "302-compass-research-scoreboard-narrow",
+             "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
              "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
@@ -2665,20 +2687,38 @@ def compass_scenes(scratch):
     # The research project's view, from its row under This project: the table, the
     # manuscript and the figure, drawn as a picture, in a tall window; a running row's
     # detail; scrolled to the figure in a shorter one; and narrow.
-    research = [*side, ["click", *ON("of 3 runs")], ["until", "Table 1"], ["wait", 1.0]]
+    # The view opens on where the research stands; the table is under it.
+    research = [*side, ["click", *ON("of 3 runs")], ["until", "Scoreboard"], ["wait", 1.0]]
+    # Down to the table, by as far as the window's height needs.
+    def table_in(notches):
+        return [*research, ["wheel", *ON("Scoreboard"), notches], ["until", "YOUR RUNS"],
+                ["wait", 0.6]]
+    table = table_in(14)
     compass_home(tracked)
-    shoot("207-compass-research-table", research, cwd=lumen, size="170x52", expect="YOUR RUNS")
+    shoot("207-compass-research-table", table, cwd=lumen, size="170x52", expect="YOUR RUNS")
     compass_home(tracked)
     shoot("208-compass-research-paper",
-          [*research, ["click", *ON("With a user token")], ["until", "Read from runs/"],
+          [*table_in(18), ["click", *ON("With a user token")], ["until", "Read from runs/"],
            ["wheel", *ON("YOUR RUNS"), 3], ["until", "Open manuscript"], ["wait", 0.6]],
           cwd=lumen, size="170x44", expect="Open manuscript")
     compass_home(tracked)
     shoot("209-compass-research-figure",
-          [*research, ["wheel", *ON("YOUR RUNS"), 8], ["until", "Figure 1"], ["wait", 1.5]],
+          [*table_in(20), ["wheel", *ON("YOUR RUNS"), 8], ["until", "Figure 1"], ["wait", 1.5]],
           cwd=lumen, size="170x36", expect="Figure 1")
     compass_home(tracked)
-    shoot("210-compass-research-narrow", research, cwd=lumen, size="100x44", expect="YOUR RUNS")
+    shoot("210-compass-research-narrow", table_in(25), cwd=lumen, size="100x44", expect="YOUR RUNS")
+    # Where the research stands: the scoreboard against the target, the papers and
+    # production, the paper check, the scout's suggestion and the ideas tried; and narrow.
+    compass_home(tracked)
+    shoot("300-compass-research-scoreboard", [*research, ["until", "Beats production"]],
+          cwd=lumen, size="170x52", expect="Scoreboard")
+    compass_home(tracked)
+    shoot("301-compass-research-try-next",
+          [*research, ["wheel", *ON("Scoreboard"), 4], ["until", "Plan a run"], ["wait", 0.6]],
+          cwd=lumen, size="170x52", expect="Try next")
+    compass_home(tracked)
+    shoot("302-compass-research-scoreboard-narrow", [*research, ["until", "Beats production"]],
+          cwd=lumen, size="100x44", expect="Scoreboard")
     # The Runs tab: the first run charted step by step, with its metric chip, the legend
     # and the keys' line; a second run pinned on the same axes, the sample walked to a
     # step both observed; and the tab in a narrow window, the list above the chart.
@@ -3209,14 +3249,17 @@ def many_runs_scenes(scratch, side):
           expect="Pick a run to chart its history.")
 
     # The table keeps its own column labels through a deep scroll and an expanded row.
-    detail = [*side, ["click", *ON("Research")], ["until", "FROM THE PAPERS"],
-              ["wheel", *ON("FROM THE PAPERS"), 6], ["until", "Hybrid ranker"],
-              ["click", *ON("Hybrid ranker")], ["until", "Open reference.json"],
-              ["until", "Where from"]]
-    for name, background, tier in [(MANY_RUNS_SCENES[3], "eff1f5", {}),
-                                   (MANY_RUNS_SCENES[4], DARK, {"CELLIX_TIER": "cells"})]:
+    # The cell tier moves fewer rows a notch, so it takes more of them.
+    def detail(notches):
+        return [*side, ["click", *ON("Research")], ["until", "FROM THE PAPERS"],
+                ["wheel", *ON("Scoreboard"), notches], ["until", "Hybrid ranker"],
+                ["click", *ON("Hybrid ranker")], ["until", "Open reference.json"],
+                ["until", "Where from"]]
+    for name, background, tier, notches in [
+            (MANY_RUNS_SCENES[3], "eff1f5", {}, 9),
+            (MANY_RUNS_SCENES[4], DARK, {"CELLIX_TIER": "cells"}, 30)]:
         compass_home([project])
-        shoot(name, detail, cwd=project, size="140x35", background=background,
+        shoot(name, detail(notches), cwd=project, size="140x35", background=background,
               env=tier, expect="Tour reference fixture")
 
 

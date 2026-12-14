@@ -71,7 +71,16 @@ a GUI IDE to see what happened in the terminal.
   each exact sample, and a line in words over the chart — "loss falls 1 → 0.5 · Recall@10 0.0701
   best". Training can run anywhere — this machine, a Kubernetes cluster, SageMaker — and the agent
   brings each run's data points into the project as it goes; the charts follow them live. A run's
-  detail offers View history, straight to its chart.
+  detail offers View history, straight to its chart. A run on an SSH machine or a SageMaker job
+  that says where in its `remote.json` is copied here by Compass itself every few minutes.
+- **Can we beat them?** A research project's scoreboard sets your best run against the target
+  you planned, the best published result and production, on the same dataset and protocol only,
+  with the gap to each and whether you beat production yet. It says when a newer paper raised
+  the bar, checks whether the results would carry a paper ("Not yet: 1 more seed on Beauty and
+  one more dataset"), and keeps a ledger of the ideas tried and whether they held. **Scout the
+  literature** has your agent read recent papers, add their numbers with sources and suggest
+  what to try ("Try HSTU from Zhai et al. 2024 to beat SASRec, TIGER and production"); **Plan a
+  run** makes one a to-do.
 - **Above your workspaces.** What spans them opens over all of them, not inside one: Workspaces,
   a card for every workspace on the machine, running or stopped, with what each agent is doing;
   All projects; and Notifications, what needs you first and finished turns after, each under its
@@ -969,6 +978,19 @@ the facts without invoking a model.
   manuscript's sections from `paper/main.tex`, each written, a draft, not started or out of
   date, opened at its heading with a press; and the paper's figures with their captions. A
   running row or an unfinished section can become a to-do with **Add a To-do**.
+- Above the table, Research says where the work stands. The **Scoreboard** has a row for each
+  metric, dataset and protocol: your best finished run, the target from `runs/targets.json`, the
+  best published row and production (a reference row with `"kind": "production"`, or a run with
+  `"role": "production"`), the gap to each, your runs' trend, a run still training, and a
+  sentence saying whether you beat production. A newer published result than the one you
+  planned against is flagged: the bar moved. **Paper-worthy?** checks the files for a win over
+  the best published row, enough seeds, an interval for the difference that excludes zero,
+  more than one dataset, an ablation and a run you can reproduce, and says what's missing.
+  **Try next** lists the literature scout's suggestions from `runs/suggestions.json`, each with
+  what its paper reports on your benchmark and what that would beat; **Plan a run** makes one a
+  to-do, and **Scout the literature** starts your agent finding more. **Ideas tried** says what
+  came of each idea a run names with `"idea"`. The agents' skill (`cellix compass --skill`) has
+  every file's shape.
 
 ```bash
 cellix compass                 # every tracked project, in the terminal

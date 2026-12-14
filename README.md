@@ -89,7 +89,7 @@ Desktop checks for updates on launch. Manage updates in **Settings**.
 ## Explore Cellix
 
 - [Agents and roles](GUIDE.md#your-agents-in-the-side-pane) · [Project harnesses](GUIDE.md#a-harness-for-each-project) · [Agent collaboration](GUIDE.md#agents-among-themselves)
-- [Project briefs and runs](GUIDE.md#where-your-projects-stand) · [Source control](GUIDE.md#source-control) · [Writing and reviewing documents](GUIDE.md#write-documents-with-your-agent)
+- [Project briefs, runs and research scoreboards](GUIDE.md#where-your-projects-stand) · [Source control](GUIDE.md#source-control) · [Writing and reviewing documents](GUIDE.md#write-documents-with-your-agent)
 - [Keyboard shortcuts](GUIDE.md#keys) · [Settings](GUIDE.md#settings) · [Agent integrations](GUIDE.md#inside-your-agent)
 - [Contributing](GUIDE.md#contributing) · [Design](docs/DESIGN.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/quill-27f/cellix/issues)
 

@@ -697,6 +697,7 @@ pub fn read(project: &Project) -> Brief {
     let before_science = brief.summary.clone();
     if let Some(research) = &project.research {
         science(&mut brief, research);
+        standing(&mut brief, research);
         if publication || !production && research.paper.is_some() {
             manuscript(&mut brief, research);
         }
@@ -1441,6 +1442,48 @@ fn science(brief: &mut Brief, research: &Research) {
             vec![reference.file.clone()], "Make the next comparison traceable.",
             "Identify the candidate, its dataset, evaluation protocol and primary metric before comparing results.");
     }
+}
+
+/// Where the research stands against what it planned and what it competes with, from the
+/// scoreboard: for each metric, dataset and protocol, whether the best run so far beats
+/// production, else the best published result, else the target; a bar that moved; and what
+/// the paper check says is still missing.
+fn standing(brief: &mut Brief, research: &Research) {
+    use super::scoreboard::Bar;
+    let board = &research.scoreboard;
+    if board.rows.is_empty() {
+        return;
+    }
+    let mut said = Vec::new();
+    let mut evidence = vec![super::REFERENCE.to_string()];
+    for row in &board.rows {
+        let lead = row
+            .verdict(Bar::Production)
+            .or(row.verdict(Bar::Published))
+            .or(row.verdict(Bar::Target));
+        if let Some(verdict) = lead {
+            said.push(verdict.said.clone());
+        }
+        if let Some(moved) = &row.bar_moved {
+            said.push(moved.clone());
+        }
+        evidence.extend(row.best.as_ref().map(|b| b.file.clone()));
+    }
+    if !research.plan.targets.is_empty() {
+        evidence.push(super::scoreboard::TARGETS.into());
+    }
+    if let Some(check) = &research.paper_check {
+        said.push(match check.verdict.strip_prefix("Not yet: ") {
+            Some(missing) if !check.ready => format!("A paper still needs {missing}"),
+            _ => check.verdict.clone(),
+        });
+    }
+    if said.is_empty() {
+        return;
+    }
+    evidence.sort();
+    evidence.dedup();
+    brief.finding("Scoreboard", said.join(" "), "recorded", evidence);
 }
 
 /// Report relative differences only for metrics with a known direction and a

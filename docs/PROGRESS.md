@@ -8498,3 +8498,63 @@ Both P0 rows (the row menu's stale index, Save overwriting an agent's rename) we
 the code with a test each; `docs/PRODUCT-REVIEW.md` now says so and names the tests. Nothing else
 needed fixing. Not tested separately: a restart between two writes, which a new to-do no longer has
 (its description is part of one log line). To-do 44.
+## Research scoreboard: target, published, production, and a bar that moved
+
+To-dos #50, #51 and #54, for "are we able to beat them". `compass::scoreboard` (new) reads
+`runs/targets.json` and sets, per metric, dataset and protocol, the best finished run of the
+project's own against the target, the best published row and production, with the gap to each,
+the runs' trend, and a run still going as live, never the best. Production is a reference row
+of its own kind (`"kind": "production"`), or a run measured here (`"role": "production"`), and
+the row's first sentence says whether the best run beats it. A newer paper past the row the
+target was set against, or added since the target or the best run, flags "The bar moved" in the
+attention colour; a scout check over 60 days old says the rows may be behind. Rows without a
+dataset and protocol are left out and counted. The model for the paper check, the scout's
+suggestions and the ledger lands here too (pure functions over the files, unit-tested), shown
+by the commits after. Tests: the Research view's scoreboard, production's verdict both ways,
+the bar moved and the stale check, and the model's own. Unverified: a real project with many datasets (the board keeps twelve rows). Next: the paper
+check.
+
+## Paper-worthiness check
+
+To-do #52. Research's "Paper-worthy?" checks the files on the deciding rows (primary targets,
+else the runs' primary metrics): past the best published row, the seeds asked for in
+`runs/targets.json` (3), a 95% t-interval for the difference that excludes zero (paired by seed
+with a baseline run where every seed has one, else against the bar's number, and it says
+which), ahead on two datasets, an ablation, and the deciding run's config with its commit or
+command. The verdict lists what's missing: "Not yet: 1 more seed on Beauty and one more
+dataset." The Brief gains a Scoreboard finding with each row's lead verdict, a moved bar and
+what a paper still needs. Tests: the view's checklist, the interval, the Brief's finding.
+Unverified: the wording on a project that passes every point. Next: the literature scout.
+
+## Literature scout and experiment ledger
+
+To-dos #53 and #55. Scout the literature (Try next's button) starts the person's default agent
+in the side pane with the skill's new "Scouting the literature": read the papers' tables, add
+comparable rows to `runs/reference.json` with source, link and `added`, and write
+`runs/suggestions.json`. Cellix reads no web page. A suggestion carries no numbers: its
+reported number is its reference row's, and Compass works out what that would beat and the gain
+over your best. Plan a run makes it a to-do naming the paper and what it should beat, its
+description asking the run for `"idea": "<id>"`; a second press doesn't plan it twice. Ideas
+tried lists each suggestion and each idea a run names, with its runs and whether it held,
+measured from the results files or as the run records it (`outcome`). The catch-up's prompt now
+ends at the next `###`, so it doesn't run into the scouting steps. Tests: plan a run, the scout
+started with a stand-in agent whose files fill Try next, the prompt, the ledger. The tour's lumen
+is now on Amazon Beauty with a target, production and a suggestion: scenes 300-302 are new, and
+the research scenes scroll past the new sections to the table; they were read, and the ui-expert's
+review led to marks before the verdicts, rules between metrics and a spaced checklist. Unverified: a
+real agent's scouting run (its search quality and whether it keeps to comparable tables).
+Next: live numbers from remote runs.
+
+## Live numbers from runs training elsewhere
+
+To-do #56. A run with `runs/<name>/remote.json` is copied here by Compass's own thread, at most
+every two minutes, while it isn't finished: over SSH (`{"ssh": host, "path": folder}`, the
+person's SSH config, `BatchMode`, one connection printing the results and the history past what's
+here), or from SageMaker (`{"sagemaker": job, "region", "s3"}` through their `aws` CLI:
+`describe-training-job` for state, times and final metrics; the trainer's S3 `results.json` and
+`history.jsonl` for numbers as it goes). Only whole new history lines are appended; a remote
+history that doesn't continue the copy is left alone and said. Each pull is kept in
+`.cellix/compass-remote.json` and shown under the live number ("Copied from gpu-box 2 min
+ago"). Tests use stand-in `ssh` and `aws` programs that leave a mark. Unverified: a real SSH
+machine and a real SageMaker job; SageMaker's own mid-run metrics live in CloudWatch, which this
+doesn't read, so without S3 a job shows its state until it ends. Next: the lead's review.
