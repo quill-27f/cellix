@@ -8896,3 +8896,17 @@ could be wrong; the resolved path in New Workspace, since a full path at the
 row's end cut the row's own words short in a narrow palette, and it needs its own
 place (the input's hint, say) and a design pass; git and harness as two
 checkboxes, which the palette's rows don't have.
+
+## Review's list header and order
+
+The ui-expert found Review's list had its first file's fill directly under the header
+row (no air) and no line at the height of the editor's tab-strip line, and that its order
+(riskiest first) differed from Source Control's. The list's first heading now stands in a
+strip row (the tab colour) over a line as thick and at the same height as the front line
+under the editor's tab, with a row of air under it. With one agent or none, against the last
+commit, the files keep Source Control's order; the riskiest-first order stays for several
+agents' groups and for comparisons with a turn. Test
+`review_lists_files_in_source_controls_order_with_air_under_its_header`;
+`test_results_show_in_review` now looks two rows under TESTS, for the air. Pictures:
+`13-review`. Unverified: the order's effect on a long list with hidden test rows. Next:
+tour scenes for the queue, groups, evidence, Discarded and USAGE.

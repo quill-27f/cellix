@@ -35859,10 +35859,11 @@ mod tests {
         }));
         app.run(Command::OpenDiff);
         let grid = screen(&app);
+        // The first heading has a row of air under it, away from the header's line.
         let (x, y) = find(&grid, "TESTS");
-        assert!(grid.row_text(y + 1).contains("cargo test"));
-        assert!(grid.row_text(y + 1).contains("failed"));
-        app.handle(mouse(MouseKind::Left, x, y + 1));
+        assert!(grid.row_text(y + 2).contains("cargo test"));
+        assert!(grid.row_text(y + 2).contains("failed"));
+        app.handle(mouse(MouseKind::Left, x, y + 2));
         let text = screen(&app).text();
         assert!(text.contains("boom at line 3"), "{text}");
     }

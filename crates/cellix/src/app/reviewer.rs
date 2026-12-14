@@ -770,6 +770,36 @@ mod tests {
         assert!(!screen(&app).text().contains("both changed this file"));
     }
 
+    /// With one agent or none, Review's list keeps the files in Source Control's order, not
+    /// riskiest first, and a row of air stands between its header line and the first file.
+    #[test]
+    fn review_lists_files_in_source_controls_order_with_air_under_its_header() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("docs/guide.md"), "guide\n").unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        let grid = screen(&app);
+        let in_list = |y: u16| -> String { grid.row_text(y).chars().take(36).collect() };
+        let row = |name: &str| {
+            (0..grid.height())
+                .find(|y| in_list(*y).contains(name) && !in_list(*y).contains("CHANGES"))
+                .unwrap_or_else(|| panic!("no {name}:\n{}", grid.text()))
+        };
+        // Source Control's order: tracked changes, then new files, each by path. Ranking by
+        // risk would put src/main.rs before docs/guide.md.
+        let (queue, guide, main) = (row("queue.txt"), row("docs/guide.md"), row("src/main.rs"));
+        assert!(queue < guide && guide < main, "{}", grid.text());
+        // A row of air under the header: the first file is two rows below it.
+        let header = (0..grid.height())
+            .find(|y| in_list(*y).contains("CHANGES"))
+            .unwrap();
+        assert_eq!(queue, header + 2, "{}", grid.text());
+    }
+
     /// What an agent attached as proof of a turn stands in Review's list beside that turn's
     /// changes, with who attached it, and a press opens it; another turn's proof isn't there.
     #[test]
