@@ -271,7 +271,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 500
+SCENES_IN_ALL = 504
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -702,8 +702,32 @@ def scan_pdf(path, pages=1):
     pdf(path, [sheet] * pages)
 
 
+def run_pair(run, cwd, env, timeout, peer):
+    """Two independent terminal emulators on the same project and server. Keep
+    both attached until the shot, and count a failure of either as a miss."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    size, steps = peer
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = f"{folder}/a.txt", f"{folder}/b.txt"
+        other = f"{folder}/other.json"
+        with open(other, "w") as f:
+            json.dump([*steps, ["sync", "shot"]], f)
+
+        def start(script, text, partner, dimensions):
+            command = [*run[:3], script, *run[4:]]
+            settings = {**env, "TERM_SIZE": dimensions, "CELLIX_SCREEN_TEXT": text, "TERM_PEER": partner}
+            return pool.submit(subprocess.run, command, cwd=cwd, env=settings, timeout=timeout,
+                               capture_output=True, text=True)
+
+        first = start(run[3], a, b, env["TERM_SIZE"])
+        second = start(other, b, a, size)
+        results = [first.result(), second.result()]
+        return next((r for r in results if r.returncode), results[0])
+
+
 def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None, timeout=70,
-          expect=None, setup_for=(), cellix=False):
+          expect=None, setup_for=(), cellix=False, peer=None):
     """Runs one scene and writes `<name>.png` and `<name>.txt`, with `steps` run first. With
     `expect`, only once the screen says it.
 
@@ -734,6 +758,8 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     # A scene run only for what it leaves has its picture taken where nobody looks.
     shots = tempfile.mkdtemp(prefix="cx-setup") if setup else out
     script = [*steps, *waited, ["wait", 0.3], ["shot", f"{shots}/{name}.png"]]
+    if peer:
+        script.append(["sync", "shot"])
     # A picture from an earlier tour mustn't stand in for one this tour didn't take. One run
     # only as another's setup takes none, so its earlier picture stays: deleted here, w0-notes,
     # w0-api-server and w0-infra went from a tour when 142-inbox-find was taken again.
@@ -747,7 +773,9 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     # aren't restored into the next. Sessions need a host, whose socket needs a short path.
     own_cache = None if "XDG_CACHE_HOME" in extra else tempfile.mkdtemp(prefix="cx", dir="/tmp")
     if own_cache:
-        extra = {**extra, "XDG_CACHE_HOME": own_cache}
+        # A previous window's server can still be listening on this project's
+        # socket. Independent scenes need independent socket folders as well.
+        extra = {"TMPDIR": own_cache, **extra, "XDG_CACHE_HOME": own_cache}
     ours = os.path.realpath(cwd or ROOT) == os.path.realpath(ROOT) and not cellix
     said = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
     said.close()
@@ -801,7 +829,10 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         if ours:
             shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)
         try:
-            done = subprocess.run(run, cwd=cwd or ROOT, env=env, timeout=timeout, capture_output=True, text=True)
+            if peer:
+                done = run_pair(run, cwd or ROOT, env, timeout, peer)
+            else:
+                done = subprocess.run(run, cwd=cwd or ROOT, env=env, timeout=timeout, capture_output=True, text=True)
             missing = not setup and not os.path.exists(f"{shots}/{name}.png")
             if done.returncode or missing:
                 output = (done.stderr.strip() or done.stdout.strip()).splitlines()
@@ -829,7 +860,10 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             # the folder's consent to agents starting agents) changed what the second showed.
             subprocess.run(["pkill", "-9", "-f", own_cache])
             shutil.rmtree(own_cache, ignore_errors=True)
+            previous = own_cache
             own_cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+            if env.get("TMPDIR") == previous:
+                env["TMPDIR"] = own_cache
             env["XDG_CACHE_HOME"] = own_cache
     os.unlink(f.name)
     for left in (said.name, said.name[:-4] + ".new", said.name[:-4] + ".rows", said.name[:-4] + ".cols"):
@@ -850,6 +884,26 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         FAILED.append(name)
         note(name, why)
         print(f"FAILED {name}: {why}", flush=True)
+
+
+def two_clients(scratch):
+    """Both sizes see the edit and save question. Only one sees the context menu."""
+    ready = [["until", "A bounded queue"], ["sync", "open"]]
+    edit = [*ready, ["keys", "// Shared edit\r"], ["until", "Shared edit"]]
+    watch = [*ready, ["until", "Shared edit"]]
+    menu = [*edit, ["right", 60, 12], ["until", "Rename Symbol"], ["sync", "menu"]]
+    plain = [*watch, ["sync", "menu"], ["gone", "Rename Symbol"]]
+    save = [*edit, ["keys", CTRL("w")], ["until", "Save changes"]]
+    asked = [*watch, ["until", "Save changes"]]
+    for n, state, wide, small in [(322, "menu", menu, plain), (324, "save", save, asked)]:
+        for i, size, steps, peer in [(0, "160x44", wide, ("100x34", small)),
+                                      (1, "100x34", small, ("160x44", wide))]:
+            scene = f"{n + i}-two-clients-{state}-{'small' if i else 'wide'}"
+            if os.environ.get("TOUR_ONLY") and scene not in os.environ["TOUR_ONLY"].split(","):
+                continue
+            root = f"{scratch}/{scene}/queue"
+            project(root)
+            shoot(scene, steps, CODE_FILE, cwd=root, size=size, peer=peer)
 
 
 def server_notices(scratch):
@@ -3888,6 +3942,7 @@ with tempfile.TemporaryDirectory() as made:
     settings = [["click", *GEAR], ["until", "Changes apply"]]
 
     server_notices(scratch)
+    two_clients(scratch)
     workspaces(scratch)
     code_intelligence(scratch)
     install_card(scratch)

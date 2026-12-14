@@ -257,7 +257,8 @@ impl Held {
     fn chosen() -> Self {
         match std::env::var("CELLIX_SERVER").as_deref() {
             Ok("inproc") => Self::InProcess,
-            Ok("process") if cfg!(unix) => Self::Process,
+            Ok("local") => Self::Local,
+            _ if crate::broker::wanted() => Self::Process,
             _ => Self::Local,
         }
     }

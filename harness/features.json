@@ -12375,5 +12375,19 @@
     "title": "An agent’s question replaces its rejoined tab’s generic waiting mark and the bell counts it once",
     "test": "the_agents_question_replaces_the_waiting_mark_from_its_rejoined_tab",
     "passes": true
+  },
+  {
+    "id": "server-default-agent-open",
+    "milestone": 16,
+    "title": "By default an agent opening a file on Unix shows it in both terminal windows on the folder",
+    "test": "an_agent_opens_a_file_in_both_views_of_one_server",
+    "passes": true
+  },
+  {
+    "id": "server-shared-browser",
+    "milestone": 16,
+    "title": "Two terminals share one answering browser socket and closing the newer window leaves it in place",
+    "test": "pty_two_clients_share_the_same_browser_socket_until_both_leave",
+    "passes": true
   }
 ]

@@ -176,15 +176,7 @@ impl Screen {
         // once Compass loaded before the test looked. Git keeps their identity, for the tests
         // that commit. A test that names a home keeps its own.
         if !env.iter().any(|(name, _)| *name == "HOME") {
-            let home = format!("{}/home", test_cache(dir));
-            let _ = std::fs::create_dir_all(&home);
-            if let Some(real) = std::env::var_os("HOME") {
-                let config = Path::new(&real).join(".gitconfig");
-                if config.is_file() {
-                    command.env("GIT_CONFIG_GLOBAL", config);
-                }
-            }
-            command.env("HOME", home);
+            test_home(&mut command, dir);
         }
         let child = pty.slave.spawn_command(command).unwrap();
         let reader = pty.master.try_clone_reader().unwrap();
@@ -713,6 +705,18 @@ fn test_cache(dir: &Path) -> String {
     format!("{base}/cxt-{:x}", hasher.finish())
 }
 
+fn test_home(command: &mut CommandBuilder, dir: &Path) {
+    let home = format!("{}/home", test_cache(dir));
+    let _ = std::fs::create_dir_all(&home);
+    if let Some(real) = std::env::var_os("HOME") {
+        let config = Path::new(&real).join(".gitconfig");
+        if config.is_file() {
+            command.env("GIT_CONFIG_GLOBAL", config);
+        }
+    }
+    command.env("HOME", home);
+}
+
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hello.txt"), "hello from a file\n").unwrap();
@@ -995,6 +999,7 @@ fn expect_tiles(pixels: (u16, u16), reply: &[u8], tile_marker: &[u8]) {
     // size marker is for the plain path: give the binary a plain terminal.
     command.env("TERM", "xterm-256color");
     command.env("XDG_CACHE_HOME", test_cache(dir.path()));
+    test_home(&mut command, dir.path());
     command.cwd(dir.path());
     command.arg("hello.txt");
     let mut child = pty.slave.spawn_command(command).unwrap();
@@ -1216,6 +1221,7 @@ fn pty_follows_a_resize() {
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
     command.env("SHELL", "/bin/sh");
     command.env("XDG_CACHE_HOME", test_cache(dir.path()));
+    test_home(&mut command, dir.path());
     command.cwd(dir.path());
     let mut child = pty.slave.spawn_command(command).unwrap();
     let reader = pty.master.try_clone_reader().unwrap();
@@ -2317,6 +2323,18 @@ fn cli_reads_comments_over_socket() {
 #[test]
 #[cfg(unix)]
 fn an_agent_reaches_the_cellix_opened_last_on_its_folder() {
+    agent_opens_file(false);
+}
+
+/// With two views of the same workspace the agent's open reaches both.
+#[test]
+#[cfg(unix)]
+fn an_agent_opens_a_file_in_both_views_of_one_server() {
+    agent_opens_file(true);
+}
+
+#[cfg(unix)]
+fn agent_opens_file(shared: bool) {
     let dir = project();
     let open = || {
         std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
@@ -2325,17 +2343,24 @@ fn an_agent_reaches_the_cellix_opened_last_on_its_folder() {
             .output()
             .unwrap()
     };
-    let mut older = Screen::start(dir.path(), &["hello.txt"]);
+    // Clear the override so the shared case also proves the Unix default.
+    let mode = if shared { "" } else { "local" };
+    let env = [("CELLIX_SERVER", Path::new(mode))];
+    let mut older = Screen::start_with(dir.path(), &["hello.txt"], &env);
     older.wait_for("hello from a file");
-    let mut newer = Screen::start(dir.path(), &["hello.txt"]);
+    let mut newer = Screen::start_with(dir.path(), &["hello.txt"], &env);
     newer.wait_for("hello from a file");
     let opened = open();
     assert!(opened.status.success(), "{opened:?}");
     newer.wait_for("other contents");
-    assert!(
-        !older.contents().contains("other contents"),
-        "the older stayed as it was"
-    );
+    if shared {
+        older.wait_for("other contents");
+    } else {
+        assert!(
+            !older.contents().contains("other contents"),
+            "the older stayed as it was"
+        );
+    }
     newer.send(b"\x11");
     newer.wait_exit();
     // The older takes the folder back within a few seconds of the newer closing.
@@ -9810,6 +9835,17 @@ fn desktop_quit_flushes_the_result_before_the_pty_closes() {
 #[test]
 #[cfg(unix)]
 fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes() {
+    browser_in_two_windows("local");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_two_clients_share_the_same_browser_socket_until_both_leave() {
+    browser_in_two_windows("process");
+}
+
+#[cfg(unix)]
+fn browser_in_two_windows(mode: &str) {
     use std::io::{BufRead, BufReader};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::UnixStream;
@@ -9821,7 +9857,11 @@ fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes()
     let own = temp.path().join("tmp");
     std::fs::create_dir(&own).unwrap();
     std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let env = [("TMPDIR", own.as_path())];
+    let env = [
+        ("TMPDIR", own.as_path()),
+        ("CELLIX_APART", Path::new("session")),
+        ("CELLIX_SERVER", Path::new(mode)),
+    ];
     // The socket's file, once there: the only `*.browser.sock` in this run's temp folder.
     let socket = || -> Option<std::path::PathBuf> {
         let folder = std::fs::read_dir(&own)
@@ -9867,14 +9907,21 @@ fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes()
 
     let mut second = Screen::start_with(dir.path(), &["hello.txt"], &env);
     second.wait_for("hello from a file");
-    wait("the second window to take the socket", &|| {
-        inode(&path).is_some_and(|ino| ino != firsts)
-    });
+    if mode == "process" {
+        assert_eq!(inode(&path), Some(firsts));
+    } else {
+        wait("the second window to take the socket", &|| {
+            inode(&path).is_some_and(|ino| ino != firsts)
+        });
+    }
     assert!(hello(&path), "the second window answers");
 
     second.send(b"\x11"); // Ctrl+Q
     second.wait_exit();
-    // The newer window's closing took the file away; the older one gives it back.
+    if mode == "process" {
+        assert_eq!(inode(&path), Some(firsts));
+    }
+    // A local window takes its socket back. A server keeps answering throughout.
     let started = Instant::now();
     wait("the first window to take its socket back", &|| hello(&path));
     eprintln!("socket back after {:?}", started.elapsed());

@@ -159,6 +159,8 @@ pub struct Core {
     /// Since when no client has been attached, and whether the language servers rest.
     alone_since: Option<Instant>,
     resting: bool,
+    /// The last window went away. The next one finds out what survived.
+    returning: bool,
     /// Why it ended, once it has.
     ended: Option<ByeReason>,
     /// Connections and clients, shared with whatever hands connections over, which counts
@@ -193,6 +195,7 @@ impl Core {
             drawn_mark: None,
             alone_since: Some(Instant::now()),
             resting: false,
+            returning: false,
             ended: None,
             count: None,
         }
@@ -459,6 +462,9 @@ impl Core {
         // placeholder only once the first client has received its greeting.
         if self.clients.is_empty() {
             self.app.remove_view(previous);
+            if std::mem::take(&mut self.returning) {
+                self.app.welcome_back();
+            }
         }
         if self.resting {
             self.resting = false;
@@ -532,6 +538,7 @@ impl Core {
         }
         if self.clients.is_empty() && self.alone_since.is_none() {
             self.alone_since = Some(now);
+            self.returning = true;
         }
     }
 

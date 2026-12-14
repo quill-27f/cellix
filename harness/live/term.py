@@ -20,6 +20,7 @@ The script is a list of steps:
     ["tip", col, row, notches]   The wheel tipped sideways: to the right, or left when negative.
     ["paste", "text"]            ["resize", cols, rows]
     ["shot", "out.png"]          ["log", "label"]
+    ["sync", "stage"]            Keeps drawing until the other terminal reaches the same stage.
     ["until", "text"]            Waits until the screen says it, and fails the script if it never does.
     ["gone", "text"]             Waits until the screen no longer says it.
     ["until", "text", seconds]   Either, giving up after that long rather than 20 seconds.
@@ -426,6 +427,16 @@ def main():
         kind = step[0]
         if kind == "wait":
             pump(step[1])
+        elif kind == "sync":
+            # Both terminals must keep taking frames while their partner catches up.
+            with open(f"{TEXT}.{step[1]}", "w"):
+                pass
+            deadline = time.time() + 20
+            while not os.path.exists(f"{os.environ['TERM_PEER']}.{step[1]}"):
+                if not alive[0] or time.time() >= deadline:
+                    missed.append("other terminal missed " + step[1])
+                    return
+                pump(0.05)
         elif kind in ("until", "gone"):
             deadline = time.time() + (step[2] if len(step) > 2 else 20)
             while (step[1] in said()) == (kind == "gone") and alive[0]:

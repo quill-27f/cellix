@@ -13430,6 +13430,70 @@ impl App {
         }
     }
 
+    /// The first window back on a server that stayed up. A host may have died
+    /// meanwhile. Keep the live connections, including their terminal state.
+    pub(crate) fn welcome_back(&mut self) {
+        let folder = crate::hold::folder_of(self.workspace.root());
+        if let Some(first) = self.recover_stopped(&folder) {
+            self.dock.active = Some(first);
+            self.dock.open = true;
+            self.dock.front = Front::Session;
+            self.fit_dock();
+        }
+        let names: Vec<_> = self
+            .dock
+            .sessions
+            .iter()
+            .filter(|s| !s.exited && s.tabbed)
+            .map(Session::label)
+            .collect();
+        if names.is_empty() {
+            let unsaved = self.editors.iter().filter(|e| e.buffer.is_dirty()).count();
+            self.report_unsaved(unsaved);
+            let comments = self.comments.lock().map_or(0, |comments| comments.len());
+            if comments > 0 {
+                self.report_unsent(comments);
+            }
+        } else {
+            self.report_running(names);
+        }
+    }
+
+    fn report_running(&self, names: Vec<String>) {
+        let names = names.join(", ");
+        self.say(format!("{names} kept running while you were away"));
+    }
+
+    /// Reconcile records with existing tabs by host key. A host can die just
+    /// before the next attach, while its EOF is still on the way to the dock.
+    fn recover_stopped(&mut self, folder: &Path) -> Option<usize> {
+        let mut stopped = crate::hold::stopped(folder);
+        self.find_conversations(&mut stopped);
+        let mut first = None;
+        for record in stopped {
+            let existing = record.key().and_then(|key| {
+                self.dock
+                    .sessions
+                    .iter()
+                    .position(|s| s.kept_as().as_ref() == Some(&key))
+            });
+            if existing.is_some_and(|i| self.dock.sessions[i].stopped.is_some()) {
+                continue;
+            }
+            let size = self.session_size().unwrap_or((80, 24));
+            let mut session = Session::stopped(record, size, self.cell_size());
+            if let Some(i) = existing {
+                session.renamed = self.dock.sessions[i].renamed.take();
+                self.dock.sessions[i] = session;
+                first.get_or_insert(i);
+            } else {
+                first.get_or_insert(self.dock.sessions.len());
+                self.dock.sessions.push(session);
+            }
+        }
+        first
+    }
+
     /// Picks up what the last Cellix here left running, in tabs of the side pane.
     pub fn rejoin_sessions(&mut self) {
         let folder = crate::hold::folder_of(self.workspace.root());
@@ -13451,15 +13515,7 @@ impl App {
             }
         }
         // What stopped without finishing comes back as it was left, to resume or close.
-        let mut stopped = crate::hold::stopped(&folder);
-        self.find_conversations(&mut stopped);
-        let first_stopped = self.dock.sessions.len();
-        for record in stopped {
-            let size = self.session_size().unwrap_or((80, 24));
-            self.dock
-                .sessions
-                .push(Session::stopped(record, size, self.cell_size()));
-        }
+        let first_stopped = self.recover_stopped(&folder);
         // Tabs the person named have those names again.
         let kept = std::mem::take(&mut self.kept_names);
         for session in &mut self.dock.sessions {
@@ -13468,7 +13524,9 @@ impl App {
                 session.renamed = Some(name.clone());
             }
         }
-        if names.is_empty() && self.dock.sessions.len() > first_stopped {
+        if names.is_empty()
+            && let Some(first_stopped) = first_stopped
+        {
             self.dock.active = Some(first_stopped);
             self.dock.open = true;
             self.dock.front = Front::Session;
@@ -13480,8 +13538,7 @@ impl App {
             self.dock.open = true;
             self.dock.front = Front::Session;
             self.fit_dock();
-            let names = names.join(", ");
-            self.say(format!("{names} kept running while you were away"));
+            self.report_running(names);
         }
         // The tab that was in front when the last run ended is in front again, an agent's
         // chat rather than whichever terminal sorts last.
@@ -19656,13 +19713,17 @@ impl App {
         }
         // What came back is what's kept, so nothing is written until something changes.
         self.kept_state.set(self.state_mark());
+        self.report_unsaved(unsaved);
+        unsaved
+    }
+
+    fn report_unsaved(&self, unsaved: usize) {
         if unsaved > 0 {
             let files = if unsaved == 1 { "file" } else { "files" };
             self.say(format!(
                 "Unsaved edits to {unsaved} {files} are back as you left them"
             ));
         }
-        unsaved
     }
 
     /// The documents with Track Changes on, kept beside the project's sessions so it stays as
@@ -19743,6 +19804,10 @@ impl App {
         if let Ok(mut comments) = self.comments.lock() {
             comments.extend(kept);
         }
+        self.report_unsent(count);
+    }
+
+    fn report_unsent(&self, count: usize) {
         self.say(format!(
             "{count} comment{} from last time still waiting for an agent",
             if count == 1 { "" } else { "s" }

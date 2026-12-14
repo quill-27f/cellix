@@ -3998,8 +3998,17 @@ for each half-second tick. When the workspace bar takes or gives a row, the wind
 waits for a frame at the new size before showing the new layout. When a layer covers
 the workspace, the server draws just the status bar on a clear background.
 
-With `CELLIX_SERVER=process` on Unix a terminal joins the folder's server or starts
-one. The window reports a compatible version difference once in the status bar.
+On Unix a terminal joins the folder's server or starts one by default. Windows,
+`--wait` and `CELLIX_NO_BROKER=1` keep a local workspace. `CELLIX_SERVER=local`
+selects the previous terminal path for this release. If a server can't be
+reached, the window opens locally and says why.
+
+One server answers terminal-browser for both windows. An agent opening a file
+changes the shared tab in both. The first window back after a disconnect sees
+what stayed running, what edits or comments are waiting and which lost hosts
+left conversations to resume. Live terminals keep their connections.
+
+The window reports a compatible version difference once in the status bar.
 An incompatible major waits for Restart Workspace. Only that choice asks the server
 to write its state and step down with hosted sessions running. Files requested at
 launch open when the replacement accepts the window.
