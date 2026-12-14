@@ -1349,6 +1349,83 @@ def stop_and_resume(scratch):
     shutil.rmtree(cache, ignore_errors=True)
 
 
+def handoff_machines(scratch):
+    """Another machine of the person's, stood in for: `ssh` that runs what it's given under a
+    home of its own (`build-box`), with a copy of the project, Cellix as built and a stand-in
+    Claude Code there. Gives the project here, the PATH here, and the other home."""
+    relay = f"{scratch}/relay"
+    os.makedirs(f"{relay}/src", exist_ok=True)
+    with open(f"{relay}/src/relay.rs", "w") as f:
+        f.write("/// Passes each message on, in order.\npub fn relay(messages: &[String]) {}\n")
+    with open(f"{relay}/PLAN.md", "w") as f:
+        f.write("# Retry failed sends\n\n## Steps\n\n1. Keep each failed message with its "
+                "attempt count.\n2. Retry after 1, 4 and 16 seconds, then give up and log it.\n"
+                "3. Test a send that fails twice, then lands.\n")
+    git(relay, "init", "-q", "-b", "main")
+    git(relay, "add", "-A")
+    git(relay, "commit", "-qm", "First")
+    other = tempfile.mkdtemp(prefix="cxr", dir="/tmp")
+    os.makedirs(f"{other}/dev")
+    subprocess.run(["git", "clone", "-q", relay, f"{other}/dev/relay"], check=True)
+    os.makedirs(f"{other}/bin")
+    with open(f"{other}/bin/claude", "w") as f:
+        f.write("#!/bin/sh\nprintf 'Claude Code (stand-in) on build-box\\n\\n'\n"
+                "printf '  Reading .cellix/plans/001.md\\n  Editing src/relay.rs\\n'\n"
+                "echo '// Retried after 1, 4 and 16 seconds.' >> src/relay.rs\nexec sleep 600\n")
+    os.chmod(f"{other}/bin/claude", 0o755)
+    tools = f"{scratch}/handoff-bin"
+    os.makedirs(tools, exist_ok=True)
+    path = f"{other}/bin:{os.path.dirname(binary)}:/usr/bin:/bin"
+    with open(f"{tools}/ssh", "w") as f:
+        f.write("#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o|-l|-p|-i) shift 2 ;; -*) shift ;; "
+                "*) break ;; esac; done\ndest=$1; shift\n"
+                "[ \"$dest\" = build-box ] || { echo \"ssh: connect to host $dest: timed out\" >&2; exit 255; }\n"
+                f"exec env -i HOME='{other}' PATH='{path}' XDG_CACHE_HOME='{other}/.cache' "
+                "TERM=\"${TERM:-dumb}\" SHELL=/bin/sh CELLIX_MACHINE=build-box sh -c \"$*\"\n")
+    os.chmod(f"{tools}/ssh", 0o755)
+    os.makedirs(f"{HOME}/.ssh", exist_ok=True)
+    with open(f"{HOME}/.ssh/config", "w") as f:
+        f.write("Host build-box\n  HostName 10.0.0.9\n\nHost gpu-rig\n  HostName 10.0.0.12\n")
+    return relay, f"{tools}:{os.environ['PATH']}", other
+
+
+def handoff_scenes(scratch):
+    """An approved plan sent to run on another machine: the plan's bar with Run on… beside
+    Approve, the machines it lists, the agent there in a tab here named with the machine, the
+    tab's menu with Review Changes from it and Move to This Machine, and the tab after Cellix opened again,
+    not connected, to reconnect."""
+    names = ["300-plan-run-on", "301-plan-run-on-menu", "302-agent-on-machine",
+             "303-agent-on-machine-menu", "304-not-connected"]
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(n in only.split(",") for n in names):
+        return
+    relay, path, other = handoff_machines(scratch)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": path}}
+    waiting = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
+               ["until", "Run on…"], ["wait", 0.6]]
+    shoot("300-plan-run-on", waiting, "src/relay.rs", cwd=relay, size="150x44", **space)
+    menu = [*waiting, ["click", *ON("Run on…")], ["until", "gpu-rig"], ["wait", 0.4]]
+    shoot("301-plan-run-on-menu", menu, "src/relay.rs", cwd=relay, size="150x44", **space)
+    sent = [*menu, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
+            ["until", "build-box · Cl"], ["wait", 0.6]]
+    later = ["303-agent-on-machine-menu", "304-not-connected"]
+    shoot("302-agent-on-machine", sent, "src/relay.rs", cwd=relay, size="150x44",
+          setup_for=later, **space)
+    shoot("303-agent-on-machine-menu",
+          [["wait", 1.0], ["until", "build-box · Cl"], ["right", *ON("build-box · Cl")],
+           ["until", "Move to This Machine"], ["wait", 0.4]],
+          "src/relay.rs", cwd=relay, size="150x44", setup_for=["304-not-connected"], **space)
+    # The tab's own host goes, as at a restart: Cellix opened again offers to reconnect.
+    subprocess.run(["pkill", "-9", "-f", f"session-host {cache}"])
+    shoot("304-not-connected", [["wait", 1.0], ["until", "Not connected to build-box"]],
+          "src/relay.rs", cwd=relay, size="150x44", expect="Reconnect", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    subprocess.run(["pkill", "-9", "-f", other])
+    shutil.rmtree(cache, ignore_errors=True)
+    shutil.rmtree(other, ignore_errors=True)
+
+
 def agent_tabs(scratch):
     """Agents in the side pane, each tab with its program's mark, the name its own title gives
     it, and what it's doing: working, asking, done while behind another tab, or nothing. The
@@ -3564,6 +3641,7 @@ with tempfile.TemporaryDirectory() as made:
     transcripts(scratch)
     agent_tabs(scratch)
     stop_and_resume(scratch)
+    handoff_scenes(scratch)
     side_pane_left(scratch)
     agent_names(scratch)
     agent_in_terminal(scratch)

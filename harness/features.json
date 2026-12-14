@@ -11632,5 +11632,19 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "plan-run-on-machine",
+    "milestone": 15,
+    "title": "Run on… beside Approve sends the waiting plan to one of the person's machines: the agent starts there in the project's folder on the plan, a tab here named with the machine shows it over SSH and reconnects after a restart, the agent here is told not to do it, and Review Changes from the machine reads what it changed as a commit",
+    "test": "a_plan_runs_on_another_machine_from_where_it_was_approved",
+    "passes": true
+  },
+  {
+    "id": "plan-send-command",
+    "milestone": 15,
+    "title": "cellix plan send <machine> runs the last approved plan there, and says plainly when the machine lacks the folder or the branch, has it on another branch, or can't be reached, starting nothing",
+    "test": "plan_send_runs_the_approved_plan_there_or_says_why_not",
+    "passes": true
   }
 ]

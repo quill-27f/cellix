@@ -228,6 +228,26 @@ pub struct Member {
     pub parent: Option<String>,
     #[serde(default)]
     pub outlive: bool,
+    /// Where it really runs, when that's another machine: this tab only shows it, over SSH.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<Away>,
+}
+
+/// An agent running on another of the person's machines, which a tab here shows over SSH: the
+/// machine as the person named it, how SSH reaches it, and where the agent's host is there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Away {
+    pub machine: String,
+    pub destination: String,
+    /// The project's folder there, whole.
+    pub folder: String,
+    /// Its host's socket there.
+    pub socket: String,
+    /// The checkpoint taken there before the agent began, which its changes are read against.
+    pub base: String,
+    /// `claude`, `codex` or `gemini`.
+    pub program: String,
 }
 
 /// The job kept beside a host's socket, which says what it runs and how it stands.
@@ -374,7 +394,12 @@ impl Activity {
 /// What's running, or waiting to be resumed, for a project.
 pub fn activity(project: &Path) -> Activity {
     let folder = folder_of(project);
-    let stopped = stopped(&folder).into_iter().map(|s| s.job.name).collect();
+    // A tab that only showed an agent on another machine didn't stop what it showed.
+    let away = |s: &Stopped| s.job.member.as_ref().is_some_and(|m| m.away.is_some());
+    let stopped = (stopped(&folder).into_iter())
+        .filter(|s| !away(s))
+        .map(|s| s.job.name)
+        .collect();
     let running = left_running(&folder)
         .into_iter()
         .map(|(name, _)| name)

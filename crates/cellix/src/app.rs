@@ -79,6 +79,7 @@ mod context_drop;
 mod focus;
 mod gitops;
 mod glance;
+mod handoff_ui;
 mod layer;
 pub(crate) mod layouts;
 mod links;
@@ -292,7 +293,11 @@ const CONFIRM_WIDTH: u16 = 56;
 const STOPPED_CARD_ROWS: u16 = 5;
 /// At most this many lines of detail.
 const STOPPED_DETAIL_LINES: usize = 3;
-const PLAN_BAR_WIDTH: u16 = 48;
+/// Wide enough for the count of comments and three buttons, each as its words need.
+const PLAN_BAR_WIDTH: u16 = 62;
+const PLAN_APPROVE: &str = "Approve";
+/// Approves the plan to be carried out on another of the person's machines.
+const PLAN_RUN_ON: &str = "Run on…";
 /// How round a sheet's corners are, and the columns of the frame between two sheets.
 const SHEET_RADIUS: u8 = 28;
 const SHEET_GAP: u16 = 1;
@@ -1982,6 +1987,11 @@ pub struct App {
     not_now: Vec<String>,
     /// The language being installed from its offer, and how that went.
     offer_install: Option<(&'static str, std::sync::mpsc::Receiver<String>)>,
+    /// Work going to or coming from another machine over SSH, each what to do here once it's
+    /// done (`handoff_ui`).
+    handoffs: Vec<std::sync::mpsc::Receiver<handoff_ui::Done>>,
+    /// The machines work can go to, in place of those the person's files name: a test's.
+    known_machines: Option<Vec<crate::handoff::Machine>>,
     /// A language whose install from its offer failed, and why, which the card says.
     offer_failed: Option<(&'static str, String)>,
     /// What each offered server's Install does on this machine, by its place in `SERVERS`.
@@ -2405,6 +2415,8 @@ impl App {
             missing_servers: HashMap::new(),
             not_now: Vec::new(),
             offer_install: None,
+            handoffs: Vec::new(),
+            known_machines: None,
             offer_failed: None,
             offer_plans: HashMap::new(),
             server_install: None,
@@ -4235,7 +4247,7 @@ impl App {
                 .is_some_and(|home| crate::vscode_import::find(&home).is_some());
         }
         self.poll_transfer();
-        let turns = self.poll_all_turns() | self.poll_source_search();
+        let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
         self.fit_pdf_tabs();
         let mut pdf = false;
         for editor in &mut self.editors {
@@ -11801,25 +11813,7 @@ impl App {
             Command::ReceiveFiles => self.receive_files(),
             Command::SaveReview => self.ask_where_to_save_review(),
             Command::ApprovePlan => {
-                let path = self.plan.as_ref().map(|p| p.path.as_path());
-                let edited = self
-                    .editors
-                    .iter()
-                    .find(|e| path.is_some() && e.buffer.path() == path && e.buffer.is_dirty())
-                    .map(|e| e.buffer.text());
-                // Comments made before approving go with the plan, so the agent has them
-                // before the work, not after it.
-                let notes = path.map(|p| self.plan_notes(p)).unwrap_or_default();
-                let edited = if notes.is_empty() {
-                    edited
-                } else {
-                    let plan =
-                        edited.or_else(|| path.and_then(|p| std::fs::read_to_string(p).ok()));
-                    Some(format!(
-                        "{}\n\n## Reviewer notes\n\n{notes}",
-                        plan.unwrap_or_default().trim_end()
-                    ))
-                };
+                let edited = self.plan_as_approved();
                 self.finish_plan(Decision::Approve(edited));
             }
             Command::SendBackPlan => {
@@ -13297,6 +13291,10 @@ impl App {
         if !session.can_outlive() || !session.agent() || session.stopped.is_some() {
             return false;
         }
+        // One on another machine runs on there: its tab comes back to reconnect to it.
+        if session.away().is_some() {
+            return true;
+        }
         let word = session
             .socket()
             .and_then(|socket| std::fs::read(socket.with_extension("agent")).ok())
@@ -14120,6 +14118,16 @@ impl App {
             .as_ref()
             .and_then(|a| self.resume_args_for(name, &a.session))
             .is_some();
+        let away = stopped.job.member.as_ref().and_then(|m| m.away.as_ref());
+        // What stopped here is only the tab showing it: the agent runs on there.
+        if let Some(away) = away {
+            let machine = &away.machine;
+            return Some((
+                format!("Not connected to {machine}"),
+                format!("{name} is still running on {machine}. Reconnect to see it here."),
+                vec![("Reconnect", Revive::Resume), ("Close Tab", Revive::Close)],
+            ));
+        }
         let (detail, buttons) = if resumable {
             (
                 "The conversation is saved. Resume picks it up where it left off; nothing \
@@ -14329,6 +14337,22 @@ impl App {
             return;
         }
         let job = &stopped.job;
+        // A tab showing an agent on another machine connects to it again.
+        let away = job.member.as_ref().and_then(|m| m.away.clone());
+        if let Some(away) = away {
+            let count = self.dock.sessions.len();
+            self.open_away_tab(&job.name, away);
+            if self.dock.sessions.len() > count {
+                let started = self.dock.sessions.remove(count);
+                let at = index.min(count);
+                self.dock.sessions.insert(at, started);
+                self.dock.active = Some(at);
+                self.dock.splits = previous;
+                self.dock.splits.replace(key, &self.dock.sessions[at]);
+                self.fit_dock();
+            }
+            return;
+        }
         let program = crate::agents::program_of(&job.name);
         let (name, env, mut launch) = match program {
             Some(program) => {
@@ -14377,11 +14401,13 @@ impl App {
     }
 
     /// How many sessions here stopped without finishing.
+    /// A tab only showing an agent on another machine isn't counted: what it shows didn't
+    /// stop, and its card's Reconnect is the one way back.
     pub fn stopped_count(&self) -> usize {
         self.dock
             .sessions
             .iter()
-            .filter(|s| s.stopped.is_some())
+            .filter(|s| s.stopped.as_ref().is_some_and(|r| !away_record(r)))
             .count()
     }
 
@@ -16209,12 +16235,33 @@ impl App {
             .collect()
     }
 
+    /// The waiting plan as approving it now would leave it: its text where it was edited, and
+    /// the comments made on it after it, so the agent has them before the work, not after it.
+    /// None where it stands as the agent sent it.
+    pub(super) fn plan_as_approved(&self) -> Option<String> {
+        let path = self.plan.as_ref().map(|p| p.path.as_path());
+        let edited = self
+            .editors
+            .iter()
+            .find(|e| path.is_some() && e.buffer.path() == path && e.buffer.is_dirty())
+            .map(|e| e.buffer.text());
+        let notes = path.map(|p| self.plan_notes(p)).unwrap_or_default();
+        if notes.is_empty() {
+            return edited;
+        }
+        let plan = edited.or_else(|| path.and_then(|p| std::fs::read_to_string(p).ok()));
+        Some(format!(
+            "{}\n\n## Reviewer notes\n\n{notes}",
+            plan.unwrap_or_default().trim_end()
+        ))
+    }
+
     /// Keeps an approved plan with the project: the agent's copy goes when the session does,
     /// and it's what the work gets checked against.
-    fn keep_plan(&self, path: &Path, decision: &Decision) -> Option<PathBuf> {
-        let text = match decision {
-            Decision::Approve(Some(edited)) => edited.clone(),
-            _ => std::fs::read_to_string(path).unwrap_or_default(),
+    fn keep_plan(&self, path: &Path, edited: Option<&str>) -> Option<PathBuf> {
+        let text = match edited {
+            Some(edited) => edited.to_string(),
+            None => std::fs::read_to_string(path).unwrap_or_default(),
         };
         let folder = self.workspace.root().join(".cellix/plans");
         let count = std::fs::read_dir(&folder).map_or(0, Iterator::count);
@@ -16254,12 +16301,23 @@ impl App {
 
     /// Answers the waiting agent and closes the plan.
     fn finish_plan(&mut self, decision: Decision) {
+        let approved = match &decision {
+            Decision::Approve(edited) => Some(edited.clone()),
+            _ => None,
+        };
+        self.finish_plan_as(decision, approved);
+    }
+
+    /// `finish_plan`, keeping the plan as approved where `approved` says it was, with its
+    /// text where it was edited: a plan sent to run elsewhere is approved, though the agent
+    /// here is told not to carry it out.
+    pub(super) fn finish_plan_as(&mut self, decision: Decision, approved: Option<Option<String>>) {
         let Some(plan) = self.plan.take() else {
             self.say("No plan is waiting for review");
             return;
         };
-        if matches!(decision, Decision::Approve(_)) {
-            let kept = self.keep_plan(&plan.path, &decision);
+        if let Some(edited) = approved {
+            let kept = self.keep_plan(&plan.path, edited.as_deref());
             self.settle_plan_threads(&plan.path, kept.as_deref());
         }
         let _ = plan.reply.send(decision);
@@ -18483,6 +18541,9 @@ impl App {
             Request::Pane(_) => {}
             Request::Team { asked, reply } => self.team_call(asked, reply),
             Request::Broker(note) => self.broker_note(note),
+            Request::Remote { started, shown } => {
+                let _ = shown.send(self.show_remote_request(&started));
+            }
             Request::Agent(mut event) => {
                 // Hooks name an agent as its tab is named.
                 event.agent = crate::agents::tab_name(&event.agent).to_string();
@@ -21838,6 +21899,10 @@ impl App {
             MenuAction::StartListedRole(index) => self.press_role(index),
             MenuAction::DeleteRole(path) => self.ask_delete_role(path),
             MenuAction::ReviewWith(program) => self.review_with(&program),
+            MenuAction::RunOn(machine) => self.run_plan_on(&machine),
+            MenuAction::MoveTo(index, machine) => self.move_to_machine(index, &machine),
+            MenuAction::MoveHere(index) => self.move_here(index),
+            MenuAction::ReviewAway(index) => self.review_away(index),
             MenuAction::SetUpAgents => {
                 if self.settings_page.is_none() {
                     self.run(Command::OpenSettings);
@@ -25568,41 +25633,58 @@ impl App {
             count => format!("{count} comments"),
         };
         grid.label(bar.x + 2, y, &words, base, bar.right());
-        let ((approve_cells, approve), (back_cells, back)) = self.plan_buttons();
-        let (approve_cells, back_cells) = (approve_cells.as_str(), back_cells.as_str());
         let lit = |x: u16, cells: &str, fill: Rgb| {
-            let spot = Rect::new(x, y, cells.len() as u16, 1);
+            let spot = Rect::new(x, y, cells.chars().count() as u16, 1);
             if self.hover.is_some_and(|h| spot.contains(h.0, h.1)) {
                 theme.quiet_button(fill)
             } else {
                 fill
             }
         };
-        let back_fill = lit(back, back_cells, theme.quiet_button(theme.popup));
-        let approve_fill = lit(approve, approve_cells, theme.button);
-        grid.button(back, y, back_cells, "Send back", back_fill, secondary);
-        grid.button(approve, y, approve_cells, "Approve", approve_fill, primary);
+        for (label, cells, x) in self.plan_buttons() {
+            if label == PLAN_APPROVE {
+                let fill = lit(x, &cells, theme.button);
+                grid.button(x, y, &cells, label, fill, primary);
+            } else {
+                let fill = lit(x, &cells, theme.quiet_button(theme.popup));
+                grid.button(x, y, &cells, label, fill, secondary);
+            }
+        }
     }
 
-    /// The plan bar's two buttons, as (Approve, Send back), each its cells and its column:
-    /// Approve two columns in from the bar's end, as the bar's words are from its start.
-    fn plan_buttons(&self) -> ((String, u16), (String, u16)) {
+    /// The plan bar's buttons as (label, cells, column), from its end: Approve two columns in
+    /// from the bar's end, as the bar's words are from its start, then Run on…, which approves
+    /// it to be carried out on another machine, then Send back.
+    pub(super) fn plan_buttons(&self) -> Vec<(&'static str, String, u16)> {
         let bar = self.plan_bar();
-        let approve = measures::button_cells("Approve", &*self.measure);
-        let back = measures::button_cells("Send back", &*self.measure);
-        let width = |cells: &str| cells.chars().count() as u16;
-        let approve_x = bar.right().saturating_sub(width(&approve) + 2);
-        let back_x = approve_x.saturating_sub(width(&back) + BUTTON_GAP);
-        ((approve, approve_x), (back, back_x))
+        let mut end = bar.right().saturating_sub(2);
+        let mut buttons = Vec::new();
+        for label in [PLAN_APPROVE, PLAN_RUN_ON, "Send back"] {
+            let cells = measures::button_cells(label, &*self.measure);
+            let x = end.saturating_sub(cells.chars().count() as u16);
+            buttons.push((label, cells, x));
+            end = x.saturating_sub(BUTTON_GAP);
+        }
+        buttons
     }
 
     fn click_plan_bar(&mut self, x: u16) {
-        let ((approve_cells, approve), (back_cells, back)) = self.plan_buttons();
-        let width = |cells: &str| cells.chars().count() as u16;
-        if x >= approve && x < approve + width(&approve_cells) {
-            self.run(Command::ApprovePlan);
-        } else if x >= back && x < back + width(&back_cells) {
-            self.run(Command::SendBackPlan);
+        // While the plan is on its way to another machine, it isn't answered again here.
+        if self.handing_off() {
+            return;
+        }
+        let hit = self
+            .plan_buttons()
+            .into_iter()
+            .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+        match hit.map(|(label, _, at)| (label, at)) {
+            Some((PLAN_APPROVE, _)) => self.run(Command::ApprovePlan),
+            Some((PLAN_RUN_ON, at)) => {
+                let y = self.plan_bar().y;
+                self.show_run_on_menu((at, y));
+            }
+            Some(_) => self.run(Command::SendBackPlan),
+            None => {}
         }
     }
 
@@ -28708,6 +28790,11 @@ enum Revive {
     Close,
     /// Every session here that stopped, resumed at once rather than tab by tab.
     All,
+}
+
+/// Whether a stopped tab only showed an agent that runs on another machine.
+fn away_record(record: &crate::hold::Stopped) -> bool {
+    record.job.member.as_ref().is_some_and(|m| m.away.is_some())
 }
 
 /// This machine's name as people know it, without its domain. `CELLIX_MACHINE` names it
@@ -36117,6 +36204,55 @@ mod tests {
         app.handle(mouse(MouseKind::Left, x + 1, y));
         assert_eq!(decision.try_recv(), Ok(Decision::Approve(None)));
         assert!(!screen(&app).text().contains("step one"), "the plan closes");
+    }
+
+    /// Run on… stands between Send back and Approve, and lists the person's machines over the
+    /// bar, by name, with how SSH reaches one where that isn't its name, the bar's buttons
+    /// still in view. Opening it answers nothing; with no machines, its one row says where
+    /// they come from.
+    #[test]
+    fn run_on_lists_the_machines_over_the_plans_bar() {
+        use crate::handoff::Machine;
+        let (dir, mut app) = project();
+        let decision = pending_plan(&dir, &mut app);
+        app.pretend_machines(vec![
+            Machine {
+                name: "build-box".into(),
+                destination: "build-box".into(),
+            },
+            Machine {
+                name: "GPU rig".into(),
+                destination: "dev@10.0.0.7".into(),
+            },
+        ]);
+        let grid = screen(&app);
+        let (back, row) = find(&grid, SEND_BACK);
+        let (run, run_row) = find(&grid, "[Run on…]");
+        let (approve, _) = find(&grid, APPROVE);
+        assert!(
+            back < run && run < approve && row == run_row,
+            "{back} {run} {approve}"
+        );
+        app.handle(mouse(MouseKind::Left, run + 1, run_row));
+        let grid = screen(&app);
+        let text = grid.text();
+        assert!(text.contains("dev@10.0.0.7"), "{text}");
+        let (_, first) = find(&grid, "build-box");
+        let (_, second) = find(&grid, "GPU rig");
+        assert!(
+            first < second && second < run_row - 1,
+            "over the bar: {text}"
+        );
+        assert!(text.contains(APPROVE), "the bar stays in view: {text}");
+        assert!(decision.try_recv().is_err(), "nothing answered yet");
+
+        let (dir, mut app) = project();
+        let _decision = pending_plan(&dir, &mut app);
+        app.pretend_machines(Vec::new());
+        let (run, run_row) = find(&screen(&app), "[Run on…]");
+        app.handle(mouse(MouseKind::Left, run + 1, run_row));
+        let text = screen(&app).text();
+        assert!(text.contains("No machines yet"), "{text}");
     }
 
     #[test]

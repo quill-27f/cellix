@@ -920,12 +920,35 @@ impl Session {
     /// "Claude Code" (the user, 20 November).
     pub fn label(&self) -> String {
         let (whole, fallback) = self.named();
-        if fallback { short_name(&whole) } else { whole }
+        self.with_machine(if fallback { short_name(&whole) } else { whole })
     }
 
     /// Its tab's name uncut, which its tip shows where the tab shows less.
     pub fn whole_label(&self) -> String {
-        self.named().0
+        self.with_machine(self.named().0)
+    }
+
+    /// Where it runs on another machine, the tab says which before its name, unless the person
+    /// named it: an agent there and one here would read alike. First, so a tab cut short keeps
+    /// it.
+    fn with_machine(&self, name: String) -> String {
+        let away = self
+            .member
+            .as_ref()
+            .and_then(|m| m.away.as_ref())
+            .or_else(|| {
+                let stopped = self.stopped.as_ref()?;
+                stopped.job.member.as_ref()?.away.as_ref()
+            });
+        match away {
+            Some(away) if self.renamed.is_none() => format!("{} · {name}", away.machine),
+            _ => name,
+        }
+    }
+
+    /// The machine it runs on, where that's another.
+    pub fn away(&self) -> Option<&crate::hold::Away> {
+        self.member.as_ref()?.away.as_ref()
     }
 
     /// Its tab's name whole, and whether it's one an agent with no title of its own goes by,

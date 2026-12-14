@@ -636,6 +636,17 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
     "'/// Returned when the q' left of a line": 4
   },
+  "300-plan-run-on": {
+    "'▪ PLAN.md' right of a line": 7,
+    "'◍ ◎' below a line": 4
+  },
+  "301-plan-run-on-menu": {
+    "'◍ ◎' below a line": 4
+  },
+  "303-agent-on-machine-menu": {
+    "'Ed' left of a line": 4,
+    "'Re' left of a line": 4
+  },
   "31-hover-palette": {
     "''t outrun its c' left of a line": 1,
     "'•' above a line": 4,

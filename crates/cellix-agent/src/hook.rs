@@ -844,19 +844,22 @@ fn review_plan(roots: &[PathBuf], input: &Value, plan: &str) -> Option<(String, 
         let (title, why) = plan_words(approved);
         capture(roots, input, ("plan", &title, &why));
     }
+    // Approved and sent to another machine to carry out: approved in the log, but this agent
+    // is told, as a plan sent back is, not to do it here.
+    let elsewhere = verdict == "elsewhere";
     // An approved plan is done with, so the next one the session sends starts at version one.
-    let kept = if verdict == "approve" {
+    let kept = if verdict == "approve" || elsewhere {
         put_versions_away(&folder).ok().flatten()
     } else {
         None
     };
-    if matches!(verdict, "approve" | "send-back") {
+    if matches!(verdict, "approve" | "send-back" | "elsewhere") {
         log(
             roots,
             &Event::Answer {
                 at: tasks::now(),
                 file,
-                approved: verdict == "approve",
+                approved: verdict == "approve" || elsewhere,
                 note: if verdict == "approve" {
                     String::new()
                 } else {
@@ -865,6 +868,9 @@ fn review_plan(roots: &[PathBuf], input: &Value, plan: &str) -> Option<(String, 
                 kept: kept.map(|k| k.display().to_string()),
             },
         );
+    }
+    if elsewhere {
+        return Some(("send-back".to_string(), text));
     }
     Some((verdict.to_string(), text))
 }

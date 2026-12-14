@@ -2953,6 +2953,46 @@ this workspace", with Close Here Only first and Stop Everywhere as the explicit 
 from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
 
+### Work on another machine
+
+Plan locally, execute remotely, as Anthropic advises for Claude Code: an approved plan can be
+carried out on another of the person's machines (to-do #32, decided 14 December 2026). The
+machines are those Cellix Desktop saves as SSH, with the account a saved login uses, and the
+hosts `~/.ssh/config` names; or anything SSH takes, typed. Vitrine consoles and Desktop's
+password logins aren't offered: every crossing is SSH in batch mode with the person's keys, never
+a password Cellix holds (`handoff.rs`).
+
+A crossing is one SSH connection that runs the other machine's own Cellix, found on its PATH or
+where installs put it (Desktop's own among them), new enough to take work (127 and 126 say
+"isn't installed" and "is older"): `cellix handoff receive`. One line of JSON goes first, the
+work: the folder as `~/…` where it's under home, the branch and commit, the agent, the plan, a
+session to resume and the files that follow. The other side checks the folder, the branch
+(checked out, or it says to switch, or that it hasn't the branch) and the agent before it reads
+any file, and says when it lacks the commit, which doesn't stop it. It then writes the plan into
+`.cellix/plans` there, takes a checkpoint, and starts the agent under a host of its own in that
+folder's sessions, exactly as a side pane would, so a Cellix opened there (Desktop's channel, or a
+terminal over SSH) shows the same agent. It answers with one line marked `cellix-handoff ` and
+JSON, so a login's banner is never read as the answer, and every refusal is words to show as
+they are.
+
+Run on… stands between Send back and Approve on the plan's bar, one press, and lists the
+machines over the bar. Only once the agent has started there is the plan answered: approved in
+the task log and kept in `.cellix/plans` here, and the agent here told, as a plan sent back is,
+that it went elsewhere and not to do it (`Decision::Elsewhere`, `elsewhere` on the socket, which
+the hooks log as approved and answer as `send-back`). Refused, the plan still waits. `cellix plan
+send <machine> [--agent …] [file]` does the same from a terminal for the plan approved last.
+
+The agent there has a tab here whose program is `ssh -tt … cellix attach <socket>`, in a loop that
+tries again five seconds after SSH's own failure (255) and stops on the viewer's answer: a viewer
+of the host as a Cellix there would be, the terminal raw, its size followed, what's typed sent
+through. The tab's member carries `away` (machine, SSH destination, folder, socket, the checkpoint
+before it began), so it's named machine first ("build-box · Claude Code"), which a tab cut short
+keeps; Stop and Quit, or a restart here, stops only the viewer, and the tab comes back as "Not
+connected to build-box" with Reconnect and Close Tab, not counted among what stopped (no Resume at the foot, no "stopped" on the tile): what it shows never stopped. Review Changes from the machine has the far Cellix commit
+the folder as it stands with the checkpoint as its parent (`refs/cellix/away/latest`), fetches it
+with git over the same SSH, and opens it in Review as a commit, read only: the agent's changes as
+any agent's, without touching the working tree here.
+
 ### Where the keys are
 
 A program in the side pane that asks to hear of focus (DECSET 1004) is told as the person's keys
