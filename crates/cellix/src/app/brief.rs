@@ -265,6 +265,27 @@ impl App {
         {
             return false;
         }
+        // Writing a question for Ask Compass: the keys are its, Enter asks, Escape leaves it.
+        if self
+            .compass_page
+            .as_ref()
+            .is_some_and(|page| page.brief.typing)
+        {
+            match key.key {
+                Key::Enter => self.submit_compass_question(),
+                Key::Esc | Key::Tab | Key::BackTab => {
+                    if let Some(page) = &mut self.compass_page {
+                        page.brief.typing = false;
+                    }
+                }
+                _ => {
+                    if let Some(page) = &mut self.compass_page {
+                        page.brief.question.line_key(key);
+                    }
+                }
+            }
+            return true;
+        }
         match key.key {
             Key::Char('r') => self.brief_hit(Hit::BriefRefresh),
             Key::Tab | Key::BackTab => {
@@ -291,6 +312,9 @@ impl App {
                                 | Hit::BriefRequestSelected
                                 | Hit::BriefIgnoreSelected
                                 | Hit::BriefShowAll
+                                | Hit::BriefSummarySettings
+                                | Hit::BriefQuestion
+                                | Hit::BriefAsk
                         )
                     })
                 {

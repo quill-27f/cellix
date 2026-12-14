@@ -8328,3 +8328,59 @@ note, the catch-up's notes) and the page's Catch up button while the catch-up ca
 Select all picks only what's shown. Tests: `a_recommendation_row_is_a_box_one_button_and_more`,
 `not_now_comes_back_after_a_week_and_not_useful_stays_out`; three Brief tests follow the new
 words. Unverified: a deferred recommendation coming back after a real week. Next: none.
+
+### 2026-12-13 · Compass keeps its summary current, within a cap the person sets
+
+The summary was written only on a catch-up or when the person pressed Update summary, so
+they still asked agents for the status. Settings › Integrations has Compass summaries under
+the Default agent: Off (the default), 1, 3 or 6 a day. On, the window keeps the summary of
+its tracked project current: once the evidence revision has moved past the saved summary
+and stood still for five minutes, the Default agent is asked once for that revision, and
+stopped once it saved one. Only a project with a summary already; a revision already asked
+for is never asked again; the day's cap counts `brief_request` lines marked `auto` in the
+project's log, so windows share it. Under the summary a quiet line says which way it's kept
+("Updated when you ask." / "Kept current by itself as work lands, up to 3 times a day.")
+with a link to the setting, and over the Brief a line says what changed since the person
+last looked. Test: `the_summary_keeps_itself_current_within_the_days_cap`. Unverified: a
+real agent writing the automatic summary, and the cost over a working day. Next: refresh a
+tracked project that isn't open in any window (today only the window's own project is kept
+current).
+
+### 2026-12-13 · Ask Compass
+
+A field at the top of the Brief ("Where are we on…? Why did we…?") with Ask, and Compass:
+Ask about this project in the palette. A question is kept in the project's log and the
+Default agent starts in the side pane told to run `cellix compass ask --question <id>`,
+which gives the question, the Brief's facts (releases, runs, decisions, notes), the
+decisions linked to files, the rules and how to submit. `cellix compass answer` keeps an
+answer only when each point cites facts or the project's files, has no ids or paths in its
+words, and every number in it is in what it cites; otherwise it says why, so the agent can
+fix it. The Brief shows the two newest questions with their answers as points, who wrote
+them and when, and Sources. Agents in a tracked project are told at SessionStart, and in
+the skill, to run `cellix compass ask` when the person asks them for status or a why.
+Compass: Why is this file like this? asks it about the file in front. Tests:
+`ask_compass_answers_on_the_brief_with_its_sources`,
+`compass_ask_keeps_the_question_and_only_a_cited_answer`,
+`an_answer_cites_the_projects_facts_and_files_and_refuses_a_number_not_in_them`.
+Unverified: a real agent answering end to end (the tests use a stand-in that saves the
+answer as an agent would). Next: older questions beyond the newest two.
+
+### 2026-12-13 · Decisions noted where they're made
+
+In a tracked project, a plan the person approves in Cellix's plan review and their answer to
+Claude Code's AskUserQuestion now become decision notes waiting for their yes, written by the
+hooks, so "why" exists without anyone writing DECISIONS.md. A plan's note is its first
+heading with the paragraph under Context, Why, Goal or the like as its reason; an answer's
+is the question's header and the answer, with the chosen option's description. The note
+keeps the agent's session, and what that session changes next is linked to it (`link`
+lines): each file an Edit or Write writes, and each commit made after the decision with its
+files. The sidebar's card says "Your answer" or "A plan you approved"; the map's detail
+lists Changed and Commits; `cellix compass why <file>` lists the decisions whose work
+changed a file, and Ask Compass's prompt carries those links. Tests:
+`a_hook_notes_the_persons_answer_and_links_the_work_after_it`,
+`an_approved_plan_is_noted_by_its_title_and_its_reason`,
+`a_decision_noted_from_your_answer_says_so_and_what_it_changed`. Unverified: the plan path
+end to end (it needs a window approving a plan; the note it writes goes through the same
+code as answers), Claude Code's real PostToolUse payload for AskUserQuestion (the test uses
+`tool_response.answers` keyed by the question, as documented), and Codex's and Gemini's
+questions, which aren't captured. Next: those agents' question tools.

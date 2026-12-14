@@ -4182,6 +4182,10 @@ Compass reads them. A note found in the history has `at` the day it happened rat
 it was written, `from` where it was found (a commit, or a file with its line), and
 `catch_up` the catch-up that wrote it; an event carries both, and the evidence shows `from` as
 "Found in". Lines `catch_up`, `catch_up_end` and `catch_up_later` keep the catch-ups (below).
+A note taken as the person decided carries `captured` (`plan` or `answer`) and the agent's
+`session`; `link` lines tie it to the files and commits that session changed after it
+(Decisions taken where they're made, under Compass Brief). `compass_question` and
+`compass_answer` keep Ask Compass's questions and answers.
 
 
 ### Tracking and the CLI
@@ -4652,7 +4656,62 @@ agent once its turn ends with a summary saved; one that ends without keeps its t
 says why. While it writes, the Brief says so and offers no second start. A dedicated
 reporter, a cheaper model or an automatic refresh on every material change were left out:
 the catch-up already pays for reading the project, and a person choosing Update keeps
-premium capacity a deliberate spend.
+premium capacity a deliberate spend. (4) **Compass summaries**, a row of Settings ›
+Integrations under the Default agent (13 December 2026, to-do #47: the person still asked
+agents for the status the summary should have kept): *Off*, the default, keeps everything
+above; *1*, *3* or *6 a day* lets the window keep the summary of the project open in it
+current by itself. Only a project that has a summary already, so the first one stays the
+person's to ask for. When the evidence revision moves past it (it moves only on what
+changes the story: a release, a run ending, a decision, a review's approval record) and
+then stands still for five minutes (`SUMMARY_QUIET`, so a burst of runs ending makes one
+summary), the Default agent is asked once for that revision, as Update summary asks it,
+and stopped once it saved one. The request is kept as `brief_request` with `title: "auto"`,
+and the cap counts those over the last day from the project's log, so two windows on one
+project share it, and a revision already asked for, by the person or a window, is never
+asked for again. Under the summary's byline (or its Write summary) a quiet line says which it is ("Updated when you ask."
+or "Kept current by itself as work lands, up to 3 times a day.") with a link to the
+setting, so the cost is a choice the person can see. It isn't a timer: nothing is asked
+while the evidence stands still.
+
+**Since you last looked.** Under the Brief's freshness line, when the person looked at
+the project before, what changed since, as All projects says it (`compass::since`).
+
+**Ask Compass.** A field over the summary and findings, "Where are we on…? Why did
+we…?", with Ask beside it (Compass: Ask about this project in the palette puts the keys
+in it). A question is kept in the project's log (`compass_question`) and the Default
+agent starts in the side pane told only to run `cellix compass ask --question <id>`,
+which prints the question, what to answer from (the Brief's facts, which carry its
+releases, runs, decisions and notes, and the project's own files), the rules and how to
+submit. `cellix compass answer` keeps an answer (`compass_answer`) only when it checks
+as a status's blocks do: one to eight points, 5 to 350 words, each citing fact ids or the
+project's files, no ids or paths in its words, and every number in what it cites, as
+written or rounded from it; a number that isn't in a file is refused with the reason, so
+the agent corrects it. The agent is stopped once one is kept. The Brief shows the two
+newest questions, each with its points as bullets, *By agent · time* (and "the evidence
+has changed since" when its revision isn't the current one), and **Sources (n)** opening
+the facts and files it cites. An agent asked for status or a why in a chat is told at
+SessionStart to run `cellix compass ask "<question>"` itself and answer from it, so the
+answer is the same wherever it's asked, and kept. Compass: Why is this file like this?
+asks the same about the file in front; the prompt lists, for each decision taken where
+it was made, the files and commits its work changed.
+
+**Decisions taken where they're made** (to-do #49). Two moments already pass through
+Cellix's hooks: a plan the person approves (`review_plan`, every agent whose plans
+Cellix reviews) and their answer to an agent's question (Claude Code's AskUserQuestion,
+seen as its PostToolUse). In a tracked project each becomes a decision note waiting for
+their yes, with `captured: plan` or `answer` and the agent's session: a plan's note is its
+first heading, its reason the first paragraph under a Context, Why, Goal, Problem,
+Background or Motivation heading, else its first paragraph; an answer's is the question's
+header and the answer ("Link lifetime: A week"), its reason the chosen option's
+description. The card says where it came from ("Your answer", "Noted from your answer to
+Claude Code · kept once you say yes"). Then what that session changes is linked to the
+newest note captured in it, as `link` lines (`title` file or commit, `from` the path or
+short hash): each file an edit writes, and each commit made after the decision with its
+files. The map's detail lists them under Changed and Commits, and `cellix compass why
+<file>` lists the decisions whose work changed a file, so "why is this like this?" works
+from the code. Nothing is written in a project that isn't tracked, numbers never go in
+these notes, and the links don't move the evidence revision (they aren't facts), so they
+don't ask for a summary.
 
 **On the page.** *Summary* is a section heading beside *Recommendations*, with the agent and
 time muted under it; while a current summary is shown, the composed headline is left out, as

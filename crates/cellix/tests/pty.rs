@@ -9219,10 +9219,11 @@ fn scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness() {
     screen.send(b"\r");
     screen.wait_for("THIS PROJECT");
     click_on(&mut screen, "Brief");
-    screen.wait_for("Recommendations");
-    // The recommendations are under the fold of a 30-row terminal: the wheel brings them up.
-    let (x, y) = place_of(&screen, "Recommendations");
-    for _ in 0..12 {
+    screen.wait_for("Findings");
+    // The recommendations are under the fold of a 30-row terminal, below Ask Compass and
+    // the findings: the wheel brings them up.
+    let (x, y) = place_of(&screen, "Findings");
+    for _ in 0..20 {
         screen.send(format!("\x1b[<65;{};{}M", x + 2, y + 1).as_bytes());
         std::thread::sleep(Duration::from_millis(30));
     }

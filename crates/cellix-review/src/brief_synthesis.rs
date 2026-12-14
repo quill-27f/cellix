@@ -294,7 +294,7 @@ pub fn check_paragraph(brief: &Brief, text: &str, evidence: &[String]) -> Result
 /// Whether one block holds up against what it cites: facts by id and, with `root`, the
 /// project's files by path. It cites one to twelve, each there, carries no ids or paths
 /// itself, and every number in it is in what it cites, as written or rounded from it.
-fn check_block(
+pub(crate) fn check_block(
     brief: &Brief,
     root: Option<&Path>,
     text: &str,
@@ -798,6 +798,37 @@ pub fn record_request(root: &std::path::Path, revision: &str, by: &str) -> io::R
 
 /// What an agent writing the summary is told: how to write it for this kind of project,
 /// the rules a summary is checked by, how to submit it, and the facts to write from.
+/// The title a request Compass made by itself carries, to keep a summary current as the
+/// evidence moved: what the day's cap counts.
+pub const AUTO: &str = "auto";
+
+/// One day, in milliseconds: the span the cap on summaries written by themselves counts over.
+pub const DAY_MS: u64 = 86_400_000;
+
+/// Keeps a request Compass made by itself for a summary of `revision`, by `by`.
+pub fn record_auto_request(root: &std::path::Path, revision: &str, by: &str) -> io::Result<()> {
+    compass::record(
+        root,
+        &Line {
+            kind: REQUEST.into(),
+            at: crate::todos::now(),
+            by: by.chars().take(80).collect(),
+            id: revision.into(),
+            title: AUTO.into(),
+            ..Default::default()
+        },
+    )
+}
+
+/// How many requests Compass made by itself at or after `since`: what the person's cap on
+/// summaries a day is held to, whichever window made them.
+pub fn auto_requests_since(lines: &[Line], since: u64) -> usize {
+    lines
+        .iter()
+        .filter(|l| l.kind == REQUEST && l.title == AUTO && l.at >= since)
+        .count()
+}
+
 pub fn prompt(project: &compass::Project, brief: &Brief) -> String {
     let modules: Vec<&str> = match &project.harness {
         Some(

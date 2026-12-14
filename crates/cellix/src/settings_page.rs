@@ -6,7 +6,7 @@ use crate::field::TextBox;
 use crate::install::{Machine, Plan};
 use crate::integrations;
 use crate::keys::{self, Shortcut};
-use crate::settings::{DEFAULT_AGENTS, INTERFACE_SIZES, SERVERS, Server};
+use crate::settings::{COMPASS_SUMMARIES, DEFAULT_AGENTS, INTERFACE_SIZES, SERVERS, Server};
 use crate::theme::Theme;
 
 /// Rows from one integration's card to the next.
@@ -43,6 +43,13 @@ const DEFAULT_AGENT: (&str, &str) = (
     "Default agent",
     "Answers Ask, Polish, Validate and Compass.",
 );
+/// How often a day the Default agent may update a tracked project's Compass summary by
+/// itself, as runs end, reviews land and releases ship. Off by default: a summary costs a
+/// model's turn, and the person sees the cap they pick.
+const SUMMARIES: (&str, &str) = (
+    "Compass summaries",
+    "Updated as work lands, at most this often.",
+);
 /// The heading over the Your agents card: every agent Cellix can start, and what its switch
 /// does.
 const AGENTS_HEADING: (&str, &str) = (
@@ -69,10 +76,12 @@ fn default_agent_total(customs: &[String], disabled: &[String]) -> u16 {
     AGENT_WIDTH * default_agents_on(disabled).len() as u16
         + customs.iter().map(|n| custom_agent_width(n)).sum::<u16>()
 }
-/// Where the Default agent row and the integration cards start on Integrations, which
-/// scrolls whole where the window is short of room for every card.
+/// Where the Default agent row, the Compass summaries row under it and the integration cards
+/// start on Integrations, which scrolls whole where the window is short of room for every
+/// card.
 const AGENT_ROW: u16 = 3;
-const BLOCKS_ROW: u16 = 7;
+const SUMMARY_ROW: u16 = 6;
+const BLOCKS_ROW: u16 = 10;
 /// Where the Editor section's rows start, from the top of the page.
 const FORMAT_ROW: u16 = 3;
 const AUTO_SAVE_ROW: u16 = 6;
@@ -161,6 +170,8 @@ const SOURCE_WIDTH: u16 = 9;
 const RESET_WIDTH: u16 = 3;
 /// Wide enough for "After a pause" with a cell either side.
 const AUTO_SAVE_WIDTH: u16 = 14;
+/// Wide enough for "1 a day" with a cell either side and a little air.
+const SUMMARY_WIDTH: u16 = 9;
 /// The list of sections, when there's room to keep it beside the page.
 const NAV_WIDTH: u16 = 20;
 /// Narrower than this, the sections run across the top instead.
@@ -284,6 +295,9 @@ pub enum Control {
     /// Which agent's command line answers Ask, Polish and Validate, by the `ask_agent`
     /// setting's word for it, `auto` for the side pane's.
     DefaultAgent(&'static str),
+    /// How many Compass summaries a day the Default agent may write by itself, by the
+    /// `compass_summaries` setting's word.
+    CompassSummaries(&'static str),
     /// One of the person's own runners, by its place in `Values::custom_agents`.
     DefaultCustom(usize),
     /// Edit the runner at this place in the Your agents card.
@@ -318,6 +332,8 @@ pub struct Values<'a> {
     pub auto_save: &'a str,
     pub notify: bool,
     pub default_agent: &'a str,
+    /// The `compass_summaries` choice: `off`, `1`, `3` or `6`.
+    pub compass_summaries: &'a str,
     /// The person's own runners that work (their `like` known and their command there), by
     /// name, in the order they were added: the Default agent row offers each after the
     /// built-ins.
@@ -357,6 +373,8 @@ enum Row {
     AutoSave,
     Keymap,
     DefaultAgent,
+    /// How often a day Compass's summary may update itself.
+    Summaries,
     /// A language server, by its place in `SERVERS`.
     Server(usize),
     /// An integration's card, by its place among them.
@@ -433,7 +451,7 @@ impl Row {
             }
             Row::Switch(_) => Section::Appearance,
             Row::AutoSave | Row::Server(_) => Section::Editor,
-            Row::Block(_) | Row::DefaultAgent => Section::Integrations,
+            Row::Block(_) | Row::DefaultAgent | Row::Summaries => Section::Integrations,
             Row::Keymap | Row::Shortcut(_) => Section::Keyboard,
         }
     }
@@ -778,6 +796,10 @@ impl SettingsPage {
         if pair(DEFAULT_AGENT) || DEFAULT_AGENTS.iter().any(|a| fits(&[a.1])) {
             rows.push(Row::DefaultAgent);
         }
+        let summary_words = ["summary", "summaries", "status", "compass"];
+        if pair(SUMMARIES) || fits(&summary_words) {
+            rows.push(Row::Summaries);
+        }
         for (index, block) in self.blocks().iter().enumerate() {
             if fits(&[block.name, block.state, block.detail]) {
                 rows.push(Row::Block(index));
@@ -922,6 +944,9 @@ impl SettingsPage {
             Row::Side => SIDE_PANES.map(|t| Control::SidePane(t.0)).to_vec(),
             Row::Keymap => KEYMAPS.map(|t| Control::Keymap(t.0)).to_vec(),
             Row::AutoSave => AUTO_SAVES.map(|t| Control::AutoSave(t.0)).to_vec(),
+            Row::Summaries => COMPASS_SUMMARIES
+                .map(|t| Control::CompassSummaries(t.0))
+                .to_vec(),
             Row::DefaultAgent => default_agents_on(&self.disabled)
                 .into_iter()
                 .map(|t| Control::DefaultAgent(t.0))
@@ -932,6 +957,7 @@ impl SettingsPage {
         let width = |c: &Control| match c {
             Control::InterfaceSize(_) => SIZE_WIDTH,
             Control::AutoSave(_) => AUTO_SAVE_WIDTH,
+            Control::CompassSummaries(_) => SUMMARY_WIDTH,
             Control::DefaultAgent(_) => AGENT_WIDTH,
             Control::DefaultCustom(i) => custom_agent_width(&self.custom_agents[*i]),
             _ => SEGMENT_WIDTH,
@@ -1628,6 +1654,8 @@ impl SettingsPage {
                 };
                 let y = self.integration_row(page, AGENT_ROW, 2);
                 self.choices(&Row::DefaultAgent, page, y, &mut spots);
+                let y = self.integration_row(page, SUMMARY_ROW, 2);
+                self.choices(&Row::Summaries, page, y, &mut spots);
                 let x = page.right().saturating_sub(BUTTON_WIDTH + 2);
                 for (index, block) in self.blocks().iter().enumerate() {
                     if let Some((_, _, control)) = &block.action {
@@ -1688,7 +1716,8 @@ impl SettingsPage {
                 | Row::Side
                 | Row::AutoSave
                 | Row::Keymap
-                | Row::DefaultAgent => self.choices(&row, page, Some(y), spots),
+                | Row::DefaultAgent
+                | Row::Summaries => self.choices(&row, page, Some(y), spots),
                 Row::Layouts => {}
                 Row::Layout(i) => self.layout_spots(page, Some(y), i, spots),
                 Row::Switch(control) => spots.push((Rect::new(page.x, y, page.w, 2), control)),
@@ -1828,6 +1857,9 @@ impl SettingsPage {
 
     /// How far down Integrations a control is, and how many rows it takes.
     fn integration_place(&self, control: Control) -> Option<(u16, u16)> {
+        if let Control::CompassSummaries(_) = control {
+            return Some((SUMMARY_ROW, 2));
+        }
         if let Control::DefaultAgent(_) = control {
             return Some((AGENT_ROW, 2));
         }
@@ -2410,6 +2442,20 @@ impl SettingsPage {
                         Control::Keymap(name) => {
                             let word = KEYMAPS.iter().find(|k| k.0 == name)?.1;
                             Some((word.to_string(), values.keymap == name))
+                        }
+                        _ => None,
+                    });
+                }
+                Row::Summaries => {
+                    rule(grid, y);
+                    let total = SUMMARY_WIDTH * COMPASS_SUMMARIES.len() as u16;
+                    let room = page.right().saturating_sub(total + 1);
+                    draw_choice(grid, page, (y, room, room), SUMMARIES, (measure, theme));
+                    tag(grid, (SUMMARIES.0, bold), (y, room), section);
+                    segments(grid, y, &|control| match control {
+                        Control::CompassSummaries(name) => {
+                            let word = COMPASS_SUMMARIES.iter().find(|a| a.0 == name)?.1;
+                            Some((word.to_string(), values.compass_summaries == name))
                         }
                         _ => None,
                     });
@@ -3020,6 +3066,31 @@ impl SettingsPage {
         draw_segments(
             grid,
             &agents,
+            (hover, theme.text.bg, measure.in_cells()),
+            theme,
+        );
+        // Compass summaries under it, a line between them as between the Editor page's rows.
+        if let Some(y) = self.integration_row(page, SUMMARY_ROW, 2) {
+            let above = Bounds::cells(page.x as f32, y as f32 - 0.5, page.w as f32, 0.0);
+            grid.hairline(above, theme.border);
+            let total = SUMMARY_WIDTH * COMPASS_SUMMARIES.len() as u16;
+            let room = page.right().saturating_sub(total + 1);
+            draw_choice(grid, page, (y, room, room), SUMMARIES, (measure, theme));
+        }
+        let summaries: Vec<(Rect, &str, bool)> = spots
+            .iter()
+            .filter(|(rect, _)| rect.h > 0)
+            .filter_map(|(rect, control)| match control {
+                Control::CompassSummaries(name) => {
+                    let label = COMPASS_SUMMARIES.iter().find(|a| a.0 == *name)?.1;
+                    Some((*rect, label, values.compass_summaries == *name))
+                }
+                _ => None,
+            })
+            .collect();
+        draw_segments(
+            grid,
+            &summaries,
             (hover, theme.text.bg, measure.in_cells()),
             theme,
         );
@@ -3763,6 +3834,7 @@ mod tests {
             reading_width: false,
             cursor_blink: false,
             auto_save: "off",
+            compass_summaries: "off",
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
@@ -3902,6 +3974,7 @@ mod tests {
             reading_width: false,
             cursor_blink: false,
             auto_save: "off",
+            compass_summaries: "off",
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
@@ -4178,7 +4251,7 @@ mod tests {
         let line = grid
             .paint
             .iter()
-            .find_map(|p| match p {
+            .filter_map(|p| match p {
                 cellix_render::Paint::Hairline { bounds, .. }
                     if (bounds.x as f32 / unit) == f32::from(page.x) =>
                 {
@@ -4186,11 +4259,12 @@ mod tests {
                 }
                 _ => None,
             })
+            .find(|y| *y > f32::from(page.y + SUMMARY_ROW))
             .expect("the line over the cards");
         // The note's ink ends 0.28 of a row over its row's foot (510 against 524 px on the
         // retaken picture, rows 50 px apart); the first card's surface starts 0.4 of a row
         // over its row, `BLOCKS_ROW` down the page.
-        let note_ink = f32::from(page.y) + f32::from(AGENT_ROW) + 2.0 - 0.28;
+        let note_ink = f32::from(page.y) + f32::from(SUMMARY_ROW) + 2.0 - 0.28;
         let card = f32::from(page.y) + f32::from(BLOCKS_ROW) - 0.4;
         assert!(
             (line - (note_ink + card) / 2.0).abs() < 0.05,

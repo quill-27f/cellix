@@ -115,6 +115,8 @@ pub(crate) struct BriefingRun {
     /// A finished catch-up's own agent, asked once more: its tab closes when that turn is
     /// over, summary or not, as a finished catch-up's tab does.
     close: bool,
+    /// The question it answers for Ask Compass, by its id; None for a summary.
+    question: Option<String>,
 }
 
 /// How many times a catch-up's start is asked again under another name, where the folder's
@@ -404,6 +406,13 @@ impl App {
             | CompassHit::BriefIgnoreSelected
             | CompassHit::BriefShowAll
             | CompassHit::BriefExpand(_) => self.brief_hit(hit),
+            CompassHit::BriefSummarySettings => self.menu_action(MenuAction::SetUpAgents),
+            CompassHit::BriefQuestion => {
+                if let Some(page) = &mut self.compass_page {
+                    page.brief.typing = true;
+                }
+            }
+            CompassHit::BriefAsk => self.submit_compass_question(),
             CompassHit::PreviewBrief => {
                 let root = self.workspace.root().to_path_buf();
                 let kind = if self.compass_side.research {
@@ -1294,6 +1303,7 @@ impl App {
             since: crate::compass::now_ms(),
             stop: false,
             close: true,
+            question: None,
         });
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
@@ -1312,7 +1322,6 @@ impl App {
     /// pane with the request as its work, once per evidence revision unless the person asks
     /// again. A catch-up running on the project writes it as its last step instead.
     pub(super) fn start_briefing(&mut self, root: PathBuf, revision: String) {
-        use cellix_review::brief_synthesis;
         if self.catch_up.as_ref().is_some_and(|run| run.root == root) {
             self.say("The catch-up writes the summary as its last step");
             return;
@@ -1327,14 +1336,29 @@ impl App {
             self.say("An agent is already writing a summary");
             return;
         }
+        self.start_summary_agent(root, revision, false);
+    }
+
+    /// Starts the Default agent on the Brief's summary, asked by the person or, `auto`, by
+    /// Compass keeping it current: that request is kept as one, so the day's cap counts it,
+    /// and the window says so in the status bar rather than with the person's words.
+    fn start_summary_agent(&mut self, root: PathBuf, revision: String, auto: bool) {
+        use cellix_review::brief_synthesis;
         let cli = match self.side_cli() {
             Ok(cli) => cli,
             Err(_) => {
-                self.say("A summary needs an agent: install Claude Code, Codex or Gemini CLI");
+                if !auto {
+                    self.say("A summary needs an agent: install Claude Code, Codex or Gemini CLI");
+                }
                 return;
             }
         };
-        if let Err(e) = brief_synthesis::record_request(&root, &revision, cli.name()) {
+        let kept = if auto {
+            brief_synthesis::record_auto_request(&root, &revision, cli.name())
+        } else {
+            brief_synthesis::record_request(&root, &revision, cli.name())
+        };
+        if let Err(e) = kept {
             self.say(format!("Compass couldn't keep the request: {e}"));
             return;
         }
@@ -1356,6 +1380,7 @@ impl App {
             since: crate::compass::now_ms(),
             stop: true,
             close: false,
+            question: None,
         });
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
@@ -1370,11 +1395,221 @@ impl App {
             },
         };
         self.agent_call(asked, reply);
+        if auto {
+            self.say(format!(
+                "Compass is bringing {}'s summary up to date with {}, as Settings allows",
+                view::folder_name(&root),
+                cli.name()
+            ));
+        } else {
+            self.say(format!(
+                "{} is writing {}'s summary in the side pane",
+                cli.name(),
+                view::folder_name(&root)
+            ));
+        }
+    }
+
+    /// Ask Compass: keeps the person's question in the project's log and starts the Default
+    /// agent on it in the side pane, told to answer from the Brief's facts and the project's
+    /// files, citing them (`compass_ask`); its answer is kept only when it checks, and the
+    /// Brief shows it with its sources. One agent writes for Compass at a time.
+    pub(super) fn ask_compass(&mut self, question: &str) {
+        use cellix_review::compass_ask;
+        let Some(root) = self
+            .compass
+            .tracked(self.workspace.root())
+            .map(|t| t.folder.clone())
+        else {
+            self.say("Track this workspace in Compass to ask about it");
+            return;
+        };
+        if self.briefing.is_some() || self.catch_up.as_ref().is_some_and(|r| r.root == root) {
+            self.say("An agent is writing for Compass now: ask again once it's done");
+            return;
+        }
+        let cli = match self.side_cli() {
+            Ok(cli) => cli,
+            Err(_) => {
+                self.say("Asking needs an agent: install Claude Code, Codex or Gemini CLI");
+                return;
+            }
+        };
+        let id = match compass_ask::ask(&root, question, model::YOU) {
+            Ok(id) => id,
+            Err(e) => {
+                self.say(format!("Compass couldn't keep the question: {e}"));
+                return;
+            }
+        };
+        if let Some(page) = &mut self.compass_page {
+            page.brief.question.clear();
+            page.brief.typing = false;
+        }
+        let mut member = "ask".to_string();
+        let mut n = 2;
+        while self.member_index(&member).is_some() || self.team.gone.contains_key(&member) {
+            member = format!("ask-{n}");
+            n += 1;
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.compass.answering = Some(id.clone());
+        self.briefing = Some(BriefingRun {
+            root: root.clone(),
+            member: member.clone(),
+            agent: cli.name().to_string(),
+            answer,
+            sent: false,
+            turns: self.team.turns.get(&member).copied().unwrap_or(0),
+            since: crate::compass::now_ms(),
+            stop: true,
+            close: false,
+            question: Some(id.clone()),
+        });
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Run {
+                name: Some(member),
+                cwd: root.display().to_string(),
+                program: vec![cli.program().to_string()],
+                task: Some(compass_ask::task(&id)),
+                task_arg: cli == crate::ask::Cli::Claude,
+                outlive_parent: false,
+                env: Vec::new(),
+            },
+        };
+        self.agent_call(asked, reply);
+        self.compass.read();
         self.say(format!(
-            "{} is writing {}'s summary in the side pane",
-            cli.name(),
-            view::folder_name(&root)
+            "{} is answering from the project's facts and files, in the side pane",
+            cli.name()
         ));
+    }
+
+    /// Ask's button, or Enter in its field: the question written there, asked.
+    pub(super) fn submit_compass_question(&mut self) {
+        let question = self
+            .compass_page
+            .as_ref()
+            .map(|page| page.brief.question.text().trim().to_string())
+            .unwrap_or_default();
+        if question.is_empty() {
+            if let Some(page) = &mut self.compass_page {
+                page.brief.typing = true;
+            }
+            self.say("Write a question first: where something stands, or why it was decided");
+            return;
+        }
+        self.ask_compass(&question);
+    }
+
+    /// Compass: Ask about this project: the workspace's Brief, with the keys in its question.
+    pub(super) fn focus_compass_question(&mut self) {
+        let Some(root) = self
+            .compass
+            .tracked(self.workspace.root())
+            .map(|t| t.folder.clone())
+        else {
+            self.say("Track this workspace in Compass to ask about it");
+            return;
+        };
+        let here = self.compass_page.as_ref().is_some_and(|page| {
+            page.project.as_ref() == Some(&root) && page.view == CompassView::Brief
+        });
+        if !here {
+            self.open_compass_project(root, CompassView::Brief, None);
+        }
+        if let Some(page) = &mut self.compass_page {
+            page.brief.typing = true;
+            page.top = 0;
+        }
+    }
+
+    /// Compass: Why is this file like this?: asks Compass about the file in front, which
+    /// the agent answers from the decisions linked to it and the file itself.
+    pub(super) fn ask_why_file(&mut self) {
+        let path = self
+            .editors
+            .get(self.active())
+            .and_then(|e| e.buffer.path().map(Path::to_path_buf));
+        let Some(path) = path else {
+            self.say("Open a file to ask why it's like this");
+            return;
+        };
+        let file = self.relative(&path);
+        self.ask_compass(&format!("Why is {file} like it is?"));
+        if self.briefing.is_some() {
+            let root = self
+                .compass
+                .tracked(self.workspace.root())
+                .map(|t| t.folder.clone());
+            if let Some(root) = root {
+                self.open_compass_project(root, CompassView::Brief, None);
+            }
+        }
+    }
+
+    /// Keeps the summary of the project open here current by itself, where the person
+    /// turned that on (Settings › Integrations › Compass summaries): once its evidence has
+    /// moved past the summary (the revision leaves out what moves without changing the
+    /// story) and then stood still for `SUMMARY_QUIET`, the Default agent is asked once for
+    /// that revision, at most as many times a day as the person picked, counted over every
+    /// window from the project's log. Only a project with a summary already: the first one
+    /// is the person's to ask for. True when it started one.
+    pub(super) fn keep_summary_current(&mut self) -> bool {
+        use cellix_review::brief_synthesis;
+        let per_day = self.compass.summaries_a_day;
+        if per_day == 0 || self.briefing.is_some() || self.catch_up.is_some() {
+            return false;
+        }
+        let Some(root) = self
+            .compass
+            .tracked(self.workspace.root())
+            .map(|t| t.folder.clone())
+        else {
+            return false;
+        };
+        if !self.compass.fresh || self.compass.current_syntheses.contains(&root) {
+            return false;
+        }
+        let Some(project) = self.compass.project(&root) else {
+            return false;
+        };
+        if project.brief_synthesis.is_none() {
+            return false;
+        }
+        let Some(brief) = self.compass.briefs.get(&root) else {
+            return false;
+        };
+        let revision = brief_synthesis::revision(brief);
+        let now = crate::compass::now_ms();
+        let quiet = self
+            .compass
+            .summary_quiet
+            .unwrap_or(crate::compass::SUMMARY_QUIET);
+        match &self.compass.watch {
+            Some((watched, rev, since)) if *watched == root && *rev == revision => match since {
+                Some(since) if now.saturating_sub(*since) >= quiet => {}
+                _ => return false,
+            },
+            _ => {
+                self.compass.watch = Some((root, revision, Some(now)));
+                return false;
+            }
+        }
+        // Settled either way for this revision: asked once, or not at all.
+        self.compass.watch = Some((root.clone(), revision.clone(), None));
+        let lines = model::load(&root);
+        if brief_synthesis::requested(&lines, &revision).is_some()
+            || brief_synthesis::auto_requests_since(
+                &lines,
+                now.saturating_sub(brief_synthesis::DAY_MS),
+            ) >= per_day
+        {
+            return false;
+        }
+        self.start_summary_agent(root, revision, true);
+        self.briefing.is_some()
     }
 
     /// Follows the agent writing a summary to the end of its turn: the Brief is read again,
@@ -1418,6 +1653,40 @@ impl App {
             return false;
         };
         self.compass.writing_summary = None;
+        self.compass.answering = None;
+        if let Some(question) = &run.question {
+            // An answer for Ask Compass: kept or not, its agent is done.
+            let kept = model::load(&run.root).iter().any(|l| {
+                l.kind == cellix_review::compass_ask::ANSWER
+                    && &l.id == question
+                    && l.at >= run.since
+            });
+            self.compass.read();
+            if let Some(error) = failed {
+                self.say(format!(
+                    "{} couldn't start on the question: {error}",
+                    run.agent
+                ));
+            } else if kept {
+                if index.is_some() {
+                    let (reply, _) = std::sync::mpsc::channel();
+                    let stop = cellix_agent::team::Asked {
+                        from: cellix_agent::team::Caller::default(),
+                        call: cellix_agent::team::Call::Stop { name: run.member },
+                    };
+                    self.agent_call(stop, reply);
+                }
+                self.say(format!("{} answered: it's on the Brief", run.agent));
+            } else if gone {
+                self.say(format!("{} ended without answering", run.agent));
+            } else {
+                self.say(format!(
+                    "{} finished without an answer Compass could keep: its tab says why",
+                    run.agent
+                ));
+            }
+            return true;
+        }
         if let Some(error) = failed {
             self.say(format!(
                 "{} couldn't start on the summary: {error}",
@@ -1751,6 +2020,12 @@ impl App {
                     .rev()
                     .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
                     .map(|(_, hit)| hit);
+                // A press anywhere but Ask Compass's field or its button leaves the field.
+                if !matches!(hit, Some(CompassHit::BriefQuestion | CompassHit::BriefAsk))
+                    && let Some(page) = &mut self.compass_page
+                {
+                    page.brief.typing = false;
+                }
                 if let Some(hit) = hit {
                     self.use_compass_hit(hit);
                 }
@@ -1848,6 +2123,9 @@ impl App {
             // Which agent would write a summary: looked up as reads come, not every frame.
             self.compass.summary_agent = self.side_cli().ok().map(|cli| cli.name().to_string());
         }
+        self.compass.summaries_a_day =
+            crate::settings::summaries_a_day(self.settings.compass_summaries.as_deref());
+        let changed = self.keep_summary_current() || changed;
         if let Some((root, reply)) = self.compass.brief_reply.take() {
             match reply {
                 Ok(messages) => {

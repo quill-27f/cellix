@@ -135,6 +135,12 @@ pub enum Hit {
     BriefEvidence(String),
     BriefTodo(String),
     BriefAction(String, BriefAction),
+    /// Settings at Integrations, where Compass summaries says how often the summary may
+    /// update itself.
+    BriefSummarySettings,
+    /// Ask Compass's field, and its Ask button.
+    BriefQuestion,
+    BriefAsk,
 
     Event(usize),
     /// The evidence under the detail, shown or put away.
@@ -202,6 +208,9 @@ pub struct BriefPage {
     pub expanded: Option<String>,
     pub show_all: bool,
     pub focus: Option<Hit>,
+    /// Ask Compass: the question being written, and whether keys go to it.
+    pub question: crate::field::TextBox,
+    pub typing: bool,
 }
 
 /// What the Runs view has picked: the run charted (its place among the table's rows), the
@@ -1447,15 +1456,19 @@ fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, even
             c.to_uppercase().collect::<String>() + chars.as_str()
         })
     };
-    let lead = match event.kind {
-        EventKind::Change => "A change of plan",
-        EventKind::Decision => "A decision",
-        EventKind::Reversed => "A change back",
-        EventKind::Dropped => "Something dropped",
-        EventKind::Paused => "Something paused",
-        EventKind::Added => "Something added",
-        EventKind::Paper => "The paper is behind",
-        _ => "A note",
+    let lead = match (event.captured.as_deref(), event.kind) {
+        (Some("plan"), _) => "A plan you approved",
+        (Some("answer"), _) => "Your answer",
+        (_, kind) => match kind {
+            EventKind::Change => "A change of plan",
+            EventKind::Decision => "A decision",
+            EventKind::Reversed => "A change back",
+            EventKind::Dropped => "Something dropped",
+            EventKind::Paused => "Something paused",
+            EventKind::Added => "Something added",
+            EventKind::Paper => "The paper is behind",
+            _ => "A note",
+        },
     };
     let said = pen.wrap(&sentence, inner - x, 100).len() as u16;
     let why = if event.why.is_empty() {
@@ -1468,7 +1481,18 @@ fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, even
         )
         .len() as u16
     };
-    let by = format!("Written by {} · shown once you say yes", event.by);
+    // Taken where the person decided, it says so: it's theirs, waiting only to be kept.
+    let by = match event.captured.as_deref() {
+        Some("plan") => format!(
+            "Noted as you approved {}'s plan · kept once you say yes",
+            event.by
+        ),
+        Some("answer") => format!(
+            "Noted from your answer to {} · kept once you say yes",
+            event.by
+        ),
+        _ => format!("Written by {} · shown once you say yes", event.by),
+    };
     let by_rows = pen.wrap(&by, inner - x, 80).len() as u16;
     let yes = "Yes, record it";
     let no = "Not a decision";
@@ -3105,6 +3129,20 @@ fn detail_body(
         }
         if !event.id.is_empty() && event.source.kind != SourceKind::Note {
             rows.push(("Note", event.id.clone()));
+        }
+        // A decision taken where it was made: what the work after it changed.
+        let some = |all: &[String]| -> String {
+            let shown: Vec<&str> = all.iter().take(3).map(String::as_str).collect();
+            match all.len().saturating_sub(3) {
+                0 => shown.join(", "),
+                more => format!("{} and {more} more", shown.join(", ")),
+            }
+        };
+        if !event.files.is_empty() {
+            rows.push(("Changed", some(&event.files)));
+        }
+        if !event.commits.is_empty() {
+            rows.push(("Commits", some(&event.commits)));
         }
         rows.push(("When", date_words(event.at)));
         for (name, reference) in rows {

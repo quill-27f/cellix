@@ -905,12 +905,28 @@ the facts without invoking a model.
   project's status, where it stands in one sentence, what needs you, and its latest decisions.
 - An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
   the record; **Not a decision** sets it aside.
+- Decisions you make while you work are noted for you: a plan you approve, and your answer to
+  Claude Code's questions, each become a card ("A plan you approved", "Your answer") with its
+  reason, waiting for your yes. What that agent's session then edits and commits is linked to
+  it, so the map's detail lists what it changed, and `cellix compass why <file>` says which
+  decisions shaped a file.
+- **Ask Compass**, at the top of the Brief (or **Compass: Ask about this project**): type a
+  question such as "Where are we on M8.7?" or "Why did we drop four-number IDs?" and press
+  Enter. Your Default agent answers in the side pane from Compass's facts and the project's
+  files; Compass keeps the answer only when every point cites what it rests on and every
+  number is in a file. It shows under the question with **Sources**. **Compass: Why is this
+  file like this?** asks it about the file in front. An agent you ask for the status in a
+  chat answers the same way, with `cellix compass ask`.
+- The summary is updated when you ask, unless **Settings › Integrations › Compass
+  summaries** lets your Default agent keep it current as work lands (a run ending, a
+  release, a review), at most 1, 3 or 6 times a day. The line under the summary says which,
+  with a link to the setting. Above it, the Brief says what changed since you last looked.
 - A recommendation is a row: its box picks it for **Request selected**, **Request work** gives
   it to an agent as a to-do, and **More** has the rest: **Not now** hides it for a week,
   **Not useful** until its evidence changes, and **Discuss**. With Compass open in the
   sidebar beside the Brief, the Brief leaves out what the sidebar's cards already ask you.
 - A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
-  offers to **catch up on this project's history**: **Start** runs your default agent in the
+  offers to **catch up on this project's history**: **Start** runs your Default agent in the
   side pane, told to read the commits with their messages, the tags, the changelog and the
   design, plan, decision and progress files with their history, and to note the decisions,
   reversals, dropped approaches and changes of plan it finds, each with its reason, its day and
@@ -942,6 +958,8 @@ cellix compass                 # every tracked project, in the terminal
 cellix compass track --research
 cellix compass confirm <id>    # an agent's note, from the terminal
 cellix compass note --kind dropped "Dropped syncing over SSH" --at 3f2a91c   # found in the history
+cellix compass ask "Where are we on sync?"   # the question kept, and what an agent answers from
+cellix compass why src/link.rs               # the decisions whose work changed a file
 ```
 
 What's tracked is kept in your settings, and the notes in each project's `.cellix/compass.jsonl`,

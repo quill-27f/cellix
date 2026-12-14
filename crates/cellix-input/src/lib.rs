@@ -277,6 +277,10 @@ pub enum Command {
     /// Starts an agent reading this workspace's history for the reasons nobody recorded,
     /// tracking it first where it isn't.
     CompassCatchUp,
+    /// Ask Compass a question about this project, on its Brief.
+    CompassAsk,
+    /// Ask Compass why the file in front is as it is.
+    CompassWhyFile,
     /// Opens the project harness survey in this workspace.
     SetupProjectHarness,
     ManageProjectHarness,

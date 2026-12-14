@@ -2109,6 +2109,27 @@ fn agent_shows(app: &mut App, want: &str) {
     }
 }
 
+/// Polls until the agent in the tab named `member` shows `want`.
+#[cfg(unix)]
+fn agent_shows_in(app: &mut App, member: &str, want: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        let text = app
+            .member_index(member)
+            .map(|i| app.dock.sessions[i].lines().concat())
+            .unwrap_or_default();
+        if text.contains(want) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no {want:?} in {member}:\n{text}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A project with history, tracked, is offered a catch-up in the sidebar: what an agent will
 /// do in a sentence, Start and Not now. Not now keeps the offer away; the row under This
 /// project stays, whatever the offer. A young project with nothing written down isn't
@@ -4185,6 +4206,233 @@ fn the_default_agent_has_one_name_in_settings_and_compass() {
         text.contains("Answers Ask, Polish, Validate and Compass."),
         "{text}"
     );
+}
+
+/// Polls until the Default agent was started on the summary by itself, or `wait` passes;
+/// true when it was.
+#[cfg(unix)]
+fn started_by_itself(app: &mut App, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        app.poll();
+        if app.briefing.is_some() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Ask Compass on the Brief: a question typed in its field and asked with Enter starts the
+/// Default agent in the side pane, told to answer it from `cellix compass ask`; while it
+/// works the Brief says so under the question. The answer it saves, which Compass checks,
+/// shows under the question as points with who wrote it, and its sources a press away.
+#[test]
+#[cfg(unix)]
+fn ask_compass_answers_on_the_brief_with_its_sources() {
+    use cellix_agent::AgentState;
+    use cellix_input::{Key, KeyEvent};
+    let (dir, mut app) = catch_up_project((170, 60));
+    app.run(Command::CompassTrack);
+    until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    app.run(Command::CompassAsk);
+    until(&mut app, "showed Ask Compass", |t| {
+        t.contains("Ask Compass") && t.contains("Where are we on")
+    });
+    assert!(app.compass_page.as_ref().unwrap().brief.typing);
+    for c in "Where are we on sync?".chars() {
+        app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+    }
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    let lines = model::load(dir.path());
+    let asked = cellix_review::compass_ask::asked(&lines);
+    assert_eq!(asked.len(), 1, "the question is kept");
+    assert_eq!(asked[0].question, "Where are we on sync?");
+    let id = asked[0].id.clone();
+    agent_shows_in(&mut app, "ask", "argv: Answer the person's question");
+    until(&mut app, "said it's answering", |t| {
+        t.contains("Where are we on sync?") && t.contains("Claude Code is answering")
+    });
+
+    // What the agent would submit after reading `cellix compass ask --question`.
+    let tracked = model::Tracked::new(dir.path(), model::Kind::Product);
+    let project = crate::compass::read_project(&tracked, crate::compass::now_ms());
+    let brief = model::brief::read(&project);
+    let answer = serde_json::json!({"question": id,
+        "revision": cellix_review::brief_synthesis::revision(&brief),
+        "points": [{"text": "Its first useful release has shipped, and sync is what the work turns to next.",
+                    "evidence": ["what-shipped"]}]});
+    cellix_review::compass_ask::save(&project, "Claude Code", answer.to_string().as_bytes())
+        .unwrap();
+    member_says(&mut app, "ask", AgentState::Working);
+    app.poll();
+    member_says(&mut app, "ask", AgentState::Idle);
+    said(&mut app, "Claude Code answered");
+    assert!(app.briefing.is_none());
+    let grid = until(&mut app, "showed the answer", |t| {
+        t.contains("Its first useful release has shipped") && t.contains("Sources (1)")
+    });
+    assert!(grid.text().contains("By Claude Code"), "{}", grid.text());
+    assert!(!grid.text().contains("is answering"), "{}", grid.text());
+    click(&mut app, place(&grid, "Sources (1)", false));
+    let text = screen(&app).text();
+    assert!(text.contains("What shipped:"), "{text}");
+}
+
+/// A decision noted from the person's answer to an agent says so on its card, and once
+/// its session's work is linked to it, the detail on the map says what that work changed.
+#[test]
+fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
+    let dir = project();
+    let id = model::note(
+        dir.path(),
+        NoteKind::Decision,
+        NewNote {
+            title: "Link lifetime: A week".into(),
+            why: "Links that expire leak less".into(),
+            by: "Claude Code".into(),
+            captured: Some("answer".into()),
+            session: Some("s1".into()),
+            ..NewNote::default()
+        },
+    )
+    .unwrap();
+    let note = model::notes(dir.path())
+        .into_iter()
+        .find(|n| n.id == id)
+        .unwrap();
+    model::link(dir.path(), &note, model::LINK_FILE, "src/link.rs").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "showed the card", |t| t.contains("Your answer"));
+    let text = grid.text();
+    assert!(text.contains("Noted from your answer to"), "{text}");
+    assert!(text.contains("Yes, record it"), "{text}");
+    let root = app
+        .compass
+        .tracked(app.workspace.root())
+        .unwrap()
+        .folder
+        .clone();
+    let index = app
+        .compass
+        .project(&root)
+        .unwrap()
+        .events
+        .iter()
+        .position(|e| e.id == id)
+        .unwrap();
+    app.use_compass_hit(crate::compass_view::Hit::Open(
+        root,
+        crate::compass_view::View::Map,
+        Some(index),
+    ));
+    let grid = until(&mut app, "showed the decision", |t| {
+        t.contains("More detail: where this comes from")
+    });
+    click(
+        &mut app,
+        place(&grid, "More detail: where this comes from", false),
+    );
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Changed") && text.contains("src/link.rs"),
+        "{text}"
+    );
+}
+
+/// Compass summaries in Settings keeps the summary current by itself: off by default, the
+/// Brief saying it's updated when asked, with a link to the setting. On, at one a day, a
+/// release that moves the evidence past the summary starts the Default agent on it once,
+/// kept in the log as Compass's own request; what it writes leads the Brief again. A second
+/// move the same day starts nothing: the cap holds, counted from the log.
+#[test]
+#[cfg(unix)]
+fn the_summary_keeps_itself_current_within_the_days_cap() {
+    use cellix_agent::AgentState;
+    use cellix_review::brief_synthesis;
+    let (dir, mut app) = catch_up_project((170, 60));
+    app.compass.summary_quiet = Some(0);
+    app.run(Command::CompassTrack);
+    write_summary(dir.path(), "Claude Code");
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    until(&mut app, "showed the summary", |t| {
+        t.contains("By Claude Code") && t.contains("Updated when you ask.")
+    });
+    let release = |version: &str| {
+        fs::write(
+            dir.path().join("CHANGELOG.md"),
+            format!(
+                "# Changelog\n\n## [{version}] - 2026-02-01\n\nSync works offline.\n\n\
+                 ## [0.1.0] - 2026-01-01\n\nThe first useful release.\n"
+            ),
+        )
+        .unwrap();
+    };
+    // Off, the default: the evidence moves and nothing starts.
+    release("0.2.0");
+    app.compass.read();
+    until(&mut app, "saw the summary go out of date", |t| {
+        t.contains("Earlier summary by Claude Code")
+    });
+    assert!(!started_by_itself(&mut app, Duration::from_millis(600)));
+
+    // The link opens the setting.
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Keep it current", false));
+    let text = screen(&app).text();
+    assert!(text.contains("Compass summaries"), "{text}");
+    assert!(
+        text.contains("1 a day") && text.contains("6 a day"),
+        "{text}"
+    );
+    let settings = app.settings_page.as_ref().unwrap();
+    let (rect, _) = settings
+        .controls(app.sheet_area())
+        .into_iter()
+        .find(|(_, c)| *c == crate::settings_page::Control::CompassSummaries("1"))
+        .expect("1 a day");
+    click(&mut app, (rect.x + 1, rect.y));
+    assert_eq!(app.settings.compass_summaries.as_deref(), Some("1"));
+    app.settings_page = None;
+
+    // On: the evidence that moved while it was off starts the agent, once.
+    assert!(started_by_itself(&mut app, Duration::from_secs(30)));
+    let auto = || {
+        let lines = model::load(dir.path());
+        brief_synthesis::auto_requests_since(&lines, 0)
+    };
+    assert_eq!(auto(), 1);
+    said(&mut app, "bringing");
+    write_summary(dir.path(), "Claude Code");
+    member_says(&mut app, "brief", AgentState::Working);
+    app.poll();
+    member_says(&mut app, "brief", AgentState::Idle);
+    said(&mut app, "Claude Code wrote the Brief's summary");
+    assert!(app.briefing.is_none());
+    let root = app
+        .compass
+        .tracked(app.workspace.root())
+        .unwrap()
+        .folder
+        .clone();
+    app.open_project_compass(root);
+    let grid = until(&mut app, "showed the new summary", |t| {
+        t.contains("By Claude Code") && t.contains("once a day at most")
+    });
+    assert!(!grid.text().contains("Earlier summary"), "{}", grid.text());
+
+    // Moved again the same day: the cap of one holds.
+    release("0.3.0");
+    app.compass.read();
+    until(&mut app, "saw the summary go out of date again", |t| {
+        t.contains("Earlier summary by Claude Code")
+    });
+    assert!(!started_by_itself(&mut app, Duration::from_millis(600)));
+    assert_eq!(auto(), 1);
 }
 
 /// With no agent installed, the Brief is the facts Compass read, said to be so: the

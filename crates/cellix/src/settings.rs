@@ -89,6 +89,11 @@ pub struct Settings {
     /// whatever it says.
     #[serde(alias = "default_agent")]
     pub ask_agent: Option<String>,
+    /// How many times a day the Default agent may update the summary of a tracked project
+    /// open here by itself, as its evidence moves (a run ends, a review lands, a release
+    /// ships): `off` (the default), `1`, `3` or `6`. Off, a summary is written only when
+    /// the person asks, as it always was.
+    pub compass_summaries: Option<String>,
     /// The MCP server, among those Claude Code knows, that a remote doc is read and posted
     /// through: its tools are the only ones the agent is allowed. Unset, the first review asks.
     pub remote_docs_mcp: Option<String>,
@@ -122,6 +127,30 @@ pub const DEFAULT_AGENTS: [(&str, &str); 4] = [
     ("codex", "Codex"),
     ("gemini", "Gemini"),
 ];
+
+/// The choices `compass_summaries` can name, in the order Settings shows them: how many
+/// summaries a day the Default agent may write by itself.
+pub const COMPASS_SUMMARIES: [(&str, &str); 4] = [
+    ("off", "Off"),
+    ("1", "1 a day"),
+    ("3", "3 a day"),
+    ("6", "6 a day"),
+];
+
+/// Which `compass_summaries` choice a setting names, whatever was written in it: off unless
+/// it's one of the others.
+pub fn compass_summaries_name(setting: Option<&str>) -> &'static str {
+    COMPASS_SUMMARIES
+        .iter()
+        .map(|c| c.0)
+        .find(|name| Some(*name) == setting.map(str::trim))
+        .unwrap_or("off")
+}
+
+/// How many summaries a day a `compass_summaries` setting allows: none when off.
+pub fn summaries_a_day(setting: Option<&str>) -> usize {
+    compass_summaries_name(setting).parse().unwrap_or(0)
+}
 
 /// Which default agent choice `ask_agent` names, whatever was written in it.
 pub fn default_agent_name(setting: Option<&str>) -> &'static str {
@@ -242,6 +271,7 @@ impl Settings {
         self.auto_save_delay = other.auto_save_delay.or(self.auto_save_delay.take());
         self.comment_sort = other.comment_sort.or(self.comment_sort.take());
         self.ask_agent = other.ask_agent.or(self.ask_agent.take());
+        self.compass_summaries = other.compass_summaries.or(self.compass_summaries.take());
         self.remote_docs_mcp = other.remote_docs_mcp.or(self.remote_docs_mcp.take());
         self.agents.extend(other.agents);
         self.disabled_agents.extend(other.disabled_agents);

@@ -257,6 +257,49 @@ fn stamp(at: u64) -> String {
 /// The agent's summary above the findings: its paragraphs, with the facts they cite a press
 /// away; an earlier one marked as earlier, with only the paragraphs that still hold; or,
 /// with none, what writes one and the button that asks for it.
+///
+/// Under it, how it's kept current, in a quiet line with a link to the setting: by itself
+/// up to the person's cap a day, or only when they ask, the default.
+fn keeping(pen: &mut Pen, compass: &Compass, page: &Page, (x, r, right): (u16, u16, u16)) -> u16 {
+    let quiet = pen.theme.secondary_words();
+    let said = match compass.summaries_a_day {
+        0 => "Updated when you ask.".to_string(),
+        1 => "Kept current by itself as work lands, once a day at most.".to_string(),
+        n => format!("Kept current by itself as work lands, up to {n} times a day."),
+    };
+    let link = if compass.summaries_a_day == 0 {
+        "Keep it current"
+    } else {
+        "Change"
+    };
+    let end = pen.words((x, r), &said, (quiet, false, NOTE), right);
+    let at = end.ceil() as u16 + 1;
+    let wide = pen
+        .measure
+        .width(
+            link,
+            Font {
+                size: NOTE,
+                ..Font::default()
+            },
+        )
+        .ceil() as u16;
+    let (at, row) = if at + wide <= right {
+        (at, r)
+    } else {
+        (x, r + 1)
+    };
+    let hit = Hit::BriefSummarySettings;
+    let on = pen.spot((at, row), (wide, 1), hit.clone());
+    let colour = if on || page.brief.focus.as_ref() == Some(&hit) {
+        pen.theme.heading
+    } else {
+        pen.theme.accent
+    };
+    pen.words((at, row), link, (colour, false, NOTE), right);
+    row + 1
+}
+
 fn summary(
     pen: &mut Pen,
     compass: &Compass,
@@ -297,6 +340,10 @@ fn summary(
             )
         };
         r += pen.para((x, r), &label, (quiet, NOTE), right);
+        // How it's kept current, under who wrote it and when, which it's about.
+        if !page.brief.preview && agent.is_some() {
+            r = keeping(pen, compass, page, (x, r, right));
+        }
         if writing {
             let said = format!("{} is updating the summary…", agent.unwrap_or("An agent"));
             r += pen.para((x, r), &said, (quiet, NOTE), right);
@@ -428,6 +475,137 @@ fn summary(
             "Write summary"
         };
         r = ask(pen, r, label);
+        if !page.brief.preview && agent.is_some() {
+            r = keeping(pen, compass, page, (x, r, right));
+        }
+    }
+    r + 1
+}
+
+/// How many asked questions the Brief shows, newest first.
+const ASKED_SHOWN: usize = 2;
+
+/// Ask Compass: a field for a question about the project, with Ask beside it, and the
+/// newest questions under it, each with its answer as points and its sources a press away,
+/// or the agent answering it. An answer from evidence that has since moved says so.
+fn ask_compass(
+    pen: &mut Pen,
+    compass: &Compass,
+    page: &Page,
+    (project, brief): (&Project, &cellix_review::compass::brief::Brief),
+    (x, mut r, right): (u16, u16, u16),
+) -> u16 {
+    let text = pen.theme.text.fg;
+    let quiet = pen.theme.secondary_words();
+    pen.words((x, r), "Ask Compass", (text, true, 105), right);
+    r += 1;
+    let label = "Ask";
+    let wide = pen.button_width(label);
+    let field_right = right.saturating_sub(wide + 1).max(x + 10);
+    let hit = Hit::BriefQuestion;
+    let focused = page.brief.typing || page.brief.focus.as_ref() == Some(&hit);
+    pen.spot((x, r), (field_right - x, 1), hit);
+    if let (Some(y), Some(grid)) = (pen.y(r), pen.grid.as_deref_mut()) {
+        let input = crate::palette::Input::of(
+            &page.brief.question,
+            "Where are we on…? Why did we…?",
+            focused,
+            pen.ground,
+        );
+        crate::palette::input(
+            grid,
+            Rect::new(x, y, field_right - x, 1),
+            &input,
+            pen.measure,
+            pen.theme,
+        );
+    }
+    let ask = Hit::BriefAsk;
+    let primary = !page.brief.question.text().trim().is_empty();
+    let on_ask = page.brief.focus.as_ref() == Some(&ask);
+    pen.button((field_right + 1, r), label, primary != on_ask, ask);
+    r += 1;
+    // The field spans the page, as Refresh's row does; what's read under it keeps to a
+    // reading width.
+    let right = right.min(x + READING);
+    if compass.summary_agent.is_none() {
+        r += pen.para(
+            (x, r),
+            "Answering needs an agent: Claude Code, Codex or Gemini CLI.",
+            (quiet, NOTE),
+            right,
+        );
+    }
+    let revision = cellix_review::brief_synthesis::revision(brief);
+    for asked in project.asked.iter().take(ASKED_SHOWN) {
+        r += 1;
+        // The question in bold, wrapped as a paragraph is.
+        for line in pen.wrap(&asked.question, right.saturating_sub(x), 100) {
+            pen.words((x, r), &line, (text, true, 100), right);
+            r += 1;
+        }
+        let Some(answer) = &asked.answer else {
+            let said = if compass.answering.as_ref() == Some(&asked.id) {
+                format!(
+                    "{} is answering from the project's facts and files…",
+                    compass.summary_agent.as_deref().unwrap_or("An agent")
+                )
+            } else {
+                "No answer was kept for this one.".to_string()
+            };
+            r += pen.para((x, r), &said, (quiet, NOTE), right);
+            continue;
+        };
+        for point in &answer.points {
+            pen.words((x, r), "•", (quiet, false, 100), right);
+            r += pen.para((x + 2, r), point, (text, 100), right);
+        }
+        let mut said = format!("By {} · {}", answer.by, stamp(answer.at));
+        if answer.revision != revision {
+            said.push_str(" · the evidence has changed since");
+        }
+        let end = pen.words((x, r), &said, (quiet, false, NOTE), right);
+        let mut cited: Vec<&String> = answer.evidence.iter().flatten().collect();
+        cited.sort();
+        cited.dedup();
+        let key = format!("answer:{}", asked.id);
+        let open = page.brief.expanded.as_ref() == Some(&key);
+        let label = if open {
+            "Hide sources".to_string()
+        } else {
+            format!("Sources ({})", cited.len())
+        };
+        let at = end.ceil() as u16 + 2;
+        let button = pen.button_width(&label);
+        let row = if at + button <= right { r } else { r + 1 };
+        let at = if row == r { at } else { x };
+        let expand = Hit::BriefExpand(key);
+        let focused = page.brief.focus.as_ref() == Some(&expand);
+        pen.button((at, row), &label, focused, expand);
+        r = row + 1;
+        if open {
+            let start = r;
+            let (facts, files): (Vec<&String>, Vec<&String>) = cited
+                .into_iter()
+                .partition(|id| brief.facts.iter().any(|f| &f.id == *id));
+            for id in facts {
+                if let Some(fact) = brief.facts.iter().find(|f| &f.id == id) {
+                    r += pen.para((x, r), &fact.text, (quiet, NOTE), right);
+                    r = evidence(pen, page, &fact.links, (x, r, right));
+                }
+            }
+            if !files.is_empty() {
+                let files: Vec<String> = files.into_iter().cloned().collect();
+                r += pen.para(
+                    (x, r),
+                    "Read from the project's files:",
+                    (quiet, NOTE),
+                    right,
+                );
+                r = evidence(pen, page, &files, (x, r, right));
+            }
+            pen.shown = Some((start.saturating_sub(1), r));
+        }
     }
     r + 1
 }
@@ -504,6 +682,35 @@ pub(super) fn project_brief(
         None => checked,
     };
     r += pen.para((x, r), &freshness, (quiet, NOTE), right);
+    // What changed since the person last looked, as All projects says it, so the Brief
+    // answers "what's new?" before anyone asks an agent.
+    if !page.brief.preview
+        && let Some(Some(seen)) = page.seen_before.get(&project.root)
+    {
+        // What needs the person is the sidebar's to say while it's beside the Brief, and a
+        // look with nothing new says nothing here.
+        let said: Vec<String> = cellix_review::compass::since(project, *seen)
+            .into_iter()
+            .filter(|s| {
+                !(side && (s.starts_with("Needs you:") || s.contains(" need you, the first:")))
+                    && s != "Nothing has changed since then."
+            })
+            .collect();
+        if !said.is_empty() {
+            let when = match when_words(*seen, crate::compass::now_ms()).as_str() {
+                "today" => "earlier today".to_string(),
+                "yesterday" => "yesterday".to_string(),
+                date => format!("on {date}"),
+            };
+            let lead = format!("Since you last looked {when}:");
+            r += pen.para(
+                (x, r),
+                &format!("{lead} {}", said.join(" ")),
+                (quiet, NOTE),
+                right.min(x + READING),
+            );
+        }
+    }
     // How the agents work here is set up in the Agents tab; the Brief only says when there's
     // nothing approved, with the button that sets it up.
     let harness = match project.harness {
@@ -535,6 +742,10 @@ pub(super) fn project_brief(
         r += pen.para((x, r), &brief.summary, (text, 105), right);
     }
     r += 1;
+    // Ask Compass, over the summary and findings it answers from, at a reading width.
+    if !page.brief.preview {
+        r = ask_compass(pen, compass, page, (project, brief), (x, r, right));
+    }
     let beside = right.saturating_sub(x) >= 102;
     let divide = x + (right - x) / 2;
     let findings_right = if beside {

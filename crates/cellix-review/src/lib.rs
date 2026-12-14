@@ -3,6 +3,7 @@
 pub mod brief_actions;
 pub mod brief_synthesis;
 pub mod compass;
+pub mod compass_ask;
 pub mod conflict;
 mod diff;
 mod git;
