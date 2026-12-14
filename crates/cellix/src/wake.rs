@@ -164,6 +164,26 @@ mod pipe {
         Ok(())
     }
 
+    /// Makes the loop's pipe for a process with no terminal, a workspace's server: nothing
+    /// resizes it, so only what's handed to the loop pokes it.
+    pub fn start_headless() -> io::Result<()> {
+        if PIPE.get().is_none() {
+            let _ = PIPE.set(pipe()?);
+        }
+        Ok(())
+    }
+
+    /// Waits at most `timeout` for the loop's pipe alone to be poked, and empties it. Says
+    /// whether it was; a signal ends the wait early, unpoked.
+    pub fn wait_alone(timeout: Duration) -> io::Result<bool> {
+        let Some((read, _)) = PIPE.get() else {
+            std::thread::sleep(timeout.min(Duration::from_millis(50)));
+            return Ok(false);
+        };
+        // poll() passes over a negative descriptor, so the pipe is all that's waited on.
+        wait_on(-1, read.as_raw_fd(), timeout).map(|woke| woke.poked)
+    }
+
     pub fn poke() {
         if let Some((_, write)) = PIPE.get() {
             poke_fd(write.as_raw_fd());
@@ -228,7 +248,7 @@ mod pipe {
 }
 
 #[cfg(unix)]
-pub use pipe::{start, wait};
+pub use pipe::{start, start_headless, wait, wait_alone};
 
 /// Wakes the loop, where it waits on the pipe.
 pub fn poke() {

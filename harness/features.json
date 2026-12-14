@@ -12198,5 +12198,19 @@
     "title": "Command+P and Ctrl+J from a client reach the workspace with the right modifiers",
     "test": "cmd_counts_as_ctrl_and_ctrl_j_stays_ctrl_j",
     "passes": true
+  },
+  {
+    "id": "server-sigterm",
+    "milestone": 16,
+    "title": "A headless workspace writes its unsaved edits and tells its clients before ending on SIGTERM",
+    "test": "a_headless_server_saves_edits_and_says_goodbye_on_sigterm",
+    "passes": true
+  },
+  {
+    "id": "server-rest",
+    "milestone": 16,
+    "title": "Language servers stop after ten minutes without a client and restart for open files when a client returns",
+    "test": "an_unattended_workspace_rests_language_servers_until_a_client_returns",
+    "passes": true
   }
 ]

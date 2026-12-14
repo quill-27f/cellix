@@ -4309,3 +4309,9 @@ given out, which Doing then lists one after the other.
 - OpenFile resolves relative names in the workspace. Ctrl+Q, palette Quit and a quit request let just that client go when another remains. A last client sees the save question and receives its quit result before goodbye.
 - All 13 focused tests passed through the server and its input adapter. The idle inbox test first caught summaries sent just because an item got older. Comparing at the previous send time stopped those updates.
 - The tests use in-process connections. Next is the headless loop and signal handling, followed by the socket route, stdio bridge and process tests.
+
+## 2026-12-14 · Run the workspace without a terminal (#78, B2 step 2)
+
+- Added the headless wake pipe and loop. It creates the workspace on demand and writes state on SIGTERM, SIGINT, shutdown or route loss. The signal handler only sets a flag and wakes the loop.
+- The 15 focused server tests passed. An isolated child edited a file over a socket pair and received SIGTERM. Its client saw Bye, its state held the edit and the file stayed unchanged. A stand-in language server survived until the ten-minute threshold, exited and restarted on reattachment.
+- The real folder socket and process launch come next. This step has no new CLI entry point.

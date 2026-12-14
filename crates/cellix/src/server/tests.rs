@@ -442,3 +442,49 @@ fn the_last_client_receives_the_quit_result_before_goodbye() {
         matches!(held.said.as_slice(), [ServerMsg::Summary(s), ServerMsg::Bye {reason: ByeReason::Stopped}] if s.quit.result == QuitResult::Stopped)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unattended_workspace_rests_language_servers_until_a_client_returns() {
+    let (dir, mut core) = core();
+    let path = dir.path().join("Main.java");
+    std::fs::write(&path, "class Main {}\n").unwrap();
+    core.app_mut().settings.language_servers.insert(
+        "Java".into(),
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "echo $$ >> starts; exec cat >/dev/null".into(),
+        ],
+    );
+    let started = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let starts = std::fs::read_to_string(dir.path().join("starts")).unwrap_or_default();
+            if starts.lines().count() == count {
+                return starts.lines().last().unwrap().parse::<i32>().unwrap();
+            }
+            assert!(Instant::now() < deadline, "language server start {count}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut client = attach(&mut core, (80, 24));
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "Main.java".into(),
+        )))
+        .unwrap();
+    core.step(Instant::now());
+    let first = started(1);
+    drop(client);
+    let now = Instant::now();
+    core.step(now);
+    core.step(now + REST_AFTER - TICK);
+    // SAFETY: signal zero only checks the child process the test started.
+    assert_eq!(unsafe { libc::kill(first, 0) }, 0);
+    core.step(now + REST_AFTER);
+    // SAFETY: the same existence check after the client was dropped and reaped.
+    assert_ne!(unsafe { libc::kill(first, 0) }, 0);
+    let _next = attach(&mut core, (96, 28));
+    assert_ne!(started(2), first);
+}

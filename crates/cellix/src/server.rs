@@ -23,7 +23,11 @@ use cellix_wire::{
 use crate::App;
 use crate::app::view::{Outgoing, ViewId};
 
+#[cfg(unix)]
+mod headless;
 pub mod input;
+#[cfg(unix)]
+pub use headless::{run_headless, start_headless};
 
 /// Frames a client may have unacknowledged; with this many out it's only marked as wanting
 /// one, and is drawn for as it is when an ack comes.
@@ -246,7 +250,7 @@ impl Core {
         if self.ended.is_none() {
             self.greet(now);
             self.hear();
-            self.drop_gone();
+            self.drop_gone(now);
         }
         if self.ended.is_some() {
             return Step {
@@ -288,7 +292,7 @@ impl Core {
         if let Some(at) = self.summarize(now) {
             next = next.min(at);
         }
-        self.drop_gone();
+        self.drop_gone(now);
         if self.app.soon() {
             next = next.min(now + POLL);
         }
@@ -463,7 +467,7 @@ impl Core {
     }
 
     /// Lets go of clients whose connections closed.
-    fn drop_gone(&mut self) {
+    fn drop_gone(&mut self, now: Instant) {
         let mut index = 0;
         while index < self.clients.len() {
             if self.clients[index].disconnected || self.clients[index].conn.closed() {
@@ -477,7 +481,7 @@ impl Core {
             }
         }
         if self.clients.is_empty() && self.alone_since.is_none() {
-            self.alone_since = Some(Instant::now());
+            self.alone_since = Some(now);
         }
     }
 

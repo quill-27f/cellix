@@ -4019,6 +4019,12 @@ Quit in one of several windows lets that window go and keeps the sessions and un
 for the others. The last window still asks about saving and stopping work. A lost connection
 leaves the workspace available for the next window.
 
+On Unix the headless loop waits on a pipe. Input, agent requests, language server replies
+and termination signals wake it. SIGTERM and SIGINT let the loop write the workspace state,
+keep hosted sessions alive and tell each client why it is leaving. The loop ignores a hang-up.
+After ten minutes with no client the workspace releases its language servers. The next
+connection starts them again for open files.
+
 ### Above the workspaces
 
 What covers many workspaces belongs to none of them, so it isn't opened inside one. The inbox
