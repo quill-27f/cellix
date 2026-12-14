@@ -470,9 +470,24 @@ impl Desktop {
             self.select(i);
             return;
         }
-        let id = id
-            .or_else(|| self.running.find(&b).flatten())
-            .or_else(|| self.remote.identity(&b).map(str::to_owned));
+        let listed = self.remote.identity(&b).map(str::to_owned);
+        // The session its machine lists for it, already open under another
+        // name, as through a link to its folder, is that workspace.
+        if id.is_none()
+            && let Some(i) = listed.as_deref().and_then(|listed| {
+                self.tabs.iter().position(|t| {
+                    t.client.identity() == Some(listed)
+                        && matches!(
+                            t.client.connection_state(),
+                            recovery::State::Connected | recovery::State::Restored
+                        )
+                })
+            })
+        {
+            self.select(i);
+            return;
+        }
+        let id = id.or_else(|| self.running.find(&b).flatten()).or(listed);
         let client = self.connect(&b, profile(&b, self.library.theme), id);
         self.previous.clear();
         self.open_client(b, client);

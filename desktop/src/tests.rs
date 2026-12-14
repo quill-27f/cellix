@@ -1260,3 +1260,331 @@ fn registering_a_machine_shows_live_remote_workspaces_without_opening_one() {
     app.forget_machine(0);
     assert!(app.running_entries().is_empty());
 }
+
+/// One frame of the window after ticking its workspaces, as eframe's logic
+/// and ui run, with each word painted and where.
+#[cfg(unix)]
+fn painted(app: &mut Desktop, ctx: &Context, events: Vec<Event>) -> Vec<(String, egui::Pos2)> {
+    for tab in &mut app.tabs {
+        tab.tick(ctx);
+    }
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
+        events,
+        ..Default::default()
+    };
+    headless(ctx, input, |ui| app.draw(ui))
+        .shapes
+        .into_iter()
+        .filter_map(|s| match s.shape {
+            Shape::Text(t) => Some((
+                t.galley.text().to_owned(),
+                t.pos + t.galley.rect.center().to_vec2(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn press(app: &mut Desktop, ctx: &Context, pos: egui::Pos2) {
+    painted(app, ctx, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        painted(
+            app,
+            ctx,
+            vec![Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+}
+
+/// A machine reached through a connector at `dir`, which runs `body`.
+#[cfg(unix)]
+fn connector_machine(dir: &std::path::Path, body: &str) -> Machine {
+    bootstrap::tests::executable(dir, "connector", body);
+    Machine {
+        kind: Kind::RemoteCommand,
+        host: dir.join("connector").display().to_string(),
+        name: "Lab".into(),
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    // A machine whose home already has a Cellix running in it, started there
+    // some other way. Its HOME is named through a link.
+    std::fs::create_dir_all(dir.path().join("real/hyurts")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("home")).unwrap();
+    let (home_id, work_id) = ("a".repeat(32), "b".repeat(32));
+    bootstrap::tests::executable(
+        dir.path(),
+        "cellix",
+        &format!(
+            r#"
+            home=$(cd -P "$HOME" && pwd -P)
+            case "$1" in
+                --version) echo 'cellix {version}' ;;
+                --help) echo 'cellix --desktop-attach TOKEN'; echo 'cellix --desktop-sessions' ;;
+                --desktop-sessions)
+                    if [ -d "$home/workplace" ]; then
+                        printf '[["%s","{home_id}"],["%s/workplace","{work_id}"]]\n' "$home" "$home"
+                    else
+                        printf '[["%s","{home_id}"]]\n' "$home"
+                    fi ;;
+                --desktop) printf '\033]777;cellix;1;ready;{work_id}\033\\'; exec sleep 30 ;;
+                --desktop-attach) printf '\033]777;cellix;1;ready;%s\033\\' "$2"; exec sleep 30 ;;
+                *) exit 92 ;;
+            esac
+        "#,
+            version = env!("CARGO_PKG_VERSION"),
+        ),
+    );
+    let machine = connector_machine(
+        dir.path(),
+        r#"[ "$#" = 1 ] || exit 91
+export HOME="${0%/*}/home/hyurts" PATH="${0%/*}:/usr/bin:/bin"
+cd "$HOME" && exec sh -c "$1""#,
+    );
+    app.edit_machine(None);
+    app.draft.kind = Kind::RemoteCommand;
+    app.draft.name = machine.name.clone();
+    app.draft.host = machine.host.clone();
+    app.save_machine(&ctx).unwrap();
+    let host = app.library.machines[0].entry(&app.space);
+    let start = Instant::now();
+    // The machine's page counts its running workspaces once it has asked.
+    let settle = |app: &mut Desktop| loop {
+        let words = painted(app, &ctx, vec![]);
+        if words
+            .iter()
+            .any(|(t, _)| t.starts_with("Cellix ") && t.contains(" running workspace"))
+        {
+            return words;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{words:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let words = settle(&mut app);
+    // Home is running there, but nobody chose it here: no workspace of its own.
+    assert!(!words.iter().any(|(t, _)| t == "hyurts"), "{words:?}");
+    assert!(
+        words
+            .iter()
+            .any(|(t, _)| t.ends_with("0 running workspaces")),
+        "{words:?}"
+    );
+    assert!(app.sidebar_groups()[&host.machine_key()].is_empty());
+
+    // Add workspace, type the new folder's name and create it.
+    app.add_workspace(Some(host.clone()));
+    let find = |words: &[(String, egui::Pos2)], word: &str| {
+        words.iter().find(|(t, _)| t == word).map(|(_, p)| *p)
+    };
+    let mut words = painted(&mut app, &ctx, vec![]);
+    while find(&words, "No visible subfolders. Type a name to create one.").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{words:?}");
+        std::thread::sleep(Duration::from_millis(20));
+        words = painted(&mut app, &ctx, vec![]);
+    }
+    painted(&mut app, &ctx, vec![Event::Text("workplace".into())]);
+    let words = painted(&mut app, &ctx, vec![]);
+    let create = find(&words, "Create and open");
+    press(
+        &mut app,
+        &ctx,
+        create.unwrap_or_else(|| panic!("{words:?}")),
+    );
+    while app
+        .tabs
+        .first()
+        .is_none_or(|tab| tab.client.connection_state() != recovery::State::Connected)
+    {
+        painted(&mut app, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(dir.path().join("real/hyurts/workplace").is_dir());
+
+    // Its machine is asked again, and now lists home and the new workspace.
+    app.browse_machine(host.clone(), &ctx);
+    let words = settle(&mut app);
+    assert_eq!(app.tabs.len(), 1);
+    assert!(!words.iter().any(|(t, _)| t == "hyurts"), "{words:?}");
+    let rows = app.sidebar_groups()[&host.machine_key()].clone();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0.name, "workplace");
+    assert_eq!(rows[0].1, Some(0));
+    assert_eq!(
+        app.remote.identity(&rows[0].0),
+        Some(work_id.as_str()),
+        "the open workspace is the one its machine lists"
+    );
+
+    // Home chosen on purpose is a workspace, once, and finds the Cellix there.
+    let mut chosen = host.clone();
+    chosen.name = machines::folder_name(&chosen);
+    app.library.bookmarks.push(chosen.clone());
+    let rows = app.sidebar_groups()[&host.machine_key()].clone();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows.iter().filter(|(b, _)| b.directory == "~").count(), 1);
+    assert_eq!(app.remote.identity(&chosen), Some(home_id.as_str()));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    // As on a cloud desktop: ~/workplace is a link to /workplace/<user>, and
+    // the CLI names a workspace by its folder with links resolved.
+    std::fs::create_dir_all(dir.path().join("home/hyurts")).unwrap();
+    std::fs::create_dir_all(dir.path().join("workplace/hyurts")).unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join("workplace/hyurts"),
+        dir.path().join("home/hyurts/workplace"),
+    )
+    .unwrap();
+    let id = "d".repeat(32);
+    bootstrap::tests::executable(
+        dir.path(),
+        "cellix",
+        &format!(
+            r#"
+            running="${{0%/*}}/running"
+            case "$1" in
+                --version) echo 'cellix {version}' ;;
+                --help) echo 'cellix --desktop-attach TOKEN'; echo 'cellix --desktop-sessions' ;;
+                --desktop-sessions)
+                    if [ -f "$running" ]; then
+                        printf '[["%s","{id}"]]\n' "$(cat "$running")"
+                    else
+                        echo '[]'
+                    fi ;;
+                --desktop) (cd -P "$3" && pwd -P) > "$running"
+                    printf '\033]777;cellix;1;ready;{id}\033\\'; exec sleep 30 ;;
+                --desktop-attach) printf '\033]777;cellix;1;ready;%s\033\\' "$2"; exec sleep 30 ;;
+                *) exit 92 ;;
+            esac
+        "#,
+            version = env!("CARGO_PKG_VERSION"),
+        ),
+    );
+    let machine = connector_machine(
+        dir.path(),
+        r#"[ "$#" = 1 ] || exit 91
+export HOME="${0%/*}/home/hyurts" PATH="${0%/*}:/usr/bin:/bin"
+cd "$HOME" && exec sh -c "$1""#,
+    );
+    app.edit_machine(None);
+    app.draft.kind = Kind::RemoteCommand;
+    app.draft.name = machine.name.clone();
+    app.draft.host = machine.host.clone();
+    app.save_machine(&ctx).unwrap();
+    let host = app.library.machines[0].entry(&app.space);
+    let key = host.machine_key();
+    let start = Instant::now();
+    let settle = |app: &mut Desktop| loop {
+        let words = painted(app, &ctx, vec![]);
+        if words
+            .iter()
+            .any(|(t, _)| t.starts_with("Cellix ") && t.contains(" running workspace"))
+        {
+            return words;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{words:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    settle(&mut app);
+
+    // Add workspace, type the folder's name, open the link that's there.
+    app.add_workspace(Some(host.clone()));
+    let find = |words: &[(String, egui::Pos2)], word: &str| {
+        words.iter().find(|(t, _)| t == word).map(|(_, p)| *p)
+    };
+    let mut words = painted(&mut app, &ctx, vec![]);
+    while find(&words, "workplace").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{words:?}");
+        std::thread::sleep(Duration::from_millis(20));
+        words = painted(&mut app, &ctx, vec![]);
+    }
+    painted(&mut app, &ctx, vec![Event::Text("workplace".into())]);
+    let words = painted(&mut app, &ctx, vec![]);
+    let open = find(&words, "Open folder");
+    press(&mut app, &ctx, open.unwrap_or_else(|| panic!("{words:?}")));
+    while app
+        .tabs
+        .first()
+        .is_none_or(|tab| tab.client.connection_state() != recovery::State::Connected)
+    {
+        painted(&mut app, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.tabs[0].entry.name, "workplace");
+
+    // The machine lists it by the folder the link leads to: one row, by
+    // the name it was opened by.
+    app.browse_machine(host.clone(), &ctx);
+    let words = settle(&mut app);
+    assert!(
+        words
+            .iter()
+            .any(|(t, _)| t.ends_with("1 running workspace"))
+    );
+    assert!(!words.iter().any(|(t, _)| t == "hyurts"), "{words:?}");
+    let rows = app.sidebar_groups()[&key].clone();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0.name.as_str(), rows[0].1), ("workplace", Some(0)));
+    // Opening it again by the folder's own name finds the one open.
+    let mut other = host.clone();
+    other.directory = dir
+        .path()
+        .join("workplace/hyurts")
+        .canonicalize()
+        .unwrap()
+        .display()
+        .to_string();
+    app.open(other, None);
+    assert_eq!(app.tabs.len(), 1);
+
+    // Kept running and closed here, it's still one row, by its name.
+    app.select(0);
+    app.ask_close(closing::Scope::Workspace);
+    app.confirm_close(&ctx, true);
+    assert!(app.tabs.is_empty());
+    let words = painted(&mut app, &ctx, vec![]);
+    assert!(!words.iter().any(|(t, _)| t == "hyurts"), "{words:?}");
+    let rows = app.sidebar_groups()[&key].clone();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0.name.as_str(), rows[0].1), ("workplace", None));
+    assert_eq!(app.remote.identity(&rows[0].0), Some(id.as_str()));
+
+    // Opened again and stopped, nothing offers to join the session it ended.
+    app.open(rows[0].0.clone(), None);
+    while app.tabs[0].client.connection_state() != recovery::State::Restored {
+        painted(&mut app, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.ask_close(closing::Scope::Workspace);
+    app.confirm_close(&ctx, false);
+    assert!(app.tabs.is_empty());
+    let words = painted(&mut app, &ctx, vec![]);
+    assert!(!words.iter().any(|(t, _)| t == "hyurts"), "{words:?}");
+    let rows = app.sidebar_groups()[&key].clone();
+    assert_eq!(rows.len(), 1, "only the saved workspace: {rows:?}");
+    assert_eq!(app.remote.identity(&rows[0].0), None);
+    assert!(app.running_entries().is_empty());
+}

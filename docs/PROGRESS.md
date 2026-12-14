@@ -3864,3 +3864,48 @@ change. Picture: `target/tour-fix-welcome/14-agents.png`.
 ## 2026-12-14 · 0.36.0 — review speed, Compass answers and research, harness from a prompt, attention
 
 Seven branches built in parallel from the 13 Dec to-dos (#15, #26, #35, #42, #46, #57 and the harness walk), merged one at a time with a verify of each merge, then four fixes from a UI review of the merged screens (welcome walkthrough, one needs-you set, Manage harness Retry, Review's list header) and the Compass git-once fix found by Desktop's suite inside verify. Verify now builds and tests Desktop. Unverified: the Desktop hand checks (keep running, drag), which need an unlocked screen; a real lead and reviewer taking typed work; a real scout, SSH run and SageMaker job; Claude Code's real AskUserQuestion and PreCompact payloads. Not done: #58 and #61 wait for a design in Claude Design.
+
+## 2026-12-14 · A workspace on an SSH machine is one row, whatever links reach its folder
+
+The person opened ~/workplace on a Linux cloud desktop over SSH and Desktop listed two
+workspaces, "hyurts" and "workplace"; closing one left the other saying "Original session
+ended". They were one session: ~/workplace is a link (as on cloud desktops, to
+/workplace/<user>), the CLI names a workspace by its folder with links resolved, and
+`--desktop-sessions` listed it as /workplace/hyurts, which Desktop compared as text with the
+tab's ~/workplace path and showed as a second, running workspace named "hyurts". Closing the
+tab with Stop ended the session the second row pointed to. Now a remote workspace is known by
+its folder with every link resolved, the same way everywhere:
+
+- The machine check (`sessions_command`) resolves on the machine, with `cd -P`/`pwd -P`, the
+  home folder and each folder Desktop has open or saved there, in frames after the list's start
+  (the CLI is unchanged). A running row whose folder one of those resolves to, or whose session
+  an open tab holds, is that workspace and isn't listed again; it shows once, by the name it was
+  opened by, and a saved one finds its session's identity through the link.
+- The remote folder picker names folders with links resolved (`pwd -P`), as the CLI does.
+- Opening a row whose session is already open under another name selects that tab.
+- Closing a workspace with Stop forgets its session from the machine's list, so no row offers
+  to join what ended.
+- Home becomes a workspace only when chosen (DESIGN): a Cellix running in the machine's home is
+  listed only through a workspace that names home ("~" or its path), and the machine page's
+  "N running workspaces" leaves it out.
+- Typing in Add workspace's folder field, opened from a machine's page, was taken by the page's
+  search field behind the dialog, which asked for focus every frame; now only when no dialog is
+  over it.
+
+Tests: `a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none`
+(ledger `desktop-workspace-through-a-link`): a connector machine where ~/workplace links to a
+folder named hyurts; Add workspace, type workplace, Open folder: one tab and, once the machine
+lists it, one row "workplace", no "hyurts"; opening the resolved folder selects the tab; closed
+with Keep Running it's one saved row with the session's identity; reopened and closed with Stop,
+no row offers the session. `creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen`
+(`desktop-one-workspace-home-when-chosen`): HOME through a link with a Cellix running in it;
+creating ~/workplace opens one tab and one row; a home bookmark is one row with the home
+Cellix's identity. Tests changed for the new requirement, not weakened:
+`machine_setup_installs_then_lists_sessions_without_launching_a_workspace` expects the home
+frame; `connector_lists_literal_directory_without_opening_a_terminal` expects the created folder
+with its link resolved; `connector_uses_matching_cli_and_preserves_literal_project_names` gives
+its connector a HOME and checks the resolved folders.
+
+Unverified: the person's own machine. A saved folder added after the machine was last checked
+is matched by its open tab's session until the next check. Local discovery (This Mac) still
+compares paths as text; nobody reported a duplicate there.

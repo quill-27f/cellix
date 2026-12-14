@@ -59,7 +59,7 @@ impl Desktop {
             self.running = discovery::Running::start(ctx);
         }
         if self.library.machine_index(&machine).is_some() {
-            self.remote.refresh(&machine, ctx);
+            self.refresh_machine(&machine, ctx);
         }
         self.machine = Some(machine);
         self.query.clear();

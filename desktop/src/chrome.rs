@@ -652,6 +652,39 @@ impl Desktop {
         }
     }
 
+    /// The sidebar's rows by machine: the open workspaces, then saved and
+    /// running ones not open, each once.
+    pub(super) fn sidebar_groups(
+        &self,
+    ) -> std::collections::BTreeMap<(u8, String), Vec<(Bookmark, Option<usize>)>> {
+        let mut groups = std::collections::BTreeMap::new();
+        for (i, t) in self.tabs.iter().enumerate() {
+            groups
+                .entry(t.entry.machine_key())
+                .or_insert_with(Vec::new)
+                .push((t.entry.clone(), Some(i)));
+        }
+        let running = self.running_entries();
+        for b in self.library.bookmarks.iter().chain(&running) {
+            if !groups
+                .get(&b.machine_key())
+                .is_some_and(|group| group.iter().any(|(entry, _)| entry.same_target(b)))
+            {
+                groups
+                    .entry(b.machine_key())
+                    .or_default()
+                    .push((b.clone(), None));
+            }
+        }
+        groups.entry((0, "Local".into())).or_default();
+        for machine in &self.library.machines {
+            groups
+                .entry(machine.entry(&self.space).machine_key())
+                .or_default();
+        }
+        groups
+    }
+
     fn sidebar(&mut self, ui: &mut Ui) {
         let muted = ui.visuals().weak_text_color();
         let width = ui.available_width();
@@ -700,31 +733,7 @@ impl Desktop {
             self.toggle_page(Page::Compass);
         }
         ui.separator();
-        let mut groups = std::collections::BTreeMap::new();
-        for (i, t) in self.tabs.iter().enumerate() {
-            groups
-                .entry(t.entry.machine_key())
-                .or_insert_with(Vec::new)
-                .push((t.entry.clone(), Some(i)));
-        }
-        let running = self.running_entries();
-        for b in self.library.bookmarks.iter().chain(&running) {
-            if !groups
-                .get(&b.machine_key())
-                .is_some_and(|group| group.iter().any(|(entry, _)| entry.same_target(b)))
-            {
-                groups
-                    .entry(b.machine_key())
-                    .or_default()
-                    .push((b.clone(), None));
-            }
-        }
-        groups.entry((0, "Local".into())).or_default();
-        for machine in &self.library.machines {
-            groups
-                .entry(machine.entry(&self.space).machine_key())
-                .or_default();
-        }
+        let groups = self.sidebar_groups();
         egui::ScrollArea::vertical()
             .max_height((ui.available_height() - 56.).max(60.))
             .auto_shrink([false, false])

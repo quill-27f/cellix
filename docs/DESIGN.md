@@ -5902,6 +5902,15 @@ The launcher groups session recovery, three primary ways to connect and saved
 bookmarks. The workspace sidebar groups projects by machine.
 Desktop checks the matching remote CLI and lists running workspaces in the
 background when a machine is added or selected. Discovery never takes focus.
+It names the machine's home folder too, and a Cellix running there is listed
+only through a workspace that names home: home becomes a workspace only when
+chosen. A workspace is known by its folder with every link resolved, as the CLI
+names a running one's: discovery also resolves, on the machine, each folder
+Desktop has open or saved there, the picker names folders that way, and a
+session already open under another name (its identity) is that workspace. So a
+folder opened through a link (~/workplace to /workplace/user) is one row, by the
+name it was opened by, and opening its other name selects it. Closing one with
+Stop forgets its session, so no row offers to join what ended.
 Saving a machine persists its transport and optional name without creating a
 workspace. Folders determine workspace names. Bookmark names are separate. Each machine has a folder picker.
 Search spans all machines. Global Compass opens the All projects view of a connected

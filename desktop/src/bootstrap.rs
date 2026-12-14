@@ -234,8 +234,30 @@ fn arguments(mode: &[&str], theme: &str, directory: &str) -> String {
     format!("{flags} {} {}", quote(theme), remote_path(directory))
 }
 
-pub fn sessions_command() -> String {
-    install_command("--desktop-sessions", "")
+// After the list's start, name the home folder as the CLI names a workspace's
+// (every link resolved), so Desktop can tell a Cellix running at home from a
+// workspace someone chose. Home becomes a workspace only when chosen.
+const HOME_FRAME: &str =
+    r#"printf '\000cellix-home-v1\000%s\000' "$(cd -P -- "$HOME" 2>/dev/null && pwd -P)""#;
+
+/// The list of running workspaces, after the home folder and each of
+/// `folders` (the folders Desktop knows on this machine, as they were typed or
+/// picked) with its links resolved: a workspace is known by that folder, so one
+/// reached through a link, or through a home that is one, is the same workspace.
+pub fn sessions_command(folders: &[String]) -> String {
+    let mut frames = HOME_FRAME.to_owned();
+    for folder in folders
+        .iter()
+        .filter(|f| !f.trim().is_empty() && f.len() <= 4096 && !f.chars().any(char::is_control))
+        .take(128)
+    {
+        frames.push_str(&format!(
+            "\nprintf '\\000cellix-folder-v1\\000%s\\000%s\\000' {} \"$(cd -P -- {} 2>/dev/null && pwd -P)\"",
+            quote(folder),
+            remote_path(folder)
+        ));
+    }
+    install_command("--desktop-sessions", &frames)
 }
 
 fn install_command(arguments: &str, console: &str) -> String {
@@ -669,14 +691,24 @@ printf '<%s>' "$@"
         let fixture = Fixture::new();
         let missing = Fixture::new();
         fs::remove_file(missing.root.path().join("cellix")).unwrap();
-        let command = sessions_command();
-        let listed = b"\0cellix-sessions-v1\0[]\n";
+        let command = sessions_command(&[]);
+        // The list's start, the machine's home with its links resolved, the list.
+        let listed = |f: &Fixture| {
+            let home = f.home.canonicalize().unwrap();
+            let mut bytes = b"\0cellix-sessions-v1\0\0cellix-home-v1\0".to_vec();
+            bytes.extend_from_slice(home.as_os_str().as_encoded_bytes());
+            bytes.extend_from_slice(b"\0[]\n");
+            bytes
+        };
         let first_install = missing.run_line(&command);
-        assert!(first_install.status.success() && first_install.stdout.ends_with(listed));
+        assert!(
+            first_install.status.success() && first_install.stdout.ends_with(&listed(&missing)),
+            "{first_install:?}"
+        );
         let setup = fixture.run_line(&command);
         assert!(setup.status.success(), "{setup:?}");
-        assert!(setup.stdout.ends_with(listed));
-        assert_eq!(fixture.run_line(&command).stdout, listed);
+        assert!(setup.stdout.ends_with(&listed(&fixture)));
+        assert_eq!(fixture.run_line(&command).stdout, listed(&fixture));
         assert_eq!(
             fs::read_to_string(fixture.root.path().join("requests"))
                 .unwrap()

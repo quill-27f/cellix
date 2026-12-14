@@ -11632,5 +11632,19 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "desktop-one-workspace-home-when-chosen",
+    "milestone": 15,
+    "title": "Creating a workspace on a Desktop machine opens only that one: a Cellix running in the machine's home is listed only through a workspace that names home, a folder from the picker is the one its machine lists, and typing reaches the picker over the machine's page",
+    "test": "creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen",
+    "passes": true
+  },
+  {
+    "id": "desktop-workspace-through-a-link",
+    "milestone": 15,
+    "title": "A Desktop workspace opened through a link on its machine (~/workplace to /workplace/user) is one row by the name it was opened by, opening it by the folder's own name finds it, and closing it with Stop leaves no row offering to join the ended session",
+    "test": "a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none",
+    "passes": true
   }
 ]
