@@ -320,6 +320,8 @@ impl App {
                 worker,
                 tabs,
             });
+            // Each piece of work runs as subagents unless the person picks a team for it.
+            page.give_as = crate::fanout::Mode::default();
             page.work_note = None;
             page.focus = Some(SetupHit::Confirm);
         }
@@ -416,7 +418,7 @@ impl App {
     /// tab, and one that waited past its time was dropped unseen, so assigned work sat in an
     /// inbox nobody looked at (13 December 2026).
     fn tell_assigned(&mut self, title: &str, (leader, worker): (&str, &str), lead_tab: &str) {
-        let text = if leader == worker {
+        let mut text = if leader == worker {
             format!(
                 "“{title}” is assigned to you in the harness: start on it now. Run `cellix \
                  harness native inbox` and take it, as its next action says."
@@ -429,6 +431,14 @@ impl App {
                  now\"`."
             )
         };
+        // How its roles work on it, as the person chose in the question.
+        let mode = self
+            .setup_page
+            .as_ref()
+            .map(|p| p.give_as)
+            .unwrap_or_default();
+        text.push(' ');
+        text.push_str(&self.assigned_how(mode, (leader, worker)));
         let (reply, heard) = std::sync::mpsc::channel();
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
@@ -444,6 +454,45 @@ impl App {
         self.agent_call(asked, reply);
         if let Some(page) = &mut self.setup_page {
             page.telling = Some((lead_tab.to_string(), heard));
+        }
+    }
+
+    /// What the lead is told of how the roles work on work given out: as subagents, each
+    /// reporting only to it; as a team, the roles open here messaging each other by name.
+    pub(super) fn assigned_how(
+        &self,
+        mode: crate::fanout::Mode,
+        (leader, worker): (&str, &str),
+    ) -> String {
+        use crate::fanout::Mode;
+        match mode {
+            Mode::Subagents if leader == worker => "Run it as subagents: anyone you hand a part \
+                 to reports only to you, and doesn't message the others."
+                .to_string(),
+            Mode::Subagents => format!(
+                "Run it as subagents: {worker} reports only to you, and doesn't message the \
+                 other roles; tell it so."
+            ),
+            Mode::Team => {
+                let others: Vec<String> = (self.agents.team_tabs.iter())
+                    .filter_map(|(_, serial, _)| {
+                        let session = (self.dock.sessions.iter())
+                            .find(|s| s.serial() == *serial && !s.exited)?;
+                        let name = session.called()?;
+                        (name != leader).then(|| name.to_string())
+                    })
+                    .collect();
+                let team = if others.is_empty() {
+                    "the roles you start".to_string()
+                } else {
+                    others.join(", ")
+                };
+                format!(
+                    "Run it as a team: you and {team} message each other directly with `cellix \
+                     agent send NAME \"…\"` where your work meets; tell each one you hand a part \
+                     to who else is on it."
+                )
+            }
         }
     }
 
@@ -1311,6 +1360,11 @@ impl App {
                 }
             }
             SetupHit::Settings => page.settings_open = !page.settings_open,
+            // The question's button keeps the keyboard, so Enter still gives the work out.
+            SetupHit::GiveAs(mode) => {
+                page.give_as = mode;
+                page.focus = Some(SetupHit::Confirm);
+            }
             SetupHit::StartOver => self.ask_manage(Ask::StartOver),
             SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
             SetupHit::CancelAsk => {

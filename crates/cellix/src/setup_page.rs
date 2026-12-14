@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 
+use crate::fanout::Mode;
 use crate::field::TextBox;
 use crate::harness::Proposal;
 use crate::harness_setup as setup;
@@ -175,6 +176,8 @@ pub enum Hit {
     OpenRole(String),
     /// Harness settings, folded or unfolded.
     Settings,
+    /// Assign's question: run the work as subagents or as a team.
+    GiveAs(crate::fanout::Mode),
     Confirm,
     CancelAsk,
 }
@@ -256,6 +259,17 @@ pub struct AgentState {
     pub available: Option<bool>,
     /// The reason last given for it, and when.
     pub said: Option<(String, u64)>,
+}
+
+/// An approved plan given out to the roles, as Manage harness shows it under Work's state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanShown {
+    /// Where each step is, a line each: "Step 1 · Tester tab", "Step 2 · waits on 1".
+    pub lines: Vec<String>,
+    /// Quietly under them: what started together and how the roles work.
+    pub caption: String,
+    /// The steps out with a role, which State says are being worked on.
+    pub out: Vec<u32>,
 }
 
 /// A role Manage harness's Team can open: the harness's own, then the project's.
@@ -436,6 +450,10 @@ pub struct Page {
     /// Codex.
     pub team: Vec<TeamRole>,
     pub team_agents: Vec<&'static str>,
+    /// An approved plan's steps given out to the roles (`app::fan_out`).
+    pub plan: Option<PlanShown>,
+    /// How the roles work on the work Assign gives out: as subagents or as a team.
+    pub give_as: crate::fanout::Mode,
 }
 
 impl Page {
@@ -479,6 +497,8 @@ impl Page {
             reason: TextBox::new(""),
             team: Vec::new(),
             team_agents: Vec::new(),
+            plan: None,
+            give_as: crate::fanout::Mode::default(),
         }
     }
 
@@ -555,12 +575,15 @@ impl Page {
     /// The workflow the Team step shows as picked: the person's, or the one the kinds call
     /// for.
     pub fn workflow_shown(&self) -> &'static str {
-        self.workflow.unwrap_or_else(|| {
-            let kinds = self.asked_kinds();
-            crate::harness::preview("x", &kinds, &[], None)
-                .map(|p| crate::harness::workflow::recommended(&p))
-                .unwrap_or("single-lead")
-        })
+        self.workflow.unwrap_or_else(|| self.workflow_recommended())
+    }
+
+    /// The workflow the kinds of work call for.
+    pub fn workflow_recommended(&self) -> &'static str {
+        let kinds = self.asked_kinds();
+        crate::harness::preview("x", &kinds, &[], None)
+            .map(|p| crate::harness::workflow::recommended(&p))
+            .unwrap_or("single-lead")
     }
 
     /// The Review's state, as its tag says it.
@@ -1430,6 +1453,7 @@ fn foot_rows(page: &Page, area: Rect, measure: &dyn Measure) -> u16 {
         return match &page.ask {
             Some(ask) => {
                 let (question, does, _, _) = ask_words(page, ask);
+                // The box for why; giving work out, how its roles work goes beside the buttons.
                 let why = u16::from(!matches!(ask, Ask::Assign { .. }));
                 FOOT_ROWS + why + wrapped(&question, width - 2) + wrapped(&does, width)
             }
@@ -2048,8 +2072,7 @@ fn team(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         .map(|(id, label)| (label.to_string(), *id == page.lead, Hit::Lead(*id)))
         .collect();
     r += pen.choices((x, r), &options, right);
-    let second = pen.second();
-    r += pen.para((x, r), lead_note(page.lead), (second, NOTE), right);
+    r += lead_lines(pen, page.lead, (x, r), right);
     r += 1;
     question(pen, (x, r), "How do the agents work together?", None, right);
     r += 1;
@@ -2065,35 +2088,58 @@ fn team(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     if let Ok(proposal) = &shown {
         r += stage_line(pen, proposal, (x, r), right);
     }
-    let note = workflow_note(picked, page.workflow.is_none());
-    r += pen.para((x, r), &note, (second, NOTE), right);
+    r += workflow_lines(pen, picked, page.workflow_recommended(), (x, r), right);
     r
+}
+
+/// One line under the lead's choices for each, saying what picking it does; the picked one
+/// in the page's second colour and the others quieter.
+fn lead_lines(pen: &mut Pen, lead: Option<&str>, (x, r): (u16, u16), right: u16) -> u16 {
+    let (second, quiet) = (pen.second(), pen.quiet());
+    let mut used = 0;
+    for (id, name) in LEADS {
+        let said = format!("{name}: {}", lead_note(id));
+        let fg = if id == lead { second } else { quiet };
+        used += pen.para((x, r + used), &said, (fg, NOTE), right);
+    }
+    used
+}
+
+/// One line under the workflow's choices for each, saying how the agents work in it and
+/// which one is recommended for these kinds of work.
+fn workflow_lines(
+    pen: &mut Pen,
+    picked: &str,
+    recommended: &str,
+    (x, r): (u16, u16),
+    right: u16,
+) -> u16 {
+    let (second, quiet) = (pen.second(), pen.quiet());
+    let mut used = 0;
+    for (id, name) in setup::WORKFLOWS {
+        let said = format!("{name}: {}", workflow_note(id, id == recommended));
+        let fg = if id == picked { second } else { quiet };
+        used += pen.para((x, r + used), &said, (fg, NOTE), right);
+    }
+    used
 }
 
 fn lead_note(lead: Option<&str>) -> &'static str {
     match lead {
-        None => {
-            "Cellix picks the agent that's signed in, and moves the work to the other if it runs out."
-        }
-        Some("claude") => {
-            "Claude Code leads. You can move the work to Codex later in Manage harness."
-        }
-        _ => "Codex leads. You can move the work to Claude Code later in Manage harness.",
+        None => "starts whichever agent is signed in.",
+        Some("claude") => "starts Claude Code as the lead.",
+        _ => "starts Codex as the lead.",
     }
 }
 
 fn workflow_note(id: &str, recommended: bool) -> String {
     let said = match id {
-        "independent-review" => {
-            "A second agent, in a session of its own, checks what the lead reports."
-        }
-        "native-design" => {
-            "The lead hands the journey to a designer it starts itself, then tries the prototype."
-        }
-        _ => "One agent does the work and checks it against the criteria.",
+        "independent-review" => "starts a second agent to check the lead.",
+        "native-design" => "starts a designer for the journey.",
+        _ => "one agent, checking its own work.",
     };
     if recommended {
-        format!("{said} Recommended for these kinds of work.")
+        format!("{said} Recommended for this work.")
     } else {
         said.to_string()
     }
@@ -2325,6 +2371,9 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         r = at + 1;
     }
     r += stage_line(pen, proposal, (value, r), right);
+    if editable {
+        r += workflow_lines(pen, id, page.workflow_recommended(), (value, r), right);
+    }
     r += reason(pen, page, "workflow", (value, r), right);
     let at = label(pen, (x, r), "Lead", stacked);
     let lead = proposal.strategy.preferred_lead.as_deref();
@@ -2339,14 +2388,23 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         pen.words((value, at), name, (fg, false, 100), right);
         r = at + 1;
     }
-    let quiet = pen.quiet();
-    r += pen.para((value, r), lead_note(lead), (quiet, NOTE), right);
+    r += lead_lines(pen, lead, (value, r), right);
     r += reason(pen, page, "lead", (value, r), right);
     r += 1;
 
     // Roles.
     pen.heading((x, r), "Roles it adds to this project", right);
     r += 1;
+    if editable {
+        // What a role's agent choices do, once for them all.
+        let quiet = pen.quiet();
+        r += pen.para(
+            (x, r),
+            "Same as lead uses the lead's agent. Claude Code or Codex starts its own.",
+            (quiet, NOTE),
+            right,
+        );
+    }
     for id in setup::roles(proposal) {
         r = role_row(pen, page, proposal, &id, (x, r), right);
     }
@@ -2635,8 +2693,18 @@ fn run_state(pen: &Pen, page: &Page, m: &Manage) -> RunState {
             "Lead failed to start".to_string(),
             pen.theme.error,
         )
-    } else if !m.out.is_empty() {
-        ("Working", format!("Working on {}", m.out.join(", ")), green)
+    } else if !m.out.is_empty() || page.plan.as_ref().is_some_and(|p| !p.out.is_empty()) {
+        // To-dos given out, and a plan's steps out with roles, which work with no lead open.
+        let mut out = m.out.clone();
+        if let Some(steps) = page.plan.as_ref().filter(|p| !p.out.is_empty()) {
+            let word = if steps.out.len() == 1 {
+                "step"
+            } else {
+                "steps"
+            };
+            out.push(format!("{word} {}", crate::fanout::listed(&steps.out)));
+        }
+        ("Working", format!("Working on {}", out.join(", ")), green)
     } else if !lead_open {
         (
             "Not started",
@@ -2888,7 +2956,18 @@ fn now_card(
     };
     // The card's rows: Lead and why it failed, Doing, Next, then a clear row and its foot.
     let cause_rows = cause.as_ref().map_or(0, |c| rows_of(pen, c, value, end));
-    let doing_rows = u16::from(!m.doing.is_empty());
+    // An approved plan's steps given out to the roles (`app::fan_out`): where each step is, a
+    // line each, then quietly what started together and how the roles work.
+    let plan = page.plan.as_ref().filter(|p| !p.lines.is_empty());
+    let plan_rows = plan.map_or(0, |plan| {
+        let caption = if plan.caption.is_empty() {
+            0
+        } else {
+            rows_of(pen, &plan.caption, value, end)
+        };
+        plan.lines.len() as u16 + caption
+    });
+    let doing_rows = u16::from(!m.doing.is_empty()) + plan_rows;
     let foot_rows = match &caption {
         Some(words) if buttons.len() <= 1 => rows_of(pen, words, inner, foot_from.max(inner + 8)),
         _ if !buttons.is_empty() => 1,
@@ -2973,6 +3052,18 @@ fn now_card(
             pen.say((ink + 0.8, cell), r, aside, (quiet, false, NOTE), end);
         }
         r += 1;
+    }
+    if let Some(plan) = plan {
+        if m.doing.is_empty() {
+            lead_label(pen, r, "Doing");
+        }
+        for line in &plan.lines {
+            pen.words((value, r), line, (fg, false, 100), end);
+            r += 1;
+        }
+        if !plan.caption.is_empty() {
+            r += pen.para((value, r), &plan.caption, (quiet, NOTE), end);
+        }
     }
 
     // Next: the next to give out, and whether it's ready or what it waits for.
@@ -3627,9 +3718,20 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
                     sentence(lead_tab)
                 )
             };
+            // What the choice under it changes, for the work it gives out.
+            let how = match page.give_as {
+                Mode::Subagents if worker == leader => {
+                    " As subagents: each role it hands a part to reports only to the lead."
+                        .to_string()
+                }
+                Mode::Subagents => format!(" As subagents: {work_tab} reports only to the lead."),
+                Mode::Team => {
+                    " As a team: the roles open here message each other directly.".to_string()
+                }
+            };
             (
                 format!("Give “{}” to {work_tab}?", work.title),
-                format!("{stage}{hands}{can}"),
+                format!("{stage}{hands}{can}{how}"),
                 "Give",
                 "",
             )
@@ -3684,6 +3786,16 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
     pen.icon((f32::from(x), 1), icon, colour, fallback);
     let mut r = 1 + pen.para((x + 2, 1), &question, (fg, 100), right);
     r += pen.para((x, r), &does, (quiet, NOTE), right);
+    // Taking the harness away is said in the error's colour, as nothing else here is.
+    let weight = if *ask == Ask::Remove {
+        Weight::Danger
+    } else {
+        Weight::Primary
+    };
+    let buttons = [
+        ("Cancel".to_string(), Weight::Quiet, Hit::CancelAsk),
+        (confirm.to_string(), weight, Hit::Confirm),
+    ];
     // Giving work out keeps no reason: the scheduler records who and what.
     if !matches!(ask, Ask::Assign { .. }) {
         let (value, _) = manage_columns(x, right);
@@ -3698,19 +3810,30 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
     } else {
         r = r.saturating_sub(1);
     }
-    // Taking the harness away is said in the error's colour, as nothing else here is.
-    let weight = if *ask == Ask::Remove {
-        Weight::Danger
-    } else {
-        Weight::Primary
-    };
-    let buttons = [
-        ("Cancel".to_string(), Weight::Quiet, Hit::CancelAsk),
-        (confirm.to_string(), weight, Hit::Confirm),
-    ];
     // The buttons stand a quarter row down, midway between the box and the sheet's edge, as
     // the other feet's do between their rule and that edge.
     let from = pen.grid.as_deref().map(Grid::painted_so_far);
+    if matches!(ask, Ask::Assign { .. }) {
+        // On the buttons' row, left of them, how the roles work on it, which `does` above
+        // says the effect of: the row Why takes in other questions.
+        let wide: u16 = (buttons.iter())
+            .map(|(b, ..)| pen.button_width(b) + 2)
+            .sum();
+        label(pen, (x, r + 1), "Run as", false);
+        let (value, _) = manage_columns(x, right);
+        let value = if value == x { x + 8 } else { value };
+        let options: Vec<(String, bool, Hit)> = [Mode::Subagents, Mode::Team]
+            .into_iter()
+            .map(|mode| {
+                (
+                    mode.label().to_string(),
+                    page.give_as == mode,
+                    Hit::GiveAs(mode),
+                )
+            })
+            .collect();
+        pen.choices((value, r + 1), &options, right.saturating_sub(wide));
+    }
     buttons_right(pen, (right, r + 1), &buttons);
     if let (Some(from), Some(grid)) = (from, pen.grid.as_deref_mut())
         && !pen.measure.in_cells()

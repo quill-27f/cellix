@@ -39,6 +39,10 @@ pub(super) enum WorktreeChoice {
     Remove(PathBuf),
     /// Take it away, changes and all: asked a second time.
     RemoveAnyway(PathBuf),
+    /// Merge an agent's work from its worktree here though it conflicts, to resolve.
+    MergeThrough(PathBuf),
+    /// Throw an agent's worktree and its branch away.
+    Discard(PathBuf),
 }
 
 /// Where a worktree of `branch` goes: in a folder beside the project's own checkout, named
@@ -431,7 +435,10 @@ impl App {
         let (path, force) = match choice {
             WorktreeChoice::Remove(path) => (path, false),
             WorktreeChoice::RemoveAnyway(path) => (path, true),
+            WorktreeChoice::MergeThrough(_) => return self.merge_branch_work(true),
+            WorktreeChoice::Discard(path) => return self.discard_branch_work(&path),
         };
+
         let name = worktree_name(&path);
         // Changes not committed there would go with it: asked again, and only then forced.
         if !force && !cellix_review::changed_files(&path).is_empty() {

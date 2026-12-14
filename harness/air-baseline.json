@@ -435,7 +435,7 @@
     "'Search settings' above a line": 4
   },
   "17c-edit-agent": {
-    "'Add Agent' above a line": 5,
+    "'Cursor CLI cursor-agent' above a line": 5,
     "'Integrations' above a line": 5,
     "'Search settings' above a line": 4,
     "'Works like' below a line": 6,
@@ -548,6 +548,20 @@
     "'Ctrl+Alt+Shift+L' above a line": 7,
     "'Ctrl+Alt+Shift+L' below a line": 5,
     "'Right' above a line": 4
+  },
+  "253-acp-asking": {
+    "'◍ ◎' below a line": 4
+  },
+  "253-acp-edit-agent": {
+    "'Command' above a line": 5,
+    "'Cursor CLI cursor-agent' above a line": 4,
+    "'Integrations' above a line": 5,
+    "'Search settings' above a line": 4,
+    "'○ C' below a line": 7,
+    "'○ O' below a line": 7,
+    "'○ ↖' below a line": 6,
+    "'○ ✦' below a line": 7,
+    "'○ ⬡' below a line": 7
   },
   "253-layout-agents-narrow": {
     "'main ●' above a line": 5,
@@ -733,6 +747,29 @@
     "''t outrun its c' left of a line": 1,
     "'•' above a line": 4,
     "'▪ .gitignore' above a line": 5
+  },
+  "310-plan-steps-fan-out": {
+    "'◍ ◎' below a line": 4,
+    "ink at 576x224 right of a line": 7
+  },
+  "311-manage-harness-plan-steps": {
+    "'Working' above a line": 1,
+    "'Working' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "312-manage-harness-assign-team": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "313-agent-worktree-branch": {
+    "'return sum(i.price for i in items)' right of a line": 2
+  },
+  "316-agent-clash-bar": {
+    "'◍ ◎' below a line": 4
+  },
+  "317-agent-clash-row": {
+    "'◍ ◎' below a line": 4
   },
   "32-hover-toolbar": {
     "'•' right of a line": 0

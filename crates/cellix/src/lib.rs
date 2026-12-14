@@ -1,6 +1,7 @@
 //! The Cellix application: state, views and the terminal loop.
 
 mod above;
+mod acp;
 mod agent_task;
 mod agents;
 pub mod apart;
@@ -11,6 +12,7 @@ pub mod broker;
 #[cfg(unix)]
 mod browser_socket;
 mod card_page;
+mod clash;
 mod clock;
 pub mod compass;
 pub mod compass_view;
@@ -22,6 +24,7 @@ mod editorconfig;
 mod emoji;
 mod exercise;
 mod explorer;
+mod fanout;
 mod field;
 mod files;
 mod find;

@@ -93,6 +93,10 @@ pub enum Item {
     /// A folder a typed path names that isn't there yet, as it's written: making it and
     /// opening it, or why it can't be made.
     NewFolder(PathBuf, String, crate::folders::Making),
+    /// A choice under it, as whether to start a git repository, and whether it's ticked.
+    NewOption(crate::folders::NewOption, bool),
+    /// A quiet line under a row, as the whole path a new folder will be made at.
+    Note(String),
     /// A symbol to go to, in this file or elsewhere in the workspace.
     Symbol(Box<SymbolRow>),
     /// A task to run, from Run Project Command.
@@ -197,7 +201,7 @@ pub fn kind_icon(kind: u64, theme: &Theme) -> (Icon, &'static str, Rgb) {
 impl Item {
     /// A row that only divides the others, which the keyboard and filtering step over.
     pub fn divider(&self) -> bool {
-        matches!(self, Self::Gap | Self::Header(_))
+        matches!(self, Self::Gap | Self::Header(_) | Self::Note(_))
     }
 
     fn label(&self) -> &str {
@@ -208,6 +212,8 @@ impl Item {
             | Self::Folder(_, label, _)
             | Self::Recent(_, label, _)
             | Self::NewFolder(_, label, _) => label,
+            Self::NewOption(option, _) => option.words().0,
+            Self::Note(text) => text,
             Self::SavedLayout(label, _) => label,
             Self::Command(label, _) => label,
             Self::Task(task) => &task.label,
@@ -256,7 +262,7 @@ impl Item {
             Self::Todo(_, _, owner) => Some(owner),
             Self::SourceMatch(_, line, _) => Some(line),
             Self::Folder(_, _, note) => (!note.is_empty()).then_some(note),
-            Self::NewFolder(..) => None,
+            Self::NewFolder(..) | Self::NewOption(..) | Self::Note(_) => None,
             Self::Symbol(symbol) => (!symbol.place.is_empty()).then_some(&symbol.place),
             Self::Task(task) => task.default_build.then_some("default build · Ctrl+Shift+B"),
             Self::Header(_) => None,
@@ -315,6 +321,7 @@ pub fn keys_of(command: Command) -> Option<&'static str> {
 pub const GOES_IN: &str = "Tab goes into it · Enter opens it";
 const OPENS: &str = "Enter opens it";
 const CREATES: &str = "Enter creates and opens it";
+const CREATES_AND_ASKS: &str = "Enter creates it and asks";
 
 /// A command's name without its category: "Toggle Sidebar" of "View: Toggle Sidebar".
 pub fn bare(title: &str) -> &str {
@@ -345,7 +352,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 178] = [
+pub const COMMANDS: [(&str, Command); 180] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -491,6 +498,11 @@ pub const COMMANDS: [(&str, Command); 178] = [
     ("Agent: Review Changes with…", Command::ReviewWith),
     ("Git: Review Before Commit or Push", Command::ReviewPass),
     ("Agent: Review Waiting Turns", Command::ReviewWaiting),
+    ("Agent: Merge Agent's Work", Command::MergeAgentWork),
+    (
+        "Agent: Discard Agent's Worktree…",
+        Command::DiscardAgentWork,
+    ),
     ("Document: Review Remote Doc…", Command::ReviewRemoteDoc),
     ("Agent: Undo Agent Turn", Command::UndoTurn),
     ("Agent: Show Agent Task", Command::ShowAgentTask),
@@ -594,6 +606,10 @@ pub struct Palette {
     /// Where the folder finder's offers to make a folder start among the items, with the
     /// rule before them, while there are any.
     offered: Option<usize>,
+    /// The folder finder's ticks under the offer to make a folder: a git repository, and the
+    /// project harness's questions. Kept across what's typed, so a name can change under them.
+    pub new_git: bool,
+    pub new_harness: bool,
     /// What starts the query and isn't part of the search: Quick Open's `@` for this file's
     /// symbols and `#` for the workspace's.
     pub prefix: Option<char>,
@@ -957,6 +973,8 @@ impl Palette {
             status: None,
             folders: None,
             offered: None,
+            new_git: false,
+            new_harness: false,
             prefix: None,
             grouped: false,
             quick: false,
@@ -1069,6 +1087,7 @@ impl Palette {
                     | Item::Attach(..)
                     | Item::Folder(..)
                     | Item::NewFolder(..)
+                    | Item::NewOption(..)
                     | Item::Recent(..)
                     | Item::Symbol(_)
             ),
@@ -1397,11 +1416,34 @@ impl Palette {
         self.offer_folders();
     }
 
+    /// Ticks or unticks the picked choice under the offer to make a folder, when that's what is
+    /// picked, and lists the offer again with it. Returns whether it was.
+    pub fn toggle_new_option(&mut self) -> bool {
+        let Some(Item::NewOption(option, _)) = self.current() else {
+            return false;
+        };
+        match option {
+            crate::folders::NewOption::Git => self.new_git = !self.new_git,
+            crate::folders::NewOption::Harness => self.new_harness = !self.new_harness,
+        }
+        let (selected, top) = (self.selected, self.top);
+        self.drop_offers();
+        self.offer_folders();
+        self.selected = selected;
+        self.top = top;
+        true
+    }
+
     /// Takes away the rows that offer to make a folder, which are always last, so what's
     /// typed now is matched against what's listed alone.
     fn drop_offers(&mut self) {
         // Only while they're still there: a list put in place of the old one has none.
-        let ours = |item: &Item| matches!(item, Item::NewFolder(..) | Item::Gap);
+        let ours = |item: &Item| {
+            matches!(
+                item,
+                Item::NewFolder(..) | Item::NewOption(..) | Item::Note(_) | Item::Gap
+            )
+        };
         let Some(first) = self
             .offered
             .take()
@@ -1425,7 +1467,7 @@ impl Palette {
         let Some(picker) = &self.folders else {
             return;
         };
-        let offers = picker.offers(&self.query);
+        let offers = picker.offers(&self.query, (self.new_git, self.new_harness));
         if offers.is_empty() {
             return;
         }
@@ -1710,10 +1752,10 @@ impl Palette {
             // The folder what's typed names: there's nowhere further for Tab to go.
             Some(Item::Folder(_, _, note)) if *note == crate::folders::THIS_FOLDER => Some(OPENS),
             Some(Item::Folder(..)) => Some(GOES_IN),
-            Some(Item::NewFolder(_, _, crate::folders::Making::Make(_))) => Some(CREATES),
-            Some(Item::NewFolder(_, _, crate::folders::Making::SetupHarness)) => {
-                Some("Enter opens the survey")
+            Some(Item::NewFolder(_, _, crate::folders::Making::Make { harness, .. })) => {
+                Some(if *harness { CREATES_AND_ASKS } else { CREATES })
             }
+            Some(Item::NewOption(..)) => Some("Enter ticks or unticks it"),
             _ => None,
         }
     }
@@ -1839,6 +1881,24 @@ impl Palette {
             let across = area.w as f32 - TEXT_INSET * 2.0;
             let rule = Bounds::cells(area.x as f32 + TEXT_INSET, y as f32 + 0.5, across, 0.0);
             grid.hairline(rule, theme.popup_border);
+            return;
+        }
+        if let Item::Note(text) = &self.items[index] {
+            let small = Style {
+                fg: theme.popup_dim,
+                ..base
+            };
+            let room = (area.w as f32 - TEXT_INSET * 2.0 - 2.0).max(1.0);
+            let shown = path_cut_at(text, room, QUIET_SIZE, measure);
+            grid.label_at(
+                area.x as f32 + TEXT_INSET + AFTER_ICON,
+                area.x + 2,
+                y,
+                &shown,
+                small,
+                area.right(),
+                QUIET_SIZE,
+            );
             return;
         }
         if let Item::Header(name) = &self.items[index] {
@@ -2031,19 +2091,12 @@ impl Palette {
             Item::NewFolder(_, written, making) => {
                 use crate::folders::Making;
                 match making {
-                    Making::Make(false) => {
+                    Making::Make { harness, .. } => {
                         parts.icon = Some((Icon::Folder, "+", theme.accent));
-                        parts.words = format!("Create folder {written} and open it");
-                    }
-                    Making::Make(true) => {
-                        parts.icon = Some((Icon::Git, "+", theme.accent));
-                        // Under the row that names it, so it needn't again: with its name it
-                        // was cut short in the list's width.
-                        parts.words = "Create it with a new git repository and open it".to_string();
-                    }
-                    Making::SetupHarness => {
-                        parts.icon = Some((Icon::Folder, "+", theme.accent));
-                        parts.words = "Create it and set up a project harness".to_string();
+                        parts.words = match harness {
+                            true => format!("Create folder {written} and set up its harness"),
+                            false => format!("Create folder {written} and open it"),
+                        };
                     }
                     Making::Cant(why) => {
                         parts.icon = Some((Icon::CircleX, "!", theme.error));
@@ -2052,6 +2105,16 @@ impl Palette {
                     }
                 }
             }
+            Item::NewOption(option, on) => {
+                let (name, does) = option.words();
+                parts.icon = Some(match option {
+                    crate::folders::NewOption::Git => (Icon::Git, "⎇", theme.accent),
+                    crate::folders::NewOption::Harness => (Icon::Folder, "▸", theme.accent),
+                });
+                parts.words = format!("{} {name}", if *on { "☑" } else { "☐" });
+                parts.aside = does.to_string();
+            }
+            Item::Note(_) => {}
             Item::Folder(path, ..) => {
                 parts.icon = folder(path);
                 parts.path = true;

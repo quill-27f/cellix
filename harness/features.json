@@ -11674,5 +11674,180 @@
     "title": "Who answers for a to-do changes with an owner line in its log, as cellix todo owner and Give write it, kept through a replay",
     "test": "an_owner_set_later_is_kept_through_a_replay",
     "passes": true
+  },
+  {
+    "id": "setup-choices-say-what-they-do",
+    "milestone": 15,
+    "title": "Project setup's Team and Review steps put a line under each lead and workflow choice saying what picking it does, and the Review says once what a role's agent choices do",
+    "test": "a_new_project_is_set_up_on_the_page_saved_and_approved",
+    "passes": true
+  },
+  {
+    "id": "new-workspace-path-and-two-ticks",
+    "milestone": 15,
+    "title": "New Workspace shows the whole path a typed new folder will be made at, and starting a git repository and setting up a project harness are two ticks that each say what they do",
+    "test": "the_folder_finder_creates_a_folder_a_typed_path_names",
+    "passes": true
+  },
+  {
+    "id": "acp-agent-tab",
+    "milestone": 15,
+    "title": "An agent that speaks the Agent Client Protocol, added by its command line as an ACP agent, opens in a side-pane tab Cellix draws on the Grid: the person's messages, the agent's streamed reply, its tool calls with their state, and its plan; each turn takes a checkpoint and is logged under its name",
+    "test": "an_acp_agent_added_by_its_command_line_opens_as_a_conversation_tab_and_streams_a_turn",
+    "passes": true
+  },
+  {
+    "id": "acp-permission-card",
+    "milestone": 15,
+    "title": "An ACP agent's permission is a card with Deny, Always Allow and Allow, counted as needing the person with a Notifications row; its file edit goes through Cellix and Review puts it down to that agent",
+    "test": "an_acp_permission_is_answered_on_its_card_and_the_edit_goes_through_cellix",
+    "passes": true
+  },
+  {
+    "id": "acp-permission-notifications",
+    "milestone": 15,
+    "title": "An ACP agent's permission is answered from its Notifications row, Deny leaving the file as it was",
+    "test": "an_acp_permission_denied_from_notifications_leaves_the_file",
+    "passes": true
+  },
+  {
+    "id": "acp-stop",
+    "milestone": 15,
+    "title": "Esc or Stop cancels an ACP agent's turn (session/cancel), which ends as Stopped and Cancelled",
+    "test": "esc_stops_an_acp_turn",
+    "passes": true
+  },
+  {
+    "id": "acp-terminals",
+    "milestone": 15,
+    "title": "Commands an ACP agent asks to run (terminal/create, wait_for_exit, output, release) run through Cellix and show under its tool call",
+    "test": "an_acp_agents_commands_run_through_cellix",
+    "passes": true
+  },
+  {
+    "id": "acp-ended",
+    "milestone": 15,
+    "title": "An ACP agent that ends says why in its tab, which is Failed, and Start Again starts it afresh under what it said",
+    "test": "an_acp_agent_that_ends_says_why_is_failed_and_starts_again",
+    "passes": true
+  },
+  {
+    "id": "acp-queued",
+    "milestone": 15,
+    "title": "A message sent to an ACP agent while a turn runs waits, is counted on its status line, and goes when the turn ends",
+    "test": "a_message_sent_while_an_acp_turn_runs_waits_for_it",
+    "passes": true
+  },
+  {
+    "id": "acp-add-agent",
+    "milestone": 15,
+    "title": "The Add Agent dialog's works-like list offers ACP agent, and says what it means",
+    "test": "the_add_agent_dialog_offers_an_acp_agent",
+    "passes": true
+  },
+  {
+    "id": "acp-sign-in",
+    "milestone": 15,
+    "title": "An ACP agent that wants the person signed in offers its ways, and signing in opens the session",
+    "test": "a_session_that_wants_signing_in_offers_its_ways",
+    "passes": true
+  },
+  {
+    "id": "acp-pty",
+    "milestone": 15,
+    "title": "The real binary starts an ACP agent from the + menu, sends a message, answers its permission with a press on Allow, and its edit lands",
+    "test": "pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab",
+    "passes": true
+  },
+  {
+    "id": "harness-plan-steps-fan-out",
+    "milestone": 15,
+    "title": "Approving a plan whose steps say which wait on which gives the steps that wait on nothing to free harness roles at once, each to the role suited to it, and the others as what they wait on finishes; the plan's agent is told what went where, the lead hears as each finishes, and Manage harness shows which tab holds which step",
+    "test": "approving_a_plan_gives_its_independent_steps_to_free_roles_at_once",
+    "passes": true
+  },
+  {
+    "id": "harness-plan-step-role-closes",
+    "milestone": 15,
+    "title": "A plan step whose role's tab closes before it's done goes back to wait for the next free role, and the lead hears so",
+    "test": "a_step_whose_role_closes_goes_to_the_next_free_role",
+    "passes": true
+  },
+  {
+    "id": "harness-subagents-or-team",
+    "milestone": 15,
+    "title": "A plan's steps run as subagents, each role reporting only to the lead, or as a team, the roles messaging each other: subagents unless the person picks a team on the plan's bar, whose line says what it changes; each role is told which, a team's roles each other's names",
+    "test": "a_piece_of_work_runs_as_subagents_or_as_a_team_and_each_role_is_told_so",
+    "passes": true
+  },
+  {
+    "id": "harness-assign-run-as",
+    "milestone": 15,
+    "title": "Assign's question in Manage harness asks whether the work runs as subagents or a team, in the place of the box for why, and says what the choice changes; the lead is told how to run it",
+    "test": "assign_asks_whether_its_work_runs_as_subagents_or_a_team",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-git",
+    "milestone": 15,
+    "title": "An agent's own branch and worktree: a free branch per agent, its work read against where it left the project, merged with what it left uncommitted, a conflict found before anything changes, the person's own changes in the way named, and discarding takes the worktree and branch",
+    "test": "a_merge_brings_the_work_back_and_a_conflict_is_said_before_anything_changes",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-review-merge",
+    "milestone": 15,
+    "title": "The Agents tab's box gives each agent started there a worktree and branch of its own, kept per project; its tab says the branch; Review lists its files under its name and branch; its whole branch opens, and Merge into the project's branch stands once each file has been read",
+    "test": "an_agent_in_its_own_worktree_is_reviewed_and_merged_back_with_one_press",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-conflict-discard",
+    "milestone": 15,
+    "title": "Merging an agent's worktree that conflicts says which files before anything changes, Merge and Resolve marks the conflict in the project with the worktree kept, and Discard… asks, then stops the agent and takes its worktree and branch",
+    "test": "a_conflict_is_said_before_anything_merges_and_discard_asks_first",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-hooks-reach",
+    "milestone": 15,
+    "title": "An agent started in its own worktree reports through its real hooks to the window that started it, where no Cellix serves the worktree, and the project's files stay as they were",
+    "test": "pty_an_agent_in_its_own_worktree_reports_to_the_workspace",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-words",
+    "milestone": 15,
+    "title": "Where two agents' process trees meet is worked out from what each listens on, writes and names: a port one holds and another's command names, both naming the two agents and the commands, and a file both write, not the agents' own logs",
+    "test": "where_two_trees_meet_is_said_with_both_names",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-port",
+    "milestone": 15,
+    "title": "With real processes, a port one agent's server holds and another agent's command wants is said on the bar, in the inbox as needing the person, and on both agents' rows, both named with the port, and goes once it's over",
+    "test": "a_port_one_agent_holds_and_another_wants_is_said_with_both_names",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-file",
+    "milestone": 15,
+    "title": "With real processes, a database file two agents both hold open to write is said with both names and the file",
+    "test": "a_database_two_agents_write_is_said_with_its_name",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-real-binary",
+    "milestone": 15,
+    "title": "The real binary, with two stand-in agents in its pane on one real port, names both and the port on its bar before the second one's server fails",
+    "test": "pty_two_agents_on_one_port_are_named_before_it_fails",
+    "passes": true
+  },
+  {
+    "id": "ctrl-j-new-line-in-agents",
+    "milestone": 15,
+    "title": "Ctrl+J reaches an agent as a new line, including one run in a Terminal tab and when the key is bound to closing the pane",
+    "test": "ctrl_j_reaches_an_agent_as_a_new_line_and_never_closes_the_pane",
+    "passes": true
   }
 ]

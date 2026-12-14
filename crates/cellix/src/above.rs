@@ -1614,6 +1614,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
         Kind::TestFailed,
         Kind::Finished,
         Kind::Context,
+        Kind::Clash,
         Kind::Compass,
     ] {
         let words = match kind {
@@ -1623,6 +1624,8 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
             Kind::TestFailed => "A test run fails",
             Kind::Finished => "An agent finishes its turn",
             Kind::Context => "An agent's context nears compaction",
+            Kind::Clash => "Two agents meet on a port or a file",
+
             Kind::Compass => "A tracked project has a decision for you in Compass",
         };
         if let Some(y) = ink.y(r)

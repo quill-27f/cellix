@@ -912,7 +912,7 @@ mod tests {
     #[test]
     fn the_keyboard_page_lists_commands_under_their_categories() {
         let (_dir, mut app) = project("{}");
-        app.size = (140, 40);
+        app.size = (140, 44);
         app.run(Command::OpenSettings);
         let (x, y) = find(&screen(&app), "Keyboard");
         click(&mut app, x + 1, y);

@@ -1,0 +1,117 @@
+//! Agents meeting on a port or a file (`crate::clash`): looked for every few seconds while two
+//! or more tabs of the pane run, off the main thread; each said once as it's found, on the bar
+//! and in the inbox (a notification when the window isn't in front), both agents named, and
+//! on each one's row in the Agents list; taken away once it's over.
+
+use super::*;
+use crate::clash::{self, Clash, Tab};
+
+/// How often it looks while two or more run: as often as the disk is looked at, near enough.
+const EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What's been found, and the look under way.
+#[derive(Default)]
+pub(super) struct Watch {
+    looking: Option<std::sync::mpsc::Receiver<Vec<Clash>>>,
+    last: Option<std::time::Instant>,
+    /// Where tabs meet now, as the last look found.
+    pub now: Vec<Clash>,
+}
+
+impl App {
+    /// The tabs to look at, each by the name its tab goes by without its branch, and the
+    /// process its program runs as. A browser's tab runs nothing of the project's.
+    fn clash_tabs(&self) -> Vec<Tab> {
+        let names = self.dock.session_names();
+        (self.dock.sessions.iter().zip(names))
+            .filter(|(s, _)| !s.exited && !s.browser)
+            .filter_map(|(s, (name, _))| {
+                let name = match &s.branch {
+                    Some(branch) => name
+                        .strip_suffix(&format!(" \u{b7} {branch}"))
+                        .map_or(name.clone(), str::to_string),
+                    None => name,
+                };
+                Some(Tab {
+                    name,
+                    pid: s.program_pid()?,
+                })
+            })
+            .collect()
+    }
+
+    /// Takes in a finished look, and starts the next once it's due. Says whether anything
+    /// changed.
+    pub(super) fn poll_clashes(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(found) = self
+            .clashes
+            .looking
+            .as_ref()
+            .and_then(|r| r.try_recv().ok())
+        {
+            self.clashes.looking = None;
+            changed = self.take_clashes(found);
+        }
+        let due = self.clashes.last.is_none_or(|at| at.elapsed() >= EVERY);
+        if self.clashes.looking.is_none() && due {
+            self.clashes.last = Some(std::time::Instant::now());
+            let tabs = self.clash_tabs();
+            if tabs.len() >= 2 {
+                let (sender, receiver) = crate::wake::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(clash::look(&tabs));
+                });
+                self.clashes.looking = Some(receiver);
+            } else if !self.clashes.now.is_empty() {
+                changed |= self.take_clashes(Vec::new());
+            }
+        }
+        changed
+    }
+
+    /// Looks now, whatever the time: for a test, which can't wait on the clock.
+    #[cfg(test)]
+    pub(crate) fn look_for_clashes_now(&mut self) {
+        self.clashes.last = None;
+    }
+
+    /// Says what's new of `found` and takes away what's over.
+    fn take_clashes(&mut self, found: Vec<Clash>) -> bool {
+        let keys: Vec<String> = found.iter().map(Clash::key).collect();
+        let gone: Vec<String> = (self.clashes.now.iter())
+            .map(Clash::key)
+            .filter(|key| !keys.contains(key))
+            .collect();
+        let mut changed = !gone.is_empty();
+        for key in &gone {
+            self.inbox.drop_key(key);
+        }
+        for clash in &found {
+            if self.clashes.now.iter().any(|c| c.key() == clash.key()) {
+                continue;
+            }
+            self.inbox.note(Waiting {
+                kind: Waits::Clash,
+                key: clash.key(),
+                title: clash.title(),
+                detail: clash.detail(),
+                since: std::time::Instant::now(),
+                target: WaitTarget::Session(clash.agents().0.to_string()),
+            });
+            self.say(clash.title());
+            changed = true;
+        }
+        self.clashes.now = found;
+        changed
+    }
+
+    /// What an agent's row says of where it meets another, if it does.
+    pub(super) fn clash_line(&self, agent: &str) -> Option<String> {
+        let clash = (self.clashes.now.iter()).find(|c| {
+            let (one, other) = c.agents();
+            one == agent || other == agent
+        })?;
+        Some(clash.line_for(agent))
+    }
+}
