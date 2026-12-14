@@ -76,6 +76,7 @@ pub fn run(root: &Path) -> io::Result<()> {
         })
     };
     let (desk, start_desk) = crate::broker::desk(&root, Some(views), stop.clone())?;
+    let showing = desk.showing.clone();
     let held = crate::hold::folder_of(&root);
     let busy = {
         let (count, running) = (count.clone(), running.clone());
@@ -105,7 +106,11 @@ pub fn run(root: &Path) -> io::Result<()> {
             .join()
             .map_err(|_| io::Error::other("workspace route panicked"))?;
     }
-    let ran = super::run_headless(incoming, count, &running, &route_done, || workspace(&root));
+    let ran = super::run_headless(incoming, count, &running, &route_done, || {
+        let mut core = workspace(&root)?;
+        core.showing = Some(showing);
+        Ok(core)
+    });
     // The route lets the socket go with the server, whoever is still attached to it.
     stop.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + LET_GO;

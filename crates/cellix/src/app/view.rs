@@ -302,6 +302,8 @@ pub struct Outgoing {
     /// Kitty's OSC 5113 packets and OSC 5522 clipboard reads, for a terminal client
     /// (`ServerMsg::Transfer`).
     pub terminal: Vec<String>,
+    /// Read transfer replies only while this view has a transfer in progress.
+    pub transfer: bool,
     /// The pointer's shape over what's under it now.
     pub pointer: cellix_wire::Pointer,
     /// Smooth scrolling, Row height or Interface size chosen in Settings, for the client to
@@ -446,6 +448,7 @@ impl App {
             detach: std::mem::take(&mut app.view.detach),
             clipboard: app.view.outgoing_clipboard.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
+            transfer: app.transfer_waiting(),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),
             display: cellix_wire::DisplayChange {
                 smooth: app.take_smooth_change(),

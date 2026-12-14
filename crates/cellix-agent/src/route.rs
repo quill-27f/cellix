@@ -113,6 +113,9 @@ pub struct Desk {
     pub heard: Sender<Heard>,
     /// Where clients of the workspace's server go, if it takes them.
     pub views: Option<Views>,
+    /// Windows attached over the view protocol. The server's own App
+    /// stays attached to the broker even when no window is showing it.
+    pub showing: Arc<Mutex<Showing>>,
     /// Set by the server when it ends of its own accord, as on `Shutdown`: the route ends with
     /// it, whoever is attached.
     pub stop: Arc<std::sync::atomic::AtomicBool>,
@@ -491,13 +494,19 @@ fn request(
     line: &str,
     peer: Option<u32>,
 ) -> io::Result<()> {
+    let views = || {
+        desk.as_ref()
+            .and_then(|desk| desk.showing.lock().ok().map(|s| *s))
+            .unwrap_or_default()
+    };
     if line == WINDOWS {
         let showing = state.lock().map(|state| {
-            let shown = state.windows.iter().filter(|w| !w.passive);
+            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
             let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+            let views = views();
             Showing {
-                desktop: desktop.len(),
-                terminal: terminal.len(),
+                desktop: desktop.len() + views.desktop,
+                terminal: terminal.len() + views.terminal,
             }
         });
         let showing = showing.map_err(|_| io::Error::other("poisoned"))?;
@@ -531,6 +540,14 @@ fn request(
         let Some(front) = pane.or_else(|| state.front_id()) else {
             return Ok(());
         };
+        // With no visible client an open would go nowhere. The comments
+        // probe is also how older windows decide whether to reopen a folder.
+        if (line == "comments" || line.starts_with("open "))
+            && state.windows.iter().any(|w| w.id == front && w.own)
+            && views() == Showing::default()
+        {
+            return Ok(());
+        }
         state.next += 1;
         let id = state.next;
         state.busy += 1;

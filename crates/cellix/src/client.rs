@@ -332,7 +332,13 @@ impl Space {
     pub fn set_in_front(&mut self, front: bool) {
         match self {
             Self::Local(app) => app.view.in_front = front,
-            Self::Remote(remote) => remote.chrome.front = front,
+            Self::Remote(remote) => {
+                if !front {
+                    remote.last_press = None;
+                    remote.answer_clipboard(None);
+                }
+                remote.chrome.front = front;
+            }
         }
     }
 
@@ -853,17 +859,16 @@ impl Space {
 
     /// The window was left: saving on focus change saves now.
     pub fn window_left(&mut self) {
-        match self {
-            Self::Local(app) => app.window_left(),
-            Self::Remote(remote) => remote.send(ClientMsg::Focus(false)),
+        // The server already took this action with set_window_focused.
+        if let Self::Local(app) = self {
+            app.window_left();
         }
     }
 
     /// The window is back: what another Cellix may have changed is looked at.
     pub fn window_returned(&mut self) {
-        match self {
-            Self::Local(app) => app.window_returned(),
-            Self::Remote(remote) => remote.send(ClientMsg::Focus(true)),
+        if let Self::Local(app) = self {
+            app.window_returned();
         }
     }
 
@@ -939,7 +944,7 @@ struct Chrome {
     inbox_shared: Option<Vec<Listed>>,
     front: bool,
     /// What was last sent, so the same is never sent twice.
-    sent: RefCell<Option<wire::Chrome>>,
+    sent: Option<(Instant, wire::Chrome)>,
 }
 
 /// The caret's blink, kept by the window on its own clock: the server draws the caret
@@ -1005,8 +1010,9 @@ pub struct Remote {
     pointer: wire::Pointer,
     change: wire::DisplayChange,
     scroll: Option<(Rect, i32)>,
-    /// When kitty's file transfer last sent the terminal a packet.
-    transferred: Option<Instant>,
+    /// When the person last pressed a key or button here. Clipboard reads
+    /// without a paste's password are for a picture just requested in this view.
+    last_press: Option<Instant>,
     terminal_clipboard: bool,
     /// A read of the clipboard the server asked for, and when.
     reading: Option<(u32, Instant)>,
@@ -1038,9 +1044,6 @@ pub struct Remote {
     /// When the server in this process wants its next turn at the latest.
     next: Option<Instant>,
 }
-
-/// How long after kitty's transfer last sent a packet its answers are still read for.
-const TRANSFER_WAIT: Duration = Duration::from_secs(30);
 
 /// How long a read of the clipboard the server asked for may wait for the terminal.
 const READ_WAIT: Duration = Duration::from_secs(5);
@@ -1128,7 +1131,7 @@ impl Remote {
             pointer: wire::Pointer::Default,
             change: wire::DisplayChange::default(),
             scroll: None,
-            transferred: None,
+            last_press: None,
             terminal_clipboard: false,
             reading: None,
             changed: true,
@@ -1222,6 +1225,7 @@ impl Remote {
                 self.run(Command::Quit);
             }
             Event::Key(key) => {
+                self.last_press = Some(Instant::now());
                 self.blink.restart();
                 self.send(ClientMsg::Input(wire::Input::Key {
                     key: key_out(key.key),
@@ -1230,6 +1234,12 @@ impl Remote {
                 }));
             }
             Event::Mouse(mouse) => {
+                if matches!(
+                    mouse.kind,
+                    MouseKind::Left | MouseKind::Middle | MouseKind::Right
+                ) {
+                    self.last_press = Some(Instant::now());
+                }
                 if matches!(
                     mouse.kind,
                     MouseKind::Left | MouseKind::Middle | MouseKind::Right | MouseKind::Drag
@@ -1507,7 +1517,7 @@ impl Remote {
                 // input, clipboard or transfer belongs to the new connection.
                 std::mem::swap(&mut fresh.grid, &mut self.grid);
                 fresh.chrome = std::mem::take(&mut self.chrome);
-                *fresh.chrome.sent.borrow_mut() = None;
+                fresh.chrome.sent = None;
                 fresh.blink.focused = self.blink.focused;
                 fresh.terminal_clipboard = self.terminal_clipboard;
                 fresh.restarted = self.restarted;
@@ -1683,20 +1693,29 @@ impl Remote {
                 let _ = self.held.take(head);
             }
             ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
-            ServerMsg::Pointer(pointer) => self.pointer = pointer,
-            ServerMsg::Clipboard(text) => self.clipboard = Some(text),
+            // The terminal flushes these after presenting. A copy, a pointer
+            // change or a transfer may arrive with no change to the grid.
+            ServerMsg::Pointer(pointer) => {
+                self.changed |= self.pointer != pointer;
+                self.pointer = pointer;
+            }
+            ServerMsg::Clipboard(text) => {
+                self.clipboard = Some(text);
+                self.changed = true;
+            }
             ServerMsg::ReadClipboard { id } => self.read_clipboard(id),
             ServerMsg::Notify { body, kind, .. } => {
                 self.fresh.push((body, kind == wire::NotifyKind::NeedsYou));
             }
             ServerMsg::Summary(summary) => self.take_summary(summary),
             ServerMsg::Transfer(packet) => {
-                self.transferred = Some(Instant::now());
+                self.changed = true;
                 self.terminal.push(packet);
             }
             ServerMsg::Workspace(ask) => {
                 if let Some(request) = request_in(ask) {
                     self.requests.push_back(request);
+                    self.changed = true;
                 }
             }
             ServerMsg::Display(change) => {
@@ -1753,6 +1772,20 @@ impl Remote {
 
     /// Says what the window shows around the workspace, when that changed.
     fn send_chrome(&mut self) {
+        // Each side ages the same inbox items. Time alone must not trigger
+        // another Chrome, another draw, and another wake on an idle connection.
+        if let Some((at, previous)) = &self.chrome.sent
+            && *previous == self.chrome_at(*at)
+        {
+            return;
+        }
+        let now = Instant::now();
+        let chrome = self.chrome_at(now);
+        self.chrome.sent = Some((now, chrome.clone()));
+        self.send(ClientMsg::Chrome(chrome));
+    }
+
+    fn chrome_at(&self, at: Instant) -> wire::Chrome {
         let room = self.chrome.room.get();
         let bar = if room == (0, 0) {
             wire::BarPlace::None
@@ -1762,21 +1795,16 @@ impl Remote {
                 right: room.1,
             }
         };
-        let chrome = wire::Chrome {
+        wire::Chrome {
             bar,
             above: self.chrome.above.get().map(tab_out),
             workspaces: u16::try_from(self.chrome.workspaces).unwrap_or(u16::MAX),
             inbox_shared: (self.chrome.inbox_shared.iter().flatten())
-                .map(listed_out)
+                .map(|row| listed_out(row, at))
                 .collect(),
             agents_column: None,
             front: self.chrome.front,
-        };
-        if self.chrome.sent.borrow().as_ref() == Some(&chrome) {
-            return;
         }
-        *self.chrome.sent.borrow_mut() = Some(chrome.clone());
-        self.send(ClientMsg::Chrome(chrome));
     }
 
     fn flush_said(&mut self) {
@@ -1806,6 +1834,9 @@ impl Remote {
         self.blink.focused = focused;
         if focused {
             self.blink.restart();
+        } else {
+            self.last_press = None;
+            self.answer_clipboard(None);
         }
         self.send(ClientMsg::Focus(focused));
     }
@@ -1942,13 +1973,8 @@ impl Remote {
         self.compass.read();
     }
 
-    /// Whether the terminal's kitty transfer messages are read: the server says a transfer
-    /// is under way, or one sent the terminal a packet a moment ago, which its answer follows.
     fn transfer_waiting(&self) -> bool {
         self.facts.transfer
-            || self
-                .transferred
-                .is_some_and(|at| at.elapsed() < TRANSFER_WAIT)
     }
 
     fn asking_clipboard(&self) -> bool {
@@ -1958,11 +1984,19 @@ impl Remote {
     /// The server asks for a picture on the clipboard, which a press just asked for: the
     /// terminal is asked what its clipboard holds, if it hands it over.
     fn read_clipboard(&mut self, id: u32) {
-        if !self.terminal_clipboard {
+        let pressed = self.last_press.filter(|at| at.elapsed() <= READ_WAIT);
+        if !self.terminal_clipboard
+            || !self.chrome.front
+            || !self.blink.focused
+            || self.notice.is_some()
+            || self.reading.is_some()
+            || pressed.is_none()
+        {
             self.send(ClientMsg::ClipboardAnswer { id, picture: None });
             return;
         }
-        self.reading = Some((id, Instant::now()));
+        self.reading = pressed.map(|at| (id, at));
+        self.changed = true;
         self.terminal
             .push(cellix_term::clipboard::read_request(".", None));
     }
@@ -1979,7 +2013,12 @@ impl Remote {
 
     /// Answers the server's read of the clipboard: a picture, or none.
     fn answer_clipboard(&mut self, picture: Option<wire::Picture>) {
-        if let Some((id, _)) = self.reading.take() {
+        if let Some((id, at)) = self.reading.take() {
+            let picture = picture.filter(|p| {
+                at.elapsed() <= READ_WAIT
+                    && p.mime.starts_with("image/")
+                    && p.bytes.len() <= 20 * 1024 * 1024
+            });
             self.send(ClientMsg::ClipboardAnswer { id, picture });
         }
     }
@@ -2035,6 +2074,9 @@ impl Remote {
 
 /// What a terminal client says first.
 fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
+    // Only the embedded Desktop terminal hands over its picture on request.
+    // Other terminals still offer pictures in response to a paste.
+    let clipboard_read = display.tier == wire::Tier::Desktop;
     ClientMsg::Hello(wire::Hello {
         major: wire::MAJOR,
         minor: wire::MINOR,
@@ -2045,7 +2087,7 @@ fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
         caps: wire::Caps {
             regions: false,
             bitmaps: true,
-            clipboard_read: true,
+            clipboard_read,
             files: false,
         },
     })
@@ -2239,14 +2281,15 @@ fn waiting_in(item: &wire::InboxItem, now: Instant) -> Option<Waiting> {
     })
 }
 
-fn listed_out(row: &Listed) -> wire::InboxItem {
+fn listed_out(row: &Listed, at: Instant) -> wire::InboxItem {
     let item = &row.item;
     wire::InboxItem {
         kind: kind_out(item.kind),
         key: item.key.clone(),
         title: item.title.clone(),
         detail: item.detail.clone(),
-        ago_ms: u64::try_from(item.since.elapsed().as_millis()).unwrap_or(u64::MAX),
+        ago_ms: u64::try_from(at.saturating_duration_since(item.since).as_millis())
+            .unwrap_or(u64::MAX),
         target: target_out(&item.target),
         answerable: row.answerable,
         folder: row.root.display().to_string(),
@@ -2258,6 +2301,206 @@ fn listed_out(row: &Listed) -> wire::InboxItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, client) = wire::Pipe::pair();
+        let mut space = Space::Remote(Box::new(Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display::default(),
+            None,
+        )));
+        let Some(ClientMsg::Hello(hello)) = server.try_recv() else {
+            panic!("no greeting")
+        };
+        // A regular terminal offers pasted data, never an unsolicited clipboard read.
+        assert!(!hello.caps.clipboard_read);
+        space.set_in_front(true);
+        assert!(space.poll());
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
+        assert!(!space.poll());
+        (dir, server, space)
+    }
+
+    #[test]
+    fn terminal_effects_reach_the_window_without_a_new_frame() {
+        let (_dir, mut server, mut window) = terminal_link();
+        server
+            .send(&ServerMsg::Pointer(wire::Pointer::Grab))
+            .unwrap();
+        assert!(window.poll(), "a change of pointer must reach the terminal");
+        assert_eq!(window.pointer(), "grab");
+        server
+            .send(&ServerMsg::Clipboard("copied text".into()))
+            .unwrap();
+        assert!(window.poll(), "a copy needs a flush even on a still screen");
+        assert_eq!(window.take_clipboard().as_deref(), Some("copied text"));
+        assert_eq!(window.take_clipboard(), None);
+        let facts = wire::ViewFacts {
+            transfer: true,
+            ..Default::default()
+        };
+        server.send(&ServerMsg::View(facts)).unwrap();
+        assert!(window.poll());
+        assert!(window.transfer_waiting());
+        let packet = "\x1b]5113;id=1;file\x1b\\";
+        server.send(&ServerMsg::Transfer(packet.into())).unwrap();
+        assert!(window.poll(), "flush each transfer packet");
+        assert_eq!(window.take_terminal(), [packet]);
+        assert!(window.take_terminal().is_empty());
+        window.transfer_message("id=1;ok");
+        assert!(
+            matches!(server.try_recv(), Some(ClientMsg::Transfer(reply)) if reply == "id=1;ok")
+        );
+        server
+            .send(&ServerMsg::View(wire::ViewFacts::default()))
+            .unwrap();
+        assert!(window.poll());
+        assert!(!window.transfer_waiting(), "end the wait with the transfer");
+        server
+            .send(&ServerMsg::Notify {
+                title: "folder".into(),
+                body: "May I edit the project?".into(),
+                kind: wire::NotifyKind::NeedsYou,
+            })
+            .unwrap();
+        window.poll();
+        assert_eq!(
+            window.take_fresh(),
+            [("May I edit the project?".into(), true)]
+        );
+        assert!(window.take_fresh().is_empty());
+    }
+
+    #[test]
+    fn terminal_focus_colour_and_workspace_chrome_change_once_per_event() {
+        let (_dir, mut server, mut window) = terminal_link();
+        window.set_window_focused(false);
+        window.window_left();
+        window.set_window_focused(true);
+        window.window_returned();
+        window.follow_look(true, (244, 244, 240));
+        window.set_above(Some(Tab::Notifications));
+        window.set_workspaces(3);
+        window.set_status_room((17, 8));
+        window.poll();
+        window.poll();
+        for expected in [false, true] {
+            assert!(
+                matches!(server.try_recv(), Some(ClientMsg::Focus(value)) if value == expected)
+            );
+        }
+        assert!(matches!(
+            server.try_recv(),
+            Some(ClientMsg::Look {
+                light: true,
+                background: cellix_render::Rgb(244, 244, 240)
+            })
+        ));
+        let Some(ClientMsg::Chrome(chrome)) = server.try_recv() else {
+            panic!("missing chrome")
+        };
+        assert_eq!(chrome.workspaces, 3);
+        assert!(chrome.front);
+        assert_eq!(chrome.above, Some(wire::AboveTab::Notifications));
+        assert_eq!(chrome.bar, wire::BarPlace::SharedRow { left: 17, right: 8 });
+        assert!(server.try_recv().is_none());
+    }
+
+    #[test]
+    fn aging_a_notification_does_not_send_an_idle_window_back_to_the_server() {
+        let (dir, mut server, mut window) = terminal_link();
+        let item = Waiting {
+            kind: crate::inbox::Kind::TestFailed,
+            key: "test".into(),
+            title: "Test failed".into(),
+            detail: "a check".into(),
+            target: crate::inbox::Target::Tests,
+            since: Instant::now() - Duration::from_secs(2),
+        };
+        let row = Listed {
+            item,
+            place: "app".into(),
+            root: dir.path().to_owned(),
+            here: true,
+            answerable: false,
+        };
+        window.set_inbox_shared(Some(vec![row.clone()]));
+        window.poll();
+        let Some(ClientMsg::Chrome(first)) = server.try_recv() else {
+            panic!("no inbox")
+        };
+        assert!(first.inbox_shared[0].ago_ms >= 2000);
+        std::thread::sleep(Duration::from_millis(5));
+        window.set_inbox_shared(Some(vec![row]));
+        window.poll();
+        assert!(server.try_recv().is_none());
+        window.set_inbox_shared(None);
+        window.poll();
+        assert!(
+            matches!(server.try_recv(), Some(ClientMsg::Chrome(c)) if c.inbox_shared.is_empty())
+        );
+    }
+
+    #[test]
+    fn clipboard_reads_require_a_recent_press_in_the_active_view_and_only_return_a_picture() {
+        let (_dir, mut server, mut window) = terminal_link();
+        window.set_terminal_clipboard(true);
+        let ask = |server: &mut wire::ServerConn, window: &mut Space, id| {
+            server.send(&ServerMsg::ReadClipboard { id }).unwrap();
+            window.poll();
+        };
+        let refused = |server: &mut wire::ServerConn, id| {
+            assert!(
+                matches!(server.try_recv(), Some(ClientMsg::ClipboardAnswer {id: reply, picture: None}) if reply == id)
+            );
+        };
+        ask(&mut server, &mut window, 1);
+        refused(&mut server, 1);
+        let press = |server: &mut wire::ServerConn, window: &mut Space| {
+            window.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Left,
+                x: 5,
+                y: 1,
+                fine_x: 5.0,
+                fine_y: 1.5,
+                mods: Default::default(),
+            }));
+            assert!(matches!(server.try_recv(), Some(ClientMsg::Input(_))));
+        };
+        press(&mut server, &mut window);
+        if let Space::Remote(r) = &mut window {
+            r.last_press = Some(Instant::now() - READ_WAIT - Duration::from_secs(1));
+        }
+        ask(&mut server, &mut window, 2);
+        refused(&mut server, 2);
+        press(&mut server, &mut window);
+        ask(&mut server, &mut window, 3);
+        assert_eq!(
+            window.take_terminal(),
+            [cellix_term::clipboard::read_request(".", None)]
+        );
+        assert_eq!(window.clipboard_answered(&["text/plain".into()]), None);
+        refused(&mut server, 3);
+        press(&mut server, &mut window);
+        ask(&mut server, &mut window, 4);
+        assert!(window.asking_clipboard());
+        assert_eq!(
+            window.clipboard_answered(&["image/png".into()]),
+            Some(cellix_term::clipboard::read_request("image/png", None))
+        );
+        window.paste_picture(b"png", "image/png");
+        assert!(
+            matches!(server.try_recv(), Some(ClientMsg::ClipboardAnswer {id: 4, picture: Some(picture)}) if picture.bytes == b"png" && picture.mime == "image/png")
+        );
+        assert!(!window.asking_clipboard());
+        press(&mut server, &mut window);
+        window.set_in_front(false);
+        ask(&mut server, &mut window, 5);
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
+        refused(&mut server, 5);
+    }
 
     #[test]
     fn a_compatible_server_version_is_reported_once_and_reconnecting_drops_typing() {

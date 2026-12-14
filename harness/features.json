@@ -12326,5 +12326,54 @@
     "title": "The terminal reports a compatible version once, discards typing during recovery and replaces stale status after a second crash",
     "test": "a_compatible_server_version_is_reported_once_and_reconnecting_drops_typing",
     "passes": true
+  },
+  {
+    "id": "terminal-server-effects",
+    "milestone": 16,
+    "title": "Pointer, copy, transfer and notification messages reach the terminal without a new grid frame",
+    "test": "terminal_effects_reach_the_window_without_a_new_frame",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-focus",
+    "milestone": 16,
+    "title": "Each focus, background and workspace bar change reaches the server once",
+    "test": "terminal_focus_colour_and_workspace_chrome_change_once_per_event",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-picture-read",
+    "milestone": 16,
+    "title": "Only a recent press in the active terminal view can answer a clipboard read with a picture",
+    "test": "clipboard_reads_require_a_recent_press_in_the_active_view_and_only_return_a_picture",
+    "passes": true
+  },
+  {
+    "id": "server-picture-answer",
+    "milestone": 16,
+    "title": "A picture requested in one window reaches its comment once and a different or expired request cannot supply it",
+    "test": "a_clipboard_picture_belongs_to_one_view_and_one_request",
+    "passes": true
+  },
+  {
+    "id": "server-window-count",
+    "milestone": 16,
+    "title": "The broker counts each client window and stops offering to open files once the last window leaves",
+    "test": "the_broker_counts_each_view_and_never_its_own_workspace_as_a_window",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-quiet-inbox",
+    "milestone": 16,
+    "title": "An unchanged notification does not make an idle terminal send new workspace layout messages",
+    "test": "aging_a_notification_does_not_send_an_idle_window_back_to_the_server",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-rejoined-ask",
+    "milestone": 16,
+    "title": "An agent’s question replaces its rejoined tab’s generic waiting mark and the bell counts it once",
+    "test": "the_agents_question_replaces_the_waiting_mark_from_its_rejoined_tab",
+    "passes": true
   }
 ]

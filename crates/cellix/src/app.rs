@@ -14466,20 +14466,24 @@ impl App {
         // A tab whose mark says it's asking though no agent's news here is about it: a card
         // that waits on the person, or a program in it said so. Counted once, by its tab.
         // (A plan's agent asks by its news too, and its ask is the plan's.)
-        let heard: Vec<usize> = (self.agents.running.iter())
-            .filter(|a| a.state == AgentState::NeedsYou)
-            .filter_map(|a| self.agent_tab(&a.session))
-            .collect();
-        let carded = (self.inbox.items.iter()).any(|w| w.key.starts_with("start:"));
         for (index, session) in self.dock.sessions.iter().enumerate() {
-            let asking = session.mark() == Some(crate::dock::TabMark::NeedsYou);
             let key = format!("ask:tab:{}", session.tab_key());
-            let covered = heard.contains(&index) || (session.card && carded);
-            if asking && !covered && !noted(&key) {
+            if !noted(&key) && self.tab_asks_on_its_own(index, session) {
                 asks.push((key, session.label(), String::new()));
             }
         }
         asks
+    }
+
+    /// A mark can arrive before an agent's own question, especially on
+    /// rejoining. Once that question is known it replaces the generic row.
+    fn tab_asks_on_its_own(&self, index: usize, session: &Session) -> bool {
+        session.mark() == Some(crate::dock::TabMark::NeedsYou)
+            && !(session.card && self.inbox.items.iter().any(|w| w.key.starts_with("start:")))
+            && !self.agents.running.iter().any(|a| {
+                a.state == cellix_agent::AgentState::NeedsYou
+                    && self.agent_tab(&a.session) == Some(index)
+            })
     }
 
     /// Whether what waits under `key` still asks: an agent's ask while its news says it asks
@@ -14491,8 +14495,12 @@ impl App {
             return true;
         };
         if let Some(tab) = session.strip_prefix("tab:") {
-            return (self.dock.sessions.iter())
-                .any(|s| s.tab_key() == tab && s.mark() == Some(crate::dock::TabMark::NeedsYou));
+            return self
+                .dock
+                .sessions
+                .iter()
+                .enumerate()
+                .any(|(i, s)| s.tab_key() == tab && self.tab_asks_on_its_own(i, s));
         }
         (self.agents.running.iter()).any(|a| {
             a.session == session

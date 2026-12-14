@@ -4032,6 +4032,15 @@ so the client checks retained ranges against the paint left after the scroll. Th
 learns the link type from the greeting and can then compress large messages on remote links.
 The terminal reads kitty file transfer replies only while its view has a transfer in progress.
 
+The server sends a transfer's state before its first packet. Pointer changes, clipboard
+copies and transfer packets can reach the terminal on their own, even when the grid
+stays still. A clipboard read needs a recent press in the active view. Only a picture
+can answer it, and the server matches that answer to a single request in that view.
+
+The broker counts the server's attached views alongside legacy windows. The server's
+own connection stays out of that count. This lets a terminal reopen the workspaces
+left running when the last window went away. A request to open a file needs a window.
+
 `server::Core` polls the workspace once and draws each attached view separately. Each client
 has its own acknowledgement count and picture cache. At three outstanding frames the server
 waits for that client to acknowledge one, then draws the latest state. Keys can echo inside

@@ -109,6 +109,7 @@ pub(crate) fn desk(
         own: Box::new(own),
         heard,
         views,
+        showing: Default::default(),
         stop,
     };
     let root = root.to_path_buf();

@@ -150,6 +150,8 @@ pub struct Core {
     runtime: String,
     greetings: Vec<Greeting>,
     clients: Vec<Client>,
+    /// The broker also counts legacy windows attached without the view protocol.
+    showing: Option<std::sync::Arc<std::sync::Mutex<cellix_agent::route::Showing>>>,
     tick_at: Instant,
     /// The App's tick mark when its state was last kept, and frames last drawn.
     kept_mark: Option<u64>,
@@ -185,6 +187,7 @@ impl Core {
             runtime: runtime.unwrap_or_else(new_runtime),
             greetings: Vec::new(),
             clients: Vec::new(),
+            showing: None,
             tick_at: Instant::now() + TICK,
             kept_mark: None,
             drawn_mark: None,
@@ -364,6 +367,7 @@ impl Core {
             self.uncount();
         }
         self.clients.clear();
+        self.tell_showing();
         self.greetings.clear();
         drop(self.app.ide.take());
         // The App's link to the folder's route goes, so nothing more is passed to it.
@@ -438,6 +442,9 @@ impl Core {
         conn.set_deflate(hello.display.link == cellix_wire::Link::Remote);
         let previous = self.app.sizing_view();
         let view = self.app.add_view(&hello.display);
+        self.app.with_view(view, |app| {
+            app.view.terminal_clipboard = hello.caps.clipboard_read
+        });
         welcome.view = view;
         welcome.folder = self.root.display().to_string();
         // Then the workspace's display settings, which a client elsewhere can't read: it lays
@@ -478,6 +485,20 @@ impl Core {
             quit: QuitResult::Idle,
             reads: 0,
         });
+        self.tell_showing();
+    }
+
+    fn tell_showing(&self) {
+        if let Some(showing) = &self.showing
+            && let Ok(mut showing) = showing.lock()
+        {
+            showing.desktop = self
+                .clients
+                .iter()
+                .filter(|c| c.kind == ClientKind::Desktop)
+                .count();
+            showing.terminal = self.clients.len() - showing.desktop;
+        }
     }
 
     /// Takes what each client sent, in the order it came, under its own view.
@@ -500,6 +521,7 @@ impl Core {
         while index < self.clients.len() {
             if self.clients[index].disconnected || self.clients[index].conn.closed() {
                 let gone = self.clients.remove(index);
+                self.tell_showing();
                 self.app.remove_view(gone.view);
                 self.uncount();
                 // What's shared may have been laid out for it: the others draw again.
@@ -616,10 +638,24 @@ impl Core {
                     }
                 });
             }
-            ClientMsg::ClipboardAnswer { picture, .. } => {
-                self.app.with_view(view, |app| match picture {
-                    Some(picture) => app.paste_picture(&picture.bytes, &picture.mime),
-                    None => app.clipboard_refused(),
+            ClientMsg::ClipboardAnswer { id, picture } => {
+                let client = &self.clients[index];
+                if !client.caps.clipboard_read || id == 0 || id != client.reads {
+                    return;
+                }
+                self.app.with_view(view, |app| {
+                    if !app.asking_clipboard() {
+                        return;
+                    }
+                    match picture {
+                        Some(picture)
+                            if picture.mime.starts_with("image/")
+                                && picture.bytes.len() <= 20 * 1024 * 1024 =>
+                        {
+                            app.paste_picture(&picture.bytes, &picture.mime)
+                        }
+                        _ => app.clipboard_refused(),
+                    }
                 });
             }
             ClientMsg::Transfer(body) => {
@@ -798,14 +834,25 @@ impl Core {
             if let Some(text) = out.clipboard {
                 client.send(&ServerMsg::Clipboard(text));
             }
+            // The terminal can reply as soon as the first packet is
+            // flushed. The view's transfer state must precede that packet
+            // even while its next frame waits for an acknowledgement.
+            if client.kind == ClientKind::Terminal
+                && client.facts.as_ref().is_some_and(|facts| facts.transfer) != out.transfer
+            {
+                let mut facts = client.facts.clone().unwrap_or_default();
+                facts.transfer = out.transfer;
+                client.send(&ServerMsg::View(facts.clone()));
+                client.facts = Some(facts);
+            }
             for packet in out.terminal {
-                if client.kind == ClientKind::Terminal {
+                if packet == cellix_term::clipboard::read_request(".", None)
+                    && client.caps.clipboard_read
+                {
+                    client.reads = client.reads.wrapping_add(1).max(1);
+                    client.send(&ServerMsg::ReadClipboard { id: client.reads });
+                } else if client.kind == ClientKind::Terminal {
                     client.send(&ServerMsg::Transfer(packet));
-                } else if packet.contains("5522;") && client.caps.clipboard_read {
-                    // Paste from Clipboard's ask for a picture, which Desktop answers itself.
-                    client.reads += 1;
-                    let id = client.reads;
-                    client.send(&ServerMsg::ReadClipboard { id });
                 }
             }
             if client.pointer != Some(out.pointer) {

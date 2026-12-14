@@ -10356,3 +10356,44 @@ fn a_terminal_waits_for_restart_workspace_before_replacing_an_older_server() {
     screen.send(b"\x11");
     screen.wait_exit();
 }
+
+/// A workspace server stays for a short time after the last window goes.
+/// Its own connection must not keep the folder out of another window's bar.
+#[test]
+#[cfg(unix)]
+fn the_broker_counts_each_view_and_never_its_own_workspace_as_a_window() {
+    use cellix_agent::route::{Showing, showing};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let count = |terminal| {
+        let deadline = Instant::now() + WAIT;
+        let expected = Showing {
+            desktop: 0,
+            terminal,
+        };
+        loop {
+            let actual = showing(&root);
+            if actual == Some(expected) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "wanted {expected:?}, saw {actual:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let mut first = server_window(&root, (100, 30));
+    first.wait_for("hello from a file");
+    count(1);
+    let mut second = server_window(&root, (120, 32));
+    second.wait_for("hello from a file");
+    count(2);
+    first.send(b"\x11");
+    first.wait_exit();
+    count(1);
+    second.close();
+    second.wait_exit();
+    count(0);
+    assert!(cellix_agent::request(&root, "open other.txt").is_err());
+}

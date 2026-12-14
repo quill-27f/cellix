@@ -488,3 +488,108 @@ fn an_unattended_workspace_rests_language_servers_until_a_client_returns() {
     let _next = attach(&mut core, (96, 28));
     assert_ne!(started(2), first);
 }
+
+/// A press in Desktop's comment card, over SSH, asks only its own client.
+#[test]
+fn a_clipboard_picture_belongs_to_one_view_and_one_request() {
+    use cellix_wire as wire;
+    let (dir, mut core) = core();
+    let (server, mut window) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(wire::MAJOR, None, (150, 40)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.caps.clipboard_read = true;
+    greeting.display.link = wire::Link::Remote;
+    greeting.display.cell = Some((10, 20));
+    greeting.display.tier = wire::Tier::Desktop;
+    window.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    let mut other = attach(&mut core, (100, 30));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    let mut advance = |core: &mut Core, client: &mut ClientConn, held: &mut Held| {
+        now += FRAME_GAP;
+        core.step(now);
+        held.take(client, true);
+    };
+    window
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    window
+        .send(&ClientMsg::Command(WireCommand::Run(
+            "Comments: Add Comment".into(),
+        )))
+        .unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let at = |grid: &Grid, words: &str| {
+        (0..grid.height())
+            .find_map(|y| {
+                let line = grid.row_text(y);
+                line.find(words)
+                    .map(|pos| (line[..pos].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{words} missing from {}", grid.text()))
+    };
+    let click = |x: u16, y: u16| {
+        ClientMsg::Input(wire::Input::Mouse {
+            kind: wire::MouseKind::Left,
+            x: f32::from(x),
+            y: f32::from(y) + 0.5,
+            mods: wire::Mods::default(),
+        })
+    };
+    let (_, hint) = at(held.mirror.grid(), "Enter sends.");
+    let row = hint - 1;
+    let grid = held.mirror.grid();
+    let x = (0..grid.width())
+        .find(|&x| grid.cell(x, row).symbol == "▣")
+        .unwrap();
+    window.send(&click(x, row)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let (x, y) = at(held.mirror.grid(), "Paste from");
+    window.send(&click(x + 2, y)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let id = held
+        .said
+        .iter()
+        .find_map(|msg| match msg {
+            ServerMsg::ReadClipboard { id } => Some(*id),
+            _ => None,
+        })
+        .expect("a clipboard read for the pressed item");
+    assert!(
+        !std::iter::from_fn(|| other.try_recv())
+            .any(|msg| matches!(msg, ServerMsg::ReadClipboard { .. }))
+    );
+    let path = dir.path().join("picture.png");
+    image::RgbaImage::from_pixel(5, 5, image::Rgba([90, 120, 150, 255]))
+        .save(&path)
+        .unwrap();
+    let png = std::fs::read(path).unwrap();
+    let reply = |id| ClientMsg::ClipboardAnswer {
+        id,
+        picture: Some(wire::Picture {
+            mime: "image/png".into(),
+            bytes: png.clone(),
+        }),
+    };
+    let kept = dir.path().join(".cellix/pasted");
+    other.send(&reply(id)).unwrap();
+    window.send(&reply(id + 1)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    assert!(!kept.exists());
+    window.send(&reply(id)).unwrap();
+    window.send(&reply(id)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let files: Vec<_> = std::fs::read_dir(kept)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "png"))
+        .collect();
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), png);
+}

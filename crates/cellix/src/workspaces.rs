@@ -2072,8 +2072,13 @@ fn ago(at: Instant) -> String {
     }
 }
 
-/// Whether another Cellix has `root` open: its socket answers.
+/// Count actual windows, including ones connected to a workspace server.
+/// A Cellix from before the broker answers only the comments probe.
 pub fn open_elsewhere(root: &Path) -> bool {
+    #[cfg(unix)]
+    if let Some(showing) = cellix_agent::route::showing(root) {
+        return showing.desktop + showing.terminal > 0;
+    }
     cellix_agent::request(root, "comments").is_ok()
 }
 
