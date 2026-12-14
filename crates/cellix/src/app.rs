@@ -9041,7 +9041,16 @@ impl App {
             // Agents take Ctrl+J for a new line, so it's only ever the terminal's own.
             let shell = self.dock.session().is_some_and(|s| s.shell);
             let leaves = leaves || (shell && command == Some(Command::ToggleTerminal));
-            if !leaves {
+            // Whatever Ctrl+J is bound to, imported or default, an agent gets it as a new
+            // line, including one run from a Terminal tab.
+            let new_line = key.key == Key::Char('j')
+                && key.mods
+                    == Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    }
+                && self.dock.session().is_some_and(|s| s.holds_agent());
+            if new_line || !leaves {
                 if let Some(session) = self.dock.session_mut() {
                     session.key(key);
                 }
