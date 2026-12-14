@@ -4210,3 +4210,8 @@ given out, which Doing then lists one after the other.
 - Integrated on `release/0.37.0` by `merge --no-ff` of each agent branch, one verify per conflicted merge; two branches (remote-handoff, desktop-ssh-workspaces) were merged with the release by their own agents where the conflicts were real code.
 - Unverified by hand: real Claude Code/Codex in a worktree, a real ACP agent, a real SSH machine for Approve on… and Move to Machine, Desktop on the person's other Mac. The hand checks were skipped for this release at the person's word.
 - Left from the last ui-expert pass: card padding and the Run as hint's contrast on the plan bar, the Now card's error text contrast, the Give focus ring past the content edge, the clash rows' age column. Next: #77 (Cellix as a server) and #81 (Desktop's native surfaces), handed to Codex for 0.38.0.
+
+## 2026-12-14 · 0.37.0's CI: Desktop's own ledger entries, and the Windows CLI
+
+- CI failed on the release commit twice over. Its Linux check proves each passing feature from the workspace's test log, and six entries name tests in the `desktop` crate (`desktop-one-workspace-home-when-chosen`, `-workspace-through-a-link`, `-connecting-rows`, `-couldnt-connect`, `-local-login-shell-path`, `-compass-asks-again`), which only the `desktop` job runs. Those entries now say `"where": "desktop"`: the check job skips them and the `desktop` job on Linux proves them from its own log, as verify does here from its combined one. And the Windows CLI didn't build: `handoff::start_here` read `Held::socket`, which only Unix's host has; without Unix `Held` has no values, so that branch is now `match held {}`.
+- Unverified here: the Windows build itself (cross-compiling zstd-sys needs MSVC); CI checks it.

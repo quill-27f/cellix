@@ -752,7 +752,12 @@ fn start_here(
     crate::hold::mark_project(root);
     let own = crate::hold::own_program()?;
     let held = crate::hold::start(&own, &sessions, &job)?;
-    Ok(held.socket.clone())
+    // Without Unix there's no host, so `start` never gives one: `Held` has no values there.
+    #[cfg(unix)]
+    let socket = held.socket.clone();
+    #[cfg(not(unix))]
+    let socket = match held {};
+    Ok(socket)
 }
 
 /// How to reach a machine: SSH, as the person has it set up.

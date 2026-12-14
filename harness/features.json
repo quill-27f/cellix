@@ -11638,28 +11638,32 @@
     "milestone": 15,
     "title": "Creating a workspace on a Desktop machine opens only that one: a Cellix running in the machine's home is listed only through a workspace that names home, a folder from the picker is the one its machine lists, and typing reaches the picker over the machine's page",
     "test": "creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-workspace-through-a-link",
     "milestone": 15,
     "title": "A Desktop workspace opened through a link on its machine (~/workplace to /workplace/user) is one row by the name it was opened by, opening it by the folder's own name finds it, and closing it with Stop leaves no row offering to join the ended session",
     "test": "a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-connecting-rows",
     "milestone": 15,
     "title": "While a Desktop machine is reached or a workspace's connection is made or remade, its rows show a spinner with Connecting… or Reconnecting…, its pane says so where the workspace will be instead of the last picture, and the window keeps drawing",
     "test": "a_slow_machine_shows_connecting_on_its_workspace_rows_and_pane_while_the_window_keeps_drawing",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-couldnt-connect",
     "milestone": 15,
     "title": "A Desktop workspace or machine that can't be reached says Couldn't connect with the reason on its row and in its pane, and the row's Retry tries that workspace or the machine again",
     "test": "a_machine_that_cant_be_reached_says_why_on_its_rows_and_pane_and_retries_from_a_row",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "manage-harness-now",
@@ -11967,7 +11971,8 @@
     "milestone": 15,
     "title": "Desktop's local client runs with the PATH the person's login shell has, and is told when it couldn't be read",
     "test": "the_local_client_runs_with_the_login_shells_path",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "agents-none-found-says-where",
@@ -11995,6 +12000,7 @@
     "milestone": 15,
     "title": "Desktop's Compass asks the editor to show its projects again until it does, as it already did to hide them, so one request the editor wasn't ready for doesn't leave Compass unavailable",
     "test": "compass_asks_again_until_the_editor_shows_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   }
 ]
