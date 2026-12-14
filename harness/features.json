@@ -11338,5 +11338,75 @@
     "title": "A SageMaker job's state and final metrics, and its trainer's S3 results and history, are copied into the run's files",
     "test": "a_sagemaker_jobs_state_and_metrics_are_copied",
     "passes": true
+  },
+  {
+    "id": "default-agent-one-name",
+    "milestone": 15,
+    "title": "The Default agent has one name: Settings says it answers Ask, Polish, Validate and Compass, and Compass's Brief and catch-up card call it the Default agent",
+    "test": "the_default_agent_has_one_name_in_settings_and_compass",
+    "passes": true
+  },
+  {
+    "id": "brief-recommendation-rows",
+    "milestone": 15,
+    "title": "A Brief recommendation is a row: a box that picks it, one main button and More holding Not now, Not useful and Discuss; beside the sidebar's Compass the Brief leaves out what its cards ask",
+    "test": "a_recommendation_row_is_a_box_one_button_and_more",
+    "passes": true
+  },
+  {
+    "id": "brief-not-now-a-week",
+    "milestone": 15,
+    "title": "Not now keeps a recommendation out of the Brief for a week; Not useful until its evidence changes",
+    "test": "not_now_comes_back_after_a_week_and_not_useful_stays_out",
+    "passes": true
+  },
+  {
+    "id": "compass-summary-kept-current",
+    "milestone": 15,
+    "title": "Settings' Compass summaries lets the Default agent keep a summary current as the evidence moves, once per revision after it stands still, within a daily cap counted from the log; off by default, as the Brief says",
+    "test": "the_summary_keeps_itself_current_within_the_days_cap",
+    "passes": true
+  },
+  {
+    "id": "ask-compass-brief",
+    "milestone": 15,
+    "title": "Ask Compass on the Brief: a question starts the Default agent, and its checked answer shows under the question with its sources",
+    "test": "ask_compass_answers_on_the_brief_with_its_sources",
+    "passes": true
+  },
+  {
+    "id": "ask-compass-cli",
+    "milestone": 15,
+    "title": "cellix compass ask keeps a question and prints the facts and rules; cellix compass answer keeps only a cited answer whose numbers are in files",
+    "test": "compass_ask_keeps_the_question_and_only_a_cited_answer",
+    "passes": true
+  },
+  {
+    "id": "ask-compass-checks",
+    "milestone": 15,
+    "title": "An answer for Compass cites facts or the project's files, keeps ids out of its words, and is refused a number that isn't in what it cites",
+    "test": "an_answer_cites_the_projects_facts_and_files_and_refuses_a_number_not_in_them",
+    "passes": true
+  },
+  {
+    "id": "decision-captured-from-answer",
+    "milestone": 15,
+    "title": "The person's answer to an agent's question becomes a decision note waiting for their yes, linked to the files and commits the session changes after it; cellix compass why <file> lists it",
+    "test": "a_hook_notes_the_persons_answer_and_links_the_work_after_it",
+    "passes": true
+  },
+  {
+    "id": "decision-captured-plan-words",
+    "milestone": 15,
+    "title": "An approved plan is noted by its first heading, its reason the paragraph under Context, Why, Goal or the like",
+    "test": "an_approved_plan_is_noted_by_its_title_and_its_reason",
+    "passes": true
+  },
+  {
+    "id": "decision-captured-card",
+    "milestone": 15,
+    "title": "A decision noted from the person's answer says so on its card, and the map's detail lists what its work changed",
+    "test": "a_decision_noted_from_your_answer_says_so_and_what_it_changed",
+    "passes": true
   }
 ]

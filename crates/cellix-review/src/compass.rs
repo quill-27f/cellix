@@ -283,7 +283,23 @@ pub struct Line {
     /// The catch-up that wrote it, by its id: an agent reading the project's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catch_up: Option<String>,
+    /// Where a note was taken from as the person decided, rather than written by an agent:
+    /// `plan` (a plan they approved) or `answer` (their answer to an agent's question).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured: Option<String>,
+    /// The agent session a captured note came from: the edits and commits that session
+    /// makes after it are linked to it (`link` lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
+
+/// A `link` line's `title`: what it ties a note to, a file the work changed (its path from
+/// the project's folder, in `from`) or a commit (its short hash).
+pub const LINK: &str = "link";
+pub const LINK_FILE: &str = "file";
+pub const LINK_COMMIT: &str = "commit";
+/// The most files and commits a note is linked to.
+pub const LINKS_MOST: usize = 40;
 
 /// A note after the log is replayed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -304,6 +320,13 @@ pub struct Note {
     pub from: Option<String>,
     /// The catch-up that wrote it.
     pub catch_up: Option<String>,
+    /// `plan` or `answer` for a note taken as the person decided.
+    pub captured: Option<String>,
+    /// The agent session it was captured in.
+    pub session: Option<String>,
+    /// The files the work after it changed, from the project's folder, and its commits.
+    pub files: Vec<String>,
+    pub commits: Vec<String>,
 }
 
 /// The log's path under a project.
@@ -347,6 +370,20 @@ pub fn replay(lines: &[Line]) -> Vec<Note> {
             ("dismiss", Some(at)) => {
                 notes.remove(at);
             }
+            (LINK, Some(at)) => {
+                let note = &mut notes[at];
+                let list = match line.title.as_str() {
+                    LINK_FILE => &mut note.files,
+                    LINK_COMMIT => &mut note.commits,
+                    _ => continue,
+                };
+                if let Some(to) = &line.from
+                    && !list.contains(to)
+                    && list.len() < LINKS_MOST
+                {
+                    list.push(to.clone());
+                }
+            }
             ("edit", Some(at)) => {
                 if !line.title.is_empty() {
                     notes[at].title = line.title.clone();
@@ -375,6 +412,10 @@ pub fn replay(lines: &[Line]) -> Vec<Note> {
                     after: line.after.clone(),
                     from: line.from.clone(),
                     catch_up: line.catch_up.clone(),
+                    captured: line.captured.clone(),
+                    session: line.session.clone(),
+                    files: Vec::new(),
+                    commits: Vec::new(),
                 });
             }
             _ => {}
@@ -402,6 +443,10 @@ pub struct NewNote {
     pub from: Option<String>,
     /// The catch-up writing it.
     pub catch_up: Option<String>,
+    /// `plan` or `answer`: taken as the person decided, not written by an agent.
+    pub captured: Option<String>,
+    /// The agent session it was captured in.
+    pub session: Option<String>,
 }
 
 /// Writes a note, and returns its id. The person's own is confirmed as written; an agent's
@@ -431,9 +476,58 @@ pub fn note(root: &Path, kind: NoteKind, new: NewNote) -> io::Result<String> {
             catch_up: (new.catch_up.as_deref().map(str::trim))
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
+            captured: new.captured.filter(|c| !c.is_empty()),
+            session: new.session.filter(|s| !s.is_empty()),
         },
     )?;
     Ok(id)
+}
+
+/// The newest note captured in an agent's `session` that's still there (not dismissed):
+/// what the session's later edits and commits are linked to.
+pub fn captured_in<'a>(notes: &'a [Note], session: &str) -> Option<&'a Note> {
+    notes
+        .iter()
+        .rev()
+        .find(|note| note.captured.is_some() && note.session.as_deref() == Some(session))
+}
+
+/// Links a note to a file the work changed (`LINK_FILE`, its path from the project's
+/// folder) or a commit (`LINK_COMMIT`, its short hash), once each and up to `LINKS_MOST`.
+/// True when a line was written.
+pub fn link(root: &Path, note: &Note, what: &str, to: &str) -> io::Result<bool> {
+    let list = match what {
+        LINK_FILE => &note.files,
+        LINK_COMMIT => &note.commits,
+        _ => return Ok(false),
+    };
+    let to = to.trim();
+    if to.is_empty() || list.iter().any(|l| l == to) || list.len() >= LINKS_MOST {
+        return Ok(false);
+    }
+    record(
+        root,
+        &Line {
+            kind: LINK.into(),
+            at: todos::now(),
+            id: note.id.clone(),
+            title: what.into(),
+            from: Some(to.to_string()),
+            ..Line::default()
+        },
+    )?;
+    Ok(true)
+}
+
+/// The notes linked to a file, by its path from the project's folder: the decisions behind
+/// why it is as it is, newest first.
+pub fn why(root: &Path, file: &str) -> Vec<Note> {
+    let mut found: Vec<Note> = notes(root)
+        .into_iter()
+        .filter(|note| note.files.iter().any(|f| f == file))
+        .collect();
+    found.reverse();
+    found
 }
 
 /// The note `key` names: its id, or a prefix of one that names no other.
@@ -913,6 +1007,14 @@ pub struct Event {
     /// The catch-up a note came from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catch_up: Option<String>,
+    /// `plan` or `answer` for a note taken as the person decided.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captured: Option<String>,
+    /// For a note, the files the work after it changed and its commits.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<String>,
 }
 
 impl Event {
@@ -931,6 +1033,9 @@ impl Event {
             source,
             from: None,
             catch_up: None,
+            captured: None,
+            files: Vec::new(),
+            commits: Vec::new(),
         }
     }
 }
@@ -1385,6 +1490,9 @@ pub struct Project {
     pub brief_states: BTreeMap<String, crate::brief_actions::State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief_synthesis: Option<crate::brief_synthesis::Saved>,
+    /// Questions asked of Compass, newest first, each with its answer once one is kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<crate::compass_ask::Asked>,
     pub flags: Vec<Flag>,
     pub research: Option<Research>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1748,6 +1856,9 @@ fn build(tracked: &Tracked, now: u64, history: &History, runtime: RuntimeReader)
             source: Source::new(SourceKind::Note, note.id),
             from: note.from,
             catch_up: note.catch_up,
+            captured: note.captured,
+            files: note.files,
+            commits: note.commits,
         });
     }
     for decision in decisions.iter().filter(|d| d.open) {
@@ -1860,6 +1971,7 @@ fn build(tracked: &Tracked, now: u64, history: &History, runtime: RuntimeReader)
         todos: count,
         brief_states,
         brief_synthesis: None,
+        asked: crate::compass_ask::asked(&lines),
         flags,
         harness,
         engineering: brief::engineering(root),

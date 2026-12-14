@@ -592,6 +592,11 @@ impl Preview {
     }
 }
 
+/// How long a project's evidence stands still before the Default agent is asked to bring its
+/// summary up to date by itself: runs often end, and releases ship, a few at a time, and one
+/// summary after them all is what's wanted.
+pub const SUMMARY_QUIET: u64 = 5 * 60_000;
+
 /// A window's Compass: what's tracked, the projects as last read, and plans compared.
 #[derive(Default)]
 pub struct Compass {
@@ -612,6 +617,18 @@ pub struct Compass {
     pub summary_agent: Option<String>,
     /// The project whose summary an agent is writing now.
     pub writing_summary: Option<PathBuf>,
+    /// The question an agent is answering for Ask Compass now, by its id.
+    pub answering: Option<String>,
+    /// How many summaries a day the Default agent may write by itself (Settings' Compass
+    /// summaries): none when it's off, the default.
+    pub summaries_a_day: usize,
+    /// The evidence a summary was last found behind, by project and revision, and since when
+    /// it has stood still (None once it was settled whether to ask): a summary is asked for
+    /// by itself only once the evidence has been quiet for `summary_quiet`.
+    pub watch: Option<(PathBuf, String, Option<u64>)>,
+    /// How long the evidence stands still before a summary is asked for by itself, in
+    /// milliseconds: `SUMMARY_QUIET` unless a test says otherwise.
+    pub summary_quiet: Option<u64>,
     /// Plans compared, by project and point, as they come.
     pub drifts: HashMap<(PathBuf, Since), Option<Drift>>,
     asked: HashSet<(PathBuf, Since)>,

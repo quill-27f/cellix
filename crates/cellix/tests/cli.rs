@@ -3056,3 +3056,231 @@ fn desktop_reconnect_checks_the_original_broker_before_taking_focus() {
     drop(window);
     drop(broker);
 }
+
+/// Runs `cellix` in `root` with its own home, as the person (no `CELLIX_AGENT`) or as an
+/// agent, `stdin` given to it; gives how it ended and what it printed and said.
+fn cellix_in(
+    root: &std::path::Path,
+    home: &std::path::Path,
+    args: &[&str],
+    (agent, stdin): (Option<&str>, &str),
+) -> (bool, String, String) {
+    use std::io::Write;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+    command
+        .args(args)
+        .current_dir(root)
+        .env("HOME", home)
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env_remove("CELLIX_AGENT")
+        .env_remove("CELLIX_SIDE_QUESTION")
+        .env_remove("CELLIX_NAME")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(agent) = agent {
+        command.env("CELLIX_AGENT", agent);
+    }
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// A tracked repository with a plan that says where sync stands, in its own home.
+fn asked_project() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf) {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "T"]);
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(
+        root.join("docs/PLAN.md"),
+        "# Plan\n\n## Sync\n\nSync is 3 of 5 steps done; the retry loop is next.\n",
+    )
+    .unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "Plan sync"]);
+    let (ok, _, err) = cellix_in(&root, home.path(), &["compass", "track"], (None, ""));
+    assert!(ok, "{err}");
+    (home, dir, root)
+}
+
+/// Ask Compass from a terminal, as an agent asked for status in a chat does: `ask` keeps the
+/// question and prints the facts and the rules with its id; `answer` keeps an answer only
+/// when its points cite facts or the project's files and its numbers are in them, saying
+/// why when it isn't. The kept answer is read back with its question.
+#[test]
+fn compass_ask_keeps_the_question_and_only_a_cited_answer() {
+    let (home, _dir, root) = asked_project();
+    let (ok, prompt, err) = cellix_in(
+        &root,
+        home.path(),
+        &["compass", "ask", "Where are we on sync?"],
+        (Some("Claude Code"), ""),
+    );
+    assert!(ok, "{err}");
+    assert!(prompt.contains("“Where are we on sync?”"), "{prompt}");
+    assert!(prompt.contains("cellix compass answer"), "{prompt}");
+    let lines = cellix_review::compass::load(&root);
+    let asked = cellix_review::compass_ask::asked(&lines);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].by, "Claude Code");
+    let id = asked[0].id.clone();
+    let revision = prompt
+        .split("\"revision\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_string();
+    let answer = |text: &str| {
+        serde_json::json!({"question": id, "revision": revision,
+            "points": [{"text": text, "evidence": ["docs/PLAN.md"]}]})
+        .to_string()
+    };
+    let (ok, _, err) = cellix_in(
+        &root,
+        home.path(),
+        &["compass", "answer"],
+        (
+            Some("Claude Code"),
+            &answer("Sync is 4 of 5 steps done, with the retry loop next."),
+        ),
+    );
+    assert!(!ok);
+    assert!(err.contains("“4”"), "{err}");
+    let (ok, said, err) = cellix_in(
+        &root,
+        home.path(),
+        &["compass", "answer"],
+        (
+            Some("Claude Code"),
+            &answer("Sync is 3 of 5 steps done, with the retry loop next."),
+        ),
+    );
+    assert!(ok, "{err}");
+    assert!(said.contains("kept the answer"), "{said}");
+    let asked = cellix_review::compass_ask::asked(&cellix_review::compass::load(&root));
+    let kept = asked[0]
+        .answer
+        .as_ref()
+        .expect("the answer, with its question");
+    assert_eq!(kept.evidence, vec![vec!["docs/PLAN.md".to_string()]]);
+    // The prompt for the same question again, by its id.
+    let (ok, again, _) = cellix_in(
+        &root,
+        home.path(),
+        &["compass", "ask", "--question", &id],
+        (Some("Claude Code"), ""),
+    );
+    assert!(ok && again.contains("Where are we on sync?"), "{again}");
+}
+
+/// The person's answer to Claude Code's question becomes a note waiting for their yes, with
+/// the chosen option's description as its reason, without anyone writing it: the hook that
+/// sees the tool finish writes it. The session's next edit and commit are linked to it, so
+/// `cellix compass why <file>` says why the file is as it is.
+#[test]
+fn a_hook_notes_the_persons_answer_and_links_the_work_after_it() {
+    let (home, _dir, root) = asked_project();
+    let hook = |input: serde_json::Value| {
+        let (ok, _, err) = cellix_in(
+            &root,
+            home.path(),
+            &["hook", "tool-done"],
+            (None, &input.to_string()),
+        );
+        assert!(ok, "{err}");
+    };
+    let cwd = root.display().to_string();
+    let question = "How long should a shared link last?";
+    hook(serde_json::json!({
+        "session_id": "s1", "cwd": cwd, "hook_event_name": "PostToolUse",
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": question, "header": "Link lifetime",
+            "multiSelect": false,
+            "options": [{"label": "A week", "description": "Links that expire leak less"},
+                        {"label": "For ever", "description": "Simpler for the people sent them"}]}]},
+        "tool_response": {"answers": {question: "A week"}}
+    }));
+    let notes = cellix_review::compass::notes(&root);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let note = &notes[0];
+    assert_eq!(note.title, "Link lifetime: A week");
+    assert!(
+        note.why.contains("Links that expire leak less"),
+        "{}",
+        note.why
+    );
+    assert!(!note.confirmed, "it waits for the person's yes");
+    assert_eq!(note.captured.as_deref(), Some("answer"));
+
+    // The session's edit, then its commit.
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/link.rs"), "pub const DAYS: u32 = 7;\n").unwrap();
+    std::fs::write(root.join("src/share.rs"), "// shares\n").unwrap();
+    hook(serde_json::json!({
+        "session_id": "s1", "cwd": cwd, "tool_name": "Edit",
+        "tool_input": {"file_path": root.join("src/link.rs").display().to_string()},
+        "tool_response": {}
+    }));
+    // Another session's edit isn't this decision's.
+    hook(serde_json::json!({
+        "session_id": "s2", "cwd": cwd, "tool_name": "Edit",
+        "tool_input": {"file_path": root.join("docs/PLAN.md").display().to_string()},
+        "tool_response": {}
+    }));
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "Links last a week"]);
+    hook(serde_json::json!({
+        "session_id": "s1", "cwd": cwd, "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m 'Links last a week'"},
+        "tool_response": {"stdout": ""}
+    }));
+    let note = cellix_review::compass::notes(&root).remove(0);
+    let head = git(&root, &["rev-parse", "--short", "HEAD"]);
+    assert_eq!(note.commits, vec![head.trim().to_string()]);
+    assert!(
+        note.files.contains(&"src/link.rs".to_string()),
+        "{:?}",
+        note.files
+    );
+    assert!(
+        note.files.contains(&"src/share.rs".to_string()),
+        "{:?}",
+        note.files
+    );
+    assert!(
+        !note.files.contains(&"docs/PLAN.md".to_string()),
+        "{:?}",
+        note.files
+    );
+
+    let (ok, why, err) = cellix_in(
+        &root,
+        home.path(),
+        &["compass", "why", "src/link.rs"],
+        (None, ""),
+    );
+    assert!(ok, "{err}");
+    assert!(why.contains("Link lifetime: A week"), "{why}");
+    assert!(why.contains("waiting for your yes"), "{why}");
+    let (_, none, _) = cellix_in(
+        &root,
+        home.path(),
+        &["compass", "why", "docs/PLAN.md"],
+        (None, ""),
+    );
+    assert!(none.contains("No decision"), "{none}");
+}

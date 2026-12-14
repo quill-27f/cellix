@@ -832,6 +832,9 @@ Usage: cellix compass [--json]
                            [--at <yyyy-mm-dd|commit>] [--from <commit|file[:line]>]
        cellix compass confirm <id>
        cellix compass dismiss <id>
+       cellix compass ask <question> | --question <id>
+       cellix compass answer < answer.json
+       cellix compass why <file> [--json]
        cellix compass --skill
 
 Compass shows where each tracked project stands: it reads commits, releases, the changelog,
@@ -841,6 +844,12 @@ dropped, paused, added, paper, run. An agent's note waits for the person's yes. 
 only from files: a run writes its metrics to runs/<name>/results.json, never into a note.
 A note found in the project's history goes at the day it happened with --at, a date or a
 commit (whose date is used), and says where it was found with --from.
+
+Ask keeps a question about the project and prints what an agent answering it is told: the
+facts Compass reads, the rules, and how to submit with `answer`, which keeps the answer only
+when every point cites facts or the project's files and every number is in what it cites.
+Why lists the decisions taken where they were made (a plan approved, an answer to an
+agent's question) whose work changed a file.
 ";
 
 /// The folder a command is about: the one given, else this one; in a repository, its root.
@@ -876,6 +885,7 @@ fn compass(args: &[&str]) -> ExitCode {
     // `--finished` take none.
     let (mut kind, mut why, mut before, mut after) = (None, None, None, None);
     let (mut when, mut from) = (None, None);
+    let mut question: Option<String> = None;
     let (mut json, mut research, mut finished) = (false, false, false);
     let mut rest = Vec::new();
     let mut words = args.iter().copied();
@@ -885,7 +895,7 @@ fn compass(args: &[&str]) -> ExitCode {
             "--json" => json = true,
             "--research" => research = true,
             "--finished" => finished = true,
-            "--kind" | "--why" | "--before" | "--after" | "--at" | "--from" => {
+            "--kind" | "--why" | "--before" | "--after" | "--at" | "--from" | "--question" => {
                 let Some(given) = value() else {
                     return fail(&format!("{word} wants a value"));
                 };
@@ -895,6 +905,7 @@ fn compass(args: &[&str]) -> ExitCode {
                     "--before" => before = Some(given),
                     "--at" => when = Some(given),
                     "--from" => from = Some(given),
+                    "--question" => question = Some(given),
                     _ => after = Some(given),
                 }
             }
@@ -1007,6 +1018,120 @@ fn compass(args: &[&str]) -> ExitCode {
                 }
                 Err(e) => fail(&e.to_string()),
             }
+        }
+        // Ask Compass: a question kept in the project's log, and what an agent answering it
+        // is told. An agent asked for status or a why in a chat runs it too, and answers
+        // from what it gives.
+        ["ask", words @ ..] => {
+            use cellix_review::compass_ask;
+            let root = match compass_folder(None) {
+                Ok(root) if root.is_dir() => root,
+                Ok(_) => return fail("The workspace folder does not exist."),
+                Err(e) => return fail(&e.to_string()),
+            };
+            let tracking = cellix::compass::load();
+            let Some(tracked) = tracking.tracked.into_iter().find(|t| t.folder == root) else {
+                return fail("Track this workspace before asking Compass about it.");
+            };
+            let id = match (&question, words.is_empty()) {
+                (Some(id), true) => id.clone(),
+                (None, false) => {
+                    let by = agent.as_deref().unwrap_or(compass::YOU);
+                    match compass_ask::ask(&root, &words.join(" "), by) {
+                        Ok(id) => id,
+                        Err(e) => return fail(&e.to_string()),
+                    }
+                }
+                _ => return fail("Ask a question in words, or name one with --question <id>."),
+            };
+            let project = cellix::compass::read_project(&tracked, cellix_review::todos::now());
+            let Some(asked) = compass_ask::find(&project.asked, &id) else {
+                return fail(&format!("No question has the id “{id}”."));
+            };
+            let brief = compass::brief::read(&project);
+            print!("{}", compass_ask::prompt(&project, &brief, asked));
+            ExitCode::SUCCESS
+        }
+        ["answer"] => {
+            use cellix_review::compass_ask;
+            use std::io::Read;
+            let root = match compass_folder(None) {
+                Ok(root) => root,
+                Err(e) => return fail(&e.to_string()),
+            };
+            let tracking = cellix::compass::load();
+            let Some(tracked) = tracking.tracked.iter().find(|t| t.folder == root) else {
+                return fail("Track this workspace before answering for Compass.");
+            };
+            let mut data = Vec::new();
+            let most = cellix_review::brief_synthesis::MAX_BYTES as u64;
+            if let Err(e) = std::io::stdin().take(most + 1).read_to_end(&mut data) {
+                return fail(&e.to_string());
+            }
+            if data.len() as u64 > most {
+                return fail("The answer is over 32 KiB: keep it short.");
+            }
+            let project = cellix::compass::read_project(tracked, cellix_review::todos::now());
+            match compass_ask::save(&project, agent.as_deref().unwrap_or(compass::YOU), &data) {
+                Ok(_) => {
+                    println!("Compass kept the answer: the person reads it on the Brief.");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        // Why a file is as it is: the decisions taken where they were made whose work
+        // changed it.
+        ["why", file] => {
+            let root = match compass_folder(None) {
+                Ok(root) => root,
+                Err(e) => return fail(&e.to_string()),
+            };
+            let path = std::path::Path::new(file);
+            let full = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                std::env::current_dir().unwrap_or_default().join(path)
+            };
+            let base = dunce::canonicalize(&root).unwrap_or(root.clone());
+            let relative = dunce::canonicalize(&full)
+                .ok()
+                .and_then(|f| f.strip_prefix(&base).ok().map(|p| p.to_path_buf()))
+                .map_or_else(
+                    || file.to_string(),
+                    |p| p.to_string_lossy().replace('\\', "/"),
+                );
+            let found = compass::why(&root, &relative);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&found).unwrap_or_default()
+                );
+                return ExitCode::SUCCESS;
+            }
+            if found.is_empty() {
+                println!(
+                    "No decision recorded where it was made is linked to {relative}. Ask \
+                     Compass from its Brief, or `cellix compass ask \"Why is {relative} like this?\"`."
+                );
+                return ExitCode::SUCCESS;
+            }
+            for note in found {
+                let day = compass::brief::ymd(note.at);
+                let state = if note.confirmed {
+                    "on the record"
+                } else {
+                    "waiting for your yes"
+                };
+                println!("{day}  {}  ({state}, {})", note.title, note.id);
+                if !note.why.is_empty() {
+                    println!("    Why: {}", note.why);
+                }
+                if !note.commits.is_empty() {
+                    println!("    Commits: {}", note.commits.join(", "));
+                }
+            }
+            ExitCode::SUCCESS
         }
         ["brief", "prompt", folder @ ..] if folder.len() <= 1 => {
             // What an agent writing the Brief's summary is told, with the current facts.
@@ -1176,6 +1301,7 @@ fn compass(args: &[&str]) -> ExitCode {
                 at,
                 from,
                 catch_up,
+                ..NewNote::default()
             };
             match compass::note(&root, kind, new) {
                 Ok(id) if agent.is_some() => {

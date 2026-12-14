@@ -137,6 +137,14 @@ cellix compass note --kind paused|added|paper|run "<one plain sentence>" --why "
 - Your note waits, unconfirmed, until the person says yes. Don't confirm or dismiss notes:
   only the person can (`cellix compass confirm|dismiss <id>`).
 - `cellix compass` shows the tracked projects; `cellix compass --json` the same as JSON.
+- Plans the person approves and their answers to your questions are noted by Cellix itself,
+  for their yes, and what you edit and commit after one is linked to it. Don't note them
+  again.
+- Asked where the project stands or why something was decided, don't answer from memory:
+  run `cellix compass ask "<their question>"`, answer from what it gives (the facts, and the
+  project's files you read), and submit the answer with `cellix compass answer` as it says,
+  so it's kept in Compass with its sources. `cellix compass why <file>` lists the decisions
+  whose work changed a file.
 
 In a research project (tracked with `--research`), Compass shows a results table like a
 paper's Table 1, the manuscript's sections and its figures. Each run writes its own

@@ -51,6 +51,12 @@ machine has a Start row), comment, set up a harness and track projects in Compas
 your VS Code keybindings and settings. Drag a file from the Explorer onto an agent's tab to give it as
 context.
 
+[Compass](GUIDE.md#where-your-projects-stand) keeps where each project stands and why, so you
+don't ask an agent for the same status twice. Ask it "where are we on sync?" or "why did we
+drop SSH?" on a project's Brief: your agent answers from the project's files, citing them.
+Plans you approve and your answers to an agent's questions become decisions waiting for your
+yes, linked to the files they changed.
+
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
 

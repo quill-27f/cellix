@@ -837,6 +837,13 @@ fn review_plan(roots: &[PathBuf], input: &Value, plan: &str) -> Option<(String, 
     let reply = ask(roots, &format!("plan {file}"))?;
     let (verdict, text) = reply.split_once(' ').unwrap_or((&reply, "null"));
     let text: Option<String> = serde_json::from_str(text).ok()?;
+    // Approving a plan is a decision made here: Compass notes it for the person's yes, with
+    // the plan's own reason, and links what the session changes next to it.
+    if verdict == "approve" {
+        let approved = text.as_deref().unwrap_or(plan);
+        let (title, why) = plan_words(approved);
+        capture(roots, input, ("plan", &title, &why));
+    }
     // An approved plan is done with, so the next one the session sends starts at version one.
     let kept = if verdict == "approve" {
         put_versions_away(&folder).ok().flatten()
@@ -1193,6 +1200,12 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
         mirror_todos(roots, input);
         mirror_tasks(roots, input);
         log_change(roots, input);
+        // The person's answers to the agent's questions are decisions made here; what the
+        // session changes after one is linked to it.
+        if input["tool_name"] == "AskUserQuestion" {
+            capture_answers(roots, input);
+        }
+        link_work(roots, input);
     }
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
     if !is_test_command(command) {
@@ -1361,7 +1374,10 @@ const COMPASS: &str = "- The person tracks this project in Compass, which reads 
      happens, as one plain sentence with its reason: `cellix compass note --kind \
      change|decision|reversed|dropped|paused|added|paper \"<sentence>\" --why \"<reason>\"`. A \
      run writes its metrics to `runs/<name>/results.json`; never type numbers into a note. \
-     Notes wait for the person's yes.\n";
+     Notes wait for the person's yes. Plans they approve and their answers to your questions \
+     are noted by Cellix itself. When they ask where the project stands or why something was \
+     decided, run `cellix compass ask \"<their question>\"` and answer from what it gives, \
+     citing it; submitted with `cellix compass answer`, the answer stays in Compass.\n";
 
 /// What an agent in a research project is told besides: where its numbers go, so they come
 /// into the results table, and how to say the paper no longer matches the work.
@@ -1371,6 +1387,237 @@ const RESEARCH: &str = "- It's research. Each run writes `runs/<name>/results.js
      with go in `runs/reference.json` as `[{\"name\", \"source\", \"metrics\": {...}}]`. When \
      the manuscript in `paper/` no longer matches the work, say which section with \
      `cellix compass note --kind paper`.\n";
+
+/// The project the person tracks in Compass that one of these folders is in, by its folder.
+fn tracked_folder(roots: &[PathBuf]) -> Option<PathBuf> {
+    let tracking = cellix_review::compass::Tracking::load();
+    roots
+        .iter()
+        .find_map(|root| tracking.find(root).map(|t| t.folder.clone()))
+}
+
+/// The most of a plan's reason a captured note keeps.
+const CAPTURED_WHY: usize = 400;
+
+/// A plan's title and its reason, as a captured note says them: its first heading, and the
+/// first paragraph under a heading that gives the reason (Context, Why, Goal, Problem,
+/// Background, Motivation), else its first paragraph.
+pub fn plan_words(plan: &str) -> (String, String) {
+    let mut title = String::new();
+    let mut first = String::new();
+    let mut reason = String::new();
+    let mut paragraph = String::new();
+    let mut under_reason = false;
+    let mut fenced = false;
+    let mut flush = |paragraph: &mut String, under_reason: bool| {
+        let text = paragraph.trim().to_string();
+        paragraph.clear();
+        if text.is_empty() {
+            return;
+        }
+        if first.is_empty() {
+            first = text.clone();
+        }
+        if under_reason && reason.is_empty() {
+            reason = text;
+        }
+    };
+    for line in plan.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some(heading) = trimmed.strip_prefix('#') {
+            flush(&mut paragraph, under_reason);
+            let heading = heading.trim_start_matches('#').trim();
+            if title.is_empty() {
+                title = heading.to_string();
+            }
+            let lower = heading.to_lowercase();
+            under_reason = [
+                "context",
+                "why",
+                "goal",
+                "problem",
+                "background",
+                "motivation",
+            ]
+            .iter()
+            .any(|w| lower.starts_with(w));
+            continue;
+        }
+        if trimmed.is_empty() {
+            flush(&mut paragraph, under_reason);
+            continue;
+        }
+        let words = trimmed.trim_start_matches(['-', '*', ' ']).trim();
+        if !paragraph.is_empty() {
+            paragraph.push(' ');
+        }
+        paragraph.push_str(words);
+    }
+    flush(&mut paragraph, under_reason);
+    let why = if reason.is_empty() { first } else { reason };
+    let clip = |text: String| -> String {
+        let plain = text.replace(['*', '`'], "");
+        match plain.char_indices().nth(CAPTURED_WHY) {
+            Some((at, _)) => format!("{}…", plain[..at].trim_end()),
+            None => plain,
+        }
+    };
+    let title = if title.is_empty() {
+        "A plan".to_string()
+    } else {
+        title.replace(['*', '`'], "")
+    };
+    (title, clip(why))
+}
+
+/// Notes, for the person's yes, a decision they made where they made it: a plan they
+/// approved, or their answer to an agent's question, in a project they track. Its session is
+/// kept, so the edits and commits that session makes next are linked to it.
+fn capture(roots: &[PathBuf], input: &Value, (kind, title, why): (&str, &str, &str)) {
+    let Some(root) = tracked_folder(roots) else {
+        return;
+    };
+    let _ = cellix_review::compass::note(
+        &root,
+        cellix_review::compass::NoteKind::Decision,
+        cellix_review::compass::NewNote {
+            title: title.to_string(),
+            why: why.to_string(),
+            by: agent_of(input),
+            captured: Some(kind.to_string()),
+            session: Some(session_of(input)).filter(|s| !s.is_empty()),
+            ..Default::default()
+        },
+    );
+}
+
+/// Each question the person answered with Claude Code's question tool, noted as a decision
+/// for their yes: the question's header (or the question) and the answer, with the chosen
+/// option's description as its reason where it has one.
+fn capture_answers(roots: &[PathBuf], input: &Value) {
+    let Some(questions) = input["tool_input"]["questions"].as_array() else {
+        return;
+    };
+    let answers = &input["tool_response"]["answers"];
+    for question in questions {
+        let Some(asked) = question["question"].as_str() else {
+            continue;
+        };
+        let answer = match &answers[asked] {
+            Value::String(answer) => answer.clone(),
+            Value::Array(many) => many
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => continue,
+        };
+        if answer.trim().is_empty() {
+            continue;
+        }
+        let header = question["header"].as_str().unwrap_or("").trim();
+        let title = if header.is_empty() {
+            format!("{} {}", asked.trim(), answer.trim())
+        } else {
+            format!("{header}: {}", answer.trim())
+        };
+        let described = question["options"].as_array().and_then(|options| {
+            options
+                .iter()
+                .find(|o| o["label"].as_str() == Some(answer.trim()))
+                .and_then(|o| o["description"].as_str())
+                .filter(|d| !d.trim().is_empty())
+        });
+        let why = match described {
+            Some(reason) => format!("{reason} (asked: {})", asked.trim()),
+            None => format!("Your answer to “{}”", asked.trim()),
+        };
+        capture(roots, input, ("answer", &title, &why));
+    }
+}
+
+/// Links the newest note captured in this session to what its work changed: a file an edit
+/// wrote, or a commit and the files in it.
+fn link_work(roots: &[PathBuf], input: &Value) {
+    use cellix_review::compass;
+    let tool = input["tool_name"].as_str().unwrap_or("");
+    let edit = matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit");
+    let command = input["tool_input"]["command"].as_str().unwrap_or("");
+    let commit = tool == "Bash" && command.contains("git commit");
+    if !edit && !commit {
+        return;
+    }
+    let session = session_of(input);
+    if session.is_empty() {
+        return;
+    }
+    let Some(root) = tracked_folder(roots) else {
+        return;
+    };
+    let notes = compass::notes(&root);
+    let Some(note) = compass::captured_in(&notes, &session) else {
+        return;
+    };
+    let base = dunce::canonicalize(&root).unwrap_or(root.clone());
+    let relative = |path: &str| -> Option<String> {
+        let path = Path::new(path);
+        let full = dunce::canonicalize(path).ok()?;
+        let inside = full.strip_prefix(&base).ok()?;
+        Some(inside.to_string_lossy().replace('\\', "/"))
+    };
+    if edit {
+        let file = input["tool_input"]["file_path"]
+            .as_str()
+            .or_else(|| input["tool_input"]["notebook_path"].as_str());
+        if let Some(file) = file.and_then(relative) {
+            let _ = compass::link(&root, note, compass::LINK_FILE, &file);
+        }
+        return;
+    }
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let Some(hash) = git(&["rev-parse", "--short", "HEAD"]) else {
+        return;
+    };
+    // A commit that refused leaves HEAD where it was, someone else's work: only one made
+    // after the decision is its.
+    let made = git(&["log", "-1", "--format=%ct", "HEAD"])
+        .and_then(|secs| secs.parse::<u64>().ok())
+        .map(|secs| secs * 1000);
+    if note.commits.contains(&hash) || made.is_none_or(|made| made + 1000 < note.at) {
+        return;
+    }
+    let _ = compass::link(&root, note, compass::LINK_COMMIT, &hash);
+    // The commit's files, as its edits would have been: the note as it reads now, so each
+    // is linked once.
+    let notes = compass::notes(&root);
+    let Some(note) = notes.iter().find(|n| n.id == note.id) else {
+        return;
+    };
+    let files = git(&["show", "--name-only", "--format=", "HEAD"]).unwrap_or_default();
+    let mut note = note.clone();
+    for file in files.lines().filter(|f| !f.trim().is_empty()) {
+        if compass::link(&root, &note, compass::LINK_FILE, file).unwrap_or(false) {
+            note.files.push(file.to_string());
+        }
+    }
+}
 
 /// How the person tracks in Compass the project one of these folders is in, if they do.
 fn tracked(roots: &[PathBuf]) -> Option<cellix_review::compass::Kind> {
@@ -1518,6 +1765,26 @@ mod tests {
     use crate::{Decision, Request, Server, SharedComments, start};
     use cellix_review::compass::Kind;
     use std::path::Path;
+
+    /// An approved plan is noted by its first heading, with the paragraph under a heading
+    /// that gives its reason, else its first paragraph; code in fences isn't read.
+    #[test]
+    fn an_approved_plan_is_noted_by_its_title_and_its_reason() {
+        let plan = "# Offline sync for shared routes\n\n## Steps\n\n- Cache **tiles**\n\n\
+                    ```\n# not a heading\n```\n\n## Context\n\nPeople lose signal on most \
+                    walks,\nso a shared route has to open offline.\n\n## Risks\n\nNone.\n";
+        let (title, why) = plan_words(plan);
+        assert_eq!(title, "Offline sync for shared routes");
+        assert_eq!(
+            why,
+            "People lose signal on most walks, so a shared route has to open offline."
+        );
+        let (title, why) = plan_words("# Rename the store\n\nOne file is simpler.\n");
+        assert_eq!(title, "Rename the store");
+        assert_eq!(why, "One file is simpler.");
+        let (title, _) = plan_words("Just do it.");
+        assert_eq!(title, "A plan");
+    }
 
     #[test]
     fn each_plan_keeps_the_one_before_it() {

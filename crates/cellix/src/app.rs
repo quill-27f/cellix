@@ -12091,6 +12091,8 @@ impl App {
             }
             Command::CompassUntrack => self.untrack_workspace(),
             Command::CompassCatchUp => self.catch_up_workspace(),
+            Command::CompassAsk => self.focus_compass_question(),
+            Command::CompassWhyFile => self.ask_why_file(),
             Command::ManageProjectHarness => self.open_manage_page(),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom(command),
             Command::LargerInterface | Command::SmallerInterface | Command::ResetInterfaceSize => {
@@ -22085,6 +22087,11 @@ impl App {
                 self.settings.auto_save = Some(name.to_string());
                 note = store("auto_save", name.into());
             }
+            // How often Compass's summary may update itself, kept machine-wide as the rest.
+            Control::CompassSummaries(name) => {
+                self.settings.compass_summaries = Some(name.to_string());
+                note = store("compass_summaries", name.into());
+            }
             // Kept machine-wide, as every pick on the page is; Ask, Polish and Validate each
             // read it when they start. Auto leaves it to the side pane's agent.
             Control::DefaultAgent(name) => {
@@ -23375,6 +23382,9 @@ impl App {
                 cursor_blink: self.settings.cursor_blink != Some(false),
                 auto_save,
                 notify: self.settings.notify != Some(false),
+                compass_summaries: crate::settings::compass_summaries_name(
+                    self.settings.compass_summaries.as_deref(),
+                ),
                 default_agent: self
                     .settings
                     .ask_agent
