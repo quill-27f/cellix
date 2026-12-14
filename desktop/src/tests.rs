@@ -1762,6 +1762,98 @@ fn kept(path: &std::path::Path, tabs: Vec<(Bookmark, Option<String>)>) {
     state.save(path).unwrap();
 }
 
+/// A workspace in a Vitrine guest that Keep Running left comes back through the guest's
+/// console, as a Vitrine workspace opens, and never through SSH. The guest here, as the
+/// person's, has a console and no SSH server: 0.37.0 rejoined it by its session's identity,
+/// which takes SSH or a command connection, and the pane said "This guest needs an SSH
+/// server…". The Cellix the console starts joins the session still running in the folder,
+/// so the workspace is the one that kept running.
+#[test]
+#[cfg(unix)]
+fn a_kept_vitrine_workspace_reopens_through_its_console_without_ssh() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("vitrine.log");
+    let session = "0123456789abcdef0123456789abcdef";
+    // The guest's console is signed in already, at a shell that reports its prompt. What
+    // Desktop types there is read back, and the Cellix it starts answers for the session
+    // still running in the folder.
+    bootstrap::tests::executable(
+        dir.path(),
+        "vitrine",
+        &format!(
+            r#"
+printf '%s\n' "$*" >> '{log}'
+case "$1" in
+    __reach) echo 'ssh=0 console=1' ;;
+    console)
+        stty -echo -icanon min 1
+        printf '\033]633;A\007guest $ \033]633;B\007'
+        IFS= read -r line
+        payload=${{line#*\'}}
+        payload=${{payload%%\'*}}
+        script=$(printf %s "$payload" | base64 -d | gzip -dc)
+        case "$script" in
+            *"'--desktop-attach'"*) echo 'typed: rejoin by identity' >> '{log}' ;;
+            *"'--desktop' 'auto' '/home/ws/dev/maven'"*) echo 'typed: open the folder' >> '{log}' ;;
+            *) echo 'typed: something else' >> '{log}' ;;
+        esac
+        printf '\033]777;cellix;1;ready;{session}\033\\'
+        printf '\033]777;cellix;1;inbox;[]\033\\'
+        IFS= read -r done ;;
+    *) echo 'No SSH server answers in it.' >&2; exit 255 ;;
+esac
+"#,
+            log = log.display()
+        ),
+    );
+    bootstrap::TEST_VITRINE.with(|v| *v.borrow_mut() = Some(dir.path().join("vitrine")));
+    let maven = Bookmark {
+        name: "maven".into(),
+        space: "Personal".into(),
+        kind: Kind::Vitrine,
+        host: "Test guest".into(),
+        directory: "/home/ws/dev/maven".into(),
+        keepalive: None,
+    };
+    let path = dir.path().join("desktop.json");
+    kept(&path, vec![(maven, Some(session.into()))]);
+
+    let ctx = Context::default();
+    let mut app = Desktop::load(path, &ctx).unwrap();
+    assert_eq!(app.tabs.len(), 1, "the workspace reopens by itself");
+    let read = || std::fs::read_to_string(&log).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.tabs[0].client.live() {
+        let words = launch_frame(&mut app, &ctx);
+        assert!(!words.contains("SSH"), "{words}");
+        assert!(
+            Instant::now() < deadline,
+            "{}\n{}",
+            read(),
+            app.tabs[0].client.diagnostics()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let calls = read();
+    assert!(calls.contains("console Test guest"), "{calls}");
+    assert!(calls.contains("typed: open the folder"), "{calls}");
+    assert!(
+        !calls
+            .lines()
+            .any(|l| l.starts_with("ssh") || l.contains("rejoin")),
+        "{calls}"
+    );
+    let client = &app.tabs[0].client;
+    assert_eq!(
+        client.identity(),
+        Some(session),
+        "the session that kept running"
+    );
+    assert_eq!(client.connection_state(), recovery::State::Connected);
+    app.tabs[0].client.disconnect();
+}
+
 /// A local workspace that Keep Running left, whose session ended while Desktop was closed,
 /// opens its folder again at launch without asking. Nothing ran in it to keep, so its
 /// Cellix stopped once Desktop let go of it: 0.37.0 tried to rejoin it by its identity,

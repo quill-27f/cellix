@@ -393,6 +393,11 @@ impl Desktop {
                         && s.bytes().any(|c| c != b'0')
                 })
             {
+                // A Vitrine workspace comes back through its console, as any Vitrine
+                // workspace opens: a guest may have nothing else, and joining one session
+                // by its identity needs SSH or a command connection. The Cellix there
+                // joins the session still running in the folder.
+                let id = if b.kind == Kind::Vitrine { None } else { id };
                 let before = self.tabs.len();
                 self.open(b.clone(), id);
                 positions[i] = self.tabs.iter().position(|tab| tab.entry.same_target(&b));
