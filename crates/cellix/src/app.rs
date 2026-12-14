@@ -8233,6 +8233,14 @@ impl App {
             return None;
         }
         let area = self.pane_area(pane);
+        // What's drawn on top takes the press: a suggestion's buttons stand over the page,
+        // pictures and formulas among it, so the picture's own button gives way to them.
+        if self
+            .change_chips()
+            .is_some_and(|(_, reject, accept, _)| reject.contains(x, y) || accept.contains(x, y))
+        {
+            return None;
+        }
         let (line, [left, right, top, _]) = editor.figure_on_row(area, y)?;
         if (x as f32) < left - 1.0 || (x as f32) > right + COMMENT_WIDTH as f32 {
             return None;
@@ -37626,6 +37634,76 @@ mod tests {
         screen(&app);
         let at = app.editors[0].position_at(area, area.x as f32 + 30.0, area.y + 2);
         assert!((1..30).contains(&at), "inside the formula: {at}");
+    }
+
+    /// Presses a suggestion's button by its words, with the pointer first on the suggestion and
+    /// then on the button, as a hand moves.
+    fn press_change_chip(app: &mut App, change: &str, button: &str) {
+        let area = app.focused_area();
+        screen(app);
+        let at = app.active_text().unwrap().find(change).unwrap() + 1;
+        let (x, y) = app.editors[0].cell_of(area, at).unwrap();
+        app.handle(mouse(MouseKind::Move, x as u16, y));
+        let (bx, by) = find(&screen(app), button);
+        app.handle(mouse(MouseKind::Move, bx + 1, by));
+        app.handle(mouse(MouseKind::Left, bx + 1, by));
+    }
+
+    #[test]
+    fn accept_and_reject_drawn_over_a_formula_take_the_press() {
+        for (source, change) in [
+            (
+                "{++added++} words\n\n$$\n\\frac{a}{b}\n$$\n\nnext\n",
+                "added",
+            ),
+            (
+                "Some {++added++} and $x^2$ here\n$y^2$ $z^2$ $w^2$\n",
+                "added",
+            ),
+            (
+                "para\n\n$$\n\\frac{a}{b}\n$$\nafter {--gone--} end\n",
+                "gone",
+            ),
+            (
+                "$$\n\\frac{a}{b} + \\frac{\\frac{c}{d}}{e} + \\sum_{i=0}^{n} x_i^2 + \\int_0^1 f(x)\n$$\nthis long line runs well across the page to the {++added++} words\n",
+                "added",
+            ),
+            (
+                "$\\frac{\\frac{c}{d}}{e} + \\sum_{i=0}^{n} x_i^2$ and $\\int_0^1 f(x)$\nthis long line runs well across the page to the {++added++} words\n",
+                "added",
+            ),
+        ] {
+            for accept in [true, false] {
+                let (_dir, mut app) = page_app(source);
+                app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+                let before = app.active_text().unwrap();
+                let button = if accept { "Accept" } else { "Reject" };
+                press_change_chip(&mut app, change, button);
+                let after = app.active_text().unwrap();
+                assert!(
+                    !after.contains("{++") && !after.contains("{--"),
+                    "{button} settled it: {after:?} from {before:?}\n{}",
+                    screen(&app).text()
+                );
+                let kept = if change == "added" { accept } else { !accept };
+                assert_eq!(after.contains(change), kept, "{button}: {after:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_formula_away_from_the_buttons_still_opens_it() {
+        let (_dir, mut app) = page_app("{++added++} words\n\n$$\n\\frac{a}{b}\n$$\n\nnext\n");
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        let area = app.focused_area();
+        screen(&app);
+        app.handle(mouse(MouseKind::Left, area.x + 2, area.y + 4));
+        let head = app.editors[0].selections.primary().head;
+        assert!(
+            app.active_text().unwrap().contains("{++added++}"),
+            "nothing settled"
+        );
+        assert!(head > 12, "the caret went into the formula: {head}");
     }
 
     fn comment_on(app: &mut App, text: &str) {
