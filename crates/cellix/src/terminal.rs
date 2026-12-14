@@ -28,6 +28,7 @@ use crossterm::terminal::{
 };
 
 use crate::App;
+use crate::client::Space;
 use crate::prof::{Cause, Causes, Phase};
 use crate::workspaces::{Workspace, Workspaces};
 
@@ -338,7 +339,10 @@ fn finish_workspace(
     app.follow_terminal_theme(look.light);
     app.rejoin_sessions();
     app.match_terminal_background(look.background);
-    Workspace { app, server }
+    Workspace {
+        space: Space::local(app),
+        server,
+    }
 }
 
 /// How often a scroll moves. Over a network each frame costs a round of placements.
@@ -1515,14 +1519,14 @@ impl DesktopQuit {
                     QuitResult::Stopped
                 };
                 self.pending_keep = None;
-            } else if !spaces.list.is_empty() && !spaces.app().asking() {
-                spaces.app_mut().cancel_desktop_quit();
+            } else if !spaces.list.is_empty() && !spaces.space().asking() {
+                spaces.space_mut().cancel_desktop_quit();
                 self.pending_keep = None;
                 self.result = QuitResult::Cancelled;
             }
         }
         let (can_keep, has_jobs, dirty) = if spaces.list.len() == 1 {
-            spaces.app().desktop_work()
+            spaces.space().desktop_work()
         } else {
             (false, false, false)
         };
@@ -1922,11 +1926,11 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut desktop_ready = embedded.map(|(mut workspace, id)| {
         if survey {
             workspace
-                .app
+                .space
                 .run(cellix_input::Command::SetupProjectHarness);
         }
         if let Some(note) = note {
-            workspace.app.say(note);
+            workspace.space.say(note);
         }
         spaces.list.push(workspace);
         id
@@ -1939,11 +1943,11 @@ pub fn run(options: Options) -> io::Result<()> {
         spaces.open(root);
         for path in paths.iter().filter(|p| p.is_file()) {
             let path = dunce::canonicalize(path)?;
-            spaces.app_mut().open(&path)?;
+            spaces.space_mut().open(&path)?;
             // Asked for by name, it has the keyboard, whatever the side pane has.
-            spaces.app_mut().keep_keys_in_file();
+            spaces.space_mut().keep_keys_in_file();
             if wait {
-                spaces.app_mut().wait_file = Some(path);
+                spaces.space_mut().set_wait_file(path);
             }
         }
         // What else is running on the machine is a click away, as in tmux, unless Cellix is
@@ -2057,7 +2061,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 let measure = display.measure();
                 look.borrow_mut().measure = measure.clone();
                 for workspace in &mut spaces.list {
-                    workspace.app.set_measure(measure.clone());
+                    workspace.space.set_measure(measure.clone());
                 }
                 backend.invalidate();
                 shown = None;
@@ -2099,7 +2103,7 @@ pub fn run(options: Options) -> io::Result<()> {
                         let measure = display.measure();
                         look.borrow_mut().measure = measure.clone();
                         for workspace in &mut spaces.list {
-                            workspace.app.set_measure(measure.clone());
+                            workspace.space.set_measure(measure.clone());
                         }
                         backend.invalidate();
                         shown = None;
@@ -2115,21 +2119,21 @@ pub fn run(options: Options) -> io::Result<()> {
                 redraw = true;
                 causes.add(Cause::Resize);
             }
-            if let Some(on) = spaces.app_mut().take_smooth_change() {
+            if let Some(on) = spaces.space_mut().take_smooth_change() {
                 display.set_smooth(on);
                 backend = display.backend();
                 redraw = true;
                 causes.add(Cause::Resize);
             }
-            let resized = spaces.app_mut().take_interface_size_change();
+            let resized = spaces.space_mut().take_interface_size_change();
             let sized = resized.is_some_and(|percent| display.set_size(percent));
             if resized.is_some() && !display.own_layout() {
                 // Under tmux and on cells the terminal draws the cells, at its size.
                 spaces
-                    .app_mut()
+                    .space_mut()
                     .say("Here the terminal's own zoom sizes everything: Cmd or Ctrl with +");
             }
-            if let Some(times) = spaces.app_mut().take_row_height_change() {
+            if let Some(times) = spaces.space_mut().take_row_height_change() {
                 display.own_rows = own_rows(asked_rows().as_deref(), times);
             }
             if sized || display.own_rows != own_rows_before {
@@ -2140,7 +2144,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 let measure = display.measure();
                 look.borrow_mut().measure = measure.clone();
                 for workspace in &mut spaces.list {
-                    workspace.app.set_measure(measure.clone());
+                    workspace.space.set_measure(measure.clone());
                 }
                 let now = display.grid_size(lines);
                 if now != spaces.size() {
@@ -2154,7 +2158,7 @@ pub fn run(options: Options) -> io::Result<()> {
             // Beside the screen's text, what's still to come in for it, as the page's spelling,
             // for whoever reads the text to wait for: the marks come a moment after the page.
             if let Some(path) = &screen_text {
-                let settling = spaces.app().settling().join("\n");
+                let settling = spaces.space().settling().join("\n");
                 if settling_said.as_deref() != Some(settling.as_str()) {
                     let _ = std::fs::write(path.with_extension("settling"), &settling);
                     settling_said = Some(settling);
@@ -2178,7 +2182,7 @@ pub fn run(options: Options) -> io::Result<()> {
             let blinked = frame != Frame::Whole && blinking.is_some_and(|at| Instant::now() >= at);
             if let (true, Some(grid)) = (blinked, shown.as_mut()) {
                 if backend.gliding().is_none() {
-                    grid.blink_to(spaces.app().blink_shown());
+                    grid.blink_to(spaces.space().blink_shown());
                     let mark = out.total();
                     backend.present(grid, &mut out)?;
                     out.flush()?;
@@ -2186,11 +2190,11 @@ pub fn run(options: Options) -> io::Result<()> {
                         prof.presented(out.total() - mark);
                     }
                 }
-                blinking = spaces.app().next_blink(grid);
+                blinking = spaces.space().next_blink(grid);
             }
             if frame == Frame::Whole {
                 let (width, height) = spaces.size();
-                let mut grid = Grid::new(width, height, spaces.app().background());
+                let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
                 spaces.draw(&mut grid);
                 phases.draw = started.elapsed();
@@ -2202,7 +2206,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 pace.drew(spaces.tick_mark());
                 pace.framed(Instant::now());
                 let started = Instant::now();
-                if let (Some((area, rows)), Some(from)) = (spaces.app_mut().take_scroll(), &shown) {
+                if let (Some((area, rows)), Some(from)) = (spaces.space_mut().take_scroll(), &shown)
+                {
                     backend.scroll(from, &grid, area, rows, &mut out)?;
                 }
                 // Under a scroll the page can wait, so the time goes on moving it.
@@ -2229,20 +2234,20 @@ pub fn run(options: Options) -> io::Result<()> {
                 phases = crate::slow::Phases::default();
                 foot = backend.foot_drops(grid.height(), grid.foot);
                 turning = next_turn(&grid, Instant::now());
-                blinking = spaces.app().next_blink(&grid);
+                blinking = spaces.space().next_blink(&grid);
                 if let Some(path) = &screen_text {
                     display.write_screen(path, &grid, &foot);
                 }
                 shown = Some(grid);
-                if let Some(text) = spaces.app_mut().view.outgoing_clipboard.take() {
+                if let Some(text) = spaces.space_mut().take_clipboard() {
                     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
                     write!(out, "\x1b]52;c;{encoded}\x07")?;
                 }
-                for packet in std::mem::take(&mut spaces.app_mut().view.outgoing_terminal) {
+                for packet in spaces.space_mut().take_terminal() {
                     out.write_all(packet.as_bytes())?;
                 }
                 // The terminal's own idea of the pointer drifts, so it's told each time.
-                let pointer = spaces.app().pointer();
+                let pointer = spaces.space().pointer();
                 if shape != Some(pointer) {
                     write!(out, "\x1b]22;{pointer}\x1b\\")?;
                     shape = Some(pointer);
@@ -2256,13 +2261,13 @@ pub fn run(options: Options) -> io::Result<()> {
             // Woken by what's on screen as it prints, by every answer it waits on, and by a
             // resize, the loop looks only when something is due: the tick, a spinner's step,
             // a frame of output, or what `soon` says is timed.
-            let rest = if woken || spaces.app().transfer_waiting() {
-                if spaces.soon() || spaces.app().transfer_waiting() {
+            let rest = if woken || spaces.space().transfer_waiting() {
+                if spaces.soon() || spaces.space().transfer_waiting() {
                     POLL
                 } else {
                     IDLE
                 }
-            } else if spaces.list.iter().any(|w| w.app.has_session()) {
+            } else if spaces.list.iter().any(|w| w.space.has_session()) {
                 session_wait(lively.elapsed())
             } else {
                 POLL
@@ -2311,7 +2316,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut left = false;
                 let mut messages = Vec::new();
                 loop {
-                    osc.transfer_on = spaces.app().transfer_waiting();
+                    osc.transfer_on = spaces.space().transfer_waiting();
                     let (events, more) = read_events(&mut osc, &mut replies, &mut messages)?;
                     let mut typing = false;
                     for event in events {
@@ -2362,10 +2367,12 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
                 // Desktop hands its clipboard's picture over when asked, which Paste from
                 // Clipboard does over SSH. Ghostty and kitty would ask the person first.
-                spaces.app_mut().view.terminal_clipboard = display.paste_events && desktop;
+                spaces
+                    .space_mut()
+                    .set_terminal_clipboard(display.paste_events && desktop);
                 for (kind, body) in messages {
                     if kind == Msg::Transfer {
-                        spaces.app_mut().transfer_message(&body);
+                        spaces.space_mut().transfer_message(&body);
                         continue;
                     }
                     use cellix_term::clipboard::{
@@ -2376,14 +2383,14 @@ pub fn run(options: Options) -> io::Result<()> {
                         Some(Pasted::Offer {
                             types,
                             password: None,
-                        }) if spaces.app().asking_clipboard() => {
-                            if let Some(ask) = spaces.app_mut().clipboard_answered(&types) {
+                        }) if spaces.space().asking_clipboard() => {
+                            if let Some(ask) = spaces.space_mut().clipboard_answered(&types) {
                                 write!(out, "{ask}")?;
                                 out.flush()?;
                             }
                         }
-                        Some(Pasted::Refused(_)) if spaces.app().asking_clipboard() => {
-                            spaces.app_mut().clipboard_refused();
+                        Some(Pasted::Refused(_)) if spaces.space().asking_clipboard() => {
+                            spaces.space_mut().clipboard_refused();
                         }
                         // A paste: what to read of it is asked for with its password. Files
                         // copied on the terminal's machine are read by their list over SSH,
@@ -2403,19 +2410,19 @@ pub fn run(options: Options) -> io::Result<()> {
                         Some(Pasted::Data { mime, bytes }) if reading_files => {
                             reading_files = false;
                             let paths = copied_paths(&mime, &bytes);
-                            spaces.app_mut().paste_copied_files(paths);
+                            spaces.space_mut().paste_copied_files(paths);
                         }
                         Some(Pasted::Data { mime, bytes }) if mime.starts_with("text/") => {
                             let text = String::from_utf8_lossy(&bytes).into_owned();
                             batch.push(ct::Event::Paste(text));
                         }
                         Some(Pasted::Data { mime, bytes }) => {
-                            spaces.app_mut().paste_picture(&bytes, &mime);
+                            spaces.space_mut().paste_picture(&bytes, &mime);
                         }
                         // Nothing pastes then, so how to have plain pastes back is said.
                         Some(Pasted::Refused(why)) => {
                             reading_files = false;
-                            spaces.app_mut().say(format!(
+                            spaces.space_mut().say(format!(
                                 "The terminal didn't hand over the clipboard ({why}): \
                                  CELLIX_PASTE_EVENTS=0 pastes as before"
                             ));
@@ -2476,13 +2483,13 @@ pub fn run(options: Options) -> io::Result<()> {
                 // Saving on focus change saves as the window is left, as VS Code does.
                 if left {
                     for workspace in &mut spaces.list {
-                        workspace.app.window_left();
+                        workspace.space.window_left();
                     }
                 }
                 // What another Cellix may have changed while this one was away.
                 if came_back {
                     for workspace in &mut spaces.list {
-                        workspace.app.window_returned();
+                        workspace.space.window_returned();
                     }
                 }
                 // The terminal may have turned dark or light while Cellix was away, as a Mac
@@ -2510,11 +2517,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     look.light = Some(light);
                     look.background = Some(background);
                     for workspace in &mut spaces.list {
-                        if workspace.app.view.desktop {
-                            workspace.app.use_desktop("auto".into());
-                        }
-                        workspace.app.follow_terminal_theme(Some(light));
-                        workspace.app.match_terminal_background(Some(background));
+                        workspace.space.follow_look(light, background);
                     }
                     backend.invalidate();
                     shown = None;
@@ -2572,7 +2575,7 @@ pub fn run(options: Options) -> io::Result<()> {
             if desktop && desktop_ready.is_none() {
                 desktop_quit.sync(&mut out, &mut spaces)?;
                 if !spaces.list.is_empty() {
-                    desktop_inbox.sync(&mut out, &spaces.app().inbox.items)?;
+                    desktop_inbox.sync(&mut out, spaces.space().inbox_items())?;
                 }
             }
             if !spaces.notifications.is_empty() {
@@ -2609,14 +2612,14 @@ pub fn run(options: Options) -> io::Result<()> {
     for mut workspace in spaces.list.drain(..) {
         // Hung up rather than quit: every workspace still here opens again next time.
         if spaces.bar {
-            crate::hold::remember_open(workspace.app.workspace.root());
+            crate::hold::remember_open(workspace.space.root());
         }
-        let result = workspace.app.finish();
+        let result = workspace.space.finish();
         if finished.is_ok() {
             finished = result;
         }
         // Before Windows ends the process, which it does as soon as a closing console is let go.
-        drop(workspace.app.ide.take());
+        workspace.space.close_ide();
         drop(workspace.server);
     }
     #[cfg(windows)]
@@ -2637,7 +2640,10 @@ mod tests {
             Box::new(|root, size| {
                 let mut app = App::new(root, size);
                 app.use_desktop("dark".into());
-                Workspace { app, server: None }
+                Workspace {
+                    space: app.into(),
+                    server: None,
+                }
             }),
         );
         spaces.bar = false;

@@ -3986,6 +3986,12 @@ the window's size, text measurements, theme, pointer, gestures, overlays, sideba
 and clipboard requests. Two windows can show the same file at the same line and lay it out at
 different widths.
 
+The terminal window owns the workspace bar and the layer across all workspaces. It
+holds each workspace as a `Space`. A local space calls its `App` directly. A remote
+space draws the grid it receives, uses the server's view data to position the bar and
+reads the workspace summary for cards and notifications. Both paths use the same
+layout for the cards.
+
 `App::with_view` puts the chosen view in `App::view` for the duration of a call. That lets one
 window and several windows use the same code for input and drawing.
 

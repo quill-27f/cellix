@@ -4358,3 +4358,9 @@ given out, which Doing then lists one after the other.
 - Seven server process tests passed. An idle server freed its socket and left unsaved edits for the next one. A server claiming major 0 refused the newer client with exit 75, then on request told the original client it was upgrading. Its successor had a new identity and the edits, with the file on disk unchanged.
 - The agent test starts a helper through the CLI, clicks Allow through the rendered grid and kills the bridge. After the idle timeout a new client found the same runtime and unsaved edits with no question. The helper answered a new message with its original process ID.
 - These tests use stdio and the real session host. The terminal client and its own PTY crash and two-window checks are next.
+
+## 2026-12-14 · Give the terminal one interface to each workspace (#78, C step 1)
+
+- The workspace list, layer and terminal loop use `Space`. The current launch paths still create local Apps. Moved the workspace card layout to the layer so it can also draw from a server summary. Tests retain direct access to local Apps.
+- The remote path reads the current wire view data, status positions and transfer flag. A pipe test passed for those fields, a palette command and a single Close Workspace from a tile. The remote connection is exercised only by tests in this step.
+- Next is the opt-in in-process server, including PTY and tour comparisons.

@@ -195,7 +195,118 @@ pub struct Card {
     pub resume: bool,
 }
 
+/// What a card for a workspace open in this window is made from: the `App`'s own, or what
+/// a workspace's server said of it in its `Summary`.
+pub struct Open<'a> {
+    pub root: &'a Path,
+    pub rows: Vec<crate::agents::Row>,
+    pub tile: crate::app::TileState,
+    pub branch: Option<&'a str>,
+    pub compass: &'a Compass,
+    /// How many of its sessions stopped with the machine.
+    pub stopped: usize,
+}
+
 impl Card {
+    /// A workspace open in this window: its name, folder and branch, its agents and what
+    /// each is doing as the Agents list says it, how Compass has it, and what it last did.
+    /// `index` is its place among the window's workspaces, and `here` whether the layer was
+    /// opened from it.
+    pub fn open(from: Open, index: usize, here: bool) -> Self {
+        use crate::app::TileState;
+        let since_words = |at: Instant| crate::inbox::age(at, Instant::now());
+        let root = from.root.to_path_buf();
+        let tops: Vec<&crate::agents::Row> =
+            from.rows.iter().filter(|r| r.parent.is_none()).collect();
+        let agents = tops
+            .iter()
+            .map(|row| {
+                // Hooks' words often start with the agent's own name, which the line says first.
+                let detail = (row.detail.strip_prefix(row.name.as_str()))
+                    .map_or(row.detail.as_str(), str::trim_start)
+                    .to_string();
+                let row = crate::agents::Row {
+                    detail,
+                    ..(*row).clone()
+                };
+                let words = match row.urgency {
+                    Urgency::NeedsYou if row.tells() && !row.detail.is_empty() => {
+                        row.detail.clone()
+                    }
+                    Urgency::NeedsYou => "needs you".to_string(),
+                    Urgency::Working if row.tells() => row.detail.clone(),
+                    Urgency::Working => "working".to_string(),
+                    Urgency::Done => match row.since {
+                        Some(at) if since_words(at) == "now" => "done just now".to_string(),
+                        Some(at) => format!("done {} ago", since_words(at)),
+                        None => "done".to_string(),
+                    },
+                    Urgency::Idle => "idle".to_string(),
+                };
+                AgentLine {
+                    name: row.name,
+                    urgency: row.urgency,
+                    words,
+                }
+            })
+            .collect();
+        let since = |urgency: Urgency| {
+            (tops.iter())
+                .filter(|r| r.urgency == urgency)
+                .filter_map(|r| r.since)
+                .min()
+        };
+        let tile = from.tile;
+        let state = match tile {
+            TileState::NeedsYou => State::Asking,
+            TileState::Working => State::Working,
+            TileState::Done(_) => State::Done,
+            TileState::Stopped(_) => State::Stopped,
+            TileState::Idle | TileState::Nothing => State::Idle,
+        };
+        let last = match tile {
+            TileState::NeedsYou => match since(Urgency::NeedsYou).map(since_words) {
+                Some(words) if words != "now" => format!("Waiting {words}"),
+                _ => "Waiting for you".to_string(),
+            },
+            TileState::Working => match since(Urgency::Working) {
+                Some(at) => format!("Working for {}", since_words(at)),
+                None => "Working".to_string(),
+            },
+            TileState::Done(at) => match since_words(at).as_str() {
+                "now" => "Finished just now".to_string(),
+                words => format!("Finished {words} ago"),
+            },
+            TileState::Stopped(n) => {
+                let what = if n == 1 { "session" } else { "sessions" };
+                format!("{n} {what} stopped with the machine")
+            }
+            TileState::Idle | TileState::Nothing => {
+                let commit = from.compass.project_of(&root).and_then(|p| p.last_commit);
+                match commit {
+                    Some(at) => format!(
+                        "Last commit {}",
+                        compass_view::when_words(at, crate::compass::now_ms())
+                    ),
+                    None if !tops.is_empty() => "Its agents are idle".to_string(),
+                    None => "Open, nothing running".to_string(),
+                }
+            }
+        };
+        Self {
+            name: compass_view::folder_name(&root),
+            place: tilde(&root, from.branch),
+            index: Some(index),
+            here,
+            state,
+            agents,
+            tracked: tracked(from.compass, &root),
+            last,
+            resume: from.stopped > 0,
+            root,
+        }
+    }
+
     /// A folder Cellix keeps on this machine that isn't open in this window: stopped with the
     /// machine, open in another Cellix, or open when the last one ended.
     pub fn away(root: &Path, activity: &Activity, compass: &Compass) -> Self {

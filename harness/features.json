@@ -12277,5 +12277,12 @@
     "title": "After a client dies a reconnect finds the same unsaved buffer and the same agent still answering messages",
     "test": "pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running",
     "passes": true
+  },
+  {
+    "id": "terminal-space-commands",
+    "milestone": 16,
+    "title": "The terminal window reads the status bar and transfer state from the server and sends one close command from a workspace tile",
+    "test": "the_window_reads_the_servers_status_items_and_sends_one_close_for_its_tile",
+    "passes": true
   }
 ]

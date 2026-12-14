@@ -193,7 +193,7 @@ fn foot(grid: &Grid) -> String {
 /// when that's asked for.
 fn window(root: &Path, size: (u16, u16)) -> Workspaces {
     let start: Starter = Box::new(|root, size| Workspace {
-        app: App::new(root, size),
+        space: App::new(root, size).into(),
         server: None,
     });
     let mut spaces = Workspaces::new(size, "dev-box".to_string(), start);
@@ -504,7 +504,7 @@ fn a_project_row_opens_its_map_and_a_mark_shows_its_detail() {
     // sidebar's view, and its map in front.
     press(&mut spaces, place(&grid, "Fix the sync retry loop.", true));
     assert!(spaces.layer.is_none(), "the layer went");
-    let mut app = spaces.list.remove(0).app;
+    let mut app = spaces.list.remove(0).space;
     assert!(app.view.sidebar_view == SidebarView::Compass);
     let grid = until(&mut app, "opened the project", |t| {
         t.contains("← All projects")

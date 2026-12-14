@@ -87,102 +87,17 @@ impl App {
     /// `index` is its place among the window's workspaces, and `here` whether the layer was
     /// opened from it.
     pub(crate) fn above_card(&self, index: usize, here: bool) -> crate::above::Card {
-        use crate::above::{AgentLine, Card, State};
-        use crate::agents::Urgency;
-        let root = self.workspace.root().to_path_buf();
-        let rows = self.agent_rows();
-        let tops: Vec<&crate::agents::Row> = rows.iter().filter(|r| r.parent.is_none()).collect();
-        let agents = tops
-            .iter()
-            .map(|row| {
-                // Hooks' words often start with the agent's own name, which the line says first.
-                let detail = (row.detail.strip_prefix(row.name.as_str()))
-                    .map_or(row.detail.as_str(), str::trim_start)
-                    .to_string();
-                let row = crate::agents::Row {
-                    detail,
-                    ..(*row).clone()
-                };
-                let words = match row.urgency {
-                    Urgency::NeedsYou if row.tells() && !row.detail.is_empty() => {
-                        row.detail.clone()
-                    }
-                    Urgency::NeedsYou => "needs you".to_string(),
-                    Urgency::Working if row.tells() => row.detail.clone(),
-                    Urgency::Working => "working".to_string(),
-                    Urgency::Done => match row.since {
-                        Some(at) if since_words(at) == "now" => "done just now".to_string(),
-                        Some(at) => format!("done {} ago", since_words(at)),
-                        None => "done".to_string(),
-                    },
-                    Urgency::Idle => "idle".to_string(),
-                };
-                AgentLine {
-                    name: row.name,
-                    urgency: row.urgency,
-                    words,
-                }
-            })
-            .collect();
-        let since = |urgency: Urgency| {
-            (tops.iter())
-                .filter(|r| r.urgency == urgency)
-                .filter_map(|r| r.since)
-                .min()
-        };
-        let tile = self.tile_state();
-        let state = match tile {
-            TileState::NeedsYou => State::Asking,
-            TileState::Working => State::Working,
-            TileState::Done(_) => State::Done,
-            TileState::Stopped(_) => State::Stopped,
-            TileState::Idle | TileState::Nothing => State::Idle,
-        };
-        let last = match tile {
-            TileState::NeedsYou => match since(Urgency::NeedsYou).map(since_words) {
-                Some(words) if words != "now" => format!("Waiting {words}"),
-                _ => "Waiting for you".to_string(),
+        crate::above::Card::open(
+            crate::above::Open {
+                root: self.workspace.root(),
+                rows: self.agent_rows(),
+                tile: self.tile_state(),
+                branch: self.branch.as_deref(),
+                compass: &self.compass,
+                stopped: self.stopped_count(),
             },
-            TileState::Working => match since(Urgency::Working) {
-                Some(at) => format!("Working for {}", since_words(at)),
-                None => "Working".to_string(),
-            },
-            TileState::Done(at) => match since_words(at).as_str() {
-                "now" => "Finished just now".to_string(),
-                words => format!("Finished {words} ago"),
-            },
-            TileState::Stopped(n) => {
-                let what = if n == 1 { "session" } else { "sessions" };
-                format!("{n} {what} stopped with the machine")
-            }
-            TileState::Idle | TileState::Nothing => {
-                let commit = self.compass.project_of(&root).and_then(|p| p.last_commit);
-                match commit {
-                    Some(at) => format!(
-                        "Last commit {}",
-                        crate::compass_view::when_words(at, crate::compass::now_ms())
-                    ),
-                    None if !tops.is_empty() => "Its agents are idle".to_string(),
-                    None => "Open, nothing running".to_string(),
-                }
-            }
-        };
-        Card {
-            name: crate::compass_view::folder_name(&root),
-            place: crate::above::tilde(&root, self.branch.as_deref()),
-            index: Some(index),
+            index,
             here,
-            state,
-            agents,
-            tracked: crate::above::tracked(&self.compass, &root),
-            last,
-            resume: self.stopped_count() > 0,
-            root,
-        }
+        )
     }
-}
-
-/// How long since, in the words a card says: "2 min", "3 h", "now".
-fn since_words(at: std::time::Instant) -> String {
-    crate::inbox::age(at, std::time::Instant::now())
 }
