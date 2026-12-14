@@ -1217,6 +1217,10 @@ struct Confirm {
 
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
+/// What Paste from Clipboard says over SSH where the terminal doesn't hand its clipboard over.
+const OVER_SSH_CLIPBOARD: &str = "Over SSH the clipboard here is the far machine's: paste the \
+                                  picture in your terminal, or drop its file on the window";
+
 /// The most of a file Copy File puts on the person's clipboard as text: OSC 52 carries it all
 /// at once, and some terminals and multiplexers drop what's much bigger.
 const CLIPBOARD_FILE_MOST: u64 = 1 << 20;
@@ -1781,6 +1785,12 @@ pub struct App {
     pub outgoing_clipboard: Option<String>,
     /// OSC 5113 packets and cancels for the terminal, written by its loop.
     pub outgoing_terminal: Vec<String>,
+    /// The terminal hands over a picture on its clipboard when asked, as Desktop does with
+    /// paste events on: Paste from Clipboard asks it there, since over SSH the clipboard a
+    /// tool here reads is the far machine's.
+    pub terminal_clipboard: bool,
+    /// When Paste from Clipboard asked the terminal for its picture, until the picture comes.
+    asking_clipboard: Option<std::time::Instant>,
     /// A file going to or coming from the terminal, kitty's OSC 5113.
     transfer: crate::transfer::Transfer,
     /// Files copied on the person's machine and pasted here, being fetched by kitty's file
@@ -2273,6 +2283,8 @@ impl App {
             tree_pressed: false,
             outgoing_clipboard: None,
             outgoing_terminal: Vec::new(),
+            terminal_clipboard: false,
+            asking_clipboard: None,
             transfer: crate::transfer::Transfer::default(),
             fetching_pasted: None,
             ticks: 0,
@@ -6439,6 +6451,7 @@ impl App {
     /// path, which an agent attaches as an image. A kind agents don't read, such as the TIFF a
     /// Mac screenshot can be, is kept as PNG.
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
+        self.asking_clipboard = None;
         // Into the comment being written, where it stands on the card once it's sent.
         if self.dock.draft.is_some() && matches!(self.overlay, Overlay::None) {
             let folder = self.workspace.root().join(PASTED);
@@ -6580,6 +6593,14 @@ impl App {
     }
 
     fn tick(&mut self) {
+        // A terminal that never answered Paste from Clipboard isn't waited for.
+        if self
+            .asking_clipboard
+            .is_some_and(|asked| asked.elapsed() > std::time::Duration::from_secs(10))
+        {
+            self.asking_clipboard = None;
+            self.say("Your computer didn't answer: paste the picture instead");
+        }
         // A drawer belongs to a compact or crowded window; once the pane closes or the window
         // has room again, the sidebar stands as it did.
         if self.drawer && !self.view_drawer() {
@@ -17384,6 +17405,43 @@ impl App {
         }
     }
 
+    /// Paste from Clipboard where the terminal hands its clipboard over: the picture is asked
+    /// of it, since over SSH the clipboard a tool here reads is the far machine's. It comes as
+    /// a pasted picture does, into the comment being written or onto the page. Returns whether
+    /// it was asked.
+    fn ask_terminal_for_picture(&mut self) -> bool {
+        if !self.terminal_clipboard {
+            return false;
+        }
+        let ask = cellix_term::clipboard::read_request(".", None);
+        self.outgoing_terminal.push(ask);
+        self.asking_clipboard = Some(std::time::Instant::now());
+        true
+    }
+
+    /// Whether Paste from Clipboard is waiting for the terminal's answer.
+    pub fn asking_clipboard(&self) -> bool {
+        self.asking_clipboard.is_some()
+    }
+
+    /// The terminal's answer to Paste from Clipboard, what its clipboard holds: the read of
+    /// its picture to send, or none, said so.
+    pub fn clipboard_answered(&mut self, types: &[String]) -> Option<String> {
+        let picture = cellix_term::clipboard::picture(types);
+        let ask = picture.map(|mime| cellix_term::clipboard::read_request(mime, None));
+        if ask.is_none() {
+            self.asking_clipboard = None;
+            self.say("There's no picture on the clipboard");
+        }
+        ask
+    }
+
+    /// The terminal wouldn't hand the clipboard over to Paste from Clipboard.
+    pub fn clipboard_refused(&mut self) {
+        self.asking_clipboard = None;
+        self.say("Your computer didn't hand over the clipboard: paste the picture instead");
+    }
+
     /// Where a picture for the comment being written comes from, in a list dropping from
     /// its button.
     fn show_picture_menu(&mut self, at: (u16, u16)) {
@@ -21859,14 +21917,14 @@ impl App {
                 }
             }
             MenuAction::ReplaceImage => self.choose_image(true),
+            MenuAction::PasteImage if self.ask_terminal_for_picture() => {}
+            MenuAction::PasteImage if self.over_ssh => self.say(OVER_SSH_CLIPBOARD),
             MenuAction::PasteImage => self.paste_image(),
             MenuAction::AttachPicture => self.choose_comment_picture(),
+            MenuAction::AttachClipboard if self.ask_terminal_for_picture() => {}
             MenuAction::AttachClipboard => {
                 if self.over_ssh {
-                    self.say(
-                        "Over SSH the clipboard here is the far machine's: paste the picture \
-                         in your terminal, or drop its file on the window",
-                    );
+                    self.say(OVER_SSH_CLIPBOARD);
                 } else if !self.attach_clipboard_picture() {
                     self.say("There's no picture on the clipboard");
                 }
@@ -39310,6 +39368,96 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.paste_picture(&png, "image/png");
         let count = fs::read_dir(&folder).unwrap().count();
         assert_eq!(count, 4, "three pictures and the .gitignore");
+    }
+
+    /// Over SSH a picture copied on the person's computer comes as the terminal's paste, as
+    /// Desktop, Ghostty and kitty send it: it's kept on this machine, in the project, and the
+    /// agent in front gets its path here, never one on the person's computer.
+    #[test]
+    fn over_ssh_a_pasted_picture_is_kept_here_and_pasted_as_its_path() {
+        let (dir, mut app) = project();
+        app.over_ssh = true;
+        session(&mut app, "echo ready; cat");
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        app.paste_picture(&png, "image/png");
+        let folder = dir.path().join(PASTED);
+        let kept: Vec<PathBuf> = fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "png"))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(fs::read(&kept[0]).unwrap(), png, "kept byte for byte");
+        let name = kept[0].file_name().unwrap().to_string_lossy().into_owned();
+        shows(&mut app, &name);
+        let status = screen(&app).row_text(app.size().1 - 1);
+        assert!(status.contains("Pasted a picture, kept as"), "{status}");
+    }
+
+    /// Paste from Clipboard on a comment's card, over SSH. Where the terminal hands its
+    /// clipboard over when asked, as Desktop does, the picture is asked of it, and it comes
+    /// into the comment as a pasted one does. Where it doesn't, as in Ghostty or kitty, it
+    /// says to paste the picture in the terminal, as before.
+    #[test]
+    fn paste_from_clipboard_over_ssh_asks_the_terminal_that_hands_it_over() {
+        let (dir, mut app) = picture_page("words here\n");
+        app.over_ssh = true;
+        let png = fs::read(dir.path().join("plot.png")).unwrap();
+        let draft = |app: &App| app.dock.draft.as_ref().unwrap().text.clone();
+        app.run(Command::AddComment);
+        typed(&mut app, "Like this");
+        let choose_paste = |app: &mut App| {
+            let grid = screen(app);
+            let (_, hint) = find(&grid, "Enter sends.");
+            let x = column_of(&grid, hint - 1, "▣");
+            app.handle(mouse(MouseKind::Left, x, hint - 1));
+            let (x, y) = find(&screen(app), "Paste from");
+            app.handle(mouse(MouseKind::Left, x + 2, y));
+        };
+        // A terminal that doesn't: nothing asked of it, and what to do instead.
+        choose_paste(&mut app);
+        assert!(app.outgoing_terminal.is_empty());
+        let status = screen(&app).row_text(app.size().1 - 1);
+        assert!(
+            status.contains("Over SSH the clipboard here is"),
+            "{status}"
+        );
+        // One that does: it's asked what its clipboard holds, without a paste's password.
+        app.terminal_clipboard = true;
+        choose_paste(&mut app);
+        assert_eq!(
+            app.outgoing_terminal,
+            vec![cellix_term::clipboard::read_request(".", None)]
+        );
+        assert!(app.asking_clipboard());
+        // Holding words and no picture, it says so and reads nothing.
+        assert_eq!(app.clipboard_answered(&["text/plain".to_string()]), None);
+        let status = screen(&app).row_text(app.size().1 - 1);
+        assert!(
+            status.contains("There's no picture on the clipboard"),
+            "{status}"
+        );
+        assert!(!app.asking_clipboard());
+        // Holding a picture beside words, the picture is read, and it comes into the comment.
+        app.outgoing_terminal.clear();
+        choose_paste(&mut app);
+        let types = ["text/plain".to_string(), "image/png".to_string()];
+        assert_eq!(
+            app.clipboard_answered(&types),
+            Some(cellix_term::clipboard::read_request("image/png", None))
+        );
+        app.paste_picture(&png, "image/png");
+        assert!(!app.asking_clipboard());
+        let text = draft(&app);
+        assert!(
+            text.starts_with("Like this .cellix/pasted/pasted-"),
+            "{text}"
+        );
+        let pasted = text.trim_start_matches("Like this ").trim().to_string();
+        assert_eq!(fs::read(dir.path().join(&pasted)).unwrap(), png);
     }
 
     /// A picture gets into a comment as it's written four ways: pasted through the terminal,
