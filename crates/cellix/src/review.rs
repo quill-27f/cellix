@@ -9,6 +9,7 @@ use cellix_lang::{Registry, Token};
 use cellix_render::{
     BOTTOM_LEFT, BOTTOM_RIGHT, Bounds, Grid, Rect, Rgb, Style, TOP_LEFT, TOP_RIGHT,
 };
+use cellix_review::tasks::Waiting;
 use cellix_review::{
     Change, Comment, FileDiff, Row, RowKind, Side, Turn, changed_between, changed_files,
     changed_since, commit, head_text, hunk_patch, index_text, numstat, numstat_between,
@@ -37,6 +38,8 @@ const ACCEPT_HUNK: &str = "Accept";
 const REJECT_HUNK: &str = "Reject";
 /// What the row over the cards offers once a hunk is discarded.
 pub const UNDO_DISCARD: &str = "Undo";
+/// The list's heading over the turns that wait for review.
+const QUEUE_HEADING: &str = "TO REVIEW";
 /// Between who suggests and what, in cells: about 13 px.
 const SUGGESTION_GAP: f32 = 1.5;
 const NUMBER_WIDTH: u16 = 5;
@@ -90,6 +93,8 @@ pub enum Hit {
     ReviewWith((u16, u16)),
     /// Puts back the hunk discarded last.
     UndoDiscard,
+    /// A turn waiting for review, by its place in the queue: opens what it changed.
+    Waiting(usize),
     /// A suggestion's Keep or Dismiss, by its comment's id.
     KeepSuggestion(u32),
     DismissSuggestion(u32),
@@ -137,6 +142,10 @@ pub struct Discarded {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ListRow {
     Heading(&'static str),
+    /// The queue's heading, with how many turns wait.
+    Queue(usize),
+    /// A turn waiting for review, by its place in the queue, oldest first.
+    Waiting(usize),
     Base(Option<usize>),
     Test(usize),
     File(usize),
@@ -236,6 +245,8 @@ pub struct Review {
     pub fixed: Option<Fixed>,
     /// The hunk discarded last, which Undo puts back.
     pub discarded: Option<Discarded>,
+    /// The agents' turns whose changes wait for the person's review, oldest first.
+    pub waiting: Vec<Waiting>,
 }
 
 /// What git says about the tree, gathered off the main thread: several git commands take
@@ -248,6 +259,7 @@ struct Reading {
     staged: usize,
     /// The file that was selected, with its two sides.
     file: Option<(PathBuf, String, String)>,
+    waiting: Vec<Waiting>,
 }
 
 impl Reading {
@@ -272,6 +284,9 @@ impl Reading {
             _ => numstat(root, commit.as_deref()),
         };
         let staged = staged_count(root);
+        let events = cellix_review::tasks::load(root);
+        let head = cellix_review::tasks::head_time(root);
+        let waiting = cellix_review::tasks::waiting(root, &events, head);
         let path = selected
             .filter(|p| changes.iter().any(|c| c.path == *p))
             .or_else(|| changes.first().map(|c| c.path.clone()));
@@ -293,6 +308,7 @@ impl Reading {
             stats,
             staged,
             file,
+            waiting,
         }
     }
 }
@@ -410,6 +426,7 @@ impl Review {
             wanted: None,
             fixed: None,
             discarded: None,
+            waiting: Vec::new(),
         };
         review.refresh();
         review
@@ -477,6 +494,7 @@ impl Review {
             wanted: None,
             fixed: None,
             discarded: None,
+            waiting: Vec::new(),
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -612,6 +630,7 @@ impl Review {
         self.changes = reading.changes;
         self.stats = reading.stats;
         self.staged = reading.staged;
+        self.waiting = reading.waiting;
         self.selected = current
             .and_then(|p| self.changes.iter().position(|c| c.path == p))
             .unwrap_or(0);
@@ -650,6 +669,13 @@ impl Review {
         self.top = 0;
         self.refresh();
         true
+    }
+
+    /// Shows what a waiting turn changed, as `show_turn` does. None where its checkpoint is
+    /// gone.
+    pub fn show_waiting_turn(&mut self, turn: &Waiting) -> Option<()> {
+        self.show_turn(&turn.commit, turn.until.clone())
+            .then_some(())
     }
 
     /// Steps the base one turn back, from HEAD to the newest turn and on.
@@ -798,6 +824,12 @@ impl Review {
             rows.push(ListRow::Heading(fixed.heading()));
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
+        }
+        // What waits on the person first, oldest first: each a turn whose changes nobody has
+        // read yet, which a press opens.
+        if !self.waiting.is_empty() {
+            rows.push(ListRow::Queue(self.waiting.len()));
+            rows.extend((0..self.waiting.len()).map(ListRow::Waiting));
         }
         if !self.turns.is_empty() {
             rows.push(ListRow::Heading("COMPARE WITH"));
@@ -1732,7 +1764,8 @@ impl Review {
         let (list, body) = self.layout(area);
         if list.is_some_and(|l| x < l.right()) {
             return match self.list_rows().get((y - area.y) as usize)? {
-                ListRow::Heading(_) | ListRow::Space => None,
+                ListRow::Heading(_) | ListRow::Queue(_) | ListRow::Space => None,
+                ListRow::Waiting(index) => Some(Hit::Waiting(*index)),
                 ListRow::Base(base) => Some(Hit::Base(*base)),
                 ListRow::Test(index) => Some(Hit::Test(*index)),
                 ListRow::File(index) => Some(Hit::File(*index)),
@@ -1791,11 +1824,17 @@ impl Review {
             }
         };
         let selected = match row {
+            ListRow::Waiting(index) => self.waiting.get(*index).is_some_and(|w| {
+                self.base_commit().as_deref() == Some(w.commit.as_str()) && self.until == w.until
+            }),
             ListRow::Base(base) => self.base == *base,
             ListRow::File(index) => self.selected == *index,
             _ => false,
         };
-        let usable = matches!(row, ListRow::Base(_) | ListRow::Test(_) | ListRow::File(_));
+        let usable = matches!(
+            row,
+            ListRow::Base(_) | ListRow::Test(_) | ListRow::File(_) | ListRow::Waiting(_)
+        );
         let hovered = usable && self.hover.get().is_some_and(|h| line.contains(h.0, h.1));
         if selected || hovered {
             // Pixels get a pill like every other list, over the cell tier's full row.
@@ -1833,6 +1872,48 @@ impl Review {
                 // Clear of the band's end as the words are of its start.
                 let end = f32::from(list.right()) - BAND_INSET - BAND_CLEAR;
                 self.list_words(grid, (list.x + 2, y, end), &text, style);
+            }
+            ListRow::Queue(count) => {
+                // A heading as the others are, its count in what needs the person's colour.
+                let dim = Style {
+                    fg: theme.gutter.fg,
+                    bold: true,
+                    ..theme.sidebar
+                };
+                let x = list.x as f32 + 2.0;
+                let end = grid.label_at(x, list.x + 2, y, QUEUE_HEADING, dim, list.right(), 80);
+                let counted = Style {
+                    fg: theme.attention,
+                    ..dim
+                };
+                let at = end.max(list.x + 2 + QUEUE_HEADING.chars().count() as u16) + 1;
+                let at_x = x + self.list_width(QUEUE_HEADING, 80) + 0.8;
+                grid.label_at(at_x, at, y, &count.to_string(), counted, list.right(), 80);
+            }
+            ListRow::Waiting(index) => {
+                let Some(turn) = self.waiting.get(*index) else {
+                    return;
+                };
+                let style = pick(selected);
+                grid.fill(line, style);
+                // How many files, quiet at the row's end, as a test's result stands.
+                let files = match turn.files {
+                    1 => "1 file".to_string(),
+                    n => format!("{n} files"),
+                };
+                let quiet = Style {
+                    fg: theme.gutter.fg,
+                    ..style
+                };
+                let right = list.right().saturating_sub(2);
+                grid.label_right(right, y, &files, quiet, 85);
+                let end = f32::from(right) - self.list_width(&files, 85) - BAND_CLEAR;
+                let words = format!(
+                    "{} \u{b7} {}",
+                    turn.agent,
+                    cellix_review::tasks::name_from(&turn.text)
+                );
+                self.list_words(grid, (list.x + 2, y, end), &words, style);
             }
             ListRow::Space => {}
             ListRow::Actions(commit, review) => {

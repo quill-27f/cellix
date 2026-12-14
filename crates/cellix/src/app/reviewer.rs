@@ -155,6 +155,50 @@ impl App {
         }
     }
 
+    /// Opens what a waiting turn changed, by its place in Review's queue, and takes it out of
+    /// the queue: it's been looked at.
+    pub(super) fn open_waiting(&mut self, index: usize) {
+        let Some(turn) = self
+            .review
+            .as_ref()
+            .and_then(|r| r.waiting.get(index).cloned())
+        else {
+            return;
+        };
+        let root = self.workspace.root().to_path_buf();
+        mark_reviewed(&root, &turn.commit);
+        let shown = self
+            .review
+            .as_mut()
+            .and_then(|r| r.show_waiting_turn(&turn));
+        if shown.is_none() {
+            self.say("That turn's checkpoint is gone");
+        }
+    }
+
+    /// Review on the oldest turn that waits for the person, from the palette or the +'s offer.
+    pub(super) fn review_waiting(&mut self) {
+        if self.review.is_none() {
+            self.review = Some(self.new_review(self.workspace.root().to_path_buf()));
+        }
+        if let Some(review) = &mut self.review {
+            review.refresh();
+        }
+        if self.review.as_ref().is_some_and(|r| r.waiting.is_empty()) {
+            self.say("No agent turn waits for your review");
+            return;
+        }
+        self.open_waiting(0);
+    }
+
+    /// How many agent turns here wait for the person's review, read now.
+    pub(super) fn waiting_count(&self) -> usize {
+        let root = self.workspace.root();
+        let events = cellix_review::tasks::load(root);
+        let head = cellix_review::tasks::head_time(root);
+        cellix_review::tasks::waiting(root, &events, head).len()
+    }
+
     /// What agents have suggested that nobody has kept or dismissed yet, for Review.
     pub(super) fn suggestions(&self) -> Vec<Suggested> {
         let open = self.threads.iter();
@@ -207,6 +251,16 @@ impl App {
             app.save_threads();
         });
     }
+}
+
+/// Logs that the person read one turn's changes, by the checkpoint it began at, which takes
+/// it out of what waits for their review.
+pub(super) fn mark_reviewed(root: &Path, commit: &str) {
+    let event = cellix_review::tasks::Event::Reviewed {
+        at: cellix_review::tasks::now(),
+        commit: commit.to_string(),
+    };
+    let _ = cellix_review::tasks::record(root, &event);
 }
 
 /// What a pass before a commit or a push reads, as the reviewer's first line and as said
@@ -536,6 +590,94 @@ mod tests {
         );
         git(dir.path(), &["commit", "-qam", "done"]);
         assert_eq!(pass_range(dir.path()), None, "no remote: nothing to push");
+    }
+
+    /// The turns that wait for review are one list at the head of Review's, oldest first, each
+    /// with its agent, what it was asked and how many files it changed. A press opens what that
+    /// turn changed and takes it out of the list; the + offers to review them first while three
+    /// or more wait, and the palette opens the oldest.
+    #[test]
+    fn turns_waiting_for_review_are_listed_oldest_first_and_open_their_changes() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        let prompt = |at: u64, agent: &str, text: &str| {
+            let turn = cellix_review::checkpoint(root, text).unwrap();
+            let event = cellix_review::tasks::Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: text.into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        let now = cellix_review::tasks::now();
+        prompt(now, "Claude Code", "Refunds");
+        fs::write(
+            root.join("refund.rs"),
+            "fn refund() {}
+",
+        )
+        .unwrap();
+        prompt(now + 1, "Codex", "Bound");
+        fs::write(
+            root.join("bound.rs"),
+            "fn bound() {}
+",
+        )
+        .unwrap();
+        prompt(now + 2, "Gemini CLI", "Limit");
+        fs::write(
+            root.join("limit.rs"),
+            "fn limit() {}
+",
+        )
+        .unwrap();
+
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        let grid = screen(&app);
+        let (_, heading) = place_of(&grid, "TO REVIEW");
+        let (_, first) = place_of(&grid, "Claude Code · R");
+        let (_, second) = place_of(&grid, "Codex · Bou");
+        assert!(heading < first && first < second, "{}", grid.text());
+        assert!(
+            grid.row_text(heading).contains('3'),
+            "{}",
+            grid.row_text(heading)
+        );
+        assert!(grid.row_text(first).contains("1 file"));
+
+        // Three wait, so the + offers to review them before starting more.
+        app.show_start_menu((10, 2));
+        let Overlay::Menu(menu) = &app.overlay else {
+            panic!("the + drops its menu");
+        };
+        assert_eq!(menu.labels()[0], "Review 3 Waiting Turns First");
+        app.overlay = Overlay::None;
+
+        // A press opens what that turn changed, and it leaves the list.
+        let at = place_of(&screen(&app), "Claude Code · R");
+        press(&mut app, at);
+        let text = screen(&app).text();
+        assert!(text.contains("refund.rs"), "{text}");
+        assert!(
+            !text.contains("limit.rs"),
+            "only that turn's changes:
+{text}"
+        );
+        assert!(!text.contains("Claude Code · R"), "{text}");
+        assert!(text.contains("Codex · Bou"), "{text}");
+
+        // The palette goes to the oldest still waiting.
+        app.run(Command::ReviewWaiting);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("bound.rs") && !text.contains("refund.rs"),
+            "{text}"
+        );
+        assert_eq!(app.waiting_count(), 1);
     }
 
     /// From the palette, with Review closed: it opens on the changes and the menu drops

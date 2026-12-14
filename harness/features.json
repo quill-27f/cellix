@@ -11100,5 +11100,19 @@
     "title": "Review beside Source Control's Commit starts the reviewer in one press on what's staged, else what changed, else the commits not pushed, with the agent last picked",
     "test": "one_press_beside_commit_reviews_what_is_staged",
     "passes": true
+  },
+  {
+    "id": "review-queue",
+    "milestone": 15,
+    "title": "Review's list starts with the agent turns waiting for review, oldest first, each opening its changes and leaving the list; the + offers to review them first while three wait",
+    "test": "turns_waiting_for_review_are_listed_oldest_first_and_open_their_changes",
+    "passes": true
+  },
+  {
+    "id": "review-queue-unit",
+    "milestone": 15,
+    "title": "Turns wait for review oldest first until opened in Review or committed; a turn that changed nothing doesn't",
+    "test": "turns_wait_for_review_oldest_first_until_reviewed",
+    "passes": true
   }
 ]

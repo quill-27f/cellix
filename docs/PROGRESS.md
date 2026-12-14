@@ -8346,3 +8346,14 @@ with… (kept as `review_agent`), else the first installed; with none it drops R
 menu. Findings land as suggestions, as Review with…'s do. Test
 `one_press_beside_commit_reviews_what_is_staged`. Unverified: the unpushed range against a real
 remote, and the button in a narrow sidebar, where it drops before Push. Next: #16.
+
+## What waits on your review (to-do #16)
+
+Review's list starts with TO REVIEW and a count: each agent turn since the last commit that
+changed a file and hasn't been read, oldest first, "Codex · Bound the queue" with its file count.
+A press opens that turn's changes and logs it `reviewed` in the task log; Review Turn on the Task
+page does too, and a commit clears what came before it. Agent: Review Waiting Turns opens the
+oldest, and the side pane's + offers "Review 3 Waiting Turns First" while three or more wait.
+Built on the task log rather than a new list; Notifications (another agent's) still gathers
+finished turns across workspaces, and its rows don't yet open a turn's diff. Not done: a count
+across machines, and on the bar. Tests in reviewer.rs and tasks.rs. Next: #18.

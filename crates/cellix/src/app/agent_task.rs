@@ -495,6 +495,8 @@ impl App {
             return;
         };
         let root = page.root().to_path_buf();
+        // Read, it no longer waits for the person's review.
+        super::reviewer::mark_reviewed(&root, &commit);
         let mut review = self.new_review(root);
         if !review.show_turn(&commit, turn.until) {
             self.say("That turn's checkpoint is gone");

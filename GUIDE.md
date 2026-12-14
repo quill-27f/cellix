@@ -800,6 +800,11 @@ Getting Started, in the command palette or on the empty window, is a short guide
 ## Review what it did
 
 - **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
+- **What waits for you.** Review's list starts with TO REVIEW: every agent turn since the last
+  commit that changed something and that you haven't read, oldest first, with its agent and how
+  many files. Click one to read just that turn's changes, and it leaves the list; a commit clears
+  what came before it. **Agent: Review Waiting Turns** opens the oldest, and while three or more
+  wait the side pane's + offers to review them before you start another agent.
 - **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
   **Keep** stages a hunk; **Discard** takes it out of the file, and **Undo** puts it back.
   Right-click a changed line to comment on it or to undo just that line.

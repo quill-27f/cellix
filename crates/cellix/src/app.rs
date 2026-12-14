@@ -12002,6 +12002,7 @@ impl App {
             }
             Command::ReviewWith => self.review_with_menu(),
             Command::ReviewPass => self.review_pass(),
+            Command::ReviewWaiting => self.review_waiting(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
             Command::Commit => self.ask("Commit message", PromptAction::Commit),
@@ -19269,6 +19270,7 @@ impl App {
                 });
             }
             Some(Hit::UndoDiscard) => self.undo_discard(),
+            Some(Hit::Waiting(index)) => self.open_waiting(index),
             Some(Hit::Base(base)) => review.set_base(base),
             Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
             Some(Hit::Test(index)) => self.show_test_output(index),

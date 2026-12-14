@@ -88,6 +88,9 @@ pub enum Event {
         thread: u32,
         accepted: bool,
     },
+    /// The person read one turn's changes in Review: the turn, by the checkpoint it began at.
+    /// It leaves what waits on their review.
+    Reviewed { at: u64, commit: String },
 }
 
 impl Event {
@@ -99,7 +102,8 @@ impl Event {
             | Event::Test { at, .. }
             | Event::Split { at, .. }
             | Event::Rename { at, .. }
-            | Event::Decision { at, .. } => *at,
+            | Event::Decision { at, .. }
+            | Event::Reviewed { at, .. } => *at,
         }
     }
 
@@ -551,6 +555,8 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             }
             // Decided after the turns are known, so the one holding its comment gets it.
             Event::Decision { .. } => {}
+            // What's been reviewed is the queue's, not a task's.
+            Event::Reviewed { .. } => {}
         }
     }
 
@@ -598,6 +604,86 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
     tasks
 }
 
+/// How many turns back the queue looks: older ones are long reviewed or forgotten.
+const QUEUE_DEPTH: usize = 40;
+
+/// A turn whose changes wait for the person's review: who did it and what they were asked,
+/// when, the checkpoint it began at and the next one (None for the latest turn, which runs to
+/// the tree now), and how many files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub at: u64,
+    pub agent: String,
+    pub text: String,
+    pub commit: String,
+    pub until: Option<String>,
+    pub files: usize,
+}
+
+/// The turns whose changes wait for the person's review, oldest first: every prompt with a
+/// checkpoint since the last commit, from it to the next checkpoint taken in the project (the
+/// tree now for the latest), that changed a file and hasn't been opened in Review. A commit
+/// takes what came before it out of the queue: what's committed was looked at. `head` is the
+/// last commit's time, in milliseconds; reading what each turn changed asks git, so it's for a
+/// background read or a press.
+pub fn waiting(root: &Path, events: &[Event], head: Option<u64>) -> Vec<Waiting> {
+    let reviewed: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Reviewed { commit, .. } => Some(commit.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut prompts: Vec<(u64, &str, &str, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt {
+                at,
+                agent,
+                text,
+                commit: Some(commit),
+                ..
+            } => Some((*at, agent.as_str(), text.as_str(), commit.as_str())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let start = prompts.len().saturating_sub(QUEUE_DEPTH);
+    let mut found = Vec::new();
+    for (index, (at, agent, text, commit)) in prompts.iter().enumerate().skip(start) {
+        let until = prompts.get(index + 1).map(|next| next.3.to_string());
+        // Each checkpoint is taken only when the tree changed, so two prompts can share one.
+        if until.as_deref() == Some(*commit)
+            || reviewed.contains(commit)
+            || head.is_some_and(|head| *at <= head)
+        {
+            continue;
+        }
+        let files = match &until {
+            Some(until) => crate::history::changed_between(root, commit, until).len(),
+            None => crate::history::changed_since(root, commit).len(),
+        };
+        if files == 0 {
+            continue;
+        }
+        found.push(Waiting {
+            at: *at,
+            agent: agent.to_string(),
+            text: text.to_string(),
+            commit: commit.to_string(),
+            until,
+            files,
+        });
+    }
+    found
+}
+
+/// The last commit's time in milliseconds, for `waiting`.
+pub fn head_time(root: &Path) -> Option<u64> {
+    let seconds = crate::git::git(root, &["log", "-1", "--format=%ct"])?;
+    seconds.trim().parse::<u64>().ok().map(|s| s * 1000)
+}
+
 /// The heading a plan starts with, as a name for its task.
 pub fn plan_title(file: &str) -> Option<String> {
     let text = fs::read_to_string(file).ok()?;
@@ -636,6 +722,49 @@ pub fn plan_versions(task: &Task, step: &PlanStep) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The queue holds each turn that changed something since the last commit, oldest first,
+    /// until it's opened in Review or committed; a turn that changed nothing isn't in it.
+    #[test]
+    fn turns_wait_for_review_oldest_first_until_reviewed() {
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let head = head_time(root);
+        let prompt = |at: u64, agent: &str, text: &str| {
+            let turn = checkpoint(root, text).unwrap();
+            Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: text.into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            }
+        };
+        let at = now();
+        let first = prompt(at, "Claude Code", "Add a refund route");
+        fs::write(root.join("refund.rs"), "fn refund() {}\n").unwrap();
+        let second = prompt(at + 1, "Codex", "Only explain the queue");
+        // Codex's turn changed nothing, so the next checkpoint is the same commit.
+        let third = prompt(at + 2, "Codex", "Bound the queue");
+        fs::write(root.join("queue.rs"), "fn push() {}\n").unwrap();
+        let mut events = vec![first, second, third];
+        let queue = waiting(root, &events, head);
+        let asked: Vec<&str> = queue.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(asked, ["Add a refund route", "Bound the queue"]);
+        assert_eq!(queue[0].files, 1);
+        assert!(queue[0].until.is_some() && queue[1].until.is_none());
+
+        events.push(Event::Reviewed {
+            at: at + 3,
+            commit: queue[0].commit.clone(),
+        });
+        let queue = waiting(root, &events, head);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].agent, "Codex");
+        // Committed, it's looked at.
+        assert!(waiting(root, &events, Some(at + 5)).is_empty());
+    }
 
     #[test]
     fn a_line_cut_inside_a_character_costs_only_that_line() {

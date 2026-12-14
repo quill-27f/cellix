@@ -3463,6 +3463,25 @@ made with `create_new`, so a link at the name is never followed, and the project
 made a step at a time, refusing a `.cellix` or `roles` that's a link, so nothing lands outside
 the project. Saving a role's file reads the roles again.
 
+### What waits on your review
+
+Generation outruns review (to-do #15: three in four practitioners generate faster than they
+can check), so what agents finish waits in one place for the person. Review's list starts with
+TO REVIEW and how many, in the attention colour: each agent turn since the last commit that
+changed a file and hasn't been read, oldest first, as "Codex · Bound the queue" with how many
+files at the row's end. A turn runs from its checkpoint to the next one in the project, or the
+tree now, as the Task page has it. A press opens what that turn changed, as Review Turn does,
+and takes it off the list; so does Review Turn on the Task page. A commit takes what came
+before it off: what's committed was looked at. What was read is logged in the task log
+(`reviewed`, by the turn's checkpoint), so every window on the project agrees. The palette has
+Agent: Review Waiting Turns, which opens the oldest. While three or more wait, the side pane's
++ first offers "Review 3 Waiting Turns First", over a rule, before Terminal and the agents:
+an offer to hold new starts, not a lock, since the person may know better.
+
+It's per project, where the task log is. Notifications, above the workspaces, already gathers
+every workspace's finished turns and what needs the person, by when; the queue is the review
+side of the same work, by what changed.
+
 ### Review with an agent
 
 Review's list ends, a row under its files, with its buttons: Commit with how many files it
