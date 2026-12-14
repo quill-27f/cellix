@@ -379,6 +379,9 @@ pub struct Terminal {
     // the screen is its own and not the last one's.
     heard: bool,
     pub(super) exited_cleanly: bool,
+    /// Reopened as Desktop started, from a Keep Running quit, and not settled yet: if its
+    /// session ended meanwhile, Desktop opens the folder again rather than ask.
+    pub(super) reopened: bool,
 }
 
 impl Terminal {
@@ -454,6 +457,7 @@ impl Terminal {
             sent_theme: None,
             heard: false,
             exited_cleanly: false,
+            reopened: false,
         }
     }
 

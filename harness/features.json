@@ -12009,5 +12009,13 @@
     "title": "A suggestion's Reject and Accept drawn over a formula or picture on a page take the press, not the picture's own Comment button or the formula",
     "test": "accept_and_reject_drawn_over_a_formula_take_the_press",
     "passes": true
+  },
+  {
+    "id": "desktop-kept-local-reopens-ended",
+    "milestone": 15,
+    "title": "A local workspace Keep Running left whose session ended meanwhile (nothing in it was left running) opens its folder again at the next launch without asking to Reopen folder",
+    "test": "a_kept_local_workspace_whose_session_ended_reopens_without_asking_for_its_folder",
+    "passes": true,
+    "where": "desktop"
   }
 ]

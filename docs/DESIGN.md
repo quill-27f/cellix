@@ -6375,3 +6375,9 @@ and require an explicit action to create one.
 
 Retry keeps the session identity. When a local session is gone, Reopen folder
 explicitly joins the current session for the directory or starts a new one.
+
+Keep Running saves the open workspaces with their session identities, and the next
+launch opens them again, asking for those identities. A local one whose session
+ended meanwhile (nothing was left running in it, so its broker stopped once Desktop
+let go) opens its folder again without asking, as Reopen folder would: the person
+asked for it back.

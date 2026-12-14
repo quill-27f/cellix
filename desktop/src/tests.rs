@@ -1731,3 +1731,121 @@ cd "$HOME" && exec sh -c "$1""#,
     assert_eq!(app.remote.identity(&rows[0].0), None);
     assert!(app.running_entries().is_empty());
 }
+
+/// Ticks each workspace and settles what reopened at launch, as each frame's logic does,
+/// then draws the frame, and gives back the words it drew.
+#[cfg(unix)]
+fn launch_frame(app: &mut Desktop, ctx: &Context) -> String {
+    for tab in &mut app.tabs {
+        tab.tick(ctx);
+    }
+    app.reopen_ended();
+    frame(app, ctx, None)
+}
+
+/// Desktop's state after Keep Running: `tabs` saved with the identities that rejoin them,
+/// to be reopened at the next launch.
+#[cfg(unix)]
+fn kept(path: &std::path::Path, tabs: Vec<(Bookmark, Option<String>)>) {
+    let mut state = Library::load(path).unwrap();
+    for (b, _) in &tabs {
+        if b.kind != Kind::Local {
+            state.machines.push(Machine {
+                kind: b.kind,
+                host: b.host.clone(),
+                name: b.host.clone(),
+            });
+        }
+    }
+    state.tabs = tabs;
+    state.kept = true;
+    state.save(path).unwrap();
+}
+
+/// A local workspace that Keep Running left, whose session ended while Desktop was closed,
+/// opens its folder again at launch without asking. Nothing ran in it to keep, so its
+/// Cellix stopped once Desktop let go of it: 0.37.0 tried to rejoin it by its identity,
+/// found nothing, and asked the person to Reopen folder.
+#[test]
+#[cfg(unix)]
+fn a_kept_local_workspace_whose_session_ended_reopens_without_asking_for_its_folder() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap().join("adpilot");
+    std::fs::create_dir(&project).unwrap();
+    let log = dir.path().join("cellix.log");
+    let ended = "f".repeat(32);
+    let fresh = "0123456789abcdef0123456789abcdef";
+    // The CLI as it answers: no session has the identity Keep Running saved, and opening
+    // the folder starts one.
+    bootstrap::tests::executable(
+        dir.path(),
+        "cellix",
+        &format!(
+            r#"
+printf '%s\n' "$*" >> '{log}'
+case "$1" in
+    --desktop-attach) printf '\033]777;cellix;1;missing\033\\' >&2; exit 78 ;;
+    --desktop)
+        printf '\033]777;cellix;1;ready;{fresh}\033\\'
+        printf '\033]777;cellix;1;inbox;[]\033\\'
+        exec sleep 30 ;;
+esac
+exit 2
+"#,
+            log = log.display()
+        ),
+    );
+    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(dir.path().join("cellix")));
+    let adpilot = Bookmark {
+        name: "adpilot".into(),
+        space: "Personal".into(),
+        directory: project.display().to_string(),
+        ..Default::default()
+    };
+    let path = dir.path().join("desktop.json");
+    kept(&path, vec![(adpilot, Some(ended.clone()))]);
+
+    let ctx = Context::default();
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    assert_eq!(app.tabs.len(), 1, "the workspace reopens by itself");
+    let read = || std::fs::read_to_string(&log).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.tabs[0].client.live() {
+        let words = launch_frame(&mut app, &ctx);
+        assert!(
+            !words.contains("Reopen folder") && !words.contains("Original session ended"),
+            "{words}"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "{}\n{}",
+            read(),
+            app.tabs[0].client.diagnostics()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let folder = project.display().to_string();
+    assert_eq!(
+        read().lines().collect::<Vec<_>>(),
+        [
+            format!("--desktop-attach {ended} auto {folder}"),
+            format!("--desktop auto {folder}")
+        ],
+        "rejoined by its identity first, then opened"
+    );
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].client.identity(), Some(fresh));
+    assert_eq!(
+        app.tabs[0].client.connection_state(),
+        recovery::State::Connected
+    );
+    // Settled: a session that ends later is the person's to reopen, as before.
+    assert!(!app.tabs[0].client.reopened);
+    app.save_changes();
+    assert_eq!(
+        Library::load(&path).unwrap().tabs[0].1.as_deref(),
+        Some(fresh)
+    );
+    app.tabs[0].client.disconnect();
+}
