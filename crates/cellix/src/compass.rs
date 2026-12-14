@@ -7,6 +7,7 @@
 //! tracked project's notes or HEAD change (looked at every few seconds), and once a minute
 //! for the rest, which `Cache` makes cheap while nothing changed.
 
+pub mod live;
 mod runtime;
 
 use std::collections::{HashMap, HashSet};
@@ -429,6 +430,7 @@ fn work(
     tell: &crate::wake::Sender<Answer>,
 ) {
     let mut cache = Cache::new();
+    let pulling = live::Pulling::default();
     let mut projects: Vec<Project> = Vec::new();
     let mut read_at: Option<Instant> = None;
     let mut signed: Option<Sign> = None;
@@ -487,6 +489,17 @@ fn work(
         }
         let sign = sign_of(&tracking);
         let due = read_at.is_none_or(|at| at.elapsed() >= READ_EVERY);
+        if due {
+            // Runs training elsewhere are copied here on threads of their own, and the next
+            // read finds what came.
+            pulling.start(
+                tracking
+                    .tracked
+                    .iter()
+                    .filter(|t| t.kind == Kind::Research)
+                    .map(|t| t.folder.clone()),
+            );
+        }
         if !force && !due && signed.as_ref() == Some(&sign) {
             continue;
         }

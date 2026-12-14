@@ -71,7 +71,8 @@ a GUI IDE to see what happened in the terminal.
   each exact sample, and a line in words over the chart — "loss falls 1 → 0.5 · Recall@10 0.0701
   best". Training can run anywhere — this machine, a Kubernetes cluster, SageMaker — and the agent
   brings each run's data points into the project as it goes; the charts follow them live. A run's
-  detail offers View history, straight to its chart.
+  detail offers View history, straight to its chart. A run on an SSH machine or a SageMaker job
+  that says where in its `remote.json` is copied here by Compass itself every few minutes.
 - **Can we beat them?** A research project's scoreboard sets your best run against the target
   you planned, the best published result and production, on the same dataset and protocol only,
   with the gap to each and whether you beat production yet. It says when a newer paper raised

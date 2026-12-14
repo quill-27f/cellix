@@ -8351,3 +8351,17 @@ the research scenes scroll past the new sections to the table; they were read, a
 review led to marks before the verdicts, rules between metrics and a spaced checklist. Unverified: a
 real agent's scouting run (its search quality and whether it keeps to comparable tables).
 Next: live numbers from remote runs.
+
+## Live numbers from runs training elsewhere
+
+To-do #56. A run with `runs/<name>/remote.json` is copied here by Compass's own thread, at most
+every two minutes, while it isn't finished: over SSH (`{"ssh": host, "path": folder}`, the
+person's SSH config, `BatchMode`, one connection printing the results and the history past what's
+here), or from SageMaker (`{"sagemaker": job, "region", "s3"}` through their `aws` CLI:
+`describe-training-job` for state, times and final metrics; the trainer's S3 `results.json` and
+`history.jsonl` for numbers as it goes). Only whole new history lines are appended; a remote
+history that doesn't continue the copy is left alone and said. Each pull is kept in
+`.cellix/compass-remote.json` and shown under the live number ("Copied from gpu-box 2 min
+ago"). Tests use stand-in `ssh` and `aws` programs that leave a mark. Unverified: a real SSH
+machine and a real SageMaker job; SageMaker's own mid-run metrics live in CloudWatch, which this
+doesn't read, so without S3 a job shows its state until it ends. Next: the lead's review.

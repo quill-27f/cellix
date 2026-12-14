@@ -4372,6 +4372,19 @@ says how many.
   own `outcome` (`confirmed`, `refuted`, `inconclusive`, with `outcome_why`) stands and is
   said to be its record; otherwise the idea's best finished run is set against the best
   finished run that didn't test it on the same metric, dataset and protocol.
+- **Live runs elsewhere.** A run training on another machine says where in
+  `runs/<name>/remote.json`: `{"ssh": host, "path": folder}`, through the person's own SSH
+  setup with `BatchMode` (never a password), or `{"sagemaker": job, "region", "s3"}` through
+  their `aws` CLI. Each window's Compass thread, on its minute read, pulls each such run that
+  isn't finished here, at most every two minutes, on a thread of its own per project: over
+  SSH one connection prints the results and the history past what's here; from SageMaker,
+  `describe-training-job` gives the state, times and final metrics, and the trainer's
+  `results.json` and `history.jsonl` in S3 the numbers as it goes. What's there takes the
+  place of what's here, fields only here kept; only whole new history lines are appended, and
+  a remote history that doesn't continue the copy is left alone and said. Each pull is kept
+  in `.cellix/compass-remote.json` and shown under the live number ("Copied from gpu-box 2
+  min ago"). SageMaker's own metrics mid-run live in CloudWatch, which this doesn't read:
+  without the trainer writing to S3, a job shows its state until it finishes.
 
 The Brief has a **Scoreboard** finding from the same: each row's lead verdict, a bar that
 moved, and what a paper still needs.

@@ -11156,5 +11156,19 @@
     "title": "Ideas tie to runs by their idea field; a run's own outcome stands and is said to be its record",
     "test": "the_ledger_ties_each_idea_to_its_runs_and_what_came_of_them",
     "passes": true
+  },
+  {
+    "id": "compass-live-ssh-runs",
+    "milestone": 15,
+    "title": "A run training over SSH with a remote.json has its results and only new whole history lines copied while it trains, at most every two minutes, and the scoreboard reads them",
+    "test": "a_remote_runs_results_and_new_history_are_copied_while_it_trains",
+    "passes": true
+  },
+  {
+    "id": "compass-live-sagemaker-runs",
+    "milestone": 15,
+    "title": "A SageMaker job's state and final metrics, and its trainer's S3 results and history, are copied into the run's files",
+    "test": "a_sagemaker_jobs_state_and_metrics_are_copied",
+    "passes": true
   }
 ]

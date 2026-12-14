@@ -180,6 +180,11 @@ paper's Table 1, the manuscript's sections and its figures. Each run writes its 
   idea's own short name) and `"hypothesis"`. Compass's ledger says whether it held from the
   numbers; where the run's own analysis says otherwise, record it with `"outcome"`
   (`confirmed`, `refuted` or `inconclusive`) and `"outcome_why"`.
+- A run training on another machine can be followed live: put `runs/<name>/remote.json`
+  beside it, `{"ssh": "<host from ~/.ssh/config>", "path": "<the run's folder there>"}`,
+  or `{"sagemaker": "<training job name>", "region": "<region>", "s3": "s3://<bucket>/<run
+  folder>/"}`. While the run isn't finished, Compass copies its `results.json` and the new
+  lines of its `history.jsonl` from there every few minutes, so nobody has to bring them.
 - When the manuscript in `paper/` no longer matches the work, say so, naming the section:
   `cellix compass note --kind paper "Method still says IDs have four numbers"`.
 

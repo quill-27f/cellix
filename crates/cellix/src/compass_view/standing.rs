@@ -217,7 +217,7 @@ pub(super) fn scoreboard(
 /// moved; and a run still going.
 fn takeaway(
     pen: &mut Pen,
-    _research: &Research,
+    research: &Research,
     row: &ScoreRow,
     (x, r, right): (u16, u16, u16),
 ) -> u16 {
@@ -249,16 +249,46 @@ fn takeaway(
         r += warn(pen, (x, r, right), moved);
     }
     if let Some(live) = &row.live {
+        // A run copied from another machine says where from and how fresh.
+        let copied = live
+            .run
+            .as_deref()
+            .and_then(|folder| research.runs.iter().find(|r| r.folder == folder))
+            .and_then(|run| run.live.as_ref());
+        let now = crate::compass::now_ms();
+        let from = copied.map_or_else(String::new, |c| match c.copied {
+            Some(at) => {
+                let ago = now.saturating_sub(at) / 60_000;
+                let when = match ago {
+                    0 => "just now".to_string(),
+                    1..=59 => format!("{ago} min ago"),
+                    _ => match when_words(at, now).as_str() {
+                        "today" | "yesterday" => when_words(at, now),
+                        day => format!("on {day}"),
+                    },
+                };
+                format!(" Copied from {} {when}.", c.from)
+            }
+            None => format!(" Not copied from {} yet.", c.from),
+        });
         r += pen.para(
             (x + 2, r),
             &format!(
-                "Running now: {} at {} so far, not final.",
+                "Running now: {} at {} so far, not final.{from}",
                 live.name,
                 number(live.value)
             ),
             (theme.keyword, NOTE),
             right,
         );
+        if let Some(error) = copied.and_then(|c| c.error.as_deref()) {
+            r += pen.para(
+                (x + 2, r),
+                &format!("The last copy didn't come: {error}."),
+                (quiet, NOTE),
+                right,
+            );
+        }
     }
     r
 }
