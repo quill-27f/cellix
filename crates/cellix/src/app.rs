@@ -39,6 +39,7 @@ use cellix_doc::table::{Align, Edit as TableEdit};
 use serde_json::{Value, json};
 
 use crate::agents::{Agents, Hit as AgentHit};
+mod acp_tab;
 mod agent_task;
 pub use agent_task::Act as TaskAct;
 
@@ -69,15 +70,19 @@ use crate::settings_page::{Control, Found, SettingsPage, Values};
 use crate::snippets::Snippet;
 use crate::source::{Hit as SourceHit, Source as SourceControl};
 
+mod agent_branch;
 mod available;
 mod blink;
 mod brief;
 mod checks;
+mod clashes;
 mod comment_undo;
 mod compass_ui;
 mod context_drop;
+mod fan_out;
 mod focus;
 mod gitops;
+mod give;
 mod glance;
 mod layer;
 pub(crate) mod layouts;
@@ -341,6 +346,27 @@ const STATUS_PAD: f32 = 0.6;
 /// The least between the status bar's words and the details at its other end, in cells:
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
+
+/// `words` as they fit in `room` cells: whole, or cut after a whole word and ended with an
+/// ellipsis (a single long word is cut short of the room instead).
+fn cut_at_word(words: &str, room: usize) -> String {
+    if words.chars().count() <= room {
+        return words.to_string();
+    }
+    let kept: String = words.chars().take(room.saturating_sub(1)).collect();
+    // Whole words only, when the cut fell inside one and an earlier word is there to end on.
+    let at_word = words
+        .chars()
+        .nth(kept.chars().count())
+        .is_none_or(char::is_whitespace);
+    let kept = if at_word {
+        kept
+    } else {
+        kept.rsplit_once(char::is_whitespace)
+            .map_or(kept.clone(), |(whole, _)| whole.to_string())
+    };
+    format!("{}…", kept.trim_end())
+}
 /// Keep the same scaled line as other small icons. In a short status chip
 /// leave each edge a sixteenth of that line clear, including on fitted rows.
 fn status_icon(measure: &dyn Measure) -> f32 {
@@ -1217,6 +1243,10 @@ struct Confirm {
 
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
+/// What Paste from Clipboard says over SSH where the terminal doesn't hand its clipboard over.
+const OVER_SSH_CLIPBOARD: &str = "Over SSH the clipboard here is the far machine's: paste the \
+                                  picture in your terminal, or drop its file on the window";
+
 /// The most of a file Copy File puts on the person's clipboard as text: OSC 52 carries it all
 /// at once, and some terminals and multiplexers drop what's much bigger.
 const CLIPBOARD_FILE_MOST: u64 = 1 << 20;
@@ -1764,6 +1794,9 @@ pub struct App {
     /// question over: what they write goes in its description, and it comes back when they
     /// close.
     todo_under: Option<TodoForm>,
+    /// A recommendation being made a to-do, to give once it's there: its to-do's id, who to,
+    /// and when Compass was asked.
+    pending_give: Option<(String, crate::give::GiveTo, std::time::Instant)>,
     size: (u16, u16),
     theme: Theme,
     registry: Rc<Registry>,
@@ -1781,6 +1814,12 @@ pub struct App {
     pub outgoing_clipboard: Option<String>,
     /// OSC 5113 packets and cancels for the terminal, written by its loop.
     pub outgoing_terminal: Vec<String>,
+    /// The terminal hands over a picture on its clipboard when asked, as Desktop does with
+    /// paste events on: Paste from Clipboard asks it there, since over SSH the clipboard a
+    /// tool here reads is the far machine's.
+    pub terminal_clipboard: bool,
+    /// When Paste from Clipboard asked the terminal for its picture, until the picture comes.
+    asking_clipboard: Option<std::time::Instant>,
     /// A file going to or coming from the terminal, kitty's OSC 5113.
     transfer: crate::transfer::Transfer,
     /// Files copied on the person's machine and pasted here, being fetched by kitty's file
@@ -1856,6 +1895,9 @@ pub struct App {
     plan: Option<PendingPlan>,
     /// Plans from other agents that came while one was open, in the order they came.
     queued_plans: VecDeque<PendingPlan>,
+    /// Approved plans' steps given out to the harness's roles, and the choice of how the
+    /// waiting plan's roles work together.
+    fanout: fan_out::Fanout,
     /// The side pane, where agents and shells run.
     dock: Dock,
     /// The user agreed to stop what's running, for this quit.
@@ -2186,6 +2228,8 @@ pub struct App {
     /// Stands in for an agent's program in tests, so none really starts.
     #[cfg(test)]
     agent_program: Option<String>,
+    /// Where the agents here meet on a port or a file, and the look for it under way.
+    clashes: clashes::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
@@ -2262,6 +2306,7 @@ impl App {
             show_sidebar: true,
             overlay: Overlay::None,
             todo_under: None,
+            pending_give: None,
             size,
             theme: Theme::named(settings.theme.as_deref()),
             registry: Rc::default(),
@@ -2273,6 +2318,8 @@ impl App {
             tree_pressed: false,
             outgoing_clipboard: None,
             outgoing_terminal: Vec::new(),
+            terminal_clipboard: false,
+            asking_clipboard: None,
             transfer: crate::transfer::Transfer::default(),
             fetching_pasted: None,
             ticks: 0,
@@ -2384,6 +2431,7 @@ impl App {
             source_query: String::new(),
             #[cfg(test)]
             agent_program: None,
+            clashes: clashes::Watch::default(),
             #[cfg(test)]
             turn_at: None,
             strip_first: std::cell::Cell::new(None),
@@ -2442,6 +2490,7 @@ impl App {
             proposal: None,
             queued_diffs: VecDeque::new(),
             queued_plans: VecDeque::new(),
+            fanout: fan_out::Fanout::default(),
             told_selection: None,
             plan: None,
             dock: Dock::default(),
@@ -3929,6 +3978,19 @@ impl App {
                 self.open_todo_form(at);
                 return;
             }
+            crate::todos::Hit::Give { at } | crate::todos::Hit::GiveMenu { at } => {
+                let Some(item) = self.todos.items.get(at) else {
+                    return;
+                };
+                let giving = crate::give::Giving::Todo(item.id.clone());
+                match (hit, self.give_default()) {
+                    (crate::todos::Hit::Give { .. }, Some(default)) => {
+                        self.give(giving, default.to)
+                    }
+                    _ => self.show_give_menu((x, y + 1), giving),
+                }
+                return;
+            }
             crate::todos::Hit::Remove { at } => {
                 let Some(item) = self.todos.items.get(at) else {
                     return;
@@ -4244,7 +4306,8 @@ impl App {
             }
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let changed = self.poll_rest() || scrolled || pdf || turns;
+        let clashed = self.poll_clashes();
+        let changed = self.poll_rest() || scrolled || pdf || turns || clashed;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -4369,12 +4432,16 @@ impl App {
             }
             | self.poll_peek()
             | self.poll_side()
+            | self.poll_acp()
             | self.poll_remote()
             | self.todos.poll(self.workspace.root())
+            | self.refresh_give()
+            | self.poll_pending_give()
             | self.poll_compass()
             | self.poll_runs_histories()
             | self.poll_catch_up()
             | self.poll_briefing()
+            | self.poll_fan_out()
             | self.poll_setup()
             | self.agents.take_worktrees()
             | self.poll_checks();
@@ -6244,6 +6311,7 @@ impl App {
             }
             Event::Tick => self.tick(),
         }
+        self.refresh_give();
         // A to-do's dialog comes back once the menu, picker or question its toolbar opened
         // over it is closed, whatever closed it.
         if matches!(self.overlay, Overlay::None)
@@ -6439,6 +6507,7 @@ impl App {
     /// path, which an agent attaches as an image. A kind agents don't read, such as the TIFF a
     /// Mac screenshot can be, is kept as PNG.
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
+        self.asking_clipboard = None;
         // Into the comment being written, where it stands on the card once it's sent.
         if self.dock.draft.is_some() && matches!(self.overlay, Overlay::None) {
             let folder = self.workspace.root().join(PASTED);
@@ -6580,6 +6649,14 @@ impl App {
     }
 
     fn tick(&mut self) {
+        // A terminal that never answered Paste from Clipboard isn't waited for.
+        if self
+            .asking_clipboard
+            .is_some_and(|asked| asked.elapsed() > std::time::Duration::from_secs(10))
+        {
+            self.asking_clipboard = None;
+            self.say("Your computer didn't answer: paste the picture instead");
+        }
         // A drawer belongs to a compact or crowded window; once the pane closes or the window
         // has room again, the sidebar stands as it did.
         if self.drawer && !self.view_drawer() {
@@ -9027,7 +9104,16 @@ impl App {
             // Agents take Ctrl+J for a new line, so it's only ever the terminal's own.
             let shell = self.dock.session().is_some_and(|s| s.shell);
             let leaves = leaves || (shell && command == Some(Command::ToggleTerminal));
-            if !leaves {
+            // Whatever Ctrl+J is bound to, imported or default, an agent gets it as a new
+            // line, including one run from a Terminal tab.
+            let new_line = key.key == Key::Char('j')
+                && key.mods
+                    == Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    }
+                && self.dock.session().is_some_and(|s| s.holds_agent());
+            if new_line || !leaves {
                 if let Some(session) = self.dock.session_mut() {
                     session.key(key);
                 }
@@ -9824,8 +9910,19 @@ impl App {
                 (false, true) => theme.quiet_button(quiet),
                 (false, false) => quiet,
             };
+            // What throws work away for good says so in the error colour, while Cancel is the
+            // one picked: it read as one more grey button.
+            let lost = matches!(
+                confirm.buttons[i].1,
+                Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
+            );
+            let fg = match (on, lost) {
+                (true, _) => theme.button_text,
+                (false, true) => theme.error,
+                (false, false) => theme.text.fg,
+            };
             let style = Style {
-                fg: if on { theme.button_text } else { theme.text.fg },
+                fg,
                 bg: fill,
                 ..base
             };
@@ -9860,6 +9957,9 @@ impl App {
                         Some(Item::NewFolder(_, _, crate::folders::Making::Cant(_)))
                     ) =>
                 {
+                    self.overlay = Overlay::Palette(palette);
+                }
+                Key::Enter if palette.toggle_new_option() => {
                     self.overlay = Overlay::Palette(palette);
                 }
                 Key::Enter if palette.folders.is_some() => match palette.folder_item() {
@@ -10862,7 +10962,7 @@ impl App {
                 self.mark_jump();
                 self.go_to(place);
             }
-            Some(Item::Gap | Item::Header(_)) | None => {}
+            Some(Item::Gap | Item::Header(_) | Item::Note(_) | Item::NewOption(..)) | None => {}
         }
     }
 
@@ -12067,6 +12167,8 @@ impl App {
             Command::ReviewWith => self.review_with_menu(),
             Command::ReviewPass => self.review_pass(),
             Command::ReviewWaiting => self.review_waiting(),
+            Command::MergeAgentWork => self.merge_branch_work(false),
+            Command::DiscardAgentWork => self.ask_discard_branch_work(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
             Command::Commit => self.ask("Commit message", PromptAction::Commit),
@@ -12543,6 +12645,14 @@ impl App {
                 vec![shell],
             )
         } else {
+            // One that speaks the Agent Client Protocol is a conversation Cellix draws.
+            let acp = (self.agents.installed_agents().iter())
+                .find(|o| o.program == agent && crate::agents::speaks_acp(o))
+                .map(|o| o.name.clone());
+            if let Some(name) = acp {
+                self.start_acp(&name, agent);
+                return;
+            }
             let (env, launch) = self.agent_launch(agent);
             // A runner is called by the name given it, and carries its like agent's mark.
             let name = self
@@ -14723,6 +14833,7 @@ impl App {
             &self.side_path(),
         );
         self.refresh_roles();
+        self.read_own_worktree();
         self.agents.scan(self.workspace.root());
     }
 
@@ -15073,10 +15184,9 @@ impl App {
                 let top = self.dock.tops.of(Front::Agents);
                 let rows = self.agent_rows();
                 match self.agents.hit(screen, y, top, &rows) {
-                    Some(AgentHit::Start(program)) => self.open_agent(&program),
-                    Some(AgentHit::Worktree(path)) => {
-                        self.review = Some(self.new_review(path));
-                    }
+                    Some(AgentHit::Start(program)) => self.start_from_list(&program),
+                    Some(AgentHit::OwnWorktree) => self.toggle_own_worktree(),
+                    Some(AgentHit::Worktree(path)) => self.review_worktree(path),
                     Some(AgentHit::Agent(id)) => self.look_at_agent(&id),
                     Some(AgentHit::Role(index)) => self.press_role(index),
                     Some(AgentHit::NewRole) => self.ask_where_new_role((screen.x + 1, y + 1)),
@@ -15086,6 +15196,10 @@ impl App {
                     // The workspace is there already: setup opens on its first screen, to scan
                     // it with an agent or answer the questions.
                     Some(AgentHit::Harness) => self.run(Command::AdoptProjectHarness),
+                    // No agent found: what Cellix looked for and where, whole, for a report.
+                    Some(AgentHit::Copy(words)) => {
+                        self.copy_text(words, "Copied where Cellix looked for agents");
+                    }
                     None => {}
                 }
             }
@@ -15106,6 +15220,15 @@ impl App {
         {
             self.revive(choice);
             return true;
+        }
+        // An ACP agent's tab is Cellix's own drawing, not a terminal's.
+        if let Some(index) = self.dock.active.filter(|&i| {
+            self.dock.sessions.get(i).is_some_and(|s| s.acp.is_some()) && !self.dock.listing()
+        }) {
+            let screen = self.dock_screen().unwrap_or_default();
+            if self.acp_mouse(index, screen, mouse) {
+                return true;
+            }
         }
         match mouse.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
@@ -15995,6 +16118,11 @@ impl App {
             return;
         }
         match self.dock.session().filter(|_| !self.dock.listing()) {
+            Some(session) if session.acp.is_some() => {
+                if let Some(index) = self.dock.active {
+                    self.draw_acp(grid, screen, index);
+                }
+            }
             Some(session) => {
                 let from = grid.painted_so_far();
                 session.draw(grid, screen, theme, self.has_keys(self.dock.active));
@@ -16212,9 +16340,9 @@ impl App {
     /// Keeps an approved plan with the project: the agent's copy goes when the session does,
     /// and it's what the work gets checked against.
     fn keep_plan(&self, path: &Path, decision: &Decision) -> Option<PathBuf> {
-        let text = match decision {
-            Decision::Approve(Some(edited)) => edited.clone(),
-            _ => std::fs::read_to_string(path).unwrap_or_default(),
+        let text = match decision.edited() {
+            Some(edited) => edited.to_string(),
+            None => std::fs::read_to_string(path).unwrap_or_default(),
         };
         let folder = self.workspace.root().join(".cellix/plans");
         let count = std::fs::read_dir(&folder).map_or(0, Iterator::count);
@@ -16258,10 +16386,17 @@ impl App {
             self.say("No plan is waiting for review");
             return;
         };
-        if matches!(decision, Decision::Approve(_)) {
+        let mut decision = decision;
+        if decision.approved() {
             let kept = self.keep_plan(&plan.path, &decision);
             self.settle_plan_threads(&plan.path, kept.as_deref());
+            // Its steps to the harness's roles, where they say which wait on which, and the
+            // agent that sent it told what went where, so it doesn't do them as well.
+            if let Some(handed) = self.fan_out_plan(&plan.path, &decision, kept.as_deref()) {
+                decision = Decision::Handed(decision.edited().map(str::to_string), handed);
+            }
         }
+        self.fanout.plan_closed();
         let _ = plan.reply.send(decision);
         self.agents.plan_answered();
         let file = self.comment_file(&plan.path);
@@ -17382,6 +17517,43 @@ impl App {
             let text = self.clipboard.clone();
             self.paste(&text);
         }
+    }
+
+    /// Paste from Clipboard where the terminal hands its clipboard over: the picture is asked
+    /// of it, since over SSH the clipboard a tool here reads is the far machine's. It comes as
+    /// a pasted picture does, into the comment being written or onto the page. Returns whether
+    /// it was asked.
+    fn ask_terminal_for_picture(&mut self) -> bool {
+        if !self.terminal_clipboard {
+            return false;
+        }
+        let ask = cellix_term::clipboard::read_request(".", None);
+        self.outgoing_terminal.push(ask);
+        self.asking_clipboard = Some(std::time::Instant::now());
+        true
+    }
+
+    /// Whether Paste from Clipboard is waiting for the terminal's answer.
+    pub fn asking_clipboard(&self) -> bool {
+        self.asking_clipboard.is_some()
+    }
+
+    /// The terminal's answer to Paste from Clipboard, what its clipboard holds: the read of
+    /// its picture to send, or none, said so.
+    pub fn clipboard_answered(&mut self, types: &[String]) -> Option<String> {
+        let picture = cellix_term::clipboard::picture(types);
+        let ask = picture.map(|mime| cellix_term::clipboard::read_request(mime, None));
+        if ask.is_none() {
+            self.asking_clipboard = None;
+            self.say("There's no picture on the clipboard");
+        }
+        ask
+    }
+
+    /// The terminal wouldn't hand the clipboard over to Paste from Clipboard.
+    pub fn clipboard_refused(&mut self) {
+        self.asking_clipboard = None;
+        self.say("Your computer didn't hand over the clipboard: paste the picture instead");
     }
 
     /// Where a picture for the comment being written comes from, in a list dropping from
@@ -18554,6 +18726,7 @@ impl App {
                         let earlier = plan_versions(&path).len();
                         self.carry_plan_threads(&path, earlier.max(1));
                         self.note_plan(&path);
+                        self.preview_fan_out(&path);
                         self.plan = Some(PendingPlan { path, reply });
                         self.attention = Some("plan");
                         if earlier == 0 {
@@ -18791,12 +18964,20 @@ impl App {
                     // As its tab says, told apart from one that would read alike.
                     _ => index.map_or_else(|| event.agent.clone(), |i| self.dock.session_label(i)),
                 };
+                // Where it meets another agent on a port or a file, its row says so, under
+                // anything it asks.
+                let plain = name.split(" \u{b7} ").next().unwrap_or(&name);
+                let detail = match self.clash_line(plain) {
+                    Some(line) if urgency != Urgency::NeedsYou => line,
+                    _ => event.detail.clone(),
+                };
                 Row {
                     icon: tab.map_or(icon, Session::icon),
                     name,
                     urgency,
                     since: self.agents.since.get(&event.session).copied(),
-                    detail: event.detail.clone(),
+                    detail,
+
                     session: event.session.clone(),
                     parent,
                     usage: tab.and_then(|s| s.usage.clone()),
@@ -19180,12 +19361,22 @@ impl App {
     /// Whether what waits under `key` is the card in front, Cellix's own question of whether
     /// an agent may start another, which Allow and Deny on its row in Notifications answer.
     pub fn answerable(&self, key: &str) -> bool {
-        self.team.front_card().as_deref() == Some(key)
+        self.team.front_card().as_deref() == Some(key) || self.acp_asking(key).is_some()
     }
 
     /// Answers the card in front from its row in Notifications, as its own buttons do: only
     /// when it's still the one under `key`.
     pub fn answer_from_list(&mut self, key: &str, allow: bool) {
+        // An ACP agent's permission, answered as its card's Allow and Deny answer it.
+        if let Some(index) = self.acp_asking(key) {
+            let answer = if allow {
+                crate::acp::Answer::Allow
+            } else {
+                crate::acp::Answer::Deny
+            };
+            self.answer_acp(index, answer);
+            return;
+        }
         if self.answerable(key) {
             self.answer_consent(if allow { "Allow" } else { "Deny" });
         }
@@ -19601,7 +19792,11 @@ impl App {
                 });
             }
             Some(Hit::UndoDiscard) => self.undo_discard(),
+            Some(Hit::BranchFile(work, file)) => self.open_branch_work(work, file),
+            Some(Hit::Merge) => self.merge_branch_work(false),
+            Some(Hit::Discard) => self.ask_discard_branch_work(),
             Some(Hit::Waiting(index)) => self.open_waiting(index),
+
             Some(Hit::Evidence(index)) => self.open_evidence(index),
             Some(Hit::Base(base)) => review.set_base(base),
             Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
@@ -20784,8 +20979,13 @@ impl App {
                     && self.chrome_rows() == 2
                     && x >= self.main_area().x
                     && self.click_remote_strip(x) => {}
-            MouseKind::Left if y == self.plan_bar().y + 1 && self.plan_in_view() && !in_sidebar => {
-                self.click_plan_bar(x)
+            MouseKind::Left
+                if self.plan_bar().contains(x, y)
+                    && y > self.plan_bar().y
+                    && self.plan_in_view()
+                    && !in_sidebar =>
+            {
+                self.click_plan_bar(x, y)
             }
             MouseKind::Left if self.sidebar_button() && y == 0 && self.on_tabs_button(x) => {
                 // Review stands where the sidebar does, with its own list a view of it.
@@ -21076,6 +21276,9 @@ impl App {
             Overlay::Palette(mut palette) => {
                 use crate::palette::Press;
                 match palette.press(self.palette_screen(), mouse, &*self.measure) {
+                    Press::Pick if palette.toggle_new_option() => {
+                        self.overlay = Overlay::Palette(palette)
+                    }
                     Press::Pick => self.pick_at(palette.current().cloned(), palette.place),
                     Press::Stay => self.overlay = Overlay::Palette(palette),
                     Press::Outside => self.restore_symbol_origin(),
@@ -21784,6 +21987,16 @@ impl App {
                     self.say("That comment's file is gone");
                 }
             }
+            // From the to-do dialog's foot, it's saved first; anywhere else, given as it is.
+            MenuAction::Give(giving, to) => match self.todo_under.take() {
+                Some(form) => self.give_from_form(form, to),
+                None => self.give(giving, to),
+            },
+            MenuAction::TodoOwner(owner) => {
+                if let Some(form) = self.todo_under.as_mut() {
+                    form.owner = owner;
+                }
+            }
             MenuAction::RemoveTodo(id) => {
                 // By its id: the list may have changed under an open menu, and a place in
                 // it would name another to-do by now. The dialog's Delete comes the same way.
@@ -21818,11 +22031,12 @@ impl App {
                     self.show_start_menu((self.dock.tabs_start(title), title.y + 1));
                 }
             }
-            MenuAction::Start(program) => self.open_agent(&program),
+            MenuAction::Start(program) => self.start_from_list(&program),
             MenuAction::RemoteServer(server) => self.picked_remote_server(server),
             MenuAction::PickRemoteServer => self.pick_remote_server((self.main_area().x + 2, 2)),
             MenuAction::EndReview(slug) => self.ask_end_review(slug),
-            MenuAction::ReviewWorktree(path) => self.review = Some(self.new_review(path)),
+            MenuAction::ReviewWorktree(path) => self.review_worktree(path),
+
             MenuAction::RemoveWorktree(path) => self.ask_remove_worktree(path),
             MenuAction::StartRole(stem, program, prompt) => {
                 self.start_listed_role(&stem, program, &prompt);
@@ -21859,14 +22073,14 @@ impl App {
                 }
             }
             MenuAction::ReplaceImage => self.choose_image(true),
+            MenuAction::PasteImage if self.ask_terminal_for_picture() => {}
+            MenuAction::PasteImage if self.over_ssh => self.say(OVER_SSH_CLIPBOARD),
             MenuAction::PasteImage => self.paste_image(),
             MenuAction::AttachPicture => self.choose_comment_picture(),
+            MenuAction::AttachClipboard if self.ask_terminal_for_picture() => {}
             MenuAction::AttachClipboard => {
                 if self.over_ssh {
-                    self.say(
-                        "Over SSH the clipboard here is the far machine's: paste the picture \
-                         in your terminal, or drop its file on the window",
-                    );
+                    self.say(OVER_SSH_CLIPBOARD);
                 } else if !self.attach_clipboard_picture() {
                     self.say("There's no picture on the clipboard");
                 }
@@ -25505,12 +25719,86 @@ impl App {
             .is_some_and(|p| open == Some(p.path.as_path()))
     }
 
-    /// Where the plan's decision floats, low in the middle of the sheet.
+    /// Where the plan's decision floats, low in the middle of the sheet: taller and wider where
+    /// approving gives its steps out to the harness's roles, to say so and choose how they work.
     fn plan_bar(&self) -> Rect {
         let sheet = self.sheet_area();
-        let width = PLAN_BAR_WIDTH.min(sheet.w);
+        let (width, height) = match self.plan_fan_words() {
+            // As wide as its words paint, two cells in from each side, with either choice's
+            // line; never wider than leaves two cells clear of the sheet's sides.
+            Some(words) => {
+                use crate::fanout::Mode;
+                let text = |t: &str| self.measure.width(t, Font::default()).ceil() as u16;
+                let [a, b] = self.plan_mode_widths();
+                let line = text(Mode::Subagents.line()).max(text(Mode::Team.line()));
+                let inner = text(&words).max(a + b + 2 + line);
+                let width = (inner + 4).max(PLAN_BAR_WIDTH);
+                (width.min(sheet.w.saturating_sub(4)), 6)
+            }
+            None => (PLAN_BAR_WIDTH, 3),
+        };
+        let width = width.min(sheet.w);
         let x = sheet.x + (sheet.w - width) / 2;
-        Rect::new(x, sheet.bottom().saturating_sub(4), width, 3)
+        Rect::new(x, sheet.bottom().saturating_sub(height + 1), width, height)
+    }
+
+    /// The plan bar's row of buttons: its last but one.
+    fn plan_buttons_row(&self) -> u16 {
+        let bar = self.plan_bar();
+        bar.y + bar.h.saturating_sub(2)
+    }
+
+    /// The choice of how a plan's roles work on its steps, on the plan bar's second row: each
+    /// choice's place, its mode and whether it's chosen.
+    fn plan_modes(&self) -> Vec<(Rect, crate::fanout::Mode, bool)> {
+        use crate::fanout::Mode;
+        if self.fan_out_preview().is_none() {
+            return Vec::new();
+        }
+        let bar = self.plan_bar();
+        let mut x = bar.x + 2;
+        [Mode::Subagents, Mode::Team]
+            .into_iter()
+            .zip(self.plan_mode_widths())
+            .map(|(mode, width)| {
+                let rect = Rect::new(x, bar.y + 2, width, 1);
+                x += width;
+                (rect, mode, self.fanout.mode == mode)
+            })
+            .collect()
+    }
+
+    /// The plan bar's two choices' widths, as Settings sizes a row of choices: their words at
+    /// a note's size, centred with room either side; on the cell tier, a cell either side.
+    fn plan_mode_widths(&self) -> [u16; 2] {
+        use crate::fanout::Mode;
+        [Mode::Subagents, Mode::Team].map(|mode| {
+            let label = mode.label();
+            let letters = label.chars().count() as u16;
+            if self.measure.in_cells() {
+                return letters + 2;
+            }
+            let font = Font {
+                size: 90,
+                ..Font::default()
+            };
+            ((self.measure.width(label, font) + 2.4).ceil() as u16).max(letters)
+        })
+    }
+
+    /// What approving the plan waiting does with its steps, on the plan bar's first row.
+    fn plan_fan_words(&self) -> Option<String> {
+        let (first, open) = self.fan_out_preview()?;
+        let steps = crate::fanout::listed(&first);
+        let many = first.len() > 1;
+        Some(match (open, many) {
+            (true, true) => format!("Approving starts steps {steps} at once on free roles."),
+            (true, false) => format!("Approving starts step {steps} on a free role."),
+            (false, true) => {
+                format!("Open roles in Manage harness to start steps {steps} at once.")
+            }
+            (false, false) => format!("Open roles in Manage harness to give step {steps} out."),
+        })
     }
 
     /// Stands in for the tabs while a plan waits, because this is the one thing to do.
@@ -25557,7 +25845,39 @@ impl App {
             fg: theme.text.fg,
             ..base
         };
-        let y = bar.y + 1;
+        // Approving gives its steps out: what that does, and how the roles work on them.
+        if let Some(words) = self.plan_fan_words() {
+            // Half a row up, with the choice under it, so the two read as one group, apart
+            // from the verdict under the rule.
+            let from = grid.painted_so_far();
+            grid.label(bar.x + 2, bar.y + 1, &words, secondary, bar.right() - 2);
+            if !self.measure.in_cells() {
+                grid.lift_since(from, 0.5);
+            }
+            let rule = Bounds::cells(
+                f32::from(bar.x + 2),
+                f32::from(bar.y + 3) + 0.5,
+                f32::from(bar.w.saturating_sub(4)),
+                0.0,
+            );
+            grid.hairline(rule, theme.border);
+            let modes = self.plan_modes();
+            let segments: Vec<(Rect, &str, bool)> = (modes.iter())
+                .map(|(rect, mode, on)| (*rect, mode.label(), *on))
+                .collect();
+            let cells = self.measure.in_cells();
+            crate::settings_page::draw_segments(
+                grid,
+                &segments,
+                (self.hover, theme.popup, cells),
+                theme,
+            );
+            if let Some((last, _, _)) = modes.last() {
+                let line = self.fanout.mode.line();
+                grid.label(last.right() + 2, bar.y + 2, line, base, bar.right() - 2);
+            }
+        }
+        let y = self.plan_buttons_row();
         let file = self.plan.as_ref().map(|p| self.relative(&p.path));
         let noted = self.comments.lock().map_or(0, |c| {
             c.iter().filter(|c| Some(&c.file) == file.as_ref()).count()
@@ -25596,7 +25916,18 @@ impl App {
         ((approve, approve_x), (back, back_x))
     }
 
-    fn click_plan_bar(&mut self, x: u16) {
+    fn click_plan_bar(&mut self, x: u16, y: u16) {
+        if let Some((_, mode, _)) = self
+            .plan_modes()
+            .into_iter()
+            .find(|(r, ..)| r.contains(x, y))
+        {
+            self.fanout.mode = mode;
+            return;
+        }
+        if y != self.plan_buttons_row() {
+            return;
+        }
         let ((approve_cells, approve), (back_cells, back)) = self.plan_buttons();
         let width = |cells: &str| cells.chars().count() as u16;
         if x >= approve && x < approve + width(&approve_cells) {
@@ -27468,7 +27799,9 @@ impl App {
             .as_ref()
             .filter(|r| !r.is_proposal())
             .map_or_else(String::new, |r| {
-                let count = r.changes.len();
+                // The agents' work in their worktrees is being reviewed too.
+                let count =
+                    r.changes.len() + r.branches.iter().map(|b| b.changes.len()).sum::<usize>();
                 let files = if count == 1 { "file" } else { "files" };
                 format!("Reviewing {count} {files}")
             });
@@ -27827,7 +28160,11 @@ impl App {
         // By the cells a message was cut mid-word with a fifth of the bar still free.
         let limit = right_x.saturating_sub(1);
         if self.measure.in_cells() {
-            grid.label_at(x as f32, x, y, left, said, limit, 90);
+            // Cut at a word with an ellipsis where the room runs out, as painted words are,
+            // never mid-word with Compass's item standing at the cut.
+            let room = usize::from(limit.saturating_sub(x));
+            let left = cut_at_word(left, room);
+            grid.label_at(x as f32, x, y, &left, said, limit, 90);
         } else {
             let details = if right.is_empty() {
                 0.0
@@ -28751,6 +29088,10 @@ pub(crate) fn machine_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this machine".to_string())
 }
 #[cfg(test)]
+mod acp_tests;
+#[cfg(test)]
+mod agent_branch_tests;
+#[cfg(test)]
 mod agent_name_tests;
 #[cfg(test)]
 mod agent_tab_tests;
@@ -28771,11 +29112,15 @@ mod cell_merge_tests;
 #[cfg(test)]
 mod changes_tests;
 #[cfg(test)]
+mod clash_tests;
+#[cfg(test)]
 mod compass_tests;
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
 mod docflow_tests;
+#[cfg(all(test, unix))]
+mod fan_out_tests;
 #[cfg(test)]
 mod file_clipboard_tests;
 #[cfg(test)]
@@ -28784,6 +29129,8 @@ mod find_wheel_tests;
 mod focus_tests;
 #[cfg(test)]
 mod foot_settings_tests;
+#[cfg(test)]
+mod give_tests;
 #[cfg(test)]
 mod glance_tests;
 #[cfg(test)]
@@ -28853,9 +29200,8 @@ impl App {
         {
             form.name = TextBox::new(&agent.name);
             form.command = TextBox::new(&agent.command);
-            form.like = crate::agents::AGENTS
-                .iter()
-                .position(|(_, program)| *program == agent.like)
+            form.like = crate::agents::likes()
+                .position(|(_, program)| program == agent.like)
                 .unwrap_or(0);
             form.editing = Some(index);
         }
@@ -28901,7 +29247,7 @@ impl App {
     /// How many rows the works-like list takes at a dialog `width` columns wide: one agent
     /// a row in each column.
     fn agent_form_segment_rows(&self, width: u16) -> u16 {
-        (crate::agents::AGENTS.len() as u16).div_ceil(Self::agent_form_columns(width))
+        (crate::agents::likes().count() as u16).div_ceil(Self::agent_form_columns(width))
     }
 
     /// How far the dialog's parts and its buttons are raised in their rows where a row has
@@ -28938,13 +29284,12 @@ impl App {
         let wide = (room + 1) / columns - 1;
         let gap = room - wide * columns;
         let gap = if columns > 1 { gap / (columns - 1) } else { 0 };
-        crate::agents::AGENTS
-            .iter()
+        crate::agents::likes()
             .enumerate()
             .map(|(index, (_, program))| {
                 let (row, column) = (index as u16 / columns, index as u16 % columns);
                 let x = left + column * (wide + gap);
-                (Rect::new(x, area.y + 7 + row, wide, 1), *program)
+                (Rect::new(x, area.y + 7 + row, wide, 1), program)
             })
             .collect()
     }
@@ -28978,7 +29323,8 @@ impl App {
     fn add_agent_from_form(&mut self, mut form: AgentForm) {
         let name = form.name.text().trim().to_string();
         let command = form.command.text().trim().to_string();
-        let like = crate::agents::AGENTS[form.like].1.to_string();
+        let like = (crate::agents::likes().nth(form.like))
+            .map_or_else(String::new, |(_, program)| program.to_string());
         let clashing = crate::agents::AGENTS
             .iter()
             .any(|(_, program)| *program == command);
@@ -29075,8 +29421,15 @@ impl App {
                 .agents
                 .iter()
                 .filter(|agent| {
-                    crate::ask::find(&agent.command, &self.side_path()).is_none()
-                        && !Path::new(&agent.command).is_file()
+                    // An ACP agent's command is a command line: its first word is the program.
+                    let program = if agent.like == crate::agents::ACP.1 {
+                        let words = crate::acp::split_command(&agent.command);
+                        words.into_iter().next().unwrap_or_default()
+                    } else {
+                        agent.command.clone()
+                    };
+                    crate::ask::find(&program, &self.side_path()).is_none()
+                        && !Path::new(&program).is_file()
                 })
                 .map(|agent| agent.command.clone())
                 .collect();
@@ -29134,9 +29487,8 @@ impl App {
         }
         for (rect, program) in self.agent_form_segments(&form) {
             if rect.contains(x, y) {
-                form.like = crate::agents::AGENTS
-                    .iter()
-                    .position(|(_, p)| *p == program)
+                form.like = crate::agents::likes()
+                    .position(|(_, p)| p == program)
                     .unwrap_or(form.like);
                 self.overlay = Overlay::AgentForm(form);
                 return;
@@ -29201,9 +29553,15 @@ impl App {
         // Whether the command is found, said at the field's end where the words leave room:
         // a runner that isn't on the PATH is offered nowhere.
         let command = form.command.text().trim();
-        let found = !command.is_empty()
-            && (crate::ask::find(command, &self.side_path()).is_some()
-                || Path::new(command).is_file());
+        // An ACP agent's command is a command line, its program the first word.
+        let acp = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1);
+        let program = match crate::acp::split_command(command).into_iter().next() {
+            Some(first) if acp => first,
+            _ => command.to_string(),
+        };
+        let found = !program.is_empty()
+            && (crate::ask::find(&program, &self.side_path()).is_some()
+                || Path::new(&program).is_file());
         let typed = line.x + 1 + command.chars().count() as u16;
         let tag = "on PATH";
         if found && typed + 2 + (tag.chars().count() as u16) < line.right() {
@@ -29222,7 +29580,7 @@ impl App {
             ..base
         };
         for (rect, program) in self.agent_form_segments(form) {
-            let picked = crate::agents::AGENTS[form.like].1 == program;
+            let picked = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(program);
             let name = crate::agents::display_name(program);
             // Each a choice on a row of its own: outlined, and the picked one washed and
             // ringed in the accent, its ring filled.
@@ -29258,6 +29616,12 @@ impl App {
                 base,
             );
             let end = rect.right().saturating_sub(1);
+            // An ACP agent has no program of its own to name: its row says nothing there.
+            let program = if program == crate::agents::ACP.1 {
+                ""
+            } else {
+                program
+            };
             let program_cells = program.chars().count() as u16;
             let words = Style {
                 bold: picked,
@@ -29287,7 +29651,11 @@ impl App {
             f32::from(left),
             left,
             below,
-            "Its marks, hooks and how a session resumes come from this agent.",
+            if crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1) {
+                "Cellix speaks the Agent Client Protocol to it, in a tab of its own."
+            } else {
+                "Its marks, hooks and how a session resumes come from this agent."
+            },
             dim,
             right,
             AGENT_FORM_LABEL,
@@ -39310,6 +39678,96 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.paste_picture(&png, "image/png");
         let count = fs::read_dir(&folder).unwrap().count();
         assert_eq!(count, 4, "three pictures and the .gitignore");
+    }
+
+    /// Over SSH a picture copied on the person's computer comes as the terminal's paste, as
+    /// Desktop, Ghostty and kitty send it: it's kept on this machine, in the project, and the
+    /// agent in front gets its path here, never one on the person's computer.
+    #[test]
+    fn over_ssh_a_pasted_picture_is_kept_here_and_pasted_as_its_path() {
+        let (dir, mut app) = project();
+        app.over_ssh = true;
+        session(&mut app, "echo ready; cat");
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        app.paste_picture(&png, "image/png");
+        let folder = dir.path().join(PASTED);
+        let kept: Vec<PathBuf> = fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "png"))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(fs::read(&kept[0]).unwrap(), png, "kept byte for byte");
+        let name = kept[0].file_name().unwrap().to_string_lossy().into_owned();
+        shows(&mut app, &name);
+        let status = screen(&app).row_text(app.size().1 - 1);
+        assert!(status.contains("Pasted a picture, kept as"), "{status}");
+    }
+
+    /// Paste from Clipboard on a comment's card, over SSH. Where the terminal hands its
+    /// clipboard over when asked, as Desktop does, the picture is asked of it, and it comes
+    /// into the comment as a pasted one does. Where it doesn't, as in Ghostty or kitty, it
+    /// says to paste the picture in the terminal, as before.
+    #[test]
+    fn paste_from_clipboard_over_ssh_asks_the_terminal_that_hands_it_over() {
+        let (dir, mut app) = picture_page("words here\n");
+        app.over_ssh = true;
+        let png = fs::read(dir.path().join("plot.png")).unwrap();
+        let draft = |app: &App| app.dock.draft.as_ref().unwrap().text.clone();
+        app.run(Command::AddComment);
+        typed(&mut app, "Like this");
+        let choose_paste = |app: &mut App| {
+            let grid = screen(app);
+            let (_, hint) = find(&grid, "Enter sends.");
+            let x = column_of(&grid, hint - 1, "▣");
+            app.handle(mouse(MouseKind::Left, x, hint - 1));
+            let (x, y) = find(&screen(app), "Paste from");
+            app.handle(mouse(MouseKind::Left, x + 2, y));
+        };
+        // A terminal that doesn't: nothing asked of it, and what to do instead.
+        choose_paste(&mut app);
+        assert!(app.outgoing_terminal.is_empty());
+        let status = screen(&app).row_text(app.size().1 - 1);
+        assert!(
+            status.contains("Over SSH the clipboard here is"),
+            "{status}"
+        );
+        // One that does: it's asked what its clipboard holds, without a paste's password.
+        app.terminal_clipboard = true;
+        choose_paste(&mut app);
+        assert_eq!(
+            app.outgoing_terminal,
+            vec![cellix_term::clipboard::read_request(".", None)]
+        );
+        assert!(app.asking_clipboard());
+        // Holding words and no picture, it says so and reads nothing.
+        assert_eq!(app.clipboard_answered(&["text/plain".to_string()]), None);
+        let status = screen(&app).row_text(app.size().1 - 1);
+        assert!(
+            status.contains("There's no picture on the clipboard"),
+            "{status}"
+        );
+        assert!(!app.asking_clipboard());
+        // Holding a picture beside words, the picture is read, and it comes into the comment.
+        app.outgoing_terminal.clear();
+        choose_paste(&mut app);
+        let types = ["text/plain".to_string(), "image/png".to_string()];
+        assert_eq!(
+            app.clipboard_answered(&types),
+            Some(cellix_term::clipboard::read_request("image/png", None))
+        );
+        app.paste_picture(&png, "image/png");
+        assert!(!app.asking_clipboard());
+        let text = draft(&app);
+        assert!(
+            text.starts_with("Like this .cellix/pasted/pasted-"),
+            "{text}"
+        );
+        let pasted = text.trim_start_matches("Like this ").trim().to_string();
+        assert_eq!(fs::read(dir.path().join(&pasted)).unwrap(), png);
     }
 
     /// A picture gets into a comment as it's written four ways: pasted through the terminal,

@@ -119,6 +119,15 @@ pub fn choose(types: &[String]) -> Option<&str> {
     if let Some(files) = copied_files(types) {
         return text.map(String::as_str).or(Some(files));
     }
+    text.map(String::as_str).or_else(|| picture(types))
+}
+
+/// The picture of what's offered, PNG first, for a read that wants only a picture, as Paste
+/// from Clipboard does. None when the clipboard holds files, whose picture is their icon.
+pub fn picture(types: &[String]) -> Option<&str> {
+    if copied_files(types).is_some() {
+        return None;
+    }
     let picture = [
         "image/png",
         "image/jpeg",
@@ -129,7 +138,7 @@ pub fn choose(types: &[String]) -> Option<&str> {
     .iter()
     .find_map(|want| types.iter().find(|t| t == want));
     let any_picture = types.iter().find(|t| t.starts_with("image/"));
-    text.or(picture).or(any_picture).map(String::as_str)
+    picture.or(any_picture).map(String::as_str)
 }
 
 /// When the clipboard holds files copied in a file manager (a Finder copy, say), the kind
@@ -302,6 +311,13 @@ mod tests {
         // A Mac screenshot can be only TIFF.
         assert_eq!(choose(&types(&["image/tiff"])), Some("image/tiff"));
         assert_eq!(choose(&types(&["text/html"])), None);
+        // A read for a picture only passes text over, and a file's icon.
+        assert_eq!(
+            picture(&types(&["text/plain", "image/tiff", "image/png"])),
+            Some("image/png")
+        );
+        assert_eq!(picture(&types(&["text/plain"])), None);
+        assert_eq!(picture(&types(&["text/uri-list", "image/tiff"])), None);
     }
 
     /// A Finder copy of a picture, as Ghostty (its NSPasteboard mapping) and kitty (its Cocoa

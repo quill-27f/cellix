@@ -216,6 +216,8 @@ Usage: cellix [--wait] [files]
                             Sets the form under way, renames, or removes one
   cellix todo describe <N|id|text> <description…>
                             What it's about, as Markdown; N is its number, 12 or #12
+  cellix todo owner <N|id|text> <name|you>
+                            Who answers for it: the agent it's given to, or you
   cellix todo list [--json]
                             What is left, as words or JSON
   cellix harness --help     Preview and validate a project harness
@@ -290,13 +292,16 @@ fn plan(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (verdict, text) = reply.split_once(' ').unwrap_or((&reply, "null"));
-    let text: Option<String> = serde_json::from_str(text).unwrap_or(None);
-    match verdict {
+    let (verdict, text, handed) = cellix_agent::plan_answer(&reply);
+    match verdict.as_str() {
         "approve" => {
             println!("Approved.");
             if let Some(text) = text {
                 println!("The reviewer edited the plan to read:\n{text}");
+            }
+            // Its steps went to the harness's roles: what went where, and not to do them too.
+            if let Some(handed) = handed {
+                println!("{handed}");
             }
             ExitCode::SUCCESS
         }
@@ -499,6 +504,7 @@ Usage: cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active
        cellix todo active <N|id|text> <text>
        cellix todo edit <N|id|text> <new text>
        cellix todo describe <N|id|text> <description…>
+       cellix todo owner <N|id|text> <name|you>    who answers for it
        cellix todo rm <N|id|text>
        cellix todo list [--json]
 A to-do is named by its number (12 or #12), its id, or its words exactly.
@@ -753,6 +759,13 @@ fn todo(args: &[&str]) -> ExitCode {
         },
         ["describe", key, text @ ..] => match found(key) {
             Some(id) => todos::describe(&root, &id, &text.join(" ")),
+            None => {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            }
+        },
+        ["owner", key, name @ ..] if !name.is_empty() => match found(key) {
+            Some(id) => todos::own(&root, &id, &name.join(" ")),
             None => {
                 eprintln!("cellix todo: no to-do matches {key:?}");
                 return ExitCode::FAILURE;
@@ -1448,6 +1461,36 @@ fn print_project(project: &cellix_review::compass::Project, seen: Option<u64>) {
     }
 }
 
+/// Where this Cellix was started with a thin PATH, as launchd and a command run over SSH give,
+/// and nothing that started it asked the login shell for its: asks it, once, and runs with
+/// what it says merged in, and says in `shell_path::VAR` what came of it, for what it starts
+/// and for where agents are listed (`cellix::shell_path`).
+#[cfg(unix)]
+fn take_shell_path() {
+    use cellix::shell_path;
+    let path = std::env::var_os("PATH");
+    let said = std::env::var_os(shell_path::VAR);
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let shell = shell_path::login_shell();
+    let wanted = shell_path::wanted(
+        (path.as_deref(), said.as_deref()),
+        home.as_deref(),
+        own.as_deref(),
+        &shell,
+        shell_path::WAIT,
+    );
+    if let Some((path, said)) = wanted {
+        // SAFETY: called first in main, before any other thread exists.
+        unsafe {
+            std::env::set_var("PATH", path);
+            std::env::set_var(shell_path::VAR, said);
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // Settings and the agents' folders are found under HOME, which Windows sets only inside
     // Git Bash. Elsewhere it's the profile folder, which is where the agents keep theirs.
@@ -1478,6 +1521,8 @@ fn main() -> ExitCode {
             };
         }
         ["workspace-broker", root] => {
+            #[cfg(unix)]
+            take_shell_path();
             cellix::apart::take_label();
             let ran = cellix::broker::run(std::path::Path::new(root));
             cellix::apart::release();
@@ -1619,6 +1664,12 @@ fn main() -> ExitCode {
         _ => None,
     };
     let embedded = desktop.is_some();
+    // Desktop's Cellix, here or over SSH, finds and starts agents with the PATH the person's
+    // terminal has, which neither Finder nor a command run over SSH gives it.
+    #[cfg(unix)]
+    if embedded {
+        take_shell_path();
+    }
     if let Some((theme, folder, runtime)) = desktop {
         if !matches!(theme, "dark" | "light" | "auto") || !std::path::Path::new(folder).is_dir() {
             eprint!("\x1b]777;cellix;1;missing\x1b\\");

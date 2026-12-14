@@ -1,5 +1,6 @@
 //! Each view owns a PTY and a VT state machine. Bytes and replies never cross generations.
 mod console;
+mod pictures;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
 use alacritty_terminal::{
     event::{Event as Signal, EventListener, WindowSize},
@@ -354,6 +355,7 @@ pub struct Terminal {
     login: Option<crate::credentials::ConsoleLogin>,
     console_starting: bool,
     closing_compass: Option<(std::time::Instant, u8)>,
+    opening_compass: Option<std::time::Instant>,
     session: Option<Session>,
     screen: Term<Events>,
     events: Receiver<Signal>,
@@ -368,6 +370,10 @@ pub struct Terminal {
     find: Option<String>,
     found: bool,
     client: bool,
+    /// Cellix runs on this computer, so a file copied here is at its path there too.
+    local: bool,
+    /// Pictures pasted into Cellix, as paste events (OSC 5522).
+    paste_events: pictures::PasteEvents,
     sent_theme: Option<bool>,
     // Something came back on this connection since it was (re)started, so
     // the screen is its own and not the last one's.
@@ -415,6 +421,7 @@ impl Terminal {
                 | Profile::Vitrine { .. }
                 | Profile::RemoteCommand { .. }
         );
+        let local = matches!(profile, Profile::Local { .. });
         let recovery = Recovery::new(profile, identity);
         Self {
             pixels: client && use_pixels,
@@ -427,6 +434,7 @@ impl Terminal {
             login: None,
             console_starting: false,
             closing_compass: None,
+            opening_compass: None,
             screen,
             events,
             size,
@@ -441,6 +449,8 @@ impl Terminal {
             find: None,
             found: true,
             client,
+            local,
+            paste_events: Default::default(),
             sent_theme: None,
             heard: false,
             exited_cleanly: false,
@@ -506,6 +516,7 @@ impl Terminal {
         self.console = Default::default();
         self.console_starting = false;
         self.closing_compass = None;
+        self.opening_compass = None;
         self.sent_theme = None;
         self.fresh = false;
         self.inbox.partial.clear();
@@ -541,8 +552,11 @@ impl Terminal {
     }
     pub(super) fn set_compass(&mut self, open: bool) {
         self.closing_compass = None;
+        self.opening_compass = None;
         if self.compass_state().is_some() {
-            if !open {
+            if open {
+                self.opening_compass = Some(std::time::Instant::now());
+            } else {
                 self.closing_compass = Some((std::time::Instant::now(), 3));
             }
             let code = if open { b"\x1b[103;8u" } else { b"\x1b[117;8u" };
@@ -719,13 +733,89 @@ impl Terminal {
     }
     pub fn paste(&mut self, ctx: &Context) {
         if self.writable() {
-            match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-                Ok(s) => self.paste_text(&s),
-                Err(_) => self.warning = Some("Clipboard has no readable text".into()),
-            }
+            let copied = if self.client {
+                pictures::copied()
+            } else {
+                pictures::copied_text()
+            };
+            self.paste_copied(copied);
             ctx.request_repaint();
             self.focus = true;
         }
+    }
+    /// Pastes what the clipboard holds. Text goes as text. A picture goes to Cellix as a paste
+    /// event, as Ghostty and kitty send one, so it reaches Cellix over SSH too, where it's kept
+    /// in the project and pasted as its path. Files copied in Finder are pasted by their paths
+    /// where Cellix is on this computer; elsewhere those paths are nothing, so the pictures
+    /// among them are read here and sent as pictures, and the banner says what stayed.
+    fn paste_copied(&mut self, copied: pictures::Copied) {
+        use pictures::Copied;
+        match copied {
+            Copied::Text(text) => self.paste_text(&text),
+            Copied::Nothing => {
+                self.warning = Some("The clipboard has nothing to paste".into());
+            }
+            Copied::Picture(picture) => self.paste_pictures(vec![picture]),
+            Copied::Files(paths) if self.local || !self.client => {
+                let escaped: Vec<String> = paths
+                    .iter()
+                    .map(|path| pictures::shell_escaped(&path.display().to_string()))
+                    .collect();
+                self.paste_text(&escaped.join(" "));
+            }
+            Copied::Files(paths) => {
+                let mut sent = Vec::new();
+                let mut skipped = Vec::new();
+                for path in &paths {
+                    match pictures::picture_file(path) {
+                        Ok(picture) => sent.push(picture),
+                        Err(why) => skipped.push(why),
+                    }
+                }
+                self.paste_pictures(sent);
+                if let Some(said) = pictures::skipped_message(&skipped) {
+                    self.warning = Some(said);
+                }
+            }
+        }
+    }
+    fn paste_pictures(&mut self, pictures: Vec<pictures::Picture>) {
+        if pictures.is_empty() {
+            return;
+        }
+        if !(self.client && self.paste_events.on) {
+            self.warning = Some(if self.client {
+                "This Cellix can't take a pasted picture: update Cellix on that machine".into()
+            } else {
+                "Only text pastes into this terminal".into()
+            });
+            return;
+        }
+        if self.writable() {
+            self.screen.scroll_display(Scroll::Bottom);
+            let wire = self.paste_events.paste(pictures);
+            self.send(wire);
+        }
+    }
+    /// Takes paste events' questions out of what a Cellix client wrote, and answers them:
+    /// whether they're on offer, and reads of a picture pasted or asked for.
+    fn take_paste_events(&mut self, data: Vec<u8>) -> Vec<u8> {
+        if !self.client {
+            return data;
+        }
+        let (data, heard) = self.paste_events.filter(&data);
+        for heard in heard {
+            let reply = match heard {
+                pictures::Heard::Asked => self.paste_events.mode_reply(),
+                pictures::Heard::Read { password, mime } => self.paste_events.read(
+                    password.as_deref(),
+                    &mime,
+                    pictures::copied_picture_only,
+                ),
+            };
+            self.send(reply);
+        }
+        data
     }
     fn paste_text(&mut self, text: &str) {
         let bracket = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
@@ -761,6 +851,7 @@ impl Terminal {
             match output {
                 Ok(Output::Data(data)) => {
                     self.heard = true;
+                    let data = self.take_paste_events(data);
                     if let Some(login) = &mut self.login {
                         login.observe(&data);
                     }
@@ -867,6 +958,21 @@ impl Terminal {
                     self.closing_compass = Some((std::time::Instant::now(), left - 1));
                 }
                 ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+        // Showing is explicit too, so it's repeated until the editor shows the
+        // projects layer: one show the editor wasn't ready for (an open dialog,
+        // a busy moment) would otherwise leave Desktop's Compass waiting on it.
+        if let Some(sent) = self.opening_compass {
+            match self.compass_state() {
+                Some(true) | None => self.opening_compass = None,
+                Some(false) => {
+                    if sent.elapsed() >= Duration::from_millis(300) {
+                        self.send(b"\x1b[103;8u".to_vec());
+                        self.opening_compass = Some(std::time::Instant::now());
+                    }
+                    ctx.request_repaint_after(Duration::from_millis(300));
+                }
             }
         }
         // Only a verified Cellix client accepts terminal background reports.
@@ -1424,7 +1530,29 @@ impl Terminal {
         match event {
             Event::Copy if focused => self.copy(ctx),
             Event::Cut if focused && self.client => self.request_copy(b"\x18"),
-            Event::Paste(text) if focused => self.paste_text(&text),
+            Event::Paste(text) if focused => {
+                // A Finder copy's text is only the files' names: what's pasted is the files.
+                let files = if self.client && self.paste_events.on {
+                    pictures::copied_files()
+                } else {
+                    Vec::new()
+                };
+                self.paste_copied(if files.is_empty() {
+                    pictures::Copied::Text(text)
+                } else {
+                    pictures::Copied::Files(files)
+                });
+            }
+            Event::PasteImage(image) if focused => {
+                // Read again for its exact bytes; what egui read is the fallback.
+                let picture = pictures::copied_picture().or_else(|| pictures::from_image(&image));
+                match picture {
+                    Some(picture) => self.paste_pictures(vec![picture]),
+                    None => {
+                        self.warning = Some("The picture on the clipboard couldn't be read".into());
+                    }
+                }
+            }
             Event::Ime(egui::ImeEvent::Commit(s)) | Event::Text(s) if focused => {
                 self.input(s.into_bytes())
             }
@@ -1449,6 +1577,10 @@ impl Terminal {
                 pressed,
                 modifiers,
             } if hovered && rect.contains(pos) => {
+                if pressed {
+                    // What Paste from Clipboard's read without a password is answered by.
+                    self.paste_events.pressed = Some(std::time::Instant::now());
+                }
                 if mouse
                     && (!modifiers.shift || self.graphics.visible())
                     && self.recovery.input_enabled()
@@ -2070,6 +2202,142 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
     term.disconnect();
 }
 
+/// A picture copied on this computer and pasted into Cellix on another machine, over SSH,
+/// arrives there as a picture, as Ghostty and kitty send one: kept in that project's pasted
+/// folder byte for byte. A Finder copy of a picture file goes the same way, read here, since
+/// its path there is nothing; a copied file that isn't a picture stays, and the banner says so.
+/// The far machine is the real CLI with an SSH server's variable set, so it reads the clipboard
+/// only from the terminal, and the clipboard is a stand-in, never this machine's own.
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("far project");
+    std::fs::create_dir(&project).unwrap();
+    let cli = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    let mut term = Terminal::pending(
+        Profile::Ssh {
+            alias: "far".into(),
+            keepalive: 15,
+            directory: project.display().to_string(),
+            theme: "dark".into(),
+        },
+        None,
+        false,
+    );
+    let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+        panic!("no transport")
+    };
+    let mut command = Command::new(&cli);
+    command
+        .args(["--desktop", "dark"])
+        .arg(&project)
+        .current_dir(dir.path())
+        .env("SSH_CONNECTION", "192.0.2.10 50000 192.0.2.20 22");
+    term.act(Some(Action::Launch {
+        generation,
+        command,
+    }));
+    let ctx = Context::default();
+    let area = Rect::from_min_size(pos2(0., 0.), vec2(900., 600.));
+    let cell = vec2(9., 18.);
+    let tick = |term: &mut Terminal| {
+        term.tick(&ctx);
+        thread::sleep(Duration::from_millis(10));
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !(term.live() && term.paste_events.on) {
+        tick(&mut term);
+        assert!(
+            std::time::Instant::now() < end,
+            "Cellix never turned paste events on: {}",
+            term.diagnostics()
+        );
+    }
+    let pasted = project.join(".cellix/pasted");
+    let kept = |want: &[u8]| {
+        std::fs::read_dir(&pasted)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                entry.path().extension().is_some_and(|e| e == "png")
+                    && std::fs::read(entry.path()).is_ok_and(|bytes| bytes == want)
+            })
+    };
+    let wait_for = |term: &mut Terminal, want: &[u8], what: &str| {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while !kept(want) {
+            tick(term);
+            assert!(
+                std::time::Instant::now() < end,
+                "{what} never arrived: {}",
+                term.diagnostics()
+            );
+        }
+    };
+    let picture = |width: u32, shade: u8| {
+        let mut bytes = Vec::new();
+        let mut encoder = ::png::Encoder::new(&mut bytes, width, 2);
+        encoder.set_color(::png::ColorType::Rgba);
+        encoder.set_depth(::png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![shade; width as usize * 2 * 4])
+            .unwrap();
+        writer.finish().unwrap();
+        bytes
+    };
+    // A screenshot copied: egui hands over the picture, which is read again for its bytes.
+    let shot = picture(5, 90);
+    pictures::CLIPBOARD.with(|c| {
+        *c.borrow_mut() = (
+            Vec::new(),
+            Some(pictures::Picture {
+                mime: "image/png",
+                bytes: shot.clone(),
+            }),
+        )
+    });
+    let image = egui::ColorImage::filled([5, 2], Color32::GRAY);
+    let paste_image = Event::PasteImage(std::sync::Arc::new(image));
+    term.event(&ctx, paste_image, area, cell, true, true);
+    wait_for(&mut term, &shot, "the copied screenshot");
+    // A picture file and a PDF copied in Finder: egui hands over only their names.
+    let local = tempfile::tempdir().unwrap();
+    let file = picture(7, 200);
+    std::fs::write(local.path().join("my shot.png"), &file).unwrap();
+    std::fs::write(local.path().join("notes.pdf"), b"%PDF-1.7\n").unwrap();
+    let copied = vec![
+        local.path().join("my shot.png"),
+        local.path().join("notes.pdf"),
+    ];
+    pictures::CLIPBOARD.with(|c| *c.borrow_mut() = (copied, None));
+    term.event(
+        &ctx,
+        Event::Paste("my shot.png\nnotes.pdf".into()),
+        area,
+        cell,
+        true,
+        true,
+    );
+    wait_for(&mut term, &file, "the copied picture file");
+    assert_eq!(
+        term.warning.as_deref(),
+        Some("notes.pdf isn't a picture: only pictures paste onto that machine")
+    );
+    let names: Vec<String> = std::fs::read_dir(&pasted)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(!names.iter().any(|n| n.contains("notes")), "{names:?}");
+    term.disconnect();
+}
+
 #[test]
 #[cfg(unix)]
 fn notice_rows_keep_eight_pixels_and_line_up_with_the_grid() {
@@ -2557,6 +2825,12 @@ impl Terminal {
     }
 
     pub(super) fn silent_client(state: &str) -> Self {
+        Self::stand_in(state, "sleep 30", "")
+    }
+
+    /// A client that announces itself and `state`, then runs `then`, which
+    /// has `$2` as `more`.
+    pub(super) fn stand_in(state: &str, then: &str, more: &str) -> Self {
         let mut term = Self::pending(
             Profile::Vitrine {
                 picker: false,
@@ -2574,7 +2848,8 @@ impl Terminal {
         let mut command = Command::new("/bin/sh");
         command.args([
             "-c",
-            r#"
+            &format!(
+                r#"
 stty -echo -icanon min 1
 printf '\033]777;cellix;1;console\033\\Linux login: '
 IFS= read -r user
@@ -2583,10 +2858,12 @@ IFS= read -r line
 printf '\033]777;cellix;1;ready;1234567890abcdef1234567890abcdef\033\\'
 printf '\033]777;cellix;1;inbox;[]\033\\'
 printf '\033]777;cellix;1;state;%s\033\\' "$1"
-sleep 30
-"#,
+{then}
+"#
+            ),
             "stand-in",
             state,
+            more,
         ]);
         term.act(Some(Action::Launch {
             generation,
@@ -3171,7 +3448,10 @@ exec "$HOME/cellix" "$@"
         None,
         false,
     );
-    wait(&mut first, "Getting Started");
+    // Start's own row: an empty window always shows it, where the walkthrough's
+    // foot (its Getting Started guide) falls below a terminal this short once
+    // the agents found are listed under its first step.
+    wait(&mut first, "Start an Agent");
     palette(&mut first, "Open Codex");
     wait(&mut first, "fixture-agent-");
     let started = std::fs::read_to_string(home.join("starts")).unwrap();
@@ -3194,7 +3474,7 @@ exec "$HOME/cellix" "$@"
     let fresh = home.join("fresh");
     std::fs::create_dir(&fresh).unwrap();
     let mut next = Terminal::with_pixels(local(fresh), None, false);
-    wait(&mut next, "Getting Started");
+    wait(&mut next, "Start an Agent");
     palette(&mut next, "List Agents");
     wait(&mut next, "Claude Code");
     wait(&mut next, "Codex");
@@ -3202,4 +3482,38 @@ exec "$HOME/cellix" "$@"
     wait(&mut next, "fixture-agent-");
     std::fs::write(home.join("done"), "").unwrap();
     next.disconnect();
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn compass_asks_again_until_the_editor_shows_it() {
+    // An editor that lets the first show go by, as one that wasn't ready for it
+    // does, and shows Compass on the next. Nothing else Desktop sends has a `u`.
+    let shown =
+        r#"{"compass":true,"can_keep":false,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#;
+    let mut term = Terminal::stand_in(
+        r#"{"compass":false,"can_keep":false,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#,
+        r#"n=0
+while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+    [ "$c" = u ] || continue
+    n=$((n + 1))
+    [ "$n" -ge 2 ] && printf '\033]777;cellix;1;state;%s\033\\' "$2"
+done"#,
+        shown,
+    );
+    let ctx = Context::default();
+    assert_eq!(term.compass_state(), Some(false));
+    term.set_compass(true);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while term.compass_state() != Some(true) {
+        term.tick(&ctx);
+        assert!(
+            std::time::Instant::now() < end,
+            "Compass was asked for once"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Shown, it isn't asked for again.
+    assert!(term.opening_compass.is_none());
+    term.disconnect();
 }

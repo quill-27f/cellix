@@ -1412,6 +1412,50 @@ def agent_tabs(scratch):
         shutil.rmtree(cache, ignore_errors=True)
 
 
+def acp_scenes(scratch):
+    """An agent that speaks the Agent Client Protocol, added as the person's own agent and
+    started from the Agents tab: its conversation, drawn by Cellix, mid-turn, asking with its
+    card, after a turn, and ended. The agent is the tests' stand-in, speaking JSON-RPC over its
+    standard input and output, which reads and asks to edit the project's README."""
+    settings = f"{HOME}/.config/cellix/settings.json"
+    os.makedirs(os.path.dirname(settings), exist_ok=True)
+    try:
+        with open(settings) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
+    fake = os.path.join(here, "..", "..", "crates", "cellix", "tests", "fixtures", "fake_acp.py")
+    fake = os.path.realpath(fake)
+    kept["agents"] = [{"name": "Fake ACP", "command": f"python3 -I {fake}", "like": "acp"}]
+    with open(settings, "w") as f:
+        json.dump(kept, f)
+    env = {"FAKE_ACP_FILE": PAGE_FILE}
+    start = [*LIST_AGENTS, ["until", "Fake ACP"], ["click", *ON("Fake ACP")],
+             ["until", "Enter to send"], ["wait", 0.4]]
+    asked = [*start, ["keys", "What does the README say?\r"], ["until", "Done."], ["wait", 0.4]]
+    scenes = [
+        ("253-acp-ready", start, {}),
+        ("253-acp-turn", asked, {}),
+        ("253-acp-turn-light", asked, {"background": "eff1f5"}),
+        ("253-acp-turn-cells", asked, {"env": {**env, "CELLIX_TIER": "cells"}}),
+        ("253-acp-working", [*start, ["keys", "a slow one\r"], ["until", "Think for a long"],
+                             ["wait", 0.4]], {}),
+        ("253-acp-asking", [*start, ["keys", "please edit it\r"], ["until", "wants to"],
+                            ["wait", 0.4]], {}),
+        ("253-acp-ended", [*start, ["keys", "die\r"], ["until", "Start Again"], ["wait", 0.4]], {}),
+        ("253-acp-narrow", asked, {"size": "96x40"}),
+    ]
+    for name, steps, extra in scenes:
+        shoot(name, steps, CODE_FILE, size=extra.get("size", "150x44"),
+              env=extra.get("env", env), background=extra.get("background", DARK))
+    # Its Edit in Settings › Integrations: the dialog with ACP agent picked, and what that means.
+    edit = [*command("Open Settings", F1), ["until", "Changes apply"], ["click", ["Integrations"]],
+            ["wheel", 40, 20, 40], ["wait", 0.8], ["until", "Fake ACP"],
+            ["click", ["Edit", 1, 0, -1]], ["until", "Works like"], ["wait", 0.6]]
+    shoot("253-acp-edit-agent", edit, CODE_FILE, size="150x44", expect="Agent Client Protocol")
+    forget_setting("agents")
+
+
 def side_pane_left(scratch):
     """Settings' Side pane on Left: the pane at the window's left, then the sidebar, then the
     file, for someone used to the chat on the left. Kept for the machine, with an
@@ -2727,6 +2771,8 @@ def compass_scenes(scratch):
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+             "298-manage-harness-settings", "299-manage-harness-settings-72",
+             "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2905,7 +2951,10 @@ def compass_scenes(scratch):
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
-                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned"}:
+                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+                                              "298-manage-harness-settings", "299-manage-harness-settings-72",
+                                              "310-plan-steps-fan-out", "311-manage-harness-plan-steps",
+                                              "312-manage-harness-assign-team"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2974,10 +3023,10 @@ def approved_brief_scene(scratch, brief):
     # Manage harness with nothing pinned yet: Team says to tell the lead what to do once it's
     # open, and To assign that pinned to-dos show there to assign.
     manage = [*command("Harness: Manage project"), ["until", "Manage warehouse"], ["until", "HOW IT'S GOING"]]
-    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "None pinned yet"]],
-          cwd=root, size="150x44", expect="None pinned yet")
-    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "None pinned yet"]],
-          cwd=root, size="72x44", expect="None pinned yet")
+    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "Nothing to give out yet"]],
+          cwd=root, size="150x44", expect="Nothing to give out yet")
+    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "Nothing to give out yet"]],
+          cwd=root, size="72x44", expect="Nothing to give out yet")
     # A to-do pinned to the approved revision, for Manage harness's To assign. Written as
     # `cellix todo add` writes it: the project isn't a repository for the CLI to find.
     with open(os.path.join(root, ".cellix", "todos.jsonl"), "a") as log:
@@ -2999,16 +3048,23 @@ def approved_brief_scene(scratch, brief):
     for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40"),
                         ("264-manage-harness-72", "72x44")]:
         shoot(scene, manage, cwd=root, size=size, expect="Manage warehouse")
+    # Harness settings unfolded under Now, Team and how it's going: Pause, who leads, what
+    # roles open in, the agents it can use, replace or remove.
+    unfolded = [*manage, ["click", *ON("HARNESS SETTINGS")], ["until", "WHO LEADS"]]
+    for scene, size in [("298-manage-harness-settings", "150x44"), ("299-manage-harness-settings-72", "72x44")]:
+        shoot(scene, [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 6], ["until", "AGENTS IT CAN USE"],
+                      ["wait", 0.4]], cwd=root, size=size, expect="WHO LEADS")
     shoot("263-manage-harness-pause-ask",
-          [*manage, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
+          [*unfolded, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
            ["keys", "Waiting on the ledger export"], ["until", "ledger export"], ["wait", 0.4]],
           cwd=root, size="150x44", expect="Pause warehouse?")
     shoot("265-manage-harness-ask-72",
-          [*manage, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
+          [*unfolded, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
            ["keys", "Codex is over its limit"], ["until", "over its limit"], ["wait", 0.4]],
           cwd=root, size="72x44", expect="Move the lead from")
-    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the Tester
-    # (the lead itself would start through the broker), then Assign… asks who takes the to-do.
+    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the
+    # Reviewer, a role of the person's own (the lead itself would start through the broker),
+    # then Give asks who takes the to-do.
     # The stand-in sleeps a while and ends, so no session stays for the scenes after.
     tools = f"{scratch}/assign-bin"
     os.makedirs(tools, exist_ok=True)
@@ -3017,10 +3073,17 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexec sleep 20\n")
         os.chmod(f"{tools}/{program}", 0o755)
     shoot("269-manage-harness-assign-ask",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
            ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
+          expect="Give “Reconcile")
+    # Give's question with Team picked in place of Subagents: the line above it says what
+    # that changes. Taken before the to-do is given out, below.
+    shoot("312-manage-harness-assign-team",
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
+           ["click", *ON("Team")], ["wait", 0.6]],
           cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
           expect="Give “Reconcile")
     # Its button pressed: the to-do goes to the lead's stand-in, the question goes, and what it
@@ -3034,15 +3097,47 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexec sleep 60\n")
         os.chmod(f"{told}/{program}", 0o755)
     shoot("297-manage-harness-assigned",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
-           ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
+           ["click", *FOOT("Give")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{told}:{os.environ['PATH']}"},
           expect="Gave “Reconcile")
-    # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
-    # doesn't start, and Team says so under its button with what to do; the Tester, ticked
-    # beside it, isn't opened without it.
+    # An approved plan's steps given out to the roles at once. The Reviewer and the Tester open
+    # from Team, each by its Open in, stand-ins that say they're idle as an agent's hooks would; a plan whose steps
+    # say which wait on which comes from `cellix plan`, and its bar says what approving does,
+    # with the choice of subagents or a team. Approved, Manage harness says which tab holds
+    # which step, and that 1 and 3 started together.
+    idle = f"{scratch}/fan-out-bin"
+    os.makedirs(idle, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{idle}/{program}", "w") as f:
+            # Said again every second, as a word said before its tab is named goes unheard.
+            f.write("#!/bin/sh\nfor _ in $(seq 120); do printf '\\033]7501;state=idle\\033\\\\'; "
+                    "sleep 1; done\n")
+        os.chmod(f"{idle}/{program}", 0o755)
+    plan = f"{scratch}/csv-export-plan.md"
+    with open(plan, "w") as f:
+        f.write("# Plan: CSV export\n\nPeople want their invoices in a spreadsheet.\n\n## Steps\n\n"
+                "1. Add the export in src/export.rs.\n"
+                "2. Write the tests for the export. After step 1.\n"
+                "3. Review the README's usage section for the export. Independent of the others.\n"
+                "4. Review the whole change. Depends on 2 and 3.\n")
+    planned = [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer"],
+               ["click", *ON("Open in Codex")], ["until", "Opened Tester"], ["click", *FOOT("Close")],
+               ["gone", "Manage warehouse"],
+               # In the background, holding none of the step's pipes: it waits for the answer.
+               ["run", f"cd '{root}'; '{os.path.abspath(binary)}' plan '{plan}' </dev/null >/dev/null 2>&1 &"],
+               ["until", "Approving starts"]]
+    shoot("310-plan-steps-fan-out", [*planned, ["wait", 0.4]], cwd=root, size="150x44",
+          env={"PATH": f"{idle}:{os.environ['PATH']}"}, expect="Approving starts steps 1 and 3")
+    shoot("311-manage-harness-plan-steps",
+          [*planned, ["click", *ON("Approve")], ["gone", "Approving starts"],
+           *command("Harness: Manage project"), ["until", "Manage warehouse"],
+           ["until", "Step 1 · Tester tab"], ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{idle}:{os.environ['PATH']}"},
+          expect="started together")
+    # Start the lead with a Codex that can't say how it's signed in: the lead doesn't start,
+    # and Now says so, with why, Retry and the other agent to start it in.
     failing = f"{scratch}/lead-fails-bin"
     os.makedirs(failing, exist_ok=True)
     for program in ("claude", "codex"):
@@ -3050,13 +3145,13 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(f"{failing}/{program}", 0o755)
     shoot("296-manage-harness-lead-failed",
-          [*manage, ["click", *ON("Tester")], ["until", "Open 2 sessions"],
-           ["click", *ON("Open 2 sessions")], ["until", "The lead didn't start"], ["wait", 0.4]],
+          [*manage, ["click", *ON("Start the lead")], ["until", "failed to start"], ["until", "Retry"],
+           ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{failing}:{os.environ['PATH']}"},
-          expect="The lead didn't start")
+          expect="failed to start")
     # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
     # Asked only: confirming takes off the harness the scenes after these use.
-    ended = [*manage, ["wheel", *ON("HOW IT'S GOING"), 12], ["until", "Remove…"], ["wait", 0.4]]
+    ended = [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 20], ["until", "Remove…"], ["wait", 0.4]]
     shoot("266-manage-harness-start-over", ended, cwd=root, size="150x44", expect="REPLACE OR REMOVE")
     shoot("267-manage-harness-start-over-ask",
           [*ended, ["click", *ON("Replace…")], ["until", "Replace warehouse's"],
@@ -3080,8 +3175,98 @@ def approved_brief_scene(scratch, brief):
     confirm(["approve"], "approve")
     for scene, size in [("252-compass-schedule-work", "155x46"), ("253-compass-schedule-narrow", "100x40")]:
         shoot(scene, [*brief, ["until", "Approved objective"], ["wheel", *ON("Project brief"), 20],
-                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Schedule selected"]],
-              cwd=root, size=size, expect="Schedule work")
+                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Add as to-dos"]],
+              cwd=root, size=size, expect="Give to")
+
+
+def agent_worktrees(scratch):
+    """An agent in a worktree of its own: the Agents tab's box under START, ticked; Codex
+    started from START on `agent/codex`, its tab and its row saying so (its hook, run from the
+    worktree, reaches the window); Review with its files under its name and branch; its whole
+    branch read, with Merge once each file has been; and Discard…'s question. A stand-in Codex
+    on PATH writes one file and changes another, as an agent would, and waits. Each scene has
+    a project of its own, since starting one makes a worktree beside it."""
+    fake = f"{scratch}/worktree-bin"
+    os.makedirs(fake, exist_ok=True)
+    with open(f"{fake}/codex", "w") as f:
+        f.write("#!/bin/sh\n"
+                "printf 'def tax(total):\\n    return total * 0.2\\n' > tax.py\n"
+                "printf 'def total(items):\\n    return sum(i.price for i in items)\\n' > cart.py\n"
+                "printf '{\"session_id\":\"cx-wt\",\"cwd\":\"%s\"}' \"$PWD\" | "
+                f"'{binary}' hook --agent Codex session-start > /dev/null 2>&1\n"
+                "printf 'Codex is working on the tax rules\\n'\nexec sleep 300\n")
+    os.chmod(f"{fake}/codex", 0o755)
+    env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+
+    def fresh(n, ticked=True):
+        """A project, its box ticked already where the scene isn't of ticking it: a scene
+        taken again would clear it."""
+        root = f"{scratch}/agent-worktree-{n}/shop"
+        os.makedirs(root)
+        with open(f"{root}/cart.py", "w") as f:
+            f.write("def total(items):\n    return sum(items)\n")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "First")
+        if ticked:
+            os.makedirs(f"{root}/.cellix")
+            with open(f"{root}/.cellix/worktrees.json", "w") as f:
+                f.write('{"own_worktree": true, "agents": []}')
+        return root
+
+    box = [*LIST_AGENTS, ["until", "Each in its own worktree"], ["click", *ON("Each in its own worktree")],
+           ["until", "☑"]]
+    shoot("310-agent-worktree-box", [*box, ["wait", 0.4]], "cart.py", cwd=fresh(1, False), env=env)
+    started = [*LIST_AGENTS, ["until", "☑"], ["click", *ON("Codex")], ["until", "tax rules"]]
+    shoot("311-agent-worktree-tab", [*started, *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.4]], "cart.py",
+          cwd=fresh(2), env=env, size="150x44")
+    # Review, the pane put away so its list has room: the agent's files under its name.
+    review = [*started, *command("Toggle Side Pane"), *command("Git: Review Changes"),
+              ["until", "Codex · agent/codex"]]
+    shoot("312-agent-worktree-review", [*review, ["wait", 0.4]], "cart.py", cwd=fresh(3), env=env,
+          size="150x44")
+    branch = [*review, ["click", *ON("cart.py", 1, 0, -1)], ["until", "IN ITS WORKTREE"],
+              ["until", "to read before merging"]]
+    shoot("313-agent-worktree-branch", [*branch, ["wait", 0.4]], "cart.py", cwd=fresh(4), env=env,
+          size="150x44")
+    read = [*branch, ["click", *ON("tax.py", 1, 0, -1)], ["until", "Merge into main"]]
+    shoot("314-agent-worktree-merge", [*read, ["move", *ON("Merge into main")], ["wait", 0.4]], "cart.py",
+          cwd=fresh(5), env=env, size="150x44")
+    shoot("315-agent-worktree-discard", [*read, ["click", *ON("Discard…")], ["until", "Discard Codex"],
+                                         ["wait", 0.4]], "cart.py", cwd=fresh(6), env=env, size="150x44")
+
+
+def agent_clashes(scratch):
+    """Two agents meeting on a port: a stand-in Claude Code serves on a real port, a stand-in
+    Codex starts its dev server on the same one. Cellix's own look names both and the port on
+    the bar, on each one's row in the Agents list, and in Notifications."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    fake = f"{scratch}/clash-bin"
+    os.makedirs(fake, exist_ok=True)
+    stand_ins = {
+        "claude": ("", "server.py", f"import socket,time; s=socket.socket(); s.bind((\"127.0.0.1\",{port})); "
+                   "s.listen(); time.sleep(300)", "Serving the shop"),
+        "codex": ("--agent Codex ", f"dev.py --port {port}", "import time; time.sleep(300)", "Starting the dev server"),
+    }
+    for name, (agent, args, code, said) in stand_ins.items():
+        with open(f"{fake}/{name}", "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"python3 -c '{code}' {args} &\n"
+                    "printf '{\"session_id\":\"cl-%s\",\"cwd\":\"%s\"}' \"$$\" \"$PWD\" | "
+                    f"'{binary}' hook {agent}session-start > /dev/null 2>&1\n"
+                    f"printf '{said}\\n'\nwait\n")
+        os.chmod(f"{fake}/{name}", 0o755)
+    env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+    both = [*command("Open Claude Code"), ["until", "Serving the shop"],
+            *command("Open Codex"), ["until", "Starting the dev server"], ["wait", 8]]
+    shoot("316-agent-clash-bar", [*both, ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+    shoot("317-agent-clash-row", [*both, *LIST_AGENTS, ["until", "which Claude Code holds"], ["wait", 0.4]], CODE_FILE,
+          env=env, size="150x44")
+    shoot("318-agent-clash-inbox", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
+                                    ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
 
 
 def agents_roles(binary, scratch, code_file, note_file):
@@ -3563,6 +3748,7 @@ with tempfile.TemporaryDirectory() as made:
     install_card(scratch)
     transcripts(scratch)
     agent_tabs(scratch)
+    acp_scenes(scratch)
     stop_and_resume(scratch)
     side_pane_left(scratch)
     agent_names(scratch)
@@ -3706,6 +3892,17 @@ with tempfile.TemporaryDirectory() as made:
     shoot("14-agents", [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4],
                         *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.5]], CODE_FILE,
           env={"PATH": f"{agents_bin}:{os.environ['PATH']}"})
+    # No agent on PATH, and the login shell's PATH couldn't be read: Start says what it looked
+    # for and where, and why the list may be short. 0.36.0 said "No agents turned on" in
+    # Desktop opened from the Dock, where the terminal ran Claude Code and Codex.
+    thin = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CELLIX_SHELL_PATH": "failed: /bin/zsh didn't answer in 5 seconds"}
+    none_found = [*LIST_AGENTS, ["until", "No claude"], ["wait", 0.4]]
+    shoot("14-agents-none-found", none_found, CODE_FILE, env=thin)
+    shoot("14-agents-none-found-hover", [*none_found, ["move", *ON("No claude")], ["wait", 0.4]],
+          CODE_FILE, env=thin)
+    shoot("14-agents-none-found-light", none_found, CODE_FILE, env=thin, background="eff1f5")
+    shoot("14-agents-none-found-cells", none_found, CODE_FILE, env={**thin, "CELLIX_TIER": "cells"})
     # Replay old agent colours in a pane whose new theme is the opposite.
     # Include the blanks on either side of the text, as in a restored composer.
     for variant, background, panel, ink in [
@@ -3756,6 +3953,8 @@ with tempfile.TemporaryDirectory() as made:
     shoot("14-worktree-menu", [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
                                ["until", "Remove Worktree"], ["move", *ON("Remove Worktree")], ["wait", 0.4]],
           "README.md", cwd=shop)
+    agent_worktrees(scratch)
+    agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
     # Interface size: everything Cellix draws a step larger or smaller than the terminal's.
@@ -4882,6 +5081,15 @@ with tempfile.TemporaryDirectory() as made:
     shoot("161-todos-drawer", [*LIST_AGENTS, *command("Show To-dos"), ["wait", 0.5]], CODE_FILE,
           size="100x30", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
+    # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
+    # and with a harness its lead and roles (to-do #58).
+    seed_todos()
+    shoot("160-todos-give", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
+                             ["until", "Give"], ["wait", 0.4]], CODE_FILE, cellix=True, expect="Give")
+    seed_todos()
+    shoot("160-todos-give-menu", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
+                                  ["until", "Give"], ["click", *ON("▾", 1, 0, -1)], ["until", "NEW"], ["wait", 0.4]],
+          CODE_FILE, cellix=True, expect="NEW")
     seed_todos()
     shoot("163-todos-light", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE, cellix=True,
           background="eff1f5")
@@ -5011,8 +5219,8 @@ with tempfile.TemporaryDirectory() as made:
               "PLAN.md", cwd=research, size="150x44", expect="A reviewer who didn't write it agrees")
     shoot("238-workspace-harness-choice",
           [*command("Open Folder as a Workspace"), ["until", "Folder or path"],
-           ["keys", "./new-harness-project"], ["until", "set up a project harness"]],
-          CODE_FILE, cwd=ROOT, size="100x36", expect="set up a project harness")
+           ["keys", "./new-harness-project"], ["until", "Set up a project harness"]],
+          CODE_FILE, cwd=ROOT, size="100x36", expect="Set up a project harness")
     adopt = os.path.join(scratch, "adoption-example")
     os.makedirs(adopt, exist_ok=True)
     with open(os.path.join(adopt, "AGENTS.md"), "w") as instructions:

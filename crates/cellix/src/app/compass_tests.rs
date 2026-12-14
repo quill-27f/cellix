@@ -3652,7 +3652,7 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
         "Findings",
         "Recommendations",
         "Checked",
-        "Request work",
+        "Give to",
     ] {
         assert!(grid.text().contains(words), "{words:?}:\n{}", grid.text());
     }
@@ -3660,10 +3660,7 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
     let grid = screen(&app);
     let selected = app.compass_page.as_ref().unwrap().brief.selected.len();
     assert!(selected >= 1, "{}", grid.text());
-    assert!(
-        grid.text()
-            .contains(&format!("Request selected ({selected})"))
-    );
+    assert!(grid.text().contains(&format!("Add as to-dos ({selected})")));
     assert!(cellix_review::todos::list(dir.path()).is_empty());
 
     let contract_action = app
@@ -3798,26 +3795,19 @@ fn a_recommendation_row_is_a_box_one_button_and_more() {
             .map(|(rect, _)| *rect)
             .unwrap_or_else(|| panic!("no {hit:?}"))
     };
-    let request = at(&crate::compass_view::Hit::BriefAction(
-        rec.id.clone(),
-        crate::compass_view::BriefAction::Request,
-    ));
+    let request = at(&crate::compass_view::Hit::BriefGive(rec.id.clone()));
     let more = at(&crate::compass_view::Hit::BriefExpand(rec.id.clone()));
     assert_eq!(request.y, more.y, "one button and More on one row");
     let buttons = grid.row_text(more.y);
     assert!(
-        buttons.contains("Request work") && buttons.contains("More"),
+        buttons.contains("Give to") && buttons.contains("More"),
         "{buttons}"
     );
     // The box picks it.
     let pick = at(&crate::compass_view::Hit::BriefSelect(rec.id.clone()));
     click(&mut app, (pick.x, pick.y));
     let grid = screen(&app);
-    assert!(
-        grid.text().contains("Request selected (1)"),
-        "{}",
-        grid.text()
-    );
+    assert!(grid.text().contains("Add as to-dos (1)"), "{}", grid.text());
     assert!(
         grid.row_text(pick.y).contains('☑'),
         "{}",
@@ -3830,6 +3820,7 @@ fn a_recommendation_row_is_a_box_one_button_and_more() {
     let text = grid.text();
     for words in [
         "Less",
+        "Add as a to-do",
         "Not now",
         "Not useful",
         "Discuss",
@@ -3902,7 +3893,7 @@ fn compass_brief_opens_requested_work_in_the_native_todo_editor() {
     // Brief: put away, the Brief has it.
     app.run(Command::ToggleSidebar);
     let grid = until(&mut app, "showed recommendations", |t| {
-        t.contains("Request work")
+        t.contains("Give to")
     });
     let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
     let rec = app.compass.briefs[&root].recommendations[0].clone();
@@ -4000,7 +3991,7 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     ] {
         assert!(text.contains(label), "{label:?} missing:\n{text}");
     }
-    for label in ["Request work", "Select all", "Discuss", "Not useful"] {
+    for label in ["Give to", "Select all", "Discuss", "Not useful"] {
         assert!(
             !text.contains(label),
             "{label:?} visible in preview:\n{text}"
@@ -4872,3 +4863,103 @@ fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
 
 #[cfg(test)]
 mod standing;
+
+/// A message on the bar beside Compass's "N need you" runs out of room at 100 columns. It is
+/// cut at a word with an ellipsis, never mid-word with a cell gone from inside it, and the
+/// Compass item stays whole beside it rather than being drawn over (the PTY tests showed
+/// "open the pic ure and copy it" with a decision waiting).
+#[test]
+fn a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis() {
+    let (_dir, spaces) = tracked_window((100, 30));
+    let message = "Saved the screenshot to the folder, open the picture and copy it into the report before the review starts";
+    spaces.app().say(message);
+    let grid = window_screen(&spaces);
+    let row = grid.row_text(spaces.app().size().1 - 1);
+    assert!(row.contains("1 needs you"), "{row}");
+    let (before, after) = row
+        .split_once('…')
+        .unwrap_or_else(|| panic!("no ellipsis: {row}"));
+    // The Compass item stands whole after the cut, and nothing of the message is past it.
+    let compass = spaces.app().status_compass().expect("Compass's item");
+    assert!(
+        after.contains("Compass") && !after.contains("the report"),
+        "{row}"
+    );
+    assert!(row.chars().count() > usize::from(compass.0), "{row}");
+    let said = before
+        .split_once("main")
+        .map_or(before, |(_, rest)| rest)
+        .trim();
+    let words: Vec<&str> = message.split(' ').collect();
+    let kept: Vec<&str> = said.split(' ').filter(|w| !w.is_empty()).collect();
+    assert!(kept.len() >= 4, "most of the room is used: {row}");
+    assert!(!kept.is_empty() && kept.len() < words.len(), "{row}");
+    assert!(
+        kept.iter().zip(&words).all(|(a, b)| a == b),
+        "whole words, none with a cell gone: {row}"
+    );
+}
+
+/// A recommendation's one main action is Give (to-do #58): one press makes it the to-do
+/// `brief-<id>` and gives it to the default agent, a new one here, which starts with it as its
+/// first prompt; the to-do is then in progress with that agent as its owner. Request work and
+/// Schedule work are gone, and More holds Add as a to-do.
+#[cfg(unix)]
+#[test]
+fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
+    use super::start::tests::{heard, stand_in};
+    let dir = project();
+    let proposal =
+        crate::harness::preview("Ship offline sync", &["engineering"], &[], None).unwrap();
+    crate::harness::save(dir.path(), &proposal).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (180, 70));
+    app.agents.pretend_installed(&["codex"]);
+    let file = stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "showed recommendations", |t| {
+        t.contains("Define a measurable outcome")
+    });
+    let text = grid.text();
+    assert!(text.contains("[Give to Codex ▾]"), "{text}");
+    for gone in ["Request work", "Schedule work"] {
+        assert!(!text.contains(gone), "{gone:?}:\n{text}");
+    }
+    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let rec = app.compass.briefs[&root]
+        .recommendations
+        .iter()
+        .find(|r| r.title == "Define a measurable outcome")
+        .unwrap()
+        .clone();
+    // Its to-do, as Compass makes it on Add as a to-do: what Compass writes is kept to the
+    // person's own tracking, which tests leave alone, so it's written here as that does.
+    let id = format!("brief-{}", rec.id);
+    cellix_review::todos::add_as(
+        &root,
+        &id,
+        cellix_review::todos::New {
+            text: &rec.title,
+            source: "compass-brief",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    app.todos.reload(&root);
+    let spots = app.compass_page_spots().0;
+    let (give, _) = spots
+        .iter()
+        .find(|(_, h)| h == &crate::compass_view::Hit::BriefGive(rec.id.clone()))
+        .expect("its Give");
+    click(&mut app, (give.x + 1, give.y));
+    let said = heard(&mut app, &file);
+    assert_eq!(app.dock.sessions.len(), 1, "a new Codex");
+    assert!(said.contains("Define a measurable outcome"), "{said}");
+    let item = cellix_review::todos::list(&root)
+        .into_iter()
+        .find(|item| item.id == id)
+        .expect("the recommendation's to-do");
+    assert_eq!(item.state, cellix_review::todos::State::Doing);
+    assert_eq!(item.owner, app.dock.session_label(0));
+}

@@ -315,6 +315,17 @@
   "160-reading-width-wide-table-light": {
     "'•' right of a line": 2
   },
+  "160-todos": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "160-todos-give": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "160-todos-give-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'pub fn new(limit: usize) -> Self {' right of a line": 2,
+    "'}' right of a line": 3
+  },
   "161-reading-width-across": {
     "'•' right of a line": 7
   },
@@ -348,6 +359,17 @@
     "ink at 1856x1408 above a line": 0,
     "ink at 3328x1568 above a line": 3,
     "ink at 3328x1568 below a line": 0
+  },
+  "164-todo-dialog": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'Priority' above a line": 4,
+    "'Priority' below a line": 2
+  },
+  "169-todo-dialog-narrow": {
+    "'Delete' right of a line": 0,
+    "'Priority' above a line": 3,
+    "'Priority' below a line": 2,
+    "'▾' left of a line": 0
   },
   "17-settings-integrations": {
     "'Integrations' above a line": 5,
@@ -413,7 +435,7 @@
     "'Search settings' above a line": 4
   },
   "17c-edit-agent": {
-    "'Add Agent' above a line": 5,
+    "'Cursor CLI cursor-agent' above a line": 5,
     "'Integrations' above a line": 5,
     "'Search settings' above a line": 4,
     "'Works like' below a line": 6,
@@ -479,6 +501,9 @@
     "'escorem a ca' right of a line": 1,
     "'☐Checkth spnd ap' left of a line": 0
   },
+  "235-compass-brief-engineering": {
+    "'Catch up with an agent' above a line": 5
+  },
   "24-light-page": {
     "'•' right of a line": 0
   },
@@ -513,6 +538,9 @@
     "'/// Refuses work once' left of a line": 4,
     "'pub struct Queue<T> {' left of a line": 4
   },
+  "252-compass-schedule-work": {
+    "'Catch up with an agent' above a line": 5
+  },
   "252-layout-settings": {
     "'13 settings ×' above a line": 5,
     "'Ctrl+Alt+L' above a line": 7,
@@ -520,6 +548,20 @@
     "'Ctrl+Alt+Shift+L' above a line": 7,
     "'Ctrl+Alt+Shift+L' below a line": 5,
     "'Right' above a line": 4
+  },
+  "253-acp-asking": {
+    "'◍ ◎' below a line": 4
+  },
+  "253-acp-edit-agent": {
+    "'Command' above a line": 5,
+    "'Cursor CLI cursor-agent' above a line": 4,
+    "'Integrations' above a line": 5,
+    "'Search settings' above a line": 4,
+    "'○ C' below a line": 7,
+    "'○ O' below a line": 7,
+    "'○ ↖' below a line": 6,
+    "'○ ✦' below a line": 7,
+    "'○ ⬡' below a line": 7
   },
   "253-layout-agents-narrow": {
     "'main ●' above a line": 5,
@@ -549,6 +591,11 @@
     "'og tags' above a line": 5,
     "'queue.' above a line": 7
   },
+  "254-project-harness-management": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
   "255-layout-empty-pane": {
     "'main ●' above a line": 5,
     "'main ●' below a line": 6
@@ -559,9 +606,43 @@
     "'main ●' above a line": 5,
     "'main ●' below a line": 6
   },
+  "255-project-harness-management-narrow": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
   "26-light-settings": {
     "'Right' above a line": 4,
     "'Search settings' above a line": 4
+  },
+  "263-manage-harness-pause-ask": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "264-manage-harness-72": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "265-manage-harness-ask-72": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "266-manage-harness-start-over": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "267-manage-harness-start-over-ask": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "268-manage-harness-remove-ask-72": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "269-manage-harness-assign-ask": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
   },
   "27-hover-rail": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
@@ -575,6 +656,16 @@
   },
   "27-sidebar-narrow-hover": {
     "'QUEUE main' below a line": 0
+  },
+  "270-manage-harness-nothing-pinned": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "271-manage-harness-nothing-pinned-72": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
   },
   "28-hover-tree": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
@@ -632,6 +723,22 @@
   "295-side-pane-left-settings": {
     "'Search settings' above a line": 4
   },
+  "296-manage-harness-lead-failed": {
+    "'Lead failed' above a line": 5,
+    "'Lead failed' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "297-manage-harness-assigned": {
+    "'Working' above a line": 1,
+    "'Working' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "298-manage-harness-settings": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "299-manage-harness-settings-72": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
   "30-hover-menu": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
     "'/// Returned when the q' left of a line": 4
@@ -640,6 +747,29 @@
     "''t outrun its c' left of a line": 1,
     "'•' above a line": 4,
     "'▪ .gitignore' above a line": 5
+  },
+  "310-plan-steps-fan-out": {
+    "'◍ ◎' below a line": 4,
+    "ink at 576x224 right of a line": 7
+  },
+  "311-manage-harness-plan-steps": {
+    "'Working' above a line": 1,
+    "'Working' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "312-manage-harness-assign-team": {
+    "'Not started' above a line": 5,
+    "'Not started' below a line": 5,
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "313-agent-worktree-branch": {
+    "'return sum(i.price for i in items)' right of a line": 2
+  },
+  "316-agent-clash-bar": {
+    "'◍ ◎' below a line": 4
+  },
+  "317-agent-clash-row": {
+    "'◍ ◎' below a line": 4
   },
   "32-hover-toolbar": {
     "'•' right of a line": 0

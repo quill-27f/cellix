@@ -522,8 +522,14 @@ fn a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end() {
 
     // The person's Cellix goes, as when a connection drops, and the program ends with only
     // the watcher there: it hears the end, but the host stays for the person to see it.
+    // A dropped receiver only closes its connection when the next output reaches it, so the
+    // watcher types a line first and hears it back: by then the person's side has gone. The
+    // program ends 100 ms after `end`, and a person still counted as there would have heard
+    // it and let the host go: that was the flake on a loaded machine.
     drop(person);
     drop(held);
+    broker.keys().unwrap().write_all(b"ping\n").unwrap();
+    read_until(&watched, "got ping");
     broker.keys().unwrap().write_all(b"end\n").unwrap();
     read_until(&watched, "got end");
     over.recv_timeout(Duration::from_secs(5)).unwrap();

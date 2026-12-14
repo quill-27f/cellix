@@ -68,6 +68,22 @@ pub const AGENTS: [(&str, &str); 7] = [
     ("Cursor CLI", "cursor-agent"),
     ("Kiro CLI", "kiro-cli"),
 ];
+/// What the person's own agent works like when it speaks the Agent Client Protocol, and the
+/// word kept for that in its `like`: Cellix talks to it over the protocol in a tab of its
+/// own (`acp.rs`) rather than running it in a terminal.
+pub const ACP: (&str, &str) = ("ACP agent", "acp");
+
+/// What an agent the person added can work like, in the order the Add Agent dialog lists
+/// them: Cellix's own agents, then any that speaks the Agent Client Protocol.
+pub fn likes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    AGENTS.iter().copied().chain([ACP])
+}
+
+/// Whether an agent offered speaks the Agent Client Protocol.
+pub fn speaks_acp(offered: &Offered) -> bool {
+    offered.like == ACP.1
+}
+
 /// The name of an agent's tab for the name its hooks give it: Gemini CLI's say "Gemini",
 /// Copilot CLI's "Copilot", Cursor's "Cursor" and Kiro CLI's "Kiro".
 pub fn tab_name(agent: &str) -> &str {
@@ -143,6 +159,9 @@ pub fn mark_of(kind: &str) -> (Icon, &'static str) {
 
 /// What the panel calls a program.
 pub fn display_name(program: &str) -> &'static str {
+    if program == ACP.1 {
+        return ACP.0;
+    }
     let named = AGENTS.iter().find(|(_, p)| *p == program);
     named.map_or(SHELL.0, |(name, _)| name)
 }
@@ -204,7 +223,15 @@ pub enum Hit {
     NewRole,
     /// The harness's row: setting one up, or managing the one approved.
     Harness,
+    /// The box that says whether an agent started here gets a worktree of its own.
+    OwnWorktree,
+    /// Words to copy for a report: what Cellix looked for agents in, and where.
+    Copy(String),
 }
+
+/// What the box under START says, and under it what that means.
+pub const OWN_WORKTREE: &str = "Each in its own worktree";
+const OWN_WORKTREE_NOTE: &str = "A branch of its own, merged back after review";
 
 /// What the HARNESS group says of the project's approved harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,6 +305,24 @@ fn note_row(grid: &mut Grid, (x, right): (u16, u16), y: u16, note: &str, style: 
     let from = grid.painted_so_far();
     grid.label_at(x as f32, x, y, note, style, right, DETAIL_SIZE);
     grid.lift_since(from, NOTE_LIFT);
+}
+
+/// What the end of the row saying no agent was found offers: a press copies it.
+const COPY: &str = "copy";
+
+/// `text` as it fits in `cells` at `font`: whole, or cut with a "…" where it ends.
+fn fit(text: &str, cells: f32, measure: &dyn Measure, font: Font) -> String {
+    if measure.width(text, font) <= cells {
+        return text.to_string();
+    }
+    let mut kept: Vec<char> = text.chars().collect();
+    while kept.pop().is_some() {
+        let cut = format!("{}…", kept.iter().collect::<String>().trim_end());
+        if measure.width(&cut, font) <= cells {
+            return cut;
+        }
+    }
+    "…".to_string()
 }
 
 /// One agent in the list: its program's mark, its name, how long since what it's doing
@@ -452,12 +497,18 @@ enum Line {
     /// Nothing to start but the terminal: every agent is off or uninstalled, and this says
     /// where to turn them on.
     NoneOn,
+    /// No agent Cellix knows is on PATH: what it looked for and where, which a press copies.
+    NoneFound,
+    /// The login shell's PATH couldn't be read, so agents it alone has may be missing.
+    ShellNote,
     /// An index into `roles`.
     Role(usize),
     /// The row that makes a new role, after the roles.
     NewRole,
     /// The harness: one to set up, or the one approved, to manage.
     Harness,
+    /// Whether an agent started here gets a worktree of its own, ticked or not.
+    OwnWorktree,
     /// How much of its context an agent has used and what its session took in and gave out,
     /// by its index in the rows' order.
     Usage(usize),
@@ -532,6 +583,12 @@ pub struct Agents {
     /// Tests say which agents are installed, rather than whatever this machine has.
     #[cfg(test)]
     pretend: Option<Vec<&'static str>>,
+    /// And what PATH and `shell_path::VAR` say, rather than this process's.
+    #[cfg(test)]
+    pretend_env: Option<(String, Option<String>)>,
+    /// What looking for agents has to say beyond who's there: whether the login shell's PATH
+    /// couldn't be read, and where no agent Cellix knows was found, where it looked.
+    looked: Looked,
     /// When an agent here last finished its turn, until one starts working again.
     pub finished: Option<std::time::Instant>,
     /// Docked beside a chat: short how-to, and one row for each agent.
@@ -547,6 +604,9 @@ pub struct Agents {
     /// What each session's workers are asking and haven't been answered, by session id: who
     /// asked, and what. Its agent needs the person while any of these waits.
     asking: std::collections::HashMap<String, Vec<(String, String)>>,
+    /// Whether an agent started from the list gets a worktree and branch of its own, as the
+    /// project says; None outside a repository, where there's no box to tick.
+    pub own_worktree: Option<bool>,
 }
 
 /// Whether a process is still there.
@@ -873,13 +933,24 @@ impl Agents {
             let (terminal, agents): (Vec<_>, Vec<_>) =
                 self.installed.iter().enumerate().partition(shell);
             lines.extend(terminal.iter().map(|(index, _)| Line::Start(*index)));
-            if agents.is_empty() {
+            if agents.is_empty() && self.looked.none_found.is_some() {
+                lines.push(Line::NoneFound);
+            } else if agents.is_empty() {
                 lines.push(Line::NoneOn);
             } else {
                 if !terminal.is_empty() {
                     lines.push(Line::Rule);
                 }
                 lines.extend(agents.iter().map(|(index, _)| Line::Start(*index)));
+                // Whether what's started here works apart, under what it applies to,
+                // apart from them by a rule: it is a choice, not one more thing to start.
+                if self.own_worktree.is_some() {
+                    lines.extend([Line::Rule, Line::OwnWorktree]);
+                }
+            }
+            // Said where the agents are, not left to look like none are installed.
+            if self.looked.shell_failed.is_some() {
+                lines.push(Line::ShellNote);
             }
         }
         // Roles start agents too, so they come next, with where each lives, and a row that
@@ -947,6 +1018,13 @@ impl Agents {
                     Line::Role(index) => Some(Hit::Role(index)),
                     Line::NewRole => Some(Hit::NewRole),
                     Line::Harness => Some(Hit::Harness),
+                    Line::OwnWorktree => Some(Hit::OwnWorktree),
+                    Line::NoneFound => {
+                        let path = std::env::var("PATH").unwrap_or_default();
+                        #[cfg(test)]
+                        let path = (self.pretend_env.as_ref()).map_or(path, |(p, _)| p.clone());
+                        Some(Hit::Copy(self.looked_for(&path)))
+                    }
                     _ => None,
                 };
             }
@@ -968,7 +1046,8 @@ impl Agents {
             Line::Tree(_) if self.worktrees.len() > 1 => 2,
             // What a role is for, under its name, where it says.
             Line::Role(index) if !self.role_note(*index).is_empty() => 2,
-            Line::Harness => 2,
+            Line::Harness | Line::OwnWorktree => 2,
+            Line::ShellNote => 2,
             _ => 1,
         }
     }
@@ -1091,8 +1170,12 @@ impl Agents {
                     let (icon, color) = mark(&offered.like, theme);
                     let fallback = crate::toolbar::fallback(icon);
                     grid.glyph(side as f32, y, icon, color, fallback, theme.sidebar);
+                    // An ACP agent's command is a whole command line, which would push its
+                    // name off the row: it says what it speaks instead.
                     let shown = if offered.program == SHELL.1 {
                         "shell"
+                    } else if speaks_acp(offered) {
+                        "ACP"
                     } else {
                         &offered.program
                     };
@@ -1121,6 +1204,14 @@ impl Agents {
                     let row = (y, rows, hovered);
                     self.draw_harness(grid, (area, end), row, (measure, theme));
                 }
+                Line::OwnWorktree => {
+                    if hovered {
+                        let wash = band(row);
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    let on = self.own_worktree == Some(true);
+                    self.draw_own_worktree(grid, area, (y, rows), on, (measure, theme));
+                }
                 Line::NewRole => {
                     if hovered {
                         let wash = band(row);
@@ -1130,6 +1221,53 @@ impl Agents {
                     // page is the tree's bullet; then what it does.
                     grid.glyph(side as f32, y, Icon::File, dim.fg, "+", theme.sidebar);
                     grid.label(side + 2, y, NEW_ROLE, theme.sidebar, area.right());
+                }
+                Line::NoneFound => {
+                    if hovered {
+                        let wash = band(row);
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    // What was looked for and where, in the notes' grey, as the fact the
+                    // section has to tell; cut with a "…" where the rows' ends end, and
+                    // "copy" at its end where Terminal's says "shell": a press copies it
+                    // whole, for a report.
+                    let path = self.looked.none_found.as_deref().unwrap_or_default();
+                    let words = format!("No claude, codex or other agent in {path}");
+                    let right = area.right().saturating_sub(2);
+                    let font = Font {
+                        size: DETAIL_SIZE,
+                        ..Font::default()
+                    };
+                    let wide = measure.width(COPY, font).ceil() as u16;
+                    let stop = right.saturating_sub(wide + 2).max(side + 3);
+                    let room = f32::from(stop - side);
+                    let words = fit(&words, room, measure, Font::default());
+                    grid.label(side, y, &words, dim, stop);
+                    grid.label_right_at(end, right, y, COPY, dim, DETAIL_SIZE);
+                }
+                Line::ShellNote => {
+                    // A warning, in the colour of what's changed, not an error's: agents
+                    // may be missing. Its consequence under it, as close as a role's note.
+                    let note = Style {
+                        fg: theme.warning(),
+                        ..theme.sidebar
+                    };
+                    let right = area.right().saturating_sub(2);
+                    let (first, second) = crate::shell_path::NOTE
+                        .split_once(": ")
+                        .unwrap_or((crate::shell_path::NOTE, ""));
+                    if rows > 1 {
+                        grid.label_at(side as f32, side, y, first, note, right, DETAIL_SIZE);
+                        let mut letters = second.chars();
+                        let second: String = (letters.next().into_iter())
+                            .flat_map(char::to_uppercase)
+                            .chain(letters)
+                            .collect();
+                        note_row(grid, (side, right), y + 1, &second, dim);
+                    } else {
+                        let all = crate::shell_path::NOTE;
+                        grid.label_at(side as f32, side, y, all, note, right, DETAIL_SIZE);
+                    }
                 }
                 Line::NoneOn => {
                     // Small and quiet, as a hint is, naming where the switches are.
@@ -1277,6 +1415,54 @@ impl Agents {
         if rows > 1 {
             let note = self.role_note(index);
             note_row(grid, (side + 2, right), y + 1, &note, dim);
+        }
+    }
+
+    /// The box that gives each agent started here a worktree of its own, where its mark would
+    /// be, its words where an agent's name is, and what it means under them, quietly.
+    fn draw_own_worktree(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        (y, rows): (u16, u16),
+        on: bool,
+        (measure, theme): (&dyn Measure, &Theme),
+    ) {
+        let dim = Style {
+            fg: theme.gutter.fg,
+            ..theme.sidebar
+        };
+        let side = area.x + 2;
+        let right = area.right().saturating_sub(2);
+        let colour = if on { theme.accent } else { theme.gutter.fg };
+        let shown = Style {
+            fg: colour,
+            painted: true,
+            ..theme.sidebar
+        };
+        grid.put_str(side, y, if on { "☑" } else { "☐" }, shown, side + 1);
+        if !measure.in_cells() {
+            // A rounded box a mark's size, as a to-do's is, with a tick in it when it's on.
+            let mark = 16.0 / 37.0;
+            let top = y as f32 + (1.0 - mark) / 2.0;
+            let size = 16.0 / 17.0;
+            grid.panel(
+                Bounds::cells(side as f32, top, size, mark),
+                8,
+                None,
+                Some(colour),
+            );
+            if on {
+                grid.paint.push(Paint::Icon {
+                    bounds: Bounds::cells(side as f32, top, size, mark),
+                    icon: Icon::Check,
+                    color: colour,
+                });
+            }
+        }
+        grid.label(side + 2, y, OWN_WORKTREE, theme.sidebar, right);
+        if rows > 1 {
+            note_row(grid, (side + 2, right), y + 1, OWN_WORKTREE_NOTE, dim);
         }
     }
 
@@ -1468,7 +1654,19 @@ impl Agents {
         disabled: &[String],
         path: &std::ffi::OsString,
     ) {
-        let var = |name: &str| std::env::var(name).ok();
+        #[cfg(test)]
+        let pretend_env = self.pretend_env.clone();
+        let var = |name: &str| {
+            #[cfg(test)]
+            if let Some((path, said)) = &pretend_env {
+                return match name {
+                    "PATH" => Some(path.clone()),
+                    crate::shell_path::VAR => said.clone(),
+                    _ => None,
+                };
+            }
+            std::env::var(name).ok()
+        };
         #[cfg(test)]
         let pretend = self.pretend.clone();
         let found = |program: &str| {
@@ -1478,10 +1676,20 @@ impl Agents {
             }
             integrations::on_path(program, var)
         };
-        let custom_found = |command: &str| {
-            crate::ask::find(command, path).is_some() || Path::new(command).is_file()
+        let custom_found = |command: &str, like: &str| {
+            // An ACP agent's command is a whole command line, `npx -y some-agent --acp`: its
+            // first word is what must be there.
+            let program = if like == ACP.1 {
+                crate::acp::split_command(command)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            } else {
+                command.to_string()
+            };
+            crate::ask::find(&program, path).is_some() || Path::new(&program).is_file()
         };
-        let like_known = |like: &str| AGENTS.iter().any(|(_, program)| *program == like);
+        let like_known = |like: &str| likes().any(|(_, program)| program == like);
         let off = |name: &str| disabled.iter().any(|d| d == name);
         self.installed = AGENTS
             .iter()
@@ -1489,8 +1697,9 @@ impl Agents {
             .filter(|(_, program)| found(program) && !off(program))
             .map(|(name, program)| Offered::built_in(name, program))
             .chain(added.iter().filter_map(|agent| {
-                let known =
-                    like_known(&agent.like) && custom_found(&agent.command) && !off(&agent.name);
+                let known = like_known(&agent.like)
+                    && custom_found(&agent.command, &agent.like)
+                    && !off(&agent.name);
                 known.then(|| Offered {
                     name: if agent.name.is_empty() {
                         agent.command.clone()
@@ -1504,11 +1713,41 @@ impl Agents {
             }))
             .chain([Offered::built_in(SHELL.0, SHELL.1)])
             .collect();
+        // Where none Cellix knows is found, whether turned on or not, where it looked; and
+        // whether the shell's PATH, which most have, was missing from it.
+        let none = !AGENTS.iter().any(|(_, program)| found(program));
+        let path = var("PATH").unwrap_or_default();
+        let home = var("HOME");
+        let said = var(crate::shell_path::VAR);
+        self.looked = Looked {
+            shell_failed: said
+                .as_deref()
+                .and_then(|s| s.strip_prefix(crate::shell_path::FAILED))
+                .map(str::to_string),
+            none_found: none.then(|| shown_path(&path, home.as_deref())),
+        };
+    }
+
+    /// What a press on the row saying no agent was found copies: what Cellix looked for and
+    /// where, whole, for a report.
+    fn looked_for(&self, path: &str) -> String {
+        let programs: Vec<&str> = AGENTS.iter().map(|(_, program)| *program).collect();
+        let mut said = format!("Cellix looked for {} in PATH: {path}", programs.join(", "));
+        if let Some(why) = &self.looked.shell_failed {
+            said.push_str(&format!(". Your shell's PATH couldn't be read ({why})."));
+        }
+        said
     }
 
     /// The agents offered here, as last looked for, with the terminal last.
     pub fn installed_agents(&self) -> &[Offered] {
         &self.installed
+    }
+
+    /// Says what PATH and `shell_path::VAR` hold when agents are next looked for.
+    #[cfg(test)]
+    pub fn pretend_env(&mut self, path: &str, said: Option<&str>) {
+        self.pretend_env = Some((path.to_string(), said.map(str::to_string)));
     }
 
     /// Says which agents count as installed from now on, whatever this machine has.
@@ -1517,6 +1756,34 @@ impl Agents {
         self.pretend = Some(programs.to_vec());
         self.look_for_agents(&[], &[], &std::ffi::OsString::new());
     }
+}
+
+/// What looking for agents found to say beyond who's there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Looked {
+    /// The login shell's PATH couldn't be read, so agents it alone has are missing.
+    shell_failed: Option<String>,
+    /// No agent Cellix knows is on PATH: the PATH looked in.
+    none_found: Option<String>,
+}
+
+/// PATH as a person reads it: the home folder as `~`.
+fn shown_path(path: &str, home: Option<&str>) -> String {
+    std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| {
+            let text = dir.display().to_string();
+            match home
+                .filter(|h| h.len() > 1)
+                .and_then(|h| text.strip_prefix(h))
+            {
+                Some("") => "~".to_string(),
+                Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+                _ => text,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 /// One agent's row: its program's mark, its name, and at the row's end how long since what

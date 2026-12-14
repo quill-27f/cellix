@@ -16,10 +16,10 @@ use crate::setup_page::Hit;
 
 /// A home folder of the test's own for what this thread approves and tracks, given back as
 /// it was when the test ends.
-struct Home(#[allow(dead_code)] TempDir);
+pub(super) struct Home(#[allow(dead_code)] TempDir);
 
 impl Home {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dunce::canonicalize(dir.path()).unwrap();
         crate::settings::TEST_HOME.with(|home| *home.borrow_mut() = Some(path));
@@ -38,7 +38,7 @@ impl Drop for Home {
 }
 
 /// A project folder, by its real path, as Cellix opens one.
-fn project() -> (TempDir, PathBuf) {
+pub(super) fn project() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path())
         .unwrap()
@@ -48,14 +48,14 @@ fn project() -> (TempDir, PathBuf) {
     (dir, root)
 }
 
-fn screen(app: &App) -> Grid {
+pub(super) fn screen(app: &App) -> Grid {
     let mut grid = Grid::new(app.size().0, app.size().1, app.background());
     app.draw(&mut grid);
     grid
 }
 
 /// Where `words` start on screen, on the first row with them.
-fn place(grid: &Grid, words: &str) -> (u16, u16) {
+pub(super) fn place(grid: &Grid, words: &str) -> (u16, u16) {
     let y = (0..grid.height())
         .find(|y| grid.row_text(*y).contains(words))
         .unwrap_or_else(|| panic!("{words:?} isn't drawn:\n{}", grid.text()));
@@ -65,7 +65,7 @@ fn place(grid: &Grid, words: &str) -> (u16, u16) {
 }
 
 /// Where `words` are on the row that also has `row`.
-fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
+pub(super) fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
     let (_, y) = place(grid, row);
     let text = grid.row_text(y);
     let at = text
@@ -74,7 +74,7 @@ fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
     (text[..at].chars().count() as u16, y)
 }
 
-fn click(app: &mut App, (x, y): (u16, u16)) {
+pub(super) fn click(app: &mut App, (x, y): (u16, u16)) {
     for kind in [MouseKind::Left, MouseKind::Up] {
         app.handle(Event::Mouse(MouseEvent {
             kind,
@@ -88,9 +88,35 @@ fn click(app: &mut App, (x, y): (u16, u16)) {
 }
 
 /// Presses what shows `words`, a column into them.
-fn press(app: &mut App, words: &str) {
+pub(super) fn press(app: &mut App, words: &str) {
     let (x, y) = place(&screen(app), words);
     click(app, (x + 1, y));
+}
+
+/// Unfolds Manage harness's settings: Pause, who leads, what roles open in, the agents it
+/// can use, replace or remove.
+pub(super) fn unfold(app: &mut App) {
+    if !app.setup_page.as_ref().unwrap().settings_open {
+        press(app, "HARNESS SETTINGS");
+    }
+}
+
+/// Where `words` start on the first row after `heading` with them.
+fn place_after(grid: &Grid, heading: &str, words: &str) -> (u16, u16) {
+    on_row_after(grid, heading, words, words)
+}
+
+/// Where `words` are on the first row after `heading` that also has `row`.
+fn on_row_after(grid: &Grid, heading: &str, row: &str, words: &str) -> (u16, u16) {
+    let (_, top) = place(grid, heading);
+    let y = (top + 1..grid.height())
+        .find(|y| grid.row_text(*y).contains(row))
+        .unwrap_or_else(|| panic!("no {row:?} after {heading:?}:\n{}", grid.text()));
+    let text = grid.row_text(y);
+    let at = text
+        .find(words)
+        .unwrap_or_else(|| panic!("{words:?} isn't on the row of {row:?}: {text}"));
+    (text[..at].chars().count() as u16, y)
 }
 
 fn key(app: &mut App, key: Key) {
@@ -150,6 +176,21 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
         "{}",
         grid.text()
     );
+    // Each choice says what picking it does, in a line under the choices.
+    let text = grid.text();
+    for words in [
+        "Recommended: starts whichever agent is signed in.",
+        "Claude Code: starts Claude Code as the lead.",
+        "Codex: starts Codex as the lead.",
+        "Single lead: one agent, checking its own work.",
+        "Lead + reviewer: starts a second agent to check the lead.",
+        "Lead + designer: starts a designer for the journey.",
+    ] {
+        assert!(
+            text.contains(words),
+            "{words:?} isn't on the Team step:\n{text}"
+        );
+    }
     press(&mut app, "Codex");
     press(&mut app, "Single lead");
     press(&mut app, "[Next]");
@@ -176,6 +217,16 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
         );
     }
     assert!(!text.contains("Reviewer"), "a single lead adds no reviewer");
+    // The Review's choices say what they do as the Team step's do, and the roles' once.
+    assert!(text.contains("Codex: starts Codex as the lead."), "{text}");
+    assert!(
+        text.contains("Lead + reviewer: starts a second agent"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Same as lead uses the lead's agent"),
+        "{text}"
+    );
     // The workflow changes in place, and adds its reviewer, whose agent changes too.
     press(&mut app, "Lead + reviewer");
     let grid = screen(&app);
@@ -589,15 +640,29 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
         "Manage harness",
         "Manage invoice-import",
         // From the sessions: no lead is open, so nothing runs yet.
-        "Not started: open the lead",
+        "Not started",
+        "NOW",
+        "HOW IT'S GOING",
+        "Done 0 of 0",
+        "nothing given out yet",
+        "HARNESS SETTINGS",
+        "Pause, who leads, agents it can use, replace or remove",
+        "[Close]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // The settings are folded until pressed.
+    assert!(!text.contains("[Pause…]"), "{text}");
+    unfold(&mut app);
+    let text = screen(&app).text();
+    for words in [
+        "Not started: start the lead",
         "[Pause…]",
         "WHO LEADS",
         "Claude Code",
         "[Move to Codex…]",
         "AGENTS IT CAN USE",
-        "HOW IT'S GOING",
-        "0 assigned",
-        "[Close]",
+        "REPLACE OR REMOVE",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
@@ -617,7 +682,11 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
     let record = paused.pause_record().expect("paused");
     assert_eq!(record.reason, "Waiting on the ledger export");
     let text = screen(&app).text();
-    for words in ["Paused by you", "[Resume…]", "Waiting on the ledger export"] {
+    for words in [
+        "Paused by you",
+        "[Resume…]",
+        "Paused: Waiting on the ledger export",
+    ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
 
@@ -685,7 +754,7 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
 /// draft beside it, and the record's file in the test's home: what Manage harness's Start
 /// over and Remove harness take away.
 #[cfg(unix)]
-fn approved_with_roles(root: &Path) {
+pub(super) fn approved_with_roles(root: &Path) {
     use crate::harness_revisions::History;
     let mut proposal = harness::preview(
         "Check the calibration",
@@ -734,6 +803,7 @@ fn manage_harness_starts_the_harness_over_from_the_first_screen() {
     fs::write(roles.join("lead.md"), &kept).unwrap();
     let mut app = App::new(root.clone(), (150, 60));
     app.run(Command::ManageProjectHarness);
+    unfold(&mut app);
     let text = screen(&app).text();
     for words in ["REPLACE OR REMOVE", "[Replace…]", "[Remove…]"] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
@@ -806,6 +876,7 @@ fn manage_harness_removes_the_harness() {
     approved_with_roles(&root);
     let mut app = App::new(root.clone(), (150, 60));
     app.run(Command::ManageProjectHarness);
+    unfold(&mut app);
     press(&mut app, "[Remove…]");
     let text = screen(&app).text();
     assert!(text.contains("Remove invoice-import's harness?"), "{text}");
@@ -836,11 +907,12 @@ fn manage_harness_removes_the_harness() {
     );
 }
 
-/// Manage harness's Team opens the harness's roles with one press: the lead and the reviewer
-/// ticked, a role of the person's own not; each role's agent picked beside it and kept; the
-/// press opens those ticked that aren't open, each told its role, a role open already shows
-/// running and isn't opened twice, and the lead starts as the approved harness's lead,
-/// through the broker, not as a tab of its own.
+/// Manage harness's Team lists the harness's roles and the person's own, one row a role with
+/// its agent: a role of the harness's own opens once the lead starts, and one of the person's
+/// has its own Open in, in the agent picked for it under Harness settings, which is kept. The
+/// press opens it told its role, and its row then says what its tab is doing; it isn't opened
+/// twice. Now's Start the lead starts the lead as the approved harness's lead, through the
+/// broker, not as a tab of its own.
 #[cfg(unix)]
 #[test]
 fn manage_harness_opens_the_ticked_roles_with_one_press() {
@@ -855,54 +927,56 @@ fn manage_harness_opens_the_ticked_roles_with_one_press() {
     let text = screen(&app).text();
     for words in [
         "TEAM",
-        "☑ Project lead",
-        "implement, remediate",
-        "☑ Reviewer",
-        "☐ Tester",
-        "[Open 2 sessions]",
+        "Project lead",
+        "Reviewer",
+        "opens once the lead starts",
+        "Tester",
+        "[Open in Claude Code]",
+        "[Start the lead]",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     assert!(!text.contains("Harness Architect"), "{text}");
-    // The lead opens in the agent that leads; the others pick theirs.
+    // The lead's row says its agent, and that it isn't started.
     let grid = screen(&app);
-    let lead_row = grid.row_text(place(&grid, "☑ Project lead").1);
+    let (_, team) = place(&grid, "TEAM");
+    let lead_row = (team..grid.height())
+        .map(|y| grid.row_text(y))
+        .find(|row| row.contains("Project lead"))
+        .unwrap();
     assert!(lead_row.contains("Claude Code"), "{lead_row}");
-    assert!(!lead_row.contains("Codex"), "{lead_row}");
+    assert!(lead_row.contains("not started"), "{lead_row}");
 
-    // Only the reviewer, in Codex.
-    press(&mut app, "☑ Project lead");
-    assert!(screen(&app).text().contains("[Open 1 session]"));
-    let (x, y) = on_row(&screen(&app), "☑ Reviewer", "Codex");
+    // The tester, in Codex, picked under Harness settings and kept for every session.
+    unfold(&mut app);
+    let (x, y) = on_row_after(&screen(&app), "ROLES OPEN IN", "Tester", "Codex");
     click(&mut app, (x + 1, y));
     assert_eq!(
-        app.settings.team_agents.get("reviewer").map(String::as_str),
+        app.settings.team_agents.get("tester").map(String::as_str),
         Some("codex"),
         "kept for every session"
     );
-    press(&mut app, "[Open 1 session]");
+    let (x, y) = on_row(&screen(&app), "Tester", "[Open in Codex]");
+    click(&mut app, (x + 1, y));
     assert_eq!(app.dock.sessions.len(), 1);
     assert_eq!(app.dock.sessions[0].name, "Codex");
     let said = heard(&mut app, &file);
-    assert!(said.contains("the reviewer role"), "told its role: {said}");
+    assert!(said.contains("test"), "told its role: {said}");
     let text = screen(&app).text();
-    assert!(text.contains("Opened Reviewer in Codex."), "{text}");
-    assert!(text.contains("running in Codex"), "{text}");
-    assert!(text.contains("Tick a role to open it"), "{text}");
-    assert!(!text.contains("☑ Reviewer"), "open already: {text}");
-
-    // A role ticked after: only it opens, not the reviewer again.
-    press(&mut app, "☐ Tester");
-    press(&mut app, "[Open 1 session]");
-    assert_eq!(
-        app.dock.sessions.len(),
-        2,
-        "the reviewer wasn't opened twice"
+    assert!(text.contains("Opened Tester in Codex."), "{text}");
+    assert!(!text.contains("[Open in Codex]"), "open already: {text}");
+    let grid = screen(&app);
+    let tester_row = (team..grid.height())
+        .map(|y| grid.row_text(y))
+        .find(|row| row.contains("Tester"))
+        .unwrap();
+    assert!(
+        tester_row.contains("free"),
+        "what its tab does: {tester_row}"
     );
 
     // The lead starts through the broker as the harness's lead, not as a tab of Team's.
-    press(&mut app, "☐ Project lead");
-    press(&mut app, "[Open 1 session]");
+    press(&mut app, "[Start the lead]");
     assert!(
         screen(&app)
             .text()
@@ -921,7 +995,7 @@ fn manage_harness_opens_the_ticked_roles_with_one_press() {
     }
     assert_eq!(
         app.dock.sessions.len(),
-        2,
+        1,
         "no tab of Team's own for the lead"
     );
     let note = &app.setup_page.as_ref().unwrap().team_note;
@@ -945,11 +1019,12 @@ fn lead_answered(app: &mut App) {
     }
 }
 
-/// With the lead ticked, Team starts it first and opens the other roles only once it has: a
-/// lead that doesn't start leaves the reviewer unopened, rather than waiting on work nobody
-/// can give it (the person, 13 December 2026: the lead failed, the reviewer started). Under
-/// the button, where it was pressed, it says the lead didn't start, why, and what to do; the
-/// button stays to try again. Here no broker serves the folder, which is what's said.
+/// Now's Start the lead starts the lead first and opens the harness's other roles only once it
+/// has: a lead that doesn't start leaves the reviewer unopened, rather than waiting on work
+/// nobody can give it (the person, 13 December 2026: the lead failed, the reviewer started).
+/// Now then says the lead failed to start, why and what to do, with Retry the one filled
+/// button and the choice to start it in the other agent beside it. Here no broker serves the
+/// folder, which is what's said.
 #[cfg(unix)]
 #[test]
 fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
@@ -961,7 +1036,7 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
     app.agents.pretend_installed(&["claude", "codex"]);
     stand_in(&mut app, dir.path(), "agent");
     app.run(Command::ManageProjectHarness);
-    press(&mut app, "[Open 2 sessions]");
+    press(&mut app, "[Start the lead]");
     let text = screen(&app).text();
     assert!(text.contains("Starting Claude Code as the lead"), "{text}");
     let said = app
@@ -980,9 +1055,9 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
         app.dock.sessions.is_empty(),
         "nothing opens before the lead"
     );
-    // Pressed again while it starts, nothing more is started.
-    press(&mut app, "[Open 2 sessions]");
-    assert!(screen(&app).text().contains("The lead is still starting."));
+    // While it starts there's nothing to press again.
+    assert!(!text.contains("[Start the lead]"), "{text}");
+    assert!(!text.contains("[Retry]"), "{text}");
     lead_answered(&mut app);
     assert!(
         app.dock.sessions.is_empty(),
@@ -997,31 +1072,37 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
     ] {
         assert!(said.contains(words), "{words:?} missing: {said}");
     }
-    // The state says so too, not "Running" in green (13 December 2026).
+    // Now says so, and why, not "Running" in green (13 December 2026).
     let grid = screen(&app);
-    assert!(
-        grid.text().contains("Lead failed to start"),
-        "{}",
-        grid.text()
-    );
-    assert!(!grid.text().contains("Running"), "{}", grid.text());
-    // Under Team's button, where it was pressed, not at the page's top.
-    let (_, button) = place(&grid, "[Open 2 sessions]");
-    let (_, said) = place(&grid, "The lead didn't start");
-    assert!(said > button + 1, "a row under the button: {}", grid.text());
-    // The State row offers Retry, not Pause: nothing runs to pause (14 December 2026).
-    assert!(grid.text().contains("[Retry]"), "{}", grid.text());
-    assert!(!grid.text().contains("Pause…"), "{}", grid.text());
-    // Retry is the one filled action: Open's button is quiet over a failed start, drawn as
-    // Move to's is, with words in the plain colour a filled button's aren't.
+    let text = grid.text();
+    for words in [
+        "Lead failed",
+        "failed to start",
+        "workspace broker didn't answer",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Running"), "{text}");
+    // Why stands in Now, under the lead, over the next press.
+    let (_, now) = place(&grid, "NOW");
+    let (_, why) = place(&grid, "workspace broker didn't answer");
+    let (_, team) = place(&grid, "TEAM");
+    assert!(now < why && why < team, "in Now:\n{text}");
+    // Retry, not Pause: nothing runs to pause (14 December 2026).
+    assert!(text.contains("[Retry]"), "{text}");
+    assert!(text.contains("[Start in Codex]"), "{text}");
+    unfold(&mut app);
+    assert!(!screen(&app).text().contains("Pause…"));
+    // Retry is the one filled action: Start in Codex beside it is quiet, drawn as Move to's is.
+    let grid = screen(&app);
     let (rx, ry) = place(&grid, "Retry");
-    let (ox, oy) = place(&grid, "Open 2 sessions");
+    let (ox, oy) = place(&grid, "Start in Codex");
     let fill = |x, y| grid.cell(x, y).style.fg;
-    let (retry_fill, open_fill) = (fill(rx, ry), fill(ox, oy));
-    assert_ne!(retry_fill, open_fill, "{}", grid.text());
+    let (retry_fill, other_fill) = (fill(rx, ry), fill(ox, oy));
+    assert_ne!(retry_fill, other_fill, "{}", grid.text());
     let (mx, my) = place(&grid, "Move to Codex");
-    assert_eq!(open_fill, fill(mx, my), "Open is as quiet as Move to");
-    // Retry starts the lead again, as Open does.
+    assert_eq!(other_fill, fill(mx, my), "Start in is as quiet as Move to");
+    // Retry starts the lead again.
     press(&mut app, "[Retry]");
     let text = screen(&app).text();
     assert!(text.contains("Starting Claude Code as the lead"), "{text}");
@@ -1054,16 +1135,17 @@ fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinn
     app.run(Command::ManageProjectHarness);
     let text = screen(&app).text();
     for words in [
-        "Not started: open the lead",
-        "Opens the lead first.",
+        "Not started",
+        "Starts Claude Code, then the other roles.",
+        "Nothing waiting to be given out",
         "TO ASSIGN",
-        "None pinned yet. You or the lead pin to-dos to assign here.",
+        "Nothing to give out yet. Give the lead a to-do from To-dos",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     assert!(!text.contains("Running"), "no lead is open: {text}");
     assert!(!text.contains("pins work here"), "{text}");
-    assert!(!text.contains("[Assign…]"), "{text}");
+    assert!(!text.contains("[Give to"), "{text}");
     // The lead pins a to-do from its tab, as its role tells it to.
     let task =
         cellix_review::todos::add(&root, "Calibrate the scale", "lead", "lead", None, "").unwrap();
@@ -1073,7 +1155,13 @@ fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinn
     page.manage_read = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
     app.poll();
     let text = screen(&app).text();
-    for words in ["TO ASSIGN", "Calibrate the scale", "[Assign…]"] {
+    for words in [
+        "TO ASSIGN",
+        "Calibrate the scale",
+        "[Give to",
+        // Now says it's next, and what it waits for.
+        "#1 Calibrate the scale · waits for the lead",
+    ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     assert!(!text.contains("None pinned yet"), "{text}");
@@ -1145,13 +1233,27 @@ fn a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do() {
     app.run(Command::ManageProjectHarness);
     let text = screen(&app).text();
     for words in [
-        "Opens the lead first.",
-        "None pinned yet. You or the lead pin to-dos to assign here.",
+        "Starts Claude Code, then the other roles.",
+        "Nothing to give out yet. Give the lead a to-do from To-dos",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    press(&mut app, "☑ Project lead");
-    press(&mut app, "[Open 1 session]");
+    // The lead open from its role by hand, as the Agents tab opens it: the reviewer can open.
+    let lead = crate::roles::find(&root, None)
+        .into_iter()
+        .find(|r| r.stem == "lead")
+        .unwrap();
+    app.start_listed_role("lead", "claude", &lead.prompt);
+    heard(&mut app, &file);
+    fs::remove_file(&file).unwrap();
+    app.poll();
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Tell the lead what to do in its tab, or give it a to-do."),
+        "{text}"
+    );
+    let (x, y) = on_row(&screen(&app), "Reviewer", "[Open in");
+    click(&mut app, (x + 1, y));
     let said = heard(&mut app, &file);
     for words in [
         "You are the reviewer role",
@@ -1201,17 +1303,20 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
     stand_in(&mut app, dir.path(), "agent");
     app.run(Command::ManageProjectHarness);
     let text = screen(&app).text();
-    for words in ["TO ASSIGN", "Calibrate the scale", "[Assign…]"] {
+    for words in ["TO ASSIGN", "Calibrate the scale", "[Give to"] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    // Who takes it: the lead's agent, as Team shows it.
+    // Who takes it: the lead, as its Give says.
     let grid = screen(&app);
-    let row = grid.row_text(place(&grid, "Calibrate the scale").1);
-    assert!(row.contains("Claude Code"), "{row}");
+    let row = grid.row_text(place_after(&grid, "TO ASSIGN", "Calibrate the scale").1);
+    assert!(row.contains("[Give to Claude Code ▾]"), "{row}");
     // Nobody leads yet: starting the lead records who does.
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
-    assert!(text.contains("Open the lead from Team first"), "{text}");
+    assert!(
+        text.contains("Start the lead first: starting it records"),
+        "{text}"
+    );
     assert!(app.setup_page.as_ref().unwrap().ask.is_none());
     // Claude Code recorded as the lead, as starting it records: still nobody's open to take it.
     {
@@ -1232,19 +1337,16 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
         .unwrap();
     }
     app.run(Command::ManageProjectHarness);
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
-    assert!(text.contains("Open the lead first"), "{text}");
+    assert!(text.contains("Start the lead first: Claude Code"), "{text}");
     assert!(app.setup_page.as_ref().unwrap().ask.is_none());
     // A Claude Code session open, the lead's agent: asked, with no box for a reason.
-    press(&mut app, "☑ Project lead");
-    press(&mut app, "☐ Tester");
-    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
     click(&mut app, (x + 1, y));
-    press(&mut app, "[Open 1 session]");
     assert_eq!(app.dock.sessions.len(), 1);
     let name = app.dock.sessions[0].called().unwrap().to_string();
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
     // The tab as the person knows it, not the name Cellix gave it.
     assert!(
@@ -1311,14 +1413,14 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
     stand_in(&mut app, dir.path(), "agent");
     app.run(Command::ManageProjectHarness);
     let grid = screen(&app);
-    let (_, first) = place(&grid, "#1 Merge the finished milestone");
-    let (_, second) = place(&grid, "#2 Build the next milestone");
+    let (_, first) = place_after(&grid, "TO ASSIGN", "#1 Merge the finished milestone");
+    let (_, second) = place_after(&grid, "TO ASSIGN", "#2 Build the next milestone");
     assert_eq!(second, first + 1, "in the order made:\n{}", grid.text());
-    let (x, y) = on_row(&grid, "#1 Merge", "[Assign…]");
+    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Merge", "[Give to");
     // Nobody leads yet: said under the rows, not at the page's top.
     click(&mut app, (x + 1, y));
     let grid = screen(&app);
-    let (_, said) = place(&grid, "Open the lead from Team first");
+    let (_, said) = place(&grid, "Start the lead first");
     assert!(said > second, "under To assign's rows:\n{}", grid.text());
     assert!(app.setup_page.as_ref().unwrap().note.is_none());
     {
@@ -1339,13 +1441,10 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
         .unwrap();
     }
     app.run(Command::ManageProjectHarness);
-    press(&mut app, "☑ Project lead");
-    press(&mut app, "☐ Tester");
-    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
     click(&mut app, (x + 1, y));
-    press(&mut app, "[Open 1 session]");
     // The top row's Assign… asks about #1, the work it stands beside.
-    let (x, y) = on_row(&screen(&app), "#1 Merge", "[Assign…]");
+    let (x, y) = on_row_after(&screen(&app), "TO ASSIGN", "#1 Merge", "[Give to");
     click(&mut app, (x + 1, y));
     let text = screen(&app).text();
     assert!(
@@ -1354,13 +1453,13 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
     );
     // Refused (the stand-in isn't a session the broker holds): the question goes, and why is
     // said under the rows, as a problem.
-    press(&mut app, "[Assign]");
+    press(&mut app, "[Give]");
     let page = app.setup_page.as_ref().unwrap();
     assert!(page.ask.is_none(), "the question went");
     let (said, problem) = page.work_note.clone().unwrap();
     assert!(problem && said.starts_with("Not assigned"), "{said}");
     let grid = screen(&app);
-    let (_, second) = place(&grid, "#2 Build the next milestone");
+    let (_, second) = place_after(&grid, "TO ASSIGN", "#2 Build the next milestone");
     let (_, said) = place(&grid, "Not assigned");
     assert!(said > second, "under To assign's rows:\n{}", grid.text());
     assert!(!grid.text().contains("Give “"), "{}", grid.text());
@@ -1410,18 +1509,15 @@ fn manage_harness_says_things_in_plain_words() {
     app.agents.pretend_installed(&["claude", "codex"]);
     stand_in(&mut app, dir.path(), "agent");
     app.run(Command::ManageProjectHarness);
-    press(&mut app, "☑ Project lead");
-    press(&mut app, "☐ Tester");
-    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
     click(&mut app, (x + 1, y));
-    press(&mut app, "[Open 1 session]");
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
+    unfold(&mut app);
     let text = screen(&app).text();
     for words in [
         "approved today",
         "availability unknown",
-        "Done",
-        "0 of 1",
+        "Done 0 of 1",
         "The Tester tab is told to start on it.",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
@@ -1476,30 +1572,28 @@ fn to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then() {
     app.agents.pretend_installed(&["claude", "codex"]);
     app.run(Command::ManageProjectHarness);
     let grid = screen(&app);
-    let (_, first) = place(&grid, "#2 Merge the finished milestone");
-    let (_, second) = place(&grid, "#1 Build the next milestone · after #2");
+    let (_, first) = place_after(&grid, "TO ASSIGN", "#2 Merge the finished milestone");
+    let (_, second) = place_after(&grid, "TO ASSIGN", "#1 Build the next milestone · after #2");
     assert_eq!(
         second,
         first + 1,
         "after what it waits on:\n{}",
         grid.text()
     );
-    let (x, y) = on_row(&grid, "#1 Build", "[Assign…]");
+    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Build", "[Give to");
     click(&mut app, (x + 1, y));
     let page = app.setup_page.as_ref().unwrap();
     assert!(page.ask.is_none(), "not asked about");
     let text = screen(&app).text();
     assert!(
-        text.contains("#1 waits on #2, not done yet. Assign that first"),
+        text.contains("#1 waits on #2, not done yet. Give that first"),
         "{text}"
     );
     // What it waits on goes on as before.
-    let (x, y) = on_row(&screen(&app), "#2 Merge", "[Assign…]");
+    let (x, y) = on_row_after(&screen(&app), "TO ASSIGN", "#2 Merge", "[Give to");
     click(&mut app, (x + 1, y));
     assert!(
-        screen(&app)
-            .text()
-            .contains("Open the lead from Team first"),
+        screen(&app).text().contains("Start the lead first"),
         "{}",
         screen(&app).text()
     );
@@ -1539,7 +1633,8 @@ fn manage_changes_the_agents_role_marks_and_next_launch_only() {
     let serial = app.dock.sessions[0].serial();
     app.run(Command::ListAgents);
     app.run(Command::ManageProjectHarness);
-    let (x, y) = on_row(&screen(&app), "☑ Reviewer", "Codex");
+    unfold(&mut app);
+    let (x, y) = on_row_after(&screen(&app), "ROLES OPEN IN", "Reviewer", "Codex");
     click(&mut app, (x + 1, y));
     pane(&app, "⬡ Reviewer");
     press(&mut app, "[Move to Codex…]");
@@ -1563,4 +1658,224 @@ fn manage_changes_the_agents_role_marks_and_next_launch_only() {
     click(&mut app, (x + 2, y));
     assert_eq!(app.dock.sessions[1].name, "Codex");
     assert!(heard(&mut app, &file).contains("the reviewer role"));
+}
+
+/// Manage harness says what goes on now on top, under its title, with one button for the next
+/// press (to-do #61): with nobody leading yet, the lead and that it isn't started, the next
+/// to-do and that it waits for the lead, and Start the lead, filled; once the lead's tab is
+/// open, that it's free, the way to its tab, and Give #1 to the lead, which asks in the foot
+/// as To assign's press does. The rest is folded under Harness settings until pressed.
+#[cfg(unix)]
+#[test]
+fn manage_harness_says_what_goes_on_now_and_the_one_press_next() {
+    use super::start::tests::{heard, stand_in};
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    crate::harness_revisions::roles::write(&root, &revision).unwrap();
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    let file = stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let grid = screen(&app);
+    let text = grid.text();
+    let (_, title) = place(&grid, "Manage invoice-import");
+    let (_, now) = place(&grid, "NOW");
+    let (_, team) = place(&grid, "TEAM");
+    assert!(title < now && now < team, "Now on top:\n{text}");
+    for words in [
+        "Not started",
+        "Lead",
+        "not started",
+        "#1 Calibrate the scale · waits for the lead",
+        "Starts Claude Code, then the other roles.",
+        "[Start the lead]",
+        "HARNESS SETTINGS",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    let (_, lead_row) = on_row(&grid, "Lead", "Claude Code");
+    assert!(lead_row > now && lead_row < team, "{text}");
+    // Start the lead is the page's one filled button.
+    let (x, y) = place(&grid, "Start the lead]");
+    assert_eq!(grid.cell(x, y).style.fg, app.theme.button_text);
+    for quiet in ["[Close]", "[Give to"] {
+        let (x, y) = place(&grid, quiet);
+        assert_ne!(
+            grid.cell(x + 1, y).style.fg,
+            app.theme.button_text,
+            "{quiet}"
+        );
+    }
+    assert!(!text.contains("WHO LEADS"), "folded: {text}");
+
+    // The lead open, from its role: free, with the way to its tab and the next press.
+    let lead = crate::roles::find(&root, None)
+        .into_iter()
+        .find(|r| r.stem == "lead")
+        .expect("the lead's role");
+    app.start_listed_role("lead", "claude", &lead.prompt);
+    heard(&mut app, &file);
+    app.poll();
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "Running",
+        "free",
+        "Go to its tab",
+        "#1 Calibrate the scale · ready",
+        "The lead is free.",
+        "[Give #1 to the lead]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("[Start the lead]"), "{text}");
+    let (x, y) = place(&grid, "Give #1 to the lead]");
+    assert_eq!(grid.cell(x, y).style.fg, app.theme.button_text, "filled");
+    // Go to its tab brings the lead's tab to the front.
+    app.dock.active = None;
+    press(&mut app, "Go to its tab");
+    assert_eq!(app.dock.active, Some(0));
+    assert!(app.dock.open);
+    // Give asks in the foot, as To assign's press does, naming the tab as the person knows it.
+    press(&mut app, "[Give #1 to the lead]");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Give “Calibrate the scale” to the Project lead tab?"),
+        "{text}"
+    );
+    key(&mut app, Key::Esc);
+
+    // Harness settings unfold and fold again with a press.
+    unfold(&mut app);
+    let text = screen(&app).text();
+    for words in [
+        "WORK",
+        "[Pause…]",
+        "WHO LEADS",
+        "AGENTS IT CAN USE",
+        "[Remove…]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    press(&mut app, "HARNESS SETTINGS");
+    let text = screen(&app).text();
+    assert!(!text.contains("WHO LEADS"), "{text}");
+    assert!(
+        text.contains("Pause, who leads, agents it can use"),
+        "{text}"
+    );
+}
+
+/// To assign's rows carry Give: one press asks in the foot as Assign… did, to the session the
+/// harness picks; its ▾ offers the harness's lead, which picks the role, a new agent of each
+/// kind installed, and the tabs open, and the lead picked there asks the same question.
+#[cfg(unix)]
+#[test]
+fn to_assigns_give_offers_the_harness_and_anyone_else() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let (_, row) = place_after(&grid, "TO ASSIGN", "#1 Calibrate the scale");
+    let text = grid.row_text(row);
+    assert!(text.contains("[Give to Claude Code ▾]"), "{text}");
+    assert!(!grid.text().contains("Assign…"), "{}", grid.text());
+    let lower = grid.text().to_lowercase();
+    assert!(
+        !lower.contains(" pin"),
+        "no pin on screen:\n{}",
+        grid.text()
+    );
+    // Its ▾: the harness's lead, new agents, the open tab.
+    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Calibrate", "▾]");
+    click(&mut app, (x, y));
+    let crate::app::Overlay::Menu(menu) = &app.overlay else {
+        panic!("no menu:\n{}", screen(&app).text());
+    };
+    let labels = menu.labels();
+    for words in ["Open tabs", "New", "Codex", "Harness", "The lead"] {
+        assert!(labels.iter().any(|l| l == words), "{words:?}: {labels:?}");
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("picks the role"), "{text}");
+    // The lead, picked there: asked in the foot as the one press asks.
+    let grid = screen(&app);
+    let y = (0..grid.height())
+        .rfind(|y| grid.row_text(*y).contains("picks the role"))
+        .unwrap();
+    let text = grid.row_text(y);
+    let x = text[..text.find("The lead").unwrap()].chars().count() as u16;
+    click(&mut app, (x + 1, y));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Give “Calibrate the scale” to the Tester tab?"),
+        "{text}"
+    );
+    assert!(text.contains("[Give]"), "{text}");
 }

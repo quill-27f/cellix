@@ -2,7 +2,10 @@
 //! with the Markdown page's own toolbar along its top, and how much it matters, picked on a
 //! row of its own above the buttons. The same dialog adds one, at the list's end or under the
 //! parent whose + was pressed. One that exists has a quiet red Delete at the foot's left, which
-//! asks once, in the foot itself, before it removes it as the list's Remove does.
+//! asks once, in the foot itself, before it removes it as the list's Remove does. Under the
+//! priority, its Owner: who answers for it, picked from you and the agents' open tabs, and set
+//! to the agent's name once it's given. At the foot's right, Give, the one filled button, saves
+//! it and gives it to an agent, with its ▾ for anyone else (to-do #58).
 
 use super::*;
 use cellix_review::todos::Priority;
@@ -33,6 +36,10 @@ const PRIORITY_LABEL: &str = "Priority";
 
 /// Columns the dialog takes, up to the window's.
 const FORM_WIDTH: u16 = 76;
+/// The Owner box's columns: a name, and its chevron.
+const OWNER_WIDTH: u16 = 21;
+/// What the Owner box says beside it.
+const OWNER_HINT: &str = "who answers for it; an agent's name once given";
 /// Rows of words the description's box shows under its toolbar; it scrolls, by the wheel or
 /// with the caret, for the rest.
 const DESCRIPTION_ROWS: u16 = 5;
@@ -63,7 +70,7 @@ pub struct TodoForm {
     /// How much it matters, as picked, and as it was when the dialog opened.
     pub priority: Priority,
     pub opened_priority: Priority,
-    /// Who owns it, to show: "you", or the agent's name.
+    /// Who answers for it: "you", or the agent's name.
     pub owner: String,
     /// When it was made, in milliseconds since the epoch, which the header shows and nothing
     /// changes: none for a new one, or one whose log never said.
@@ -100,8 +107,11 @@ pub enum Foot {
     /// The quiet red one at the foot's left, on a to-do that exists: it asks first.
     Delete,
     Cancel,
-    /// Save, or Add for a new one: the primary.
+    /// Save, or Add for a new one.
     Save,
+    /// Give's words, the primary, and its ▾ beside them.
+    Give,
+    GiveMenu,
     /// The question's red-outlined Delete, which removes it.
     Remove,
     /// The question's Keep it, which puts the foot back as it was.
@@ -112,7 +122,7 @@ pub enum Foot {
 #[derive(Clone, Debug)]
 pub struct FootButton {
     pub foot: Foot,
-    pub label: &'static str,
+    pub label: String,
     pub cells: String,
     pub x: u16,
     /// Whether the trash mark stands before its words, which a narrow foot drops.
@@ -299,7 +309,46 @@ impl App {
     /// keep their air.
     pub(super) fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
         let error = u16::from(form.error.is_some());
-        self.todo_form_priority_row() + 1 + error
+        self.todo_form_owner_row() + 1 + error
+    }
+
+    /// The Owner's box, under its label, which stands under the priority's segments.
+    pub(super) fn todo_form_owner_row(&self) -> u16 {
+        self.todo_form_priority_row() + 2
+    }
+
+    /// The Owner's box: as wide as a name and its chevron, from the fields' left edge.
+    pub(super) fn todo_form_owner(&self, form: &TodoForm) -> Rect {
+        let area = self.todo_form_area(form);
+        let wide = OWNER_WIDTH.min(area.w.saturating_sub(4));
+        Rect::new(area.x + 2, area.y + self.todo_form_owner_row(), wide, 1)
+    }
+
+    /// Who the Owner's box offers: you, and each agent's open tab by its name.
+    fn owner_items(&self) -> Vec<MenuItem> {
+        let mut items = vec![MenuItem::new(
+            cellix_review::todos::YOU,
+            MenuAction::TodoOwner(cellix_review::todos::YOU.to_string()),
+        )];
+        for (index, session) in self.dock.sessions.iter().enumerate() {
+            if !session.agent() || session.exited || session.browser {
+                continue;
+            }
+            let name = self.dock.session_label(index);
+            let icon = session.icon();
+            let colour = crate::dock::icon_colour(icon, &self.theme);
+            items.push(MenuItem::new(name.clone(), MenuAction::TodoOwner(name)).icon(icon, colour));
+        }
+        items
+    }
+
+    /// What Give says in the foot and gives to with one press: the default, or Give alone
+    /// where the foot is narrow.
+    fn form_give(&self) -> (String, Option<(Icon, Rgb)>) {
+        match self.give_default() {
+            Some(default) => (default.label, default.icon),
+            None => ("Give to…".to_string(), None),
+        }
     }
 
     /// Where each priority's segment stands, from the fields' left edge: none to urgent, all as
@@ -470,13 +519,52 @@ impl App {
             [(Foot::Cancel, "Cancel"), (Foot::Save, save)]
         };
         let mut placed = Vec::new();
+        // Give at the right, the one filled: its words, or Give alone where the foot is
+        // narrow, and its ▾.
+        if form.asking.is_none() {
+            let (label, icon) = self.form_give();
+            let pair_room: u16 = pair
+                .iter()
+                .map(|(_, l)| measures::button_cells(l, &*self.measure).chars().count() as u16)
+                .sum::<u16>()
+                + 2 * BUTTON_GAP
+                + 10;
+            // Where not even Give alone fits beside the rest, the list's row has it.
+            // Narrower than its own width, the dialog says Give alone, its mark saying who.
+            let full = (area.w >= FORM_WIDTH).then_some(label.as_str());
+            let label = full.into_iter().chain(["Give"]).find(|label| {
+                let (main, arrow) = crate::give::widths(label, icon.is_some(), &*self.measure);
+                x.saturating_sub(main + arrow) >= left + pair_room
+            });
+            if let Some(label) = label {
+                let label = label.to_string();
+                let (main, arrow) = crate::give::widths(&label, icon.is_some(), &*self.measure);
+                x = x.saturating_sub(arrow);
+                placed.push(FootButton {
+                    foot: Foot::GiveMenu,
+                    label: "▾".into(),
+                    cells: " ".repeat(arrow as usize),
+                    x,
+                    mark: false,
+                });
+                x = x.saturating_sub(main);
+                placed.push(FootButton {
+                    foot: Foot::Give,
+                    label,
+                    cells: " ".repeat(main as usize),
+                    x,
+                    mark: false,
+                });
+                x = x.saturating_sub(BUTTON_GAP);
+            }
+        }
         for (foot, label) in pair.into_iter().rev() {
             let cells = measures::button_cells(label, &*self.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
             let mark = false;
             placed.push(FootButton {
                 foot,
-                label,
+                label: label.to_string(),
                 cells,
                 x,
                 mark,
@@ -496,7 +584,7 @@ impl App {
                 0,
                 FootButton {
                     foot: Foot::Delete,
-                    label,
+                    label: label.to_string(),
                     cells: self.delete_cells(label, mark),
                     x: left,
                     mark,
@@ -579,6 +667,11 @@ impl App {
         match foot {
             Foot::Cancel => self.overlay = Overlay::None,
             Foot::Save => self.save_todo_form(form),
+            Foot::Give => match self.give_default() {
+                Some(default) => self.give_from_form(form, default.to),
+                None => self.give_menu_from_form(form),
+            },
+            Foot::GiveMenu => self.give_menu_from_form(form),
             Foot::Delete => {
                 // Read afresh, so the question counts the sub-tasks there are now; one an
                 // agent removed meanwhile is said so, and nothing else is touched.
@@ -609,6 +702,29 @@ impl App {
             }
             Foot::Remove => self.delete_todo_form(form),
         }
+    }
+
+    /// Saves what the dialog holds, then gives the to-do to `to`; what went wrong saving keeps
+    /// the dialog open, saying so.
+    pub(super) fn give_from_form(&mut self, form: TodoForm, to: crate::give::GiveTo) {
+        if let Some(id) = self.store_todo_form(form) {
+            self.give(crate::give::Giving::Todo(id), to);
+        }
+    }
+
+    /// Give's ▾ in the foot: the menu of everyone else, under it, over the dialog, which comes
+    /// back if nothing's picked.
+    fn give_menu_from_form(&mut self, form: TodoForm) {
+        let area = self.todo_form_area(&form);
+        let y = area.y + self.todo_form_button_row(&form);
+        let x = self
+            .todo_form_foot(&form)
+            .iter()
+            .find(|b| b.foot == Foot::GiveMenu)
+            .map_or(area.x, |b| b.x);
+        let giving = crate::give::Giving::Todo(form.id.clone().unwrap_or_default());
+        self.todo_under = Some(form);
+        self.show_give_menu((x, y + 1), giving);
     }
 
     /// Removes the to-do the dialog is on, as the list's Remove does, and closes it.
@@ -667,16 +783,30 @@ impl App {
 
     /// Writes what the dialog holds: a new to-do, or the words and the description of the one
     /// it edits. Nothing is written for what didn't change.
-    fn save_todo_form(&mut self, mut form: TodoForm) {
+    fn save_todo_form(&mut self, form: TodoForm) {
+        let new = form.id.is_none();
+        if self.store_todo_form(form).is_some() {
+            self.say(if new { "To-do added" } else { "To-do saved" });
+        }
+    }
+
+    /// Writes what the dialog holds and closes it, giving the to-do's id; what went wrong
+    /// keeps it open, saying so, and gives none.
+    fn store_todo_form(&mut self, mut form: TodoForm) -> Option<String> {
         use cellix_review::todos as store;
         let title = form.title.text().trim().to_string();
         let description = form.description.text().trim_end().to_string();
         if title.is_empty() {
             form.error = Some("Name the to-do".to_string());
             self.overlay = Overlay::TodoForm(form);
-            return;
+            return None;
         }
         let root = self.workspace.root().to_path_buf();
+        let owner = if form.owner.trim().is_empty() {
+            store::YOU.to_string()
+        } else {
+            form.owner.trim().to_string()
+        };
         let Some(id) = form.id.clone() else {
             // A new one, in a line of the log: a create that fails leaves nothing, so a
             // press again writes one and not two.
@@ -684,7 +814,7 @@ impl App {
                 &root,
                 store::New {
                     text: &title,
-                    owner: store::YOU,
+                    owner: &owner,
                     source: store::YOU,
                     parent: form.parent.as_deref(),
                     active: "",
@@ -693,18 +823,18 @@ impl App {
                     priority: form.priority,
                 },
             );
-            match result {
-                Ok(_) => {
+            return match result {
+                Ok(id) => {
                     self.overlay = Overlay::None;
                     self.todos.reload(&root);
-                    self.say("To-do added");
+                    Some(id)
                 }
                 Err(e) => {
                     form.error = Some(format!("Could not save the to-do: {e}"));
                     self.overlay = Overlay::TodoForm(form);
+                    None
                 }
-            }
-            return;
+            };
         };
         // What the log holds now, read afresh: an agent may have renamed or removed it since
         // the list was drawn. Removed, it says so and keeps these words to copy; changed on
@@ -714,7 +844,7 @@ impl App {
             form.error =
                 Some("That to-do was removed meanwhile. Its words are kept here to copy.".into());
             self.overlay = Overlay::TodoForm(form);
-            return;
+            return None;
         };
         let edited_title = title != form.opened_title;
         let edited_description = description != form.opened_description;
@@ -731,14 +861,14 @@ impl App {
             ));
             form.confirmed[0] = Some(item.text.clone());
             self.overlay = Overlay::TodoForm(form);
-            return;
+            return None;
         }
         if description_changed && form.confirmed[1].as_deref() != Some(item.description.as_str()) {
             form.error =
                 Some("Its description changed meanwhile. Save again to keep yours.".to_string());
             form.confirmed[1] = Some(item.description.clone());
             self.overlay = Overlay::TodoForm(form);
-            return;
+            return None;
         }
         let mut result = Ok(());
         if edited_title {
@@ -752,14 +882,23 @@ impl App {
         if result.is_ok() && form.priority != form.opened_priority {
             result = store::prioritize(&root, &id, form.priority);
         }
+        // Its owner, where it differs from the log's: the person picked another.
+        let logged = if item.owner.trim().is_empty() {
+            store::YOU
+        } else {
+            item.owner.trim()
+        };
+        if result.is_ok() && owner != logged {
+            result = store::own(&root, &id, &owner);
+        }
         if let Err(e) = result {
             form.error = Some(format!("Could not save the to-do: {e}"));
             self.overlay = Overlay::TodoForm(form);
-            return;
+            return None;
         }
         self.overlay = Overlay::None;
         self.todos.reload(&root);
-        self.say("To-do saved");
+        Some(id)
     }
 
     /// What the dialog's keys do: typing in the boxes, Tab through the title, the description,
@@ -987,6 +1126,13 @@ impl App {
             self.overlay = Overlay::TodoForm(form);
             return;
         }
+        let owner = self.todo_form_owner(&form);
+        if owner.contains(x, y) {
+            let items = self.owner_items();
+            self.todo_under = Some(form);
+            self.show_menu((owner.x, owner.y + 1), items);
+            return;
+        }
         for (rect, priority) in self.todo_form_priorities(&form) {
             if rect.contains(x, y) {
                 form.field = PRIORITY;
@@ -1173,12 +1319,13 @@ impl App {
         let hover = self.hover.map(|_| (px as u16, (py + lift) as u16));
         self.draw_description(grid, form, hover);
         self.draw_priorities(grid, form, hover, base);
+        self.draw_owner(grid, form, dim, base);
         if let Some(error) = &form.error {
             let style = Style {
                 fg: theme.error,
                 ..base
             };
-            let row = self.todo_form_priority_row() + 1;
+            let row = self.todo_form_owner_row() + 1;
             grid.label(left, area.y + row, error, style, right);
         }
         grid.lift_since(words, lift);
@@ -1197,6 +1344,63 @@ impl App {
             self.draw_foot_button(grid, button, y, (focused, raise), base);
         }
         grid.lift_since(buttons, raise);
+    }
+
+    /// The Owner: its label over a box that says who, with a chevron for the menu it opens,
+    /// and what it means beside it where there's room.
+    fn draw_owner(&self, grid: &mut Grid, form: &TodoForm, dim: Style, base: Style) {
+        let theme = &self.theme;
+        let area = self.todo_form_area(form);
+        let (left, right) = (area.x + 2, area.right().saturating_sub(2));
+        let field = self.todo_form_owner(form);
+        grid.label(left, field.y.saturating_sub(1), "Owner", dim, right);
+        let owner = if form.owner.trim().is_empty() {
+            cellix_review::todos::YOU
+        } else {
+            form.owner.trim()
+        };
+        let text = crate::field::TextBox::new(owner);
+        let shown = Input::of(&text, "", false, theme.popup);
+        crate::palette::input(grid, field, &shown, &*self.measure, theme);
+        let chevron = field.right().saturating_sub(2);
+        let style = Style {
+            fg: theme.popup_dim,
+            bg: theme.input,
+            ..base
+        };
+        grid.small_glyph(
+            f32::from(chevron),
+            field.y,
+            Icon::ChevronDown,
+            theme.popup_dim,
+            "▾",
+            style,
+        );
+        let hint_at = field.right() + 2;
+        let font = Font {
+            size: 90,
+            ..Font::default()
+        };
+        let wide = if self.measure.in_cells() {
+            OWNER_HINT.chars().count() as f32
+        } else {
+            self.measure.width(OWNER_HINT, font)
+        };
+        if f32::from(hint_at) + wide <= f32::from(right) {
+            let quiet = Style {
+                fg: theme.gutter.fg,
+                ..base
+            };
+            grid.label_at(
+                f32::from(hint_at),
+                hint_at,
+                field.y,
+                OWNER_HINT,
+                quiet,
+                right,
+                90,
+            );
+        }
     }
 
     /// One of the foot's buttons: the primary filled in the blue, Cancel and Keep it quiet,
@@ -1220,7 +1424,7 @@ impl App {
         let red = theme.error;
         match button.foot {
             Foot::Delete => {
-                let ink = self.delete_ink(button.label, button.mark);
+                let ink = self.delete_ink(&button.label, button.mark);
                 // A quiet chip when pointed at or focused, so the focused one reads as a quiet
                 // button with the keyboard, not as the question's outlined Delete.
                 if (hovered || focused) && !cells_only {
@@ -1240,7 +1444,7 @@ impl App {
                     ..base
                 };
                 let shown = if cells_only {
-                    button.label
+                    button.label.as_str()
                 } else {
                     button.cells.as_str()
                 };
@@ -1251,8 +1455,8 @@ impl App {
                         self.trash_mark(grid, words, y, red);
                         words += self.trash_columns() + TRASH_AIR;
                     }
-                    let wide = self.measure.width(button.label, button_font());
-                    grid.button_words(words + wide / 2.0, y, button.label, red);
+                    let wide = self.measure.width(&button.label, button_font());
+                    grid.button_words(words + wide / 2.0, y, &button.label, red);
                 }
                 if focused && !cells_only {
                     let ring = Bounds::cells(
@@ -1277,15 +1481,35 @@ impl App {
                     underline: focused && cells_only,
                     ..base
                 };
-                grid.large_button(x, y, &button.cells, button.label, fill, style);
+                grid.large_button(x, y, &button.cells, &button.label, fill, style);
                 // Its edge toward the red, over its chip.
                 let edge = Bounds::cells(f32::from(x), y as f32 + 0.06, f32::from(width), 0.88);
                 let line = crate::theme::mix(theme.popup, red, DANGER_EDGE);
                 grid.panel(edge, 22, None, Some(line));
             }
+            Foot::Give => {
+                let (_, icon) = self.form_give();
+                let (_, arrow) = crate::give::widths(&button.label, icon.is_some(), &*self.measure);
+                let on_arrow = self.over_raised_button((x + width, y), arrow, raise);
+                crate::give::draw(
+                    grid,
+                    (x, y),
+                    &crate::give::Look {
+                        label: &button.label,
+                        icon,
+                        primary: true,
+                        ground: theme.popup,
+                        large: true,
+                    },
+                    (hovered, on_arrow),
+                    (theme, &*self.measure),
+                );
+            }
+            // Drawn with Give's words, as one button.
+            Foot::GiveMenu => {}
             Foot::Save | Foot::Cancel | Foot::Keep => {
-                // The primary is the pair's right-hand one, as Review Turn's is.
-                let on = button.foot == Foot::Save;
+                // Quiet: Give is the dialog's one filled button.
+                let on = false;
                 let fill = match (on, hovered) {
                     (true, _) => theme.button,
                     (false, true) => theme.quiet_button(quiet),
@@ -1297,7 +1521,7 @@ impl App {
                     underline: focused && cells_only,
                     ..base
                 };
-                grid.large_button(x, y, &button.cells, button.label, fill, style);
+                grid.large_button(x, y, &button.cells, &button.label, fill, style);
             }
         }
         if focused && !cells_only {

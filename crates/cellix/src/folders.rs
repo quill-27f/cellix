@@ -212,8 +212,12 @@ impl Chosen {
                 if let Making::Cant(why) = making {
                     return Err(format!("Can't create {written}: {why}"));
                 }
-                let note = make(&path, making == Making::Make(true))?;
-                (path, making == Making::SetupHarness, note)
+                let (git, harness) = match making {
+                    Making::Make { git, harness } => (git, harness),
+                    Making::Cant(_) => unreachable!("returned above"),
+                };
+                let note = make(&path, git)?;
+                (path, harness, note)
             }
             _ => return Err("Choose a folder".into()),
         };
@@ -246,13 +250,31 @@ impl Palette {
 /// is more likely a slip in the path than a plan.
 const MOST_MADE: usize = 3;
 
+/// A choice under the offer to make a folder, ticked or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewOption {
+    /// Start a git repository in the new folder.
+    Git,
+    /// Open the project harness's questions in it.
+    Harness,
+}
+
+impl NewOption {
+    /// What it's called, with what it does after it.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Git => ("Start a git repository", "to track changes"),
+            Self::Harness => ("Set up a project harness", "agents and a reviewer"),
+        }
+    }
+}
+
 /// What a typed path that names no folder yet offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Making {
-    /// Make it and open it, with a git repository started in it when true.
-    Make(bool),
-    /// Make the folder and bring up the optional project survey there.
-    SetupHarness,
+    /// Make it and open it, with a git repository started in it when `git` is ticked and
+    /// the project harness's questions brought up there when `harness` is.
+    Make { git: bool, harness: bool },
     /// Why it can't be made, said plainly.
     Cant(String),
 }
@@ -261,7 +283,7 @@ impl Picker {
     /// For a typed path that names no folder: the rows that make it and open it, or the
     /// row that says why it can't be. Nothing for a bare name, which is a search, or for a
     /// folder that's there, which its own row opens.
-    pub fn offers(&self, query: &str) -> Vec<Item> {
+    pub fn offers(&self, query: &str, (git, harness): (bool, bool)) -> Vec<Item> {
         let typed = query.trim();
         if !(typed.contains('/') || typed == "~") {
             return Vec::new();
@@ -277,9 +299,10 @@ impl Picker {
         match self.cant_make(&path, shown) {
             Some(why) => vec![row(Making::Cant(why))],
             None => vec![
-                row(Making::Make(false)),
-                row(Making::Make(true)),
-                row(Making::SetupHarness),
+                row(Making::Make { git, harness }),
+                Item::Note(format!("Makes {}", path.display())),
+                Item::NewOption(NewOption::Git, git),
+                Item::NewOption(NewOption::Harness, harness),
             ],
         }
     }
@@ -491,7 +514,7 @@ mod tests {
         fs::create_dir_all(home.join("src/cellix")).unwrap();
         let picker = Picker::new(home.join("src/cellix"), Some(home.clone()), Vec::new());
         let made = |query: &str| -> Vec<(PathBuf, String, Making)> {
-            (picker.offers(query).into_iter())
+            (picker.offers(query, (false, false)).into_iter())
                 .filter_map(|item| match item {
                     Item::NewFolder(path, written, making) => Some((path, written, making)),
                     _ => None,
@@ -499,12 +522,16 @@ mod tests {
                 .collect()
         };
         let offered = made("~/src/new/");
-        assert_eq!(offered.len(), 3);
-        assert_eq!(offered[2].2, Making::SetupHarness);
+        assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].0, home.join("src/new"));
         assert_eq!(offered[0].1, "~/src/new");
-        assert_eq!(offered[0].2, Making::Make(false));
-        assert_eq!(offered[1].2, Making::Make(true));
+        assert_eq!(
+            offered[0].2,
+            Making::Make {
+                git: false,
+                harness: false
+            }
+        );
         assert_eq!(made("../sibling")[0].0, home.join("src/sibling"));
         assert_eq!(
             made("./inner/../deeper")[0].0,

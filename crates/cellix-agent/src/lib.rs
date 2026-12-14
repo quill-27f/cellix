@@ -91,7 +91,35 @@ pub struct TestRun {
 pub enum Decision {
     /// With the plan's new text, if the reviewer edited it.
     Approve(Option<String>),
+    /// Approved, and its steps given out to the harness's roles: the new text, if edited, and
+    /// what was given to whom, for the agent that sent it, so it doesn't do those steps too.
+    Handed(Option<String>, String),
     SendBack(String),
+}
+
+impl Decision {
+    pub fn approved(&self) -> bool {
+        matches!(self, Decision::Approve(_) | Decision::Handed(..))
+    }
+
+    /// The plan's new text, where the reviewer edited it before approving.
+    pub fn edited(&self) -> Option<&str> {
+        match self {
+            Decision::Approve(edited) | Decision::Handed(edited, _) => edited.as_deref(),
+            Decision::SendBack(_) => None,
+        }
+    }
+}
+
+/// A plan's answer as the socket sends it: the verdict (`approve`, `send-back` or `pass`), the
+/// text (the edited plan, or what to change), and, for a plan whose steps went to the
+/// harness's roles, what was given to whom, after a tab. A JSON string never holds a tab.
+pub fn plan_answer(reply: &str) -> (String, Option<String>, Option<String>) {
+    let (verdict, rest) = reply.split_once(' ').unwrap_or((reply, "null"));
+    let (text, handed) = rest.split_once('\t').unwrap_or((rest, ""));
+    let text: Option<String> = serde_json::from_str(text).unwrap_or(None);
+    let handed: Option<String> = serde_json::from_str(handed).unwrap_or(None);
+    (verdict.to_string(), text, handed)
 }
 
 /// Requests that need the app itself, drained on its next tick.
@@ -469,6 +497,11 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
                 Ok(Decision::Approve(Some(text))) => {
                     format!("approve {}", serde_json::to_string(&text)?)
                 }
+                Ok(Decision::Handed(text, handed)) => format!(
+                    "approve {}\t{}",
+                    serde_json::to_string(&text)?,
+                    serde_json::to_string(&handed)?
+                ),
                 Ok(Decision::SendBack(text)) => {
                     format!("send-back {}", serde_json::to_string(&text)?)
                 }

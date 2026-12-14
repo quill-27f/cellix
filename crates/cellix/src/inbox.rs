@@ -31,6 +31,9 @@ pub enum Kind {
     /// agent's note of a change of plan to confirm, a catch-up's notes to review. It isn't in
     /// any workspace's own list: every list of what waits gets it from Compass (`listed`).
     Compass,
+    /// Two agents meet on a port or a file: one listens where the other wants to, or both
+    /// write one database or cache. Said before it shows as a strange failure.
+    Clash,
 }
 
 impl Kind {
@@ -43,6 +46,7 @@ impl Kind {
             Self::TestFailed => Icon::CircleX,
             Self::Context => Icon::Layers,
             Self::Compass => Icon::Compass,
+            Self::Clash => Icon::CircleX,
         }
     }
 
@@ -52,7 +56,7 @@ impl Kind {
             Self::Plan | Self::Reply => theme.accent,
             Self::Finished => theme.git_added,
             Self::TestFailed => theme.deleted(),
-            Self::Context => theme.warning(),
+            Self::Context | Self::Clash => theme.warning(),
         }
     }
 
@@ -76,6 +80,8 @@ impl Kind {
             Self::TestFailed => "See Failures",
             Self::Context => "Go to Tab",
             Self::Compass => "Open in Compass",
+            // The one to change is the newcomer's, in its tab.
+            Self::Clash => "Go to Tab",
         }
     }
 }
