@@ -976,6 +976,30 @@ impl Session {
         self.renamed.is_none() && agent && !self.browser && self.reported.is_none()
     }
 
+    /// Makes a shell's front program `program`, as if it had been typed there a while ago.
+    #[cfg(test)]
+    pub fn pretend_front(&mut self, program: &str) {
+        let a_while = std::time::Instant::now() - std::time::Duration::from_secs(2);
+        self.running = Some((program.to_string(), a_while));
+    }
+
+    /// Whether an agent has this tab's keyboard: an agent's own tab, or an agent run from a
+    /// shell, from the moment it is in front (not only once its tab shows it). Such a program
+    /// is sent Ctrl+J as a new line, whatever the key is bound to.
+    pub fn holds_agent(&self) -> bool {
+        if self.exited || self.browser {
+            return false;
+        }
+        if !self.shell {
+            return true;
+        }
+        self.registered.is_some()
+            || self
+                .running
+                .as_ref()
+                .is_some_and(|(name, _)| crate::agents::named_by_command(name).is_some())
+    }
+
     /// The agent in front of a shell, by its display name, once it has run a moment: one of
     /// `AGENTS` by its command, or a program Claude Code says is one of its own, whatever its
     /// process is called (an installed `claude` can run as `node`).

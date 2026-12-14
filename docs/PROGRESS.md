@@ -3864,3 +3864,9 @@ change. Picture: `target/tour-fix-welcome/14-agents.png`.
 ## 2026-12-14 · 0.36.0 — review speed, Compass answers and research, harness from a prompt, attention
 
 Seven branches built in parallel from the 13 Dec to-dos (#15, #26, #35, #42, #46, #57 and the harness walk), merged one at a time with a verify of each merge, then four fixes from a UI review of the merged screens (welcome walkthrough, one needs-you set, Manage harness Retry, Review's list header) and the Compass git-once fix found by Desktop's suite inside verify. Verify now builds and tests Desktop. Unverified: the Desktop hand checks (keep running, drag), which need an unlocked screen; a real lead and reviewer taking typed work; a real scout, SSH run and SageMaker job; Claude Code's real AskUserQuestion and PreCompact payloads. Not done: #58 and #61 wait for a design in Claude Design.
+
+## 2026-12-14 · Ctrl+J is an agent's new line again
+
+- Found: in a Terminal tab where `claude` (or another agent) was typed, Ctrl+J was Cellix's own terminal toggle, since only a tab Cellix starts as an agent was spared it, and it closed the pane. A key bound to Ctrl+J (as an imported VS Code binding to close the pane) did the same in any agent's tab. Cellix Desktop does no key handling of its own for it.
+- Now an agent in front of a shell (named by its command, or reported by its hooks, from the moment it runs) and every agent's own tab are sent Ctrl+J as a new line whatever it is bound to. A shell at its prompt keeps the toggle.
+- Test: `ctrl_j_reaches_an_agent_as_a_new_line_and_never_closes_the_pane` (ledger `ctrl-j-new-line-in-agents`). Unverified: a real Claude Code in Desktop's chat.
