@@ -282,9 +282,6 @@
   "14-worktree-menu": {
     "'fi Review Changes' left of a line": 0
   },
-  "142-notifications-filter": {
-    "'Claude Code needs your permission' below a line": 5
-  },
   "145-bell-news": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
   },

@@ -12284,5 +12284,12 @@
     "title": "The terminal window reads the status bar and transfer state from the server and sends one close command from a workspace tile",
     "test": "the_window_reads_the_servers_status_items_and_sends_one_close_for_its_tile",
     "passes": true
+  },
+  {
+    "id": "notification-filter-clearance",
+    "milestone": 16,
+    "title": "The workspace filter in Notifications keeps its bottom edge clear of the next message",
+    "test": "the_notification_filter_menu_fits_its_rows_above_the_next_message",
+    "passes": true
   }
 ]

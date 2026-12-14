@@ -4364,3 +4364,9 @@ given out, which Doing then lists one after the other.
 - The workspace list, layer and terminal loop use `Space`. The current launch paths still create local Apps. Moved the workspace card layout to the layer so it can also draw from a server summary. Tests retain direct access to local Apps.
 - The remote path reads the current wire view data, status positions and transfer flag. A pipe test passed for those fields, a palette command and a single Close Workspace from a tile. The remote connection is exercised only by tests in this step.
 - Next is the opt-in in-process server, including PTY and tour comparisons.
+
+## 2026-12-14 · Keep the notification filter clear of the next row
+
+- The workspace tour for C step 1 found a one-pixel gap between the menu edge and the end of a longer permission request in 142. The popup extended 0.30 rows below its items and started 0.08 rows below the top. It now takes exactly one row per item, with the original top offset. Click targets are unchanged.
+- The regression test failed at the original bounds and passed after the change. Scenes 140–142 passed air and visual review with about 12 px below the popup. Removed the stale exception for the shorter message. The other 11 workspace scenes had no new findings.
+- The tour did not hover an individual workspace in the popup. Next is the in-process terminal client.

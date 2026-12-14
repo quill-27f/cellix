@@ -523,3 +523,49 @@ fn inside_claude_codes_pane_there_is_no_layer() {
         assert!(app.workspace_request.is_none(), "{command:?}");
     }
 }
+
+#[test]
+fn the_notification_filter_menu_fits_its_rows_above_the_next_message() {
+    use cellix_render::{FontMeasure, UNIT};
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces
+        .space_mut()
+        .set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+    spaces.list[0]
+        .space
+        .inbox
+        .note(finished("done:a", "Codex finished"));
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    spaces.list[1]
+        .space
+        .serve(asking("Claude Code asks to run cargo publish"));
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    press_on(&mut spaces, "Needs you");
+    let before = screen(&spaces);
+    let (_, message) = find(&before, "cargo publish");
+    press_on(&mut spaces, "Every");
+    let grid = screen(&spaces);
+    let menu = grid
+        .paint
+        .iter()
+        .rev()
+        .find_map(|paint| match paint {
+            Paint::Panel {
+                bounds,
+                border: Some(_),
+                fill: Some(_),
+                ..
+            } if bounds.h > 2 * UNIT => Some(*bounds),
+            _ => None,
+        })
+        .expect("workspace menu");
+    // Three items take three rows. Keep the menu clear of the permission
+    // message even when its text reaches under the menu's right half.
+    assert!(
+        menu.h <= 3 * UNIT && menu.y + menu.h <= i32::from(message) * UNIT + UNIT / 10,
+        "{menu:?} above row {message}"
+    );
+}

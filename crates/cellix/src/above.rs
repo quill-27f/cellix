@@ -1640,9 +1640,12 @@ fn chooser(ink: &mut Ink, (x, r): (f32, u16), layer: &Layer, rows: &[Listed]) {
     let h = items.len() as u16;
     let ground = theme.popup;
     if !ink.cells() {
+        // Match the top offset at the bottom so a long notification on the
+        // next row still clears the menu's edge.
+        let top = f32::from(r) + 0.08;
         ink.panel(
             (f32::from(left), f32::from(w)),
-            (f32::from(r) + 0.08, f32::from(r + h) + 0.3),
+            (top, top + f32::from(h)),
             (18, Some(ground), Some(theme.popup_border)),
         );
     }
