@@ -2177,7 +2177,7 @@ impl App {
     /// scroll. True when the page took the key.
     pub(super) fn compass_key(&mut self, key: KeyEvent) -> bool {
         let page_rows = self.sheet_area().h.saturating_sub(2) as isize;
-        if !matches!(self.view.overlay, Overlay::None) || key.mods.ctrl || key.mods.alt {
+        if !self.nothing_over() || key.mods.ctrl || key.mods.alt {
             return false;
         }
         if self.compass_page.is_none() {

@@ -162,6 +162,9 @@ impl App {
 
     /// Sizes the helper's terminal to the card, as it changes.
     pub(super) fn fit_peek(&mut self) {
+        if !self.sizing_now() {
+            return;
+        }
         let (Some(index), Some(screen)) = (self.peeked(), self.peek_screen()) else {
             return;
         };

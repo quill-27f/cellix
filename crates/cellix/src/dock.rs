@@ -1758,6 +1758,12 @@ impl Session {
         });
     }
 
+    /// The columns and rows the program was last given.
+    #[cfg(test)]
+    pub(crate) fn size(&self) -> (u16, u16) {
+        self.size
+    }
+
     pub fn resize(&mut self, size: (u16, u16), cell: CellPixels) {
         if (size == self.size && cell == self.cell) || size.0 == 0 || size.1 == 0 {
             return;

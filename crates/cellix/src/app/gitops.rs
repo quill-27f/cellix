@@ -125,7 +125,7 @@ impl App {
                     .into_iter()
                     .find(|s| s.hash == hash)
                     .map_or_else(String::new, |s| s.title().to_string());
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("Drop the stash \u{201c}{title}\u{201d}?"),
                     detail: "Its changes will be gone.".to_string(),
                     buttons: vec![
@@ -499,7 +499,7 @@ impl App {
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Abandon the {what} of {}?", underway.incoming),
             detail: "Files go back to how they were before it, conflicts you settled too."
                 .to_string(),
@@ -1047,9 +1047,8 @@ mod tests {
         enter(&mut app);
         assert!(screen(&app).text().contains("Drop the stash"));
         assert_eq!(cellix_review::stashes(path).len(), 1);
-        let hash = cellix_review::stashes(path)[0].hash.clone();
-        app.view.overlay = Overlay::None;
-        app.choose(Choice::Git(GitChoice::DropStash(hash)));
+        typed(&mut app, "d");
+        assert!(app.nothing_over());
         assert!(cellix_review::stashes(path).is_empty());
     }
 

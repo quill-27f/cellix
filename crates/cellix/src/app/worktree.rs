@@ -417,7 +417,7 @@ impl App {
     /// Asks before taking a worktree away. Its branch stays whatever's answered.
     pub(super) fn ask_remove_worktree(&mut self, path: PathBuf) {
         let name = worktree_name(&path);
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Remove the worktree {name}?"),
             detail: "Its folder goes. Its branch stays, with every commit on it.".to_string(),
             buttons: vec![
@@ -446,7 +446,7 @@ impl App {
         let name = worktree_name(&path);
         // Changes not committed there would go with it: asked again, and only then forced.
         if !force && !cellix_review::changed_files(&path).is_empty() {
-            self.view.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: format!("{name} has changes that aren't committed"),
                 detail: "Removing it loses them. Its branch stays.".to_string(),
                 buttons: vec![
@@ -697,7 +697,7 @@ mod tests {
             let (words, buttons) = (row_of(&grid, "lost if you"), row_of(&grid, "Cancel"));
             assert_eq!(buttons, words + 1 + gap, "airy: {airy}\n{}", grid.text());
             if airy {
-                let Overlay::Confirm(confirm) = &app.view.overlay else {
+                let Some(confirm) = &app.asking else {
                     panic!("the dialog");
                 };
                 let area = app.confirm_area(confirm);

@@ -11898,5 +11898,40 @@
     "title": "A picture crosses once per client, however often frames name it, and past the budget the oldest the frame doesn't name is forgotten and sent again when named",
     "test": "a_picture_crosses_once_per_client",
     "passes": true
+  },
+  {
+    "id": "two-views-own-sizes",
+    "milestone": 15,
+    "title": "Two windows onto one workspace each get a frame laid out at their own size, showing the same file with the caret on the same line, whichever typed",
+    "test": "two_views_draw_the_same_file_at_their_own_sizes",
+    "passes": true
+  },
+  {
+    "id": "menu-in-one-view",
+    "milestone": 15,
+    "title": "A menu one window opened is drawn only in that window, and another window's keys don't reach it",
+    "test": "a_menu_opened_in_one_view_is_not_in_the_other",
+    "passes": true
+  },
+  {
+    "id": "save-question-every-view",
+    "milestone": 15,
+    "title": "A question about the workspace (Save or Don't Save) shows in every window, and one window's answer closes it in all",
+    "test": "a_save_question_shows_in_every_view_and_one_answer_closes_it",
+    "passes": true
+  },
+  {
+    "id": "side-pane-sizing-view",
+    "milestone": 15,
+    "title": "A side-pane program takes the size of the window that typed or pressed last, and another window draws it without resizing it",
+    "test": "the_side_pane_takes_the_size_of_the_view_that_typed_last",
+    "passes": true
+  },
+  {
+    "id": "shared-question-protects-palette",
+    "milestone": 15,
+    "title": "A Save question blocks input to another window's palette and cancelling it leaves the palette as it was",
+    "test": "a_shared_question_keeps_input_out_of_another_windows_palette",
+    "passes": true
   }
 ]

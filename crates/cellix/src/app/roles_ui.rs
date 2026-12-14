@@ -224,7 +224,7 @@ impl App {
         else {
             return;
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Delete the role {}?", role.name),
             detail: format!("Its file, {}, goes. This can't be undone.", path.display()),
             buttons: vec![

@@ -851,6 +851,7 @@ dependencies = [
  "cellix-render",
  "cellix-review",
  "cellix-term",
+ "cellix-wire",
  "crossterm",
  "dunce",
  "emojis",

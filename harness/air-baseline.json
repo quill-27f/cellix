@@ -48,6 +48,7 @@
     "'/// Returned when the q' left of a line": 4
   },
   "06-menu-explorer": {
+    "'GET STARTED' below a line": 0,
     "'▪ Cargo.t' left of a line": 4,
     "'▪ README.' left of a line": 2
   },

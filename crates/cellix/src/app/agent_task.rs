@@ -371,7 +371,7 @@ impl App {
                 } else {
                     format!("Puts back {what}. A checkpoint is kept, so you can redo.")
                 };
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("Undo turn {}?", turn.number),
                     detail,
                     buttons: vec![
@@ -419,7 +419,7 @@ impl App {
                         also.join(" and ")
                     )
                 };
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title,
                     detail,
                     buttons: vec![("Undo", Choice::Undo(commit)), ("Cancel", Choice::Cancel)],

@@ -197,7 +197,7 @@ impl App {
                 self.say(format!("Merged {}'s work into {into}", record.agent));
             }
             Merged::Conflicts(files) => {
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("{}'s work conflicts with {}", record.agent, work.into),
                     detail: format!(
                         "Both changed {}. Merging marks the conflicts in those files for you to \
@@ -238,7 +238,7 @@ impl App {
             return;
         };
         let record = work.record;
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Discard {}'s worktree?", record.agent),
             detail: format!(
                 "Its folder and its branch {} go, with all the work in them. The project stays \

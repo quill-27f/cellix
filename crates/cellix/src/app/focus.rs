@@ -19,7 +19,7 @@ impl App {
         if !self.window_focused() || !self.view.in_front {
             return None;
         }
-        let taken = !matches!(self.view.overlay, Overlay::None)
+        let taken = !self.nothing_over()
             || self.side_field_open()
             || self.dock.draft.is_some()
             || self.source.focused;
@@ -64,7 +64,7 @@ impl App {
         if std::mem::replace(&mut self.view.keys_placed, true) {
             return;
         }
-        let free = matches!(self.view.overlay, Overlay::None) && self.settings_page.is_none();
+        let free = self.nothing_over() && self.settings_page.is_none();
         let front = self.dock.open && self.dock.front == Front::Session && !self.dock.listing();
         let agent = self.dock.session().is_some_and(|session| {
             let own = session.agent() && !session.task();

@@ -269,7 +269,7 @@ impl App {
         };
         let path = self.workspace.root().join(&name);
         if path.exists() {
-            self.view.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: format!("Replace {name}?"),
                 detail: "It's already in the project. The review takes its place.".to_string(),
                 buttons: vec![

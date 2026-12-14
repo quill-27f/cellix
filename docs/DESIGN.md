@@ -3881,6 +3881,27 @@ the page in the browser tab, as `cellix open <url>` does, rather than in a pane 
 outside Cellix. Every pane is in one tab, the side pane. It runs only terminal-browser opening a
 page, and offers nothing that types into a pane.
 
+### One workspace, several windows (0.38, to-do #78)
+
+An `App` owns the workspace. Its windows share files, tabs, carets, scroll positions, comments,
+Review and the tabs of the side pane. Each window has its own `View` in `app/view.rs`. It keeps
+the window's size, text measurements, theme, pointer, gestures, overlays, sidebar arrangement
+and clipboard requests. Two windows can show the same file at the same line and lay it out at
+different widths.
+
+`App::with_view` puts the chosen view in `App::view` for the duration of a call. That lets one
+window and several windows use the same code for input and drawing.
+
+- `App::asking` holds a question that affects the workspace, such as whether to save changes
+  or stop a running job. Every window shows it and the first answer closes it everywhere.
+  The window that raised the question closes its overlay. Other windows keep theirs underneath
+  the question and resume taking input when it closes.
+- A terminal has one size. The window that last typed, pasted or pressed a mouse button
+  determines the size of the programs in the side pane. Other windows clip the output or
+  fill the extra space with the sheet colour.
+- A client gets a steady frame with the caret visible and spinners at their first step.
+  Its own clock animates them so an idle workspace can stay silent.
+
 ### Above the workspaces
 
 What covers many workspaces belongs to none of them, so it isn't opened inside one. The inbox

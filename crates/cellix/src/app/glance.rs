@@ -91,7 +91,7 @@ impl App {
     /// shortest, where one's words are inside another's. Only with the pane shut and nothing
     /// over the file.
     fn commented_words_at(&self, x: u16, y: u16, fine_x: f32) -> Option<(u32, usize)> {
-        if self.dock.open || !matches!(self.view.overlay, Overlay::None) || self.review.is_some() {
+        if self.dock.open || !self.nothing_over() || self.review.is_some() {
             return None;
         }
         let pane = self.pane_at(x, y)?;
@@ -168,7 +168,7 @@ impl App {
     /// comment still open and its words on screen.
     pub(super) fn glance_card(&self) -> Option<Card> {
         let glance = self.view.glance?;
-        if self.dock.open || !matches!(self.view.overlay, Overlay::None) {
+        if self.dock.open || !self.nothing_over() {
             return None;
         }
         let pane = self.panes.iter().position(|i| *i == glance.editor)?;

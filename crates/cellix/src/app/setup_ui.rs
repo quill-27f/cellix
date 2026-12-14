@@ -992,7 +992,7 @@ impl App {
     /// Space press the one with the keyboard, typing goes to a box that has it, Escape closes
     /// a box opened to add or edit and otherwise the page. True when the page took the key.
     pub(super) fn setup_key(&mut self, key: KeyEvent) -> bool {
-        if !matches!(self.view.overlay, Overlay::None) || self.setup_page.is_none() {
+        if !self.nothing_over() || self.setup_page.is_none() {
             return false;
         }
         let in_field = self

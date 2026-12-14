@@ -13,7 +13,7 @@ use cellix_input::{Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
 use cellix_render::{Grid, Paint, UNIT};
 use tempfile::TempDir;
 
-use super::{App, Overlay};
+use super::App;
 
 /// A project of a folder and four files, which the tree lists as box, alpha.txt, beta.txt,
 /// delta.txt, gamma.txt.
@@ -264,7 +264,7 @@ fn delete_on_the_selection_deletes_every_row_after_one_question() {
     choose_from_menu(&mut app, "Delete 3 Items");
     let text = screen(&app).text();
     assert!(text.contains("Delete 3 items?"), "{text}");
-    let Overlay::Confirm(question) = &app.view.overlay else {
+    let Some(question) = &app.asking else {
         panic!("no question:\n{text}");
     };
     assert_eq!(

@@ -835,7 +835,7 @@ impl App {
             1 => " Your 1 draft that isn't posted goes too.".to_string(),
             n => format!(" Your {n} drafts that aren't posted go too."),
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: "End this review?".to_string(),
             detail: format!(
                 "{title} and its comments are removed from this machine. The doc itself \

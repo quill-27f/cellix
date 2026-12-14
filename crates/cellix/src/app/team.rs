@@ -342,7 +342,7 @@ impl App {
 
     /// Whether the consent card shows.
     pub(super) fn asking_consent(&self) -> bool {
-        !self.team.asking.is_empty() && matches!(self.view.overlay, Overlay::None)
+        !self.team.asking.is_empty() && self.nothing_over()
     }
 
     /// The consent card's place: in the side pane a row under its tabs, a column in from

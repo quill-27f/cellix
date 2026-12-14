@@ -1310,7 +1310,7 @@ impl App {
     /// Where the card stands and what it holds, while its words are on screen.
     pub(super) fn side_card(&self) -> Option<Card> {
         let side = self.side.as_ref()?;
-        if !matches!(self.view.overlay, Overlay::None) || self.settings_page.is_some() {
+        if !self.nothing_over() || self.settings_page.is_some() {
             return None;
         }
         // The rows its words are on, the column they start at, and the area it stands in.

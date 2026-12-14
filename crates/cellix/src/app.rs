@@ -827,7 +827,6 @@ enum Overlay {
     Prompt(Prompt),
     Menu(Menu),
     Find(Find),
-    Confirm(Confirm),
     TablePicker(TablePicker),
     Math(MathPanel),
     /// Every emoji, for the comment being written.
@@ -1786,6 +1785,11 @@ pub struct App {
     /// What this window has of its own: its size, pointer, gestures, overlay and the
     /// hand-offs to its client (`app/view.rs`). Shared state stays on `App`.
     pub view: View,
+    /// The other windows' views, parked while this one is in `view`, and which acted last.
+    views: view::Views,
+    /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
+    /// over every window: any of them answers it, and the first answer closes it everywhere.
+    asking: Option<Confirm>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2156,74 +2160,9 @@ impl App {
             explorer,
             editors: Vec::new(),
             panes: vec![0],
-            view: View {
-                size,
-                measure: Rc::new(CellMeasure),
-                theme: Theme::named(settings.theme.as_deref()),
-                terminal_look: (None, None),
-                desktop: false,
-                over_ssh: !cfg!(test) && crate::pane::over_ssh(),
-                wheel_lines: WHEEL_LINES,
-                compact_width: COMPACT_WIDTH,
-                in_pane: false,
-                hover: None,
-                pointer: (0.0, 0.0),
-                ctrl: false,
-                rest: None,
-                hover_info: None,
-                hover_at: None,
-                glance: None,
-                drag: Drag::None,
-                autoscroll: None,
-                tab_drag: None,
-                preview_press: None,
-                pdf_drag: None,
-                file_drag: None,
-                box_drag: false,
-                last_click: None,
-                last_toggle: None,
-                card_selection: None,
-                dock_guide: None,
-                sidebar_guide: None,
-                overlay: Overlay::None,
-                todo_under: None,
-                suggest: None,
-                signature: None,
-                signature_at: None,
-                focus: 0,
-                show_sidebar: true,
-                drawer: false,
-                sidebar_view: SidebarView::Explorer,
-                sidebar_asked: None,
-                maximized: None,
-                hid_maximized: false,
-                wheel: crate::wheel::Wheel::default(),
-                scrolled: None,
-                blink: blink::Blink::default(),
-                strip_first: std::cell::Cell::new(None),
-                status_room: std::cell::Cell::new((0, 0)),
-                status_paint: std::cell::Cell::new((0, 0)),
-                status_zoom: std::cell::Cell::new(None),
-                above: std::cell::Cell::new(None),
-                inbox_shared: None,
-                workspaces: 1,
-                in_front: true,
-                outgoing_clipboard: None,
-                outgoing_terminal: Vec::new(),
-                terminal_clipboard: false,
-                asking_clipboard: None,
-                transfer: crate::transfer::Transfer::default(),
-                fetching_pasted: None,
-                smooth_change: None,
-                row_height_change: None,
-                interface_size_change: None,
-                attention: None,
-                outgoing_prompt: None,
-                outgoing_fill: None,
-                pane_pressed: false,
-                tree_pressed: false,
-                keys_placed: false,
-            },
+            views: view::Views::default(),
+            asking: None,
+            view: View::new(size, Theme::named(settings.theme.as_deref())),
             registry: Rc::default(),
             message: RefCell::new(String::new()),
             clipboard: String::new(),
@@ -2560,7 +2499,7 @@ impl App {
     /// In `auto`, matches the terminal's background. Terminals that don't say stay dark.
     pub fn follow_terminal_theme(&mut self, light: Option<bool>) {
         self.view.terminal_look.0 = light;
-        let chosen = self.settings.theme.as_deref();
+        let chosen = self.theme_choice();
         if chosen.is_none() || chosen == Some("auto") {
             let name = if light == Some(true) { "light" } else { "dark" };
             self.view.theme = Theme::named(Some(name));
@@ -2574,7 +2513,7 @@ impl App {
             // The desktop paints its own frame in the unshifted palette.
             return;
         }
-        let chosen = self.settings.theme.as_deref();
+        let chosen = self.theme_choice();
         // A chosen theme that agrees with the terminal can sit on it too.
         let light = self.view.terminal_look.0 == Some(true);
         let agrees = chosen == Some(if light { "light" } else { "dark" });
@@ -3683,7 +3622,7 @@ impl App {
     /// The Run button on the code cell under the pointer, and a line in that cell.
     fn run_button(&self) -> Option<(Rect, usize)> {
         let (x, y) = self.view.hover?;
-        if !matches!(self.view.overlay, Overlay::None) {
+        if !self.nothing_over() {
             return None;
         }
         let pane = self.pane_at(x, y)?;
@@ -3939,7 +3878,7 @@ impl App {
             }
             Some(SourceHit::Discard(path, untracked)) => {
                 let name = path.display().to_string();
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("Discard changes to {name}?"),
                     detail: if untracked {
                         "This file isn't in git, so it will be deleted.".to_string()
@@ -4054,7 +3993,7 @@ impl App {
 
     /// Keys for the commit message. Returns true if it took the key.
     fn source_key(&mut self, key: KeyEvent) -> bool {
-        if !self.source.focused || !matches!(self.view.overlay, Overlay::None) {
+        if !self.source.focused || !self.nothing_over() {
             return false;
         }
         match key.key {
@@ -6082,6 +6021,18 @@ impl App {
 
     pub fn handle(&mut self, event: Event) {
         self.blink_on(&event);
+        // The window that types or presses sizes the side pane's programs from now on.
+        let acts = match &event {
+            Event::Key(_) | Event::Paste(_) => true,
+            Event::Mouse(mouse) => matches!(
+                mouse.kind,
+                MouseKind::Left | MouseKind::Middle | MouseKind::Right | MouseKind::Drag
+            ),
+            Event::Resize(..) | Event::Tick => false,
+        };
+        if acts {
+            self.views.sizing = self.views.current;
+        }
         // Whether Ctrl is held, for the pointer's link look. A key or a move carries it; a
         // terminal sends nothing when Ctrl alone goes down, so the shape follows at the next.
         match &event {
@@ -6133,10 +6084,27 @@ impl App {
             })
             .flatten();
         match event {
+            // A shared question owns input even over another window's menu or text box.
+            Event::Key(key) if self.asking.is_some() => {
+                if let Some(confirm) = self.asking.take() {
+                    self.confirm_key(confirm, key);
+                }
+            }
+            Event::Mouse(mouse) if self.asking.is_some() => {
+                if mouse.kind == MouseKind::Move {
+                    self.view.hover = Some((mouse.x, mouse.y));
+                    self.view.pointer = mouse.at();
+                } else if mouse.kind == MouseKind::Left
+                    && let Some(confirm) = self.asking.take()
+                {
+                    self.confirm_click(confirm, mouse);
+                }
+            }
+            Event::Paste(_) if self.asking.is_some() => {}
             Event::Key(key) => {
                 // Typing into a file takes Find back to it.
                 let typing = matches!(key.key, Key::Char(_)) && !key.mods.ctrl && !key.mods.alt;
-                if typing && matches!(self.view.overlay, Overlay::None) && !self.dock.focused {
+                if typing && self.nothing_over() && !self.dock.focused {
                     self.view.pane_pressed = false;
                 }
                 self.view.glance = None;
@@ -6162,7 +6130,7 @@ impl App {
         }
         // A to-do's dialog comes back once the menu, picker or question its toolbar opened
         // over it is closed, whatever closed it.
-        if matches!(self.view.overlay, Overlay::None)
+        if self.nothing_over()
             && let Some(form) = self.view.todo_under.take()
         {
             self.view.overlay = Overlay::TodoForm(form);
@@ -6359,7 +6327,7 @@ impl App {
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
         self.view.asking_clipboard = None;
         // Into the comment being written, where it stands on the card once it's sent.
-        if self.dock.draft.is_some() && matches!(self.view.overlay, Overlay::None) {
+        if self.dock.draft.is_some() && self.nothing_over() {
             let folder = self.workspace.root().join(PASTED);
             match keep_pasted(&folder, bytes, mime, true) {
                 Ok(path) => self.attach_picture(&path),
@@ -6371,7 +6339,7 @@ impl App {
             && !self.dock.focused
             && self.dock.draft.is_none()
             && !self.source.focused
-            && matches!(self.view.overlay, Overlay::None);
+            && self.nothing_over();
         let folder = if to_page {
             self.document_folder().join(IMAGE_FOLDER)
         } else {
@@ -6756,7 +6724,11 @@ impl App {
     /// Ask's field, the comment being written and the commit message under no overlay; the
     /// box of the overlay that's open; Settings' filter; the Search sidebar's box.
     pub(crate) fn focused_box(&self) -> Option<&TextBox> {
-        let bare = matches!(self.view.overlay, Overlay::None);
+        let bare = self.nothing_over();
+        // A question about the workspace has the keys, and no box under it does.
+        if self.asking.is_some() {
+            return None;
+        }
         if bare && let Some(field) = self.side.as_ref().and_then(|s| s.field.as_ref()) {
             return Some(field);
         }
@@ -6814,7 +6786,11 @@ impl App {
 
     /// `focused_box`, to change.
     pub(crate) fn focused_box_mut(&mut self) -> Option<&mut TextBox> {
-        let bare = matches!(self.view.overlay, Overlay::None);
+        let bare = self.nothing_over();
+        // A question about the workspace has the keys, and no box under it does.
+        if self.asking.is_some() {
+            return None;
+        }
         if bare && self.side.as_ref().is_some_and(|s| s.field.is_some()) {
             return self.side.as_mut().and_then(|s| s.field.as_mut());
         }
@@ -6861,7 +6837,11 @@ impl App {
     /// unless `clamp`, as a drag that's left it, which goes to the nearest place in it.
     fn box_place(&self, mouse: MouseEvent, clamp: bool) -> Option<usize> {
         let (x, y) = (mouse.x, mouse.y);
-        let bare = matches!(self.view.overlay, Overlay::None);
+        let bare = self.nothing_over();
+        // A question about the workspace has the keys, and no box under it does.
+        if self.asking.is_some() {
+            return None;
+        }
         let measure = &*self.view.measure;
         if bare && self.side_field_open() {
             return self.side_field_place(mouse, clamp);
@@ -6973,11 +6953,8 @@ impl App {
                     self.count_click(mouse.x, mouse.y)
                 };
                 // A press in Settings' filter takes the keyboard from the control that had it.
-                if let Some(page) = self
-                    .settings_page
-                    .as_mut()
-                    .filter(|_| matches!(self.view.overlay, Overlay::None))
-                {
+                let bare = self.nothing_over();
+                if let Some(page) = self.settings_page.as_mut().filter(|_| bare) {
                     page.focus = None;
                 }
                 let Some(field) = self.focused_box_mut() else {
@@ -7018,7 +6995,7 @@ impl App {
     fn box_vim_key(&mut self, key: KeyEvent) -> bool {
         let wanted = matches!(self.settings.keymap.as_deref(), Some("vim" | "neovim"));
         let writing = self.side_field_open() || self.dock.draft.is_some() || self.source.focused;
-        if !wanted || !writing || !matches!(self.view.overlay, Overlay::None) {
+        if !wanted || !writing || !self.nothing_over() {
             return false;
         }
         let Some(field) = self.focused_box_mut() else {
@@ -7450,7 +7427,7 @@ impl App {
     /// of something else stands over the first line, a paper's "Abstract", they stand right
     /// under the last line, or beside its end, before anywhere past what's in the way.
     fn selection_bar_at(&self) -> Option<(Rect, Rect, (f32, f32))> {
-        let idle = matches!(self.view.overlay, Overlay::None) && self.view.drag != Drag::Text;
+        let idle = self.nothing_over() && self.view.drag != Drag::Text;
         let plain = self.review.is_none() && self.settings_page.is_none();
         if !idle || !plain || self.dock.draft.is_some() || self.side_field_open() {
             return None;
@@ -7627,7 +7604,7 @@ impl App {
     /// the one the caret is in or right after, on a page in front with nothing else going on.
     /// None while something is selected, since the selection's own buttons stand there then.
     fn chips_change(&self) -> Option<Change> {
-        let idle = matches!(self.view.overlay, Overlay::None) && self.view.drag == Drag::None;
+        let idle = self.nothing_over() && self.view.drag == Drag::None;
         let plain = self.review.is_none() && self.settings_page.is_none();
         if !idle || !plain || self.dock.draft.is_some() || self.task_shown() {
             return None;
@@ -7774,7 +7751,7 @@ impl App {
     /// their shadow on it (108-terminal-ask); and how far along their cells they're painted, so
     /// a box that ends where the selection does ends where it's painted to, not 4 px short.
     fn output_bar_at(&self) -> Option<(Rect, Rect, (f32, f32))> {
-        let idle = matches!(self.view.overlay, Overlay::None) && self.view.drag != Drag::Session;
+        let idle = self.nothing_over() && self.view.drag != Drag::Session;
         // A terminal keeps its selection after a click elsewhere, as terminals do, but the
         // buttons go with the focus, so they don't stand over the pane while the file is worked on.
         let front = self.dock.open && self.dock.focused && self.dock.front == Front::Session;
@@ -7994,7 +7971,7 @@ impl App {
     /// The Ask Agent button on the row of the Problems tab at `y`, when it's a problem, and
     /// that problem.
     fn problem_ask_at(&self, y: u16) -> Option<(Rect, PathBuf, Diagnostic)> {
-        if self.dock.front != Front::Problems || !matches!(self.view.overlay, Overlay::None) {
+        if self.dock.front != Front::Problems || !self.nothing_over() {
             return None;
         }
         let screen = self.problems_screen()?;
@@ -8064,7 +8041,7 @@ impl App {
     /// The button on the picture under the pointer, and the line that picture is on.
     fn picture_comment(&self) -> Option<(Rect, usize)> {
         let (x, y) = self.view.hover?;
-        if !matches!(self.view.overlay, Overlay::None) || self.review.is_some() {
+        if !self.nothing_over() || self.review.is_some() {
             return None;
         }
         let pane = self.pane_at(x, y)?;
@@ -8303,7 +8280,7 @@ impl App {
         let showing = self.dock.front == Front::Pdf && self.dock.pdf.is_some();
         self.view.hover.filter(|h| screen.contains(h.0, h.1))?;
         let ready = showing && self.dock.pdf_spot.is_some();
-        (ready && matches!(self.view.overlay, Overlay::None)).then(|| {
+        (ready && self.nothing_over()).then(|| {
             let left = screen.right().saturating_sub(COMMENT_WIDTH + 2);
             Rect::new(left, screen.y + VIEW_COMMENT_ROW, COMMENT_WIDTH, 1)
         })
@@ -8321,10 +8298,7 @@ impl App {
     /// picked it centres on the ring, which stands a little under the words' box, so the
     /// buttons stood 12 px over its middle on the picked page (the third look's 171).
     fn pdf_bar_at(&self) -> Option<(Rect, Rect, f32)> {
-        if !matches!(self.view.overlay, Overlay::None)
-            || self.dock.draft.is_some()
-            || self.side_field_open()
-        {
+        if !self.nothing_over() || self.dock.draft.is_some() || self.side_field_open() {
             return None;
         }
         let held = self.pdf_selected.as_ref()?;
@@ -8833,7 +8807,7 @@ impl App {
             && !key.mods.shift
             && key.key == Key::Char(',')
         {
-            if matches!(self.view.overlay, Overlay::None) {
+            if self.nothing_over() {
                 self.run(Command::OpenSettings);
             }
             return;
@@ -8844,7 +8818,7 @@ impl App {
             && key.mods.shift
             && !key.mods.alt
             && matches!(key.key, Key::Char('c' | 'C'))
-            && matches!(self.view.overlay, Overlay::None)
+            && self.nothing_over()
         {
             if self.pane_has_keyboard() {
                 if let Some((text, ..)) = self.dock.session().and_then(|s| s.selection()) {
@@ -8857,7 +8831,7 @@ impl App {
             }
             return;
         }
-        if matches!(self.view.overlay, Overlay::None)
+        if self.nothing_over()
             && let Some(cmd @ (Command::NextLayout | Command::PreviousLayout)) =
                 self.workflow.keys.command(key)
         {
@@ -8886,7 +8860,7 @@ impl App {
         if key.key == Key::Esc
             && key.mods == Mods::default()
             && self.view.tree_pressed
-            && matches!(self.view.overlay, Overlay::None)
+            && self.nothing_over()
             && !self.pane_has_keyboard()
             && !self.explorer.chosen.is_empty()
         {
@@ -8899,21 +8873,21 @@ impl App {
         if self.box_vim_key(key) {
             return;
         }
-        if matches!(self.view.overlay, Overlay::None) && self.side_key(key) {
+        if self.nothing_over() && self.side_key(key) {
             return;
         }
-        if matches!(self.view.overlay, Overlay::None) && self.draft_key(key) {
+        if self.nothing_over() && self.draft_key(key) {
             return;
         }
         if self.dock.focused
             && self.dock.showing(Front::Pdf)
-            && matches!(self.view.overlay, Overlay::None)
+            && self.nothing_over()
             && self.preview_key(key)
         {
             return;
         }
         if !self.dock.focused
-            && matches!(self.view.overlay, Overlay::None)
+            && self.nothing_over()
             && self
                 .editors
                 .get(self.active())
@@ -8927,7 +8901,7 @@ impl App {
         }
         // Jupyter's keys, for a notebook: Shift+Enter runs and moves on, Ctrl+Enter stays.
         let in_notebook = !self.dock.focused
-            && matches!(self.view.overlay, Overlay::None)
+            && self.nothing_over()
             && self
                 .editors
                 .get(self.active())
@@ -8942,7 +8916,7 @@ impl App {
         }
         // A helper looked at over the pane has the keys while it's open, as it has the pastes,
         // and not the tab under its card.
-        if self.dock.focused && matches!(self.view.overlay, Overlay::None) && self.peek.is_none() {
+        if self.dock.focused && self.nothing_over() && self.peek.is_none() {
             // The session gets everything but what moves away from it.
             let command = self.workflow.keys.command(key);
             let leaves = matches!(
@@ -8994,7 +8968,7 @@ impl App {
             Some(Command::CloseTab) => !(boxed && crate::field::takes_word(key)),
             _ => false,
         };
-        if !matches!(self.view.overlay, Overlay::None) && !leaving {
+        if !self.nothing_over() && !leaving {
             self.overlay_key(key);
             return;
         }
@@ -9475,7 +9449,7 @@ impl App {
             [one] => one.clone(),
             many => format!("{} files", many.len()),
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Save changes to {what}?"),
             detail: "Your changes will be lost if you don't save them.".to_string(),
             buttons: vec![
@@ -9657,7 +9631,7 @@ impl App {
         };
         match picked.and_then(|i| confirm.buttons.get(i)) {
             Some((_, choice)) => self.choose(choice.clone()),
-            None => self.view.overlay = Overlay::Confirm(confirm),
+            None => self.asking = Some(confirm),
         }
     }
 
@@ -9847,7 +9821,6 @@ impl App {
                 }
             },
             Overlay::Find(find) => self.find_key(find, key),
-            Overlay::Confirm(confirm) => self.confirm_key(confirm, key),
             Overlay::NewWorktree(form) => self.new_worktree_key(form, key),
             Overlay::AgentForm(form) => self.agent_form_key(form, key),
             Overlay::TodoForm(form) => self.todo_form_key(form, key),
@@ -11299,7 +11272,7 @@ impl App {
                 self.say(format!("On {name}"));
             }
             Err(reason) => {
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("Couldn't switch to {name}"),
                     detail: reason,
                     buttons: vec![("OK", Choice::Cancel)],
@@ -11535,7 +11508,7 @@ impl App {
                     (0, 0)
                 };
                 if desktop + others > 0 {
-                    self.view.overlay = Overlay::Confirm(Confirm {
+                    self.put_question(Confirm {
                         title: if desktop > 0 {
                             "Cellix Desktop is also showing this workspace".to_string()
                         } else {
@@ -11556,7 +11529,7 @@ impl App {
                     buttons.push(("Keep Running", Choice::KeepRunning));
                 }
                 buttons.push(("Stop and Quit", Choice::Stop));
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: "Stop what's running?".to_string(),
                     detail: self.quit_detail(can_keep),
                     buttons,
@@ -13232,6 +13205,7 @@ impl App {
         if !self.view.desktop
             || self.quit
             || (keep && has_jobs && !can_keep)
+            || self.asking.is_some()
             || !matches!(
                 self.view.overlay,
                 Overlay::None | Overlay::Palette(_) | Overlay::Menu(_) | Overlay::Find(_)
@@ -14512,7 +14486,7 @@ impl App {
 
     /// Whether a question is waiting for an answer, as before quitting.
     pub fn asking(&self) -> bool {
-        matches!(self.view.overlay, Overlay::Confirm(_))
+        self.asking.is_some()
     }
 
     pub fn theme(&self) -> &Theme {
@@ -14570,6 +14544,10 @@ impl App {
 
     /// Keeps each session as big as the pane it's in.
     fn fit_dock(&mut self) {
+        // Only the window that acted last sizes them (`App::sizing_view`).
+        if !self.sizing_now() {
+            return;
+        }
         if let (Some(screen), Some(size)) = (self.dock_screen(), self.session_size()) {
             let cell = self.cell_size();
             // A helper with no tab has the size peek gives it, not the pane's.
@@ -14738,7 +14716,7 @@ impl App {
             return;
         }
         let name = self.dock.sessions[index].name.clone();
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Stop {name}?"),
             detail: "What it's doing will stop.".to_string(),
             buttons: vec![
@@ -16367,7 +16345,7 @@ impl App {
         };
         match target {
             Some(turn) => {
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("Undo back to \u{201c}{}\u{201d}?", turn.label),
                     detail: "Files go back to that point. A checkpoint is kept, so you can redo."
                         .to_string(),
@@ -17535,7 +17513,7 @@ impl App {
     /// scrolls the pane to it, bringing the Comments forward where the pane is open on
     /// something else. A press anywhere else in the file puts the light out.
     fn light_comment_at_caret(&mut self, x: u16, y: u16) {
-        if !matches!(self.view.overlay, Overlay::None) || !self.focused_area().contains(x, y) {
+        if !self.nothing_over() || !self.focused_area().contains(x, y) {
             return;
         }
         let Some(editor) = self.editors.get(self.active()) else {
@@ -17947,7 +17925,7 @@ impl App {
                         reply.author
                     )
                 };
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: "Delete this reply?".to_string(),
                     detail,
                     buttons: vec![
@@ -18104,7 +18082,7 @@ impl App {
                     1 => "Its reply goes with it. This can't be undone.".to_string(),
                     n => format!("Its {n} replies go with it. This can't be undone."),
                 };
-                self.view.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: "Delete this comment?".to_string(),
                     detail,
                     buttons: vec![
@@ -19747,7 +19725,7 @@ impl App {
                 let Some((cell, since, false)) = self.view.rest else {
                     return;
                 };
-                if since.elapsed() < REST || !matches!(self.view.overlay, Overlay::None) {
+                if since.elapsed() < REST || !self.nothing_over() {
                     return;
                 }
                 self.view.rest = Some((cell, since, true));
@@ -20302,7 +20280,7 @@ impl App {
         let Some(editor) = self.editors.get(self.active()) else {
             return;
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("{} changed on disk", editor.title()),
             detail: "Something else edited it while you were. Saving replaces that edit."
                 .to_string(),
@@ -20483,7 +20461,7 @@ impl App {
         if self.box_mouse(mouse) {
             return;
         }
-        if !matches!(self.view.overlay, Overlay::None) {
+        if !self.nothing_over() {
             self.overlay_mouse(mouse);
             return;
         }
@@ -21115,7 +21093,7 @@ impl App {
         if wheel && matches!(self.view.overlay, Overlay::Find(_)) {
             let find = std::mem::replace(&mut self.view.overlay, Overlay::None);
             self.mouse(mouse);
-            if matches!(self.view.overlay, Overlay::None) {
+            if self.nothing_over() {
                 self.view.overlay = find;
             }
             return;
@@ -21225,24 +21203,26 @@ impl App {
                 }
                 self.view.overlay = Overlay::Prompt(prompt);
             }
-            Overlay::Confirm(confirm) => {
-                let y = self.confirm_area(&confirm).y + self.confirm_button_row(&confirm);
-                let spots = self.confirm_buttons(&confirm);
-                let width = |cells: &String| cells.chars().count() as u16;
-                // Where it's painted, raised in its row.
-                let (_, raise) =
-                    measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
-                let (x, fine) = mouse.at();
-                let at = (x, fine + raise);
-                let on = spots
-                    .iter()
-                    .position(|(c, x)| on_large_button((*x, y), width(c), at));
-                match on {
-                    Some(index) => self.choose(confirm.buttons[index].1.clone()),
-                    None => self.view.overlay = Overlay::Confirm(confirm),
-                }
-            }
             other => self.view.overlay = other,
+        }
+    }
+
+    /// A press on the question about the workspace: a button answers it, anywhere else
+    /// leaves it up.
+    fn confirm_click(&mut self, confirm: Confirm, mouse: MouseEvent) {
+        let y = self.confirm_area(&confirm).y + self.confirm_button_row(&confirm);
+        let spots = self.confirm_buttons(&confirm);
+        let width = |cells: &String| cells.chars().count() as u16;
+        // Where it's painted, raised in its row.
+        let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
+        let (x, fine) = mouse.at();
+        let at = (x, fine + raise);
+        let on = spots
+            .iter()
+            .position(|(c, x)| on_large_button((*x, y), width(c), at));
+        match on {
+            Some(index) => self.choose(confirm.buttons[index].1.clone()),
+            None => self.asking = Some(confirm),
         }
     }
 
@@ -21681,7 +21661,7 @@ impl App {
             return;
         };
         if block.form == CellForm::Markdown && !asked {
-            self.view.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: "Make this an HTML table?".to_string(),
                 detail: "A Markdown table can't merge or colour cells, so Cellix will write \
                          this one as HTML in the file. GitHub shows the merged cells but not the \
@@ -22163,7 +22143,7 @@ impl App {
 
     /// Picks up a change to the theme, keeping the frame on the terminal's own colour.
     fn apply_theme(&mut self) {
-        self.view.theme = Theme::named(self.settings.theme.as_deref());
+        self.view.theme = Theme::named(self.theme_choice());
         let (light, background) = self.view.terminal_look;
         self.follow_terminal_theme(light);
         self.match_terminal_background(background);
@@ -22776,7 +22756,7 @@ impl App {
                 )
             }
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title,
             detail,
             buttons: vec![
@@ -22874,7 +22854,7 @@ impl App {
         } else {
             format!("{} files are already there", names.len())
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title,
             detail: format!(
                 "Pasting into {} would write over {}. Write over {}, or keep both?",
@@ -22997,7 +22977,7 @@ impl App {
         };
         let target = dir.join(&name);
         if target.exists() {
-            self.view.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: format!("{} is already there", name.to_string_lossy()),
                 detail: format!(
                     "Receiving into {} would write over it. Write over it, or keep both?",
@@ -23449,6 +23429,10 @@ impl App {
         if self.settings.motion == Some(false) || self.view.in_pane {
             return None;
         }
+        // A client keeps the spinners' time itself.
+        if self.view.steady {
+            return Some(0);
+        }
         #[cfg(test)]
         if let Some(step) = self.turn_at {
             return Some(step);
@@ -23777,6 +23761,10 @@ impl App {
         if self.problem_tip(grid) {
             return;
         }
+        // Nothing has a tip under a question about the workspace.
+        if self.asking.is_some() {
+            return;
+        }
         let Some((x, y)) = self.view.hover else {
             return;
         };
@@ -24067,7 +24055,7 @@ impl App {
         // On the row nearest where it was asked for: the one under its icon. A view's is on
         // its heading, which isn't on a row.
         let on_hide = self.sidebar_hide().is_some_and(|cell| cell.contains(x, y));
-        let on_view = matches!(self.view.overlay, Overlay::None)
+        let on_view = self.nothing_over()
             && self.views_on_top()
             && rail.contains(x, y)
             && (self.view_at(x, y).is_some() || on_hide);
@@ -24838,11 +24826,7 @@ impl App {
         // The text's caret would stand on top of anything that floats over it.
         if matches!(
             self.view.overlay,
-            Overlay::Menu(_)
-                | Overlay::Confirm(_)
-                | Overlay::TablePicker(_)
-                | Overlay::Math(_)
-                | Overlay::Emoji(_)
+            Overlay::Menu(_) | Overlay::TablePicker(_) | Overlay::Math(_) | Overlay::Emoji(_)
         ) {
             grid.caret = None;
             grid.cursor = None;
@@ -24862,7 +24846,6 @@ impl App {
                 }
                 self.draw_find(grid, find);
             }
-            Overlay::Confirm(confirm) => self.draw_confirm(grid, confirm),
             Overlay::TablePicker(picker) => {
                 let hover = self.view.hover.map(|(x, _)| (x, self.view.pointer.1));
                 picker.draw(grid, hover, theme);
@@ -24880,6 +24863,12 @@ impl App {
             Overlay::AgentForm(form) => self.draw_agent_form(grid, form),
             Overlay::TodoForm(form) => self.draw_todo_form(grid, form),
             Overlay::None => {}
+        }
+        // A question about the workspace, over whatever this window has open.
+        if let Some(confirm) = &self.asking {
+            grid.caret = None;
+            grid.cursor = None;
+            self.draw_confirm(grid, confirm);
         }
     }
 
@@ -26569,7 +26558,7 @@ impl App {
             self.export_pdf_with(false);
             return;
         }
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: "This document has suggestions".to_string(),
             detail: "The PDF can show them accepted, or as they stand.".to_string(),
             buttons: vec![
@@ -26634,7 +26623,7 @@ impl App {
         };
         let out = path.with_extension("docx");
         if out.exists() {
-            self.view.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: "Replace the Word document?".to_string(),
                 detail: format!(
                     "{} is already there. Exporting again writes over what is in it.",
@@ -28447,7 +28436,7 @@ impl App {
         let Some((x, y)) = self.view.hover else {
             return ARROW;
         };
-        if !matches!(self.view.overlay, Overlay::None) {
+        if !self.nothing_over() {
             return ARROW;
         }
         if self.view.drag == Drag::Preview && self.view.preview_press.is_some_and(|p| p.panning) {
@@ -28658,7 +28647,7 @@ impl App {
     }
 
     pub fn overlay_is_open(&self) -> bool {
-        !matches!(self.view.overlay, Overlay::None) || self.view.suggest.is_some()
+        !self.nothing_over() || self.view.suggest.is_some()
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -29117,6 +29106,8 @@ mod tree_select_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]
+mod views_tests;
+#[cfg(test)]
 mod vscode_tests;
 #[cfg(test)]
 mod waits_tests;
@@ -29315,7 +29306,7 @@ impl App {
         let Some(agent) = self.settings.agents.get(index) else {
             return;
         };
-        self.view.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Remove {}?", agent.name),
             detail: "It isn't offered anywhere after this. What's already running of it \
                       keeps its tab."
@@ -35561,13 +35552,13 @@ mod tests {
                 app.keep_running = false;
                 app.stop_confirmed = false;
                 app.run(Command::Quit);
-                let Overlay::Confirm(confirm) = &app.view.overlay else {
+                let Some(confirm) = &app.asking else {
                     panic!("no dialog for {label}");
                 };
                 // Keep Running is there only for what can outlive Cellix.
                 if !confirm.buttons.iter().any(|(name, _)| *name == label) {
                     assert_eq!(label, "Keep Running");
-                    app.view.overlay = Overlay::None;
+                    key(&mut app, Key::Esc);
                     continue;
                 }
                 let painted = painted_button(&app, label);
@@ -35575,7 +35566,7 @@ mod tests {
                 assert!(in_its_row(painted), "{painted:?}");
                 click_fine(&mut app, at);
                 assert!(
-                    matches!(app.view.overlay, Overlay::None),
+                    app.nothing_over(),
                     "{label} missed at {at:?}, painted {painted:?}"
                 );
                 assert_eq!(app.quit, label != "Cancel", "{label} at {at:?}");
@@ -35591,11 +35582,9 @@ mod tests {
         app.run(Command::Quit);
         let (left, top, right, _) = painted_button(&app, "Cancel");
         click_fine(&mut app, ((left + right) / 2.0, top - 0.05));
-        assert!(
-            matches!(app.view.overlay, Overlay::Confirm(_)),
-            "a miss above"
-        );
-        app.view.overlay = Overlay::None;
+        assert!(app.asking.is_some(), "a miss above");
+        key(&mut app, Key::Esc);
+        assert!(app.nothing_over());
 
         // The logout card.
         app.linger_command = vec!["true".to_string()];
@@ -35647,15 +35636,9 @@ mod tests {
         app.run(Command::Quit);
         let (x, y) = find(&screen(&app), "[Cancel]");
         app.handle(mouse(MouseKind::Left, x + 1, y - 1));
-        assert!(
-            matches!(app.view.overlay, Overlay::Confirm(_)),
-            "the row above misses"
-        );
+        assert!(app.asking.is_some(), "the row above misses");
         app.handle(mouse(MouseKind::Left, x + 1, y));
-        assert!(
-            matches!(app.view.overlay, Overlay::None),
-            "its row takes it"
-        );
+        assert!(app.nothing_over(), "its row takes it");
         assert!(!app.quit);
     }
 
@@ -36134,7 +36117,7 @@ mod tests {
         assert_eq!(app.dock.sessions.len(), 1, "it asks first");
         let (x, y) = find(&screen(&app), "Stop");
         app.handle(mouse(MouseKind::Left, x + 1, y + 1));
-        let Overlay::Confirm(_) = app.view.overlay else {
+        let Some(_) = app.asking else {
             assert!(app.dock.sessions.is_empty());
             return;
         };
@@ -37795,8 +37778,8 @@ mod tests {
         app.run(Command::Save);
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n", "it asks");
         assert!(screen(&app).text().contains("changed on disk"));
-        app.view.overlay = Overlay::None;
-        app.choose(Choice::Overwrite);
+        key(&mut app, Key::Char('o'));
+        assert!(app.nothing_over());
         assert!(fs::read_to_string(&path).unwrap().starts_with("mine"));
     }
 
@@ -37851,8 +37834,8 @@ mod tests {
         app.run(Command::Quit);
         assert!(!app.quit);
         assert!(screen(&app).text().contains("Stand-in will stop"));
-        app.view.overlay = Overlay::None;
-        app.choose(Choice::Stop);
+        key(&mut app, Key::Char('s'));
+        assert!(app.nothing_over());
         assert!(app.quit);
     }
 
@@ -47893,7 +47876,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // A second export asks first.
         app.run(Command::ExportWord);
         assert!(
-            matches!(app.view.overlay, Overlay::Confirm(_)),
+            app.asking.is_some(),
             "asking before replacing: {}",
             screen(&app).text()
         );
