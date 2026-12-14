@@ -1284,7 +1284,7 @@ impl SettingsPage {
             });
         }
         for (index, agent) in self.agents.iter().enumerate() {
-            let known = crate::agents::AGENTS.iter().any(|(_, p)| *p == agent.like);
+            let known = crate::agents::likes().any(|(_, p)| p == agent.like);
             let there = !self.missing.contains(&agent.command);
             let (tone, badge) = if !known {
                 (

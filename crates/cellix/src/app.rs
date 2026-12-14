@@ -39,6 +39,7 @@ use cellix_doc::table::{Align, Edit as TableEdit};
 use serde_json::{Value, json};
 
 use crate::agents::{Agents, Hit as AgentHit};
+mod acp_tab;
 mod agent_task;
 pub use agent_task::Act as TaskAct;
 
@@ -4369,6 +4370,7 @@ impl App {
             }
             | self.poll_peek()
             | self.poll_side()
+            | self.poll_acp()
             | self.poll_remote()
             | self.todos.poll(self.workspace.root())
             | self.poll_compass()
@@ -12543,6 +12545,14 @@ impl App {
                 vec![shell],
             )
         } else {
+            // One that speaks the Agent Client Protocol is a conversation Cellix draws.
+            let acp = (self.agents.installed_agents().iter())
+                .find(|o| o.program == agent && crate::agents::speaks_acp(o))
+                .map(|o| o.name.clone());
+            if let Some(name) = acp {
+                self.start_acp(&name, agent);
+                return;
+            }
             let (env, launch) = self.agent_launch(agent);
             // A runner is called by the name given it, and carries its like agent's mark.
             let name = self
@@ -15107,6 +15117,15 @@ impl App {
             self.revive(choice);
             return true;
         }
+        // An ACP agent's tab is Cellix's own drawing, not a terminal's.
+        if let Some(index) = self.dock.active.filter(|&i| {
+            self.dock.sessions.get(i).is_some_and(|s| s.acp.is_some()) && !self.dock.listing()
+        }) {
+            let screen = self.dock_screen().unwrap_or_default();
+            if self.acp_mouse(index, screen, mouse) {
+                return true;
+            }
+        }
         match mouse.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let up = mouse.kind == MouseKind::ScrollUp;
@@ -15995,6 +16014,11 @@ impl App {
             return;
         }
         match self.dock.session().filter(|_| !self.dock.listing()) {
+            Some(session) if session.acp.is_some() => {
+                if let Some(index) = self.dock.active {
+                    self.draw_acp(grid, screen, index);
+                }
+            }
             Some(session) => {
                 let from = grid.painted_so_far();
                 session.draw(grid, screen, theme, self.has_keys(self.dock.active));
@@ -19180,12 +19204,22 @@ impl App {
     /// Whether what waits under `key` is the card in front, Cellix's own question of whether
     /// an agent may start another, which Allow and Deny on its row in Notifications answer.
     pub fn answerable(&self, key: &str) -> bool {
-        self.team.front_card().as_deref() == Some(key)
+        self.team.front_card().as_deref() == Some(key) || self.acp_asking(key).is_some()
     }
 
     /// Answers the card in front from its row in Notifications, as its own buttons do: only
     /// when it's still the one under `key`.
     pub fn answer_from_list(&mut self, key: &str, allow: bool) {
+        // An ACP agent's permission, answered as its card's Allow and Deny answer it.
+        if let Some(index) = self.acp_asking(key) {
+            let answer = if allow {
+                crate::acp::Answer::Allow
+            } else {
+                crate::acp::Answer::Deny
+            };
+            self.answer_acp(index, answer);
+            return;
+        }
         if self.answerable(key) {
             self.answer_consent(if allow { "Allow" } else { "Deny" });
         }
@@ -28751,6 +28785,8 @@ pub(crate) fn machine_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this machine".to_string())
 }
 #[cfg(test)]
+mod acp_tests;
+#[cfg(test)]
 mod agent_name_tests;
 #[cfg(test)]
 mod agent_tab_tests;
@@ -28853,9 +28889,8 @@ impl App {
         {
             form.name = TextBox::new(&agent.name);
             form.command = TextBox::new(&agent.command);
-            form.like = crate::agents::AGENTS
-                .iter()
-                .position(|(_, program)| *program == agent.like)
+            form.like = crate::agents::likes()
+                .position(|(_, program)| program == agent.like)
                 .unwrap_or(0);
             form.editing = Some(index);
         }
@@ -28901,7 +28936,7 @@ impl App {
     /// How many rows the works-like list takes at a dialog `width` columns wide: one agent
     /// a row in each column.
     fn agent_form_segment_rows(&self, width: u16) -> u16 {
-        (crate::agents::AGENTS.len() as u16).div_ceil(Self::agent_form_columns(width))
+        (crate::agents::likes().count() as u16).div_ceil(Self::agent_form_columns(width))
     }
 
     /// How far the dialog's parts and its buttons are raised in their rows where a row has
@@ -28938,13 +28973,12 @@ impl App {
         let wide = (room + 1) / columns - 1;
         let gap = room - wide * columns;
         let gap = if columns > 1 { gap / (columns - 1) } else { 0 };
-        crate::agents::AGENTS
-            .iter()
+        crate::agents::likes()
             .enumerate()
             .map(|(index, (_, program))| {
                 let (row, column) = (index as u16 / columns, index as u16 % columns);
                 let x = left + column * (wide + gap);
-                (Rect::new(x, area.y + 7 + row, wide, 1), *program)
+                (Rect::new(x, area.y + 7 + row, wide, 1), program)
             })
             .collect()
     }
@@ -28978,7 +29012,8 @@ impl App {
     fn add_agent_from_form(&mut self, mut form: AgentForm) {
         let name = form.name.text().trim().to_string();
         let command = form.command.text().trim().to_string();
-        let like = crate::agents::AGENTS[form.like].1.to_string();
+        let like = (crate::agents::likes().nth(form.like))
+            .map_or_else(String::new, |(_, program)| program.to_string());
         let clashing = crate::agents::AGENTS
             .iter()
             .any(|(_, program)| *program == command);
@@ -29075,8 +29110,15 @@ impl App {
                 .agents
                 .iter()
                 .filter(|agent| {
-                    crate::ask::find(&agent.command, &self.side_path()).is_none()
-                        && !Path::new(&agent.command).is_file()
+                    // An ACP agent's command is a command line: its first word is the program.
+                    let program = if agent.like == crate::agents::ACP.1 {
+                        let words = crate::acp::split_command(&agent.command);
+                        words.into_iter().next().unwrap_or_default()
+                    } else {
+                        agent.command.clone()
+                    };
+                    crate::ask::find(&program, &self.side_path()).is_none()
+                        && !Path::new(&program).is_file()
                 })
                 .map(|agent| agent.command.clone())
                 .collect();
@@ -29134,9 +29176,8 @@ impl App {
         }
         for (rect, program) in self.agent_form_segments(&form) {
             if rect.contains(x, y) {
-                form.like = crate::agents::AGENTS
-                    .iter()
-                    .position(|(_, p)| *p == program)
+                form.like = crate::agents::likes()
+                    .position(|(_, p)| p == program)
                     .unwrap_or(form.like);
                 self.overlay = Overlay::AgentForm(form);
                 return;
@@ -29201,9 +29242,15 @@ impl App {
         // Whether the command is found, said at the field's end where the words leave room:
         // a runner that isn't on the PATH is offered nowhere.
         let command = form.command.text().trim();
-        let found = !command.is_empty()
-            && (crate::ask::find(command, &self.side_path()).is_some()
-                || Path::new(command).is_file());
+        // An ACP agent's command is a command line, its program the first word.
+        let acp = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1);
+        let program = match crate::acp::split_command(command).into_iter().next() {
+            Some(first) if acp => first,
+            _ => command.to_string(),
+        };
+        let found = !program.is_empty()
+            && (crate::ask::find(&program, &self.side_path()).is_some()
+                || Path::new(&program).is_file());
         let typed = line.x + 1 + command.chars().count() as u16;
         let tag = "on PATH";
         if found && typed + 2 + (tag.chars().count() as u16) < line.right() {
@@ -29222,7 +29269,7 @@ impl App {
             ..base
         };
         for (rect, program) in self.agent_form_segments(form) {
-            let picked = crate::agents::AGENTS[form.like].1 == program;
+            let picked = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(program);
             let name = crate::agents::display_name(program);
             // Each a choice on a row of its own: outlined, and the picked one washed and
             // ringed in the accent, its ring filled.
@@ -29258,6 +29305,12 @@ impl App {
                 base,
             );
             let end = rect.right().saturating_sub(1);
+            // An ACP agent has no program of its own to name: its row says nothing there.
+            let program = if program == crate::agents::ACP.1 {
+                ""
+            } else {
+                program
+            };
             let program_cells = program.chars().count() as u16;
             let words = Style {
                 bold: picked,
@@ -29287,7 +29340,11 @@ impl App {
             f32::from(left),
             left,
             below,
-            "Its marks, hooks and how a session resumes come from this agent.",
+            if crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1) {
+                "Cellix speaks the Agent Client Protocol to it, in a tab of its own."
+            } else {
+                "Its marks, hooks and how a session resumes come from this agent."
+            },
             dim,
             right,
             AGENT_FORM_LABEL,

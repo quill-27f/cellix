@@ -2756,7 +2756,11 @@ to the gap, so the list ends where the fields do. "on PATH" is green, as the Set
 "found on the PATH" is, so it reads as a status and not a suggestion. A quiet line under the list says what the choice gives: the marks, hooks and how a session
 resumes. The labels are small over their fields, the command field says "on PATH" at its end
 when the command is found and the words leave room, and the foot is Cancel then Add (or Save),
-as the To-do dialog's is: the one filled button last.
+as the To-do dialog's is: the one filled button last. The list ends with **ACP agent** (14 December
+2026), any agent that speaks the Agent Client Protocol, marked with a link and nothing at its row's end; picked,
+the quiet line says "Cellix speaks the Agent Client Protocol to it, in a tab of its own.", and the
+command is a whole command line whose first word is what "on PATH" looks for (see Agents over the
+Agent Client Protocol).
 
 ## Modes
 
@@ -3042,6 +3046,80 @@ last reply's input with cache, cleared at a compaction until the next reply; the
 Codex logs, and for Claude the model's: 1M for every model since Opus and Sonnet 4.6 and for ids
 not known, 200k for 4.5 and older unless named `[1m]` or used past it. Transcripts are followed a few times a second, away
 from the screen, reading only what was added.
+### Agents over the Agent Client Protocol (decided 14 December 2026, to-do #34)
+
+Zed's and JetBrains' Agent Client Protocol (agentclientprotocol.com, version 1) has a registry of
+forty-odd agents (`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`: Gemini CLI's
+`--acp`, the Claude and Codex adapters, goose, OpenCode, Qwen Code, Copilot, Cline and more), each
+a command line, most an `npx` package. Speaking it hosts any of them without a plugin each. It's
+JSON-RPC 2.0, one message to a line, on the agent's standard input and output; Cellix is the
+client. The crate `agent-client-protocol` (5.9, Apache-2.0, Rust 1.88) is async on futures and
+brings a runtime's worth of crates where Cellix's loop is threads and a wake pipe, and a client's
+part is a few hundred lines of serde_json, so `acp.rs` speaks it directly.
+
+An ACP agent is one of the person's own agents (the `agents` setting) whose `like` is `acp`: the
+Add Agent dialog's works-like list ends with **ACP agent**, its command a whole command line split
+as a shell splits plain words and quotes (`npx -y @agentclientprotocol/claude-agent-acp`), and
+"on PATH" is its first word. It's offered where every agent is, the + menu and the Agents tab's
+START, and Start puts it in a tab of the side pane like the others, but the tab isn't a terminal:
+`dock::Session` carries an `acp::Tab` with no PTY behind it (`Session::acp`), and the pane draws
+its conversation on the Grid (`app/acp_tab.rs`), so it works on the cell tier too. Keys, pastes,
+`send_line` and `deliver` go to its box, so Send's comments and `cellix agent send` reach it as
+prompts, and `cellix agent read` reads the conversation as words.
+
+The protocol, as Cellix speaks it: `initialize` offering reading and writing text files and
+terminals; `session/new` in the project's folder with no MCP servers; `authenticate` with the way
+the person picks when `session/new` answers that sign-in is needed (`-32000`); each message sent
+as `session/prompt`; `session/cancel` for Stop. What the agent streams as `session/update` is the
+conversation: reply and thought chunks joined, tool calls and their updates by id (a diff counted
+as lines added and taken), the plan replaced whole each time. `session/request_permission` is a
+card; `fs/read_text_file` reads what the editor has, unsaved words too; `fs/write_text_file`
+writes the file, which the editor takes in as any agent's edit; `terminal/*` runs the command in
+its own process group in the folder, keeping its output to the agent's byte limit and showing its
+last lines under its tool call. Anything else is answered "method not found".
+
+On screen, from the top: before anything is said, the agent's name and where it works, that it
+asks before it changes files and that Review shows what it changed. Then what the person sent,
+raised as a card is, the accent's bar its left edge (a bar alone, the words the reply's colour,
+didn't tell the turns apart: the ui-expert); the reply laid out as a page lays Markdown out
+(`card_page`); thoughts in the quiet colour, in italics; each tool call on a line with its mark,
+its output's last three lines under it, quietly, a press on it opening the file it's about; the
+plan under PLAN; Cellix's own notes ("Stopped.", why it ended) quiet or in red. The marks have one
+meaning each and stand centred on one line down their column: turning in the accent while under
+way, the accent's dot for the plan's step under way, ✓ in green, ✗ in red, a quiet dot for what
+hasn't begun or was left when the turn ended, and the attention colour's dot on the tool call the
+card asks about. A permission is a card over the status line, as the consent card is: "Codex wants
+to edit README.md" (the tool call's title, its first letter made small where it starts with a
+word; "wants to: `cargo test`" where it doesn't), a word on what it means, and Deny, Always Allow
+(where the agent offers it) and Allow, Allow filled; its row in Notifications has Allow and Deny
+too. Sign-in is the same card with the agent's ways as its buttons. The status line under it starts
+in the marks' column whatever its state, says what's going on in the words' colour and the keys for
+it quietly, in parts that fit: "Working · 1 message waits · <1m · Esc to stop" with a quiet Stop,
+"Enter to send · Shift+Enter for a new line" when ready, "Ended" with Start Again filled, the one way
+on. Its buttons are the card's. The box under it is outlined as the commit message's, grows to six
+rows, and says "Message <name>" while empty, or once the agent has ended "Start again to send",
+its outline quiet. The tab keeps the name the agent was added under: named by what it was asked,
+as a terminal agent's is, two ACP agents couldn't be told apart. In the Add Agent dialog, START and
+the + menu, an ACP agent's kind is marked with a link (`Icon::Link`).
+
+Its state feeds everything an agent's hooks feed: Cellix makes the news itself, under the session
+`acp:<serial>`, whenever it changes (`App::acp_tell`, through `serve`): Working while a turn runs,
+NeedsYou while a permission or a sign-in waits, Idle "Finished" when a turn ends, "Cancelled" when
+stopped, and "Stopped: …" when it ended or failed, which makes the tab Failed. So its tab's mark,
+the Agents list, Notifications, the needs-you count and the terminal's notifications are the
+same as for any agent. Each turn first takes the checkpoint and logs the prompt under the agent's
+name, as a prompt hook does, on a thread, with the prompt held until it's taken (`Acp::hold`), so
+what the turn changes falls in its own span and Review puts it down to this agent; a write through
+Cellix is also logged as its change. A message sent while a turn runs waits and goes when it
+ends.
+
+Not yet: an ACP agent isn't held by a session host, so it stops when Cellix does and isn't
+offered Keep Running or Resume (`session/load` isn't asked for); the registry isn't browsed from
+Cellix (its command lines are copied into Add Agent); MCP servers aren't passed on; modes, models
+and slash commands the agent offers aren't shown; pictures and files can't be attached to a
+prompt; and a terminal the agent makes isn't a tab of its own. Tried against a stand-in agent
+(`crates/cellix/tests/fixtures/fake_acp.py`) only: no real ACP agent is installed on this machine.
+
 ### Agent context
 
 Much of an agent's quality is won in what it reads and is told, so Agent Context, a view

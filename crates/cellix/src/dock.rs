@@ -504,6 +504,9 @@ pub struct Session {
     /// Only watched, as a folder's broker watches an agent beside the person's Cellix: it never
     /// answers what the program asks its terminal, which the person's Cellix does.
     pub watching: bool,
+    /// An agent spoken to over the Agent Client Protocol rather than run in a terminal: the
+    /// tab is its conversation, drawn by Cellix (`acp.rs`, `app/acp_tab.rs`).
+    pub acp: Option<Box<crate::acp::Tab>>,
 }
 
 /// A person's typing into a session, as it holds back what agents send it.
@@ -688,6 +691,8 @@ pub fn program_icon(name: &str, shell: bool, browser: bool) -> Icon {
         "Copilot CLI" | "Copilot" => Icon::AgentCopilot,
         "Cursor CLI" | "Cursor" => Icon::AgentCursor,
         "Kiro CLI" | "Kiro" => Icon::AgentKiro,
+        // Any agent that speaks the Agent Client Protocol, as a kind: a link, what it is.
+        "ACP agent" => Icon::Link,
         _ => Icon::Program,
     }
 }
@@ -910,6 +915,7 @@ impl Session {
             told_keys: None,
             rejoined: false,
             watching: false,
+            acp: None,
         }
     }
 
@@ -942,7 +948,9 @@ impl Session {
         if let Some(program) = self.running_program().filter(|_| in_front.is_none()) {
             return (program.to_string(), false);
         }
-        if (self.shell && in_front.is_none()) || self.browser {
+        // An ACP agent keeps the name it was added under: it has no title of its own, and
+        // named by what it was asked, two of them couldn't be told apart (the ui-expert).
+        if (self.shell && in_front.is_none()) || self.browser || self.acp.is_some() {
             return (self.name.clone(), false);
         }
         let program = in_front.unwrap_or(&self.name);
@@ -1214,6 +1222,18 @@ impl Session {
             return program_icon(agent, false, false);
         }
         program_icon(&self.name, self.shell || self.task(), self.browser)
+    }
+
+    /// An agent that speaks the Agent Client Protocol, its conversation the tab: no terminal,
+    /// so nothing it prints comes this way and nothing typed goes to a program's keys.
+    pub fn acp(name: &str, tab: crate::acp::Tab, size: (u16, u16), cell: CellPixels) -> Self {
+        let (_, output) = crate::wake::feed();
+        let (_, finished) = mpsc::channel();
+        let writer = Box::new(io::sink());
+        let mut session = Self::around(name, Link::Gone, writer, (output, finished), (size, cell));
+        session.folder = Some(tab.acp.session.root.clone());
+        session.acp = Some(Box::new(tab));
+        session
     }
 
     /// A program that stopped without finishing, showing what it last showed.
@@ -1593,6 +1613,11 @@ impl Session {
 
     /// Takes in what the program wrote. Returns true if the screen changed.
     pub fn poll(&mut self, theme: &Theme) -> bool {
+        // An ACP agent's news is the app's to take (`App::poll_acp`): it reads files the
+        // editor has open.
+        if self.acp.is_some() {
+            return false;
+        }
         let mut changed = self.end_overdue_update(std::time::Instant::now());
         let mut came = false;
         while let Some(bytes) = self.output.take() {
@@ -1726,6 +1751,10 @@ impl Session {
 
     pub fn key(&mut self, key: KeyEvent) {
         self.pressed = Some(std::time::Instant::now());
+        if let Some(tab) = &mut self.acp {
+            tab.key(key);
+            return;
+        }
         self.typed.key(key);
         self.track_line(key);
         let application = self.term.mode().contains(TermMode::APP_CURSOR);
@@ -1814,6 +1843,10 @@ impl Session {
 
     /// Text as a paste: bracketed where the program asked for that.
     fn put(&mut self, text: &str) {
+        if let Some(tab) = &mut self.acp {
+            tab.paste(text);
+            return;
+        }
         self.note_typing();
         self.term.scroll_display(Scroll::Bottom);
         let text = &pasteable(text);
@@ -1828,6 +1861,11 @@ impl Session {
 
     /// Sends a whole message, as if typed and entered.
     pub fn send_line(&mut self, text: &str) {
+        if let Some(tab) = &mut self.acp {
+            tab.paste(text);
+            tab.submit();
+            return;
+        }
         self.put(text);
         self.note_entered();
         self.write(b"\r");
@@ -1841,6 +1879,11 @@ impl Session {
 
     /// Enters what `deliver` typed, and whatever the person had begun with it.
     pub fn submit(&mut self) {
+        if let Some(tab) = &mut self.acp {
+            tab.submit();
+            self.prompted = Some(std::time::Instant::now());
+            return;
+        }
         self.note_entered();
         self.write(b"\r");
         self.typed.draft = 0;
@@ -2227,6 +2270,10 @@ impl Session {
 
     /// Every line it holds as text, the scrollback's first and the screen's after them.
     pub fn lines(&self) -> Vec<String> {
+        // An ACP agent's tab has no terminal: its conversation, as words.
+        if let Some(tab) = &self.acp {
+            return tab.acp.session.as_text();
+        }
         let grid = self.term.grid();
         let history = grid.history_size() as i32;
         let (columns, screen) = (self.term.columns(), self.term.screen_lines() as i32);
@@ -2499,6 +2546,9 @@ impl Session {
     }
 
     pub fn stop(&mut self) {
+        if let Some(tab) = &mut self.acp {
+            tab.acp.stop();
+        }
         match &mut self.link {
             Link::Own { killer, .. } => {
                 let _ = killer.kill();

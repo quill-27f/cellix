@@ -3864,3 +3864,45 @@ change. Picture: `target/tour-fix-welcome/14-agents.png`.
 ## 2026-12-14 · 0.36.0 — review speed, Compass answers and research, harness from a prompt, attention
 
 Seven branches built in parallel from the 13 Dec to-dos (#15, #26, #35, #42, #46, #57 and the harness walk), merged one at a time with a verify of each merge, then four fixes from a UI review of the merged screens (welcome walkthrough, one needs-you set, Manage harness Retry, Review's list header) and the Compass git-once fix found by Desktop's suite inside verify. Verify now builds and tests Desktop. Unverified: the Desktop hand checks (keep running, drag), which need an unlocked screen; a real lead and reviewer taking typed work; a real scout, SSH run and SageMaker job; Claude Code's real AskUserQuestion and PreCompact payloads. Not done: #58 and #61 wait for a design in Claude Design.
+
+## 2026-12-14 · Agents that speak ACP, in a tab Cellix draws (to-do #34)
+
+- Cellix is now an Agent Client Protocol client (`acp.rs`): `initialize` (version 1, text files
+  and terminals offered), `session/new` in the project, `authenticate` when asked, a
+  `session/prompt` per message, `session/cancel` for Stop; `session/update` (reply and thought
+  chunks, tool calls and updates, plans), `session/request_permission`, `fs/read_text_file`,
+  `fs/write_text_file` and `terminal/*` are answered. The `agent-client-protocol` crate (5.9,
+  Apache-2.0, async on futures) wasn't taken: the client's part is a few hundred lines on
+  serde_json and threads, as the rest of Cellix's loop is.
+- An ACP agent is one of the person's agents with `like: "acp"`: Add Agent's works-like list ends
+  with ACP agent, its command a whole command line (`npx -y …`). It's offered in the + menu and
+  START, and opens in a side-pane tab with no terminal behind it (`Session::acp`), drawn on the
+  Grid by `app/acp_tab.rs`: messages, the reply laid out as Markdown, tool calls with ✓/✗/spinner
+  and output, the plan, a permission card (Deny, Always Allow, Allow) and a sign-in card, a status
+  line with Stop or Start Again, and a box to write in.
+- Its state is news like a hook's (`acp:<serial>`), so the tab's mark, the Agents list,
+  Notifications (with Allow and Deny on its ask), the needs-you count and the terminal's
+  notifications all follow it. Each turn takes its checkpoint and logs its prompt first, the
+  prompt held until then, so Review puts its changes down to it; writes through Cellix are
+  logged as its changes, and the editor reloads them as any agent's.
+- Tests: `acp::tests` (the protocol on plain JSON), `app::acp_tests` (eight App tests against
+  `tests/fixtures/fake_acp.py`, a stand-in agent speaking JSON-RPC over stdio) and
+  `pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab`. Tour scenes `253-acp-*`.
+- Unverified: no real ACP agent is installed on this Mac (no `claude-agent-acp`, `gemini`,
+  `goose` or `opencode`; Codex 0.177 speaks no ACP itself), and none was installed for this, so
+  only the stand-in has been tried. Left: keeping an ACP agent running past Cellix and resuming
+  it (`session/load`), browsing the registry from Cellix, passing MCP servers, the agent's modes,
+  models and slash commands, attaching pictures or files to a prompt, and a terminal of its own
+  for a command the agent runs.
+- The ui-expert's review of the `253-acp-*` pictures, fixed: the card a row nearer the status line
+  and titled "Fake ACP wants to edit README.md"; the tool call it asks about marked with the
+  attention colour's dot; every mark centred on one line down its column; the status line always
+  in that column, its state in the words' colour and the keys quietly; Start Again filled and the
+  ended box quiet ("Start again to send"); the person's messages raised as a card; the tab keeping
+  the agent's name, not the first message; a link as the ACP kind's mark and no "acp" tag in the
+  dialog; a plan's step under way settling once the turn ends; and a first look that says where it
+  works and that it asks before changing files. Left from it: the Add Agent dialog's rows and the
+  Settings fields stand 4 to 7 px from their lines, as they did before this change (accepted into
+  the air baseline for the new scenes); the card's buttons and Stop aren't yet one shape on a row
+  without room; no scene shows real Markdown, a long message or a second turn, and only the turn
+  has a light picture.

@@ -230,6 +230,23 @@ Codex asks you to trust a plugin's hooks before running them, so run `/hooks` in
 after installing. Restart Gemini CLI to load its extension. Google now points people to
 Antigravity CLI in place of Gemini CLI, and that isn't covered here yet.
 
+### Any agent that speaks ACP
+
+Agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), the ones in its
+registry, need no plugin. In Settings, Integrations, press Add Agent, give it a name, put its
+command line in Command (for example `npx -y @agentclientprotocol/claude-agent-acp`,
+`npx -y @google/gemini-cli --acp`, as the registry lists them), and pick **ACP agent** under Works
+like. It's offered in the + menu and the Agents tab with the others.
+
+Its tab is a conversation Cellix draws rather than a terminal: type in the box at the foot and
+press Enter to send (Shift+Enter for a new line). Its reply streams in, with each tool call it
+makes, ✓ when done, and its plan. When it asks to edit a file or run a command, a card asks you:
+Deny, Always Allow or Allow, which Notifications offers too. Esc or Stop stops a turn; a message
+sent meanwhile waits for it. The files it reads and writes go through Cellix, so it sees what you
+haven't saved, its edits show in the open file, and Review lists each turn's changes under its
+name. If it ends, the tab says why, with Start Again. It stops when Cellix does and can't be
+resumed yet. This has only been tried against a stand-in agent, not a real one.
+
 ## Layouts
 
 Use the layout button at the top right or press **Ctrl+Alt+L** to cycle forward.

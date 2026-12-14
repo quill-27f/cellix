@@ -11632,5 +11632,75 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "acp-agent-tab",
+    "milestone": 15,
+    "title": "An agent that speaks the Agent Client Protocol, added by its command line as an ACP agent, opens in a side-pane tab Cellix draws on the Grid: the person's messages, the agent's streamed reply, its tool calls with their state, and its plan; each turn takes a checkpoint and is logged under its name",
+    "test": "an_acp_agent_added_by_its_command_line_opens_as_a_conversation_tab_and_streams_a_turn",
+    "passes": true
+  },
+  {
+    "id": "acp-permission-card",
+    "milestone": 15,
+    "title": "An ACP agent's permission is a card with Deny, Always Allow and Allow, counted as needing the person with a Notifications row; its file edit goes through Cellix and Review puts it down to that agent",
+    "test": "an_acp_permission_is_answered_on_its_card_and_the_edit_goes_through_cellix",
+    "passes": true
+  },
+  {
+    "id": "acp-permission-notifications",
+    "milestone": 15,
+    "title": "An ACP agent's permission is answered from its Notifications row, Deny leaving the file as it was",
+    "test": "an_acp_permission_denied_from_notifications_leaves_the_file",
+    "passes": true
+  },
+  {
+    "id": "acp-stop",
+    "milestone": 15,
+    "title": "Esc or Stop cancels an ACP agent's turn (session/cancel), which ends as Stopped and Cancelled",
+    "test": "esc_stops_an_acp_turn",
+    "passes": true
+  },
+  {
+    "id": "acp-terminals",
+    "milestone": 15,
+    "title": "Commands an ACP agent asks to run (terminal/create, wait_for_exit, output, release) run through Cellix and show under its tool call",
+    "test": "an_acp_agents_commands_run_through_cellix",
+    "passes": true
+  },
+  {
+    "id": "acp-ended",
+    "milestone": 15,
+    "title": "An ACP agent that ends says why in its tab, which is Failed, and Start Again starts it afresh under what it said",
+    "test": "an_acp_agent_that_ends_says_why_is_failed_and_starts_again",
+    "passes": true
+  },
+  {
+    "id": "acp-queued",
+    "milestone": 15,
+    "title": "A message sent to an ACP agent while a turn runs waits, is counted on its status line, and goes when the turn ends",
+    "test": "a_message_sent_while_an_acp_turn_runs_waits_for_it",
+    "passes": true
+  },
+  {
+    "id": "acp-add-agent",
+    "milestone": 15,
+    "title": "The Add Agent dialog's works-like list offers ACP agent, and says what it means",
+    "test": "the_add_agent_dialog_offers_an_acp_agent",
+    "passes": true
+  },
+  {
+    "id": "acp-sign-in",
+    "milestone": 15,
+    "title": "An ACP agent that wants the person signed in offers its ways, and signing in opens the session",
+    "test": "a_session_that_wants_signing_in_offers_its_ways",
+    "passes": true
+  },
+  {
+    "id": "acp-pty",
+    "milestone": 15,
+    "title": "The real binary starts an ACP agent from the + menu, sends a message, answers its permission with a press on Allow, and its edit lands",
+    "test": "pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab",
+    "passes": true
   }
 ]
