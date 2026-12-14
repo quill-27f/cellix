@@ -70,10 +70,12 @@ use crate::settings_page::{Control, Found, SettingsPage, Values};
 use crate::snippets::Snippet;
 use crate::source::{Hit as SourceHit, Source as SourceControl};
 
+mod agent_branch;
 mod available;
 mod blink;
 mod brief;
 mod checks;
+mod clashes;
 mod comment_undo;
 mod compass_ui;
 mod context_drop;
@@ -2191,6 +2193,8 @@ pub struct App {
     /// Stands in for an agent's program in tests, so none really starts.
     #[cfg(test)]
     agent_program: Option<String>,
+    /// Where the agents here meet on a port or a file, and the look for it under way.
+    clashes: clashes::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
@@ -2389,6 +2393,7 @@ impl App {
             source_query: String::new(),
             #[cfg(test)]
             agent_program: None,
+            clashes: clashes::Watch::default(),
             #[cfg(test)]
             turn_at: None,
             strip_first: std::cell::Cell::new(None),
@@ -4250,7 +4255,8 @@ impl App {
             }
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let changed = self.poll_rest() || scrolled || pdf || turns;
+        let clashed = self.poll_clashes();
+        let changed = self.poll_rest() || scrolled || pdf || turns || clashed;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -9832,8 +9838,19 @@ impl App {
                 (false, true) => theme.quiet_button(quiet),
                 (false, false) => quiet,
             };
+            // What throws work away for good says so in the error colour, while Cancel is the
+            // one picked: it read as one more grey button.
+            let lost = matches!(
+                confirm.buttons[i].1,
+                Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
+            );
+            let fg = match (on, lost) {
+                (true, _) => theme.button_text,
+                (false, true) => theme.error,
+                (false, false) => theme.text.fg,
+            };
             let style = Style {
-                fg: if on { theme.button_text } else { theme.text.fg },
+                fg,
                 bg: fill,
                 ..base
             };
@@ -12078,6 +12095,8 @@ impl App {
             Command::ReviewWith => self.review_with_menu(),
             Command::ReviewPass => self.review_pass(),
             Command::ReviewWaiting => self.review_waiting(),
+            Command::MergeAgentWork => self.merge_branch_work(false),
+            Command::DiscardAgentWork => self.ask_discard_branch_work(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
             Command::Commit => self.ask("Commit message", PromptAction::Commit),
@@ -14742,6 +14761,7 @@ impl App {
             &self.side_path(),
         );
         self.refresh_roles();
+        self.read_own_worktree();
         self.agents.scan(self.workspace.root());
     }
 
@@ -15092,10 +15112,9 @@ impl App {
                 let top = self.dock.tops.of(Front::Agents);
                 let rows = self.agent_rows();
                 match self.agents.hit(screen, y, top, &rows) {
-                    Some(AgentHit::Start(program)) => self.open_agent(&program),
-                    Some(AgentHit::Worktree(path)) => {
-                        self.review = Some(self.new_review(path));
-                    }
+                    Some(AgentHit::Start(program)) => self.start_from_list(&program),
+                    Some(AgentHit::OwnWorktree) => self.toggle_own_worktree(),
+                    Some(AgentHit::Worktree(path)) => self.review_worktree(path),
                     Some(AgentHit::Agent(id)) => self.look_at_agent(&id),
                     Some(AgentHit::Role(index)) => self.press_role(index),
                     Some(AgentHit::NewRole) => self.ask_where_new_role((screen.x + 1, y + 1)),
@@ -18832,12 +18851,20 @@ impl App {
                     // As its tab says, told apart from one that would read alike.
                     _ => index.map_or_else(|| event.agent.clone(), |i| self.dock.session_label(i)),
                 };
+                // Where it meets another agent on a port or a file, its row says so, under
+                // anything it asks.
+                let plain = name.split(" \u{b7} ").next().unwrap_or(&name);
+                let detail = match self.clash_line(plain) {
+                    Some(line) if urgency != Urgency::NeedsYou => line,
+                    _ => event.detail.clone(),
+                };
                 Row {
                     icon: tab.map_or(icon, Session::icon),
                     name,
                     urgency,
                     since: self.agents.since.get(&event.session).copied(),
-                    detail: event.detail.clone(),
+                    detail,
+
                     session: event.session.clone(),
                     parent,
                     usage: tab.and_then(|s| s.usage.clone()),
@@ -19652,7 +19679,11 @@ impl App {
                 });
             }
             Some(Hit::UndoDiscard) => self.undo_discard(),
+            Some(Hit::BranchFile(work, file)) => self.open_branch_work(work, file),
+            Some(Hit::Merge) => self.merge_branch_work(false),
+            Some(Hit::Discard) => self.ask_discard_branch_work(),
             Some(Hit::Waiting(index)) => self.open_waiting(index),
+
             Some(Hit::Evidence(index)) => self.open_evidence(index),
             Some(Hit::Base(base)) => review.set_base(base),
             Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
@@ -21877,11 +21908,12 @@ impl App {
                     self.show_start_menu((self.dock.tabs_start(title), title.y + 1));
                 }
             }
-            MenuAction::Start(program) => self.open_agent(&program),
+            MenuAction::Start(program) => self.start_from_list(&program),
             MenuAction::RemoteServer(server) => self.picked_remote_server(server),
             MenuAction::PickRemoteServer => self.pick_remote_server((self.main_area().x + 2, 2)),
             MenuAction::EndReview(slug) => self.ask_end_review(slug),
-            MenuAction::ReviewWorktree(path) => self.review = Some(self.new_review(path)),
+            MenuAction::ReviewWorktree(path) => self.review_worktree(path),
+
             MenuAction::RemoveWorktree(path) => self.ask_remove_worktree(path),
             MenuAction::StartRole(stem, program, prompt) => {
                 self.start_listed_role(&stem, program, &prompt);
@@ -27644,7 +27676,9 @@ impl App {
             .as_ref()
             .filter(|r| !r.is_proposal())
             .map_or_else(String::new, |r| {
-                let count = r.changes.len();
+                // The agents' work in their worktrees is being reviewed too.
+                let count =
+                    r.changes.len() + r.branches.iter().map(|b| b.changes.len()).sum::<usize>();
                 let files = if count == 1 { "file" } else { "files" };
                 format!("Reviewing {count} {files}")
             });
@@ -28929,6 +28963,8 @@ pub(crate) fn machine_name() -> String {
 #[cfg(test)]
 mod acp_tests;
 #[cfg(test)]
+mod agent_branch_tests;
+#[cfg(test)]
 mod agent_name_tests;
 #[cfg(test)]
 mod agent_tab_tests;
@@ -28948,6 +28984,8 @@ mod cards_tests;
 mod cell_merge_tests;
 #[cfg(test)]
 mod changes_tests;
+#[cfg(test)]
+mod clash_tests;
 #[cfg(test)]
 mod compass_tests;
 #[cfg(test)]

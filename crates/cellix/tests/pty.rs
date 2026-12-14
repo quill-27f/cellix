@@ -171,14 +171,20 @@ impl Screen {
         if !env.iter().any(|(name, _)| *name == "XDG_CACHE_HOME") {
             command.env("XDG_CACHE_HOME", test_cache(dir));
         }
-        // Never the person's own settings either: they hold what Compass tracks, and a
+        // Never the person's own home either: their settings hold what Compass tracks, and a
         // decision waiting there put "3 need you" on the bar and cut a test's message short
-        // once Compass loaded before the test looked. A test that names a home keeps its own.
-        if !env
-            .iter()
-            .any(|(name, _)| matches!(*name, "HOME" | "XDG_CONFIG_HOME"))
-        {
-            command.env("XDG_CONFIG_HOME", format!("{}/config", test_cache(dir)));
+        // once Compass loaded before the test looked. Git keeps their identity, for the tests
+        // that commit. A test that names a home keeps its own.
+        if !env.iter().any(|(name, _)| *name == "HOME") {
+            let home = format!("{}/home", test_cache(dir));
+            let _ = std::fs::create_dir_all(&home);
+            if let Some(real) = std::env::var_os("HOME") {
+                let config = Path::new(&real).join(".gitconfig");
+                if config.is_file() {
+                    command.env("GIT_CONFIG_GLOBAL", config);
+                }
+            }
+            command.env("HOME", home);
         }
         let child = pty.slave.spawn_command(command).unwrap();
         let reader = pty.master.try_clone_reader().unwrap();
@@ -9913,4 +9919,198 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     assert!(screen.contents().contains("Edit notes.txt"));
     // The editor took the agent's write in, as it takes any agent's.
     screen.wait_for("edited by the fake agent");
+}
+
+/// A stand-in for Codex that says it has started through Cellix's real hook, run as an agent
+/// runs its hooks, from the folder it was started in, and waits.
+#[cfg(unix)]
+const WORKTREE_CODEX: &str = r#"#!/bin/sh
+printf 'fn tax() {}\n' > tax.rs
+printf '{"session_id":"cx1","cwd":"%s"}' "$PWD" | cellix hook --agent Codex session-start > /dev/null 2>&1
+printf 'stand-in codex up\n'
+exec sleep 120
+"#;
+
+/// The real binary, with the project's box ticked: Codex started from the Agents tab works
+/// in a worktree of its own beside the project, on `agent/codex`, its tab says so, and its
+/// hooks, run from that worktree where no Cellix serves, still reach this window, which lists
+/// it. The project's own files stay as they were.
+#[test]
+#[cfg(unix)]
+fn pty_an_agent_in_its_own_worktree_reports_to_the_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap().join("shop");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("hello.txt"), "hello from a file\n").unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "T"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "First"]);
+    std::fs::create_dir(root.join(".cellix")).unwrap();
+    std::fs::write(
+        root.join(".cellix/worktrees.json"),
+        r#"{"own_worktree": true, "agents": []}"#,
+    )
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::Builder::new()
+        .prefix("cxw")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let codex = bin.path().join("codex");
+    std::fs::write(&codex, WORKTREE_CODEX).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
+    let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
+        .unwrap();
+    let path = std::path::PathBuf::from(path);
+    let mut screen = Screen::start_at(
+        &root,
+        &["hello.txt"],
+        &[
+            ("XDG_CACHE_HOME", cache.path()),
+            ("HOME", home.path()),
+            ("XDG_CONFIG_HOME", &home.path().join(".config")),
+            ("TMUX", Path::new("")),
+            ("CELLIX_AGENT", Path::new("")),
+            ("CELLIX_NAME", Path::new("")),
+            ("CELLIX_WORKSPACE", Path::new("")),
+            ("PATH", path.as_path()),
+        ],
+        (Colour::default(), Answers::default()),
+        (140, 40),
+    );
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"List Agents");
+    screen.wait_for("Agent: List Agents");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for("Each in its own worktree");
+    screen.wait_for("☑");
+    // START's row for Codex: under it, the box.
+    let (_, box_row) = place_of(&screen, "Each in its own worktree");
+    let contents = screen.contents();
+    let row = (contents.lines().take(box_row).enumerate())
+        .filter(|(_, line)| line.contains("Codex"))
+        .map(|(row, _)| row)
+        .last()
+        .unwrap_or_else(|| panic!("no Codex over the box:\n{contents}"));
+    let line = contents.lines().nth(row).unwrap();
+    let x = line[..line.find("Codex").unwrap()].chars().count() + 2;
+    let y = row + 1;
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    screen.wait_for("agent/codex");
+    screen.wait_for("stand-in codex up");
+    // Its hook, from the worktree, reached this window: the list has it.
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"List Agents");
+    screen.wait_for("Agent: List Agents");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for("IDLE");
+    let folder = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("shop.worktrees/agent-codex");
+    wait_file(&folder.join("tax.rs"), |text| text.contains("tax"));
+    assert!(!root.join("tax.rs").exists(), "the project is untouched");
+    drop(screen);
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
+
+/// The real binary with two stand-in agents in its pane: Claude Code's runs a server on a real
+/// port, Codex's starts one on the same port, as `--port N`. Cellix's own look finds it, and
+/// the bar says so with both names and the port, before Codex's server says anything.
+#[test]
+#[cfg(unix)]
+fn pty_two_agents_on_one_port_are_named_before_it_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::Builder::new()
+        .prefix("cxp")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let serve = format!(
+        "#!/bin/sh\npython3 -c 'import socket,time; s=socket.socket(); \
+         s.bind((\"127.0.0.1\",{port})); s.listen(); time.sleep(120)' &\n\
+         printf 'stand-in claude serving\\n'\nwait\n"
+    );
+    let wants = format!(
+        "#!/bin/sh\npython3 -c 'import time; time.sleep(120)' --port {port} &\n\
+         printf 'stand-in codex starting\\n'\nwait\n"
+    );
+    for (name, script) in [("claude", serve), ("codex", wants)] {
+        let path = bin.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path =
+        std::env::join_paths([bin.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let path = std::path::PathBuf::from(path);
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("XDG_CACHE_HOME", cache.path()),
+            ("HOME", home.path()),
+            ("XDG_CONFIG_HOME", &home.path().join(".config")),
+            ("TMUX", Path::new("")),
+            ("CELLIX_AGENT", Path::new("")),
+            ("CELLIX_NAME", Path::new("")),
+            ("PATH", path.as_path()),
+        ],
+        (Colour::default(), Answers::default()),
+        (140, 40),
+    );
+    screen.wait_for("hello from a file");
+    for (command, said) in [
+        ("Open Claude Code", "stand-in claude serving"),
+        ("Open Codex", "stand-in codex starting"),
+    ] {
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(command.as_bytes());
+        screen.wait_for(&format!("Agent: {command}"));
+        std::thread::sleep(Duration::from_millis(200));
+        screen.send(b"\r");
+        screen.wait_for(said);
+    }
+    // Said once on the bar, which other news can take over, and kept in Notifications.
+    screen.wait_for("needs you");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Show Notifications");
+    screen.wait_for("Show Notifications");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for(&format!("Codex and Claude Code both want port {port}"));
+    drop(screen);
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
 }

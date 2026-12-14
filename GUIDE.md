@@ -295,6 +295,28 @@ sets up the project's harness or, once one is approved, names its workflow and m
 approved harness writes a role for its lead and each part of its workflow. New Worktree… makes a branch of its own for an
 agent beside the project, opens it as a workspace and starts the agent there.
 
+**Two agents at once, apart.** Under START, tick **Each in its own worktree** (off until you tick
+it, then kept for this project). Every agent you start from the Agents tab or the + then works on a
+branch of its own, `agent/codex`, `agent/claude-code`, in a worktree beside the project
+(`shop.worktrees/agent-codex`), and its tab says the branch: "Codex · agent/codex". It stays in
+this window's pane, and what it asks still counts here. Your own checkout isn't touched. Review
+(Ctrl+G) lists each such agent's files under its name and branch; a press opens its whole branch
+against where it left yours. Once you've read each file, **Merge into main** (or whatever branch
+you're on) merges it in one press; whatever it left uncommitted is committed on its branch first.
+Where your branch changed the same files, Merge says which and changes nothing; **Merge and
+Resolve** then marks the conflicts in your files to resolve and commit, its worktree kept.
+**Discard…** asks, then stops the agent and removes its worktree and branch. The palette has both
+as Agent: Merge Agent's Work and Agent: Discard Agent's Worktree…, for a window too narrow for
+Review's list.
+
+A worktree keeps files apart, not ports or databases. While two or more tabs run, Cellix watches
+what their programs listen on and write, and says when two meet, before it shows as a strange
+failure: "Codex and Claude Code both want port 3000" when one's command names a port the
+other's server has, "… both listen on port 3000", or "Claude Code and Codex both write
+dev.sqlite". It's on the bar, in Notifications (a notification when Cellix isn't in front), and
+on both agents' rows in the Agents tab, until it's over. Give one of them another port or its
+own copy of the file. It looks on macOS and Linux.
+
 Agents can run agents. In a terminal of the side pane, an agent can use:
 
 ```bash

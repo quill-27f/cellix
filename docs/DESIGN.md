@@ -3712,6 +3712,72 @@ first; a checkout with changes not committed is refused unless asked a second ti
 removed with `--force`. The branch is never deleted, whatever is answered: its commits are still
 there to merge or to check out again.
 
+#### An agent in a worktree of its own, merged back through Review (to-do #22, 14 December 2026)
+
+New Worktree… opens a second workspace; running two agents at once wanted less (Conductor goes
+from an isolated branch to a reviewed merge in one place). Under START in the Agents tab, a box,
+**Each in its own worktree**, with "A branch of its own, merged back after review" under it, off
+until ticked and then kept for the project in `.cellix/worktrees.json` (which git ignores), as are
+the agents started that way. Ticked, an agent started from START or the + (never the terminal)
+gets a branch `agent/<its name>` (`agent/codex`, then `agent/codex-2`, whichever neither git nor
+the disk has) checked out from HEAD in `<project>.worktrees/agent-codex`, where New Worktree…
+puts them, and runs there in this window's pane. Its tab says the branch after its name, "Codex ·
+agent/codex", and so does its row in the list. The project's own checkout isn't touched.
+
+Its hooks run in the worktree, where no Cellix serves, so they log its turns and checkpoints
+there, where its files are, and what they tell Cellix (working, asking, done) goes to the window
+that started it: that window starts it with `CELLIX_WORKSPACE` set to its own folder, which the
+hooks try after the folders they're in (`hook::WORKSPACE_VAR`). Its asks count with the others'.
+
+Review, against the last commit, lists each such agent's work after the project's own changes:
+a group a column in, "Codex · agent/codex", with the files its branch changed since it left the
+project's (`git merge-base HEAD <branch>`, committed or not, new files too); the project's own
+changes are then a group of their own, "In the project". A press on one of its files opens its
+whole branch, "Codex's work on agent/codex", under IN ITS WORKTREE. Merge waits for a reading:
+"2 to read before merging" until every file of it has been on screen, then **Merge into main**
+(the branch the project is on), filled, beside a quiet **Discard…**. Merge takes only what was
+read: the worktree's tree is named when the review opens (`git write-tree` of a snapshot), and if
+the agent has changed anything since, the review reads it again and says so. Merging commits what
+the agent left uncommitted on its branch, asks git whether the two branches merge cleanly without
+touching the checkout (`git merge-tree --write-tree`), and only then runs `git merge --no-ff`.
+Where they conflict, a dialog names the files ("Both changed cart.rs") with Cancel and **Merge
+and Resolve**, which merges leaving the conflicts marked in the project's files, Source Control
+open on them; the worktree and branch stay, so nothing is lost. Git's refusal to overwrite the
+person's own uncommitted changes is said as "Your own changes to cart.rs would be overwritten:
+commit them or put them aside first". After a merge the worktree stays: the agent can go on,
+and its next work is read from the merge. **Discard…** asks ("Its folder and its branch
+agent/codex go, with all the work in them. The project stays as it is."), stops the agent if it
+still runs there, and removes the worktree (`--force`) and its branch (`-D`). In a window too
+narrow for Review's list, the palette has Agent: Merge Agent's Work and Agent: Discard Agent's
+Worktree…, and a press on the agent's row under WORKTREES opens its branch to read.
+
+#### When two agents meet on a port or a file (to-do #23, 14 December 2026)
+
+A worktree keeps two agents' files apart, not their ports, caches or databases: two dev servers
+on one port, or two test runs on one SQLite file, fail in ways that read as bugs in the code.
+While two or more tabs of the pane run, Cellix looks every three seconds, off the main thread
+(`clash.rs`): each tab's process tree from `ps`, what each process listens on and has open to
+write (`lsof -F` on macOS, `/proc/<pid>/fd`, `fdinfo` and `/proc/net/tcp` on Linux), and the
+ports each command line names for itself (`--port 3000`, `--port=3000`, `-p 3000` with a
+number, `PORT=3000`, `localhost:3000`, `http.server 8000`). Three things are said:
+
+- two tabs' processes both listen on one port ("Codex and Claude Code both listen on port 3000");
+- one's command names a port the other's process holds ("Codex and Claude Code both want
+  port 3000", both named first, where a full bar cuts the rest), before its server fails or
+  talks to the other's;
+- two tabs' processes have one file open to write, outside the agents' own settings and logs
+  (`~/.claude`, `~/.codex`, …) and not the agent program itself, whose logs two of one agent
+  share by design ("Claude Code and Codex both write dev.sqlite").
+
+Each is said once, as attention is: on the bar, in the inbox as its own kind (`Kind::Clash`,
+in the warning colour, counted with what needs the person, a notification when Cellix isn't in
+front, Go to Tab bringing the newcomer's tab forward), with the commands, cut to the program and
+its first words, and what goes wrong under it ("Codex's npm run dev will fail to start or reach
+Claude Code's node: give it another port"), and on each agent's row in the Agents list, under its
+name, in one shape, naming the other ("Wants port 3000, which Claude Code holds", "Holds port
+3000, which Codex wants"; an ask outranks it there). It leaves the inbox once the look no longer
+finds it. Elsewhere than macOS and Linux nothing is looked at.
+
 **One count of what needs the person** (to-do 65). Each workspace's inbox is the one list every
 count reads: the status bar's "An agent needs you (n)", the Agents icon's dot, the workspace's
 tile, the bell and the Notifications tab. The bell said 2 beside a bar that said 1 and a tab that

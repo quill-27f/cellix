@@ -485,6 +485,8 @@ pub struct Session {
     /// The folder it was started in, as a worktree is for an agent working in one: where the
     /// paths its output names are from, when they aren't from the project's own folder.
     folder: Option<std::path::PathBuf>,
+    /// The branch it works on, where it was started in a worktree of its own: its tab says it.
+    pub branch: Option<String>,
     /// For a shell, the program in front of it by name, and since when: what its tab is
     /// called while it runs, once it has run a moment.
     running: Option<(String, std::time::Instant)>,
@@ -908,6 +910,7 @@ impl Session {
             prompted: None,
             tabbed: true,
             folder: None,
+            branch: None,
             running: None,
             shown_running: None,
             own_front: None,
@@ -917,6 +920,11 @@ impl Session {
             watching: false,
             acp: None,
         }
+    }
+
+    /// The folder it was started in.
+    pub fn started_in(&self) -> Option<&std::path::Path> {
+        self.folder.as_deref()
     }
 
     /// What its tab is called: what the person named it, or for an agent the name its own
@@ -2923,11 +2931,19 @@ pub fn names_of(sessions: &[Session]) -> Vec<(String, String)> {
                 .filter(|&other| numbered(other) && named[other].0 == *shown)
                 .filter(|&other| sessions[other].serial() < serial)
                 .count();
+            // One working in a worktree of its own says which branch, after its name.
+            let on = |name: String| match &sessions[index].branch {
+                Some(branch) => format!("{name} · {branch}"),
+                None => name,
+            };
             if !numbered(index) || before == 0 {
-                return (shown.clone(), whole.clone());
+                return (on(shown.clone()), on(whole.clone()));
             }
             let number = before + 1;
-            (format!("{shown} ({number})"), format!("{whole} ({number})"))
+            (
+                on(format!("{shown} ({number})")),
+                on(format!("{whole} ({number})")),
+            )
         })
         .collect()
 }

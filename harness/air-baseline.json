@@ -655,6 +655,15 @@
     "'•' above a line": 4,
     "'▪ .gitignore' above a line": 5
   },
+  "313-agent-worktree-branch": {
+    "'return sum(i.price for i in items)' right of a line": 2
+  },
+  "316-agent-clash-bar": {
+    "'◍ ◎' below a line": 4
+  },
+  "317-agent-clash-row": {
+    "'◍ ◎' below a line": 4
+  },
   "32-hover-toolbar": {
     "'•' right of a line": 0
   },

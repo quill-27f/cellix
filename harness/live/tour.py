@@ -3175,6 +3175,96 @@ def approved_brief_scene(scratch, brief):
               cwd=root, size=size, expect="Schedule work")
 
 
+def agent_worktrees(scratch):
+    """An agent in a worktree of its own: the Agents tab's box under START, ticked; Codex
+    started from START on `agent/codex`, its tab and its row saying so (its hook, run from the
+    worktree, reaches the window); Review with its files under its name and branch; its whole
+    branch read, with Merge once each file has been; and Discard…'s question. A stand-in Codex
+    on PATH writes one file and changes another, as an agent would, and waits. Each scene has
+    a project of its own, since starting one makes a worktree beside it."""
+    fake = f"{scratch}/worktree-bin"
+    os.makedirs(fake, exist_ok=True)
+    with open(f"{fake}/codex", "w") as f:
+        f.write("#!/bin/sh\n"
+                "printf 'def tax(total):\\n    return total * 0.2\\n' > tax.py\n"
+                "printf 'def total(items):\\n    return sum(i.price for i in items)\\n' > cart.py\n"
+                "printf '{\"session_id\":\"cx-wt\",\"cwd\":\"%s\"}' \"$PWD\" | "
+                f"'{binary}' hook --agent Codex session-start > /dev/null 2>&1\n"
+                "printf 'Codex is working on the tax rules\\n'\nexec sleep 300\n")
+    os.chmod(f"{fake}/codex", 0o755)
+    env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+
+    def fresh(n, ticked=True):
+        """A project, its box ticked already where the scene isn't of ticking it: a scene
+        taken again would clear it."""
+        root = f"{scratch}/agent-worktree-{n}/shop"
+        os.makedirs(root)
+        with open(f"{root}/cart.py", "w") as f:
+            f.write("def total(items):\n    return sum(items)\n")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "First")
+        if ticked:
+            os.makedirs(f"{root}/.cellix")
+            with open(f"{root}/.cellix/worktrees.json", "w") as f:
+                f.write('{"own_worktree": true, "agents": []}')
+        return root
+
+    box = [*LIST_AGENTS, ["until", "Each in its own worktree"], ["click", *ON("Each in its own worktree")],
+           ["until", "☑"]]
+    shoot("310-agent-worktree-box", [*box, ["wait", 0.4]], "cart.py", cwd=fresh(1, False), env=env)
+    started = [*LIST_AGENTS, ["until", "☑"], ["click", *ON("Codex")], ["until", "tax rules"]]
+    shoot("311-agent-worktree-tab", [*started, *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.4]], "cart.py",
+          cwd=fresh(2), env=env, size="150x44")
+    # Review, the pane put away so its list has room: the agent's files under its name.
+    review = [*started, *command("Toggle Side Pane"), *command("Git: Review Changes"),
+              ["until", "Codex · agent/codex"]]
+    shoot("312-agent-worktree-review", [*review, ["wait", 0.4]], "cart.py", cwd=fresh(3), env=env,
+          size="150x44")
+    branch = [*review, ["click", *ON("cart.py", 1, 0, -1)], ["until", "IN ITS WORKTREE"],
+              ["until", "to read before merging"]]
+    shoot("313-agent-worktree-branch", [*branch, ["wait", 0.4]], "cart.py", cwd=fresh(4), env=env,
+          size="150x44")
+    read = [*branch, ["click", *ON("tax.py", 1, 0, -1)], ["until", "Merge into main"]]
+    shoot("314-agent-worktree-merge", [*read, ["move", *ON("Merge into main")], ["wait", 0.4]], "cart.py",
+          cwd=fresh(5), env=env, size="150x44")
+    shoot("315-agent-worktree-discard", [*read, ["click", *ON("Discard…")], ["until", "Discard Codex"],
+                                         ["wait", 0.4]], "cart.py", cwd=fresh(6), env=env, size="150x44")
+
+
+def agent_clashes(scratch):
+    """Two agents meeting on a port: a stand-in Claude Code serves on a real port, a stand-in
+    Codex starts its dev server on the same one. Cellix's own look names both and the port on
+    the bar, on each one's row in the Agents list, and in Notifications."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    fake = f"{scratch}/clash-bin"
+    os.makedirs(fake, exist_ok=True)
+    stand_ins = {
+        "claude": ("", "server.py", f"import socket,time; s=socket.socket(); s.bind((\"127.0.0.1\",{port})); "
+                   "s.listen(); time.sleep(300)", "Serving the shop"),
+        "codex": ("--agent Codex ", f"dev.py --port {port}", "import time; time.sleep(300)", "Starting the dev server"),
+    }
+    for name, (agent, args, code, said) in stand_ins.items():
+        with open(f"{fake}/{name}", "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"python3 -c '{code}' {args} &\n"
+                    "printf '{\"session_id\":\"cl-%s\",\"cwd\":\"%s\"}' \"$$\" \"$PWD\" | "
+                    f"'{binary}' hook {agent}session-start > /dev/null 2>&1\n"
+                    f"printf '{said}\\n'\nwait\n")
+        os.chmod(f"{fake}/{name}", 0o755)
+    env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+    both = [*command("Open Claude Code"), ["until", "Serving the shop"],
+            *command("Open Codex"), ["until", "Starting the dev server"], ["wait", 8]]
+    shoot("316-agent-clash-bar", [*both, ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+    shoot("317-agent-clash-row", [*both, *LIST_AGENTS, ["until", "which Claude Code holds"], ["wait", 0.4]], CODE_FILE,
+          env=env, size="150x44")
+    shoot("318-agent-clash-inbox", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
+                                    ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+
+
 def agents_roles(binary, scratch, code_file, note_file):
     """The Agents tab's HARNESS and ROLES: a harness to set up, the project's role, the
     person's (whose Gemini CLI isn't installed, so it's dimmed) and Cellix's own, each saying
@@ -3848,6 +3938,8 @@ with tempfile.TemporaryDirectory() as made:
     shoot("14-worktree-menu", [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
                                ["until", "Remove Worktree"], ["move", *ON("Remove Worktree")], ["wait", 0.4]],
           "README.md", cwd=shop)
+    agent_worktrees(scratch)
+    agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
     # Interface size: everything Cellix draws a step larger or smaller than the terminal's.
