@@ -230,6 +230,23 @@ Codex asks you to trust a plugin's hooks before running them, so run `/hooks` in
 after installing. Restart Gemini CLI to load its extension. Google now points people to
 Antigravity CLI in place of Gemini CLI, and that isn't covered here yet.
 
+### Any agent that speaks ACP
+
+Agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), the ones in its
+registry, need no plugin. In Settings, Integrations, press Add Agent, give it a name, put its
+command line in Command (for example `npx -y @agentclientprotocol/claude-agent-acp`,
+`npx -y @google/gemini-cli --acp`, as the registry lists them), and pick **ACP agent** under Works
+like. It's offered in the + menu and the Agents tab with the others.
+
+Its tab is a conversation Cellix draws rather than a terminal: type in the box at the foot and
+press Enter to send (Shift+Enter for a new line). Its reply streams in, with each tool call it
+makes, ✓ when done, and its plan. When it asks to edit a file or run a command, a card asks you:
+Deny, Always Allow or Allow, which Notifications offers too. Esc or Stop stops a turn; a message
+sent meanwhile waits for it. The files it reads and writes go through Cellix, so it sees what you
+haven't saved, its edits show in the open file, and Review lists each turn's changes under its
+name. If it ends, the tab says why, with Start Again. It stops when Cellix does and can't be
+resumed yet. This has only been tried against a stand-in agent, not a real one.
+
 ## Layouts
 
 Use the layout button at the top right or press **Ctrl+Alt+L** to cycle forward.
@@ -277,6 +294,28 @@ the other place or deletes it (a built-in one is copied before it's edited). Abo
 sets up the project's harness or, once one is approved, names its workflow and manages it; an
 approved harness writes a role for its lead and each part of its workflow. New Worktree… makes a branch of its own for an
 agent beside the project, opens it as a workspace and starts the agent there.
+
+**Two agents at once, apart.** Under START, tick **Each in its own worktree** (off until you tick
+it, then kept for this project). Every agent you start from the Agents tab or the + then works on a
+branch of its own, `agent/codex`, `agent/claude-code`, in a worktree beside the project
+(`shop.worktrees/agent-codex`), and its tab says the branch: "Codex · agent/codex". It stays in
+this window's pane, and what it asks still counts here. Your own checkout isn't touched. Review
+(Ctrl+G) lists each such agent's files under its name and branch; a press opens its whole branch
+against where it left yours. Once you've read each file, **Merge into main** (or whatever branch
+you're on) merges it in one press; whatever it left uncommitted is committed on its branch first.
+Where your branch changed the same files, Merge says which and changes nothing; **Merge and
+Resolve** then marks the conflicts in your files to resolve and commit, its worktree kept.
+**Discard…** asks, then stops the agent and removes its worktree and branch. The palette has both
+as Agent: Merge Agent's Work and Agent: Discard Agent's Worktree…, for a window too narrow for
+Review's list.
+
+A worktree keeps files apart, not ports or databases. While two or more tabs run, Cellix watches
+what their programs listen on and write, and says when two meet, before it shows as a strange
+failure: "Codex and Claude Code both want port 3000" when one's command names a port the
+other's server has, "… both listen on port 3000", or "Claude Code and Codex both write
+dev.sqlite". It's on the bar, in Notifications (a notification when Cellix isn't in front), and
+on both agents' rows in the Agents tab, until it's over. Give one of them another port or its
+own copy of the file. It looks on macOS and Linux.
 
 Agents can run agents. In a terminal of the side pane, an agent can use:
 
@@ -335,8 +374,9 @@ have is overwritten.
 
 Everything here happens on Cellix's pages; nothing needs a terminal.
 
-1. **Open the folder.** In **New Workspace**, type the new folder's path and choose **Create it
-   and set up a project harness**. For a folder you already have, press **Set up a harness**
+1. **Open the folder.** In **New Workspace**, type the new folder's path, tick **Set up a
+   project harness** (and **Start a git repository** if you want one) and press **Create folder**;
+   the full path it will make shows under it. For a folder you already have, press **Set up a harness**
    under HARNESS in the Agents tab.
 2. **Say what it's for.** **Project setup** opens. On an existing project, **Scan with an
    agent** has the Harness Architect read it and propose a harness with its reasons; or
@@ -355,10 +395,34 @@ Everything here happens on Cellix's pages; nothing needs a terminal.
    to-do: those you or the lead pin show under **To assign** by number; **Assign…** gives one
    to a tab and tells it to start. State then says "Working on #1".
 
+### Plan steps that run at once
+
+When the lead has work of several steps, it can send you a plan (`cellix plan`) whose numbered
+steps say what each waits on: "2. Write the tests. After step 1." or "3. Update the README.
+Independent." With the harness's roles open, the plan's bar says what approving does:
+"Approving starts steps 1 and 3 at once on free roles." Approved, the steps that wait on
+nothing go to free roles together, each to the role suited to it (a review to the Reviewer,
+tests to the Tester, a step that names a role to that role), and the bar says "Steps 1 and 3
+started together: they don't depend on each other." A step that waits goes out once what it
+waits on is done: a role is done with its step when it ends its turn. The lead is told what
+went where and as each step finishes, and **Plan**, under **State** in Manage harness, shows
+which tab holds which step. A role whose tab closes gives its step back, to the next free role.
+A paused harness gives no steps out until you resume it.
+
+Each piece of work can run two ways, chosen where it's given out: on the plan's bar, and in
+**Assign…**'s question, beside **Run as**.
+
+- **Subagents** (the default): each role reports only to the lead, and doesn't message the
+  others. For focused work where only the result matters.
+- **Team**: the roles message each other directly with `cellix agent send`, each told who holds
+  the other steps, and tell the lead when they're done. For work whose parts meet, where they
+  need to share findings or challenge each other. It costs more: every role reads more.
+
 The rest of this section is reference: what each screen does in full, and the `cellix harness`
 commands that do the same over SSH or in a script.
 
-In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
+In **New Workspace**, type a new folder path, tick **Set up a project harness**
+(**Start a git repository** is its own tick), and create the folder; the row under it shows the full path.
 For an existing workspace, choose **Set up a harness** under HARNESS in the Agents tab, or
 **Workspace: Adopt harness** in the command palette; a project's Brief in Compass says when it has
 none, with **Set up** beside it.
@@ -881,7 +945,7 @@ Getting Started, in the command palette or on the empty window, is a short guide
 ## Review what it did
 
 - **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
-  **Run on…** approves one to be carried out on another of your machines (see
+  **Approve on…** approves one to be carried out on another of your machines (see
   [Plan here, run on another machine](#plan-here-run-on-another-machine)).
 - **What waits for you.** Review's list starts with TO REVIEW: every agent turn since the last
   commit that changed something and that you haven't read, oldest first, with its agent and how
@@ -1280,6 +1344,12 @@ fetches it over the connection and pastes its path on the server; in Ghostty ope
 copy it instead. Inside tmux or Zellij, and in other terminals, only text comes across; copy
 the file over with `scp` and paste its path. `CELLIX_PASTE_EVENTS=0` turns it off.
 
+Cellix Desktop sends pictures the same way, to a workspace on any machine: paste a screenshot or a
+picture copied from an app, or a picture file copied in Finder (up to 20 MB), and Cellix there keeps
+it in `.cellix/pasted` and pastes its path. Other files copied in Finder stay on your computer, and
+the banner says which. Paste from Clipboard on a comment's picture button, or on a page, takes the
+picture on your computer's clipboard there too.
+
 In kitty, whole files cross the connection both ways, through kitty's own file transfer: right-click
 a file in the Explorer for **Save to Local**, which sends it to your own machine, or a folder for
 **Receive Files…**, which brings files from it into that folder. Before a byte moves, Cellix checks the size kitty lists, the
@@ -1344,7 +1414,7 @@ To turn off smooth scrolling on a slow link, add this to `~/.config/cellix/setti
 ## Plan here, run on another machine
 
 Plan with an agent on your laptop, then have the work done on a bigger machine. Where a plan waits
-for you, **Run on…** beside Approve lists your machines: the SSH machines saved in Cellix Desktop
+for you, **Approve on…** beside Approve lists your machines: the SSH machines saved in Cellix Desktop
 and the hosts in `~/.ssh/config`. Pick one and Cellix approves the plan and sends it there: the
 same agent that wrote it (Claude Code, Codex or Gemini CLI) starts on that machine in its copy of
 the project, `~/dev/app` here being `~/dev/app` there, told to carry out the plan, which Cellix

@@ -137,6 +137,13 @@ impl App {
                 path.is_some() && self.ide.as_ref().is_some_and(|ide| ide.connected())
             }
             C::AcceptProposal => self.review.as_ref().is_some_and(|r| r.is_proposal()),
+            // Where Review shows an agent's work in its worktree: Merge once it's all read.
+            C::MergeAgentWork => self.review.as_ref().is_some_and(|r| {
+                matches!(r.fixed, Some(crate::review::Fixed::Branch(_))) && r.read_through()
+            }),
+            C::DiscardAgentWork => (self.review.as_ref())
+                .is_some_and(|r| matches!(r.fixed, Some(crate::review::Fixed::Branch(_)))),
+
             C::RejectProposal => self.proposal.is_some(),
             C::ApprovePlan | C::SendBackPlan => self.plan.is_some(),
             C::ComparePlanVersions => {

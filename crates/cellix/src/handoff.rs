@@ -1,5 +1,5 @@
 //! Handing an agent's work to another of the person's machines, and taking it back. An
-//! approved plan goes to run on a machine (`cellix plan send`, or Run on… where the plan is
+//! approved plan goes to run on a machine (`cellix plan send`, or Approve on… where the plan is
 //! approved), and an agent moves there, or back here, with its conversation.
 //!
 //! Each crossing is one SSH connection opened with the person's own keys, never a password

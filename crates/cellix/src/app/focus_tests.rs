@@ -333,3 +333,61 @@ fn the_keyboard_starts_in_the_agent_in_front_unless_a_file_was_named() {
     app.place_keys();
     assert!(!app.dock.focused, "a terminal's tab leaves it in the file");
 }
+
+/// Ctrl+J is an agent's new line: sent to Claude Code and Codex tabs, and to a Terminal tab with
+/// an agent in front of its shell, even with the key bound to closing the pane (as an imported
+/// VS Code keybinding may), and the layout stays as it was. A Terminal tab at its prompt still
+/// takes Ctrl+J as its own toggle.
+#[cfg(unix)]
+#[test]
+fn ctrl_j_reaches_an_agent_as_a_new_line_and_never_closes_the_pane() {
+    let ctrl_j = Event::Key(KeyEvent {
+        key: Key::Char('j'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    for (name, front, bound) in [
+        ("Claude Code", None, false),
+        ("Codex", None, false),
+        ("Claude Code", None, true),
+        ("Terminal", Some("claude"), false),
+        ("Terminal", Some("codex"), true),
+    ] {
+        let (dir, mut app) = project();
+        if bound {
+            let mut set = std::collections::HashMap::new();
+            set.insert(
+                "View: Close Side Pane".to_string(),
+                vec!["ctrl+j".to_string()],
+            );
+            app.settings.keybindings = set;
+            app.workflow.keys = crate::keys::Bindings::new(&app.settings.keybindings);
+        }
+        let log = dir.path().join("agent.log");
+        stand_in(&mut app, name, &log, false);
+        ready(&mut app, name);
+        if let Some(program) = front {
+            app.dock.sessions[0].pretend_front(program);
+        }
+        click_pane(&mut app);
+        let (open, active) = (app.dock.open, app.dock.active);
+        app.handle(ctrl_j.clone());
+        heard(&mut app, &log, "\n");
+        assert!(
+            app.dock.open && app.dock.focused,
+            "{name} {front:?}: pane closed"
+        );
+        assert_eq!(app.dock.active, active);
+        assert_eq!(app.dock.open, open);
+    }
+    // A shell at its prompt keeps Ctrl+J for the terminal's own toggle.
+    let (dir, mut app) = project();
+    let log = dir.path().join("shell.log");
+    stand_in(&mut app, "Terminal", &log, false);
+    ready(&mut app, "Terminal");
+    click_pane(&mut app);
+    app.handle(ctrl_j);
+    assert!(!app.dock.open, "the terminal closed");
+}

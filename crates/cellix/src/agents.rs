@@ -68,6 +68,22 @@ pub const AGENTS: [(&str, &str); 7] = [
     ("Cursor CLI", "cursor-agent"),
     ("Kiro CLI", "kiro-cli"),
 ];
+/// What the person's own agent works like when it speaks the Agent Client Protocol, and the
+/// word kept for that in its `like`: Cellix talks to it over the protocol in a tab of its
+/// own (`acp.rs`) rather than running it in a terminal.
+pub const ACP: (&str, &str) = ("ACP agent", "acp");
+
+/// What an agent the person added can work like, in the order the Add Agent dialog lists
+/// them: Cellix's own agents, then any that speaks the Agent Client Protocol.
+pub fn likes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    AGENTS.iter().copied().chain([ACP])
+}
+
+/// Whether an agent offered speaks the Agent Client Protocol.
+pub fn speaks_acp(offered: &Offered) -> bool {
+    offered.like == ACP.1
+}
+
 /// The name of an agent's tab for the name its hooks give it: Gemini CLI's say "Gemini",
 /// Copilot CLI's "Copilot", Cursor's "Cursor" and Kiro CLI's "Kiro".
 pub fn tab_name(agent: &str) -> &str {
@@ -143,6 +159,9 @@ pub fn mark_of(kind: &str) -> (Icon, &'static str) {
 
 /// What the panel calls a program.
 pub fn display_name(program: &str) -> &'static str {
+    if program == ACP.1 {
+        return ACP.0;
+    }
     let named = AGENTS.iter().find(|(_, p)| *p == program);
     named.map_or(SHELL.0, |(name, _)| name)
 }
@@ -205,7 +224,13 @@ pub enum Hit {
     NewRole,
     /// The harness's row: setting one up, or managing the one approved.
     Harness,
+    /// The box that says whether an agent started here gets a worktree of its own.
+    OwnWorktree,
 }
+
+/// What the box under START says, and under it what that means.
+pub const OWN_WORKTREE: &str = "Each in its own worktree";
+const OWN_WORKTREE_NOTE: &str = "A branch of its own, merged back after review";
 
 /// What the HARNESS group says of the project's approved harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -459,6 +484,8 @@ enum Line {
     NewRole,
     /// The harness: one to set up, or the one approved, to manage.
     Harness,
+    /// Whether an agent started here gets a worktree of its own, ticked or not.
+    OwnWorktree,
     /// How much of its context an agent has used and what its session took in and gave out,
     /// by its index in the rows' order.
     Usage(usize),
@@ -548,6 +575,9 @@ pub struct Agents {
     /// What each session's workers are asking and haven't been answered, by session id: who
     /// asked, and what. Its agent needs the person while any of these waits.
     asking: std::collections::HashMap<String, Vec<(String, String)>>,
+    /// Whether an agent started from the list gets a worktree and branch of its own, as the
+    /// project says; None outside a repository, where there's no box to tick.
+    pub own_worktree: Option<bool>,
 }
 
 /// Whether a process is still there.
@@ -881,6 +911,11 @@ impl Agents {
                     lines.push(Line::Rule);
                 }
                 lines.extend(agents.iter().map(|(index, _)| Line::Start(*index)));
+                // Whether what's started here works apart, under what it applies to,
+                // apart from them by a rule: it is a choice, not one more thing to start.
+                if self.own_worktree.is_some() {
+                    lines.extend([Line::Rule, Line::OwnWorktree]);
+                }
             }
         }
         // Roles start agents too, so they come next, with where each lives, and a row that
@@ -948,6 +983,7 @@ impl Agents {
                     Line::Role(index) => Some(Hit::Role(index)),
                     Line::NewRole => Some(Hit::NewRole),
                     Line::Harness => Some(Hit::Harness),
+                    Line::OwnWorktree => Some(Hit::OwnWorktree),
                     _ => None,
                 };
             }
@@ -969,7 +1005,7 @@ impl Agents {
             Line::Tree(_) if self.worktrees.len() > 1 => 2,
             // What a role is for, under its name, where it says.
             Line::Role(index) if !self.role_note(*index).is_empty() => 2,
-            Line::Harness => 2,
+            Line::Harness | Line::OwnWorktree => 2,
             _ => 1,
         }
     }
@@ -1092,8 +1128,12 @@ impl Agents {
                     let (icon, color) = mark(&offered.like, theme);
                     let fallback = crate::toolbar::fallback(icon);
                     grid.glyph(side as f32, y, icon, color, fallback, theme.sidebar);
+                    // An ACP agent's command is a whole command line, which would push its
+                    // name off the row: it says what it speaks instead.
                     let shown = if offered.program == SHELL.1 {
                         "shell"
+                    } else if speaks_acp(offered) {
+                        "ACP"
                     } else {
                         &offered.program
                     };
@@ -1121,6 +1161,14 @@ impl Agents {
                     }
                     let row = (y, rows, hovered);
                     self.draw_harness(grid, (area, end), row, (measure, theme));
+                }
+                Line::OwnWorktree => {
+                    if hovered {
+                        let wash = band(row);
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    let on = self.own_worktree == Some(true);
+                    self.draw_own_worktree(grid, area, (y, rows), on, (measure, theme));
                 }
                 Line::NewRole => {
                     if hovered {
@@ -1278,6 +1326,54 @@ impl Agents {
         if rows > 1 {
             let note = self.role_note(index);
             note_row(grid, (side + 2, right), y + 1, &note, dim);
+        }
+    }
+
+    /// The box that gives each agent started here a worktree of its own, where its mark would
+    /// be, its words where an agent's name is, and what it means under them, quietly.
+    fn draw_own_worktree(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        (y, rows): (u16, u16),
+        on: bool,
+        (measure, theme): (&dyn Measure, &Theme),
+    ) {
+        let dim = Style {
+            fg: theme.gutter.fg,
+            ..theme.sidebar
+        };
+        let side = area.x + 2;
+        let right = area.right().saturating_sub(2);
+        let colour = if on { theme.accent } else { theme.gutter.fg };
+        let shown = Style {
+            fg: colour,
+            painted: true,
+            ..theme.sidebar
+        };
+        grid.put_str(side, y, if on { "☑" } else { "☐" }, shown, side + 1);
+        if !measure.in_cells() {
+            // A rounded box a mark's size, as a to-do's is, with a tick in it when it's on.
+            let mark = 16.0 / 37.0;
+            let top = y as f32 + (1.0 - mark) / 2.0;
+            let size = 16.0 / 17.0;
+            grid.panel(
+                Bounds::cells(side as f32, top, size, mark),
+                8,
+                None,
+                Some(colour),
+            );
+            if on {
+                grid.paint.push(Paint::Icon {
+                    bounds: Bounds::cells(side as f32, top, size, mark),
+                    icon: Icon::Check,
+                    color: colour,
+                });
+            }
+        }
+        grid.label(side + 2, y, OWN_WORKTREE, theme.sidebar, right);
+        if rows > 1 {
+            note_row(grid, (side + 2, right), y + 1, OWN_WORKTREE_NOTE, dim);
         }
     }
 
@@ -1479,10 +1575,20 @@ impl Agents {
             }
             integrations::on_path(program, var)
         };
-        let custom_found = |command: &str| {
-            crate::ask::find(command, path).is_some() || Path::new(command).is_file()
+        let custom_found = |command: &str, like: &str| {
+            // An ACP agent's command is a whole command line, `npx -y some-agent --acp`: its
+            // first word is what must be there.
+            let program = if like == ACP.1 {
+                crate::acp::split_command(command)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            } else {
+                command.to_string()
+            };
+            crate::ask::find(&program, path).is_some() || Path::new(&program).is_file()
         };
-        let like_known = |like: &str| AGENTS.iter().any(|(_, program)| *program == like);
+        let like_known = |like: &str| likes().any(|(_, program)| program == like);
         let off = |name: &str| disabled.iter().any(|d| d == name);
         self.installed = AGENTS
             .iter()
@@ -1490,8 +1596,9 @@ impl Agents {
             .filter(|(_, program)| found(program) && !off(program))
             .map(|(name, program)| Offered::built_in(name, program))
             .chain(added.iter().filter_map(|agent| {
-                let known =
-                    like_known(&agent.like) && custom_found(&agent.command) && !off(&agent.name);
+                let known = like_known(&agent.like)
+                    && custom_found(&agent.command, &agent.like)
+                    && !off(&agent.name);
                 known.then(|| Offered {
                     name: if agent.name.is_empty() {
                         agent.command.clone()

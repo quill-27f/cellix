@@ -3949,12 +3949,30 @@ mod tests {
         assert_eq!(spaces.list.len(), 2);
         assert_eq!(spaces.app().workspace.root(), made);
 
-        // The row under it starts a repository there too.
+        // The choices under it say what they do, and the path says where it will be made. Git
+        // ticked starts a repository there too, and the folder is made only on the offer.
         spaces.app_mut().home = Some(home.clone());
         spaces.app_mut().run(Command::OpenWorkspace);
         type_text(&mut spaces, "~/withrepo");
-        assert!(screen(&spaces).text().contains("with a new git repository"));
+        let text = screen(&spaces).text();
+        let whole = home.join("withrepo");
+        assert!(
+            text.contains(&format!("Makes {}", whole.display())),
+            "{text}"
+        );
+        assert!(text.contains("☐ Start a git repository"), "{text}");
+        assert!(text.contains("to track changes"), "{text}");
+        assert!(text.contains("☐ Set up a project harness"), "{text}");
         key(&mut spaces, Key::Down, Mods::default());
+        key(&mut spaces, Key::Enter, Mods::default());
+        let text = screen(&spaces).text();
+        assert!(text.contains("☑ Start a git repository"), "{text}");
+        assert!(text.contains("☐ Set up a project harness"), "{text}");
+        assert!(!home.join("withrepo").exists(), "ticking makes nothing");
+        // The ticks stay as the name changes.
+        type_text(&mut spaces, "x");
+        assert!(screen(&spaces).text().contains("☑ Start a git repository"));
+        key(&mut spaces, Key::Backspace, Mods::default());
         key(&mut spaces, Key::Enter, Mods::default());
         assert!(home.join("withrepo/.git").is_dir(), "a repository");
         assert_eq!(spaces.list.len(), 3);

@@ -1,5 +1,5 @@
 //! Work on another of the person's machines, on screen (`crate::handoff` does the crossing).
-//! Run on… beside Approve sends the waiting plan to a machine to be carried out there; a tab's
+//! Approve on… beside Approve sends the waiting plan to a machine to be carried out there; a tab's
 //! Move to Machine takes an agent there with its conversation, and Move to This Machine brings one back.
 //! An agent elsewhere has a tab here all the same, which shows it over SSH and is named with
 //! its machine; Review Changes from the machine reads what it changed there, as a commit.
@@ -79,7 +79,7 @@ impl App {
         true
     }
 
-    /// The menu Run on… drops: each machine of the person's, by its name, and how SSH reaches
+    /// The menu Approve on… drops: each machine of the person's, by its name, and how SSH reaches
     /// it where that isn't its name. With none, a row that says where they come from.
     pub(super) fn show_run_on_menu(&mut self, (x, top): (u16, u16)) {
         let items = self.machine_items(MenuAction::RunOn);
@@ -128,7 +128,7 @@ impl App {
         author.map_or("claude", |(program, _)| program)
     }
 
-    /// Run on… and a machine: the waiting plan, as approving it would leave it, goes to that
+    /// Approve on… and a machine: the waiting plan, as approving it would leave it, goes to that
     /// machine, where its agent starts in the project's folder to carry it out, and a tab here
     /// shows it. Only once it has started there is the plan answered, as approved, and the agent
     /// here told not to do it: where the folder or branch isn't there, it still waits, and the

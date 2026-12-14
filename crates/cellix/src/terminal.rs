@@ -2360,6 +2360,9 @@ pub fn run(options: Options) -> io::Result<()> {
                         break;
                     }
                 }
+                // Desktop hands its clipboard's picture over when asked, which Paste from
+                // Clipboard does over SSH. Ghostty and kitty would ask the person first.
+                spaces.app_mut().terminal_clipboard = display.paste_events && desktop;
                 for (kind, body) in messages {
                     if kind == Msg::Transfer {
                         spaces.app_mut().transfer_message(&body);
@@ -2369,6 +2372,19 @@ pub fn run(options: Options) -> io::Result<()> {
                         Pasted, choose, copied_files, copied_paths, read_request,
                     };
                     match clipboard.take(&body) {
+                        // Paste from Clipboard's answer: only a picture is read.
+                        Some(Pasted::Offer {
+                            types,
+                            password: None,
+                        }) if spaces.app().asking_clipboard() => {
+                            if let Some(ask) = spaces.app_mut().clipboard_answered(&types) {
+                                write!(out, "{ask}")?;
+                                out.flush()?;
+                            }
+                        }
+                        Some(Pasted::Refused(_)) if spaces.app().asking_clipboard() => {
+                            spaces.app_mut().clipboard_refused();
+                        }
                         // A paste: what to read of it is asked for with its password. Files
                         // copied on the terminal's machine are read by their list over SSH,
                         // or where there's no text, so they're taken as files and not text.

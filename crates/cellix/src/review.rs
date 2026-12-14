@@ -46,6 +46,13 @@ const QUEUE_HEADING: &str = "TO REVIEW";
 /// did, where the changes are grouped by agent.
 const SHARED_HEADING: &str = "More than one agent";
 const OTHER_HEADING: &str = "Not in an agent's turn";
+/// The group over the project's own changes, where an agent's worktree has a group too.
+const PROJECT_HEADING: &str = "In the project";
+/// The button that throws an agent's worktree and branch away.
+pub const DISCARD_WORK: &str = "Discard…";
+/// What stands where Merge will, until every file of the agent's work has been read.
+const READ_TO_MERGE: &str = "to read before merging";
+
 /// Between who suggests and what, in cells: about 13 px.
 const SUGGESTION_GAP: f32 = 1.5;
 const NUMBER_WIDTH: u16 = 5;
@@ -106,6 +113,33 @@ pub enum Hit {
     /// A suggestion's Keep or Dismiss, by its comment's id.
     KeepSuggestion(u32),
     DismissSuggestion(u32),
+    /// A file an agent changed in its own worktree, by the agent's place in `branches` and
+    /// the file's in its changes: opens that agent's work there.
+    BranchFile(usize, usize),
+    /// Merges the agent's work shown into the branch the project is on.
+    Merge,
+    /// Throws the agent's worktree and branch away, after asking.
+    Discard,
+}
+
+/// An agent's work in a worktree of its own, as Review reads it from the project: its record,
+/// what its branch is read against, and the files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BranchFiles {
+    pub record: cellix_review::agent_branch::Record,
+    pub base: String,
+    pub changes: Vec<Change>,
+}
+
+/// What an agent did in its own worktree, to read and then merge back or throw away: its
+/// record, the commit it's read against, the branch it merges into, and the tree as it was
+/// when this was opened, so a merge takes only what was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BranchWork {
+    pub record: cellix_review::agent_branch::Record,
+    pub base: String,
+    pub into: String,
+    pub snapshot: Option<String>,
 }
 
 /// An agent's suggested comment, as Review shows it under its line.
@@ -170,6 +204,15 @@ enum ListRow {
     /// where any are, and Review with…, side by side where both fit and else one under the
     /// other, as (Commit, Review with…) on this row.
     Actions(bool, bool),
+    /// The heading over what an agent changed in its own worktree, by its place in `branches`.
+    BranchGroup(usize),
+    /// One of those files: the agent's place, and the file's in its changes.
+    BranchFile(usize, usize),
+    /// What an agent's work in its worktree waits on before it can be merged.
+    BranchNote,
+    /// Its buttons: Merge into the project's branch, once every file has been read, and
+    /// Discard…, as (Merge, Discard…) on this row.
+    BranchActions(bool, bool),
 }
 
 /// Something fixed to read, rather than the working tree against HEAD or a turn: nothing in
@@ -187,6 +230,8 @@ pub enum Fixed {
         old: String,
         new: String,
     },
+    /// What an agent did in a worktree of its own, against where its branch left the project.
+    Branch(Box<BranchWork>),
 }
 
 impl Fixed {
@@ -196,6 +241,9 @@ impl Fixed {
             Fixed::Commit(commit) => format!("{} {}", commit.short(), commit.summary),
             Fixed::Stash(_, title) => format!("stash: {title}"),
             Fixed::File { title, .. } => title.clone(),
+            Fixed::Branch(work) => {
+                format!("{}'s work on {}", work.record.agent, work.record.branch)
+            }
         }
     }
 
@@ -204,6 +252,7 @@ impl Fixed {
             Fixed::Commit(_) => "IN THIS COMMIT",
             Fixed::Stash(..) => "IN THIS STASH",
             Fixed::File { .. } => "COMPARED",
+            Fixed::Branch(_) => "IN ITS WORKTREE",
         }
     }
 }
@@ -268,6 +317,10 @@ pub struct Review {
     pub agent_order: Vec<String>,
     /// What agents attached as proof of the work shown: a turn's, or since the last commit.
     pub evidence: Vec<cellix_review::tasks::Evidence>,
+    /// What agents working in worktrees of their own have changed there, each its own group.
+    pub branches: Vec<BranchFiles>,
+    /// The files shown so far, which says when an agent's work has all been read.
+    seen: std::collections::HashSet<PathBuf>,
 }
 
 /// What git says about the tree, gathered off the main thread: several git commands take
@@ -284,6 +337,7 @@ struct Reading {
     authors: HashMap<PathBuf, Vec<String>>,
     agent_order: Vec<String>,
     evidence: Vec<cellix_review::tasks::Evidence>,
+    branches: Vec<BranchFiles>,
 }
 
 impl Reading {
@@ -352,6 +406,13 @@ impl Reading {
             };
             (path, old, new)
         });
+        // What agents in worktrees of their own changed there, read beside the project's
+        // own changes: only against the last commit, as who changed what is.
+        let branches = if commit.is_none() {
+            branch_files(root)
+        } else {
+            Vec::new()
+        };
         Self {
             base,
             turns,
@@ -363,8 +424,25 @@ impl Reading {
             authors,
             agent_order,
             evidence,
+            branches,
         }
     }
+}
+
+/// What each agent started here in a worktree of its own has changed there since its branch
+/// left the project's, for those that changed anything.
+fn branch_files(root: &Path) -> Vec<BranchFiles> {
+    let store = cellix_review::agent_branch::load(root);
+    (store.agents.into_iter())
+        .filter_map(|record| {
+            let (base, changes) = cellix_review::agent_branch::work(root, &record)?;
+            (!changes.is_empty()).then_some(BranchFiles {
+                record,
+                base,
+                changes,
+            })
+        })
+        .collect()
 }
 
 /// Splits a file's highlight spans into per-line columns.
@@ -484,6 +562,8 @@ impl Review {
             authors: HashMap::new(),
             agent_order: Vec::new(),
             evidence: Vec::new(),
+            branches: Vec::new(),
+            seen: std::collections::HashSet::new(),
         };
         review.refresh();
         review
@@ -502,6 +582,7 @@ impl Review {
                 })
                 .into_iter()
                 .collect(),
+            Fixed::Branch(work) => changed_since(&root, &work.base),
         };
         let mut review =
             Self::proposing(root, registry, PathBuf::new(), String::new(), String::new());
@@ -555,6 +636,8 @@ impl Review {
             authors: HashMap::new(),
             agent_order: Vec::new(),
             evidence: Vec::new(),
+            branches: Vec::new(),
+            seen: std::collections::HashSet::new(),
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -694,6 +777,7 @@ impl Review {
         self.authors = reading.authors;
         self.evidence = reading.evidence;
         self.agent_order = reading.agent_order;
+        self.branches = reading.branches;
         self.selected = current
             .and_then(|p| self.changes.iter().position(|c| c.path == p))
             .unwrap_or(0);
@@ -772,6 +856,11 @@ impl Review {
             Some(Fixed::Commit(commit)) => cellix_review::commit_sides(&self.root, commit, &path),
             Some(Fixed::Stash(hash, _)) => cellix_review::stash_sides(&self.root, hash, &path),
             Some(Fixed::File { old, new, .. }) => (old.clone(), new.clone()),
+            Some(Fixed::Branch(work)) => {
+                let old = text_at(&self.root, &work.base, &path);
+                let new = std::fs::read_to_string(self.root.join(&path)).unwrap_or_default();
+                (old, new)
+            }
             None => {
                 let old = match self.base_commit() {
                     Some(commit) => text_at(&self.root, &commit, &path),
@@ -785,6 +874,7 @@ impl Review {
     }
 
     fn show_file(&mut self, path: &Path, old: String, new: String) {
+        self.seen.insert(path.to_path_buf());
         self.old = old;
         self.new = new;
         self.diff = FileDiff::new(&self.old, &self.new);
@@ -886,6 +976,21 @@ impl Review {
         if let Some(fixed) = &self.fixed {
             rows.extend([ListRow::Heading(fixed.heading()), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
+            // An agent's work in its worktree ends with what's done with it: merged back once
+            // every file has been read, or thrown away.
+            if matches!(fixed, Fixed::Branch(_)) {
+                rows.push(ListRow::Space);
+                let merge = self.read_through();
+                if !merge {
+                    rows.extend([ListRow::BranchNote, ListRow::Space]);
+                }
+                if merge && !self.branch_actions_fit() {
+                    rows.extend([ListRow::BranchActions(true, false)]);
+                    rows.extend([ListRow::BranchActions(false, true)]);
+                } else {
+                    rows.push(ListRow::BranchActions(merge, true));
+                }
+            }
             return rows;
         }
         // A row of air over every heading but the first, so each section reads as one: the
@@ -939,6 +1044,14 @@ impl Review {
             rows.push(ListRow::Group(index));
             rows.extend(files.iter().copied().map(ListRow::File));
         }
+        // Then each agent's own worktree, as a group of its own under its name and branch.
+        for (index, work) in self.branches.iter().enumerate() {
+            if !matches!(rows.last(), Some(ListRow::Space | ListRow::Heading(_))) {
+                rows.push(ListRow::Space);
+            }
+            rows.push(ListRow::BranchGroup(index));
+            rows.extend((0..work.changes.len()).map(|file| ListRow::BranchFile(index, file)));
+        }
         let (commit, review) = (self.staged > 0, !self.changes.is_empty());
         if commit || review {
             rows.push(ListRow::Space);
@@ -976,6 +1089,11 @@ impl Review {
             }
         }
         if agents.len() < 2 {
+            // Beside an agent's worktree, what's changed here is the project's own, named so.
+            if !self.branches.is_empty() && !self.changes.is_empty() {
+                let all = (0..self.changes.len()).collect();
+                return vec![(PROJECT_HEADING.to_string(), all, false)];
+            }
             return Vec::new();
         }
         // In the order they came.
@@ -1008,6 +1126,50 @@ impl Review {
             groups.push((OTHER_HEADING.to_string(), none, false));
         }
         groups
+    }
+
+    /// Whether every file of what's shown has been on screen: an agent's work in its worktree
+    /// can be merged once it has all been read.
+    pub fn read_through(&self) -> bool {
+        self.changes.iter().all(|c| self.seen.contains(&c.path))
+    }
+
+    /// What an agent's work in its worktree is merged into, as its button says it.
+    fn merge_label(&self) -> String {
+        match &self.fixed {
+            Some(Fixed::Branch(work)) => format!("Merge into {}", work.into),
+            _ => String::new(),
+        }
+    }
+
+    /// Whether Merge and Discard… fit side by side in the list.
+    fn branch_actions_fit(&self) -> bool {
+        let wide = |label: &str| self.cells_of(label).chars().count() as u16;
+        let both = wide(&self.merge_label()) + crate::measures::BUTTON_GAP + wide(DISCARD_WORK);
+        both + 2 <= self.list_width.get()
+    }
+
+    /// The buttons on a row of `BranchActions`, as `action_buttons` places Review's own, each
+    /// with whether it's Merge.
+    fn branch_buttons(
+        &self,
+        list: Rect,
+        (merge, discard): (bool, bool),
+    ) -> Vec<(String, String, u16, bool)> {
+        let mut x = list.x + 1;
+        let mut placed = Vec::new();
+        for (shown, label, is_merge) in [
+            (merge, self.merge_label(), true),
+            (discard, DISCARD_WORK.to_string(), false),
+        ] {
+            if shown {
+                let cells = self.cells_of(&label);
+                let wide = cells.chars().count() as u16;
+                placed.push((cells, label, x, is_merge));
+                x += wide + crate::measures::BUTTON_GAP;
+            }
+        }
+        placed
     }
 
     /// The agents that changed the file in view, where more than one did and the list says so.
@@ -1191,6 +1353,9 @@ impl Review {
             Some(Fixed::Commit(_)) => "That's every change in this commit.",
             Some(Fixed::Stash(..)) => "That's every change in this stash.",
             Some(Fixed::File { .. }) => "That's every difference.",
+            Some(Fixed::Branch(_)) => {
+                "That's all of its work. Merge or discard it with the buttons on the left."
+            }
         }
         .to_string()
     }
@@ -1408,7 +1573,13 @@ impl Review {
             .current_path()
             .map(|p| p.to_string_lossy().into_owned())
         else {
-            grid.label(body.x + 2, y, "No changes", dim, body.right());
+            // Nothing changed here, but an agent's worktree has work: the list has it.
+            let said = if self.branches.is_empty() {
+                "No changes"
+            } else {
+                "No changes in the project · an agent's work is in the list"
+            };
+            grid.label(body.x + 2, y, said, dim, body.right());
             return;
         };
         if self.is_proposal() {
@@ -1980,8 +2151,20 @@ impl Review {
         let (list, body) = self.layout(area);
         if list.is_some_and(|l| x < l.right()) {
             return match self.list_rows().get((y - area.y) as usize)? {
-                ListRow::Heading(_) | ListRow::Queue(_) | ListRow::Group(_) | ListRow::Space => {
-                    None
+                ListRow::Heading(_)
+                | ListRow::Queue(_)
+                | ListRow::Group(_)
+                | ListRow::Space
+                | ListRow::BranchGroup(_)
+                | ListRow::BranchNote => None,
+                ListRow::BranchFile(work, file) => Some(Hit::BranchFile(*work, *file)),
+                ListRow::BranchActions(merge, discard) => {
+                    let buttons = self.branch_buttons(list?, (*merge, *discard));
+                    let (_, _, _, is_merge) = buttons.into_iter().rev().find(|(_, _, at, _)| {
+                        let gap = crate::measures::BUTTON_GAP / 2;
+                        x + gap >= *at
+                    })?;
+                    Some(if is_merge { Hit::Merge } else { Hit::Discard })
                 }
                 ListRow::Waiting(index) => Some(Hit::Waiting(*index)),
                 ListRow::Evidence(index) => Some(Hit::Evidence(*index)),
@@ -2057,6 +2240,7 @@ impl Review {
                 | ListRow::File(_)
                 | ListRow::Waiting(_)
                 | ListRow::Evidence(_)
+                | ListRow::BranchFile(..)
         );
         let hovered = usable && self.hover.get().is_some_and(|h| line.contains(h.0, h.1));
         if selected || hovered {
@@ -2191,6 +2375,56 @@ impl Review {
                 self.list_words(grid, (list.x + 2, y, end), &words, style);
             }
             ListRow::Space => {}
+            ListRow::BranchGroup(index) => {
+                let Some(work) = self.branches.get(*index) else {
+                    return;
+                };
+                // As an agent's group of the project's own changes is headed: a column in, in
+                // the quiet words, its branch after its name.
+                let dim = Style {
+                    fg: theme.gutter.fg,
+                    ..theme.sidebar
+                };
+                let heading = format!("{} \u{b7} {}", work.record.agent, work.record.branch);
+                let end = f32::from(list.right()) - BAND_CLEAR;
+                self.list_words(grid, (list.x + 3, y, end), &heading, dim);
+            }
+            ListRow::BranchFile(index, file) => {
+                let Some(change) = self.branches.get(*index).and_then(|w| w.changes.get(*file))
+                else {
+                    return;
+                };
+                grid.fill(line, theme.sidebar);
+                self.file_row(grid, (list, y), change, None, theme.sidebar, theme);
+            }
+            ListRow::BranchNote => {
+                let quiet = Style {
+                    fg: theme.gutter.fg,
+                    ..theme.sidebar
+                };
+                let left = self.changes.iter().filter(|c| !self.seen.contains(&c.path));
+                let words = format!("{} {READ_TO_MERGE}", left.count());
+                let end = f32::from(list.right()) - BAND_CLEAR;
+                self.list_words(grid, (list.x + 2, y, end), &words, quiet);
+            }
+            ListRow::BranchActions(merge, discard) => {
+                // Merge is the one to press, filled; Discard… a quiet button.
+                for (cells, label, x, is_merge) in self.branch_buttons(list, (*merge, *discard)) {
+                    let wide = cells.chars().count() as u16;
+                    let spot = Rect::new(x, y, wide, 1);
+                    let pointed = self.hover.get().is_some_and(|h| spot.contains(h.0, h.1));
+                    let (fill, fg) = if is_merge {
+                        (theme.button, theme.button_text)
+                    } else {
+                        (theme.secondary(theme.sidebar.bg, pointed), theme.text.fg)
+                    };
+                    let style = Style {
+                        fg,
+                        ..theme.sidebar
+                    };
+                    grid.button(x, y, &cells, &label, fill, style);
+                }
+            }
             ListRow::Actions(commit, review) => {
                 // Commit is the one to press, filled; Review with… a quiet button.
                 for (cells, label, x, is_commit) in self.action_buttons(list, (*commit, *review)) {
@@ -2229,44 +2463,59 @@ impl Review {
                 let style = pick(*index == self.selected);
                 grid.fill(line, style);
                 let change = &self.changes[*index];
-                let name = change.path.display().to_string();
-                // As far in from the row's right as the name is from its left.
-                let right = list.right().saturating_sub(2);
-                let mut end = right.saturating_sub(2);
-                if let Some((added, removed)) = self.stats.get(&change.path) {
-                    let green = Style {
-                        fg: theme.git_added,
-                        ..style
-                    };
-                    let red = Style {
-                        fg: theme.error,
-                        ..style
-                    };
-                    // A count of nothing is only noise.
-                    let counts = [(*removed, '-', red), (*added, '+', green)];
-                    for (count, sign, colour) in counts.into_iter().filter(|c| c.0 > 0) {
-                        let shown = format!("{sign}{count}");
-                        grid.label_right(end, y, &shown, colour, 85);
-                        end = end.saturating_sub(shown.len() as u16 + 1);
-                    }
-                }
-                grid.label(list.x + 2, y, &name, style, end);
-                // The letter Source Control shows for it, in the same colours.
-                let letter = match change.status {
-                    '?' => 'U',
-                    other => other,
-                };
-                let mark = Style {
-                    fg: match letter {
-                        'A' | 'U' => theme.git_added,
-                        'D' => theme.deleted(),
-                        _ => theme.git_modified,
-                    },
-                    ..style
-                };
-                grid.label_right(right, y, letter.encode_utf8(&mut [0; 4]), mark, 100);
+                let stats = self.stats.get(&change.path).copied();
+                self.file_row(grid, (list, y), change, stats, style, theme);
             }
         }
+    }
+
+    /// A changed file's row in the list: its name, the lines it added and took out where
+    /// they're known, and the letter Source Control shows for it.
+    fn file_row(
+        &self,
+        grid: &mut Grid,
+        (list, y): (Rect, u16),
+        change: &Change,
+        stats: Option<(usize, usize)>,
+        style: Style,
+        theme: &Theme,
+    ) {
+        let name = change.path.display().to_string();
+        // As far in from the row's right as the name is from its left.
+        let right = list.right().saturating_sub(2);
+        let mut end = right.saturating_sub(2);
+        if let Some((added, removed)) = stats {
+            let green = Style {
+                fg: theme.git_added,
+                ..style
+            };
+            let red = Style {
+                fg: theme.error,
+                ..style
+            };
+            // A count of nothing is only noise.
+            let counts = [(removed, '-', red), (added, '+', green)];
+            for (count, sign, colour) in counts.into_iter().filter(|c| c.0 > 0) {
+                let shown = format!("{sign}{count}");
+                grid.label_right(end, y, &shown, colour, 85);
+                end = end.saturating_sub(shown.len() as u16 + 1);
+            }
+        }
+        grid.label(list.x + 2, y, &name, style, end);
+        // The letter Source Control shows for it, in the same colours.
+        let letter = match change.status {
+            '?' => 'U',
+            other => other,
+        };
+        let mark = Style {
+            fg: match letter {
+                'A' | 'U' => theme.git_added,
+                'D' => theme.deleted(),
+                _ => theme.git_modified,
+            },
+            ..style
+        };
+        grid.label_right(right, y, letter.encode_utf8(&mut [0; 4]), mark, 100);
     }
 
     /// Whether the pointer is on a button at this place.

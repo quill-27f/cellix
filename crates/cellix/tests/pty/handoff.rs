@@ -200,7 +200,7 @@ fn right_press(screen: &mut Screen, text: &str) {
     screen.send(format!("\x1b[<2;{x};{y}M\x1b[<2;{x};{y}m").as_bytes());
 }
 
-/// An agent's plan waits in Cellix here; Run on… beside Approve lists the person's machines,
+/// An agent's plan waits in Cellix here; Approve on… beside Approve lists the person's machines,
 /// and a press on one sends the plan there. Claude Code starts on that machine, in its copy of
 /// the project, told to carry out the plan Cellix wrote into the project there, and a tab here
 /// shows it over SSH, named with the machine: what's typed in the tab reaches it there. The
@@ -232,8 +232,8 @@ fn a_plan_runs_on_another_machine_from_where_it_was_approved() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    screen.wait_for("Run on…");
-    press(&mut screen, "Run on…");
+    screen.wait_for("Approve on…");
+    press(&mut screen, "Approve on…");
     screen.wait_for("box");
     press(&mut screen, "box");
     screen.wait_for("stand-in claude on box");

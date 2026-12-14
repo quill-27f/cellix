@@ -24,4 +24,5 @@ you as a reply. Don't resolve comments yourself.
 A `<proposed_plan>` reaches the reviewer by itself when your turn ends. For any other plan, write
 it to a Markdown file and run
 `cellix plan <file>`. It waits for the reviewer. It prints `Approved.` when you can go ahead, and
-exits 1 with what to change when the plan is sent back.
+exits 1 with what to change when the plan is sent back. With a project harness's roles open, it
+may also say which of the plan's steps it gave to which role: don't do those steps yourself.

@@ -1,5 +1,6 @@
 //! Reviewing agent work: what changed, how it lines up, and what the reviewer said.
 
+pub mod agent_branch;
 pub mod brief_actions;
 pub mod brief_synthesis;
 pub mod compass;

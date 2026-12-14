@@ -485,6 +485,8 @@ pub struct Session {
     /// The folder it was started in, as a worktree is for an agent working in one: where the
     /// paths its output names are from, when they aren't from the project's own folder.
     folder: Option<std::path::PathBuf>,
+    /// The branch it works on, where it was started in a worktree of its own: its tab says it.
+    pub branch: Option<String>,
     /// For a shell, the program in front of it by name, and since when: what its tab is
     /// called while it runs, once it has run a moment.
     running: Option<(String, std::time::Instant)>,
@@ -504,6 +506,9 @@ pub struct Session {
     /// Only watched, as a folder's broker watches an agent beside the person's Cellix: it never
     /// answers what the program asks its terminal, which the person's Cellix does.
     pub watching: bool,
+    /// An agent spoken to over the Agent Client Protocol rather than run in a terminal: the
+    /// tab is its conversation, drawn by Cellix (`acp.rs`, `app/acp_tab.rs`).
+    pub acp: Option<Box<crate::acp::Tab>>,
 }
 
 /// A person's typing into a session, as it holds back what agents send it.
@@ -688,6 +693,8 @@ pub fn program_icon(name: &str, shell: bool, browser: bool) -> Icon {
         "Copilot CLI" | "Copilot" => Icon::AgentCopilot,
         "Cursor CLI" | "Cursor" => Icon::AgentCursor,
         "Kiro CLI" | "Kiro" => Icon::AgentKiro,
+        // Any agent that speaks the Agent Client Protocol, as a kind: a link, what it is.
+        "ACP agent" => Icon::Link,
         _ => Icon::Program,
     }
 }
@@ -903,6 +910,7 @@ impl Session {
             prompted: None,
             tabbed: true,
             folder: None,
+            branch: None,
             running: None,
             shown_running: None,
             own_front: None,
@@ -910,7 +918,13 @@ impl Session {
             told_keys: None,
             rejoined: false,
             watching: false,
+            acp: None,
         }
+    }
+
+    /// The folder it was started in.
+    pub fn started_in(&self) -> Option<&std::path::Path> {
+        self.folder.as_deref()
     }
 
     /// What its tab is called: what the person named it, or for an agent the name its own
@@ -965,7 +979,9 @@ impl Session {
         if let Some(program) = self.running_program().filter(|_| in_front.is_none()) {
             return (program.to_string(), false);
         }
-        if (self.shell && in_front.is_none()) || self.browser {
+        // An ACP agent keeps the name it was added under: it has no title of its own, and
+        // named by what it was asked, two of them couldn't be told apart (the ui-expert).
+        if (self.shell && in_front.is_none()) || self.browser || self.acp.is_some() {
             return (self.name.clone(), false);
         }
         let program = in_front.unwrap_or(&self.name);
@@ -997,6 +1013,30 @@ impl Session {
     pub fn numbered(&self) -> bool {
         let agent = !self.shell || self.agent_in_front().is_some();
         self.renamed.is_none() && agent && !self.browser && self.reported.is_none()
+    }
+
+    /// Makes a shell's front program `program`, as if it had been typed there a while ago.
+    #[cfg(test)]
+    pub fn pretend_front(&mut self, program: &str) {
+        let a_while = std::time::Instant::now() - std::time::Duration::from_secs(2);
+        self.running = Some((program.to_string(), a_while));
+    }
+
+    /// Whether an agent has this tab's keyboard: an agent's own tab, or an agent run from a
+    /// shell, from the moment it is in front (not only once its tab shows it). Such a program
+    /// is sent Ctrl+J as a new line, whatever the key is bound to.
+    pub fn holds_agent(&self) -> bool {
+        if self.exited || self.browser {
+            return false;
+        }
+        if !self.shell {
+            return true;
+        }
+        self.registered.is_some()
+            || self
+                .running
+                .as_ref()
+                .is_some_and(|(name, _)| crate::agents::named_by_command(name).is_some())
     }
 
     /// The agent in front of a shell, by its display name, once it has run a moment: one of
@@ -1237,6 +1277,18 @@ impl Session {
             return program_icon(agent, false, false);
         }
         program_icon(&self.name, self.shell || self.task(), self.browser)
+    }
+
+    /// An agent that speaks the Agent Client Protocol, its conversation the tab: no terminal,
+    /// so nothing it prints comes this way and nothing typed goes to a program's keys.
+    pub fn acp(name: &str, tab: crate::acp::Tab, size: (u16, u16), cell: CellPixels) -> Self {
+        let (_, output) = crate::wake::feed();
+        let (_, finished) = mpsc::channel();
+        let writer = Box::new(io::sink());
+        let mut session = Self::around(name, Link::Gone, writer, (output, finished), (size, cell));
+        session.folder = Some(tab.acp.session.root.clone());
+        session.acp = Some(Box::new(tab));
+        session
     }
 
     /// A program that stopped without finishing, showing what it last showed.
@@ -1616,6 +1668,11 @@ impl Session {
 
     /// Takes in what the program wrote. Returns true if the screen changed.
     pub fn poll(&mut self, theme: &Theme) -> bool {
+        // An ACP agent's news is the app's to take (`App::poll_acp`): it reads files the
+        // editor has open.
+        if self.acp.is_some() {
+            return false;
+        }
         let mut changed = self.end_overdue_update(std::time::Instant::now());
         let mut came = false;
         while let Some(bytes) = self.output.take() {
@@ -1749,6 +1806,10 @@ impl Session {
 
     pub fn key(&mut self, key: KeyEvent) {
         self.pressed = Some(std::time::Instant::now());
+        if let Some(tab) = &mut self.acp {
+            tab.key(key);
+            return;
+        }
         self.typed.key(key);
         self.track_line(key);
         let application = self.term.mode().contains(TermMode::APP_CURSOR);
@@ -1837,6 +1898,10 @@ impl Session {
 
     /// Text as a paste: bracketed where the program asked for that.
     fn put(&mut self, text: &str) {
+        if let Some(tab) = &mut self.acp {
+            tab.paste(text);
+            return;
+        }
         self.note_typing();
         self.term.scroll_display(Scroll::Bottom);
         let text = &pasteable(text);
@@ -1851,6 +1916,11 @@ impl Session {
 
     /// Sends a whole message, as if typed and entered.
     pub fn send_line(&mut self, text: &str) {
+        if let Some(tab) = &mut self.acp {
+            tab.paste(text);
+            tab.submit();
+            return;
+        }
         self.put(text);
         self.note_entered();
         self.write(b"\r");
@@ -1864,6 +1934,11 @@ impl Session {
 
     /// Enters what `deliver` typed, and whatever the person had begun with it.
     pub fn submit(&mut self) {
+        if let Some(tab) = &mut self.acp {
+            tab.submit();
+            self.prompted = Some(std::time::Instant::now());
+            return;
+        }
         self.note_entered();
         self.write(b"\r");
         self.typed.draft = 0;
@@ -2250,6 +2325,10 @@ impl Session {
 
     /// Every line it holds as text, the scrollback's first and the screen's after them.
     pub fn lines(&self) -> Vec<String> {
+        // An ACP agent's tab has no terminal: its conversation, as words.
+        if let Some(tab) = &self.acp {
+            return tab.acp.session.as_text();
+        }
         let grid = self.term.grid();
         let history = grid.history_size() as i32;
         let (columns, screen) = (self.term.columns(), self.term.screen_lines() as i32);
@@ -2522,6 +2601,9 @@ impl Session {
     }
 
     pub fn stop(&mut self) {
+        if let Some(tab) = &mut self.acp {
+            tab.acp.stop();
+        }
         match &mut self.link {
             Link::Own { killer, .. } => {
                 let _ = killer.kill();
@@ -2896,11 +2978,19 @@ pub fn names_of(sessions: &[Session]) -> Vec<(String, String)> {
                 .filter(|&other| numbered(other) && named[other].0 == *shown)
                 .filter(|&other| sessions[other].serial() < serial)
                 .count();
+            // One working in a worktree of its own says which branch, after its name.
+            let on = |name: String| match &sessions[index].branch {
+                Some(branch) => format!("{name} · {branch}"),
+                None => name,
+            };
             if !numbered(index) || before == 0 {
-                return (shown.clone(), whole.clone());
+                return (on(shown.clone()), on(whole.clone()));
             }
             let number = before + 1;
-            (format!("{shown} ({number})"), format!("{whole} ({number})"))
+            (
+                on(format!("{shown} ({number})")),
+                on(format!("{whole} ({number})")),
+            )
         })
         .collect()
 }
