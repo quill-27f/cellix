@@ -672,3 +672,28 @@ fn a_picture_that_never_came_is_named_as_missing() {
         Err(cellix_wire::grid::ApplyError::Missing(4))
     );
 }
+
+#[test]
+fn an_idle_view_sends_no_frame_until_it_changes_or_restarts() {
+    for deflate in [false, true] {
+        let (mut server, mut client) = pair(deflate, 1 << 20);
+        let grid = editor(0);
+        assert!(server.send(&grid, None));
+        assert_eq!(client.take().len(), 1);
+        let seq = client.mirror.seq();
+        for _ in 0..10 {
+            assert!(!server.send(&grid, None));
+            assert!(client.conn.try_recv().is_none());
+        }
+        let mut changed = grid.clone();
+        changed.cursor = Some((34, 1));
+        assert!(server.send(&changed, None));
+        assert_eq!(client.take()[0].base, seq);
+        assert_eq!(client.mirror.grid(), &changed);
+        server.sender.restart();
+        server.sent.clear();
+        assert!(server.send(&changed, None));
+        assert_eq!(client.take()[0].base, 0);
+        assert_eq!(client.mirror.grid(), &changed);
+    }
+}

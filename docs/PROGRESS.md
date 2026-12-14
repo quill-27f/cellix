@@ -4014,3 +4014,21 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 - The scroll regression reproduced a client accepting a frame that retained paint lost in the scroll. The client now checks the shifted grid before committing it. Invalid front, back and combined ranges leave the grid and sequence intact and a valid retry succeeds. This adds a temporary grid copy on scrolled frames.
 - Added `Stream::set_deflate` and `ViewFacts::transfer`. The latter defaults to false for an older peer. Tests cover changing compression and both forms of the transfer field.
 - Server integration remains to be tested. Next is measuring the wire against terminal tiles on the same grids.
+
+## 2026-12-14 · Measure grid frames against terminal tiles (#79, A step 5)
+
+- `crates/cellix/examples/wire_sizes.rs` drives the App and compares the same grids over the local wire, the deflated remote wire and the pixel backend with Unicode placeholders. Both wire streams must reconstruct every grid. `CELLIX_WIRE_FIXTURES` writes a session and a whole frame per step for client tests. B1 already added the wire dependency.
+- This worktree at 113 × 29 cells of 17 × 37 px produced the following byte counts.
+
+  | Step | Local | Remote | Tiles |
+  |---|---:|---:|---:|
+  | First frame | 25,229 | 3,310 | 285,793 |
+  | Caret right | 648 | 648 | 35,874 |
+  | Type a letter of `let` | 3,563–6,434 | 1,182–1,482 | 54,462–125,311 |
+  | Wheel in code | 938–1,292 | 460–992 | 49,597–66,608 |
+  | Open README with a picture | 4,073,751 | 125,833 | 331,009 |
+  | Wheel on the page | 642–5,762 | 642–1,489 | 56,802–76,510 |
+  | Idle after Review | 0 | 0 | 0 |
+
+- The first redraw after opening code changed one paint item (246 bytes). A steady grid sends nothing, tested on both links. The picture went once. A typed letter still misses the 1 KB remote target, with 13–33 changed cell runs and 14–37 replacement paint items.
+- Unmeasured are direct placement, live SSH latency, terminal-browser and LaTeX. Next is B2, starting with the workspace server core.

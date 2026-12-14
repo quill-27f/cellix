@@ -11982,5 +11982,12 @@
     "title": "A view from an older peer defaults to no active file transfer",
     "test": "older_view_facts_leave_transfer_replies_off",
     "passes": true
+  },
+  {
+    "id": "wire-idle",
+    "milestone": 16,
+    "title": "An unchanged view sends no data and the next change uses the last sent frame until a whole redraw is requested",
+    "test": "an_idle_view_sends_no_frame_until_it_changes_or_restarts",
+    "passes": true
   }
 ]
