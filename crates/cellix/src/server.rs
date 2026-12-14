@@ -27,6 +27,19 @@ use crate::app::view::{Outgoing, ViewId};
 mod headless;
 pub mod input;
 #[cfg(unix)]
+mod serve;
+#[cfg(unix)]
+pub use serve::{Reached, connect, launch, reach, run, step_down};
+
+#[cfg(not(unix))]
+pub fn run(_root: &std::path::Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "a workspace's server needs Unix",
+    ))
+}
+
+#[cfg(unix)]
 pub use headless::{run_headless, start_headless};
 
 /// Frames a client may have unacknowledged; with this many out it's only marked as wanting

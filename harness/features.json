@@ -12228,5 +12228,19 @@
     "title": "Language servers stop after ten minutes without a client and restart for open files when a client returns",
     "test": "an_unattended_workspace_rests_language_servers_until_a_client_returns",
     "passes": true
+  },
+  {
+    "id": "server-folder-socket",
+    "milestone": 16,
+    "title": "The folder socket hands off buffered client frames, routes CLI requests and accepts legacy passive discovery",
+    "test": "the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds",
+    "passes": true
+  },
+  {
+    "id": "server-broker-check",
+    "milestone": 16,
+    "title": "An old broker must confirm its protocol before it can be retired after a failed view greeting",
+    "test": "a_failed_view_handshake_alone_never_identifies_an_old_broker",
+    "passes": true
   }
 ]

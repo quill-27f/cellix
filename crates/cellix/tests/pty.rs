@@ -2444,7 +2444,7 @@ fn the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_e
         assert!(Instant::now() < deadline, "no broker answered");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let wanted = format!("workspace-broker {}", root.display());
+    let wanted = format!("cellix serve {}", root.display());
     let found = std::process::Command::new("pgrep")
         .args(["-f", &wanted])
         .output()

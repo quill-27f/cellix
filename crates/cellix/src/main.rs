@@ -180,6 +180,7 @@ Usage: cellix [--wait] [files]
   cellix --desktop-pick dark|light|auto FOLDER
   cellix --desktop-attach TOKEN dark|light|auto FOLDER
   cellix --desktop-sessions List live workspace folders and broker identities as JSON
+  cellix serve FOLDER       The folder's workspace server, as clients start it
 
   cellix ls                 What's running in Cellix on this machine, by folder
 
@@ -1627,6 +1628,10 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // A server whose program an upgrade took away is asked to step down, so it writes its
+    // workspace's state, before anything here would signal it.
+    #[cfg(unix)]
+    cellix_agent::route::step_down_with(cellix::server::step_down);
     match words.as_slice() {
         ["--version" | "-V"] => {
             println!("cellix {}", env!("CARGO_PKG_VERSION"));
@@ -1644,11 +1649,12 @@ fn main() -> ExitCode {
                 }
             };
         }
-        ["workspace-broker", root] => {
+        // Older windows launch the server by the broker's old name.
+        ["serve" | "workspace-broker", root] => {
             #[cfg(unix)]
             take_shell_path();
             cellix::apart::take_label();
-            let ran = cellix::broker::run(std::path::Path::new(root));
+            let ran = cellix::server::run(std::path::Path::new(root));
             cellix::apart::release();
             return match ran {
                 Ok(()) => ExitCode::SUCCESS,

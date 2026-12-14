@@ -4291,16 +4291,23 @@ run of moves and takes everything waiting before it draws again. An idle pane se
 A process per batch costs a few milliseconds. If it shows, the next step is a long-lived
 input channel.
 
-Cellix runs one local socket per workspace, and each integration is a thin adapter. On Unix
-the socket is held by the folder's broker, `cellix workspace-broker <folder>`, which the first
-window on the folder starts apart, as a host is started (a launchd job of its own on macOS), so
-a hang-up, a dropped SSH connection or the terminal's quit that ends the window doesn't reach it (herdr's core is the model: the
-user lost an agents' conversation to a dropped connection). Windows attach to it with one
-connection each kept open (`cellix_agent::route`), and it passes what it's asked to the window
-attached last, which answers as it would on a socket of its own, and tells each window when it
-is or isn't in front. With no window attached it answers nothing, as no Cellix on the folder
-didn't; it ends once no window is attached, nothing it was asked is under way, and nothing the
-folder left running runs. A pane inside Claude Code attaches as a window does (`pane`
+Cellix runs one local socket per workspace. On Unix the first window starts
+`cellix serve <folder>` apart from the terminal, in a launchd job of its own on macOS.
+The old command `workspace-broker` remains an alias. The server owns the folder's broker
+and accepts connections from the same user. A connection beginning with `view 1` goes
+to the workspace server with any bytes already read after that line.
+
+The first view starts the workspace's `App`. It attaches to its own route like a window,
+so agent hooks, plans and `cellix open` reach that workspace. This internal connection
+doesn't count towards keeping the server alive. The server ends once all clients and
+external windows are gone, no request is underway and nothing in the folder is running.
+When an upgrade replaces the program, Cellix asks the old server to save and step down
+before falling back to SIGTERM.
+
+An editing window must speak attach protocol 2. A passive protocol 1 probe can still
+learn the workspace identity for Desktop discovery. Windows attached through the broker
+keep one connection each. The most recent active window answers requests.
+A pane inside Claude Code attaches as a window does (`pane`
 in `Attach`), and `pane` requests, its input from the mod, go to it whichever window is in front.
 An editor for another program (`--wait`), a folder a Cellix from before brokers has open,
 Windows and `CELLIX_NO_BROKER=1` hold the socket in the window as before. The broker runs the folder's agents' team (`team_core.rs`, which works on whatever

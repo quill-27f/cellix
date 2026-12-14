@@ -4338,3 +4338,11 @@ given out, which Doing then lists one after the other.
 - Merged `main` at `9a17c8ae` after B2 step 2. Desktop retains both reopening paths and their tests. The ledger keeps all 1,717 release entries and the 29 server and view entries. The wire crate follows the workspace version.
 - The previous step's first full run timed out waiting for exit in `agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations` under load. It passed unchanged in isolation and on the full rerun.
 - A real Vitrine guest and packaged Desktop remain unchecked. Next is the workspace socket and `cellix serve`.
+
+## 2026-12-14 · Serve workspace views on the folder socket (#78, B2 step 3)
+
+- Added `cellix serve` and retained `workspace-broker` as an alias. The first client loads the workspace and attaches its App to its own route. The route checks the peer user and passes on any buffered bytes after `view 1`. Its protocol 2 permits protocol 1 discovery. Replacing an old broker requires confirming its protocol. An upgraded server gets a chance to write state before SIGTERM.
+- Two socket tests passed in debug and release. A separate `cellix open` changed the view, passive discovery returned its identity and an old editing window was refused. The existing macOS launchd test now finds the process by its new invocation. Its checks of the job and cleanup are unchanged and passed.
+- Time to Welcome on this Mac in release was 952 ms on the first process, 69 ms on the next and 117 ms for the alias. Only the warm starts met the 150 ms goal. The first debug launch took 2.29 s, with 2.21 s before main in a temporary trace. Linux peer credentials and replacement of a deleted executable await CI.
+- The Keep Running smoke test failed in verify and alone. It launched the built CLI first and reopened with the installed CLI on PATH, whose protocol 1 editing attach the new server refuses. Both launches now use the same local profile and the built CLI through `TEST_CLI`, like the idle reopen test. The original identity and recovery assertions passed unchanged.
+- Next is the stdio bridge for Desktop.

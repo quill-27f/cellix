@@ -41,7 +41,7 @@ pub fn run_headless(
     count: Arc<AtomicUsize>,
     running: &AtomicBool,
     route_done: &AtomicBool,
-    make: impl FnOnce() -> Core,
+    make: impl FnOnce() -> io::Result<Core>,
 ) -> io::Result<()> {
     let mut make = Some(make);
     let mut core: Option<Core> = None;
@@ -59,7 +59,7 @@ pub fn run_headless(
         }
         while let Ok(conn) = incoming.try_recv() {
             if let Some(start) = make.take() {
-                let mut workspace = start();
+                let mut workspace = start()?;
                 workspace.count_in(count.clone());
                 core = Some(workspace);
             }
@@ -183,7 +183,7 @@ mod tests {
             count.clone(),
             &AtomicBool::new(false),
             &AtomicBool::new(false),
-            || Core::new(crate::App::new(root.clone(), (80, 24)), None),
+            || Ok(Core::new(crate::App::new(root.clone(), (80, 24)), None)),
         )
         .unwrap();
         client.join().unwrap();

@@ -1,4 +1,4 @@
-//! A folder's broker, as Cellix runs it: `cellix workspace-broker <folder>`, started by the
+//! A folder's broker, as Cellix runs it: `cellix serve <folder>`, started by the
 //! first window that opens the folder, apart from its terminal and its session, so a hang-up
 //! or a dropped SSH connection that ends the window leaves it running. It holds the folder's
 //! socket (`cellix_agent::route`) for as long as a window is attached or anything the folder
@@ -14,14 +14,26 @@
 use std::io;
 use std::path::Path;
 
-/// Runs the broker for `root`, until nothing is left for it to do.
+/// Runs the broker for `root`, until nothing is left for it to do: the workspace's server,
+/// which is the broker with the workspace's `App` in it (`crate::server::run`).
 #[cfg(unix)]
 pub fn run(root: &Path) -> io::Result<()> {
-    // SAFETY: ignoring a signal has no preconditions. A hang-up is for the terminal's own
-    // processes, and this is no longer one.
-    unsafe {
-        libc::signal(libc::SIGHUP, libc::SIG_IGN);
-    }
+    crate::server::run(root)
+}
+
+/// What the folder's route needs of the broker, for `crate::server::run`: the desk that
+/// answers and takes in what agents, their hooks and the CLI ask, with `views` taking the
+/// clients of the server and `stop` set when the server ends; and what starts the desk's own
+/// thread, given the windows to tell, once the route holds the socket.
+#[cfg(unix)]
+pub(crate) fn desk(
+    root: &Path,
+    views: Option<cellix_agent::route::Views>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> io::Result<(
+    cellix_agent::route::Desk,
+    impl FnOnce(cellix_agent::route::Windows) + use<>,
+)> {
     let folder = crate::hold::folder_of(root);
     let (asked, desk_asked) = std::sync::mpsc::channel();
     let (heard, desk_heard) = std::sync::mpsc::channel();
@@ -96,18 +108,16 @@ pub fn run(root: &Path) -> io::Result<()> {
     let desk = cellix_agent::route::Desk {
         own: Box::new(own),
         heard,
+        views,
+        stop,
     };
-    let (root, held) = (root.to_path_buf(), folder.clone());
-    cellix_agent::route::serve(
-        &root.clone(),
-        move || !crate::hold::left_running(&held).is_empty(),
-        Some(desk),
-        move |windows| {
-            std::thread::spawn(move || {
-                desk::Desk::new(root, folder, windows).run(&desk_asked, &desk_heard);
-            });
-        },
-    )
+    let root = root.to_path_buf();
+    let start = move |windows| {
+        std::thread::spawn(move || {
+            desk::Desk::new(root, folder, windows).run(&desk_asked, &desk_heard);
+        });
+    };
+    Ok((desk, start))
 }
 
 #[cfg(not(unix))]
@@ -560,14 +570,7 @@ mod desk {
 /// moment later.
 #[cfg(unix)]
 pub fn launch(root: &Path) -> io::Result<()> {
-    let program = crate::hold::own_program()?;
-    crate::apart::start(
-        &program,
-        &[std::ffi::OsStr::new("workspace-broker"), root.as_os_str()],
-        root,
-        "broker",
-    )?;
-    Ok(())
+    crate::server::launch(root)
 }
 
 /// Whether a window here attaches to a broker, or serves the folder itself as Cellix did

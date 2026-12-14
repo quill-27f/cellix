@@ -516,13 +516,11 @@ fn keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it() {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
-    let local = || Profile::Local {
-        executable: executable.clone(),
-        directory: project.clone(),
-        theme: "auto".into(),
-    };
+    // Restoring opens a local profile too. Use the same CLI on both launches
+    // even when an older Cellix is installed on PATH.
+    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(executable));
     let mut app = Desktop::load(path.clone(), &ctx).unwrap();
-    app.open_client(entry.clone(), Terminal::new(local(), None));
+    app.open(entry, None);
     let pump = |app: &mut Desktop| {
         for t in &mut app.tabs {
             t.tick(&ctx);
