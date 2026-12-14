@@ -150,6 +150,21 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
         "{}",
         grid.text()
     );
+    // Each choice says what picking it does, in a line under the choices.
+    let text = grid.text();
+    for words in [
+        "Recommended: starts whichever agent is signed in.",
+        "Claude Code: starts Claude Code as the lead.",
+        "Codex: starts Codex as the lead.",
+        "Single lead: one agent, checking its own work.",
+        "Lead + reviewer: starts a second agent to check the lead.",
+        "Lead + designer: starts a designer for the journey.",
+    ] {
+        assert!(
+            text.contains(words),
+            "{words:?} isn't on the Team step:\n{text}"
+        );
+    }
     press(&mut app, "Codex");
     press(&mut app, "Single lead");
     press(&mut app, "[Next]");
@@ -176,6 +191,16 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
         );
     }
     assert!(!text.contains("Reviewer"), "a single lead adds no reviewer");
+    // The Review's choices say what they do as the Team step's do, and the roles' once.
+    assert!(text.contains("Codex: starts Codex as the lead."), "{text}");
+    assert!(
+        text.contains("Lead + reviewer: starts a second agent"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Same as lead uses the lead's agent"),
+        "{text}"
+    );
     // The workflow changes in place, and adds its reviewer, whose agent changes too.
     press(&mut app, "Lead + reviewer");
     let grid = screen(&app);

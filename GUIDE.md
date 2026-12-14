@@ -335,8 +335,9 @@ have is overwritten.
 
 Everything here happens on Cellix's pages; nothing needs a terminal.
 
-1. **Open the folder.** In **New Workspace**, type the new folder's path and choose **Create it
-   and set up a project harness**. For a folder you already have, press **Set up a harness**
+1. **Open the folder.** In **New Workspace**, type the new folder's path, tick **Set up a
+   project harness** (and **Start a git repository** if you want one) and press **Create folder**;
+   the full path it will make shows under it. For a folder you already have, press **Set up a harness**
    under HARNESS in the Agents tab.
 2. **Say what it's for.** **Project setup** opens. On an existing project, **Scan with an
    agent** has the Harness Architect read it and propose a harness with its reasons; or
@@ -358,7 +359,8 @@ Everything here happens on Cellix's pages; nothing needs a terminal.
 The rest of this section is reference: what each screen does in full, and the `cellix harness`
 commands that do the same over SSH or in a script.
 
-In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
+In **New Workspace**, type a new folder path, tick **Set up a project harness**
+(**Start a git repository** is its own tick), and create the folder; the row under it shows the full path.
 For an existing workspace, choose **Set up a harness** under HARNESS in the Agents tab, or
 **Workspace: Adopt harness** in the command palette; a project's Brief in Compass says when it has
 none, with **Set up** beside it.

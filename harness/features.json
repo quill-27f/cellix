@@ -11632,5 +11632,19 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "setup-choices-say-what-they-do",
+    "milestone": 15,
+    "title": "Project setup's Team and Review steps put a line under each lead and workflow choice saying what picking it does, and the Review says once what a role's agent choices do",
+    "test": "a_new_project_is_set_up_on_the_page_saved_and_approved",
+    "passes": true
+  },
+  {
+    "id": "new-workspace-path-and-two-ticks",
+    "milestone": 15,
+    "title": "New Workspace shows the whole path a typed new folder will be made at, and starting a git repository and setting up a project harness are two ticks that each say what they do",
+    "test": "the_folder_finder_creates_a_folder_a_typed_path_names",
+    "passes": true
   }
 ]
