@@ -19,6 +19,8 @@ use crate::recent::Recent;
 const FORMAT_WAIT: Duration = Duration::from_millis(1500);
 /// The welcome page's Recent column: how wide, how far from Start, and how many rows.
 const RECENT_WIDTH: u16 = 36;
+/// Start's width with the column beside it: the two as wide.
+pub(super) const WELCOME_COLUMN: u16 = RECENT_WIDTH;
 const RECENT_GAP: u16 = 6;
 const RECENT_SHOWN: usize = 5;
 /// VS Code's `files.autoSaveDelay`.
@@ -117,26 +119,47 @@ impl App {
         self.overlay = Overlay::Palette(Palette::asking(items, "Open a recent folder or file"));
     }
 
-    /// Columns the welcome page's Recent takes beside Start, gap included, or none when
-    /// there's nothing recent or no room.
-    pub(super) fn welcome_recent_width(&self, room: u16) -> u16 {
-        let root = self.workspace.root();
-        let wanted = super::WELCOME_WIDTH + RECENT_GAP + RECENT_WIDTH + 4;
-        let any = !self.workflow.recent.newest(root, 1).is_empty();
-        if any && room >= wanted {
+    /// Columns the welcome page's right-hand column takes beside Start, gap included, or none
+    /// where there's no room. Recent stands there, and the walkthrough under it, as VS Code's
+    /// Walkthroughs do. Start is as wide as it then, and the two want as much again as the
+    /// gap between them on each side.
+    pub(super) fn welcome_side_width(&self, room: u16) -> u16 {
+        let wanted = WELCOME_COLUMN + RECENT_GAP + RECENT_WIDTH + 2 * RECENT_GAP;
+        if room >= wanted {
             RECENT_GAP + RECENT_WIDTH
         } else {
             0
         }
     }
 
-    /// The Recent column's rows: each one's place, and what it opens. The last is More….
-    fn welcome_recent_rows(&self, start: Rect, first: u16) -> Vec<(Rect, Option<(PathBuf, bool)>)> {
-        let main = self.main_area();
-        if self.welcome_recent_width(main.w) == 0 {
-            return Vec::new();
+    /// How many rows Recent takes, More… included: none where nothing was opened lately.
+    pub(super) fn welcome_recent_count(&self) -> u16 {
+        let root = self.workspace.root();
+        match self.workflow.recent.newest(root, RECENT_SHOWN).len() {
+            0 => 0,
+            shown => shown as u16 + 1,
         }
-        let x = start.right() + RECENT_GAP;
+    }
+
+    /// The right-hand column's left and right, beside Start, where there's room for it.
+    pub(super) fn welcome_side(&self, start: Rect) -> Option<(u16, u16)> {
+        let main = self.main_area();
+        (self.welcome_side_width(main.w) > 0).then(|| {
+            let x = start.right() + RECENT_GAP;
+            (x, x + RECENT_WIDTH)
+        })
+    }
+
+    /// The Recent column's rows: each one's place, and what it opens. The last is More….
+    /// None where nothing was opened lately, or there's no room beside Start.
+    pub(super) fn welcome_recent_rows(
+        &self,
+        start: Rect,
+        first: u16,
+    ) -> Vec<(Rect, Option<(PathBuf, bool)>)> {
+        let Some((x, _)) = self.welcome_side(start) else {
+            return Vec::new();
+        };
         let root = self.workspace.root();
         let mut rows: Vec<(Rect, Option<(PathBuf, bool)>)> = self
             .workflow
@@ -146,6 +169,9 @@ impl App {
             .enumerate()
             .map(|(i, entry)| (Rect::new(x, first + i as u16, RECENT_WIDTH, 1), Some(entry)))
             .collect();
+        if rows.is_empty() {
+            return rows;
+        }
         let more = first + rows.len() as u16;
         rows.push((Rect::new(x, more, RECENT_WIDTH, 1), None));
         rows

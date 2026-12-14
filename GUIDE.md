@@ -158,10 +158,11 @@ Interface** step it from the palette.
 
 ![The Agents tab: the project's harness, the agents to start, and its roles](docs/images/roles-and-harness.png)
 
-**The first screen.** With nothing open, the window lists what to do as rows you press, and under
-them a **Get started** walkthrough of what makes Cellix different: open a folder, start an agent
-beside your files (each agent found on this machine has a **Start** row of its own), leave a comment
-on what you select, set up a harness, and track every project in Compass. If VS Code's settings are on
+**The first screen.** With nothing open, the window lists what to do as rows you press, and beside
+them (under them in a narrow window) a **Get started** walkthrough of what makes Cellix different:
+start an agent beside your files (each agent found on this machine has a **Start** row of its own),
+leave a comment on what you select, set up a harness, and track this project in Compass. A step
+you've done is greyed with a ✓, and the walkthrough ends with the Getting Started guide. If VS Code's settings are on
 this machine, **Import VS Code Settings** brings its keybindings and the settings Cellix has an equal
 for across (the palette has it too, as **Preferences: Import VS Code Settings and Keybindings**); what
 Cellix has no equal for is counted, not guessed. An empty folder's sidebar says so and offers

@@ -177,6 +177,24 @@ enum WelcomeDo {
 }
 const WELCOME_LEAD_ROWS: u16 = 4;
 const WELCOME_MIN_HEIGHT: u16 = 20;
+/// How far a walkthrough step's words stand in from its number, in cells.
+const WALK_STEP_INDENT: u16 = 2;
+
+/// A row of the welcome page's walkthrough.
+struct WalkRow {
+    y: u16,
+    /// Its left and right.
+    span: (u16, u16),
+    /// What stands before a step's words: its number, or ✓ once it's done. The rows under a
+    /// step, and the guide at the foot, have none.
+    mark: Option<String>,
+    words: String,
+    keys: Option<&'static str>,
+    done: bool,
+    what: WelcomeDo,
+    /// The agent a row under a step starts, whose mark stands before its words.
+    like: Option<String>,
+}
 /// Activity bar buttons, with what each one runs.
 const ACTIVITY: [(Icon, Command); 7] = [
     (Icon::Files, Command::ToggleSidebar),
@@ -4205,12 +4223,14 @@ impl App {
 
     pub fn poll(&mut self) -> bool {
         // Once, with the first poll: the agents on this machine, for the welcome page to
-        // offer a press that starts each. Tests choose theirs with `pretend_installed`.
+        // offer a press that starts each, and the project's roles and harness. Tests choose theirs with `pretend_installed`.
         if !self.agents_looked && !cfg!(test) {
             self.agents_looked = true;
             let path = self.side_path();
             let (added, disabled) = (&self.settings.agents, &self.settings.disabled_agents);
             self.agents.look_for_agents(added, disabled, &path);
+            // And whether a harness is approved, for its step to show as done.
+            self.refresh_roles();
             self.vscode_found = crate::settings::home()
                 .is_some_and(|home| crate::vscode_import::find(&home).is_some());
         }
@@ -27069,7 +27089,36 @@ impl App {
             return Vec::new();
         }
         // Under the START heading.
-        let top = main.y + main.h / 4 + WELCOME_LEAD_ROWS + 1;
+        let top = self.welcome_top() + WELCOME_LEAD_ROWS + 1;
+        self.welcome_actions()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, keys, command))| (top + i as u16, name, keys, command))
+            .collect()
+    }
+
+    /// The welcome page's title row. The page stands a little over the middle of the
+    /// window, from its own height: a third more room under it than over it. At a quarter
+    /// down whatever its height, the shorter page left twice the room under it.
+    fn welcome_top(&self) -> u16 {
+        let main = self.main_area();
+        let start = self.welcome_actions().len() as u16;
+        let walk = self.welcome_steps().len() as u16;
+        let column = if self.welcome_side_width(main.w) > 0 {
+            let recent = self.welcome_recent_count();
+            let over = if recent > 0 { recent + 2 } else { 0 };
+            start.max(over + walk)
+        } else {
+            start + 2 + walk
+        };
+        let tall = WELCOME_LEAD_ROWS + 1 + column;
+        // Never higher than a quarter down, where it stood: a tall page in a short window
+        // keeps its place under what opens over it.
+        main.y + (main.h.saturating_sub(tall) * 3 / 7).max(main.h / 4)
+    }
+
+    /// Start's actions, in order: the words, keys and command of each.
+    fn welcome_actions(&self) -> Vec<(&'static str, Option<&'static str>, Command)> {
         let has_agent = self.dock.sessions.iter().any(Session::agent);
         let mut rows = vec![
             ("Open a File", Some("Ctrl+P"), Command::QuickOpen),
@@ -27102,77 +27151,156 @@ impl App {
                 Some("Ctrl+Shift+P"),
                 Command::CommandPalette,
             ),
-            ("Getting Started", None, Command::ShowGuide),
         ]);
-        rows.iter()
-            .filter(|(_, _, command)| !self.desktop_command(*command))
+        rows.retain(|(_, _, command)| !self.desktop_command(*command));
+        rows
+    }
+
+    /// Where the welcome page's walkthrough stands: its left, its right, and its heading's
+    /// row. Beside Start where there's room, as VS Code's Walkthroughs are, under Recent when
+    /// there's Recent and level with Start's heading when there isn't; under Start otherwise.
+    fn welcome_walk_place(&self) -> Option<(u16, u16, u16)> {
+        let rows = self.welcome_rows();
+        let (first, last) = (rows.first()?.0, rows.last()?.0);
+        let start = self.welcome_box();
+        match self.welcome_side(start) {
+            Some((x, right)) => {
+                let recent = self.welcome_recent_rows(start, first);
+                let heading = recent.last().map_or(first - 1, |(row, _)| row.y + 2);
+                Some((x, right, heading))
+            }
+            None => Some((start.x, start.right(), last + 2)),
+        }
+    }
+
+    /// The welcome page's walkthrough, placed: each row where it stands. Rows that don't fit
+    /// the window's height are left out.
+    fn welcome_walk(&self) -> Vec<WalkRow> {
+        let main = self.main_area();
+        let Some((x, right, heading)) = self.welcome_walk_place() else {
+            return Vec::new();
+        };
+        let floor = main.bottom().saturating_sub(1);
+        self.welcome_steps()
+            .into_iter()
             .enumerate()
-            .map(|(i, (name, keys, command))| (top + i as u16, *name, *keys, *command))
+            .map(|(i, row)| WalkRow {
+                y: heading + 1 + i as u16,
+                span: (x, right),
+                ..row
+            })
+            .filter(|row| row.y < floor)
             .collect()
     }
 
-    /// The walkthrough under the welcome page's Start: what makes Cellix different, as steps
-    /// that are buttons. The agents found on this machine each get a row that starts them in
-    /// one press. A row, with its place, its words, its keys and what it does; those that
-    /// don't fit the window's height are left out.
-    fn welcome_walk(&self) -> Vec<(u16, String, Option<&'static str>, WelcomeDo)> {
-        let main = self.main_area();
-        let Some(last) = self.welcome_rows().last().map(|row| row.0) else {
-            return Vec::new();
-        };
+    /// The welcome page's walkthrough: what makes Cellix different, as steps that are
+    /// buttons, each done one greyed with a ✓. A step Start already has a row for isn't
+    /// repeated: working with an agent is a step for its rows that start each agent found on
+    /// this machine, or once one runs, as done. The guide closes it.
+    fn welcome_steps(&self) -> Vec<WalkRow> {
         let has_agent = self.dock.sessions.iter().any(Session::agent);
-        let run = |words: &str, keys: Option<&'static str>, command: Command| {
-            (words.to_string(), keys, WelcomeDo::Run(command))
-        };
-        let mut all = vec![run("1  Open a folder", None, Command::OpenWorkspace)];
-        if !has_agent {
-            all.push(run(
-                "2  Start an agent beside your files",
+        let found: Vec<(String, String, String)> = self
+            .agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.program != crate::agents::SHELL.1)
+            .take(3)
+            .map(|o| (o.name.clone(), o.program.clone(), o.like.clone()))
+            .collect();
+        // A step: its words, keys, whether it's done, what it does, and the agents under it.
+        type Step = (
+            &'static str,
+            Option<&'static str>,
+            bool,
+            Command,
+            Vec<(String, String, String)>,
+        );
+        let mut steps: Vec<Step> = Vec::new();
+        if has_agent || !found.is_empty() {
+            let under = if has_agent { Vec::new() } else { found };
+            steps.push((
+                "Work with an agent on your files",
                 None,
+                has_agent,
                 Command::ShowAgents,
+                under,
             ));
-            let found = self.agents.installed_agents().iter();
-            for offered in found
-                .filter(|o| o.program != crate::agents::SHELL.1)
-                .take(3)
-            {
-                let words = format!("     Start {}", offered.name);
-                all.push((words, None, WelcomeDo::Agent(offered.program.clone())));
+        }
+        let root = self.workspace.root();
+        steps.extend([
+            (
+                "Comment on what you select",
+                Some("Alt+C"),
+                // On a file, or waiting to go with the next review.
+                !self.threads.is_empty() || self.comments.lock().is_ok_and(|c| !c.is_empty()),
+                Command::ShowComments,
+                Vec::new(),
+            ),
+            (
+                "Set up a harness for the agents",
+                None,
+                self.agents.harness.is_some(),
+                Command::SetupProjectHarness,
+                Vec::new(),
+            ),
+            (
+                "Track this project in Compass",
+                None,
+                self.compass.tracked(root).is_some(),
+                Command::ShowCompass,
+                Vec::new(),
+            ),
+        ]);
+        steps.retain(|step| !self.desktop_command(step.3));
+        let row = |mark: Option<String>, words: String, keys, done, what| WalkRow {
+            y: 0,
+            span: (0, 0),
+            mark,
+            words,
+            keys,
+            done,
+            what,
+            like: None,
+        };
+        let mut all = Vec::new();
+        for (number, (words, keys, done, command, under)) in steps.into_iter().enumerate() {
+            let mark = if done {
+                "✓".to_string()
+            } else {
+                (number + 1).to_string()
+            };
+            let what = WelcomeDo::Run(command);
+            all.push(row(Some(mark), words.to_string(), keys, done, what));
+            for (name, program, like) in under {
+                let what = WelcomeDo::Agent(program);
+                all.push(WalkRow {
+                    like: Some(like),
+                    ..row(None, format!("Start {name}"), None, false, what)
+                });
             }
         }
-        all.push(run(
-            "3  Leave a comment on what you select",
-            Some("Alt+C"),
-            Command::ShowComments,
-        ));
-        all.push(run(
-            "4  Set up a harness for the agents",
+        let guide = "Read the Getting Started guide".to_string();
+        all.push(row(
             None,
-            Command::SetupProjectHarness,
-        ));
-        all.push(run(
-            "5  Track every project in Compass",
+            guide,
             None,
-            Command::ShowCompass,
+            false,
+            WelcomeDo::Run(Command::ShowGuide),
         ));
-        all.retain(|(_, _, what)| match what {
-            WelcomeDo::Run(command) => !self.desktop_command(*command),
-            WelcomeDo::Agent(_) => true,
-        });
-        let floor = main.bottom().saturating_sub(1);
-        all.into_iter()
-            .enumerate()
-            .map(|(i, (words, keys, what))| (last + 3 + i as u16, words, keys, what))
-            .filter(|row| row.0 < floor)
-            .collect()
+        all
     }
 
     /// Where the actions of an empty window stand.
     fn welcome_box(&self) -> Rect {
         let main = self.main_area();
-        let width = WELCOME_WIDTH.min(main.w.saturating_sub(4));
-        // Recent stands to its right when there's room, and the two are centred together.
-        let beside = self.welcome_recent_width(main.w);
+        // The column beside it stands to its right when there's room, as wide, and the two
+        // are centred together.
+        let beside = self.welcome_side_width(main.w);
+        let width = if beside > 0 {
+            workflow::WELCOME_COLUMN
+        } else {
+            WELCOME_WIDTH.min(main.w.saturating_sub(4))
+        };
         Rect::new(
             main.x + main.w.saturating_sub(width + beside) / 2,
             main.y,
@@ -27189,20 +27317,23 @@ impl App {
         if self.click_welcome_recent(x, y) {
             return true;
         }
+        let walked = self
+            .welcome_walk()
+            .into_iter()
+            .find(|row| row.y == y && (row.span.0..row.span.1).contains(&x));
+        if let Some(row) = walked {
+            match row.what {
+                WelcomeDo::Run(command) => self.run(command),
+                WelcomeDo::Agent(program) => self.open_agent(&program),
+            }
+            return true;
+        }
         if !self.welcome_box().contains(x, y) {
             return false;
         }
         let rows = self.welcome_rows();
         let Some((.., command)) = rows.iter().find(|row| row.0 == y) else {
-            let walk = self.welcome_walk();
-            let Some((.., what)) = walk.into_iter().find(|row| row.0 == y) else {
-                return false;
-            };
-            match what {
-                WelcomeDo::Run(command) => self.run(command),
-                WelcomeDo::Agent(program) => self.open_agent(&program),
-            }
-            return true;
+            return false;
         };
         self.run(*command);
         true
@@ -27215,7 +27346,7 @@ impl App {
         }
         let theme = &self.theme;
         let area = self.welcome_box();
-        let y = main.y + main.h / 4;
+        let y = self.welcome_top();
         let x = area.x;
         let title = Style {
             bold: true,
@@ -27243,41 +27374,66 @@ impl App {
         let first = self.welcome_rows().first().map_or(y + 5, |row| row.0);
         grid.label_at(x as f32, x, first - 1, "START", heading, area.right(), 80);
         self.draw_welcome_recent(grid, area, first);
-        let walk = self.welcome_walk();
-        if let Some(top) = walk.first().map(|row| row.0) {
-            grid.label_at(
-                x as f32,
-                x,
-                top - 1,
-                "GET STARTED",
-                heading,
-                area.right(),
-                80,
-            );
-        }
-        let rows = self
-            .welcome_rows()
-            .into_iter()
-            .map(|(y, name, keys, _)| (y, name.to_string(), keys));
-        let walked = walk.into_iter().map(|(y, words, keys, _)| (y, words, keys));
-        for (line, name, keys) in rows.chain(walked) {
-            let row = Rect::new(area.x, line, area.w, 1);
+        let link = Style {
+            fg: theme.accent,
+            ..theme.text
+        };
+        let wash = |grid: &mut Grid, (left, right): (u16, u16), line: u16| {
+            let row = Rect::new(left, line, right - left, 1);
             if self.hover.is_some_and(|h| row.contains(h.0, h.1)) {
                 let wash = Bounds::cells(
-                    area.x as f32 - 0.6,
+                    left as f32 - 0.6,
                     line as f32 + 0.04,
-                    area.w as f32 + 1.2,
+                    f32::from(right - left) + 1.2,
                     0.92,
                 );
                 grid.panel(wash, 16, Some(theme.row_hover), None);
             }
-            let link = Style {
-                fg: theme.accent,
-                ..theme.text
-            };
-            grid.label_at(x as f32, x, line, &name, link, area.right(), 95);
+        };
+        for (line, name, keys, _) in self.welcome_rows() {
+            wash(grid, (area.x, area.right()), line);
+            grid.label_at(x as f32, x, line, name, link, area.right(), 95);
             if let Some(keys) = keys {
                 grid.label_right(area.right(), line, keys, quiet, 90);
+            }
+        }
+        let walk = self.welcome_walk();
+        if let Some(top) = walk.first() {
+            let (left, right) = top.span;
+            let words = "GET STARTED";
+            grid.label_at(left as f32, left, top.y - 1, words, heading, right, 80);
+        }
+        for row in &walk {
+            let (left, right) = row.span;
+            wash(grid, row.span, row.y);
+            // Every step's words start in one place: after the number, they had started where
+            // a 1 or a 4 ended. An agent's row under a step has its mark there, as the Agents
+            // tab does, and its words as far in again.
+            let mut words_at = left;
+            if let Some(mark) = &row.mark {
+                words_at = left + WALK_STEP_INDENT;
+                if row.done {
+                    let tick = crate::toolbar::fallback(Icon::Check);
+                    let at = left as f32;
+                    grid.glyph(at, row.y, Icon::Check, theme.accent, tick, theme.text);
+                } else {
+                    grid.label_at(left as f32, left, row.y, mark, quiet, words_at, 95);
+                }
+            }
+            if let Some(like) = &row.like {
+                let at = left + WALK_STEP_INDENT;
+                let (icon, colour) = crate::agents::mark(like, theme);
+                let fallback = crate::toolbar::fallback(icon);
+                grid.glyph(at as f32, row.y, icon, colour, fallback, theme.text);
+                words_at = at + WALK_STEP_INDENT;
+            }
+            // The guide closes the walkthrough as More… closes Recent: quiet, at its left.
+            let guide = matches!(row.what, WelcomeDo::Run(Command::ShowGuide));
+            let style = if row.done || guide { quiet } else { link };
+            let words = &row.words;
+            grid.label_at(words_at as f32, words_at, row.y, words, style, right, 95);
+            if let Some(keys) = row.keys {
+                grid.label_right(right, row.y, keys, quiet, 90);
             }
         }
     }
@@ -40215,8 +40371,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn an_empty_window_says_what_to_do_and_its_actions_are_clickable() {
         let (_dir, mut app) = project();
         let text = screen(&app).text();
+        // Getting Started closes the walkthrough beside Start, no longer a row of Start.
         assert!(
-            text.contains("Start an Agent") && text.contains("Getting Started"),
+            text.contains("Start an Agent") && text.contains("Read the Getting Started guide"),
             "{text}"
         );
         let rows = app.welcome_rows();
