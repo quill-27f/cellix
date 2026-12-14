@@ -70,6 +70,7 @@ mod search;
 mod settings;
 mod settings_page;
 mod setup_page;
+pub mod shell_path;
 mod slow;
 mod snippets;
 mod source;

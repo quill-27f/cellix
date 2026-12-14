@@ -12,6 +12,11 @@ mod preferences;
 mod quit;
 pub mod recovery;
 mod remote_sessions;
+// The CLI's own: how the person's login shell is asked for its PATH, shared by its path.
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[path = "../../crates/cellix/src/shell_path.rs"]
+mod shell_path;
 mod style;
 mod terminal;
 mod update;
@@ -39,6 +44,7 @@ fn main() -> eframe::Result {
         println!("cellix-desktop {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    recovery::warm_shell_path();
     let options = eframe::NativeOptions {
         clipboard_shortcuts: cfg!(target_os = "macos"),
         viewport: window::viewport(cfg!(target_os = "macos"))

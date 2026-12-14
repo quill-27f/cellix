@@ -1451,6 +1451,36 @@ fn print_project(project: &cellix_review::compass::Project, seen: Option<u64>) {
     }
 }
 
+/// Where this Cellix was started with a thin PATH, as launchd and a command run over SSH give,
+/// and nothing that started it asked the login shell for its: asks it, once, and runs with
+/// what it says merged in, and says in `shell_path::VAR` what came of it, for what it starts
+/// and for where agents are listed (`cellix::shell_path`).
+#[cfg(unix)]
+fn take_shell_path() {
+    use cellix::shell_path;
+    let path = std::env::var_os("PATH");
+    let said = std::env::var_os(shell_path::VAR);
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let shell = shell_path::login_shell();
+    let wanted = shell_path::wanted(
+        (path.as_deref(), said.as_deref()),
+        home.as_deref(),
+        own.as_deref(),
+        &shell,
+        shell_path::WAIT,
+    );
+    if let Some((path, said)) = wanted {
+        // SAFETY: called first in main, before any other thread exists.
+        unsafe {
+            std::env::set_var("PATH", path);
+            std::env::set_var(shell_path::VAR, said);
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // Settings and the agents' folders are found under HOME, which Windows sets only inside
     // Git Bash. Elsewhere it's the profile folder, which is where the agents keep theirs.
@@ -1481,6 +1511,8 @@ fn main() -> ExitCode {
             };
         }
         ["workspace-broker", root] => {
+            #[cfg(unix)]
+            take_shell_path();
             cellix::apart::take_label();
             let ran = cellix::broker::run(std::path::Path::new(root));
             cellix::apart::release();
@@ -1622,6 +1654,12 @@ fn main() -> ExitCode {
         _ => None,
     };
     let embedded = desktop.is_some();
+    // Desktop's Cellix, here or over SSH, finds and starts agents with the PATH the person's
+    // terminal has, which neither Finder nor a command run over SSH gives it.
+    #[cfg(unix)]
+    if embedded {
+        take_shell_path();
+    }
     if let Some((theme, folder, runtime)) = desktop {
         if !matches!(theme, "dark" | "light" | "auto") || !std::path::Path::new(folder).is_dir() {
             eprint!("\x1b]777;cellix;1;missing\x1b\\");

@@ -34,6 +34,7 @@ png = "0.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
+libc = "0.2.191"
 
 [profile.dev]
 debug = 0

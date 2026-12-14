@@ -680,3 +680,61 @@ fn how_it_works_points_to_start_where_it_stands_and_reads_as_captions() {
     assert!(step > row_of(&grid, "START"), "at the foot: {text}");
     assert_eq!(colour_of(&grid, "Pick an agent under Start"), quiet);
 }
+
+/// With no agent Cellix knows on PATH, Start says what it looked for and where, rather than
+/// that none are turned on, and a press copies it whole for a report. Where the login shell's
+/// PATH couldn't be read, it says so plainly under the list (0.36.0: Desktop opened from the
+/// Dock found neither Claude Code nor Codex, and said nothing of why).
+#[test]
+fn with_no_agent_found_start_says_where_it_looked_and_that_the_shells_path_was_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 60));
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    let path = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin";
+    let said = "failed: /bin/zsh didn't answer in 5 seconds";
+    app.agents.pretend_env(path, Some(said));
+    app.agents.pretend_installed(&[]);
+    app.run(cellix_input::Command::ListAgents);
+    let grid = screen(&app);
+    let text = grid.text();
+    let row_of = |words: &str| {
+        (0..grid.height())
+            .find(|y| grid.row_text(*y).contains(words))
+            .unwrap_or_else(|| panic!("{words}: {text}"))
+    };
+    // Cut with a "…" short of "copy" at its end, in a pane this narrow.
+    let none = row_of("No claude, codex or other agent in /usr");
+    assert!(grid.row_text(none).contains("…"), "{text}");
+    assert!(!text.contains("No agents turned on"), "{text}");
+    let note = row_of("Couldn't read your shell's PATH");
+    assert!(grid.row_text(none).trim_end().ends_with("copy"), "{text}");
+    assert_eq!(
+        row_of("Agents installed by nvm or similar may be missing"),
+        note + 1
+    );
+    assert!(row_of("START") < none && none < note, "{text}");
+
+    // A press copies what was looked for and where, whole.
+    let row = grid.row_text(none);
+    let x = row[..row.find("No claude").unwrap()].chars().count() as u16 + 2;
+    app.handle(mouse(MouseKind::Left, x, none));
+    assert_eq!(
+        app.clipboard,
+        format!(
+            "Cellix looked for claude, codex, gemini, opencode, copilot, cursor-agent, kiro-cli \
+             in PATH: {path}. Your shell's PATH couldn't be read (/bin/zsh didn't answer in 5 \
+             seconds)."
+        )
+    );
+
+    // Its PATH read, and an agent there: the agents are listed, and neither line is.
+    app.agents.pretend_env(path, Some("read"));
+    app.agents.pretend_installed(&["claude"]);
+    let text = screen(&app).text();
+    assert!(text.contains("Claude Code"), "{text}");
+    assert!(
+        !text.contains("No claude") && !text.contains("Couldn't read"),
+        "{text}"
+    );
+}
