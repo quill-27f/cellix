@@ -852,6 +852,25 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         print(f"FAILED {name}: {why}", flush=True)
 
 
+def server_notices(scratch):
+    """Use a separate folder for each server, with the same project in each."""
+    only = os.environ.get("TOUR_ONLY")
+    for number, name, extra, steps, expect in [
+        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0"}, [], "Restart Workspace"),
+        (321, "server-stopped", {"CELLIX_SERVER_PANIC_FOR_TEST": "1"},
+         [["until", "queue.rs"], ["wait", 0.8], ["keys", "x"],
+          ["until", "Restarted"],
+          ["keys", "x"]], "It stopped again"),
+    ]:
+        scene = f"{number}-{name}"
+        if only and scene not in only.split(","):
+            continue
+        root = f"{scratch}/{name}"
+        project(root)
+        shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size="150x44",
+              env={"CELLIX_SERVER": "process", "CELLIX_APART": "session", **extra})
+
+
 def workspaces(scratch):
     """Work left running in other projects, as the bar along the bottom shows it, and what
     stopped with the machine. Sessions need a host, whose socket needs a short path."""
@@ -3868,6 +3887,7 @@ with tempfile.TemporaryDirectory() as made:
     GEAR, HIDE_SIDEBAR = FOOT(SETTINGS_MARK, 0), (26, 0)
     settings = [["click", *GEAR], ["until", "Changes apply"]]
 
+    server_notices(scratch)
     workspaces(scratch)
     code_intelligence(scratch)
     install_card(scratch)

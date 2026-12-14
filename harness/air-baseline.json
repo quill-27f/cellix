@@ -820,6 +820,9 @@
   "32-hover-toolbar": {
     "'•' right of a line": 0
   },
+  "321-server-stopped": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
   "33-hover-branch": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
     "'⎇ main' above a line": 5,

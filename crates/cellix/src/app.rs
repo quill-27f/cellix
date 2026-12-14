@@ -1719,7 +1719,7 @@ const HELD_SPACE: char = '\u{1f}';
 /// Words set in lines of `width` columns, measured by `wide`: a line takes words until the
 /// next would go past it, and never ends on a one-letter word, which stays with the word
 /// after it ("A comment" reads as one, and a line's end doesn't strand its article).
-fn wrap_words(text: &str, width: f32, wide: &dyn Fn(&str) -> f32) -> Vec<String> {
+pub(crate) fn wrap_words(text: &str, width: f32, wide: &dyn Fn(&str) -> f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {

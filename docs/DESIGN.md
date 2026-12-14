@@ -3998,6 +3998,17 @@ for each half-second tick. When the workspace bar takes or gives a row, the wind
 waits for a frame at the new size before showing the new layout. When a layer covers
 the workspace, the server draws just the status bar on a clear background.
 
+With `CELLIX_SERVER=process` on Unix a terminal joins the folder's server or starts
+one. The window reports a compatible version difference once in the status bar.
+An incompatible major waits for Restart Workspace. Only that choice asks the server
+to write its state and step down with hosted sessions running. Files requested at
+launch open when the replacement accepts the window.
+
+If the connection drops unexpectedly, the window tries once to reconnect, then
+offers Restart on another failure. It keeps the last view still, replaces its
+status with the connection state and discards typing until a whole frame arrives.
+A separate thread handles the connection attempt so other workspaces stay usable.
+
 `App::with_view` puts the chosen view in `App::view` for the duration of a call. That lets one
 window and several windows use the same code for input and drawing.
 

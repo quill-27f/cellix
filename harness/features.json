@@ -12298,5 +12298,33 @@
     "title": "A workspace held in process matches the local grid through typing, clicking, scrolling, overlays and resizing",
     "test": "a_workspace_held_in_process_shows_what_its_app_draws",
     "passes": true
+  },
+  {
+    "id": "terminal-server-two-clients",
+    "milestone": 16,
+    "title": "Two terminals share unsaved edits at their own sizes and closing one leaves the other working",
+    "test": "pty_two_terminal_clients_show_one_workspace_at_their_own_sizes",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-crash",
+    "milestone": 16,
+    "title": "The terminal recovers from a server crash and never replays the triggering keystroke",
+    "test": "pty_a_crashed_server_is_restarted_by_its_client",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-restart",
+    "milestone": 16,
+    "title": "The terminal waits for Restart Workspace before replacing an older server and opens the requested file",
+    "test": "a_terminal_waits_for_restart_workspace_before_replacing_an_older_server",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-reconnecting",
+    "milestone": 16,
+    "title": "The terminal reports a compatible version once, discards typing during recovery and replaces stale status after a second crash",
+    "test": "a_compatible_server_version_is_reported_once_and_reconnecting_drops_typing",
+    "passes": true
   }
 ]

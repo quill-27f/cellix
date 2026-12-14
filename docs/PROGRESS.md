@@ -4376,3 +4376,9 @@ given out, which Doing then lists one after the other.
 - `CELLIX_SERVER=inproc` holds each regular terminal workspace in a Core over a Pipe. The window owns animation and shares its tick with the server. Added a comparison of the complete grid with a local App and a Linux CI run of the PTY suite in this mode.
 - The PTY runs exposed an initial zoom hint hiding restore messages, extra wakes, missing blink information and the wrong notification text. The split-session test also caught a click on row 22 after the server had moved Stop and Quit to row 23. The window now waits for a frame at the new size. All 107 in-process PTY tests passed.
 - Tour scenes 142 and 143 showed the editor through the workspace layer. The server now draws only the foot there, covered by the grid comparison. Both scenes match their earlier local captures apart from the spinner. All 14 scenes passed air. No real terminal or SSH check. Next is the socket client and reconnect.
+
+## 2026-12-15 · Connect terminal windows to a workspace server (#78, C step 3)
+
+- On Unix `CELLIX_SERVER=process` connects over the folder socket, launching a server if needed. A version refusal waits for Restart Workspace. An unexpected loss gets one automatic restart. The client waits for a new frame before accepting input and keeps explicit file requests through a version refusal. Local is still the default.
+- Three PTY tests passed for two terminal sizes sharing unsaved edits, restarting after a forced panic without replaying the key, and replacing an older server only on a click. A pipe test covers a compatible version difference, typing during recovery and closing a stopped workspace.
+- Scenes 320 and 321 caught a truncated recovery message and a stale success message on a second stop. Both dialogs and status bars passed visual review after the fixes. Accepted the minimap stripe in 321. Real upgrades, SSH and Windows remain untested. Next are the terminal relays.

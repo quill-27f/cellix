@@ -221,7 +221,12 @@ impl Space {
         match self {
             Self::Local(app) => app.open(path),
             Self::Remote(remote) => {
-                remote.command(WireCommand::OpenFile(path.display().to_string()));
+                let path = path.display().to_string();
+                if remote.refused.is_some() {
+                    remote.pending_files.push(path);
+                } else {
+                    remote.command(WireCommand::OpenFile(path));
+                }
                 Ok(())
             }
         }
@@ -409,7 +414,7 @@ impl Space {
     pub fn agents_layout(&self) -> bool {
         match self {
             Self::Local(app) => app.agents_layout(),
-            Self::Remote(remote) => remote.facts.agents_layout,
+            Self::Remote(remote) => remote.notice.is_none() && remote.facts.agents_layout,
         }
     }
 
@@ -511,7 +516,7 @@ impl Space {
     pub fn overlay_is_open(&self) -> bool {
         match self {
             Self::Local(app) => app.overlay_is_open(),
-            Self::Remote(remote) => remote.facts.overlay_open,
+            Self::Remote(remote) => remote.notice.is_some() || remote.facts.overlay_open,
         }
     }
 
@@ -877,6 +882,54 @@ impl Space {
     }
 }
 
+/// What a window shows over a workspace whose server it can't use (docs/plans/
+/// server-client.md §4.7, §3.4): one of another major, older or newer, or one that stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Version { version: String, older: bool },
+    Stopped(String),
+    Connecting,
+}
+
+impl Notice {
+    fn title(&self) -> String {
+        match self {
+            Self::Version { version, older } => format!(
+                "This workspace runs Cellix {version}, {} than this one",
+                if *older { "older" } else { "newer" }
+            ),
+            Self::Connecting => "Reconnecting to the workspace".into(),
+            Self::Stopped(_) => "The workspace's server stopped".to_string(),
+        }
+    }
+
+    fn detail(&self) -> String {
+        match self {
+            Self::Connecting => "Waiting for a fresh view. Typing is paused.".into(),
+            Self::Version { .. } => "Restart to update the workspace. Agents keep running.".into(),
+            Self::Stopped(why) => format!("{why}. Restart to recover. Agents keep running."),
+        }
+    }
+
+    fn button(&self) -> &'static str {
+        match self {
+            Self::Version { .. } => "Restart Workspace",
+            Self::Stopped(_) => "Restart",
+            Self::Connecting => "",
+        }
+    }
+}
+
+/// The widest a notice is, as a dialog.
+const NOTICE_WIDTH: u16 = 64;
+
+#[derive(Clone, Copy)]
+struct NoticeButton {
+    at: (u16, u16),
+    across: u16,
+    raise: f32,
+}
+
 /// What the window says of itself to a workspace's server: its bar and the layer.
 #[derive(Default)]
 struct Chrome {
@@ -960,6 +1013,21 @@ pub struct Remote {
     /// Something came that changes what's drawn, since the loop asked.
     changed: bool,
     closing: bool,
+    /// The server this window asked for by its identity, if it did.
+    runtime: Option<String>,
+    /// The one attempt in flight. A slow launch must leave the other workspaces usable.
+    #[cfg(unix)]
+    connecting: Option<std::sync::mpsc::Receiver<io::Result<crate::server::Reached>>>,
+    /// Files requested by the command line before a version refusal was resolved.
+    pending_files: Vec<String>,
+    /// What the window shows over the workspace while it can't reach its server.
+    notice: Option<Notice>,
+    /// Where the notice's button was drawn, and how far it was raised.
+    notice_button: Cell<Option<NoticeButton>>,
+    /// The server was started again once on its own after it stopped; a second stop asks.
+    restarted: bool,
+    /// The version the window said it differs from, said once.
+    told_version: bool,
     /// Quit was asked here, and the summary's quit says how it went.
     quitting: bool,
     quit: bool,
@@ -1011,6 +1079,7 @@ impl Remote {
         runtime: Option<&str>,
     ) -> Remote {
         let mut remote = Remote::over_unsaid(conn, root, display.clone());
+        remote.runtime = runtime.map(str::to_string);
         remote.send(hello(display, runtime));
         remote
     }
@@ -1029,7 +1098,7 @@ impl Remote {
         );
         Remote {
             conn,
-            grid: wire::grid::blank((display.cols, display.rows)),
+            grid: Grid::new(display.cols, display.rows, theme.activity),
             seq: 0,
             held: wire::ledger::Held::new(),
             summary: wire::Summary::default(),
@@ -1069,9 +1138,51 @@ impl Remote {
             core: None,
             tick: false,
             next: None,
+            runtime: None,
+            #[cfg(unix)]
+            connecting: None,
+            pending_files: Vec::new(),
+            notice: None,
+            notice_button: Cell::new(None),
+            restarted: false,
+            told_version: false,
             root,
             display,
         }
+    }
+
+    /// The folder's server, over its socket: the one that runs, else one started apart from
+    /// this window (`server::reach`). With `runtime`, that server only, never another.
+    #[cfg(unix)]
+    pub fn connect(
+        root: &Path,
+        display: &wire::Display,
+        runtime: Option<&str>,
+    ) -> io::Result<Remote> {
+        let mut said = Vec::new();
+        wire::write(&mut said, &hello(display.clone(), runtime), false)?;
+        let reached = crate::server::reach(root, &said, runtime)?;
+        Self::from_answer(root, display, runtime, reached)
+    }
+
+    #[cfg(unix)]
+    fn from_answer(
+        root: &Path,
+        display: &wire::Display,
+        runtime: Option<&str>,
+        reached: crate::server::Reached,
+    ) -> io::Result<Remote> {
+        let reader = reached.socket.try_clone()?;
+        let conn: ClientConn = Box::new(wire::Stream::<ClientMsg, ServerMsg>::waking(
+            reader,
+            reached.socket,
+            wire::StreamOptions::default(),
+            crate::wake::poke,
+        ));
+        let mut remote = Remote::over_unsaid(conn, root.to_path_buf(), display.clone());
+        remote.runtime = runtime.map(str::to_string);
+        remote.take(reached.said);
+        Ok(remote)
     }
 
     pub fn send(&mut self, msg: ClientMsg) {
@@ -1095,11 +1206,15 @@ impl Remote {
     /// A change to the workspace bar can take or give a row as a dialog opens.
     /// A click on the previous frame would land a row away on the server.
     pub(crate) fn frame_fits(&self) -> bool {
-        self.size() == (self.grid.width(), self.grid.height())
+        self.notice.is_some() || self.size() == (self.grid.width(), self.grid.height())
     }
 
     fn handle(&mut self, event: Event) {
         self.flush_said();
+        if self.notice.is_some() && !matches!(event, Event::Resize(..) | Event::Tick) {
+            self.notice_input(&event);
+            return;
+        }
         match event {
             // Quit asked here is this window's: with other windows on the workspace it goes
             // alone, and only the last asks what Quit asks of the workspace.
@@ -1143,6 +1258,11 @@ impl Remote {
     }
 
     fn run(&mut self, command: Command) {
+        if self.notice.is_some() {
+            // The workspace tile can still close this view while it waits.
+            self.quit |= command == Command::Quit;
+            return;
+        }
         let wire = match command {
             Command::Quit => {
                 self.quitting = true;
@@ -1177,6 +1297,35 @@ impl Remote {
     fn draw(&self, grid: &mut Grid) {
         self.draw_frame(grid);
         grid.cursor_blinks &= self.blink.live && self.blink.focused;
+        if let Some(notice) = &self.notice {
+            grid.edge = Some(self.theme.activity.bg);
+            grid.cursor = None;
+            grid.caret = None;
+            grid.cursor_blinks = false;
+            // Keep the last view still, but replace its status. A second
+            // crash could leave “Restarted” and a live spinner under Restart.
+            grid.spinning = false;
+            grid.turn = None;
+            grid.row_bands = None;
+            let y = self.display.rows.saturating_sub(1);
+            let area = Rect::new(0, y, grid.width(), 1);
+            grid.clear_paint_in(area);
+            grid.fill(area, self.theme.status);
+            let (left, right) = self.chrome.room.get();
+            let status = match notice {
+                Notice::Version { .. } => "Restart required",
+                Notice::Stopped(_) => "Server stopped",
+                Notice::Connecting => "Reconnecting…",
+            };
+            grid.label(
+                left.saturating_add(1),
+                y,
+                status,
+                self.theme.status,
+                grid.width().saturating_sub(right),
+            );
+            self.draw_notice(grid, notice);
+        }
     }
 
     fn draw_frame(&self, grid: &mut Grid) {
@@ -1204,8 +1353,260 @@ impl Remote {
         *grid = Grid::from_parts(parts);
     }
 
+    /// The notice over the workspace, drawn as the workspace's own dialogs are: its title,
+    /// what it means, and the one button that does something about it.
+    fn draw_notice(&self, grid: &mut Grid, notice: &Notice) {
+        use crate::measures::{DialogLast, button_cells, dialog_lifts, roomy};
+        let theme = &self.theme;
+        let measure = self.measure.as_ref();
+        let (width, height) = self.size();
+        let wide = NOTICE_WIDTH.min(width);
+        let font = cellix_render::Font::default();
+        let lines = crate::app::wrap_words(
+            &notice.detail(),
+            f32::from(wide.saturating_sub(4)),
+            &|line: &str| measure.width(line, font),
+        );
+        let row = 2 + lines.len() as u16 + u16::from(!roomy(measure));
+        let foot = if roomy(measure) && !measure.in_cells() {
+            1
+        } else {
+            2
+        };
+        let tall = row + foot;
+        let area = Rect::new(
+            (width - wide) / 2,
+            (height / 3).min(height.saturating_sub(tall)),
+            wide,
+            tall,
+        );
+        crate::palette::popup(grid, area, theme);
+        let (lift, raise) = dialog_lifts(DialogLast::Words, measure);
+        let words = grid.painted_so_far();
+        let base = Style {
+            fg: theme.text.fg,
+            bg: theme.popup,
+            ..theme.bar
+        };
+        let strong = Style {
+            bold: true,
+            fg: theme.heading,
+            ..base
+        };
+        let dim = Style {
+            fg: theme.popup_dim,
+            ..base
+        };
+        let right = area.right().saturating_sub(1);
+        let title = if self.restarted && *notice == Notice::Connecting {
+            "The workspace's server stopped".into()
+        } else {
+            notice.title()
+        };
+        grid.label(area.x + 2, area.y + 1, &title, strong, right);
+        for (i, line) in lines.iter().enumerate() {
+            grid.label(area.x + 2, area.y + 2 + i as u16, line, dim, right);
+        }
+        grid.lift_since(words, lift);
+        let buttons = grid.painted_so_far();
+        let label = notice.button();
+        if label.is_empty() {
+            self.notice_button.set(None);
+            return;
+        }
+        let cells = button_cells(label, measure);
+        let across = cells.chars().count() as u16;
+        let at = (area.right().saturating_sub(2 + across), area.y + row);
+        let style = Style {
+            fg: theme.button_text,
+            bg: theme.button,
+            ..base
+        };
+        grid.large_button(at.0, at.1, &cells, label, theme.button, style);
+        grid.lift_since(buttons, raise);
+        self.notice_button
+            .set(Some(NoticeButton { at, across, raise }));
+    }
+
+    /// Input while the notice stands: its button, or Enter, does what it says; nothing
+    /// else reaches a workspace that isn't there.
+    fn notice_input(&mut self, event: &Event) {
+        if matches!(event, Event::Key(key) if self.keys.command(*key) == Some(Command::Quit)) {
+            self.quit = true;
+            return;
+        }
+        if self.notice == Some(Notice::Connecting) {
+            return;
+        }
+        let pressed = match event {
+            Event::Key(key) => key.key == Key::Enter,
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Left => self
+                .notice_button
+                .get()
+                .is_some_and(|NoticeButton { at, across, raise }| {
+                    cellix_render::on_large_button(at, across, (mouse.fine_x, mouse.fine_y + raise))
+                }),
+            _ => false,
+        };
+        if pressed {
+            self.restart();
+        }
+    }
+
+    /// Only a press on a version notice can replace a live server.
+    fn restart(&mut self) {
+        self.restarted = false;
+        self.reconnect(matches!(self.notice, Some(Notice::Version { .. })));
+    }
+
+    #[cfg(unix)]
+    fn reconnect(&mut self, replace: bool) {
+        let root = self.root.clone();
+        let runtime = self.runtime.clone();
+        let greeting = hello(self.display.clone(), runtime.as_deref());
+        let (send, receive) = std::sync::mpsc::channel();
+        self.connecting = Some(receive);
+        self.notice = Some(Notice::Connecting);
+        self.notice_button.set(None);
+        self.changed = true;
+        std::thread::spawn(move || {
+            let reach = || {
+                if replace {
+                    crate::server::step_down(&root);
+                }
+                let mut bytes = Vec::new();
+                wire::write(&mut bytes, &greeting, false)?;
+                crate::server::reach(&root, &bytes, runtime.as_deref())
+            };
+            let _ = send.send(reach());
+            crate::wake::poke();
+        });
+    }
+
+    #[cfg(not(unix))]
+    fn reconnect(&mut self, _: bool) {}
+
+    #[cfg(unix)]
+    fn take_connection(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(receive) = &self.connecting else {
+            return;
+        };
+        let answer = match receive.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(io::Error::other("connection interrupted")),
+            Ok(result) => result,
+        };
+        self.connecting = None;
+        let fresh = answer.and_then(|answer| {
+            Self::from_answer(&self.root, &self.display, self.runtime.as_deref(), answer)
+        });
+        match fresh {
+            Ok(mut fresh) => {
+                // Keep the last screen until a whole frame replaces it. No pending
+                // input, clipboard or transfer belongs to the new connection.
+                std::mem::swap(&mut fresh.grid, &mut self.grid);
+                fresh.chrome = std::mem::take(&mut self.chrome);
+                *fresh.chrome.sent.borrow_mut() = None;
+                fresh.blink.focused = self.blink.focused;
+                fresh.terminal_clipboard = self.terminal_clipboard;
+                fresh.restarted = self.restarted;
+                fresh.pending_files = std::mem::take(&mut self.pending_files);
+                *self = fresh;
+                if self.welcome.is_some() {
+                    self.notice = Some(Notice::Connecting);
+                    self.send(ClientMsg::Resize(self.display.clone()));
+                    self.send_chrome();
+                    self.send(ClientMsg::Focus(self.blink.focused));
+                    if !self.pending_files.is_empty() {
+                        for path in std::mem::take(&mut self.pending_files) {
+                            self.command(WireCommand::OpenFile(path));
+                        }
+                        self.command(WireCommand::KeepKeysInFile);
+                    }
+                    if self.restarted {
+                        self.command(WireCommand::Say("Restarted the workspace server".into()));
+                    }
+                }
+            }
+            Err(e) => self.notice = Some(Notice::Stopped(e.to_string())),
+        }
+        self.changed = true;
+    }
+
+    /// What the server's answer says of its version: another major stops here with a notice;
+    /// the same major with another version is said once, quietly.
+    fn check_version(&mut self) {
+        if let Some(refused) = &self.refused {
+            let older = match refused.reason {
+                wire::RefuseReason::TooOld => false,
+                wire::RefuseReason::TooNew => true,
+                _ => {
+                    self.notice = Some(Notice::Stopped(format!(
+                        "Connection refused ({:?})",
+                        refused.reason
+                    )));
+                    return;
+                }
+            };
+            self.notice = Some(Notice::Version {
+                version: refused.version.clone(),
+                older,
+            });
+            return;
+        }
+        let mine = env!("CARGO_PKG_VERSION");
+        if let Some(welcome) = &self.welcome
+            && welcome.version != mine
+            && !self.told_version
+        {
+            self.told_version = true;
+            let words = format!(
+                "This workspace runs Cellix {}, this window {mine}",
+                welcome.version
+            );
+            self.said.borrow_mut().push(words);
+        }
+    }
+
+    /// A server over the socket that went without saying it ended for good: one stepping
+    /// down for a newer Cellix or taken over is reached again; one that stopped by itself is
+    /// started again once, and asked about the next time.
+    fn follow_server(&mut self) {
+        if self.core.is_some()
+            || self.quit
+            || matches!(
+                self.notice,
+                Some(Notice::Version { .. } | Notice::Stopped(_))
+            )
+        {
+            return;
+        }
+        let handed_on = matches!(
+            self.bye,
+            Some(wire::ByeReason::Upgrading | wire::ByeReason::Replaced)
+        );
+        let crashed = self.bye.is_none() && self.conn.closed();
+        if handed_on {
+            self.reconnect(false);
+        } else if crashed && !self.restarted {
+            self.restarted = true;
+            self.reconnect(false);
+        } else if crashed {
+            self.notice = Some(Notice::Stopped("It stopped again".to_string()));
+            self.changed = true;
+        }
+    }
+
     /// Takes everything that has come. Says whether anything changed.
     fn poll(&mut self) -> bool {
+        #[cfg(unix)]
+        if self.connecting.is_some() {
+            self.take_connection();
+            if self.connecting.is_some() || matches!(self.notice, Some(Notice::Stopped(_))) {
+                return std::mem::take(&mut self.changed);
+            }
+        }
         self.flush_said();
         if self.reading.is_some_and(|(_, at)| at.elapsed() > READ_WAIT) {
             self.answer_clipboard(None);
@@ -1219,6 +1620,11 @@ impl Remote {
         while let Some(msg) = self.conn.try_recv() {
             self.take(msg);
         }
+        if self.refused.is_some() && self.notice.is_none() {
+            self.check_version();
+            self.changed = true;
+        }
+        self.follow_server();
         std::mem::take(&mut self.changed)
     }
 
@@ -1240,6 +1646,7 @@ impl Remote {
         match msg {
             ServerMsg::Welcome(welcome) => {
                 self.welcome = Some(welcome);
+                self.check_version();
             }
             ServerMsg::Refused(refused) => self.refused = Some(refused),
             ServerMsg::View(facts) => self.take_facts(facts),
@@ -1257,6 +1664,9 @@ impl Remote {
                 match wire::grid::apply(&mut self.grid, frame, &self.held) {
                     Ok(()) => {
                         self.seq = seq;
+                        if self.notice == Some(Notice::Connecting) {
+                            self.notice = None;
+                        }
                         if (self.grid.cursor, self.grid.caret) != caret {
                             self.blink.restart();
                         }
@@ -1848,6 +2258,63 @@ fn listed_out(row: &Listed) -> wire::InboxItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compatible_server_version_is_reported_once_and_reconnecting_drops_typing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, client) = wire::Pipe::pair();
+        let mut remote = Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display::default(),
+            None,
+        );
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Hello(_))));
+        let welcome = ServerMsg::Welcome(wire::Welcome {
+            major: wire::MAJOR,
+            minor: wire::MINOR,
+            version: "0.36.0".into(),
+            runtime: "a".repeat(32),
+            view: 1,
+            folder: dir.path().display().to_string(),
+        });
+        server.send(&welcome).unwrap();
+        remote.poll();
+        assert!(remote.notice.is_none());
+        remote.handle(Event::Paste("before".into()));
+        remote.notice = Some(Notice::Connecting);
+        remote.handle(Event::Paste("during".into()));
+        remote.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+        remote.notice = None;
+        remote.handle(Event::Paste("after".into()));
+        remote.poll();
+        let mut said = Vec::new();
+        let mut pastes = Vec::new();
+        while let Some(message) = server.try_recv() {
+            match message {
+                ClientMsg::Command(WireCommand::Say(words)) => said.push(words),
+                ClientMsg::Paste(wire::Paste::Text(text)) => pastes.push(text),
+                ClientMsg::Chrome(_) => {}
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("0.36.0"));
+        assert_eq!(pastes, ["before", "after"]);
+
+        remote.handle(Event::Resize(120, 32));
+        remote.grid = Grid::new(120, 32, remote.theme.activity);
+        remote
+            .grid
+            .label(2, 31, "Restarted", remote.theme.status, 120);
+        remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
+        let mut shown = remote.grid.clone();
+        remote.draw(&mut shown);
+        assert!(shown.row_text(31).contains("Server stopped"));
+        assert!(!shown.text().contains("Restarted"));
+        remote.run(Command::Quit);
+        assert!(remote.quit);
+    }
 
     #[test]
     fn the_window_reads_the_servers_status_items_and_sends_one_close_for_its_tile() {

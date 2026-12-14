@@ -249,12 +249,15 @@ enum Held {
     /// Each by a `server::Core` in this process, through the protocol's encoder and decoder
     /// (`inproc`): what a server elsewhere does, without its socket.
     InProcess,
+    /// Each by the folder's server, `cellix serve`, over the folder's socket (`process`).
+    Process,
 }
 
 impl Held {
     fn chosen() -> Self {
         match std::env::var("CELLIX_SERVER").as_deref() {
             Ok("inproc") => Self::InProcess,
+            Ok("process") if cfg!(unix) => Self::Process,
             _ => Self::Local,
         }
     }
@@ -268,7 +271,33 @@ fn start_workspace(
     (look, left): (&Look, &Left),
     wait: bool,
 ) -> Workspace {
+    // Held by the folder's server, apart from this window: the window shows its frames, and
+    // the server makes the workspace, with what it left unsaid and running, as it starts.
+    #[cfg(unix)]
+    let mut note = None;
+    #[cfg(unix)]
+    if Held::chosen() == Held::Process && !wait {
+        let mut display = look.wire.clone();
+        (display.cols, display.rows) = size;
+        match crate::client::Remote::connect(&root, &display, None) {
+            Ok(remote) => {
+                return Workspace {
+                    space: Space::Remote(Box::new(remote)),
+                    server: None,
+                };
+            }
+            Err(e) => {
+                note = Some(format!(
+                    "Couldn't reach this workspace's server, so this window holds it: {e}"
+                ))
+            }
+        }
+    }
     let app = App::new(root, size);
+    #[cfg(unix)]
+    if let Some(note) = note {
+        app.say(note);
+    }
     let attached = attach_broker(app.workspace.root(), &app, wait);
     finish_workspace(app, look, left, wait, attached)
 }

@@ -10199,3 +10199,160 @@ fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
     desktop.close();
     let _ = desktop.wait_end();
 }
+
+#[cfg(unix)]
+fn server_window(dir: &Path, size: (u16, u16)) -> Screen {
+    Screen::start_at(
+        dir,
+        &["hello.txt"],
+        &[
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new("process")),
+        ],
+        (Colour::default(), Answers::default()),
+        size,
+    )
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {
+    let dir = project();
+    let mut small = server_window(dir.path(), (100, 30));
+    small.wait_for("hello from a file");
+    let mut large = server_window(dir.path(), (152, 44));
+    large.wait_for("hello from a file");
+    small.send(b"shared ");
+    for screen in [&mut small, &mut large] {
+        screen.wait_for("shared hello from a file");
+    }
+    // Both show the bar on their own last row. No save or disk watcher
+    // carries the edit between the two views.
+    assert!(
+        small
+            .contents()
+            .lines()
+            .nth(29)
+            .is_some_and(|s| !s.trim().is_empty())
+    );
+    assert!(
+        large
+            .contents()
+            .lines()
+            .nth(43)
+            .is_some_and(|s| !s.trim().is_empty())
+    );
+    let file = dir.path().join("hello.txt");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "hello from a file\n"
+    );
+    small.send(b"\x11");
+    small.wait_exit();
+    large.send(b"still ");
+    large.wait_for("shared still hello from a file");
+    large.send(b"\x13");
+    large.wait_for("Saved hello.txt");
+    large.send(b"\x11");
+    large.wait_exit();
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        "shared still hello from a file\n"
+    );
+}
+
+/// Start the first server separately. The terminal starts its successor from
+/// its own environment, without the crash or version override.
+#[cfg(unix)]
+fn first_server(dir: &Path, name: &str, value: &str) -> std::process::Child {
+    use std::process::{Command, Stdio};
+    let home = Path::new(&test_cache(dir)).join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .current_dir(dir)
+        .arg("serve")
+        .arg(dir)
+        .env("XDG_CACHE_HOME", test_cache(dir))
+        .env("HOME", home)
+        .env("CELLIX_APART", "session")
+        .env("SHELL", "/bin/sh")
+        .env(name, value)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let socket = cellix_agent::socket_path(&dir.canonicalize().unwrap());
+    let deadline = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "server ended before binding"
+        );
+        assert!(Instant::now() < deadline, "server never bound {socket:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_a_crashed_server_is_restarted_by_its_client() {
+    let dir = project();
+    let first = first_server(dir.path(), "CELLIX_SERVER_PANIC_FOR_TEST", "1");
+    let mut screen = server_window(dir.path(), (120, 34));
+    screen.wait_for("hello from a file");
+    // Give the server its first checkpoint. The key that triggers
+    // the crash must not be replayed against the replacement.
+    let sessions = Path::new(&test_cache(dir.path())).join("cellix/sessions");
+    let deadline = Instant::now() + WAIT;
+    while !std::fs::read_dir(&sessions)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            std::fs::read_to_string(entry.path().join("state.json"))
+                .is_ok_and(|state| state.contains("hello.txt"))
+        })
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no checkpoint under {sessions:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screen.send(b"x");
+    screen.wait_for("Restarted the workspace server");
+    let result = first.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("CELLIX_SERVER_PANIC_FOR_TEST"));
+    screen.wait_for("hello from a file");
+    screen.send(b"ready ");
+    screen.wait_for("ready hello from a file");
+    screen.send(b"\x13");
+    screen.wait_for("Saved hello.txt");
+    screen.send(b"\x11");
+    screen.wait_exit();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
+        "ready hello from a file\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_terminal_waits_for_restart_workspace_before_replacing_an_older_server() {
+    let dir = project();
+    let mut first = first_server(dir.path(), "CELLIX_WIRE_MAJOR_FOR_TEST", "0");
+    let mut screen = server_window(dir.path(), (120, 34));
+    screen.wait_for("older than this one");
+    screen.wait_for("Restart Workspace");
+    assert!(first.try_wait().unwrap().is_none());
+    let (x, y) = cell_of(&screen, "Restart Workspace").unwrap();
+    let x = x + 1;
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    screen.wait_for("hello from a file");
+    assert!(first.wait().unwrap().success());
+    screen.send(b"\x11");
+    screen.wait_exit();
+}
