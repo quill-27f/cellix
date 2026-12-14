@@ -680,6 +680,74 @@ mod tests {
         assert_eq!(app.waiting_count(), 1);
     }
 
+    /// Where more than one agent changed things since the last commit, Review's list is one
+    /// review grouped by agent: first the files more than one changed, to read together, then
+    /// each agent's own, then what no agent's turn changed. A shared file says so over its cards.
+    #[test]
+    fn changes_from_several_agents_are_grouped_by_agent_with_shared_files_first() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        let prompt = |at: u64, agent: &str| {
+            let turn = cellix_review::checkpoint(root, agent).unwrap();
+            let event = cellix_review::tasks::Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: "work".into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        let now = cellix_review::tasks::now();
+        prompt(now, "Claude Code");
+        fs::write(root.join("orders.rs"), "fn order() {}\n").unwrap();
+        fs::write(root.join("shared.rs"), "fn one() {}\n").unwrap();
+        prompt(now + 1, "Codex");
+        fs::write(root.join("shared.rs"), "fn one() {}\nfn two() {}\n").unwrap();
+        fs::write(root.join("limits.rs"), "fn limit() {}\n").unwrap();
+
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        let grid = screen(&app);
+        let row = |words: &str| place_of(&grid, words).1;
+        let (column, shared) = place_of(&grid, "MORE THAN ONE AGENT");
+        let column = usize::from(column - 1);
+        let claude = row("CLAUDE CODE");
+        let codex = row("CODEX");
+        let other = row("NOT IN AN AGENT");
+        assert!(
+            shared < claude && claude < codex && codex < other,
+            "{}",
+            grid.text()
+        );
+        // In the list's column, where its headings start.
+        let file = |name: &str| {
+            (0..grid.height())
+                .find(|y| {
+                    let text: String = grid.row_text(*y).chars().skip(column).collect();
+                    text.starts_with(name)
+                })
+                .unwrap_or_else(|| panic!("no {name}:\n{}", grid.text()))
+        };
+        assert!(shared < file("shared.rs") && file("shared.rs") < claude);
+        assert!(claude < file("orders.rs") && file("orders.rs") < codex);
+        assert!(codex < file("limits.rs") && file("limits.rs") < other);
+        // queue.txt was changed before any agent's turn.
+        assert!(other < file("queue.txt"), "{}", grid.text());
+
+        // Open, the shared file names both over its cards.
+        press(&mut app, (column as u16 + 1, file("shared.rs")));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Claude Code and Codex both changed this file"),
+            "{text}"
+        );
+        // One agent's own file says nothing of the sort.
+        press(&mut app, (column as u16 + 1, file("orders.rs")));
+        assert!(!screen(&app).text().contains("both changed this file"));
+    }
+
     /// From the palette, with Review closed: it opens on the changes and the menu drops
     /// from its button.
     #[test]

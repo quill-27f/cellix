@@ -40,6 +40,10 @@ const REJECT_HUNK: &str = "Reject";
 pub const UNDO_DISCARD: &str = "Undo";
 /// The list's heading over the turns that wait for review.
 const QUEUE_HEADING: &str = "TO REVIEW";
+/// The list's headings over files more than one agent changed, and over those no agent's turn
+/// did, where the changes are grouped by agent.
+const SHARED_HEADING: &str = "MORE THAN ONE AGENT";
+const OTHER_HEADING: &str = "NOT IN AN AGENT'S TURN";
 /// Between who suggests and what, in cells: about 13 px.
 const SUGGESTION_GAP: f32 = 1.5;
 const NUMBER_WIDTH: u16 = 5;
@@ -125,6 +129,8 @@ enum Stacked<'a> {
     End,
     /// Over the cards: the hunk discarded last, with Undo.
     Discarded,
+    /// Over the cards: which agents changed this file, where more than one did.
+    Shared,
 }
 
 /// A hunk the person discarded, kept so Undo can put it back: the file, its text before and
@@ -146,6 +152,9 @@ enum ListRow {
     Queue(usize),
     /// A turn waiting for review, by its place in the queue, oldest first.
     Waiting(usize),
+    /// A heading over the files one agent changed, or more than one, by its place in
+    /// `groups`.
+    Group(usize),
     Base(Option<usize>),
     Test(usize),
     File(usize),
@@ -247,6 +256,10 @@ pub struct Review {
     pub discarded: Option<Discarded>,
     /// The agents' turns whose changes wait for the person's review, oldest first.
     pub waiting: Vec<Waiting>,
+    /// Which agents changed each file since the last commit, by their turns.
+    pub authors: HashMap<PathBuf, Vec<String>>,
+    /// The agents that prompted since the last commit, in the order they came.
+    pub agent_order: Vec<String>,
 }
 
 /// What git says about the tree, gathered off the main thread: several git commands take
@@ -260,6 +273,8 @@ struct Reading {
     /// The file that was selected, with its two sides.
     file: Option<(PathBuf, String, String)>,
     waiting: Vec<Waiting>,
+    authors: HashMap<PathBuf, Vec<String>>,
+    agent_order: Vec<String>,
 }
 
 impl Reading {
@@ -287,6 +302,14 @@ impl Reading {
         let events = cellix_review::tasks::load(root);
         let head = cellix_review::tasks::head_time(root);
         let waiting = cellix_review::tasks::waiting(root, &events, head);
+        // Who changed what is asked only against the last commit, where several agents'
+        // work meets.
+        let authors = if commit.is_none() {
+            cellix_review::tasks::authors(root, &events, head)
+        } else {
+            HashMap::new()
+        };
+        let agent_order = cellix_review::tasks::agents_since(&events, head);
         let path = selected
             .filter(|p| changes.iter().any(|c| c.path == *p))
             .or_else(|| changes.first().map(|c| c.path.clone()));
@@ -309,6 +332,8 @@ impl Reading {
             staged,
             file,
             waiting,
+            authors,
+            agent_order,
         }
     }
 }
@@ -427,6 +452,8 @@ impl Review {
             fixed: None,
             discarded: None,
             waiting: Vec::new(),
+            authors: HashMap::new(),
+            agent_order: Vec::new(),
         };
         review.refresh();
         review
@@ -495,6 +522,8 @@ impl Review {
             fixed: None,
             discarded: None,
             waiting: Vec::new(),
+            authors: HashMap::new(),
+            agent_order: Vec::new(),
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -631,6 +660,8 @@ impl Review {
         self.stats = reading.stats;
         self.staged = reading.staged;
         self.waiting = reading.waiting;
+        self.authors = reading.authors;
+        self.agent_order = reading.agent_order;
         self.selected = current
             .and_then(|p| self.changes.iter().position(|c| c.path == p))
             .unwrap_or(0);
@@ -842,8 +873,15 @@ impl Review {
             let newest = (0..self.tests.len()).rev().take(SHOWN_TESTS);
             rows.extend(newest.map(ListRow::Test));
         }
-        rows.push(ListRow::Heading("CHANGES"));
-        rows.extend((0..self.changes.len()).map(ListRow::File));
+        let groups = self.groups();
+        if groups.is_empty() {
+            rows.push(ListRow::Heading("CHANGES"));
+            rows.extend((0..self.changes.len()).map(ListRow::File));
+        }
+        for (index, (_, files, _)) in groups.iter().enumerate() {
+            rows.push(ListRow::Group(index));
+            rows.extend(files.iter().copied().map(ListRow::File));
+        }
         let (commit, review) = (self.staged > 0, !self.changes.is_empty());
         if commit || review {
             rows.push(ListRow::Space);
@@ -855,6 +893,71 @@ impl Review {
             }
         }
         rows
+    }
+
+    /// The changes since the last commit by who made them, where more than one agent did:
+    /// first what more than one changed, to read together, then each agent's own in the order
+    /// they came, then what no agent's turn changed. Each is its heading, its files by their
+    /// place in `changes`, and whether it's the shared one. Empty where one agent or none
+    /// made the changes, or this compares anything else.
+    fn groups(&self) -> Vec<(String, Vec<usize>, bool)> {
+        if self.base.is_some() || self.fixed.is_some() || self.is_proposal() {
+            return Vec::new();
+        }
+        let of = |index: usize| {
+            self.changes
+                .get(index)
+                .and_then(|c| self.authors.get(&c.path))
+                .map_or(&[][..], Vec::as_slice)
+        };
+        let mut agents: Vec<&str> = Vec::new();
+        for index in 0..self.changes.len() {
+            for agent in of(index) {
+                if !agents.contains(&agent.as_str()) {
+                    agents.push(agent);
+                }
+            }
+        }
+        if agents.len() < 2 {
+            return Vec::new();
+        }
+        // In the order they came.
+        let came = |agent: &&str| {
+            self.agent_order
+                .iter()
+                .position(|a| a == agent)
+                .unwrap_or(usize::MAX)
+        };
+        agents.sort_by_key(came);
+        let mut groups = Vec::new();
+        let shared: Vec<usize> = (0..self.changes.len())
+            .filter(|i| of(*i).len() > 1)
+            .collect();
+        if !shared.is_empty() {
+            groups.push((SHARED_HEADING.to_string(), shared, true));
+        }
+        for agent in &agents {
+            let own: Vec<usize> = (0..self.changes.len())
+                .filter(|i| of(*i) == [agent.to_string()])
+                .collect();
+            if !own.is_empty() {
+                groups.push((agent.to_uppercase(), own, false));
+            }
+        }
+        let none: Vec<usize> = (0..self.changes.len())
+            .filter(|i| of(*i).is_empty())
+            .collect();
+        if !none.is_empty() {
+            groups.push((OTHER_HEADING.to_string(), none, false));
+        }
+        groups
+    }
+
+    /// The agents that changed the file in view, where more than one did and the list says so.
+    fn shared_by(&self) -> Option<&[String]> {
+        let path = self.current_path()?;
+        let agents = self.authors.get(path)?;
+        (agents.len() > 1 && !self.groups().is_empty()).then_some(agents.as_slice())
     }
 
     /// What Commit says in Review's list: how many files it takes.
@@ -959,6 +1062,10 @@ impl Review {
         if self.discarded.is_some() && self.fixed.is_none() && !self.is_proposal() {
             rows.push(Stacked::Gap);
             rows.push(Stacked::Discarded);
+        }
+        if self.shared_by().is_some() {
+            rows.push(Stacked::Gap);
+            rows.push(Stacked::Shared);
         }
         let suggested = self.suggested.borrow();
         let note = |rows: &mut Vec<Stacked<'a>>, side: &Side| {
@@ -1183,7 +1290,7 @@ impl Review {
                 let (cells, at) = self.undo_button(body);
                 (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::UndoDiscard)
             }
-            Stacked::Gap | Stacked::Note(_) => None,
+            Stacked::Gap | Stacked::Note(_) | Stacked::Shared => None,
         }
     }
 
@@ -1543,6 +1650,44 @@ impl Review {
         }
     }
 
+    /// The row over the cards of a file more than one agent changed: a card of its own naming
+    /// them, in what needs the person's colour, so their changes are read together.
+    fn draw_shared(&self, grid: &mut Grid, card: Rect, (y, first): (u16, bool), theme: &Theme) {
+        let Some(agents) = self.shared_by() else {
+            return;
+        };
+        grid.fill(Rect::new(card.x, y, card.w, 1), theme.text);
+        if !first {
+            let edge = Bounds::cells(
+                card.x as f32,
+                y as f32 - HEADER_REACH,
+                card.w as f32,
+                1.0 + HEADER_REACH,
+            );
+            grid.panel(edge, CARD_RADIUS, Some(theme.text.bg), None);
+        }
+        let from = grid.painted_so_far();
+        let names = match agents {
+            [one, two] => format!("{one} and {two}"),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => String::new(),
+        };
+        let words = format!("{names} both changed this file: read their changes together.");
+        let words = if agents.len() > 2 {
+            words.replace(" both changed", " all changed")
+        } else {
+            words
+        };
+        let style = Style {
+            fg: theme.attention,
+            ..theme.text
+        };
+        grid.label(card.x + 2, y, &words, style, card.right().saturating_sub(2));
+        if !first {
+            grid.lift_since(from, HEADER_LIFT);
+        }
+    }
+
     /// The label a hunk's card goes by, for what's said once it's discarded.
     pub fn hunk_name(&self, hunk: usize) -> String {
         self.hunk_label(hunk)
@@ -1674,6 +1819,7 @@ impl Review {
                 }
                 Stacked::Note(text) => self.draw_note(grid, body, y, text, theme),
                 Stacked::Discarded => self.draw_discarded(grid, body, (y, y == top), theme),
+                Stacked::Shared => self.draw_shared(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
                 Stacked::Line(side, kind) => {
                     let bg = match kind {
@@ -1697,7 +1843,11 @@ impl Review {
             }
             let bounds = Bounds::inset(row, 0.0, 0.0);
             // Its top edge is in the gap above, unless that's out of view.
-            if matches!(entry, Stacked::Header(_) | Stacked::Discarded) && y == top {
+            if matches!(
+                entry,
+                Stacked::Header(_) | Stacked::Discarded | Stacked::Shared
+            ) && y == top
+            {
                 grid.corners(bounds, CARD_RADIUS, ground, TOP_LEFT | TOP_RIGHT);
             }
             if matches!(rows.get(index + 1), None | Some(Stacked::Gap)) {
@@ -1764,7 +1914,9 @@ impl Review {
         let (list, body) = self.layout(area);
         if list.is_some_and(|l| x < l.right()) {
             return match self.list_rows().get((y - area.y) as usize)? {
-                ListRow::Heading(_) | ListRow::Queue(_) | ListRow::Space => None,
+                ListRow::Heading(_) | ListRow::Queue(_) | ListRow::Group(_) | ListRow::Space => {
+                    None
+                }
                 ListRow::Waiting(index) => Some(Hit::Waiting(*index)),
                 ListRow::Base(base) => Some(Hit::Base(*base)),
                 ListRow::Test(index) => Some(Hit::Test(*index)),
@@ -1889,6 +2041,25 @@ impl Review {
                 let at = end.max(list.x + 2 + QUEUE_HEADING.chars().count() as u16) + 1;
                 let at_x = x + self.list_width(QUEUE_HEADING, 80) + 0.8;
                 grid.label_at(at_x, at, y, &count.to_string(), counted, list.right(), 80);
+            }
+            ListRow::Group(index) => {
+                let groups = self.groups();
+                let Some((heading, _, shared)) = groups.get(*index) else {
+                    return;
+                };
+                // A heading as the others are; the one over what more than one agent changed in
+                // what needs the person's colour.
+                let dim = Style {
+                    fg: if *shared {
+                        theme.attention
+                    } else {
+                        theme.gutter.fg
+                    },
+                    bold: true,
+                    ..theme.sidebar
+                };
+                let x = list.x as f32 + 2.0;
+                grid.label_at(x, list.x + 2, y, heading, dim, list.right(), 80);
             }
             ListRow::Waiting(index) => {
                 let Some(turn) = self.waiting.get(*index) else {

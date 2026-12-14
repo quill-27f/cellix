@@ -11114,5 +11114,19 @@
     "title": "Turns wait for review oldest first until opened in Review or committed; a turn that changed nothing doesn't",
     "test": "turns_wait_for_review_oldest_first_until_reviewed",
     "passes": true
+  },
+  {
+    "id": "review-grouped-by-agent",
+    "milestone": 15,
+    "title": "Against the last commit, Review groups changes by agent once several made them, files more than one changed first, and a shared file names its agents over its cards",
+    "test": "changes_from_several_agents_are_grouped_by_agent_with_shared_files_first",
+    "passes": true
+  },
+  {
+    "id": "review-authors-unit",
+    "milestone": 15,
+    "title": "Each file is put to the agents whose turns changed it since the last commit",
+    "test": "files_are_put_to_the_agents_whose_turns_changed_them",
+    "passes": true
   }
 ]

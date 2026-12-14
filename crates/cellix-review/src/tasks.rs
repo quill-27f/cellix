@@ -678,6 +678,68 @@ pub fn waiting(root: &Path, events: &[Event], head: Option<u64>) -> Vec<Waiting>
     found
 }
 
+/// Which agents changed each file since the last commit, by the turns in the log: each
+/// prompt with a checkpoint after `head` (the last commit's time, in milliseconds) runs to the
+/// next checkpoint in the project, or the tree now, and the files changed in that span are its
+/// agent's. Agents working at once share spans, so a file can be put to the one that prompted
+/// last; the log is all there is to go by. Each file's agents are in the order they first
+/// changed it.
+pub fn authors(root: &Path, events: &[Event], head: Option<u64>) -> HashMap<PathBuf, Vec<String>> {
+    let mut prompts: Vec<(u64, &str, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt {
+                at,
+                agent,
+                commit: Some(commit),
+                ..
+            } => Some((*at, agent.as_str(), commit.as_str())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let start = prompts.len().saturating_sub(QUEUE_DEPTH);
+    let mut found: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    for (index, (at, agent, commit)) in prompts.iter().enumerate().skip(start) {
+        if head.is_some_and(|head| *at <= head) {
+            continue;
+        }
+        let changes = match prompts.get(index + 1).map(|next| next.2) {
+            Some(until) if until == *commit => continue,
+            Some(until) => crate::history::changed_between(root, commit, until),
+            None => crate::history::changed_since(root, commit),
+        };
+        for change in changes {
+            let agents = found.entry(change.path).or_default();
+            if !agents.iter().any(|a| a == agent) {
+                agents.push(agent.to_string());
+            }
+        }
+    }
+    found
+}
+
+/// The agents that prompted since the last commit, in the order they first did.
+pub fn agents_since(events: &[Event], head: Option<u64>) -> Vec<String> {
+    let mut prompts: Vec<(u64, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt { at, agent, .. } if head.is_none_or(|head| *at > head) => {
+                Some((*at, agent.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let mut agents: Vec<String> = Vec::new();
+    for (_, agent) in prompts {
+        if !agents.iter().any(|a| a == agent) {
+            agents.push(agent.to_string());
+        }
+    }
+    agents
+}
+
 /// The last commit's time in milliseconds, for `waiting`.
 pub fn head_time(root: &Path) -> Option<u64> {
     let seconds = crate::git::git(root, &["log", "-1", "--format=%ct"])?;
@@ -722,6 +784,57 @@ pub fn plan_versions(task: &Task, step: &PlanStep) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each file is put to the agents whose turns changed it since the last commit; one both
+    /// changed has both, in the order they came to it.
+    #[test]
+    fn files_are_put_to_the_agents_whose_turns_changed_them() {
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let head = head_time(root);
+        let prompt = |at: u64, agent: &str| {
+            let turn = checkpoint(root, agent).unwrap();
+            Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: "work".into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            }
+        };
+        let at = now();
+        let first = prompt(at, "Claude Code");
+        fs::write(root.join("queue.rs"), "fn push() {}\n").unwrap();
+        fs::write(root.join("refund.rs"), "fn refund() {}\n").unwrap();
+        let second = prompt(at + 1, "Codex");
+        fs::write(root.join("queue.rs"), "fn push() {}\nfn pop() {}\n").unwrap();
+        fs::write(root.join("bound.rs"), "fn bound() {}\n").unwrap();
+        let found = authors(root, &[first, second], head);
+        let of = |name: &str| found.get(Path::new(name)).cloned().unwrap_or_default();
+        assert_eq!(of("queue.rs"), ["Claude Code", "Codex"]);
+        assert_eq!(of("refund.rs"), ["Claude Code"]);
+        assert_eq!(of("bound.rs"), ["Codex"]);
+        let events = [
+            Event::Prompt {
+                at: at + 5,
+                session: "b".into(),
+                agent: "Codex".into(),
+                text: String::new(),
+                commit: None,
+                threads: 0,
+            },
+            Event::Prompt {
+                at,
+                session: "a".into(),
+                agent: "Claude Code".into(),
+                text: String::new(),
+                commit: None,
+                threads: 0,
+            },
+        ];
+        assert_eq!(agents_since(&events, head), ["Claude Code", "Codex"]);
+    }
 
     /// The queue holds each turn that changed something since the last commit, oldest first,
     /// until it's opened in Review or committed; a turn that changed nothing isn't in it.

@@ -3482,6 +3482,20 @@ It's per project, where the task log is. Notifications, above the workspaces, al
 every workspace's finished turns and what needs the person, by when; the queue is the review
 side of the same work, by what changed.
 
+### Several agents' changes, reviewed together
+
+Tools review one agent at a time, and nobody looks at what happens where two agents edit
+coupled code (to-do #18). Against the last commit, where several agents' work meets, Review's
+list groups the changes by who made them once more than one agent did: MORE THAN ONE AGENT
+first, in the attention colour, with every file two or more changed, to read together; then a
+heading per agent, its name in capitals, with the files only it changed, in the order the agents
+came; then NOT IN AN AGENT'S TURN for the rest. Who changed what comes from the task log: each
+turn's span, its checkpoint to the next, put to its agent (`tasks::authors`). Agents working at
+the same moment share spans, so a file can go to the one that prompted last; the log has nothing
+finer. A file more than one changed has a row over its cards, in the attention colour: "Claude
+Code and Codex both changed this file: read their changes together." With one agent or none, the
+list is CHANGES as before; a turn's own changes are never grouped.
+
 ### Review with an agent
 
 Review's list ends, a row under its files, with its buttons: Commit with how many files it

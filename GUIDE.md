@@ -805,6 +805,9 @@ Getting Started, in the command palette or on the empty window, is a short guide
   many files. Click one to read just that turn's changes, and it leaves the list; a commit clears
   what came before it. **Agent: Review Waiting Turns** opens the oldest, and while three or more
   wait the side pane's + offers to review them before you start another agent.
+- **Several agents at once.** When more than one agent changed things since the last commit,
+  Review groups the files by agent, with the files two of them touched first, and a file they
+  both changed says so over its changes, so coupled edits are read together.
 - **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
   **Keep** stages a hunk; **Discard** takes it out of the file, and **Undo** puts it back.
   Right-click a changed line to comment on it or to undo just that line.

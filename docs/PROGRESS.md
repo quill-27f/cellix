@@ -8357,3 +8357,12 @@ oldest, and the side pane's + offers "Review 3 Waiting Turns First" while three 
 Built on the task log rather than a new list; Notifications (another agent's) still gathers
 finished turns across workspaces, and its rows don't yet open a turn's diff. Not done: a count
 across machines, and on the bar. Tests in reviewer.rs and tasks.rs. Next: #18.
+
+## Several agents' changes reviewed together (to-do #18)
+
+Once more than one agent changed things since the last commit, Review's CHANGES becomes MORE
+THAN ONE AGENT (attention colour, files two or more changed), then a heading per agent with its
+own files, then NOT IN AN AGENT'S TURN. A shared file has a row over its cards naming who changed
+it. Who changed what comes from the task log's turn spans (`tasks::authors`); agents working at
+the same moment share spans, so a file can go to the one that prompted last. Tests in reviewer.rs
+and tasks.rs. Unverified: a long agent name in a narrow list (it's cut at the list's edge). Next: #17.
