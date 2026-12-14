@@ -1210,7 +1210,10 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
     // What needs the person: an agent's note as a card they answer; an open decision as a
     // row that opens it. The heading says what the bar's item says, every tracked project's
     // count, and what's in other projects is a row that opens All projects: it said 2 and
-    // listed one row and a card while the bar said 3 (to-do 65).
+    // listed one row and a card while the bar said 3 (to-do 65). That row comes last, after
+    // this project's rows and cards, so the section is all that sits between its heading and
+    // the next one: between a row and the card under it, it read as the section's end, and
+    // the heading's 3 as one more than it held (the release review of 0.36.0).
     let mut needs: Vec<&cellix_review::compass::Need> = project.needs_shown();
     let total = compass.needs_count();
     let others = total.saturating_sub(needs.len());
@@ -1220,23 +1223,8 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
         r += 1;
         needs.sort_by_key(|need| need.kind != NeedKind::Decide);
         let mut after_row = true;
-        // What waits in other projects, a row with the others, before the cards.
-        let elsewhere = |pen: &mut Pen, r: &mut u16| {
-            if others > 0 {
-                let said = match others {
-                    1 => "1 needs you".to_string(),
-                    n => format!("{n} need you"),
-                };
-                side_link(pen, (x, *r, right), ("Other projects", &said), Hit::All);
-                *r += 1;
-            }
-        };
-        let mut told = false;
+        let mut after_card = false;
         for need in needs {
-            if need.kind != NeedKind::Decide && !told {
-                elsewhere(pen, &mut r);
-                told = true;
-            }
             match need.kind {
                 NeedKind::Review => {
                     r += u16::from(after_row);
@@ -1246,6 +1234,7 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
                         &review_card(project, &need.id, theme),
                     );
                     after_row = true;
+                    after_card = true;
                 }
                 NeedKind::Confirm => {
                     let event = project.events.iter().find(|e| e.id == need.id);
@@ -1258,6 +1247,7 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
                             event,
                         );
                         after_row = true;
+                        after_card = true;
                     }
                 }
                 NeedKind::Decide => {
@@ -1276,20 +1266,20 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
                     pen.words((x + 2, r), &need.title, (text, false, 100), right);
                     r += 1;
                     after_row = true;
+                    after_card = false;
                 }
             }
         }
-        if !told {
-            elsewhere(pen, &mut r);
+        // What waits in other projects, a row after this project's.
+        if others > 0 {
+            r += u16::from(after_card);
+            let said = match others {
+                1 => "1 needs you".to_string(),
+                n => format!("{n} need you"),
+            };
+            side_link(pen, (x, r, right), ("Other projects", &said), Hit::All);
+            r += 1;
         }
-        r += 1;
-    }
-
-    // Catching up on the history: offered, running, or stopped. After what needs the person,
-    // since an offer is only ever optional.
-    let catch_up = catch_up_card(compass, project, theme);
-    if let Some(shown) = &catch_up {
-        r += card(pen, (area.x + 1, r, area.right().saturating_sub(1)), shown);
         r += 1;
     }
 
@@ -1320,11 +1310,19 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
         }
         r += 1;
     }
-    // The row that starts one, except while a card just above says the same.
-    if catch_up.is_none() {
-        let (name, note, hit) = catch_up_link(compass, project);
-        side_link(pen, (x, r, right), (&name, &note), hit);
-        r += 1;
+    // Catching up on the history: offered, running, or stopped, as a card where the row that
+    // starts one would be. An offer is only ever optional, so it's this project's and not
+    // under Needs you: a card just under that section read as one of what it counted.
+    match catch_up_card(compass, project, theme) {
+        Some(shown) => {
+            r += 1;
+            r += card(pen, (area.x + 1, r, area.right().saturating_sub(1)), &shown);
+        }
+        None => {
+            let (name, note, hit) = catch_up_link(compass, project);
+            side_link(pen, (x, r, right), (&name, &note), hit);
+            r += 1;
+        }
     }
     r += 1;
 

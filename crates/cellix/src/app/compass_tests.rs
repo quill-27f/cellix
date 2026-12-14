@@ -389,6 +389,108 @@ fn the_bar_item_counts_what_needs_you_and_opens_all_projects() {
     assert!(spaces.app().status_compass().is_some());
 }
 
+/// The bell, the Notifications tab and the bar count one set of what needs the person: what
+/// the agents ask and what Compass has in every tracked project. Notifications lists Compass's
+/// under NEEDS YOU, by its project, with "Open in Compass" and no ×, since it goes when it's
+/// answered there; a press opens the project's page. The bar's two items each say whose they
+/// are. The bar said "3 need you" beside a bell with no count while Notifications said it
+/// showed "what needs you first" (the release review of 0.36.0).
+#[test]
+fn the_bell_and_notifications_count_what_compass_has_for_you() {
+    use cellix_agent::{AgentEvent, AgentState, Request};
+    let (dir, mut spaces) = tracked_window((160, 44));
+    let status = |spaces: &Workspaces, grid: &Grid| grid.row_text(spaces.app().size().1 - 1);
+    // The digits the bell says, read off the bar where it's drawn.
+    let bell = |spaces: &Workspaces, grid: &Grid| -> String {
+        let (at, end) = spaces.app().status_bell().expect("a bell");
+        let row: Vec<char> = status(spaces, grid).chars().collect();
+        row[usize::from(at)..usize::from(end).min(row.len())]
+            .iter()
+            .filter(|c| c.is_ascii_digit())
+            .collect()
+    };
+    let grid = window_screen(&spaces);
+    assert!(status(&spaces, &grid).contains("1 needs you"));
+    assert_eq!(bell(&spaces, &grid), "1", "{}", status(&spaces, &grid));
+    let listed = spaces.app().inbox_listed();
+    assert_eq!(crate::inbox::count(&listed), 1, "{listed:?}");
+    assert!(
+        listed[0].item.kind == crate::inbox::Kind::Compass,
+        "{listed:?}"
+    );
+
+    // Notifications lists it, by its project, under NEEDS YOU, and its tab says the bell's 1.
+    let (at, _) = spaces.app().status_bell().unwrap();
+    let foot_row = spaces.app().size().1 - 1;
+    press(&mut spaces, (at, foot_row));
+    assert_eq!(
+        spaces.layer.as_ref().map(|l| l.tab),
+        Some(Tab::Notifications)
+    );
+    let grid = window_screen(&spaces);
+    let text = grid.text();
+    let name = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    for words in [
+        "Needs you 1",
+        "NEEDS YOU",
+        name.as_str(),
+        "claude noted, for your yes",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Under the pointer, what a press does, and no × to let it go.
+    let (x, y) = place(&grid, "claude noted, for your yes", false);
+    spaces.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::Move,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+    let grid = window_screen(&spaces);
+    let row = grid.row_text(y);
+    assert!(row.contains("Open in Compass"), "{row}");
+    assert!(!row.contains('×'), "{row}");
+    // A press opens the project's page, in its workspace.
+    press(&mut spaces, (x, y));
+    assert!(spaces.layer.is_none());
+    let page = spaces.app().compass_page.as_ref();
+    assert!(
+        page.is_some_and(|p| p.project.is_some()),
+        "the project's page"
+    );
+
+    // An agent asks: the bell counts it with Compass's, and the bar's two items say whose
+    // each is.
+    let app = spaces.app_mut();
+    app.tab_for("Claude Code", "s1");
+    app.serve(Request::Agent(AgentEvent {
+        session: "s1".into(),
+        agent: "Claude Code".into(),
+        state: AgentState::NeedsYou,
+        detail: "Claude Code asks to run cargo publish".into(),
+        folder: "/w".into(),
+        pid: None,
+        transcript: String::new(),
+        name: String::new(),
+        prompt: String::new(),
+        by: None,
+    }));
+    spaces.poll();
+    let grid = window_screen(&spaces);
+    let row = status(&spaces, &grid);
+    assert!(row.contains("An agent needs you (1)"), "{row}");
+    assert!(row.contains("1 needs you"), "{row}");
+    assert_eq!(bell(&spaces, &grid), "2", "{row}");
+    assert_eq!(crate::inbox::count(&spaces.app().inbox_listed()), 2);
+}
+
 /// A press on a project's row opens its page: its header, the view switch and the map, with
 /// the newest thing that waits on the person in detail. A press on another mark shows that
 /// one, in three layers, and its evidence once asked for.
@@ -504,6 +606,13 @@ fn an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you() {
 /// the bar's item says, across every tracked project, and what waits in another project is a
 /// row of its own, which opens All projects. A note whose event wasn't read has nothing to
 /// show, and counts nowhere. The sidebar said 2 and listed one row while the bar said 3.
+///
+/// What the heading counts is all that sits under it before the next heading: this project's
+/// card, then the other projects' row, with the offer to catch up under This project. The
+/// Brief says how many are this project's of the count the bar says. Beside a heading's 3 the
+/// sidebar showed a row, "Other projects · 1", and the card after it as if under no heading,
+/// and the Brief said "2 things need you" beside the bar's "3 need you" (the release review of
+/// 0.36.0).
 #[test]
 fn compass_counts_what_needs_you_as_the_bar_does() {
     let dir = project();
@@ -521,21 +630,38 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
     lost.id = "never-read".into();
     other.needs_you.push(lost);
     app.compass.projects.push(other);
+    // And the offer to catch up on this project's history, which isn't one of them.
+    let catch_ups = &mut app.compass.projects[0].catch_ups;
+    catch_ups.runs.clear();
+    catch_ups.later = None;
+    catch_ups.worth = true;
     let grid = screen(&app);
     assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
-    let (_, y) = place(&grid, "NEEDS YOU", false);
-    let heading = grid.row_text(y);
+    let (_, heading_at) = place(&grid, "NEEDS YOU", false);
+    let heading = grid.row_text(heading_at);
     assert!(heading.trim_end().ends_with('2'), "{heading}");
-    // This project's note, and the other's as a row.
+    // This project's note, and the other's as a row, both before the next heading; the offer
+    // after it.
     let text = grid.text();
-    assert!(text.contains("Sync goes over HTTP."), "{text}");
-    let (x, y) = place(&grid, "Other projects", false);
+    let (_, card_at) = place(&grid, "Sync goes over HTTP.", false);
+    let (x, others_at) = place(&grid, "Other projects", false);
+    let (_, next_at) = place(&grid, "THIS PROJECT", false);
+    let (_, offer_at) = place(&grid, "Catch up on this", false);
     assert!(
-        grid.row_text(y).contains("1 needs you"),
-        "{}",
-        grid.row_text(y)
+        heading_at < card_at && card_at < others_at && others_at < next_at,
+        "{text}"
     );
-    click(&mut app, (x, y));
+    assert!(
+        next_at < offer_at,
+        "the offer is this project's:
+{text}"
+    );
+    assert!(
+        grid.row_text(others_at).contains("1 needs you"),
+        "{}",
+        grid.row_text(others_at)
+    );
+    click(&mut app, (x, others_at));
     assert!(
         matches!(
             app.workspace_request,
@@ -543,6 +669,34 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
         ),
         "opens All projects"
     );
+    app.workspace_request = None;
+
+    // The Brief, with no sidebar beside it, says how many are here of the count the bar says;
+    // beside the sidebar it leaves them to the sidebar.
+    let root = app.compass.projects[0].root.clone();
+    app.open_project_compass(root.clone());
+    if let Some(page) = &mut app.compass_page {
+        page.seen_before.insert(root, Some(0));
+    }
+    app.show_sidebar = false;
+    // Drawn as it is: a poll could read the projects again, without the one made up here.
+    let grid = screen(&app);
+    // The paragraph's lines as one, without the marks the grid's text has at rows' starts.
+    let private = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c) || u32::from(c) >= 0xF_0000;
+    let text = grid.text();
+    let words = text.split_whitespace().filter(|w| !w.chars().any(private));
+    let flat = words.collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "1 thing here needs you, of 2 across tracked projects. Claude noted, for your yes"
+        ),
+        "{flat}"
+    );
+    assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
+    app.show_sidebar = true;
+    let text = screen(&app).text();
+    assert!(text.contains("Since you last looked"), "{text}");
+    assert!(!text.contains("here needs you"), "{text}");
 }
 
 #[test]

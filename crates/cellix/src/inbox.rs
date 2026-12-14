@@ -27,6 +27,10 @@ pub enum Kind {
     /// An agent's context is nearly full, so it compacts soon and forgets what it summarises
     /// away; or it's compacting now.
     Context,
+    /// Compass has something for the person in a tracked project: a decision left open, an
+    /// agent's note of a change of plan to confirm, a catch-up's notes to review. It isn't in
+    /// any workspace's own list: every list of what waits gets it from Compass (`listed`).
+    Compass,
 }
 
 impl Kind {
@@ -38,12 +42,13 @@ impl Kind {
             Self::Reply => Icon::Comment,
             Self::TestFailed => Icon::CircleX,
             Self::Context => Icon::Layers,
+            Self::Compass => Icon::Compass,
         }
     }
 
     pub(crate) fn colour(self, theme: &Theme) -> Rgb {
         match self {
-            Self::Permission => theme.attention,
+            Self::Permission | Self::Compass => theme.attention,
             Self::Plan | Self::Reply => theme.accent,
             Self::Finished => theme.git_added,
             Self::TestFailed => theme.deleted(),
@@ -70,6 +75,7 @@ impl Kind {
             Self::Reply => "Open Thread",
             Self::TestFailed => "See Failures",
             Self::Context => "Go to Tab",
+            Self::Compass => "Open in Compass",
         }
     }
 }
@@ -83,6 +89,8 @@ pub enum Target {
     /// A comment, by its number.
     Thread(u32),
     Tests,
+    /// The project's page in Compass; the row's folder is the project's.
+    Compass,
 }
 
 /// One thing waiting.

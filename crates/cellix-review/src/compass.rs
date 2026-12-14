@@ -3087,6 +3087,34 @@ fn picture_of(folder: &Path, named: &str) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------------------
 // Since
 
+/// What needs the person in `project`, in a sentence, counted as every count of it is
+/// (`Project::needs_shown`). With `across`, how many need the person in every tracked project,
+/// a count the bar and the sidebar say: where it's more, the sentence says which is which, as
+/// "2 things here need you" read as a different count beside a bar's "3 need you" (the release
+/// review of 0.36.0).
+pub fn needs_said(project: &Project, across: Option<usize>) -> Option<String> {
+    let needs = project.needs_shown();
+    // Its title as it's written, a sentence of its own: lowered after a colon, it read "the
+    // first: decide: How long…" (the release review of 0.36.0).
+    let title = &needs.first()?.title;
+    let mut chars = title.chars();
+    let first: String = chars.next().map_or(String::new(), |c| {
+        c.to_uppercase().collect::<String>() + chars.as_str()
+    });
+    let n = needs.len();
+    let count = match across.filter(|all| *all > n) {
+        None if n == 1 => "1 thing needs you".to_string(),
+        None => format!("{n} things need you"),
+        Some(all) if n == 1 => format!("1 thing here needs you, of {all} across tracked projects"),
+        Some(all) => format!("{n} things here need you, of {all} across tracked projects"),
+    };
+    Some(if n == 1 {
+        format!("{count}. {first}")
+    } else {
+        format!("{count}. First, {first}")
+    })
+}
+
 /// What changed after `t`, as a few plain sentences: commits, releases, milestones,
 /// decisions and changes of plan, and what needs the person now.
 pub fn since(project: &Project, t: u64) -> Vec<String> {
@@ -3152,15 +3180,7 @@ pub fn since(project: &Project, t: u64) -> Vec<String> {
             changed.len() - 3
         ));
     }
-    match project.needs_you.as_slice() {
-        [] => {}
-        [one] => said.push(format!("Needs you: {}", lower_first(&one.title))),
-        many => said.push(format!(
-            "{} things need you, the first: {}",
-            many.len(),
-            lower_first(&many[0].title)
-        )),
-    }
+    said.extend(needs_said(project, None));
     if said.is_empty() {
         said.push("Nothing has changed since then.".to_string());
     }
@@ -4256,7 +4276,7 @@ mod tests {
                 "Merged milestone 2 sync.",
                 "Dropped the CRDT approach (unconfirmed).",
                 "Open question: Sync over HTTP or SSH.",
-                "2 things need you, the first: decide: Sync over HTTP or SSH.",
+                "2 things need you. First, Decide: Sync over HTTP or SSH.",
             ]
         );
         let later = since(&project, ms("2026-11-27"));

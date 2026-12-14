@@ -2619,6 +2619,7 @@ def compass_scenes(scratch):
     the foot, and in a narrow window; a project's map with a mark in detail, its decisions,
     and its plan then and now; and the bar's item in a narrow window. The home's tracking is taken out again after, so no other scene has the item."""
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
+             "202-compass-notifications",
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
              "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
@@ -2655,6 +2656,13 @@ def compass_scenes(scratch):
     shoot("202-compass-all", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                               ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="150x44", expect="WHERE EACH ONE IS")
+    # What Compass has for you is in Notifications with what the agents ask, from the bell,
+    # under each project's name; the pointer on one says what a press does, and it has no ×.
+    compass_home(tracked)
+    shoot("202-compass-notifications", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◬", 0)],
+                                        ["until", "NEEDS YOU"], ["wait", 0.6],
+                                        ["move", *ON("noted, for your yes")], ["wait", 0.4]],
+          cwd=atlas, size="150x44", expect="Open in Compass")
     compass_home(tracked)
     shoot("215-compass-all-narrow", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                                      ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],

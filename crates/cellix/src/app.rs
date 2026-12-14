@@ -19133,7 +19133,8 @@ impl App {
             .filter(|_| self.dock.showing(Front::Session))
     }
 
-    /// The inbox's rows, newest first: every workspace's when they're shared, else this one's.
+    /// The inbox's rows, newest first: every workspace's when they're shared, else this one's,
+    /// with what Compass has for the person in every tracked project (`Compass::listed`).
     pub fn inbox_listed(&self) -> Vec<Listed> {
         if let Some(shared) = &self.inbox_shared {
             return shared.clone();
@@ -19143,14 +19144,17 @@ impl App {
             || root.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let rows = self.inbox.items.iter().map(|item| Listed {
-            root: root.clone(),
-            place: place.clone(),
-            here: true,
-            answerable: self.answerable(&item.key),
-            item: item.clone(),
-        });
-        crate::inbox::sorted(rows.collect())
+        let mut rows: Vec<Listed> = (self.inbox.items.iter())
+            .map(|item| Listed {
+                root: root.clone(),
+                place: place.clone(),
+                here: true,
+                answerable: self.answerable(&item.key),
+                item: item.clone(),
+            })
+            .collect();
+        rows.extend(self.compass.listed(&root));
+        crate::inbox::sorted(rows)
     }
 
     /// Whether what waits under `key` is the card in front, Cellix's own question of whether
@@ -19224,6 +19228,8 @@ impl App {
             }
             WaitTarget::Thread(id) => self.open_thread(*id),
             WaitTarget::Tests => self.run(Command::OpenDiff),
+            // Compass's rows aren't in a workspace's own list, so none is found above.
+            WaitTarget::Compass => {}
         }
         if matches!(item.kind, Waits::Finished | Waits::Reply) {
             self.inbox.drop_key(key);

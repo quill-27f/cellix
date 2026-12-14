@@ -843,9 +843,14 @@ of the status bar opens **Notifications** above your workspaces, with every work
 needs you first, then finished turns and failed runs, each under its workspace, with chips to show only one kind
 or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it: an
 agent's question brings forward the very tab that asked (**Go to Tab**), and an agent's ask to start
-another, which Cellix itself asks, has **Allow** and **Deny** on its row. Every count of what needs
-you is the same number: the bell, the Notifications tab, the workspace's tile, the bar's "An agent
-needs you" and Compass's, which counts every tracked project and lists the others' as one row. What
+another, which Cellix itself asks, has **Allow** and **Deny** on its row. What Compass has for you
+in a tracked project, an open decision or a note to confirm, is listed there too, under the
+project's name, and **Open in Compass** opens its page; it goes once you answer it there. What
+needs you is counted once: the bell and the Notifications tab say all of it, the bar's "An agent
+needs you" the agents' part and Compass's item every tracked project's part, and the workspace's
+tile and the Agents dot say whether an agent or tab there needs you. In Compass's sidebar, Needs
+you holds what its number counts, this project's first and the other projects' as one row; the
+Brief says how many are this project's, "1 thing here needs you, of 3 across tracked projects". What
 asks says what it asks, "Claude Code asks to run cargo publish", read from the agent's transcript
 where its notification only says it needs permission. While Cellix is behind another window, the
 terminal shows each as a notification, through tmux too, a burst as one that leads with what's
@@ -1013,7 +1018,7 @@ the facts without invoking a model.
 - A recommendation is a row: its box picks it for **Request selected**, **Request work** gives
   it to an agent as a to-do, and **More** has the rest: **Not now** hides it for a week,
   **Not useful** until its evidence changes, and **Discuss**. With Compass open in the
-  sidebar beside the Brief, the Brief leaves out what the sidebar's cards already ask you.
+  sidebar beside the Brief, the Brief leaves out what the sidebar's Needs you already asks you.
 - A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
   offers to **catch up on this project's history**: **Start** runs your Default agent in the
   side pane, told to read the commits with their messages, the tags, the changelog and the
