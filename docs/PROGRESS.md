@@ -4203,3 +4203,10 @@ given out, which Doing then lists one after the other.
 - A Compass recommendation's More (Less) is a ghost "⋯ More" at the right of the Give row, as the approved board has it; Give is the row's one filled button.
 - An agent's row says where it meets another agent in the warning colour (`Row::warn`), as the attention lines do.
 - Unverified: scenes 236, 237 (the tour timed out before them), and other pages that use the tag chip (Review's role tags), which are slightly taller.
+
+## 2026-12-14 · Cellix 0.37.0
+
+- Released with to-dos #57 (Give to everywhere, Manage harness's Now, Setup's choices explained), #21 (a worktree per agent merged back through Review, collisions named, plan steps fanned out, subagents or a team), #30 (Approve on… another machine, conversations kept through every move, ACP agents), and the person's Desktop reports: agents found through the login shell's PATH locally and over SSH, pictures pasted into SSH workspaces, Ctrl+J a new line again, one workspace through a link, connecting states, and Compass's show asked again until it opens. Also: PTY tests run with a home of their own, a bar message is cut at a word, and four load-only flakes steadied.
+- Integrated on `release/0.37.0` by `merge --no-ff` of each agent branch, one verify per conflicted merge; two branches (remote-handoff, desktop-ssh-workspaces) were merged with the release by their own agents where the conflicts were real code.
+- Unverified by hand: real Claude Code/Codex in a worktree, a real ACP agent, a real SSH machine for Approve on… and Move to Machine, Desktop on the person's other Mac. The hand checks were skipped for this release at the person's word.
+- Left from the last ui-expert pass: card padding and the Run as hint's contrast on the plan bar, the Now card's error text contrast, the Give focus ring past the content edge, the clash rows' age column. Next: #77 (Cellix as a server) and #81 (Desktop's native surfaces), handed to Codex for 0.38.0.

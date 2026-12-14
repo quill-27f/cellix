@@ -2,6 +2,27 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.37.0] - 2026-12-14
+
+### Added
+- **One Give action hands out work.** On a to-do's row, in its dialog, on Manage harness's To assign and on a Compass recommendation, one press gives the work to your default agent (or to whoever the harness would pick); ▾ picks an open tab, a new agent or a harness role. The agent gets the to-do as its prompt and becomes its owner. To-dos have an Owner, set in their dialog or with `cellix todo owner`.
+- **Manage harness opens on Now:** who leads and what its tab is doing, what's being done and for how long, what's next, and one button for the next press (Start the lead, Retry with why, Give #n to whoever takes it). Team and how it's going follow; the harness's settings are folded until you open them.
+- **Plans fan out.** An approved plan whose steps say which depend on which goes to the harness's roles at once: steps that wait on nothing start together on free roles, and the rest follow as what they wait on finishes. Choose how a piece of work runs, on the plan's bar or when giving it out: as subagents reporting to the lead (the default) or as a team whose roles message each other.
+- **Approve on…** sends an approved plan to one of your machines over SSH, where the agent carries it out in that machine's copy of the project. Its tab here is named with the machine and reconnects after a drop; Review Changes from the machine reads what it changed. From a terminal: `cellix plan send <machine>`.
+- **Moving an agent keeps its conversation.** Claude Code resumes after Stop and Quit, a restart or a switch between a terminal and Desktop even without Cellix's plugin, Gemini CLI resumes too, and Move to Machine / Move to This Machine take an agent and its transcript between machines. When a conversation can't come back, the stopped card says why.
+- **Each agent in its own worktree:** tick the box under START in the Agents tab and every agent you start works on a branch of its own (`agent/codex`). Review lists its work under its name, Merge into your branch takes one press once each file is read, a conflict is named before anything changes, and Discard removes it all.
+- **Agents that collide are named before they fail:** when one agent's server holds a port another's command wants, or two write the same database file, Cellix says so with both names on the bar, in Notifications and on both agents' rows.
+- **Any agent that speaks ACP.** Add an agent from the Agent Client Protocol registry by its command line (Add Agent, Works like: ACP agent) and it runs in a side-pane tab Cellix draws: your messages, its streamed reply, its tool calls and its plan, with Allow/Deny cards for its edits and commands. Its files go through Cellix, so Review lists each turn under its name.
+- Project setup's choices and New Workspace say what each choice does; New Workspace shows the whole path a folder will be made at, and git and harness are two ticks.
+- When no agent is found, Start says what Cellix looked for and where, and a click copies it for a report.
+
+### Fixed
+- **Cellix Desktop finds your agents.** Opened from the Dock, and in a new workspace over SSH, it asks your login shell for its PATH once, so Claude Code, Codex and others installed through nvm, fnm, asdf, pnpm or your shell's startup files are found. After upgrading, quit Desktop once so its background processes start with the new PATH.
+- **Pictures paste into SSH workspaces in Desktop:** a copied screenshot, a picture copied from an app, or a picture file copied in Finder (up to 20 MB) is kept in the project's `.cellix/pasted` there and pasted as its path. Other copied files stay on your computer, and the banner says which. Paste from Clipboard on a comment works there too.
+- **Ctrl+J is a new line in an agent's chat again**, including an agent you started by typing its name in a Terminal tab, where it closed the pane; a key imported from VS Code can no longer take Ctrl+J from a running agent.
+- **Desktop:** a workspace whose folder is reached through a link on its machine is one workspace under the name you opened it by, not two, and stopping it leaves no dead row. While a machine connects or reconnects, its workspaces say Connecting… or Reconnecting… instead of looking frozen, and a failed connection says why, with Retry. Typing in Add workspace's folder field works when it's opened from a machine's page.
+- A message on the bottom bar that runs out of room beside Compass's count is cut after a whole word with an ellipsis.
+
 ## [0.36.0] - 2026-12-14
 
 ### Added
