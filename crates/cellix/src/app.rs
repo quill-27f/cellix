@@ -76,6 +76,7 @@ mod checks;
 mod comment_undo;
 mod compass_ui;
 mod context_drop;
+mod fan_out;
 mod focus;
 mod gitops;
 mod glance;
@@ -1856,6 +1857,9 @@ pub struct App {
     plan: Option<PendingPlan>,
     /// Plans from other agents that came while one was open, in the order they came.
     queued_plans: VecDeque<PendingPlan>,
+    /// Approved plans' steps given out to the harness's roles, and the choice of how the
+    /// waiting plan's roles work together.
+    fanout: fan_out::Fanout,
     /// The side pane, where agents and shells run.
     dock: Dock,
     /// The user agreed to stop what's running, for this quit.
@@ -2442,6 +2446,7 @@ impl App {
             proposal: None,
             queued_diffs: VecDeque::new(),
             queued_plans: VecDeque::new(),
+            fanout: fan_out::Fanout::default(),
             told_selection: None,
             plan: None,
             dock: Dock::default(),
@@ -4375,6 +4380,7 @@ impl App {
             | self.poll_runs_histories()
             | self.poll_catch_up()
             | self.poll_briefing()
+            | self.poll_fan_out()
             | self.poll_setup()
             | self.agents.take_worktrees()
             | self.poll_checks();
@@ -16212,9 +16218,9 @@ impl App {
     /// Keeps an approved plan with the project: the agent's copy goes when the session does,
     /// and it's what the work gets checked against.
     fn keep_plan(&self, path: &Path, decision: &Decision) -> Option<PathBuf> {
-        let text = match decision {
-            Decision::Approve(Some(edited)) => edited.clone(),
-            _ => std::fs::read_to_string(path).unwrap_or_default(),
+        let text = match decision.edited() {
+            Some(edited) => edited.to_string(),
+            None => std::fs::read_to_string(path).unwrap_or_default(),
         };
         let folder = self.workspace.root().join(".cellix/plans");
         let count = std::fs::read_dir(&folder).map_or(0, Iterator::count);
@@ -16258,10 +16264,17 @@ impl App {
             self.say("No plan is waiting for review");
             return;
         };
-        if matches!(decision, Decision::Approve(_)) {
+        let mut decision = decision;
+        if decision.approved() {
             let kept = self.keep_plan(&plan.path, &decision);
             self.settle_plan_threads(&plan.path, kept.as_deref());
+            // Its steps to the harness's roles, where they say which wait on which, and the
+            // agent that sent it told what went where, so it doesn't do them as well.
+            if let Some(handed) = self.fan_out_plan(&plan.path, &decision, kept.as_deref()) {
+                decision = Decision::Handed(decision.edited().map(str::to_string), handed);
+            }
         }
+        self.fanout.plan_closed();
         let _ = plan.reply.send(decision);
         self.agents.plan_answered();
         let file = self.comment_file(&plan.path);
@@ -18554,6 +18567,7 @@ impl App {
                         let earlier = plan_versions(&path).len();
                         self.carry_plan_threads(&path, earlier.max(1));
                         self.note_plan(&path);
+                        self.preview_fan_out(&path);
                         self.plan = Some(PendingPlan { path, reply });
                         self.attention = Some("plan");
                         if earlier == 0 {
@@ -20784,8 +20798,13 @@ impl App {
                     && self.chrome_rows() == 2
                     && x >= self.main_area().x
                     && self.click_remote_strip(x) => {}
-            MouseKind::Left if y == self.plan_bar().y + 1 && self.plan_in_view() && !in_sidebar => {
-                self.click_plan_bar(x)
+            MouseKind::Left
+                if self.plan_bar().contains(x, y)
+                    && y > self.plan_bar().y
+                    && self.plan_in_view()
+                    && !in_sidebar =>
+            {
+                self.click_plan_bar(x, y)
             }
             MouseKind::Left if self.sidebar_button() && y == 0 && self.on_tabs_button(x) => {
                 // Review stands where the sidebar does, with its own list a view of it.
@@ -25505,12 +25524,86 @@ impl App {
             .is_some_and(|p| open == Some(p.path.as_path()))
     }
 
-    /// Where the plan's decision floats, low in the middle of the sheet.
+    /// Where the plan's decision floats, low in the middle of the sheet: taller and wider where
+    /// approving gives its steps out to the harness's roles, to say so and choose how they work.
     fn plan_bar(&self) -> Rect {
         let sheet = self.sheet_area();
-        let width = PLAN_BAR_WIDTH.min(sheet.w);
+        let (width, height) = match self.plan_fan_words() {
+            // As wide as its words paint, two cells in from each side, with either choice's
+            // line; never wider than leaves two cells clear of the sheet's sides.
+            Some(words) => {
+                use crate::fanout::Mode;
+                let text = |t: &str| self.measure.width(t, Font::default()).ceil() as u16;
+                let [a, b] = self.plan_mode_widths();
+                let line = text(Mode::Subagents.line()).max(text(Mode::Team.line()));
+                let inner = text(&words).max(a + b + 2 + line);
+                let width = (inner + 4).max(PLAN_BAR_WIDTH);
+                (width.min(sheet.w.saturating_sub(4)), 6)
+            }
+            None => (PLAN_BAR_WIDTH, 3),
+        };
+        let width = width.min(sheet.w);
         let x = sheet.x + (sheet.w - width) / 2;
-        Rect::new(x, sheet.bottom().saturating_sub(4), width, 3)
+        Rect::new(x, sheet.bottom().saturating_sub(height + 1), width, height)
+    }
+
+    /// The plan bar's row of buttons: its last but one.
+    fn plan_buttons_row(&self) -> u16 {
+        let bar = self.plan_bar();
+        bar.y + bar.h.saturating_sub(2)
+    }
+
+    /// The choice of how a plan's roles work on its steps, on the plan bar's second row: each
+    /// choice's place, its mode and whether it's chosen.
+    fn plan_modes(&self) -> Vec<(Rect, crate::fanout::Mode, bool)> {
+        use crate::fanout::Mode;
+        if self.fan_out_preview().is_none() {
+            return Vec::new();
+        }
+        let bar = self.plan_bar();
+        let mut x = bar.x + 2;
+        [Mode::Subagents, Mode::Team]
+            .into_iter()
+            .zip(self.plan_mode_widths())
+            .map(|(mode, width)| {
+                let rect = Rect::new(x, bar.y + 2, width, 1);
+                x += width;
+                (rect, mode, self.fanout.mode == mode)
+            })
+            .collect()
+    }
+
+    /// The plan bar's two choices' widths, as Settings sizes a row of choices: their words at
+    /// a note's size, centred with room either side; on the cell tier, a cell either side.
+    fn plan_mode_widths(&self) -> [u16; 2] {
+        use crate::fanout::Mode;
+        [Mode::Subagents, Mode::Team].map(|mode| {
+            let label = mode.label();
+            let letters = label.chars().count() as u16;
+            if self.measure.in_cells() {
+                return letters + 2;
+            }
+            let font = Font {
+                size: 90,
+                ..Font::default()
+            };
+            ((self.measure.width(label, font) + 2.4).ceil() as u16).max(letters)
+        })
+    }
+
+    /// What approving the plan waiting does with its steps, on the plan bar's first row.
+    fn plan_fan_words(&self) -> Option<String> {
+        let (first, open) = self.fan_out_preview()?;
+        let steps = crate::fanout::listed(&first);
+        let many = first.len() > 1;
+        Some(match (open, many) {
+            (true, true) => format!("Approving starts steps {steps} at once on free roles."),
+            (true, false) => format!("Approving starts step {steps} on a free role."),
+            (false, true) => {
+                format!("Open roles in Manage harness to start steps {steps} at once.")
+            }
+            (false, false) => format!("Open roles in Manage harness to give step {steps} out."),
+        })
     }
 
     /// Stands in for the tabs while a plan waits, because this is the one thing to do.
@@ -25557,7 +25650,39 @@ impl App {
             fg: theme.text.fg,
             ..base
         };
-        let y = bar.y + 1;
+        // Approving gives its steps out: what that does, and how the roles work on them.
+        if let Some(words) = self.plan_fan_words() {
+            // Half a row up, with the choice under it, so the two read as one group, apart
+            // from the verdict under the rule.
+            let from = grid.painted_so_far();
+            grid.label(bar.x + 2, bar.y + 1, &words, secondary, bar.right() - 2);
+            if !self.measure.in_cells() {
+                grid.lift_since(from, 0.5);
+            }
+            let rule = Bounds::cells(
+                f32::from(bar.x + 2),
+                f32::from(bar.y + 3) + 0.5,
+                f32::from(bar.w.saturating_sub(4)),
+                0.0,
+            );
+            grid.hairline(rule, theme.border);
+            let modes = self.plan_modes();
+            let segments: Vec<(Rect, &str, bool)> = (modes.iter())
+                .map(|(rect, mode, on)| (*rect, mode.label(), *on))
+                .collect();
+            let cells = self.measure.in_cells();
+            crate::settings_page::draw_segments(
+                grid,
+                &segments,
+                (self.hover, theme.popup, cells),
+                theme,
+            );
+            if let Some((last, _, _)) = modes.last() {
+                let line = self.fanout.mode.line();
+                grid.label(last.right() + 2, bar.y + 2, line, base, bar.right() - 2);
+            }
+        }
+        let y = self.plan_buttons_row();
         let file = self.plan.as_ref().map(|p| self.relative(&p.path));
         let noted = self.comments.lock().map_or(0, |c| {
             c.iter().filter(|c| Some(&c.file) == file.as_ref()).count()
@@ -25596,7 +25721,18 @@ impl App {
         ((approve, approve_x), (back, back_x))
     }
 
-    fn click_plan_bar(&mut self, x: u16) {
+    fn click_plan_bar(&mut self, x: u16, y: u16) {
+        if let Some((_, mode, _)) = self
+            .plan_modes()
+            .into_iter()
+            .find(|(r, ..)| r.contains(x, y))
+        {
+            self.fanout.mode = mode;
+            return;
+        }
+        if y != self.plan_buttons_row() {
+            return;
+        }
         let ((approve_cells, approve), (back_cells, back)) = self.plan_buttons();
         let width = |cells: &str| cells.chars().count() as u16;
         if x >= approve && x < approve + width(&approve_cells) {
@@ -28776,6 +28912,8 @@ mod compass_tests;
 mod context_tests;
 #[cfg(test)]
 mod docflow_tests;
+#[cfg(all(test, unix))]
+mod fan_out_tests;
 #[cfg(test)]
 mod file_clipboard_tests;
 #[cfg(test)]

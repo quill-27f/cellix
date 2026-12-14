@@ -16,10 +16,10 @@ use crate::setup_page::Hit;
 
 /// A home folder of the test's own for what this thread approves and tracks, given back as
 /// it was when the test ends.
-struct Home(#[allow(dead_code)] TempDir);
+pub(super) struct Home(#[allow(dead_code)] TempDir);
 
 impl Home {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dunce::canonicalize(dir.path()).unwrap();
         crate::settings::TEST_HOME.with(|home| *home.borrow_mut() = Some(path));
@@ -38,7 +38,7 @@ impl Drop for Home {
 }
 
 /// A project folder, by its real path, as Cellix opens one.
-fn project() -> (TempDir, PathBuf) {
+pub(super) fn project() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path())
         .unwrap()
@@ -48,14 +48,14 @@ fn project() -> (TempDir, PathBuf) {
     (dir, root)
 }
 
-fn screen(app: &App) -> Grid {
+pub(super) fn screen(app: &App) -> Grid {
     let mut grid = Grid::new(app.size().0, app.size().1, app.background());
     app.draw(&mut grid);
     grid
 }
 
 /// Where `words` start on screen, on the first row with them.
-fn place(grid: &Grid, words: &str) -> (u16, u16) {
+pub(super) fn place(grid: &Grid, words: &str) -> (u16, u16) {
     let y = (0..grid.height())
         .find(|y| grid.row_text(*y).contains(words))
         .unwrap_or_else(|| panic!("{words:?} isn't drawn:\n{}", grid.text()));
@@ -74,7 +74,7 @@ fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
     (text[..at].chars().count() as u16, y)
 }
 
-fn click(app: &mut App, (x, y): (u16, u16)) {
+pub(super) fn click(app: &mut App, (x, y): (u16, u16)) {
     for kind in [MouseKind::Left, MouseKind::Up] {
         app.handle(Event::Mouse(MouseEvent {
             kind,
@@ -88,7 +88,7 @@ fn click(app: &mut App, (x, y): (u16, u16)) {
 }
 
 /// Presses what shows `words`, a column into them.
-fn press(app: &mut App, words: &str) {
+pub(super) fn press(app: &mut App, words: &str) {
     let (x, y) = place(&screen(app), words);
     click(app, (x + 1, y));
 }
@@ -685,7 +685,7 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
 /// draft beside it, and the record's file in the test's home: what Manage harness's Start
 /// over and Remove harness take away.
 #[cfg(unix)]
-fn approved_with_roles(root: &Path) {
+pub(super) fn approved_with_roles(root: &Path) {
     use crate::harness_revisions::History;
     let mut proposal = harness::preview(
         "Check the calibration",

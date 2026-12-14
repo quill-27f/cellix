@@ -226,6 +226,13 @@ fn lead_words(revision: &str) -> String {
          its answer with `cellix agent read NAME`. Have the reviewer review what you change \
          before you call it done, and act on what it finds. Don't start helpers of your own to \
          do another role's part.\n\n\
+         Work of several steps can go to the roles together: write a plan with numbered steps, \
+         saying in each what it waits on (\"After step 1.\", \"Depends on 2 and 3.\") or that \
+         it's independent, and run `cellix plan FILE` for the person to approve. Approved, \
+         Cellix gives the steps that wait on nothing to free roles at once and the others as \
+         what they wait on finishes, as subagents reporting to you or as a team, as the person \
+         chose; `cellix plan` says which went where. Don't do those steps yourself: you're told \
+         as each one finishes.\n\n\
          To-dos are optional, for tracking and for the person to assign. To keep one, add it \
          with `cellix todo add \"what\"`, which prints its number, say what done looks like with \
          `cellix todo describe N \"…\"`, and pin it to this harness with \

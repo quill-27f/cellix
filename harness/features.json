@@ -11632,5 +11632,33 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "harness-plan-steps-fan-out",
+    "milestone": 15,
+    "title": "Approving a plan whose steps say which wait on which gives the steps that wait on nothing to free harness roles at once, each to the role suited to it, and the others as what they wait on finishes; the plan's agent is told what went where, the lead hears as each finishes, and Manage harness shows which tab holds which step",
+    "test": "approving_a_plan_gives_its_independent_steps_to_free_roles_at_once",
+    "passes": true
+  },
+  {
+    "id": "harness-plan-step-role-closes",
+    "milestone": 15,
+    "title": "A plan step whose role's tab closes before it's done goes back to wait for the next free role, and the lead hears so",
+    "test": "a_step_whose_role_closes_goes_to_the_next_free_role",
+    "passes": true
+  },
+  {
+    "id": "harness-subagents-or-team",
+    "milestone": 15,
+    "title": "A plan's steps run as subagents, each role reporting only to the lead, or as a team, the roles messaging each other: subagents unless the person picks a team on the plan's bar, whose line says what it changes; each role is told which, a team's roles each other's names",
+    "test": "a_piece_of_work_runs_as_subagents_or_as_a_team_and_each_role_is_told_so",
+    "passes": true
+  },
+  {
+    "id": "harness-assign-run-as",
+    "milestone": 15,
+    "title": "Assign's question in Manage harness asks whether the work runs as subagents or a team, in the place of the box for why, and says what the choice changes; the lead is told how to run it",
+    "test": "assign_asks_whether_its_work_runs_as_subagents_or_a_team",
+    "passes": true
   }
 ]

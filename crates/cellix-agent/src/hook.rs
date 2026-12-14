@@ -835,8 +835,10 @@ fn review_plan(roots: &[PathBuf], input: &Value, plan: &str) -> Option<(String, 
         },
     );
     let reply = ask(roots, &format!("plan {file}"))?;
-    let (verdict, text) = reply.split_once(' ').unwrap_or((&reply, "null"));
-    let text: Option<String> = serde_json::from_str(text).ok()?;
+    // What a plan's steps went to is for an agent that asked through `cellix plan`; through a
+    // hook, Cellix types it into the agent's tab.
+    let (verdict, text, _handed) = crate::plan_answer(&reply);
+    let verdict = verdict.as_str();
     // Approving a plan is a decision made here: Compass notes it for the person's yes, with
     // the plan's own reason, and links what the session changes next to it.
     if verdict == "approve" {
@@ -2266,6 +2268,33 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("plan.md")).unwrap(),
             "# New\n"
+        );
+    }
+
+    /// A plan whose steps went to the harness's roles is approved through a hook as any other,
+    /// its edit kept: what went where is typed into the agent's tab, not lost with the answer.
+    #[test]
+    fn a_plan_given_out_to_roles_is_still_approved_through_a_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let hook = gemini_plan(&root, "# Old\n");
+        let handed = Decision::Handed(Some("# New\n".into()), "Step 1 went to codex-1".into());
+        let (output, _) = answered("Gemini", "plan", hook, handed);
+        let parsed: Value = serde_json::from_str(&output.unwrap()).unwrap();
+        assert_eq!(parsed["decision"], "allow");
+        assert_eq!(
+            std::fs::read_to_string(root.join("plan.md")).unwrap(),
+            "# New\n"
+        );
+        // As the socket says it, and `cellix plan` reads it.
+        let (verdict, text, handed) =
+            crate::plan_answer("approve \"# New\\n\"\t\"Step 1 went to codex-1\"");
+        assert_eq!(verdict, "approve");
+        assert_eq!(text.as_deref(), Some("# New\n"));
+        assert_eq!(handed.as_deref(), Some("Step 1 went to codex-1"));
+        assert_eq!(
+            crate::plan_answer("approve"),
+            ("approve".into(), None, None)
         );
     }
 

@@ -355,6 +355,29 @@ Everything here happens on Cellix's pages; nothing needs a terminal.
    to-do: those you or the lead pin show under **To assign** by number; **Assign…** gives one
    to a tab and tells it to start. State then says "Working on #1".
 
+### Plan steps that run at once
+
+When the lead has work of several steps, it can send you a plan (`cellix plan`) whose numbered
+steps say what each waits on: "2. Write the tests. After step 1." or "3. Update the README.
+Independent." With the harness's roles open, the plan's bar says what approving does:
+"Approving starts steps 1 and 3 at once on free roles." Approved, the steps that wait on
+nothing go to free roles together, each to the role suited to it (a review to the Reviewer,
+tests to the Tester, a step that names a role to that role), and the bar says "Steps 1 and 3
+started together: they don't depend on each other." A step that waits goes out once what it
+waits on is done: a role is done with its step when it ends its turn. The lead is told what
+went where and as each step finishes, and **Plan**, under **State** in Manage harness, shows
+which tab holds which step. A role whose tab closes gives its step back, to the next free role.
+A paused harness gives no steps out until you resume it.
+
+Each piece of work can run two ways, chosen where it's given out: on the plan's bar, and in
+**Assign…**'s question, beside **Run as**.
+
+- **Subagents** (the default): each role reports only to the lead, and doesn't message the
+  others. For focused work where only the result matters.
+- **Team**: the roles message each other directly with `cellix agent send`, each told who holds
+  the other steps, and tell the lead when they're done. For work whose parts meet, where they
+  need to share findings or challenge each other. It costs more: every role reads more.
+
 The rest of this section is reference: what each screen does in full, and the `cellix harness`
 commands that do the same over SSH or in a script.
 

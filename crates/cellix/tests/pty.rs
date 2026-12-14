@@ -8889,6 +8889,38 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     screen.wait_for("running in Claude Code");
     click_on(&mut screen, "[Assign…]");
     screen.wait_for("Give “Calibrate the scale” to the Tester tab");
+    // Run as a team, picked in the question beside Subagents: the lead is told so.
+    screen.wait_for("Subagents");
+    let contents = screen.contents();
+    let (x, y) = contents
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let from = line.find("Subagents")?;
+            let at = from + line[from..].find("Team")?;
+            Some((line[..at].chars().count(), row))
+        })
+        .unwrap_or_else(|| panic!("no Team beside Subagents:\n{contents}"));
+    let (x, y) = (x + 2, y + 1);
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    // What it changes, said over the rows the narrow foot wraps it to.
+    let until = Instant::now() + WAIT;
+    loop {
+        let words = screen
+            .contents()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if words.contains("As a team: the roles open here message each other directly.") {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "Team wasn't picked:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     click_on(&mut screen, "[Assign]");
     screen.wait_for("Gave “Calibrate the scale”");
     let shown = json(&["native", "show", &task]);
@@ -8905,6 +8937,7 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         let text = std::fs::read_to_string(&typed).unwrap_or_default();
         if text.contains("“Calibrate the scale” is assigned to you in the harness: start on it now")
             && text.contains("cellix harness native inbox")
+            && text.contains("Run it as a team:")
         {
             break;
         }
