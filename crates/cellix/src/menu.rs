@@ -184,6 +184,14 @@ pub enum Action {
     PickRemoteServer,
     /// Asks to take a remote doc and its comments off this machine, by its folder's name.
     EndReview(String),
+    /// Approves the waiting plan to be carried out on this machine of the person's, by name.
+    RunOn(String),
+    /// Moves the agent in a tab of the side pane to another machine, with its conversation.
+    MoveTo(usize, String),
+    /// Brings the agent a tab shows from another machine to this one, with its conversation.
+    MoveHere(usize),
+    /// Reads what the agent a tab shows from another machine has changed there.
+    ReviewAway(usize),
 }
 
 /// What a click or a key on a menu came to.
@@ -583,7 +591,6 @@ impl Menu {
     }
 
     /// Where it stands.
-    #[cfg(test)]
     pub fn area(&self) -> Rect {
         self.area
     }

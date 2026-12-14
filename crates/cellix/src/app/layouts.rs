@@ -316,6 +316,10 @@ impl App {
                 .when(self.agent_word(i).is_some()),
             MenuItem::new("Rename…", MenuAction::RenameSession(i)),
         ];
+        // An agent on another machine keeps its transcript there: nothing here to open.
+        if self.away_at(i).is_some() {
+            items.remove(0);
+        }
         for right in [true, false] {
             items.push(
                 MenuItem::new(
@@ -343,7 +347,15 @@ impl App {
                 MenuAction::Run(Command::ZoomSplit),
             ));
         }
-        items.push(MenuItem::new("Close Tab", MenuAction::CloseSession(i)));
+        // Moving it to another machine, or back, or reading what it changed there.
+        let mut machine = self.machine_rows(i).into_iter().peekable();
+        let grouped = machine.peek().is_some();
+        if let Some(first) = machine.next() {
+            items.push(first.after_rule());
+            items.extend(machine);
+        }
+        let close = MenuItem::new("Close Tab", MenuAction::CloseSession(i));
+        items.push(if grouped { close.after_rule() } else { close });
         self.show_menu((x, y + 2), items);
     }
     fn members(&self, g: usize) -> Vec<usize> {

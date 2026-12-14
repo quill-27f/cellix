@@ -727,6 +727,7 @@ impl Team {
             kind,
             parent: None,
             outlive: false,
+            away: None,
         })
     }
 

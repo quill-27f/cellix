@@ -204,6 +204,8 @@ Usage: cellix [--wait] [files]
   cellix evidence <file> [what it shows]
                             Attaches proof of this turn's work, as a screenshot
   cellix plan <file>        Holds a plan for review, and prints the verdict
+  cellix plan send <machine> [--agent claude|codex|gemini] [file]
+                            Carries out the last approved plan on another machine, over SSH
   cellix comments [--take]  Review comments, as JSON
   cellix comments --waiting Everything no agent has had yet, a document's comments too
   cellix open <file>        Opens a file in the running Cellix
@@ -309,10 +311,132 @@ fn plan(file: &str) -> ExitCode {
             println!("Sent back: {}", text.unwrap_or_default());
             ExitCode::FAILURE
         }
+        // Approved, to be carried out on another machine: not here.
+        "elsewhere" => {
+            println!("{}", text.unwrap_or_default());
+            ExitCode::FAILURE
+        }
         _ => {
             eprintln!("cellix: the plan wasn't reviewed");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `cellix plan send <machine> [--agent claude|codex|gemini] [file]`: an approved plan, the
+/// last one approved here unless a file is named, carried out on another of the person's
+/// machines. The agent starts there in the project's folder, once the folder and the branch
+/// are found there, and a Cellix that has this folder open shows it in a tab.
+fn plan_send(machine: &str, rest: &[&str]) -> ExitCode {
+    use cellix::handoff;
+    let mut agent = None;
+    let mut file = None;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        match *word {
+            "--agent" => agent = words.next().copied(),
+            other => file = Some(other),
+        }
+    }
+    let fail = |why: String| {
+        eprintln!("cellix: {why}");
+        ExitCode::FAILURE
+    };
+    let Ok(root) = workspace_root(None) else {
+        return fail("can't tell which folder this is".into());
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let var = |name: &str| std::env::var(name).ok();
+    let known = handoff::machines(home.as_deref().unwrap_or(&root), &var);
+    let machine = match handoff::find_machine(machine, &known) {
+        Ok(machine) => machine,
+        Err(why) => return fail(why),
+    };
+    let plan = match file {
+        Some(file) => PathBuf::from(file),
+        None => match handoff::last_approved(&root) {
+            Some(plan) => plan,
+            None => {
+                return fail(
+                    "no plan has been approved here yet. Approve one in Cellix, or name its file: \
+                     cellix plan send <machine> <file>"
+                        .into(),
+                );
+            }
+        },
+    };
+    let text = match std::fs::read_to_string(&plan) {
+        Ok(text) if !text.trim().is_empty() => text,
+        Ok(_) => return fail(format!("{} is empty", plan.display())),
+        Err(e) => return fail(format!("can't read {}: {e}", plan.display())),
+    };
+    let chosen = match agent {
+        Some(word) => match handoff::agent_named(word) {
+            Some((program, _)) => program,
+            None => {
+                return fail(format!(
+                    "{word} can't take a plan there: name claude, codex or gemini"
+                ));
+            }
+        },
+        None => handoff::plan_author(&root)
+            .filter(|p| handoff::MOVABLE.contains(p))
+            .unwrap_or("claude"),
+    };
+    let mut header = handoff::header(&root, home.as_deref(), chosen, (100, 30));
+    header.plan = Some(text);
+    let link = handoff::Link::new(machine);
+    let name = header.name.clone();
+    eprintln!("Sending the plan to {}…", link.machine.name);
+    let answer = match link.send(&header, &[]) {
+        Ok(answer) => answer,
+        Err(why) => return fail(why),
+    };
+    println!(
+        "{name} is carrying out the plan on {}, in {}.",
+        link.machine.name, header.folder
+    );
+    for note in &answer.notes {
+        println!("{note}");
+    }
+    let away = handoff::away_of(&link, chosen, &answer);
+    match ask(&handoff::show_request(&name, &away), None) {
+        Ok(reply) if reply == "ok" => println!("Its tab is open in Cellix here."),
+        _ => println!(
+            "Watch it from here with: ssh -t {} cellix attach {}\nor open {} on {} in Cellix.",
+            link.machine.destination, answer.socket, header.folder, link.machine.name
+        ),
+    }
+    ExitCode::SUCCESS
+}
+
+/// `cellix handoff receive|take|changes …`: the other machine's half of a handoff, run there
+/// over SSH. Each answers with one line `handoff::MARK` starts.
+fn handoff(args: &[&str]) -> ExitCode {
+    use cellix::handoff;
+    use std::io::Write;
+    let answer = match args {
+        ["receive"] => handoff::receive(&mut std::io::stdin().lock()),
+        ["take", socket] => {
+            let mut out = std::io::stdout().lock();
+            return match handoff::take_here(std::path::Path::new(socket), &mut out) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        ["changes", folder, base, summary] => handoff::changes_here(folder, base, summary),
+        _ => {
+            eprintln!("cellix: handoff is what another machine's Cellix runs here over SSH");
+            return ExitCode::from(2);
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", answer.line());
+    let _ = out.flush();
+    if answer.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -1609,7 +1733,19 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["threads"] => return client("threads", None),
+        ["plan", "send", machine, rest @ ..] => return plan_send(machine, rest),
+        ["plan", "send"] => {
+            eprintln!("cellix: which machine? cellix plan send <machine> [file]");
+            return ExitCode::from(2);
+        }
         ["plan", file] => return plan(file),
+        ["handoff", rest @ ..] => return handoff(rest),
+        #[cfg(unix)]
+        ["attach", socket] => {
+            return ExitCode::from(
+                u8::try_from(cellix::handoff::attach(std::path::Path::new(socket))).unwrap_or(1),
+            );
+        }
         ["reply", id, "--suggest", text @ ..] if !text.is_empty() => {
             // A rewrite of the words the comment is about, which the reviewer can apply.
             return reply(id, &format!("Rewrite: {}", text.join(" ")));

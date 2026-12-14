@@ -955,6 +955,8 @@ Getting Started, in the command palette or on the empty window, is a short guide
 ## Review what it did
 
 - **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
+  **Approve on…** approves one to be carried out on another of your machines (see
+  [Plan here, run on another machine](#plan-here-run-on-another-machine)).
 - **What waits for you.** Review's list starts with TO REVIEW: every agent turn since the last
   commit that changed something and that you haven't read, oldest first, with its agent and how
   many files. Click one to read just that turn's changes, and it leaves the list; a commit clears
@@ -1430,6 +1432,52 @@ To turn off smooth scrolling on a slow link, add this to `~/.config/cellix/setti
 ```json
 { "smooth_scroll": false }
 ```
+
+## Plan here, run on another machine
+
+Plan with an agent on your laptop, then have the work done on a bigger machine. Where a plan waits
+for you, **Approve on…** beside Approve lists your machines: the SSH machines saved in Cellix Desktop
+and the hosts in `~/.ssh/config`. Pick one and Cellix approves the plan and sends it there: the
+same agent that wrote it (Claude Code, Codex or Gemini CLI) starts on that machine in its copy of
+the project, `~/dev/app` here being `~/dev/app` there, told to carry out the plan, which Cellix
+writes into `.cellix/plans` there. The agent here is told the plan was approved and sent, and not
+to do it itself.
+
+Before anything starts, the other machine is asked whether it has the folder, whether it's on the
+same branch, and whether the agent is installed, and you're told plainly if not ("~/dev/app has no
+branch retry here. Push it there, then send again."): the plan then still waits here. If it
+hasn't got your latest commit it starts anyway and says so.
+
+The agent there gets a tab here, named with the machine (**build-box · Claude Code**), which shows
+it over SSH: type in it as in any agent's tab. It runs under a host of its own there, so it goes on
+when the tab closes, the connection drops (the tab tries again every few seconds) or your laptop
+sleeps; Cellix opened again shows the tab as **Not connected to build-box**, with **Reconnect**.
+Opening the folder on that machine in Cellix Desktop, or in Cellix over SSH, shows the same agent.
+Right-click its tab for **Review Changes from build-box**: what it has changed there since it
+began comes here as a commit and opens in Review, read only.
+
+From a terminal, `cellix plan send build-box` sends the plan approved last in this folder, and
+`cellix plan send build-box --agent codex plan.md` any plan with the agent you name. With a Cellix
+open here, the tab opens in it; otherwise it prints how to watch the agent
+(`ssh -t build-box cellix attach …`). SSH has to reach the machine with your keys, without a
+password, and the machine needs Cellix and the agent installed (Cellix Desktop installs Cellix
+when it connects).
+
+### Moving an agent keeps its conversation
+
+An agent keeps its conversation wherever it goes. Quit Cellix in your terminal with Stop and Quit
+and open the folder in Cellix Desktop, or the other way round, or restart the machine: its tab
+offers **Resume**, which picks up the same conversation (Claude Code's `--resume`, Codex's
+`resume`, Gemini CLI's `--resume`). Claude Code is resumed even without Cellix's plugin. Where
+Cellix never learned which conversation an agent held, its card says so and how to fix it for
+next time, rather than starting it blank.
+
+To move an agent to another machine, right-click its tab and pick one under **Move to Machine**.
+Cellix asks that machine first whether it has the folder, the branch and the agent, stops the
+agent here, takes its conversation there, where that agent keeps them, and starts it there on it;
+the tab then shows it there. **Move to This Machine** on that tab brings it back the same way.
+What it changed there stays in that machine's copy of the project: **Review Changes from** the
+machine reads it.
 
 ## The web
 

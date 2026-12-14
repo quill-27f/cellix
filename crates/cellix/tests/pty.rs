@@ -6697,6 +6697,7 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
                         kind: kind.into(),
                         parent: None,
                         outlive: true,
+                        away: None,
                     }),
                 },
             )
@@ -7424,6 +7425,7 @@ fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkout
                         kind: provider.into(),
                         parent: None,
                         outlive: true,
+                        away: None,
                     }),
                 },
             )
@@ -7532,6 +7534,14 @@ fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkout
 #[cfg(unix)]
 #[path = "pty/compass_operator.rs"]
 mod compass_operator;
+
+#[cfg(unix)]
+#[path = "pty/handoff.rs"]
+mod handoff;
+
+#[cfg(unix)]
+#[path = "pty/moves.rs"]
+mod moves;
 
 #[test]
 #[cfg(unix)]
@@ -8436,6 +8446,7 @@ fn a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria(
                     kind: "codex".into(),
                     parent: None,
                     outlive: true,
+                    away: None,
                 }),
             },
         )

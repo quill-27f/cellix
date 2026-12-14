@@ -272,6 +272,7 @@ impl App {
             kind: start.kind.clone(),
             parent: start.parent.clone(),
             outlive: start.outlive,
+            away: None,
         };
         let index = self.spawn_session(&display, &argv, &env, &start.folder, Some(member))?;
         // A helper has no tab of its own: it stands under its agent in the Agents list, and

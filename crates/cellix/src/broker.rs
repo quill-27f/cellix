@@ -528,6 +528,7 @@ mod desk {
                 kind: start.kind.clone(),
                 parent: start.parent.clone(),
                 outlive: start.outlive,
+                away: None,
             };
             let job = Job {
                 name: display.clone(),

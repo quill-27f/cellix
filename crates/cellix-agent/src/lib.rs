@@ -95,6 +95,9 @@ pub enum Decision {
     /// what was given to whom, for the agent that sent it, so it doesn't do those steps too.
     Handed(Option<String>, String),
     SendBack(String),
+    /// Approved, and sent to another machine to carry out: what the agent here is told,
+    /// which is not to do it here.
+    Elsewhere(String),
 }
 
 impl Decision {
@@ -106,7 +109,8 @@ impl Decision {
     pub fn edited(&self) -> Option<&str> {
         match self {
             Decision::Approve(edited) | Decision::Handed(edited, _) => edited.as_deref(),
-            Decision::SendBack(_) => None,
+            // One sent elsewhere is kept as approved by the window, from its own text.
+            Decision::SendBack(_) | Decision::Elsewhere(_) => None,
         }
     }
 }
@@ -194,6 +198,12 @@ pub enum Request {
     },
     /// What the folder's broker says of its own accord, to a window attached to it.
     Broker(route::Note),
+    /// An agent started on another machine, to show here in a tab: its name and where it
+    /// runs, as JSON. `shown` says "ok", or why not.
+    Remote {
+        started: String,
+        shown: Sender<String>,
+    },
 }
 
 fn fnv(text: &str) -> u64 {
@@ -392,6 +402,15 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
                 .recv_timeout(ANSWER_TIME)
                 .unwrap_or_else(|_| "[]".to_string()))
         }
+        // An agent started on another machine, to show in a tab here: `cellix plan send`.
+        (Some("remote"), Some(json)) => {
+            let (shown, answer) = channel();
+            let started = json.to_string();
+            ask(requests, Request::Remote { started, shown });
+            Ok(answer
+                .recv_timeout(ANSWER_TIME)
+                .unwrap_or_else(|_| "error: Cellix didn't open it".to_string()))
+        }
         // Whether a prompt goes on its own: "yes" once for one Cellix typed in that way.
         (Some("alone"), Some(key)) => {
             let Ok(key) = u64::from_str_radix(key.trim(), 16) else {
@@ -504,6 +523,9 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
                 ),
                 Ok(Decision::SendBack(text)) => {
                     format!("send-back {}", serde_json::to_string(&text)?)
+                }
+                Ok(Decision::Elsewhere(text)) => {
+                    format!("elsewhere {}", serde_json::to_string(&text)?)
                 }
                 Err(_) => "pass".to_string(),
             })

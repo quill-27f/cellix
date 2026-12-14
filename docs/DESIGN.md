@@ -2944,6 +2944,33 @@ in that folder, not a helper's thread, written to after the tab started and begu
 stopped, one per stopped tab. The match is kept beside the record as the hooks' word would be,
 so Resume starts `codex resume <id>` rather than a blank Codex. Two Codex tabs in one folder
 can still be matched the wrong way round; the plugin's word is exact.
+
+Every move keeps the conversation (to-do #33, 14 December 2026). Claude Code says of each of
+its processes which conversation it holds (`~/.claude/sessions/<pid>.json`), which Cellix read
+only to name and follow the tab; it now keeps that word beside the host too, as the hooks'
+would be, so a Claude Code without Cellix's plugin is resumed after Stop and Quit, a restart,
+or in another window (Ghostty's Cellix to Desktop's and back: both are windows on the same
+hosts). Where even that wasn't read before the host went, its latest conversation in the
+project's own folder of transcripts, written while the tab ran, is matched as Codex's is
+(`transcript::claude_conversations`). Gemini CLI resumes as `gemini --resume <id>`, the id its
+hooks give. Where nothing can bring the conversation back the card says why in plain words
+("Cellix never learned which conversation Gemini CLI held, so Start Again begins a new one. To resume it next time, run
+cellix setup gemini in a terminal."), where it said only "can't be resumed from here". Move to Machine is
+greyed for an agent whose conversation Cellix doesn't know.
+
+Moving to another machine (a tab's Move to Machine) asks that machine first, as a plan sent there
+is (folder, branch, agent), and stops nothing until it says yes. The agent then stops here, kept
+to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here; its
+transcript, and for Claude Code the folder beside it with its helpers' transcripts and long tool
+output, goes after the work's header in the same SSH crossing, to where that agent keeps
+conversations there: under its own folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.gemini`) at
+the same path, the folder Claude Code names after the project and the one Gemini CLI names by the
+project's hash renamed for the project's folder there, and the project's path inside the
+transcript rewritten to the one there. The agent starts there resumed, and the tab here shows it.
+Move to This Machine is the same the other way: the far Cellix stops it (keeping nothing there to
+resume), writes its conversation to SSH's output after a header, and the window here writes it
+under its own agent's folder and starts the agent resumed in the tab's place. The agent's changes
+stay in that machine's copy of the project, which Review Changes from the machine reads.
 Stop and Quit keeps the same for each agent whose hooks left its session id, before it stops it
 (`hold::keep_to_resume`), marked as stopped by quitting: the next Cellix in that folder shows it
 "Stopped when you quit" with Resume, as after a restart. Keeping on working and being
@@ -2956,6 +2983,49 @@ says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop 
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
 from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
+
+### Work on another machine
+
+Plan locally, execute remotely, as Anthropic advises for Claude Code: an approved plan can be
+carried out on another of the person's machines (to-do #32, decided 14 December 2026). The
+machines are those Cellix Desktop saves as SSH, with the account a saved login uses, and the
+hosts `~/.ssh/config` names; or anything SSH takes, typed. Vitrine consoles and Desktop's
+password logins aren't offered: every crossing is SSH in batch mode with the person's keys, never
+a password Cellix holds (`handoff.rs`).
+
+A crossing is one SSH connection that runs the other machine's own Cellix, found on its PATH or
+where installs put it (Desktop's own among them), new enough to take work (127 and 126 say
+"isn't installed" and "is older"): `cellix handoff receive`. One line of JSON goes first, the
+work: the folder as `~/…` where it's under home, the branch and commit, the agent, the plan, a
+session to resume and the files that follow. The other side checks the folder, the branch
+(checked out, or it says to switch, or that it hasn't the branch) and the agent before it reads
+any file, and says when it lacks the commit, which doesn't stop it. It then writes the plan into
+`.cellix/plans` there, takes a checkpoint, and starts the agent under a host of its own in that
+folder's sessions, exactly as a side pane would, so a Cellix opened there (Desktop's channel, or a
+terminal over SSH) shows the same agent. It answers with one line marked `cellix-handoff ` and
+JSON, so a login's banner is never read as the answer, and every refusal is words to show as
+they are.
+
+Approve on… stands between Send back and Approve on the plan's button row, one press, under the Run as
+row where a harness gives the steps out, and lists the
+machines over the bar. Only once the agent has started there is the plan answered: approved in
+the task log and kept in `.cellix/plans` here, and the agent here told, as a plan sent back is,
+that it went elsewhere and not to do it (`Decision::Elsewhere`, `elsewhere` on the socket, which
+the hooks log as approved and answer as `send-back`). Refused, the plan still waits. `cellix plan
+send <machine> [--agent …] [file]` does the same from a terminal for the plan approved last. A
+plan sent elsewhere runs there whole, by the one agent started there: its steps go to no role
+here, whatever Run as says, since Run as gives steps to the roles of the harness here.
+
+The agent there has a tab here whose program is `ssh -tt … cellix attach <socket>`, in a loop that
+tries again five seconds after SSH's own failure (255) and stops on the viewer's answer: a viewer
+of the host as a Cellix there would be, the terminal raw, its size followed, what's typed sent
+through. The tab's member carries `away` (machine, SSH destination, folder, socket, the checkpoint
+before it began), so it's named machine first ("build-box · Claude Code"), which a tab cut short
+keeps; Stop and Quit, or a restart here, stops only the viewer, and the tab comes back as "Not
+connected to build-box" with Reconnect and Close Tab, not counted among what stopped (no Resume at the foot, no "stopped" on the tile): what it shows never stopped. Review Changes from the machine has the far Cellix commit
+the folder as it stands with the checkpoint as its parent (`refs/cellix/away/latest`), fetches it
+with git over the same SSH, and opens it in Review as a commit, read only: the agent's changes as
+any agent's, without touching the working tree here.
 
 ### Where the keys are
 

@@ -1,0 +1,506 @@
+//! Work on another of the person's machines, on screen (`crate::handoff` does the crossing).
+//! Approve on… beside Approve sends the waiting plan to a machine to be carried out there; a tab's
+//! Move to Machine takes an agent there with its conversation, and Move to This Machine brings one back.
+//! An agent elsewhere has a tab here all the same, which shows it over SSH and is named with
+//! its machine; Review Changes from the machine reads what it changed there, as a commit.
+//!
+//! What crosses the network happens away from the screen. Each crossing gives back what to do
+//! here once it's over, which the loop runs as it comes (`poll_handoffs`).
+
+use super::*;
+use crate::handoff::{self, Answer, Link, Machine};
+use crate::hold::Away;
+
+/// What to do here once a crossing is over.
+pub(super) type Done = Box<dyn FnOnce(&mut App) + Send>;
+
+/// What's said while the waiting plan is on its way, should it be pressed again meanwhile.
+const STILL_SENDING: &str = "Still reaching the other machine: wait a moment";
+
+impl App {
+    /// The machines work can go to: the person's, as Cellix Desktop and their SSH
+    /// configuration name them.
+    pub(super) fn machines(&self) -> Vec<Machine> {
+        if let Some(known) = &self.known_machines {
+            return known.clone();
+        }
+        let Some(home) = crate::settings::home() else {
+            return Vec::new();
+        };
+        let var = |name: &str| std::env::var(name).ok();
+        handoff::machines(&home, &var)
+    }
+
+    /// Lets tests name the machines work can go to.
+    #[cfg(test)]
+    pub(crate) fn pretend_machines(&mut self, machines: Vec<Machine>) {
+        self.known_machines = Some(machines);
+    }
+
+    fn link_to(&self, machine: &str) -> Option<Link> {
+        handoff::find_machine(machine, &self.machines())
+            .ok()
+            .map(Link::new)
+    }
+
+    /// Does `work` away from the screen, and what it gives back here once it's done.
+    fn hand_off(&mut self, work: impl FnOnce() -> Done + Send + 'static) {
+        let (done, result) = crate::wake::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(work());
+        });
+        self.handoffs.push(result);
+    }
+
+    /// Runs what each crossing that's over left to do here. Says whether any was.
+    pub(super) fn poll_handoffs(&mut self) -> bool {
+        let mut finished = Vec::new();
+        self.handoffs.retain(|result| match result.try_recv() {
+            Ok(done) => {
+                finished.push(done);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        });
+        let any = !finished.is_empty();
+        for done in finished {
+            done(self);
+        }
+        any
+    }
+
+    /// Whether a crossing is under way, so a plan it carries isn't answered twice: says so.
+    pub(super) fn handing_off(&mut self) -> bool {
+        if self.handoffs.is_empty() {
+            return false;
+        }
+        self.say(STILL_SENDING);
+        true
+    }
+
+    /// The menu Approve on… drops: each machine of the person's, by its name, and how SSH reaches
+    /// it where that isn't its name. With none, a row that says where they come from.
+    pub(super) fn show_run_on_menu(&mut self, (x, top): (u16, u16)) {
+        let items = self.machine_items(MenuAction::RunOn);
+        // Over the bar, its foot clear of the bar's edge as a menu over the foot's bar is, so
+        // the buttons it came from stay in view: dropped under its button it stood over
+        // Approve, and a whole row over the bar it floated away from it.
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let height = Menu::new((x, 0), items.clone(), &*self.measure, screen)
+            .area()
+            .h;
+        let y = top.saturating_sub(height).max(1);
+        let mut menu = Menu::new((x, y), items, &*self.measure, screen);
+        menu.over(f32::from(x), &*self.measure, screen);
+        self.overlay = Overlay::Menu(menu);
+    }
+
+    /// A row for each machine, doing `action` with its name.
+    fn machine_items(&self, action: impl Fn(String) -> MenuAction) -> Vec<MenuItem> {
+        let machines = self.machines();
+        if machines.is_empty() {
+            return vec![
+                MenuItem::new(
+                    "No machines yet: add one to ~/.ssh/config or Cellix Desktop",
+                    MenuAction::Submenu,
+                )
+                .when(false),
+            ];
+        }
+        machines
+            .into_iter()
+            .map(|machine| {
+                let item = MenuItem::new(machine.name.clone(), action(machine.name.clone()));
+                if machine.destination == machine.name {
+                    item
+                } else {
+                    item.detail(machine.destination)
+                }
+            })
+            .collect()
+    }
+
+    /// The agent whose plan waits, by its program, where it's one that can work elsewhere;
+    /// Claude Code otherwise.
+    fn plan_program(&self) -> &'static str {
+        let author = self.agents.plan_author().and_then(handoff::agent_named);
+        author.map_or("claude", |(program, _)| program)
+    }
+
+    /// Approve on… and a machine: the waiting plan, as approving it would leave it, goes to that
+    /// machine, where its agent starts in the project's folder to carry it out, and a tab here
+    /// shows it. Only once it has started there is the plan answered, as approved, and the agent
+    /// here told not to do it: where the folder or branch isn't there, it still waits, and the
+    /// bar says why.
+    pub(super) fn run_plan_on(&mut self, machine: &str) {
+        if self.handing_off() {
+            return;
+        }
+        let Some(path) = self.plan.as_ref().map(|plan| plan.path.clone()) else {
+            self.say("No plan is waiting for review");
+            return;
+        };
+        let Some(link) = self.link_to(machine) else {
+            self.say(format!("{machine} isn't a machine Cellix knows"));
+            return;
+        };
+        let edited = self.plan_as_approved();
+        let text = (edited.clone())
+            .or_else(|| std::fs::read_to_string(&path).ok())
+            .unwrap_or_default();
+        let program = self.plan_program();
+        let root = self.workspace.root().to_path_buf();
+        let home = crate::settings::home();
+        let size = self.session_size().unwrap_or((100, 30));
+        let mut header = handoff::header(&root, home.as_deref(), program, size);
+        header.plan = Some(text);
+        let name = header.name.clone();
+        let there = link.machine.name.clone();
+        self.say(format!("Sending the plan to {there}…"));
+        self.hand_off(move || {
+            let sent = link.send(&header, &[]);
+            Box::new(move |app: &mut App| match sent {
+                Ok(answer) => {
+                    let note = format!(
+                        "Approved, and sent to {there}, where {name} carries it out. Don't make \
+                         these changes here: stop, and say the plan went to {there}."
+                    );
+                    app.finish_plan_as(Decision::Elsewhere(note), Some(edited));
+                    let away = handoff::away_of(&link, program, &answer);
+                    app.open_away_tab(&name, away);
+                    let mut said = format!("{name} is carrying out the plan on {there}");
+                    for note in &answer.notes {
+                        said.push_str(". ");
+                        said.push_str(note.trim_end_matches('.'));
+                    }
+                    app.say(said);
+                }
+                Err(why) => app.say(format!("{why} The plan still waits here.")),
+            })
+        });
+    }
+
+    /// A tab showing the agent `away` says runs on another machine, over SSH, named `name` as
+    /// that agent's tab is. Gives its place.
+    pub(super) fn open_away_tab(&mut self, name: &str, away: Away) -> Option<usize> {
+        let link = Link::new(Machine {
+            name: away.machine.clone(),
+            destination: away.destination.clone(),
+        });
+        let argv = link.attach_argv(&away.socket);
+        let mut member = self.member_for(name, &argv)?;
+        member.kind = away.program.clone();
+        member.away = Some(away);
+        let root = self.workspace.root().to_path_buf();
+        self.dock.open = true;
+        match self.spawn_session(name, &argv, &[], &root, Some(member)) {
+            Ok(index) => {
+                self.show_started_session(name, index);
+                Some(index)
+            }
+            Err(e) => {
+                self.say(format!("Could not show {name}: {e}"));
+                None
+            }
+        }
+    }
+
+    /// `cellix plan send`'s word that it started an agent elsewhere: shown in a tab here.
+    pub(super) fn show_remote_request(&mut self, json: &str) -> String {
+        #[derive(serde::Deserialize)]
+        struct Started {
+            name: String,
+            away: Away,
+        }
+        let Ok(started) = serde_json::from_str::<Started>(json) else {
+            return "error: that isn't an agent to show".to_string();
+        };
+        let known = handoff::agent_named(&started.name);
+        let reachable = handoff::find_machine(&started.away.destination, &[]).is_ok();
+        let Some((program, name)) = known.filter(|_| reachable) else {
+            return "error: that isn't an agent to show".to_string();
+        };
+        let mut away = started.away;
+        away.program = program.to_string();
+        match self.open_away_tab(name, away) {
+            Some(_) => "ok".to_string(),
+            None => "error: Cellix couldn't open its tab".to_string(),
+        }
+    }
+
+    /// Where the tab at `index` shows an agent running elsewhere, that's where.
+    pub(super) fn away_at(&self, index: usize) -> Option<Away> {
+        let session = self.dock.sessions.get(index)?;
+        let member = session.member.as_ref().or_else(|| {
+            let stopped = session.stopped.as_ref()?;
+            stopped.job.member.as_ref()
+        })?;
+        member.away.clone()
+    }
+
+    /// The tab menu's rows for work on other machines: for an agent here, Move to Machine and
+    /// the machines; for one elsewhere, Review Changes from it and Move to This Machine.
+    pub(super) fn machine_rows(&self, index: usize) -> Vec<MenuItem> {
+        let Some(session) = self.dock.sessions.get(index) else {
+            return Vec::new();
+        };
+        if let Some(away) = self.away_at(index) {
+            let review = format!("Review Changes from {}", away.machine);
+            return vec![
+                MenuItem::new(review, MenuAction::ReviewAway(index)).when(!session.exited),
+                MenuItem::new("Move to This Machine", MenuAction::MoveHere(index))
+                    .when(!session.exited),
+            ];
+        }
+        let movable = handoff::agent_named(&session.name).is_some()
+            && session.can_outlive()
+            && session.stopped.is_none();
+        if !movable {
+            return Vec::new();
+        }
+        let machines = self.machine_items(|machine| MenuAction::MoveTo(index, machine));
+        // Only an agent whose conversation is known can take it along.
+        let known = self.agent_word(index).is_some();
+        vec![MenuItem::submenu("Move to Machine", machines).when(known)]
+    }
+
+    /// Move to Machine: the agent in tab `index` stops here and starts again on `machine` on
+    /// the same conversation, its transcript taken there first, and a tab here shows it. That
+    /// machine is asked first whether it has the folder, the branch and the agent, and nothing
+    /// stops until it says so. Should the move fail after, the agent is kept here to resume.
+    pub(super) fn move_to_machine(&mut self, index: usize, machine: &str) {
+        let Some(link) = self.link_to(machine) else {
+            self.say(format!("{machine} isn't a machine Cellix knows"));
+            return;
+        };
+        let Some(session) = self.dock.sessions.get(index) else {
+            return;
+        };
+        let name = session.name.clone();
+        let Some((program, _)) = handoff::agent_named(&name) else {
+            self.say(format!(
+                "{name} can't move to another machine: Cellix moves Claude Code, Codex and Gemini \
+                 CLI"
+            ));
+            return;
+        };
+        let Some(socket) = session.socket().map(Path::to_path_buf) else {
+            self.say(format!(
+                "{name} isn't running under a host here, so it can't move"
+            ));
+            return;
+        };
+        let key = session.tab_key();
+        let Some((agent, id, transcript)) = self.agent_word(index) else {
+            self.say(format!(
+                "Cellix doesn't know which conversation {name} holds yet, so it can't move it \
+                 with it. Try once it has answered something."
+            ));
+            return;
+        };
+        if self.resume_args_for(&name, &id).is_none() {
+            self.say(format!(
+                "{name} can't be told which conversation to pick up, so it can't move with it"
+            ));
+            return;
+        }
+        let home = crate::settings::home().unwrap_or_default();
+        let transcript = Some(PathBuf::from(&transcript))
+            .filter(|path| path.is_file())
+            .or_else(|| crate::transcript::find(&agent, &id));
+        let base = handoff::agent_home(program, &home);
+        let root = self.workspace.root().to_path_buf();
+        let carried = (transcript.as_deref())
+            .zip(base.as_deref())
+            .and_then(|(file, base)| handoff::carry(program, file, &root, base));
+        let (Some(transcript), Some(base), Some(_)) = (transcript, base, carried) else {
+            self.say(format!(
+                "{name}'s conversation isn't where {name} keeps them here, so Cellix can't take \
+                 it to {}",
+                link.machine.name
+            ));
+            return;
+        };
+        let size = self.session_size().unwrap_or((100, 30));
+        let mut header = handoff::header(&root, Some(&home), program, size);
+        header.resume = Some(id);
+        let there = link.machine.name.clone();
+        self.say(format!("Moving {name} to {there}…"));
+        self.hand_off(move || {
+            let check = handoff::Header {
+                check_only: true,
+                ..header.clone()
+            };
+            if let Err(why) = link.send(&check, &[]) {
+                return Box::new(move |app: &mut App| {
+                    app.say(format!("{why} {name} goes on here."));
+                });
+            }
+            // It stops first, so the transcript that goes has all it said, and it's kept here
+            // to resume should what follows fail.
+            stop_kept(&socket);
+            let carried = handoff::carry(program, &transcript, &root, &base).unwrap_or_default();
+            header.files = carried.iter().map(|(c, _)| c.clone()).collect();
+            let files: Vec<PathBuf> = carried.into_iter().map(|(_, file)| file).collect();
+            let sent = link.send(&header, &files);
+            Box::new(move |app: &mut App| app.moved_away(&key, &name, program, &link, sent))
+        });
+    }
+
+    /// The end of a move to another machine: the tab here shows the agent there, and nothing
+    /// is kept here to resume; or, where it failed, the tab offers to resume it here.
+    fn moved_away(
+        &mut self,
+        key: &str,
+        name: &str,
+        program: &'static str,
+        link: &Link,
+        sent: Result<Answer, String>,
+    ) {
+        let folder = crate::hold::folder_of(self.workspace.root());
+        let record = crate::hold::stopped(&folder)
+            .into_iter()
+            .find(|r| r.key().as_deref() == Some(key));
+        let index = self.dock.sessions.iter().position(|s| s.tab_key() == key);
+        let there = &link.machine.name;
+        match sent {
+            Ok(answer) => {
+                if let Some(record) = &record {
+                    record.forget();
+                }
+                if let Some(index) = index {
+                    self.dock.close(index);
+                }
+                self.open_away_tab(name, handoff::away_of(link, program, &answer));
+                self.say(format!("{name} moved to {there}, with its conversation"));
+            }
+            Err(why) => {
+                if let (Some(index), Some(record)) = (index, record) {
+                    let size = self.session_size().unwrap_or((80, 24));
+                    self.dock.sessions[index] = Session::stopped(record, size, self.cell_size());
+                }
+                self.say(format!(
+                    "{why} {name} stopped here, and Resume picks its conversation up again."
+                ));
+            }
+        }
+    }
+
+    /// Move to This Machine: the agent tab `index` shows stops on its machine, its conversation comes
+    /// here, and it starts again here on it, in this tab's place.
+    pub(super) fn move_here(&mut self, index: usize) {
+        let Some(away) = self.away_at(index) else {
+            return;
+        };
+        let session = &self.dock.sessions[index];
+        let name = session.name.clone();
+        let key = session.tab_key();
+        if crate::ask::find(&away.program, &self.side_path()).is_none() {
+            self.say(format!(
+                "{name} isn't installed here, so it can't move here. Install it, then try again"
+            ));
+            return;
+        }
+        let link = Link::new(Machine {
+            name: away.machine.clone(),
+            destination: away.destination.clone(),
+        });
+        let root = self.workspace.root().to_path_buf();
+        let size = self.session_size().unwrap_or((100, 30));
+        self.say(format!("Bringing {name} here from {}…", away.machine));
+        self.hand_off(move || {
+            let answer = link.take(&away, &root, size);
+            Box::new(move |app: &mut App| app.moved_here(&key, &name, &away, answer))
+        });
+    }
+
+    /// The end of Move to This Machine: the agent starts here on the conversation that came, in the tab
+    /// that showed it there.
+    fn moved_here(&mut self, key: &str, name: &str, away: &Away, answer: Answer) {
+        if !answer.ok {
+            self.say(answer.error);
+            return;
+        }
+        let index = self.dock.sessions.iter().position(|s| s.tab_key() == key);
+        let program = away.program.as_str();
+        let (env, mut launch) = self.agent_launch(program);
+        if let Some(args) = self.resume_args_for(name, &answer.resume) {
+            let at = 1 + crate::agents::launch_args(program).len();
+            launch.splice(at..at, args);
+        }
+        let previous = self.current_splits();
+        let place = index.map(|i| layouts::key(&self.dock.sessions[i]));
+        if let Some(index) = index {
+            self.dock.sessions[index].stop();
+            self.dock.close(index);
+        }
+        let count = self.dock.sessions.len();
+        let root = self.workspace.root().to_path_buf();
+        self.start_session(name, &launch, &env, &root);
+        if let (Some(at), Some(place)) = (index, place)
+            && self.dock.sessions.len() > count
+        {
+            let started = self.dock.sessions.remove(count);
+            let at = at.min(count);
+            self.dock.sessions.insert(at, started);
+            self.dock.active = Some(at);
+            self.dock.splits = previous;
+            self.dock.splits.replace(place, &self.dock.sessions[at]);
+            self.fit_dock();
+        }
+        self.say(format!(
+            "{name} is here now, with its conversation. What it changed is still in {}'s copy of \
+             the project",
+            away.machine
+        ));
+    }
+
+    /// Review Changes from a machine: what the agent the tab shows changed there since it began,
+    /// brought here as a commit and opened in Review, to read as any agent's.
+    pub(super) fn review_away(&mut self, index: usize) {
+        let Some(away) = self.away_at(index) else {
+            return;
+        };
+        let root = self.workspace.root().to_path_buf();
+        if away.base.is_empty() {
+            self.say(format!(
+                "{} wasn't in git when the agent began, so there's nothing to compare with",
+                away.machine
+            ));
+            return;
+        }
+        let link = Link::new(Machine {
+            name: away.machine.clone(),
+            destination: away.destination.clone(),
+        });
+        let there = away.machine.clone();
+        self.say(format!("Reading what changed on {there}…"));
+        self.hand_off(move || {
+            let read = link.changes(&away, &root);
+            Box::new(move |app: &mut App| match read {
+                Ok(commit) => {
+                    app.show_fixed(crate::review::Fixed::Commit(commit), None);
+                    app.say(format!(
+                        "Showing what changed on {there} since the agent began, read only"
+                    ));
+                }
+                Err(why) => app.say(why),
+            })
+        });
+    }
+}
+
+/// Stops the program a host holds, keeping its record to resume as Stop and Quit does, and
+/// waits for the host to have gone.
+fn stop_kept(socket: &Path) {
+    crate::hold::keep_to_resume(socket);
+    #[cfg(unix)]
+    if let Ok(held) = crate::hold::Held::connect(socket) {
+        held.kill();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while socket.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}

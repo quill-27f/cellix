@@ -33,6 +33,7 @@ mod folders;
 pub mod give;
 mod graph;
 mod guide;
+pub mod handoff;
 pub mod harness_discovery;
 pub mod harness_setup;
 pub use cellix_review::harness;

@@ -11676,6 +11676,48 @@
     "passes": true
   },
   {
+    "id": "plan-run-on-machine",
+    "milestone": 15,
+    "title": "Approve on… beside Approve sends the waiting plan to one of the person's machines: the agent starts there in the project's folder on the plan, a tab here named with the machine shows it over SSH and reconnects after a restart, the agent here is told not to do it, and Review Changes from the machine reads what it changed as a commit",
+    "test": "a_plan_runs_on_another_machine_from_where_it_was_approved",
+    "passes": true
+  },
+  {
+    "id": "plan-send-command",
+    "milestone": 15,
+    "title": "cellix plan send <machine> runs the last approved plan there, and says plainly when the machine lacks the folder or the branch, has it on another branch, or can't be reached, starting nothing",
+    "test": "plan_send_runs_the_approved_plan_there_or_says_why_not",
+    "passes": true
+  },
+  {
+    "id": "claude-conversation-kept-across-windows",
+    "milestone": 15,
+    "title": "Claude Code without Cellix's hooks keeps its conversation: stopped by quitting a terminal's Cellix it resumes in Desktop, and after its host is lost as at a restart it resumes in the terminal's Cellix, from what Claude Code says of its own process",
+    "test": "claude_codes_conversation_is_kept_from_terminal_to_desktop_and_back",
+    "passes": true
+  },
+  {
+    "id": "gemini-resumes-or-says-why",
+    "milestone": 15,
+    "title": "Gemini CLI resumes its own conversation after its host is lost (gemini --resume <id>), and where nothing said which conversation it held the card says so plainly rather than starting it blank",
+    "test": "gemini_resumes_where_its_hooks_said_and_says_why_where_they_didnt",
+    "passes": true
+  },
+  {
+    "id": "agent-moves-between-machines",
+    "milestone": 15,
+    "title": "Move to Machine takes an agent to another machine on its conversation, its transcript carried to where that agent keeps them there and naming the folder there, and Move to This Machine brings it back the same way",
+    "test": "an_agent_moves_to_another_machine_and_back_with_its_conversation",
+    "passes": true
+  },
+  {
+    "id": "claude-conversation-found-after-host-lost",
+    "milestone": 15,
+    "title": "A stopped Claude Code tab whose conversation was never said is matched to its latest in the project's own folder of transcripts, as Codex's is, not a helper's or another project's",
+    "test": "a_claude_conversation_is_found_in_its_projects_folder",
+    "passes": true
+  },
+  {
     "id": "setup-choices-say-what-they-do",
     "milestone": 15,
     "title": "Project setup's Team and Review steps put a line under each lead and workflow choice saying what picking it does, and the Review says once what a role's agent choices do",
