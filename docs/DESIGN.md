@@ -3467,9 +3467,11 @@ the project. Saving a role's file reads the roles again.
 
 Generation outruns review (to-do #15: three in four practitioners generate faster than they
 can check), so what agents finish waits in one place for the person. Review's list starts with
-TO REVIEW and how many, in the attention colour: each agent turn since the last commit that
-changed a file and hasn't been read, oldest first, as "Codex · Bound the queue" with how many
-files at the row's end. A turn runs from its checkpoint to the next one in the project, or the
+TO REVIEW, its count at the row's end in the attention colour: each agent turn since the last
+commit that changed a file and hasn't been read, oldest first, as "Bound the queue · Codex"
+with how many files at the row's end. What it was asked comes first, since that tells turns
+apart and a narrow list cuts the end. Every heading in the list but the first has a row of air
+over it (the ui-expert, 14 December: the headings stood every row, as their rows do). A turn runs from its checkpoint to the next one in the project, or the
 tree now, as the Task page has it. A press opens what that turn changed, as Review Turn does,
 and takes it off the list; so does Review Turn on the Task page. A commit takes what came
 before it off: what's committed was looked at. What was read is logged in the task log
@@ -3486,15 +3488,33 @@ side of the same work, by what changed.
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
 coupled code (to-do #18). Against the last commit, where several agents' work meets, Review's
-list groups the changes by who made them once more than one agent did: MORE THAN ONE AGENT
-first, in the attention colour, with every file two or more changed, to read together; then a
-heading per agent, its name in capitals, with the files only it changed, in the order the agents
-came; then NOT IN AN AGENT'S TURN for the rest. Who changed what comes from the task log: each
+list groups the changes by who made them once more than one agent did, under CHANGES, each
+group a sub-heading a column in, in the quiet words: "More than one agent" first, a dot of the
+attention colour before it, with every file two or more changed, to read together; then each
+agent by name with the files only it changed, in the order the agents came; then "Not in an
+agent's turn" for the rest. (They were headings of their own in capitals, and read as peers of
+COMPARE WITH; the attention colour is for marks, not whole headings.) Who changed what comes from the task log: each
 turn's span, its checkpoint to the next, put to its agent (`tasks::authors`). Agents working at
 the same moment share spans, so a file can go to the one that prompted last; the log has nothing
-finer. A file more than one changed has a row over its cards, in the attention colour: "Claude
-Code and Codex both changed this file: read their changes together." With one agent or none, the
+finer. A file more than one changed has a row over its cards, a strip of the attention colour's tint
+with a bar of it at its left and the words in the words' colour: "Claude Code and Codex both
+changed this file: read their changes together." (The sentence in the attention colour read as
+an error.) With one agent or none, the
 list is CHANGES as before; a turn's own changes are never grouped.
+
+### Proof of work
+
+Review is a check of evidence when the work brings its own (to-do #17, after Antigravity's
+artifacts). An agent attaches it with `cellix evidence <file> [what it shows]`: a test's output
+saved to a file, a screenshot of the browser, a recording. Cellix keeps a copy under
+`.cellix/evidence`, which git ignores, named for when it came, so a screenshot in a temporary
+folder is still there to review, and logs it in the task log under the agent's name
+(`CELLIX_AGENT`) with no Cellix running. It belongs to the turn under way when it came. Review's
+list has EVIDENCE after TESTS: a turn's own evidence beside that turn's changes, or everything
+since the last commit, each row its note (else its file's name) with who attached it at the end,
+and a press opens it, a picture as a picture. The cellix-agents skill tells agents to attach
+what proves their work before they hand it back. The test runs the hooks already log stay in
+TESTS.
 
 ### Review with an agent
 

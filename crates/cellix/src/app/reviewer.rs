@@ -176,6 +176,24 @@ impl App {
         }
     }
 
+    /// Opens what an agent attached as proof, by its place in Review's list: a screenshot
+    /// as a picture, a test's output as text.
+    pub(super) fn open_evidence(&mut self, index: usize) {
+        let Some(proof) = self
+            .review
+            .as_ref()
+            .and_then(|r| r.evidence.get(index).cloned())
+        else {
+            return;
+        };
+        let path = self.workspace.root().join(&proof.file);
+        if !path.is_file() {
+            self.say(format!("{} is gone", proof.file.display()));
+        } else if let Err(e) = self.open(&path) {
+            self.say(format!("Could not open {}: {e}", proof.file.display()));
+        }
+    }
+
     /// Review on the oldest turn that waits for the person, from the palette or the +'s offer.
     pub(super) fn review_waiting(&mut self) {
         if self.review.is_none() {
@@ -639,8 +657,8 @@ mod tests {
         settle(&mut app);
         let grid = screen(&app);
         let (_, heading) = place_of(&grid, "TO REVIEW");
-        let (_, first) = place_of(&grid, "Claude Code · R");
-        let (_, second) = place_of(&grid, "Codex · Bou");
+        let (_, first) = place_of(&grid, "Refunds · Claude");
+        let (_, second) = place_of(&grid, "Bound · Codex");
         assert!(heading < first && first < second, "{}", grid.text());
         assert!(
             grid.row_text(heading).contains('3'),
@@ -658,7 +676,7 @@ mod tests {
         app.overlay = Overlay::None;
 
         // A press opens what that turn changed, and it leaves the list.
-        let at = place_of(&screen(&app), "Claude Code · R");
+        let at = place_of(&screen(&app), "Refunds · Claude");
         press(&mut app, at);
         let text = screen(&app).text();
         assert!(text.contains("refund.rs"), "{text}");
@@ -667,8 +685,8 @@ mod tests {
             "only that turn's changes:
 {text}"
         );
-        assert!(!text.contains("Claude Code · R"), "{text}");
-        assert!(text.contains("Codex · Bou"), "{text}");
+        assert!(!text.contains("Refunds · Claude"), "{text}");
+        assert!(text.contains("Bound · Codex"), "{text}");
 
         // The palette goes to the oldest still waiting.
         app.run(Command::ReviewWaiting);
@@ -710,26 +728,30 @@ mod tests {
         app.review = Some(app.new_review(root.to_path_buf()));
         settle(&mut app);
         let grid = screen(&app);
-        let row = |words: &str| place_of(&grid, words).1;
-        let (column, shared) = place_of(&grid, "MORE THAN ONE AGENT");
-        let column = usize::from(column - 1);
-        let claude = row("CLAUDE CODE");
-        let codex = row("CODEX");
-        let other = row("NOT IN AN AGENT");
+        // The groups are sub-headings under CHANGES, a column in from the files; the shared one
+        // has its dot first.
+        let (_, changes) = place_of(&grid, "CHANGES");
+        let (words, shared) = place_of(&grid, "More than one agent");
+        assert!(changes < shared, "{}", grid.text());
+        let column = usize::from(words - 1) - 3;
+        let at = |from: usize, name: &str| {
+            (0..grid.height())
+                .find(|y| {
+                    let text: String = grid.row_text(*y).chars().skip(from).collect();
+                    text.starts_with(name)
+                })
+                .unwrap_or_else(|| panic!("no {name}:\n{}", grid.text()))
+        };
+        let claude = at(column + 1, "Claude Code");
+        let codex = at(column + 1, "Codex");
+        let other = at(column + 1, "Not in an agent");
         assert!(
             shared < claude && claude < codex && codex < other,
             "{}",
             grid.text()
         );
-        // In the list's column, where its headings start.
-        let file = |name: &str| {
-            (0..grid.height())
-                .find(|y| {
-                    let text: String = grid.row_text(*y).chars().skip(column).collect();
-                    text.starts_with(name)
-                })
-                .unwrap_or_else(|| panic!("no {name}:\n{}", grid.text()))
-        };
+        // The files, in the list's column.
+        let file = |name: &str| at(column, name);
         assert!(shared < file("shared.rs") && file("shared.rs") < claude);
         assert!(claude < file("orders.rs") && file("orders.rs") < codex);
         assert!(codex < file("limits.rs") && file("limits.rs") < other);
@@ -746,6 +768,68 @@ mod tests {
         // One agent's own file says nothing of the sort.
         press(&mut app, (column as u16 + 1, file("orders.rs")));
         assert!(!screen(&app).text().contains("both changed this file"));
+    }
+
+    /// What an agent attached as proof of a turn stands in Review's list beside that turn's
+    /// changes, with who attached it, and a press opens it; another turn's proof isn't there.
+    #[test]
+    fn evidence_stands_beside_the_turn_it_proves_and_opens() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        let prompt = |at: u64, text: &str| {
+            let turn = cellix_review::checkpoint(root, text).unwrap();
+            let event = cellix_review::tasks::Event::Prompt {
+                at,
+                session: "s".into(),
+                agent: "Codex".into(),
+                text: text.into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        let now = cellix_review::tasks::now();
+        prompt(now, "Refunds");
+        fs::write(root.join("refund.rs"), "fn refund() {}\n").unwrap();
+        let output = root.join("tests.txt");
+        fs::write(&output, "test refund ... ok\n").unwrap();
+        cellix_review::tasks::attach_evidence(root, &output, "Codex", "Refund tests pass").unwrap();
+        fs::remove_file(&output).unwrap();
+        prompt(cellix_review::tasks::now() + 100, "Bound");
+        fs::write(root.join("bound.rs"), "fn bound() {}\n").unwrap();
+
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        // Since the last commit, every turn's proof.
+        let grid = screen(&app);
+        let (_, heading) = place_of(&grid, "EVIDENCE");
+        let (_, row) = place_of(&grid, "Refund tests pass");
+        assert_eq!(row, heading + 1);
+        assert!(
+            grid.row_text(row).contains("Codex"),
+            "{}",
+            grid.row_text(row)
+        );
+
+        // The second turn's own changes have none of the first's proof.
+        let at = place_of(&grid, "Bound · Codex");
+        press(&mut app, at);
+        assert!(!screen(&app).text().contains("Refund tests pass"));
+        let at = place_of(&screen(&app), "Refunds · Codex");
+        press(&mut app, at);
+        let grid = screen(&app);
+        let at = place_of(&grid, "Refund tests pass");
+        press(&mut app, at);
+        let opened = app.editors[app.active()]
+            .buffer
+            .path()
+            .map(Path::to_path_buf);
+        let opened = opened.expect("the proof opens in a tab");
+        assert!(
+            opened.starts_with(root.join(".cellix/evidence")),
+            "{opened:?}"
+        );
+        assert_eq!(fs::read_to_string(&opened).unwrap(), "test refund ... ok\n");
     }
 
     /// From the palette, with Review closed: it opens on the changes and the menu drops

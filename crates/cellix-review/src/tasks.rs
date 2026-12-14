@@ -16,8 +16,9 @@ use crate::history::{Turn, checkpoint};
 /// The log, one event a line, under the project.
 const FILE: &str = ".cellix/tasks.jsonl";
 /// What `.cellix/.gitignore` holds, so nothing Cellix keeps there shows as a change.
-pub const IGNORED: &str =
-    "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\n";
+pub const IGNORED: &str = "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\nevidence/\n";
+/// Where what agents attach as proof of their work is kept, under the project.
+const EVIDENCE: &str = ".cellix/evidence";
 /// Longest prompt kept. A pasted log can be megabytes; the start says what was asked.
 const PROMPT_LENGTH: usize = 4000;
 /// Longest test output kept, from the end, where failures are.
@@ -91,6 +92,16 @@ pub enum Event {
     /// The person read one turn's changes in Review: the turn, by the checkpoint it began at.
     /// It leaves what waits on their review.
     Reviewed { at: u64, commit: String },
+    /// An agent attached proof of its work to the turn under way: a test's output, a screenshot
+    /// of the browser, a recording. `file` is the copy kept under `.cellix/evidence`, from the
+    /// project's folder; `note` says what it shows.
+    Evidence {
+        at: u64,
+        agent: String,
+        file: String,
+        #[serde(default)]
+        note: String,
+    },
 }
 
 impl Event {
@@ -103,7 +114,8 @@ impl Event {
             | Event::Split { at, .. }
             | Event::Rename { at, .. }
             | Event::Decision { at, .. }
-            | Event::Reviewed { at, .. } => *at,
+            | Event::Reviewed { at, .. }
+            | Event::Evidence { at, .. } => *at,
         }
     }
 
@@ -555,8 +567,8 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             }
             // Decided after the turns are known, so the one holding its comment gets it.
             Event::Decision { .. } => {}
-            // What's been reviewed is the queue's, not a task's.
-            Event::Reviewed { .. } => {}
+            // What's been reviewed is the queue's, and evidence is Review's, not a task's.
+            Event::Reviewed { .. } | Event::Evidence { .. } => {}
         }
     }
 
@@ -740,6 +752,89 @@ pub fn agents_since(events: &[Event], head: Option<u64>) -> Vec<String> {
     agents
 }
 
+/// One thing an agent attached as proof of its work: when, who, the kept copy, from the
+/// project's folder, and what it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    pub at: u64,
+    pub agent: String,
+    pub file: PathBuf,
+    pub note: String,
+}
+
+/// Keeps a copy of `source` under the project's `.cellix/evidence`, named for when it came, and
+/// logs it as `agent`'s proof of the turn under way. A copy, so a screenshot in a temporary
+/// folder is still there when the person reviews. Gives the copy's path from the project.
+pub fn attach_evidence(root: &Path, source: &Path, agent: &str, note: &str) -> io::Result<PathBuf> {
+    let at = now();
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file"))?;
+    let folder = root.join(EVIDENCE);
+    fs::create_dir_all(&folder)?;
+    if let Some(cellix) = folder.parent() {
+        ignore_own_files(cellix)?;
+    }
+    let kept = Path::new(EVIDENCE).join(format!("{at}-{name}"));
+    fs::copy(source, root.join(&kept))?;
+    record(
+        root,
+        &Event::Evidence {
+            at,
+            agent: agent.to_string(),
+            file: kept.display().to_string(),
+            note: note.to_string(),
+        },
+    )?;
+    Ok(kept)
+}
+
+/// What agents attached as proof from `from` up to `to` (on, where None), milliseconds since
+/// the epoch, oldest first.
+pub fn evidence(events: &[Event], from: u64, to: Option<u64>) -> Vec<Evidence> {
+    let mut found: Vec<Evidence> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Evidence {
+                at,
+                agent,
+                file,
+                note,
+            } if *at >= from && to.is_none_or(|to| *at < to) => Some(Evidence {
+                at: *at,
+                agent: agent.clone(),
+                file: PathBuf::from(file),
+                note: note.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|e| e.at);
+    found
+}
+
+/// When the prompt that took `commit` as its checkpoint came, and when the next prompt in the
+/// project did, which bound what that turn's evidence can be.
+pub fn turn_span(events: &[Event], commit: &str) -> Option<(u64, Option<u64>)> {
+    let mut prompts: Vec<(u64, Option<&str>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt { at, commit, .. } => Some((*at, commit.as_deref())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let at = prompts.iter().position(|p| p.1 == Some(commit))?;
+    // The prompt after the last one to share this checkpoint.
+    let last = prompts[at..]
+        .iter()
+        .take_while(|p| p.1 == Some(commit))
+        .count()
+        + at;
+    Some((prompts[at].0, prompts.get(last).map(|p| p.0)))
+}
+
 /// The last commit's time in milliseconds, for `waiting`.
 pub fn head_time(root: &Path) -> Option<u64> {
     let seconds = crate::git::git(root, &["log", "-1", "--format=%ct"])?;
@@ -784,6 +879,51 @@ pub fn plan_versions(task: &Task, step: &PlanStep) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What an agent attaches is copied under `.cellix/evidence`, which git ignores, and
+    /// belongs to the turn it came in.
+    #[test]
+    fn evidence_is_kept_and_belongs_to_its_turn() {
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let first = checkpoint(root, "one").unwrap();
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        let second = checkpoint(root, "two").unwrap();
+        let shot = dir.path().join("shot.png");
+        fs::write(&shot, b"png").unwrap();
+        let mut events = vec![Event::Prompt {
+            at: now() - 10,
+            session: "s".into(),
+            agent: "Claude Code".into(),
+            text: "one".into(),
+            commit: Some(first.commit.clone()),
+            threads: 0,
+        }];
+        let kept = attach_evidence(root, &shot, "Claude Code", "The refund page").unwrap();
+        fs::remove_file(&shot).unwrap();
+        assert!(root.join(&kept).exists(), "a copy, kept");
+        assert!(kept.starts_with(".cellix/evidence"));
+        let ignore = fs::read_to_string(root.join(".cellix/.gitignore")).unwrap();
+        assert!(ignore.lines().any(|l| l == "evidence/"));
+        events.extend(load(root));
+        events.push(Event::Prompt {
+            at: now() + 10,
+            session: "s".into(),
+            agent: "Claude Code".into(),
+            text: "two".into(),
+            commit: Some(second.commit.clone()),
+            threads: 0,
+        });
+        let (from, to) = turn_span(&events, &first.commit).unwrap();
+        let found = evidence(&events, from, to);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].note, "The refund page");
+        let (from, to) = turn_span(&events, &second.commit).unwrap();
+        assert!(
+            evidence(&events, from, to).is_empty(),
+            "not the next turn's"
+        );
+    }
 
     /// Each file is put to the agents whose turns changed it since the last commit; one both
     /// changed has both, in the order they came to it.

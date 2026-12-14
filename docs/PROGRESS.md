@@ -8366,3 +8366,19 @@ own files, then NOT IN AN AGENT'S TURN. A shared file has a row over its cards n
 it. Who changed what comes from the task log's turn spans (`tasks::authors`); agents working at
 the same moment share spans, so a file can go to the one that prompted last. Tests in reviewer.rs
 and tasks.rs. Unverified: a long agent name in a narrow list (it's cut at the list's edge). Next: #17.
+
+## Proof of work beside the diff (to-do #17)
+
+`cellix evidence <file> [what it shows]` copies a test log or screenshot under `.cellix/evidence`
+(ignored by git) and logs it under `CELLIX_AGENT` for the turn under way. Review lists EVIDENCE
+after TESTS: a turn's own beside that turn's changes, or all since the last commit, with who
+attached it; a press opens it. The cellix-agents skill tells agents to attach proof before
+handing back. Not done: Cellix taking browser screenshots itself, and the Task page showing
+evidence on a turn. Tests: a CLI test, an App test and a unit test.
+
+With it, the ui-expert's review of Review's list: a row of air over every heading but the first,
+CHANGES kept over the agents' groups, which are sub-headings a column in (the shared one with a
+dot of the attention colour, no longer a whole heading in it), the queue's count at the row's
+end, a waiting turn's words before its agent, and the shared-file row a tinted strip with a bar
+and the words in the words' colour. The #16 and #18 tests changed with it. Unverified: these by
+eye in a real terminal (seen in `harness/x snapshot` pictures only). Next: the lead's integration.

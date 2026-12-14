@@ -19271,6 +19271,7 @@ impl App {
             }
             Some(Hit::UndoDiscard) => self.undo_discard(),
             Some(Hit::Waiting(index)) => self.open_waiting(index),
+            Some(Hit::Evidence(index)) => self.open_evidence(index),
             Some(Hit::Base(base)) => review.set_base(base),
             Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
             Some(Hit::Test(index)) => self.show_test_output(index),

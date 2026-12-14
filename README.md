@@ -41,6 +41,7 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
    **Review** beside Commit has an agent check your changes before you commit or push.
    Review lists the agent turns waiting for you, oldest first.
    When several agents changed the same files, Review groups them by agent.
+   Agents can attach test output and screenshots as evidence beside their changes.
 3. Press **Ctrl+Alt+L** to cycle through [layouts](GUIDE.md#layouts). Keep two agents
    beside the file or follow four at once. Drag a divider to resize a split.
 

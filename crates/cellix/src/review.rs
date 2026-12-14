@@ -42,8 +42,8 @@ pub const UNDO_DISCARD: &str = "Undo";
 const QUEUE_HEADING: &str = "TO REVIEW";
 /// The list's headings over files more than one agent changed, and over those no agent's turn
 /// did, where the changes are grouped by agent.
-const SHARED_HEADING: &str = "MORE THAN ONE AGENT";
-const OTHER_HEADING: &str = "NOT IN AN AGENT'S TURN";
+const SHARED_HEADING: &str = "More than one agent";
+const OTHER_HEADING: &str = "Not in an agent's turn";
 /// Between who suggests and what, in cells: about 13 px.
 const SUGGESTION_GAP: f32 = 1.5;
 const NUMBER_WIDTH: u16 = 5;
@@ -99,6 +99,8 @@ pub enum Hit {
     UndoDiscard,
     /// A turn waiting for review, by its place in the queue: opens what it changed.
     Waiting(usize),
+    /// Something an agent attached as proof of its work, by its place: opens it.
+    Evidence(usize),
     /// A suggestion's Keep or Dismiss, by its comment's id.
     KeepSuggestion(u32),
     DismissSuggestion(u32),
@@ -155,6 +157,8 @@ enum ListRow {
     /// A heading over the files one agent changed, or more than one, by its place in
     /// `groups`.
     Group(usize),
+    /// What an agent attached as proof of the work shown, by its place in `evidence`.
+    Evidence(usize),
     Base(Option<usize>),
     Test(usize),
     File(usize),
@@ -260,6 +264,8 @@ pub struct Review {
     pub authors: HashMap<PathBuf, Vec<String>>,
     /// The agents that prompted since the last commit, in the order they came.
     pub agent_order: Vec<String>,
+    /// What agents attached as proof of the work shown: a turn's, or since the last commit.
+    pub evidence: Vec<cellix_review::tasks::Evidence>,
 }
 
 /// What git says about the tree, gathered off the main thread: several git commands take
@@ -275,6 +281,7 @@ struct Reading {
     waiting: Vec<Waiting>,
     authors: HashMap<PathBuf, Vec<String>>,
     agent_order: Vec<String>,
+    evidence: Vec<cellix_review::tasks::Evidence>,
 }
 
 impl Reading {
@@ -309,6 +316,16 @@ impl Reading {
         } else {
             HashMap::new()
         };
+        // The proof agents attached to what's shown: a turn's own, from its prompt to the
+        // next, or to now from where the comparison starts.
+        let span = match &commit {
+            Some(commit) => cellix_review::tasks::turn_span(&events, commit)
+                .map(|(from, to)| (from, if until.is_some() { to } else { None })),
+            None => Some((head.unwrap_or(0), None)),
+        };
+        let evidence = span.map_or_else(Vec::new, |(from, to)| {
+            cellix_review::tasks::evidence(&events, from, to)
+        });
         let agent_order = cellix_review::tasks::agents_since(&events, head);
         let path = selected
             .filter(|p| changes.iter().any(|c| c.path == *p))
@@ -334,6 +351,7 @@ impl Reading {
             waiting,
             authors,
             agent_order,
+            evidence,
         }
     }
 }
@@ -454,6 +472,7 @@ impl Review {
             waiting: Vec::new(),
             authors: HashMap::new(),
             agent_order: Vec::new(),
+            evidence: Vec::new(),
         };
         review.refresh();
         review
@@ -524,6 +543,7 @@ impl Review {
             waiting: Vec::new(),
             authors: HashMap::new(),
             agent_order: Vec::new(),
+            evidence: Vec::new(),
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -661,6 +681,7 @@ impl Review {
         self.staged = reading.staged;
         self.waiting = reading.waiting;
         self.authors = reading.authors;
+        self.evidence = reading.evidence;
         self.agent_order = reading.agent_order;
         self.selected = current
             .and_then(|p| self.changes.iter().position(|c| c.path == p))
@@ -856,26 +877,40 @@ impl Review {
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
+        // A row of air over every heading but the first, so each section reads as one: the
+        // headings stood every row, as the rows under them do (the ui-expert, 14 December).
+        let section = |rows: &mut Vec<ListRow>, heading: ListRow| {
+            if !rows.is_empty() {
+                rows.push(ListRow::Space);
+            }
+            rows.push(heading);
+        };
         // What waits on the person first, oldest first: each a turn whose changes nobody has
         // read yet, which a press opens.
         if !self.waiting.is_empty() {
-            rows.push(ListRow::Queue(self.waiting.len()));
+            section(&mut rows, ListRow::Queue(self.waiting.len()));
             rows.extend((0..self.waiting.len()).map(ListRow::Waiting));
         }
         if !self.turns.is_empty() {
-            rows.push(ListRow::Heading("COMPARE WITH"));
+            section(&mut rows, ListRow::Heading("COMPARE WITH"));
             rows.push(ListRow::Base(None));
             let newest = (0..self.turns.len()).rev().take(SHOWN_TURNS);
             rows.extend(newest.map(|i| ListRow::Base(Some(i))));
         }
         if !self.tests.is_empty() {
-            rows.push(ListRow::Heading("TESTS"));
+            section(&mut rows, ListRow::Heading("TESTS"));
             let newest = (0..self.tests.len()).rev().take(SHOWN_TESTS);
             rows.extend(newest.map(ListRow::Test));
         }
+        // What the agents attached as proof, beside what it's proof of.
+        if !self.evidence.is_empty() {
+            section(&mut rows, ListRow::Heading("EVIDENCE"));
+            rows.extend((0..self.evidence.len()).map(ListRow::Evidence));
+        }
+        // The changes, under the agents that made them where more than one did.
+        section(&mut rows, ListRow::Heading("CHANGES"));
         let groups = self.groups();
         if groups.is_empty() {
-            rows.push(ListRow::Heading("CHANGES"));
             rows.extend((0..self.changes.len()).map(ListRow::File));
         }
         for (index, (_, files, _)) in groups.iter().enumerate() {
@@ -941,7 +976,7 @@ impl Review {
                 .filter(|i| of(*i) == [agent.to_string()])
                 .collect();
             if !own.is_empty() {
-                groups.push((agent.to_uppercase(), own, false));
+                groups.push((agent.to_string(), own, false));
             }
         }
         let none: Vec<usize> = (0..self.changes.len())
@@ -1678,11 +1713,20 @@ impl Review {
         } else {
             words
         };
+        // A strip of the attention colour's tint the card's width, a bar of it at its left,
+        // and the words in the words' colour: the whole sentence in that colour read as an
+        // error (the ui-expert, 14 December).
+        let (left, top, tall) = (f32::from(card.x + 1), f32::from(y) + 0.08, 0.84);
+        let wide = f32::from(card.w.saturating_sub(2));
+        let tint = crate::theme::mix(theme.text.bg, theme.attention, 0.12);
+        grid.panel(Bounds::cells(left, top, wide, tall), 20, Some(tint), None);
+        let bar = Bounds::cells(left, top, 0.12, tall);
+        grid.panel(bar, 0, Some(theme.attention), None);
         let style = Style {
-            fg: theme.attention,
+            bg: tint,
             ..theme.text
         };
-        grid.label(card.x + 2, y, &words, style, card.right().saturating_sub(2));
+        grid.label(card.x + 3, y, &words, style, card.right().saturating_sub(3));
         if !first {
             grid.lift_since(from, HEADER_LIFT);
         }
@@ -1918,6 +1962,7 @@ impl Review {
                     None
                 }
                 ListRow::Waiting(index) => Some(Hit::Waiting(*index)),
+                ListRow::Evidence(index) => Some(Hit::Evidence(*index)),
                 ListRow::Base(base) => Some(Hit::Base(*base)),
                 ListRow::Test(index) => Some(Hit::Test(*index)),
                 ListRow::File(index) => Some(Hit::File(*index)),
@@ -1985,7 +2030,11 @@ impl Review {
         };
         let usable = matches!(
             row,
-            ListRow::Base(_) | ListRow::Test(_) | ListRow::File(_) | ListRow::Waiting(_)
+            ListRow::Base(_)
+                | ListRow::Test(_)
+                | ListRow::File(_)
+                | ListRow::Waiting(_)
+                | ListRow::Evidence(_)
         );
         let hovered = usable && self.hover.get().is_some_and(|h| line.contains(h.0, h.1));
         if selected || hovered {
@@ -2033,33 +2082,64 @@ impl Review {
                     ..theme.sidebar
                 };
                 let x = list.x as f32 + 2.0;
-                let end = grid.label_at(x, list.x + 2, y, QUEUE_HEADING, dim, list.right(), 80);
+                grid.label_at(x, list.x + 2, y, QUEUE_HEADING, dim, list.right(), 80);
+                // Its count at the row's end, where a waiting turn's file count stands.
                 let counted = Style {
                     fg: theme.attention,
                     ..dim
                 };
-                let at = end.max(list.x + 2 + QUEUE_HEADING.chars().count() as u16) + 1;
-                let at_x = x + self.list_width(QUEUE_HEADING, 80) + 0.8;
-                grid.label_at(at_x, at, y, &count.to_string(), counted, list.right(), 80);
+                let right = list.right().saturating_sub(2);
+                grid.label_right(right, y, &count.to_string(), counted, 80);
+            }
+            ListRow::Evidence(index) => {
+                let Some(proof) = self.evidence.get(*index) else {
+                    return;
+                };
+                grid.fill(line, theme.sidebar);
+                // Who attached it, quiet at the row's end, and what it shows: its note, else the
+                // file's own name without the time it was kept under.
+                let quiet = Style {
+                    fg: theme.gutter.fg,
+                    ..theme.sidebar
+                };
+                let right = list.right().saturating_sub(2);
+                grid.label_right(right, y, &proof.agent, quiet, 85);
+                let end = f32::from(right) - self.list_width(&proof.agent, 85) - BAND_CLEAR;
+                let words = if proof.note.is_empty() {
+                    let name = proof
+                        .file
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    name.split_once('-')
+                        .map_or(name.clone(), |(_, rest)| rest.to_string())
+                } else {
+                    proof.note.clone()
+                };
+                self.list_words(grid, (list.x + 2, y, end), &words, theme.sidebar);
             }
             ListRow::Group(index) => {
                 let groups = self.groups();
                 let Some((heading, _, shared)) = groups.get(*index) else {
                     return;
                 };
-                // A heading as the others are; the one over what more than one agent changed in
-                // what needs the person's colour.
+                // A heading under CHANGES, a column in and in the quiet words; the one over what
+                // more than one agent changed has a dot in what needs the person's colour.
                 let dim = Style {
-                    fg: if *shared {
-                        theme.attention
-                    } else {
-                        theme.gutter.fg
-                    },
-                    bold: true,
+                    fg: theme.gutter.fg,
                     ..theme.sidebar
                 };
-                let x = list.x as f32 + 2.0;
-                grid.label_at(x, list.x + 2, y, heading, dim, list.right(), 80);
+                let mut x = list.x + 3;
+                if *shared {
+                    let dot = Style {
+                        fg: theme.attention,
+                        ..theme.sidebar
+                    };
+                    grid.label(x, y, "\u{25cf}", dot, list.right());
+                    x += 2;
+                }
+                let end = f32::from(list.right()) - BAND_CLEAR;
+                self.list_words(grid, (x, y, end), heading, dim);
             }
             ListRow::Waiting(index) => {
                 let Some(turn) = self.waiting.get(*index) else {
@@ -2079,10 +2159,12 @@ impl Review {
                 let right = list.right().saturating_sub(2);
                 grid.label_right(right, y, &files, quiet, 85);
                 let end = f32::from(right) - self.list_width(&files, 85) - BAND_CLEAR;
+                // What it was asked first, which tells turns apart, and then who: a narrow list
+                // cut the words and kept the agent's name.
                 let words = format!(
                     "{} \u{b7} {}",
-                    turn.agent,
-                    cellix_review::tasks::name_from(&turn.text)
+                    cellix_review::tasks::name_from(&turn.text),
+                    turn.agent
                 );
                 self.list_words(grid, (list.x + 2, y, end), &words, style);
             }

@@ -11128,5 +11128,26 @@
     "title": "Each file is put to the agents whose turns changed it since the last commit",
     "test": "files_are_put_to_the_agents_whose_turns_changed_them",
     "passes": true
+  },
+  {
+    "id": "evidence-beside-turn",
+    "milestone": 15,
+    "title": "What an agent attaches as proof stands under EVIDENCE in Review beside the turn it proves, with who attached it, and opens",
+    "test": "evidence_stands_beside_the_turn_it_proves_and_opens",
+    "passes": true
+  },
+  {
+    "id": "evidence-cli",
+    "milestone": 15,
+    "title": "cellix evidence keeps a copy of an agent's proof in the project and logs it under the agent, with no Cellix running",
+    "test": "an_agent_attaches_evidence_to_its_turn",
+    "passes": true
+  },
+  {
+    "id": "evidence-unit",
+    "milestone": 15,
+    "title": "Evidence is kept under .cellix/evidence, which git ignores, and belongs to its turn",
+    "test": "evidence_is_kept_and_belongs_to_its_turn",
+    "passes": true
   }
 ]

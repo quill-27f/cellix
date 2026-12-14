@@ -201,6 +201,8 @@ Usage: cellix [--wait] [files]
                             Says you did what it asks, and what: the reviewer resolves it
   cellix suggest <file> <line> <kind> <quote> <text>
                             Suggests a comment the reviewer can keep or dismiss
+  cellix evidence <file> [what it shows]
+                            Attaches proof of this turn's work, as a screenshot
   cellix plan <file>        Holds a plan for review, and prints the verdict
   cellix comments [--take]  Review comments, as JSON
   cellix comments --waiting Everything no agent has had yet, a document's comments too
@@ -531,6 +533,46 @@ fn comment_link(
 /// `cellix todo …`: the workspace's shared to-dos, written straight to `.cellix/todos.jsonl`,
 /// so an agent keeps them with no Cellix running and the next one shows them. `CELLIX_AGENT`
 /// names the owner of what an agent adds; the person's own are `you`.
+/// `cellix evidence <file> [what it shows]`: an agent attaches proof of its work, a test's
+/// output or a screenshot of the browser, to the turn under way. A copy is kept in the
+/// project, and Review lists it beside the changes it's proof of. Needs no running Cellix.
+fn evidence(file: &str, note: &str) -> ExitCode {
+    let source = std::path::absolute(file).unwrap_or_else(|_| PathBuf::from(file));
+    if !source.is_file() {
+        eprintln!("cellix evidence: no file at {}", source.display());
+        return ExitCode::FAILURE;
+    }
+    let cwd = match std::env::current_dir().and_then(dunce::canonicalize) {
+        Ok(cwd) => cwd,
+        Err(e) => {
+            eprintln!("cellix evidence: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let roots = cellix_agent::hook::workspaces(&cwd);
+    let Some(root) = cellix_agent::hook::project_root(&roots) else {
+        eprintln!(
+            "cellix evidence: not in a project: run it in a git repository, or in a folder \
+             Cellix has open"
+        );
+        return ExitCode::FAILURE;
+    };
+    let agent = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
+    match cellix_review::tasks::attach_evidence(&root, &source, &agent, note) {
+        Ok(kept) => {
+            println!(
+                "Attached {} to this turn: Review lists it beside the changes",
+                kept.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("cellix evidence: could not keep it: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn todo(args: &[&str]) -> ExitCode {
     use cellix_review::todos::{self, State};
     if args.is_empty() || matches!(args[0], "--help" | "-h" | "help") {
@@ -1406,6 +1448,7 @@ fn main() -> ExitCode {
             return reply(id, &cellix_review::threads::addressed(&text.join(" ")));
         }
         ["reply", id, text @ ..] if !text.is_empty() => return reply(id, &text.join(" ")),
+        ["evidence", file, note @ ..] => return evidence(file, &note.join(" ")),
         ["suggest", file, line, kind, quote, text @ ..] if !text.is_empty() => {
             let author = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
             let json = serde_json::json!({

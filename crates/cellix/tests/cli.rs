@@ -25,6 +25,53 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// `cellix evidence` keeps a copy of what an agent attaches as proof of its turn in the
+/// project, logged under the agent's name, with no Cellix running; Review lists it.
+#[test]
+fn an_agent_attaches_evidence_to_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    let aside = tempfile::tempdir().unwrap();
+    let shot = aside.path().join("refund-page.png");
+    std::fs::write(&shot, b"\x89PNG").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .current_dir(root)
+        .env("CELLIX_AGENT", "Codex")
+        .args(["evidence", shot.to_str().unwrap(), "The", "refund", "page"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{said} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(said.contains("Attached .cellix/evidence/"), "{said}");
+    let log = std::fs::read_to_string(root.join(".cellix/tasks.jsonl")).unwrap();
+    assert!(log.contains(r#""kind":"evidence""#), "{log}");
+    assert!(log.contains(r#""agent":"Codex""#), "{log}");
+    assert!(log.contains(r#""note":"The refund page""#), "{log}");
+    let kept: Vec<_> = std::fs::read_dir(root.join(".cellix/evidence"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert!(
+        kept[0]
+            .file_name()
+            .to_string_lossy()
+            .ends_with("-refund-page.png")
+    );
+    // A file that isn't there is refused.
+    let missing = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .current_dir(root)
+        .args(["evidence", "nothing.png"])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+}
+
 /// The prompt hook checkpoints in a process of its own and comes back at once, so an agent's
 /// time limit on hooks can't drop the comments it carries. A large untracked file, like a
 /// project's data, stays out of the checkpoint and out of `.git`.
