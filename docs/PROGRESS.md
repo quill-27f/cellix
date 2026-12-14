@@ -9163,3 +9163,73 @@ rows show no hover/selected mark; list button edge (10 px) and truncation edges 
 number prefixes in COMPARE WITH not in a column; CHANGES strip has no count; the list's line
 colour is faint; USAGE's percent doesn't say "of context"; HOW IT WORKS says "Start an agent
 below" while START is above (tested wording in app.rs). Unverified: light theme of 271-274.
+### 2026-12-14 · The welcome walkthrough stands beside Start and repeats none of it
+
+The 0.36.0 review found the welcome page saying things twice: Start ended with
+Getting Started, and the Get started walkthrough under it began with "Open a
+folder" and "Start an agent", which Start's Open Folder… and Start an Agent already
+were; steps done (a folder open, the project tracked in Compass) still read as to
+do. Now, as VS Code's Walkthroughs do, Get started stands in the column right of
+Start, under Recent when there is Recent and level with Start when not, and under
+Start only where the window has no room beside it. No step repeats a row of Start:
+Open a folder is gone, and the agent step ("Work with an agent on your files", so it
+doesn't echo Start an Agent) stays only for its one-press Start rows for the agents
+found on the machine (or, once an agent runs, as done). Getting Started left Start
+and closes the walkthrough as "Read the Getting Started guide", quiet as Recent's
+More… (the palette's Help: Getting Started is unchanged). A done step (an agent
+running, a comment left, a harness approved, the project tracked in Compass) is
+greyed with the check icon in place of its number. The numbers sit at the column's
+left and every step's words start two cells in: they followed the number, so a 1
+and a 4 left them ~4 px apart. An agent's row has the agent's own mark where the
+step's words start and its words two cells further, as the Agents tab has them.
+The ui-expert's review of the first pass found the shorter page still a quarter
+down (twice the room under it as over it), Start 44 cells wide beside a 36-cell
+column and 2 cells from the pane's edge, the agents' rows reading as sibling
+steps, and the guide reading as a fifth step; so the page now stands from its own
+height (3:4 over to under), Start is as wide as the column beside it with the
+pair centred, and the guide is quiet. Two step words were shortened so they fit
+whole in 36 cells on the cell tier ("Comment on what you select"). The harness is
+read on the first poll for its step. Tests:
+`the_walkthrough_repeats_no_start_row_and_greys_the_steps_done`,
+`the_walkthrough_stands_beside_start_with_room_and_its_words_line_up`. Tests changed
+for the new requirement, not weakened: the walkthrough tests no longer expect
+"Open a folder" or an agent step with no agent found, and press their rows through
+the new row type; `an_empty_window_says_what_to_do_and_its_actions_are_clickable`
+finds Getting Started in the walkthrough's guide row;
+`a_to_do_dialog_shows_its_long_title_its_id_and_its_marks` looks for the title's
+first 69 letters, to "by the" where the field ends, not 70: the 70th is the space
+after, which the screen's trimmed text kept only while the welcome page's words
+showed past the dialog's right edge. The page never stands higher than a quarter
+down, where it stood, so what opens over it in a short window still covers the
+same rows. Unverified: the done marks
+on a real machine with a harness approved; the narrow (stacked) layout and hover,
+which no tour scene shows. Left from the review, as design decisions for the user:
+moving Recent under Start on the left so Get started always stands level with
+Start, as VS Code has it (Recent beside Start was chosen earlier); and whether the
+agent step should count as done once any agent has run here, not only while one
+runs. Pictures: `target/tour-fix-welcome/01-welcome.png`, `138-welcome-recent.png`,
+`201-compass-side-tracked.png`.
+
+### 2026-12-14 · The Agents tab's How it works names Start, in captions
+
+The 0.36.0 review found HOW IT WORKS saying "Start an agent below" while, with an
+agent listed, it stands at the tab's foot with START above it; and its three
+steps were in the same white, size and rhythm as the rows to press. The first
+step now says "Pick an agent under Start. It runs here.", true where the steps
+lead (over Start) and at the foot (under it): "above" there, as first done, was
+twenty rows up past the roles' own marks and pointed nowhere in particular, as the
+ui-expert's review said. The second no longer says "it" twice ("Click a file on
+the left. It opens beside the agent."). The steps, numbers included, are drawn in
+the quiet caption colour at a role note's size. Test:
+`how_it_works_points_to_start_where_it_stands_and_reads_as_captions`;
+`the_agents_panel_explains_itself_before_anything_runs` looks for the new words.
+Unverified: the docked steps (beside a chat), which were already quiet and now
+take the note's size too. Left: the "<1m" on an agent's row ends 8 cells short of
+the pane's other right-hand values, which the review saw before and after this
+change. Picture: `target/tour-fix-welcome/14-agents.png`.
+
+## 2026-12-14 · Compass asks git once per folder
+
+- Found integrating 0.36.0: with the welcome walkthrough's "Track this project in Compass" step ticked from `Compass::tracked`, an untracked project ran `git rev-parse` on every frame of the welcome page. Under the Desktop suite's load the window then answered Desktop's Compass chord after Desktop's 5 s wait, and `global_compass_reads_the_machine_tracking_file_and_escape_restores_the_editor` failed every full run (it passed alone). `Compass` now keeps each folder's project folder once it has asked git.
+- Test: `a_folders_project_is_asked_of_git_once` (ledger `compass-folder-asked-once`): a folder found through git is still found after `.git` is gone. The Desktop test passes in the full suite again.
+- Unverified: a folder that later becomes part of another repository keeps its first answer until Cellix restarts.

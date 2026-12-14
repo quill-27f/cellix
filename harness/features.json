@@ -11153,7 +11153,7 @@
   {
     "id": "welcome-walkthrough",
     "milestone": 15,
-    "title": "The welcome page's Get started walkthrough has a button for each step: open a folder, start an agent, comment, set up a harness, track in Compass",
+    "title": "The welcome page's Get started walkthrough has a button for each step: start an agent, comment, set up a harness, track in Compass, and the Getting Started guide",
     "test": "the_welcome_walkthrough_has_a_button_for_each_step_and_they_work",
     "passes": true
   },
@@ -11603,6 +11603,34 @@
     "milestone": 15,
     "title": "Review's file list follows Source Control's order with one agent or none, and keeps a row of air under its header line",
     "test": "review_lists_files_in_source_controls_order_with_air_under_its_header",
+    "passes": true
+  },
+  {
+    "id": "welcome-walkthrough-done",
+    "milestone": 15,
+    "title": "The welcome walkthrough repeats no row of Start, Getting Started moves from Start to its foot, and a step done is greyed with a check in place of its number",
+    "test": "the_walkthrough_repeats_no_start_row_and_greys_the_steps_done",
+    "passes": true
+  },
+  {
+    "id": "welcome-walkthrough-beside",
+    "milestone": 15,
+    "title": "The welcome walkthrough stands beside Start where there's room, as wide and centred with it, under it where there isn't; the page stands from its own height, every step's words start in one place, and an agent's row has its mark there",
+    "test": "the_walkthrough_stands_beside_start_with_room_and_its_words_line_up",
+    "passes": true
+  },
+  {
+    "id": "agents-how-it-works-where",
+    "milestone": 15,
+    "title": "The Agents tab's How it works points to Start in words true wherever it stands, and its steps are quiet captions rather than rows",
+    "test": "how_it_works_points_to_start_where_it_stands_and_reads_as_captions",
+    "passes": true
+  },
+  {
+    "id": "compass-folder-asked-once",
+    "milestone": 15,
+    "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
+    "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
   }
 ]

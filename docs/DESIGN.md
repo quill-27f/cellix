@@ -1215,13 +1215,18 @@ file open, it says to click a file on the left, or in the compact layout, to pic
 agents panel says how working beside an agent
 goes before offering to start one. The first start says how to move between the two sides. Every
 panel says what would fill it. Getting Started is a real page, so reading it shows what a page does.
-The empty window also carries a walkthrough whose steps are buttons (open a folder, start an agent,
-comment, set up a harness, track in Compass), a one-press Start for each agent found on the machine,
-and, where VS Code's user folder exists, an Import VS Code Settings row that stands until it has run.
+The empty window also carries a walkthrough whose steps are buttons (start an agent, comment, set up
+a harness, track in Compass), a one-press Start for each agent found on the machine, and, where VS
+Code's user folder exists, an Import VS Code Settings row that stands until it has run. As VS Code's
+Walkthroughs do, it stands in the column beside Start (under Recent, when there is Recent), or under
+Start where there's no room; no step repeats a row of Start, a step done is greyed with a ✓, and the
+Getting Started guide closes it rather than being a row of Start.
 An empty folder's Explorer offers New Document and Start an Agent. Icons without words are named by a
 tip under the pointer, the bar's Workspaces, Compass and bell included; the layouts button has its own
 icon (`Icon::Layout`) so it is not read as the document's table. The Agents tab's How it works shows
-whether or not agents are listed: above the list when none are, at its foot otherwise.
+whether or not agents are listed: above the list when none are, at its foot otherwise. Its first
+step names Start ("Pick an agent under Start"), which is true in both places, and its steps are
+captions in the quiet colour at a note's size, so they don't read as rows to press.
 
 A page of the app's own (Review, Settings, Project setup, Compass) lays out compact under 90
 columns, as a file does under 70, so its sidebar is a drawer behind the button at the start of the

@@ -601,6 +601,9 @@ pub const SUMMARY_QUIET: u64 = 5 * 60_000;
 #[derive(Default)]
 pub struct Compass {
     pub tracking: Tracking,
+    /// The project each folder asked about belongs to, by `project_folder`: found once, as
+    /// it asks git, and `tracked` is asked while drawing.
+    folders: std::cell::RefCell<HashMap<PathBuf, PathBuf>>,
     pub preview: Option<Preview>,
     /// In the order they're tracked; empty until the thread's first read comes.
     pub projects: Vec<Project>,
@@ -987,9 +990,15 @@ impl Compass {
 
     /// The tracked project a workspace is, or is in.
     pub fn tracked(&self, folder: &Path) -> Option<&Tracked> {
-        self.tracking
-            .find(folder)
-            .or_else(|| self.tracking.find(&project_folder(folder)))
+        self.tracking.find(folder).or_else(|| {
+            let project = self
+                .folders
+                .borrow_mut()
+                .entry(folder.to_path_buf())
+                .or_insert_with(|| project_folder(folder))
+                .clone();
+            self.tracking.find(&project)
+        })
     }
 
     /// The project a workspace is, as last read.
@@ -1128,6 +1137,35 @@ mod tests {
     }
 
     /// Two windows sharing a settings file: each look lands in the latest record, so a
+    /// Whether a folder is tracked is asked while drawing (the welcome page's Compass step),
+    /// so git is asked only the first time for each folder: a git call every frame made a
+    /// window slow to answer under load.
+    #[test]
+    fn a_folders_project_is_asked_of_git_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cellix/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let atlas = dunce::canonicalize(dir.path()).unwrap().join("atlas");
+        std::fs::create_dir_all(atlas.join("src")).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&atlas)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let mut compass = Compass {
+            file: Some(file.clone()),
+            tracking: Tracking::from_settings(&file),
+            ..Compass::default()
+        };
+        compass.track(&atlas, Kind::Product).unwrap();
+        let src = atlas.join("src");
+        assert!(compass.tracked(&src).is_some(), "found through git");
+        // Without git's answer now, the folder is still known: it wasn't asked again.
+        std::fs::remove_dir_all(atlas.join(".git")).unwrap();
+        assert!(compass.tracked(&src).is_some(), "as found the first time");
+    }
+
     /// stale window writing later never takes the other's newer look away, and an
     /// untrack is never undone by a stale seen entry.
     #[test]

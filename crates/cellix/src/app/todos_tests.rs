@@ -491,8 +491,10 @@ fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
     let row = row_of(&grid, "Fix the refund");
     click(&mut app, area.x + 5, row);
     let text = screen(&app).text();
+    // To "by the", where the field ends: its 70th letter is the space after, which the
+    // screen's text kept only while the welcome page's words showed past the dialog's edge.
     assert!(
-        text.contains(&long[..70]),
+        text.contains(&long[..69]),
         "the dialog shows far more of it: {text}"
     );
     assert!(

@@ -43,11 +43,13 @@ const REVIEW: &str = "Review";
 const REVIEW_ICON: (f32, f32) = (0.6, 0.4);
 /// Cells between that word and the count of changes after it.
 const REVIEW_GAP: f32 = 1.0;
-/// Agents that can be started from here, as what the panel calls them and their programs.
-/// What the side pane is for, in the order it happens.
+/// What the side pane is for, in the order it happens. With nothing listed the steps lead,
+/// over Start; with agents listed they stand at the foot, under it. The first names Start,
+/// which is true in both: "below" was wrong at the foot, and "above" there, twenty rows up
+/// past the roles' own marks, pointed nowhere in particular.
 const STEPS: [&str; 3] = [
-    "Start an agent below. It runs here.",
-    "Click a file on the left to open it beside it.",
+    "Pick an agent under Start. It runs here.",
+    "Click a file on the left. It opens beside the agent.",
     "Ask in the agent, or comment on what you select.",
 ];
 /// The same, docked beside a chat with the file above: two lines, and no explorer to
@@ -56,6 +58,7 @@ const DOCKED_STEPS: [&str; 2] = [
     "An agent you start runs here, under the file.",
     "Select text in the file to comment or ask it.",
 ];
+/// Agents that can be started from here, as what the panel calls them and their programs.
 pub const AGENTS: [(&str, &str); 7] = [
     ("Claude Code", "claude"),
     ("Codex", "codex"),
@@ -1013,13 +1016,19 @@ impl Agents {
                         SECTION_SIZE,
                     );
                 }
+                // Captions in the quiet colour, smaller, as a role's note is: in the rows'
+                // white they read as more rows to press.
                 Line::Step(index) if self.docked => {
-                    grid.label(side, y, DOCKED_STEPS[index], dim, area.right());
+                    let words = DOCKED_STEPS[index];
+                    let right = area.right();
+                    grid.label_at(side as f32, side, y, words, dim, right, DETAIL_SIZE);
                 }
                 Line::Step(index) => {
                     let number = (index + 1).to_string();
-                    grid.label(side, y, &number, dim, side + 2);
-                    grid.label(side + 2, y, STEPS[index], theme.sidebar, area.right());
+                    let at = side + 2;
+                    grid.label_at(side as f32, side, y, &number, dim, at, DETAIL_SIZE);
+                    let right = area.right();
+                    grid.label_at(at as f32, at, y, STEPS[index], dim, right, DETAIL_SIZE);
                 }
                 Line::Group(urgency, count) => {
                     // Small, bold and quiet, as a section's heading is in every panel, with
