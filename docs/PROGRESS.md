@@ -4203,3 +4203,9 @@ given out, which Doing then lists one after the other.
 - A Compass recommendation's More (Less) is a ghost "⋯ More" at the right of the Give row, as the approved board has it; Give is the row's one filled button.
 - An agent's row says where it meets another agent in the warning colour (`Row::warn`), as the attention lines do.
 - Unverified: scenes 236, 237 (the tour timed out before them), and other pages that use the tag chip (Review's role tags), which are slightly taller.
+
+## 2026-12-14 · Accept and Reject over a formula
+
+- A press on a suggestion's Accept or Reject drawn over a typeset formula (or any picture) did nothing: the pointer on a figure's row raised the picture's own Comment button, which replaced the suggestion's buttons in both the drawing and the press (`picture_comment` is checked before them). The rule now is that what is drawn on top takes the press: `picture_comment` gives way when the pointer is on a suggestion's buttons.
+- Test: `accept_and_reject_drawn_over_a_formula_take_the_press` (ledger `change-chips-over-formula`) for a display formula under the suggestion, an inline formula, and a deletion after a display formula, with Accept and Reject each; `a_press_on_a_formula_away_from_the_buttons_still_opens_it` for the unchanged press on the formula.
+- Unverified: a tour scene (none shows suggestions on a page with a formula); the real terminal.

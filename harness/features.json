@@ -11996,5 +11996,12 @@
     "title": "Desktop's Compass asks the editor to show its projects again until it does, as it already did to hide them, so one request the editor wasn't ready for doesn't leave Compass unavailable",
     "test": "compass_asks_again_until_the_editor_shows_it",
     "passes": true
+  },
+  {
+    "id": "change-chips-over-formula",
+    "milestone": 15,
+    "title": "A suggestion's Reject and Accept drawn over a formula or picture on a page take the press, not the picture's own Comment button or the formula",
+    "test": "accept_and_reject_drawn_over_a_formula_take_the_press",
+    "passes": true
   }
 ]
