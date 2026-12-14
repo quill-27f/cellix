@@ -190,10 +190,11 @@ impl App {
     }
 
     /// Asks in the foot about giving `task` out, to the sessions here that would take it: the
-    /// lead's tab, and for a stage of its own the tab Team opened for its role, else one of
-    /// the role's preferred agents, else any other agent not marked unavailable. Says what to
-    /// open first where there's none.
-    fn ask_assign(&mut self, task: &str) {
+    /// lead's tab, and for a stage of its own `role`'s tab where one is named, else the tab
+    /// Team opened for its role, else one of the role's preferred agents, else any other agent
+    /// not marked unavailable. Says what to open first where there's none. Every Give that goes
+    /// through the harness comes here.
+    pub(super) fn give_out(&mut self, task: &str, role: Option<&str>) {
         let Some(page) = &self.setup_page else {
             return;
         };
@@ -201,6 +202,12 @@ impl App {
             return;
         };
         let Some(work) = manage.work.iter().find(|w| w.task == task).cloned() else {
+            let said = "That to-do can't go out through the harness now: it's out already, or \
+                        its stage isn't ready."
+                .to_string();
+            if let Some(page) = &mut self.setup_page {
+                page.work_note = Some((said, true));
+            }
             return;
         };
         // Work that waits on another isn't given out before it (in adpilot #2 went out
@@ -210,7 +217,7 @@ impl App {
                 .number
                 .map_or_else(|| "This".to_string(), |n| format!("#{n}"));
             let said = format!(
-                "{this} waits on {}, not done yet. Assign that first, or tell the lead in its tab.",
+                "{this} waits on {}, not done yet. Give that first, or tell the lead in its tab.",
                 work.after.join(" and ")
             );
             if let Some(page) = &mut self.setup_page {
@@ -252,7 +259,24 @@ impl App {
             }
             return;
         };
-        let worker = if work.separate {
+        // A role named in Give's menu takes it in its own tab.
+        let named = role.map(|stem| {
+            self.role_tab(stem, false)
+                .and_then(|i| self.dock.sessions[i].called().map(str::to_string))
+                .ok_or_else(|| crate::roles::title(stem))
+        });
+        let worker = if let Some(named) = named {
+            match named {
+                Ok(name) => name,
+                Err(title) => {
+                    let said = format!("Open the {title} first, in Team, then give it out.");
+                    if let Some(page) = &mut self.setup_page {
+                        page.work_note = Some((said, true));
+                    }
+                    return;
+                }
+            }
+        } else if work.separate {
             let unavailable: Vec<&str> = (manage.agents.iter())
                 .filter(|a| a.available == Some(false))
                 .map(|a| a.id.as_str())
@@ -278,7 +302,7 @@ impl App {
                         .role
                         .as_deref()
                         .map_or("its role".into(), crate::roles::title);
-                    let said = format!("Open the {role} first, in Team, then assign it.");
+                    let said = format!("Open the {role} first, in Team, then give it out.");
                     if let Some(page) = &mut self.setup_page {
                         page.work_note = Some((said, true));
                     }
@@ -1256,8 +1280,17 @@ impl App {
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
             SetupHit::Assign(task) | SetupHit::GiveNext(task) => {
-                self.ask_assign(&task);
+                self.give_out(&task, None);
                 self.reveal_work_note();
+            }
+            SetupHit::GiveMenu(task) => {
+                let at = self
+                    .setup_laid()
+                    .and_then(|laid| laid.rect(&SetupHit::GiveMenu(task.clone())))
+                    .map_or((self.pointer.0 as u16, self.pointer.1 as u16 + 1), |rect| {
+                        (rect.x, rect.y + 1)
+                    });
+                self.show_give_menu(at, crate::give::Giving::Todo(task));
             }
             SetupHit::GoToLead => self.show_lead_tab(),
             SetupHit::StartIn(to) => {

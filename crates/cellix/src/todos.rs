@@ -78,6 +78,8 @@ const ELBOW_SHARE: f32 = 0.21;
 const FOLD_ROOM: f32 = 0.7;
 const FOLD_GAP: f32 = 0.35;
 const FOLD_MARK: f32 = 0.8;
+/// The columns a row keeps for its title before Give, else Give says less or isn't shown.
+const GIVE_TITLE_ROOM: u16 = 8;
 /// What Clear done says where there are pictures, and on cells where the row is narrow.
 const CLEAR: &str = "Clear done";
 const CLEAR_CELLS: &str = "Clear";
@@ -99,11 +101,28 @@ enum Line {
 /// control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
-    Box { at: usize },
-    Words { at: usize },
-    Remove { at: usize },
-    Children { at: usize },
-    AddChild { at: usize },
+    /// Give's words on the row under the pointer, and its ▾.
+    Give {
+        at: usize,
+    },
+    GiveMenu {
+        at: usize,
+    },
+    Box {
+        at: usize,
+    },
+    Words {
+        at: usize,
+    },
+    Remove {
+        at: usize,
+    },
+    Children {
+        at: usize,
+    },
+    AddChild {
+        at: usize,
+    },
     Fold,
     Clear,
     Add,
@@ -136,6 +155,16 @@ struct ItemRow {
     muted: bool,
     /// Whether the active form follows on the next line.
     active: bool,
+    /// Whether it can be given to an agent: to do, with no sub-tasks of its own.
+    give: bool,
+}
+
+/// What Give says on the row under the pointer, and the mark of who it gives to: set by the
+/// app, which knows the agents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GiveLabel {
+    pub label: String,
+    pub icon: Option<(Icon, Rgb)>,
 }
 
 /// The To-dos panel in the sidebar, and what it last read.
@@ -156,6 +185,8 @@ pub struct Todos {
     event_count: usize,
     /// The number the next to-do the log gains gets, as the whole read would give it.
     next: u64,
+    /// What Give says on the row under the pointer; None where nothing can be given to.
+    pub give: Option<GiveLabel>,
 }
 
 impl Todos {
@@ -262,6 +293,14 @@ impl Todos {
                 {
                     return Some(Hit::Children { at: item.at });
                 }
+                if let Some((main, arrow)) = self.give_rects(area, y, item, measure) {
+                    if main.contains(x, y) {
+                        return Some(Hit::Give { at: item.at });
+                    }
+                    if arrow.contains(x, y) {
+                        return Some(Hit::GiveMenu { at: item.at });
+                    }
+                }
                 let (_, mark_cell) = mark_left(area, item.depth);
                 if x >= mark_cell && x < mark_cell + 1 {
                     return Some(Hit::Box { at: item.at });
@@ -306,6 +345,57 @@ impl Todos {
             Line::Add => self.add_hit(area, x, measure),
             Line::Section(..) | Line::Active { .. } => None,
         }
+    }
+
+    /// Where Give stands on an item's row at `y`, its words and its ▾, and the words it says:
+    /// before the + and the × at the row's end, as long as the row keeps room for its title.
+    /// None on a row that can't be given, or where the sidebar is too narrow.
+    fn give_place(
+        &self,
+        area: Rect,
+        y: u16,
+        row: &ItemRow,
+        measure: &dyn Measure,
+    ) -> Option<(Rect, Rect, String)> {
+        let give = self.give.as_ref()?;
+        if !row.give {
+            return None;
+        }
+        let right = area.right().saturating_sub(RIGHT);
+        // Clear of the + (on a top-level row) and the ×, a column's air before them.
+        let end = match (measure.in_cells(), row.depth) {
+            (true, 0) => right.saturating_sub(OWNER + 1),
+            (true, _) => right.saturating_sub(2),
+            (false, 0) => right.saturating_sub(3),
+            (false, _) => right.saturating_sub(2),
+        };
+        let (_, words_cell) = words_left(row.depth);
+        let start = area.x + words_cell;
+        // The words, or Give alone where the row's title would have too little room.
+        for label in [give.label.as_str(), "Give"] {
+            let (main, arrow) = crate::give::widths(label, give.icon.is_some(), measure);
+            let x = end.saturating_sub(main + arrow);
+            if x >= start + GIVE_TITLE_ROOM {
+                return Some((
+                    Rect::new(x, y, main, 1),
+                    Rect::new(x + main, y, arrow, 1),
+                    label.to_string(),
+                ));
+            }
+        }
+        None
+    }
+
+    /// Give's two parts on the row of `at` at `y`.
+    fn give_rects(
+        &self,
+        area: Rect,
+        y: u16,
+        row: &ItemRow,
+        measure: &dyn Measure,
+    ) -> Option<(Rect, Rect)> {
+        self.give_place(area, y, row, measure)
+            .map(|(main, arrow, _)| (main, arrow))
     }
 
     /// The add control at the words' column, when `x` is on its chip.
@@ -476,6 +566,7 @@ impl Todos {
         } else {
             item.state == State::Done
         };
+        let give = progress.is_none() && shown[at] == State::Todo && item.state == State::Todo;
         lines.push(Line::Item(ItemRow {
             at,
             depth,
@@ -483,6 +574,7 @@ impl Todos {
             progress,
             muted,
             active,
+            give,
         }));
         if active {
             lines.push(Line::Active { at });
@@ -775,8 +867,12 @@ impl Todos {
         );
         let item = &self.items[at];
         let tall = 1 + u16::from(active);
-        let row = Rect::new(area.x, y, area.w, tall);
-        let hovered = hover.is_some_and(|h| row.contains(h.0, h.1));
+        let place = Rect::new(area.x, y, area.w, tall);
+        let hovered = hover.is_some_and(|h| place.contains(h.0, h.1));
+        let give = hovered
+            .then(|| self.give_place(area, y, row, measure))
+            .flatten();
+        let row = place;
         if hovered {
             grid.panel(
                 Bounds::inset(row, 0.5, 0.06),
@@ -802,6 +898,10 @@ impl Todos {
         let (number_x, number_cell) = words_left(depth);
         let right = area.right().saturating_sub(RIGHT);
         let max_x = words_right(area, measure, progress);
+        // Under the pointer, its words stop a column before Give.
+        let max_x = give
+            .as_ref()
+            .map_or(max_x, |(main, _, _)| max_x.min(main.x.saturating_sub(1)));
         self.draw_number(
             grid,
             (area.x as f32 + number_x, area.x + number_cell, y),
@@ -841,6 +941,23 @@ impl Todos {
                 self.draw_add_child(grid, right, y, (theme, measure));
             }
             self.draw_remove(grid, right, y, (theme, measure));
+            if let (Some((main, arrow, label)), Some(look)) = (&give, &self.give) {
+                let on = |rect: &Rect| hover.is_some_and(|(hx, hy)| rect.contains(hx, hy));
+                crate::give::draw(
+                    grid,
+                    (main.x, y),
+                    &crate::give::Look {
+                        label,
+                        icon: look.icon,
+                        primary: false,
+                        // The cells under it are the sidebar's; the wash is painted over them.
+                        ground: theme.sidebar.bg,
+                        large: false,
+                    },
+                    (on(main), on(arrow)),
+                    (theme, measure),
+                );
+            }
             if !measure.in_cells()
                 && let Some((done, total)) = progress
             {

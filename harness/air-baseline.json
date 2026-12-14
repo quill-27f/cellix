@@ -315,6 +315,17 @@
   "160-reading-width-wide-table-light": {
     "'•' right of a line": 2
   },
+  "160-todos": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "160-todos-give": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "160-todos-give-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'pub fn new(limit: usize) -> Self {' right of a line": 2,
+    "'}' right of a line": 3
+  },
   "161-reading-width-across": {
     "'•' right of a line": 7
   },
@@ -348,6 +359,17 @@
     "ink at 1856x1408 above a line": 0,
     "ink at 3328x1568 above a line": 3,
     "ink at 3328x1568 below a line": 0
+  },
+  "164-todo-dialog": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'Priority' above a line": 4,
+    "'Priority' below a line": 2
+  },
+  "169-todo-dialog-narrow": {
+    "'Delete' right of a line": 0,
+    "'Priority' above a line": 3,
+    "'Priority' below a line": 2,
+    "'▾' left of a line": 0
   },
   "17-settings-integrations": {
     "'Integrations' above a line": 5,
@@ -479,6 +501,9 @@
     "'escorem a ca' right of a line": 1,
     "'☐Checkth spnd ap' left of a line": 0
   },
+  "235-compass-brief-engineering": {
+    "'Catch up with an agent' above a line": 5
+  },
   "24-light-page": {
     "'•' right of a line": 0
   },
@@ -512,6 +537,9 @@
   "251-layout-save": {
     "'/// Refuses work once' left of a line": 4,
     "'pub struct Queue<T> {' left of a line": 4
+  },
+  "252-compass-schedule-work": {
+    "'Catch up with an agent' above a line": 5
   },
   "252-layout-settings": {
     "'13 settings ×' above a line": 5,

@@ -3288,6 +3288,33 @@ one, its hash taken or not, then the words exactly; `list` starts each line with
 `add` and `set` take `--priority none|low|medium|high|urgent` (`set N --priority high` alone
 changes only that), and `list` puts a priority before the words, `[high]`, highest first.
 
+#### Give: one action that hands out work
+
+Decided 14 December 2026 (to-do #58, from the approved board `GiveSplit`, option A; a plain
+menu button, `GiveMenu`, was turned down): six names handed out work (Add a To-do, Request
+work, Schedule work, pin, Assign…, Open N sessions) and a to-do couldn't go to an agent at all
+outside a harness. Every surface that hands out work now has one split button
+(`crate::give`): **Give to <who>**, whose one press gives to the default, and a **▾** with
+everyone else. The default is the harness's lead while its tab runs, otherwise the Default
+agent (else the kind in the side pane, else the first installed), to its free tab where one
+is open and a new one where not. The menu has OPEN TABS (each agent tab and what it's doing),
+NEW (each agent installed) and, with an approved harness, HARNESS (its lead, which picks the
+role, and each role of its own with its tab's state). It stands on the To-dos list's row
+under the pointer (a leaf still to do, before its + and ×; "Give" alone where the sidebar is
+narrow), in the to-do dialog's foot as its one filled button (it saves first), on Manage
+harness's To assign rows (in place of Assign…; the foot's confirm says Give) and as a Compass
+recommendation's main action (More holds Add as a to-do; the bar's Request/Schedule selected
+became Add as to-dos). All of them come to `App::give` (`app/give.rs`): to a tab, the to-do's
+number, title, description and how to mark it done go as the person's message through the
+team, as Assign tells the lead; to a new agent, as its first prompt; then the to-do is in
+progress with that tab's name as its owner, a new `owner` line in the log (`todos::own`, `cellix
+todo owner`), which an older Cellix skips. The dialog's **Owner** field (you or an open tab)
+says who answers for it. To the harness, it's pinned to the approved revision where it isn't
+and asked about in Manage harness's foot exactly as To assign asks (`give_out`), so the
+scheduler's rules and confirmations are unchanged, and the owner is left alone (the scheduler
+refuses a to-do whose owner changed since it was pinned). "Pin" is no longer a word on screen;
+`cellix harness pin` stays for agents and old records keep their pins.
+
 ### Agents starting agents
 
 An agent can start others in the side pane, give them work, wait for them and read what they

@@ -161,8 +161,10 @@ pub enum Hit {
     /// harness's own with the lead.
     TeamAgent(String, &'static str),
     OpenTeam,
-    /// To assign's: give a pinned to-do, by its id, to the session that takes it.
+    /// To assign's Give: a pinned to-do, by its id, to the session the harness would pick;
+    /// and its ▾, the menu of everyone else.
     Assign(String),
+    GiveMenu(String),
     /// Now's one press: the next to-do, by its id, given to who takes it.
     GiveNext(String),
     /// Now's: the lead's tab brought to the front.
@@ -1174,6 +1176,46 @@ impl Pen<'_> {
     }
 
     /// A small icon, its left at `x`.
+    /// Give's split button from `x` on row `r`: its words give to who the harness would pick,
+    /// its ▾ opens the menu of everyone else. Gives the column after it.
+    fn give_split(
+        &mut self,
+        (x, r): (u16, u16),
+        (label, icon): (&str, Option<(Icon, Rgb)>),
+        primary: bool,
+        (main, arrow): (Hit, Hit),
+    ) -> u16 {
+        let (main_w, arrow_w) = crate::give::widths(label, icon.is_some(), self.measure);
+        let focused = (self.focused(&main), self.focused(&arrow));
+        let on_main = self.spot((x, r), main_w, main);
+        let on_arrow = self.spot((x + main_w, r), arrow_w, arrow);
+        let (theme, measure, ground) = (self.theme, self.measure, self.ground);
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            crate::give::draw(
+                grid,
+                (x, y),
+                &crate::give::Look {
+                    label,
+                    icon,
+                    primary,
+                    ground,
+                    large: false,
+                },
+                (on_main, on_arrow),
+                (theme, measure),
+            );
+        }
+        if let Some(y) = self.y(r) {
+            if focused.0 {
+                self.ring(Rect::new(x, y, main_w, 1));
+            }
+            if focused.1 {
+                self.ring(Rect::new(x + main_w, y, arrow_w, 1));
+            }
+        }
+        x + main_w + arrow_w
+    }
+
     /// An empty box, VS Code's 16 px with round corners, for a role that isn't open: `☐` on
     /// cells.
     fn empty_box(&mut self, (x, r): (u16, u16), colour: Rgb) {
@@ -2674,10 +2716,10 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r += 1;
     r += note(pen, page, (x, r), right);
     r += 1;
-    r = now_card(pen, page, m, &state, (x, right), r);
-    r += 1;
+    let (after, pressed) = now_card(pen, page, m, &state, (x, right), r);
+    r = after + 1;
     r = team_rows(pen, page, &state, (x, right), r);
-    r = work_rows(pen, page, m, (x, right), r);
+    r = work_rows(pen, page, m, (x, right), r, pressed);
     r = going(pen, m, (x, right), r);
     settings(pen, page, m, &state, (x, right), r)
 }
@@ -2708,7 +2750,7 @@ fn now_card(
     state: &RunState,
     (x, right): (u16, u16),
     mut r: u16,
-) -> u16 {
+) -> (u16, bool) {
     pen.heading((x, r), "Now", right);
     r += 1;
     let fg = pen.theme.text.fg;
@@ -2973,7 +3015,7 @@ fn now_card(
     r += 1;
     if foot_rows == 0 {
         pen.drop_since(from, CARD_DROP);
-        return r;
+        return (r, false);
     }
     r += 1;
     // The foot: what the button does, or the quiet choice beside Retry, and the one filled.
@@ -2989,9 +3031,10 @@ fn now_card(
         at = pen.button((at, r), label, *weight, hit.clone()) + 2;
     }
     let primary: Vec<(String, Weight, Hit)> = last.into_iter().collect();
+    let pressed = primary.iter().any(|(_, w, _)| *w == Weight::Primary);
     buttons_right(pen, (end, r), &primary);
     pen.drop_since(from, CARD_DROP);
-    r + foot_rows
+    (r + foot_rows, pressed)
 }
 
 /// Team: one row a role, its agent's mark and name and what its tab is doing, or, for one
@@ -3374,11 +3417,19 @@ fn settings(
     r
 }
 
-/// Manage harness's To assign from row `r`: each pinned to-do nobody has, the stage it's at
-/// and who takes it, with a button to give it out. With none, and none out, that pinned
-/// to-dos show here, the lead's or the person's. Nothing while work is out, but what the last
-/// press came to. Gives the row after it.
-fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
+/// Manage harness's To assign from row `r`: each pinned to-do nobody has, its number and what
+/// it waits on, with Give: one press to who the harness would pick, its ▾ for anyone else. The
+/// first ready is filled where Now has no button of its own. With none, and none out, where
+/// the next work comes from. Nothing while work is out, but what the last press came to.
+/// Gives the row after it.
+fn work_rows(
+    pen: &mut Pen,
+    page: &Page,
+    m: &Manage,
+    (x, right): (u16, u16),
+    mut r: u16,
+    now_pressed: bool,
+) -> u16 {
     if m.work.is_empty() {
         // What the last press came to stays where it was pressed, the work it gave out gone.
         if page.work_note.is_some() {
@@ -3392,7 +3443,7 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
         pen.heading((x, r), "To assign", right);
         r += 1;
         // Optional: work typed to the lead needs no to-do, so nothing here is waited on.
-        let words = "None pinned yet. You or the lead pin to-dos to assign here.";
+        let words = "Nothing to give out yet. Give the lead a to-do from To-dos, or tell it what to do in its tab.";
         let quiet = pen.quiet();
         let rows = pen.para((x, r), words, (quiet, NOTE), right);
         return r + rows + 1;
@@ -3401,62 +3452,86 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
     r += 1;
     let fg = pen.theme.text.fg;
     let quiet = pen.quiet();
-    let label = "Assign…";
-    let wide = pen.button_width(label);
+    let font = Font {
+        size: NOTE,
+        ..Font::default()
+    };
+    // One filled button a view: Now's, or the foot's while it asks something.
+    let mut filled = now_pressed || page.ask.is_some();
     for work in &m.work {
-        pen.button(
-            (right.saturating_sub(wide), r),
-            label,
-            Weight::Quiet,
-            Hit::Assign(work.task.clone()),
+        // Who one press gives it to: the role's own tab for a stage of its own, else the lead.
+        let role = (work.separate)
+            .then(|| {
+                page.team
+                    .iter()
+                    .find(|t| Some(&t.stem) == work.role.as_ref())
+            })
+            .flatten();
+        let (label, icon) = match (work.separate, role) {
+            (true, Some(role)) => (
+                format!("Give to {}", role.name),
+                role.agent.map(|id| crate::agents::mark(id, pen.theme)),
+            ),
+            (true, None) => (
+                format!(
+                    "Give to {}",
+                    work.role
+                        .as_deref()
+                        .map_or("its role".into(), crate::roles::title)
+                ),
+                None,
+            ),
+            // The lead's own tab, or, until it's open, a tab of its agent, which takes it as
+            // the lead: named so, as the question after says.
+            _ => match (state_lead_open(page), m.lead.as_deref()) {
+                (false, Some(id)) => (
+                    format!("Give to {}", agent(id)),
+                    Some(crate::agents::mark(id, pen.theme)),
+                ),
+                _ => ("Give to the lead".to_string(), Some((Icon::Harness, fg))),
+            },
+        };
+        let primary = !filled && work.after.is_empty();
+        filled |= primary;
+        let (main, arrow) = crate::give::widths(&label, icon.is_some(), pen.measure);
+        let at = right.saturating_sub(main + arrow);
+        pen.give_split(
+            (at, r),
+            (&label, icon),
+            primary,
+            (
+                Hit::Assign(work.task.clone()),
+                Hit::GiveMenu(work.task.clone()),
+            ),
         );
-        // Who takes it ends two cells before the button: the lead's agent with its mark, as
-        // Team shows it, or the stage and its role.
-        let stop = right.saturating_sub(wide + 2);
-        let font = |size| Font {
-            size,
-            ..Font::default()
-        };
-        let who_at = match (work.separate, &work.stage, &work.role, m.lead.as_deref()) {
-            (true, Some(stage), Some(role), _) => {
-                let who = format!("{stage} · {}", crate::roles::title(role));
-                pen.words_right((stop, r), &who, (quiet, NOTE));
-                let letters = who.chars().count() as u16;
-                let ink = (pen.measure.width(&who, font(NOTE)).ceil() as u16).max(letters);
-                stop.saturating_sub(if pen.cells() { letters } else { ink })
-            }
-            (_, _, _, Some(id)) => {
-                let name = agent(id);
-                let cell = stop.saturating_sub(name.chars().count() as u16);
-                let ink = if pen.cells() {
-                    f32::from(cell)
-                } else {
-                    f32::from(stop) - pen.measure.width(name, font(100))
-                };
-                let (icon, colour) = crate::agents::mark(id, pen.theme);
-                pen.icon((ink - 2.0, r), icon, colour, "•");
-                pen.say((ink, cell), r, name, (fg, false, 100), stop);
-                cell.saturating_sub(2)
-            }
-            _ => {
-                let who = "the lead";
-                pen.words_right((stop, r), who, (quiet, NOTE));
-                stop.saturating_sub(who.chars().count() as u16)
-            }
-        };
-        // Its number first, as the lead names it ("#1 first").
-        let mut title = match work.number {
+        let stop = at.saturating_sub(2);
+        // Its number first, as the lead names it ("#1 first"), then what it waits on.
+        let title = match work.number {
             Some(n) => format!("#{n} {}", work.title),
             None => work.title.clone(),
         };
-        // What it waits on, so it isn't given out first.
-        if !work.after.is_empty() {
-            title = format!("{title} · after {}", work.after.join(", "));
+        let aside = (!work.after.is_empty()).then(|| format!("· after {}", work.after.join(", ")));
+        let aside_room = aside.as_ref().map_or(0, |a| {
+            (pen.measure.width(a, font).ceil() as u16).max(a.chars().count() as u16) + 1
+        });
+        let ink = pen.words(
+            (x, r),
+            &title,
+            (fg, false, 100),
+            stop.saturating_sub(aside_room),
+        );
+        if let Some(aside) = &aside {
+            let cell = (x + title.chars().count() as u16 + 1).min(stop.saturating_sub(aside_room));
+            pen.say((ink + 0.8, cell), r, aside, (quiet, false, NOTE), stop);
         }
-        pen.words((x, r), &title, (fg, false, 100), who_at.saturating_sub(2));
         r += 1;
     }
     r + work_note(pen, page, (x, right), r) + 1
+}
+
+/// Whether the harness's lead has a tab open, as Now and Team say it.
+fn state_lead_open(page: &Page) -> bool {
+    page.team.iter().find(|r| r.lead).is_none_or(|r| r.running)
 }
 
 /// What To assign's last press came to, a row under its rows: the rows it took.
@@ -3555,7 +3630,7 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             (
                 format!("Give “{}” to {work_tab}?", work.title),
                 format!("{stage}{hands}{can}"),
-                "Assign",
+                "Give",
                 "",
             )
         }

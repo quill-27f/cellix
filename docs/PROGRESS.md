@@ -3913,3 +3913,57 @@ To assign tests look for their rows under TO ASSIGN, since Now's Next names the 
 to-do. The PTY tests open a role by Open in Claude Code and wait for Now's Doing.
 Unverified: Doing's time on a real long-running assignment; a real lead's tab word
 ("working") from its hooks.
+
+## 2026-12-14 · One Give action for handing out work (#58)
+
+Six names handed out work (Add a To-do, Request work, Schedule work, pin, Assign…, Open N
+sessions), and a to-do couldn't be given to an agent at all outside a harness. Built from the
+approved board (`GiveSplit`, option A; `GiveMenu` was turned down): one split button, **Give to
+<who>** and a **▾**, wherever work is handed out. One press gives it to the default: with the
+harness's lead running, the lead; otherwise the Default agent (else the agent in the side
+pane, else the first installed), to its open tab where one is free and to a new one where
+not. The ▾'s menu lists OPEN TABS (each agent tab, free, working or needs you), NEW (each
+agent installed) and, with a harness approved, HARNESS (the lead, which picks the role, and
+each role of its own with whether its tab is free). It stands on the To-dos list's row under
+the pointer (a to-do with nothing under it, still to do), in the to-do dialog's foot, as the
+one filled button beside a quiet Save, with a new **Owner** field (you or an agent's open tab,
+kept on Save, the agent's name once given; `cellix todo owner N NAME`, a new `owner` line in
+the to-do log that an older Cellix skips), on Manage harness's To assign rows in place of
+Assign… (one press as Assign gave it, the first ready filled unless Now has its own button;
+the foot's button now says Give), and as a Compass recommendation's one main action (More
+holds Add as a to-do, Not now, Not useful and Discuss; the bar's Request/Schedule selected
+read Add as to-dos). Giving to a tab sends it the to-do's number, title and description,
+then how to mark it done, as the person's own message through the team (as Assign tells
+the lead); to a new agent, the same as its first prompt; either way the to-do is marked in
+progress with that tab as its owner and the status bar says so. Giving to the harness pins
+it to the approved revision where it isn't (the person never sees the word) and asks in
+Manage harness's foot, as To assign always has, so 0.36.0's rules hold (in order, refusing
+blocked work, what came of it said under To assign). The giving is one function,
+`App::give` in `app/give.rs`, for the harness fan-out branch to extend; harness internals
+are untouched but for `manage::read`'s `doing`. 'Pin' is gone from the interface: To assign's
+empty line says to give the lead a to-do from To-dos. Old harness files with pins are read
+as before; `cellix harness pin` stays for agents.
+
+Where the board doesn't map one-to-one: on the To-dos list the row keeps its + and × after
+Give, and in a narrow sidebar Give says "Give" alone; the Owner field has no person mark
+(the app has no such icon); the dialog's Give says "Give" alone where its foot is narrow.
+Tests: `a_to_do_is_given_to_an_open_tab_and_to_a_new_agent_from_its_row`,
+`the_to_do_dialog_has_an_owner_and_gives_from_its_foot`,
+`to_assigns_give_offers_the_harness_and_anyone_else`,
+`a_recommendation_is_given_to_an_agent_from_its_one_button`,
+`an_owner_set_later_is_kept_through_a_replay`. Changed for the new words, not weakened: the
+To assign tests press Give where they pressed Assign…, and the foot's Give where it was
+Assign; the Brief tests look for Give and Add as to-dos; the PTY tests click Give.
+The ui-expert's review of the renders: the split is one chip with square inner corners and
+a line of the ground between its parts, as the board's; the mark on a filled Give takes the
+words' ink (an agent's colour on the fill was hard to see); the sidebar's Give no longer
+paints a slab of the wash's colour over the row's cells; the sidebar's and a narrow
+dialog's Give says "Give" with the agent's mark; To assign's Give names a tab of the lead's
+agent ("Give to Codex") while the lead's own tab isn't open, since that's who the question
+after names; To assign's Give stays quiet while the foot asks. Left from the review: More on a
+recommendation is still a quiet chip beside Give, not the board's ghost at the row's end;
+the expanded row's buttons stand a column apart, as the Brief's always have; the Owner box has
+no person mark (the app has no such icon); the row's + is the list's own. A recommendation
+not yet a to-do is given once Compass has made it one, as Add as a to-do makes it.
+Unverified: a real Claude Code or Codex taking a given to-do from its prompt; Give on a
+recommendation of a project that isn't the open workspace says to open it as one.

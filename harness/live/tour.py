@@ -2976,10 +2976,10 @@ def approved_brief_scene(scratch, brief):
     # Manage harness with nothing pinned yet: Team says to tell the lead what to do once it's
     # open, and To assign that pinned to-dos show there to assign.
     manage = [*command("Harness: Manage project"), ["until", "Manage warehouse"], ["until", "HOW IT'S GOING"]]
-    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "None pinned yet"]],
-          cwd=root, size="150x44", expect="None pinned yet")
-    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "None pinned yet"]],
-          cwd=root, size="72x44", expect="None pinned yet")
+    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "Nothing to give out yet"]],
+          cwd=root, size="150x44", expect="Nothing to give out yet")
+    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "Nothing to give out yet"]],
+          cwd=root, size="72x44", expect="Nothing to give out yet")
     # A to-do pinned to the approved revision, for Manage harness's To assign. Written as
     # `cellix todo add` writes it: the project isn't a repository for the CLI to find.
     with open(os.path.join(root, ".cellix", "todos.jsonl"), "a") as log:
@@ -3027,7 +3027,7 @@ def approved_brief_scene(scratch, brief):
         os.chmod(f"{tools}/{program}", 0o755)
     shoot("269-manage-harness-assign-ask",
           [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
-           ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
            ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
           expect="Give “Reconcile")
@@ -3043,8 +3043,8 @@ def approved_brief_scene(scratch, brief):
         os.chmod(f"{told}/{program}", 0o755)
     shoot("297-manage-harness-assigned",
           [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
-           ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
-           ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
+           ["click", *FOOT("Give")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{told}:{os.environ['PATH']}"},
           expect="Gave “Reconcile")
     # Start the lead with a Codex that can't say how it's signed in: the lead doesn't start,
@@ -3086,8 +3086,8 @@ def approved_brief_scene(scratch, brief):
     confirm(["approve"], "approve")
     for scene, size in [("252-compass-schedule-work", "155x46"), ("253-compass-schedule-narrow", "100x40")]:
         shoot(scene, [*brief, ["until", "Approved objective"], ["wheel", *ON("Project brief"), 20],
-                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Schedule selected"]],
-              cwd=root, size=size, expect="Schedule work")
+                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Add as to-dos"]],
+              cwd=root, size=size, expect="Give to")
 
 
 def agents_roles(binary, scratch, code_file, note_file):
@@ -4888,6 +4888,15 @@ with tempfile.TemporaryDirectory() as made:
     shoot("161-todos-drawer", [*LIST_AGENTS, *command("Show To-dos"), ["wait", 0.5]], CODE_FILE,
           size="100x30", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
+    # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
+    # and with a harness its lead and roles (to-do #58).
+    seed_todos()
+    shoot("160-todos-give", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
+                             ["until", "Give"], ["wait", 0.4]], CODE_FILE, cellix=True, expect="Give")
+    seed_todos()
+    shoot("160-todos-give-menu", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
+                                  ["until", "Give"], ["click", *ON("▾", 1, 0, -1)], ["until", "NEW"], ["wait", 0.4]],
+          CODE_FILE, cellix=True, expect="NEW")
     seed_todos()
     shoot("163-todos-light", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE, cellix=True,
           background="eff1f5")

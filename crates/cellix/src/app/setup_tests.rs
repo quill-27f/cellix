@@ -1114,13 +1114,13 @@ fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinn
         "Starts Claude Code, then the other roles.",
         "Nothing waiting to be given out",
         "TO ASSIGN",
-        "None pinned yet. You or the lead pin to-dos to assign here.",
+        "Nothing to give out yet. Give the lead a to-do from To-dos",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     assert!(!text.contains("Running"), "no lead is open: {text}");
     assert!(!text.contains("pins work here"), "{text}");
-    assert!(!text.contains("[Assign…]"), "{text}");
+    assert!(!text.contains("[Give to"), "{text}");
     // The lead pins a to-do from its tab, as its role tells it to.
     let task =
         cellix_review::todos::add(&root, "Calibrate the scale", "lead", "lead", None, "").unwrap();
@@ -1133,7 +1133,7 @@ fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinn
     for words in [
         "TO ASSIGN",
         "Calibrate the scale",
-        "[Assign…]",
+        "[Give to",
         // Now says it's next, and what it waits for.
         "#1 Calibrate the scale · waits for the lead",
     ] {
@@ -1209,7 +1209,7 @@ fn a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do() {
     let text = screen(&app).text();
     for words in [
         "Starts Claude Code, then the other roles.",
-        "None pinned yet. You or the lead pin to-dos to assign here.",
+        "Nothing to give out yet. Give the lead a to-do from To-dos",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
@@ -1278,15 +1278,15 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
     stand_in(&mut app, dir.path(), "agent");
     app.run(Command::ManageProjectHarness);
     let text = screen(&app).text();
-    for words in ["TO ASSIGN", "Calibrate the scale", "[Assign…]"] {
+    for words in ["TO ASSIGN", "Calibrate the scale", "[Give to"] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    // Who takes it: the lead's agent, as Team shows it.
+    // Who takes it: the lead, as its Give says.
     let grid = screen(&app);
     let row = grid.row_text(place_after(&grid, "TO ASSIGN", "Calibrate the scale").1);
-    assert!(row.contains("Claude Code"), "{row}");
+    assert!(row.contains("[Give to Claude Code ▾]"), "{row}");
     // Nobody leads yet: starting the lead records who does.
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
     assert!(
         text.contains("Start the lead first: starting it records"),
@@ -1312,7 +1312,7 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
         .unwrap();
     }
     app.run(Command::ManageProjectHarness);
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
     assert!(text.contains("Start the lead first: Claude Code"), "{text}");
     assert!(app.setup_page.as_ref().unwrap().ask.is_none());
@@ -1321,7 +1321,7 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
     click(&mut app, (x + 1, y));
     assert_eq!(app.dock.sessions.len(), 1);
     let name = app.dock.sessions[0].called().unwrap().to_string();
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
     // The tab as the person knows it, not the name Cellix gave it.
     assert!(
@@ -1391,7 +1391,7 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
     let (_, first) = place_after(&grid, "TO ASSIGN", "#1 Merge the finished milestone");
     let (_, second) = place_after(&grid, "TO ASSIGN", "#2 Build the next milestone");
     assert_eq!(second, first + 1, "in the order made:\n{}", grid.text());
-    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Merge", "[Assign…]");
+    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Merge", "[Give to");
     // Nobody leads yet: said under the rows, not at the page's top.
     click(&mut app, (x + 1, y));
     let grid = screen(&app);
@@ -1419,7 +1419,7 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
     let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
     click(&mut app, (x + 1, y));
     // The top row's Assign… asks about #1, the work it stands beside.
-    let (x, y) = on_row_after(&screen(&app), "TO ASSIGN", "#1 Merge", "[Assign…]");
+    let (x, y) = on_row_after(&screen(&app), "TO ASSIGN", "#1 Merge", "[Give to");
     click(&mut app, (x + 1, y));
     let text = screen(&app).text();
     assert!(
@@ -1428,7 +1428,7 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
     );
     // Refused (the stand-in isn't a session the broker holds): the question goes, and why is
     // said under the rows, as a problem.
-    press(&mut app, "[Assign]");
+    press(&mut app, "[Give]");
     let page = app.setup_page.as_ref().unwrap();
     assert!(page.ask.is_none(), "the question went");
     let (said, problem) = page.work_note.clone().unwrap();
@@ -1486,7 +1486,7 @@ fn manage_harness_says_things_in_plain_words() {
     app.run(Command::ManageProjectHarness);
     let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
     click(&mut app, (x + 1, y));
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     unfold(&mut app);
     let text = screen(&app).text();
     for words in [
@@ -1555,17 +1555,17 @@ fn to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then() {
         "after what it waits on:\n{}",
         grid.text()
     );
-    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Build", "[Assign…]");
+    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Build", "[Give to");
     click(&mut app, (x + 1, y));
     let page = app.setup_page.as_ref().unwrap();
     assert!(page.ask.is_none(), "not asked about");
     let text = screen(&app).text();
     assert!(
-        text.contains("#1 waits on #2, not done yet. Assign that first"),
+        text.contains("#1 waits on #2, not done yet. Give that first"),
         "{text}"
     );
     // What it waits on goes on as before.
-    let (x, y) = on_row_after(&screen(&app), "TO ASSIGN", "#2 Merge", "[Assign…]");
+    let (x, y) = on_row_after(&screen(&app), "TO ASSIGN", "#2 Merge", "[Give to");
     click(&mut app, (x + 1, y));
     assert!(
         screen(&app).text().contains("Start the lead first"),
@@ -1703,7 +1703,7 @@ fn manage_harness_says_what_goes_on_now_and_the_one_press_next() {
     // Start the lead is the page's one filled button.
     let (x, y) = place(&grid, "Start the lead]");
     assert_eq!(grid.cell(x, y).style.fg, app.theme.button_text);
-    for quiet in ["[Close]", "[Assign…]"] {
+    for quiet in ["[Close]", "[Give to"] {
         let (x, y) = place(&grid, quiet);
         assert_ne!(
             grid.cell(x + 1, y).style.fg,
@@ -1769,4 +1769,88 @@ fn manage_harness_says_what_goes_on_now_and_the_one_press_next() {
         text.contains("Pause, who leads, agents it can use"),
         "{text}"
     );
+}
+
+/// To assign's rows carry Give: one press asks in the foot as Assign… did, to the session the
+/// harness picks; its ▾ offers the harness's lead, which picks the role, a new agent of each
+/// kind installed, and the tabs open, and the lead picked there asks the same question.
+#[cfg(unix)]
+#[test]
+fn to_assigns_give_offers_the_harness_and_anyone_else() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let (x, y) = on_row(&screen(&app), "Tester", "[Open in Claude Code]");
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let (_, row) = place_after(&grid, "TO ASSIGN", "#1 Calibrate the scale");
+    let text = grid.row_text(row);
+    assert!(text.contains("[Give to Claude Code ▾]"), "{text}");
+    assert!(!grid.text().contains("Assign…"), "{}", grid.text());
+    let lower = grid.text().to_lowercase();
+    assert!(
+        !lower.contains(" pin"),
+        "no pin on screen:\n{}",
+        grid.text()
+    );
+    // Its ▾: the harness's lead, new agents, the open tab.
+    let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Calibrate", "▾]");
+    click(&mut app, (x, y));
+    let crate::app::Overlay::Menu(menu) = &app.overlay else {
+        panic!("no menu:\n{}", screen(&app).text());
+    };
+    let labels = menu.labels();
+    for words in ["Open tabs", "New", "Codex", "Harness", "The lead"] {
+        assert!(labels.iter().any(|l| l == words), "{words:?}: {labels:?}");
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("picks the role"), "{text}");
+    // The lead, picked there: asked in the foot as the one press asks.
+    let grid = screen(&app);
+    let y = (0..grid.height())
+        .rfind(|y| grid.row_text(*y).contains("picks the role"))
+        .unwrap();
+    let text = grid.row_text(y);
+    let x = text[..text.find("The lead").unwrap()].chars().count() as u16;
+    click(&mut app, (x + 1, y));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Give “Calibrate the scale” to the Tester tab?"),
+        "{text}"
+    );
+    assert!(text.contains("[Give]"), "{text}");
 }

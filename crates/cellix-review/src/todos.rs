@@ -231,6 +231,9 @@ pub enum Event {
         id: String,
         priority: Priority,
     },
+    /// Who answers for an item changed: "you", or the agent it was given to, by its tab's
+    /// name. A Cellix from before owners could change skips the line.
+    Owner { at: u64, id: String, owner: String },
     /// The numbers a log from before them was given as it was read, written back once so
     /// they're the log's own. A Cellix from before numbers skips the line, as it skips any
     /// it can't read.
@@ -285,6 +288,7 @@ impl Event {
             | Event::Clear { at }
             | Event::Number { at, .. }
             | Event::Priority { at, .. }
+            | Event::Owner { at, .. }
             | Event::Replace { at, .. } => *at,
         }
     }
@@ -573,6 +577,11 @@ fn apply(
         Event::Priority { id, priority, .. } => {
             if let Some(&at) = ids.get(id.as_str()) {
                 items[at].priority = *priority;
+            }
+        }
+        Event::Owner { id, owner, .. } => {
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].owner = clip(owner);
             }
         }
         Event::Number { numbers, .. } => {
@@ -1101,6 +1110,19 @@ pub fn prioritize(root: &Path, id: &str, priority: Priority) -> io::Result<()> {
             at: now(),
             id: id.to_string(),
             priority,
+        },
+    )
+}
+
+/// Says who answers for a to-do: "you", or the agent it's given to, by its tab's name.
+pub fn own(root: &Path, id: &str, owner: &str) -> io::Result<()> {
+    let owner = owner.trim();
+    record(
+        root,
+        &Event::Owner {
+            at: now(),
+            id: id.to_string(),
+            owner: clip(if owner.is_empty() { YOU } else { owner }),
         },
     )
 }
@@ -1900,5 +1922,20 @@ mod tests {
         assert_eq!(Priority::parse("High"), Some(Priority::High));
         assert_eq!(Priority::parse("soon"), None);
         assert!(items.iter().all(|item| item.kept));
+    }
+
+    /// Who answers for a to-do changes with an `owner` line, kept as the log is read again,
+    /// and an empty one says it's the person's.
+    #[test]
+    fn an_owner_set_later_is_kept_through_a_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let id = add(root, "Export the ledger", YOU, YOU, None, "").unwrap();
+        own(root, &id, "Claude Code 1").unwrap();
+        let item = list(root).into_iter().find(|i| i.id == id).unwrap();
+        assert_eq!(item.owner, "Claude Code 1");
+        own(root, &id, " ").unwrap();
+        let item = list(root).into_iter().find(|i| i.id == id).unwrap();
+        assert_eq!(item.owner, YOU);
     }
 }
