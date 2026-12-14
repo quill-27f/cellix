@@ -1,0 +1,965 @@
+//! A workspace's server: the process that holds a workspace's `App`, with everything the
+//! workspace is (agents, open files and unsaved edits, comments, Review, Compass), while
+//! clients attach and detach as tmux clients do: terminal windows and Desktop tabs, each
+//! with a view of its own at its own size (docs/plans/server-client.md).
+//!
+//! `Core` is the server's work without its transport: it takes each client's messages under
+//! that client's view, polls and ticks the `App` once for the workspace, and per client draws
+//! a grid and sends the change from the last one it sent, no faster than the client takes
+//! them.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use cellix_input::{Command, Event};
+use cellix_render::{Grid, Rgb};
+use cellix_wire::{
+    ByeReason, Caps, ClientKind, ClientMsg, Dropped, Hello, NotifyKind, Paste, Pointer, QuitResult,
+    RefuseReason, Refused, ServerConn, ServerMsg, Summary, ViewFacts, Welcome, WireCommand, grid,
+    ledger,
+};
+
+use crate::App;
+use crate::app::view::{Outgoing, ViewId};
+
+pub mod input;
+
+/// Frames a client may have unacknowledged; with this many out it's only marked as wanting
+/// one, and is drawn for as it is when an ack comes.
+const IN_FLIGHT: u64 = 3;
+/// The least time between two frames for one client, unless the second is a key's echo.
+const FRAME_GAP: Duration = Duration::from_millis(16);
+/// The workspace's tick: the disk look, timers, what waits.
+const TICK: Duration = Duration::from_millis(500);
+/// The least time between two summaries.
+const SUMMARY_GAP: Duration = Duration::from_millis(500);
+/// How long a connection has to say who it is.
+const GREETING_TIME: Duration = Duration::from_secs(10);
+/// How long a refused connection is kept, for the `Shutdown` that may follow its `Hello`.
+const REFUSED_TIME: Duration = Duration::from_secs(2);
+/// How long with no client before the language servers are stopped.
+const REST_AFTER: Duration = Duration::from_secs(600);
+/// How often a loop looks while something in the App is timed from a moment just past.
+const POLL: Duration = Duration::from_millis(50);
+
+/// What `Core::step` says: when it wants to step again at the latest, and whether it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub next: Option<Instant>,
+    pub ended: bool,
+}
+
+/// The protocol's major this server claims: its own, or for a test another
+/// (`CELLIX_WIRE_MAJOR_FOR_TEST`), to stand for a server of another version.
+fn major() -> u16 {
+    std::env::var("CELLIX_WIRE_MAJOR_FOR_TEST")
+        .ok()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(cellix_wire::MAJOR)
+}
+
+/// A new identity, where the App isn't attached to a route that has one.
+fn new_runtime() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::with_capacity(32);
+    for n in 0..2u64 {
+        let mut hash = std::collections::hash_map::RandomState::new().build_hasher();
+        hash.write_u64(n);
+        hash.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+        );
+        hash.write_u32(std::process::id());
+        out.push_str(&format!("{:016x}", hash.finish()));
+    }
+    out
+}
+
+/// A connection that hasn't said who it is, or was refused and may yet ask the server to
+/// step down.
+struct Greeting {
+    conn: ServerConn,
+    since: Instant,
+    refused: bool,
+}
+
+/// What the server keeps for one attached client.
+struct Client {
+    conn: ServerConn,
+    view: ViewId,
+    kind: ClientKind,
+    caps: Caps,
+    /// The grid it holds: the last one sent, with the number of the frame that made it.
+    sender: grid::Sender,
+    facts: Option<ViewFacts>,
+    acked: u64,
+    sent: ledger::Sent,
+    /// Something changed since the last frame drawn for it.
+    stale: bool,
+    /// Its last input was a key, whose echo goes at once.
+    echo: bool,
+    last_frame: Option<Instant>,
+    summary: Option<Summary>,
+    summary_at: Option<Instant>,
+    disconnected: bool,
+    pointer: Option<Pointer>,
+    /// Its window is in front of the person.
+    focused: bool,
+    /// It asked to quit: its own quit's result is in its summaries.
+    quit: QuitResult,
+    /// Clipboard reads asked of it, for their numbers.
+    reads: u32,
+}
+
+impl Client {
+    fn in_flight(&self) -> u64 {
+        self.sender.seq().saturating_sub(self.acked)
+    }
+
+    fn send(&mut self, msg: &ServerMsg) -> bool {
+        self.disconnected |= self.conn.send(msg).is_err();
+        !self.disconnected
+    }
+}
+
+/// A workspace's server, with no transport of its own: what it says goes on each client's
+/// connection, and `step` does everything that's due.
+pub struct Core {
+    app: App,
+    server: Option<cellix_agent::Server>,
+    root: PathBuf,
+    runtime: String,
+    greetings: Vec<Greeting>,
+    clients: Vec<Client>,
+    tick_at: Instant,
+    /// The App's tick mark when its state was last kept, and frames last drawn.
+    kept_mark: Option<u64>,
+    drawn_mark: Option<u64>,
+    /// Since when no client has been attached, and whether the language servers rest.
+    alone_since: Option<Instant>,
+    resting: bool,
+    /// Why it ended, once it has.
+    ended: Option<ByeReason>,
+    /// Connections and clients, shared with whatever hands connections over, which counts
+    /// one as it comes: the folder's route, which lives while any is attached.
+    count: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+impl Core {
+    /// A server for `app`, answering what reaches it through `server`: the folder's route,
+    /// attached to in-process, or a socket of its own.
+    pub fn new(mut app: App, server: Option<cellix_agent::Server>) -> Core {
+        let root = app.workspace.root().to_path_buf();
+        #[cfg(unix)]
+        let runtime = server
+            .as_ref()
+            .and_then(cellix_agent::Server::runtime)
+            .map(str::to_string);
+        #[cfg(not(unix))]
+        let runtime: Option<String> = None;
+        // Drawn for clients, whose windows aren't this process's: nothing here blinks.
+        app.view.in_front = true;
+        Core {
+            app,
+            server,
+            root,
+            runtime: runtime.unwrap_or_else(new_runtime),
+            greetings: Vec::new(),
+            clients: Vec::new(),
+            tick_at: Instant::now() + TICK,
+            kept_mark: None,
+            drawn_mark: None,
+            alone_since: Some(Instant::now()),
+            resting: false,
+            ended: None,
+            count: None,
+        }
+    }
+
+    /// Has the server count its connections in `count` as they go; whatever hands them over
+    /// counts each as it comes.
+    pub fn count_in(&mut self, count: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        self.count = Some(count);
+    }
+
+    fn uncount(&self) {
+        if let Some(count) = &self.count {
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut now = count.load(SeqCst);
+            while now > 0 {
+                match count.compare_exchange(now, now - 1, SeqCst, SeqCst) {
+                    Ok(_) => break,
+                    Err(was) => now = was,
+                }
+            }
+        }
+    }
+
+    pub fn app(&self) -> &App {
+        &self.app
+    }
+
+    pub fn app_mut(&mut self) -> &mut App {
+        &mut self.app
+    }
+
+    /// The server's identity for its lifetime.
+    pub fn runtime(&self) -> &str {
+        &self.runtime
+    }
+
+    /// Clients attached.
+    pub fn clients(&self) -> usize {
+        self.clients.len()
+    }
+
+    /// Whether anything in the workspace runs that a server ending would end or leave: a
+    /// session in its side pane.
+    pub fn running(&self) -> bool {
+        self.app.has_session()
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    /// Takes a client's connection: its `Hello` is answered as soon as it has come, here if
+    /// it has already.
+    pub fn connect(&mut self, conn: ServerConn) -> io::Result<()> {
+        if self.ended.is_some() {
+            self.uncount();
+            return Err(io::Error::other("the workspace's server has ended"));
+        }
+        self.greetings.push(Greeting {
+            conn,
+            since: Instant::now(),
+            refused: false,
+        });
+        self.greet(Instant::now());
+        Ok(())
+    }
+
+    /// Does everything that's due at `now`, and says when it next wants to.
+    pub fn step(&mut self, now: Instant) -> Step {
+        if self.ended.is_none() {
+            self.greet(now);
+            self.hear();
+            self.drop_gone();
+        }
+        if self.ended.is_some() {
+            return Step {
+                next: None,
+                ended: true,
+            };
+        }
+        let mut changed = self.serve();
+        if now >= self.tick_at {
+            self.tick_at = now + TICK;
+            let sizing = self.app.sizing_view();
+            self.app.with_view(sizing, |app| app.handle(Event::Tick));
+            let mark = self.app.tick_mark();
+            if self.kept_mark != Some(mark) {
+                self.kept_mark = Some(mark);
+                self.app.keep_now();
+            }
+            changed |= self.drawn_mark != Some(mark);
+        }
+        if changed {
+            self.stale_all();
+        }
+        self.settle_quit(now);
+        if self.ended.is_some() {
+            return Step {
+                next: None,
+                ended: true,
+            };
+        }
+        self.relay();
+        self.notify();
+        self.rest(now);
+        let mut next = self.tick_at;
+        for index in 0..self.clients.len() {
+            if let Some(at) = self.draw_for(index, now) {
+                next = next.min(at);
+            }
+        }
+        if let Some(at) = self.summarize(now) {
+            next = next.min(at);
+        }
+        self.drop_gone();
+        if self.app.soon() {
+            next = next.min(now + POLL);
+        }
+        if let Some(at) = self.app.update_deadline() {
+            next = next.min(at);
+        }
+        Step {
+            next: Some(next),
+            ended: false,
+        }
+    }
+
+    /// Ends the server: the workspace's state is written, every client is told why, and its
+    /// sessions are ended unless `keep_sessions`, which run on in their hosts for the next
+    /// server to watch.
+    pub fn shutdown(&mut self, keep_sessions: bool, reason: ByeReason) {
+        if self.ended.is_some() {
+            return;
+        }
+        if !keep_sessions {
+            self.app.stop_sessions();
+        }
+        self.end(reason);
+    }
+
+    fn end(&mut self, reason: ByeReason) {
+        if self.ended.is_some() {
+            return;
+        }
+        self.ended = Some(reason);
+        // Kept as a hang-up keeps them: tabs, unsaved edits and comments.
+        let _ = self.app.finish();
+        let bye = ServerMsg::Bye { reason };
+        for client in &mut self.clients {
+            client.send(&bye);
+        }
+        for greeting in &mut self.greetings {
+            greeting.conn.send(&bye).ok();
+        }
+        for _ in 0..self.clients.len() + self.greetings.len() {
+            self.uncount();
+        }
+        self.clients.clear();
+        self.greetings.clear();
+        drop(self.app.ide.take());
+        // The App's link to the folder's route goes, so nothing more is passed to it.
+        drop(self.server.take());
+    }
+
+    /// Answers each connection's `Hello`, and takes a `Shutdown` from any, refused or not:
+    /// any two Cellixes can ask the other to step down.
+    fn greet(&mut self, now: Instant) {
+        let mut index = 0;
+        while index < self.greetings.len() {
+            let mut attached = None;
+            let mut shutdown = None;
+            {
+                let greeting = &mut self.greetings[index];
+                while let Some(msg) = greeting.conn.try_recv() {
+                    match msg {
+                        ClientMsg::Hello(hello) if !greeting.refused => {
+                            match answer(&hello, &self.runtime) {
+                                Ok(welcome) => {
+                                    attached = Some((hello, welcome));
+                                    break;
+                                }
+                                Err(refused) => {
+                                    let _ = greeting.conn.send(&ServerMsg::Refused(refused));
+                                    greeting.refused = true;
+                                    greeting.since = now;
+                                }
+                            }
+                        }
+                        ClientMsg::Shutdown { keep_sessions } => {
+                            shutdown = Some(keep_sessions);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(keep) = shutdown {
+                self.shutdown(
+                    keep,
+                    if keep {
+                        ByeReason::Upgrading
+                    } else {
+                        ByeReason::Shutdown
+                    },
+                );
+                return;
+            }
+            if let Some((hello, welcome)) = attached {
+                let greeting = self.greetings.remove(index);
+                self.attach(greeting.conn, hello, welcome);
+                continue;
+            }
+            let greeting = &self.greetings[index];
+            let wait = if greeting.refused {
+                REFUSED_TIME
+            } else {
+                GREETING_TIME
+            };
+            if greeting.conn.closed() || now.saturating_duration_since(greeting.since) > wait {
+                self.greetings.remove(index);
+                self.uncount();
+                continue;
+            }
+            index += 1;
+        }
+    }
+
+    /// A client said who it is and may talk: it's given a view of its own, at its size.
+    fn attach(&mut self, mut conn: ServerConn, hello: Hello, mut welcome: Welcome) {
+        conn.set_deflate(hello.display.link == cellix_wire::Link::Remote);
+        let previous = self.app.sizing_view();
+        let view = self.app.add_view(&hello.display);
+        welcome.view = view;
+        welcome.folder = self.root.display().to_string();
+        // Then the workspace's display settings, which a client elsewhere can't read: it lays
+        // itself out by them and says its size again.
+        let settings = ServerMsg::Display(self.app.display_settings());
+        if conn.send(&ServerMsg::Welcome(welcome)).is_err() || conn.send(&settings).is_err() {
+            self.app.remove_view(view);
+            self.uncount();
+            return;
+        }
+        // An App always has one view, even when nobody is attached. Replace that
+        // placeholder only once the first client has received its greeting.
+        if self.clients.is_empty() {
+            self.app.remove_view(previous);
+        }
+        if self.resting {
+            self.resting = false;
+            self.app.wake_language_servers();
+        }
+        self.alone_since = None;
+        self.clients.push(Client {
+            conn,
+            view,
+            kind: hello.client,
+            caps: hello.caps,
+            sender: grid::Sender::new(),
+            facts: None,
+            acked: 0,
+            sent: ledger::Sent::new(hello.display.link),
+            stale: true,
+            echo: true,
+            last_frame: None,
+            summary: None,
+            summary_at: None,
+            disconnected: false,
+            pointer: None,
+            focused: true,
+            quit: QuitResult::Idle,
+            reads: 0,
+        });
+    }
+
+    /// Takes what each client sent, in the order it came, under its own view.
+    fn hear(&mut self) {
+        for index in 0..self.clients.len() {
+            while !self.clients[index].disconnected
+                && let Some(msg) = self.clients[index].conn.try_recv()
+            {
+                self.take(index, msg);
+                if self.ended.is_some() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Lets go of clients whose connections closed.
+    fn drop_gone(&mut self) {
+        let mut index = 0;
+        while index < self.clients.len() {
+            if self.clients[index].disconnected || self.clients[index].conn.closed() {
+                let gone = self.clients.remove(index);
+                self.app.remove_view(gone.view);
+                self.uncount();
+                // What's shared may have been laid out for it: the others draw again.
+                self.stale_all();
+            } else {
+                index += 1;
+            }
+        }
+        if self.clients.is_empty() && self.alone_since.is_none() {
+            self.alone_since = Some(Instant::now());
+        }
+    }
+
+    fn stale_all(&mut self) {
+        for client in &mut self.clients {
+            client.stale = true;
+        }
+    }
+
+    fn take(&mut self, index: usize, msg: ClientMsg) {
+        let view = self.clients[index].view;
+        match msg {
+            ClientMsg::Hello(_) | ClientMsg::Unknown => return,
+            ClientMsg::Ack { seq } => {
+                let client = &mut self.clients[index];
+                client.acked = client.acked.max(seq.min(client.sender.seq()));
+                return;
+            }
+            ClientMsg::Redraw => {
+                let client = &mut self.clients[index];
+                client.sender.restart();
+                client.facts = None;
+                client.sent.clear();
+                client.acked = client.sender.seq();
+                client.stale = true;
+                return;
+            }
+            ClientMsg::Shutdown { keep_sessions } => {
+                let reason = if keep_sessions {
+                    ByeReason::Upgrading
+                } else {
+                    ByeReason::Shutdown
+                };
+                self.shutdown(keep_sessions, reason);
+                return;
+            }
+            ClientMsg::Input(input) => {
+                // A test's crash: the server ends at the first input, its sessions running on.
+                if std::env::var_os("CELLIX_SERVER_PANIC_FOR_TEST").is_some() {
+                    panic!("CELLIX_SERVER_PANIC_FOR_TEST");
+                }
+                let size = self.app.with_view(view, |app| app.size());
+                let key = matches!(
+                    input,
+                    cellix_wire::Input::Key { .. } | cellix_wire::Input::Text(_)
+                );
+                for event in input::events(input, size) {
+                    self.app.with_view(view, |app| app.handle(event));
+                }
+                self.clients[index].echo |= key;
+            }
+            ClientMsg::Resize(display) => {
+                self.clients[index]
+                    .conn
+                    .set_deflate(display.link == cellix_wire::Link::Remote);
+                self.app.set_display(view, &display);
+            }
+            ClientMsg::Focus(focused) => {
+                self.clients[index].focused = focused;
+                self.app.with_view(view, |app| {
+                    app.set_window_focused(focused);
+                    if focused {
+                        app.window_returned();
+                    } else {
+                        // Saving on focus change saves as the window is left, as VS Code does.
+                        app.window_left();
+                    }
+                });
+            }
+            ClientMsg::Look { light, background } => {
+                self.app.with_view(view, |app| {
+                    app.follow_terminal_theme(Some(light));
+                    let Rgb(r, g, b) = background;
+                    app.match_terminal_background(Some((r, g, b)));
+                });
+            }
+            ClientMsg::Paste(paste) => self.app.with_view(view, |app| paste_into(app, paste)),
+            ClientMsg::Drop { x, y, items } => {
+                let size = self.app.with_view(view, |app| app.size());
+                let to = cellix_wire::Input::Mouse {
+                    kind: cellix_wire::MouseKind::Move,
+                    x,
+                    y,
+                    mods: cellix_wire::Mods::default(),
+                };
+                self.app.with_view(view, |app| {
+                    for event in input::events(to, size) {
+                        app.handle(event);
+                    }
+                    let mut paths = Vec::new();
+                    let mut files = Vec::new();
+                    for item in items {
+                        match item {
+                            Dropped::Path(path) => paths.push(path),
+                            Dropped::File(file) => files.push(file),
+                            Dropped::Text(text) => app.handle(Event::Paste(text)),
+                        }
+                    }
+                    if !paths.is_empty() {
+                        app.paste_copied_files(paths);
+                    }
+                    if !files.is_empty() {
+                        app.paste_files(files);
+                    }
+                });
+            }
+            ClientMsg::ClipboardAnswer { picture, .. } => {
+                self.app.with_view(view, |app| match picture {
+                    Some(picture) => app.paste_picture(&picture.bytes, &picture.mime),
+                    None => app.clipboard_refused(),
+                });
+            }
+            ClientMsg::Transfer(body) => {
+                self.app.with_view(view, |app| app.transfer_message(&body))
+            }
+            ClientMsg::Chrome(chrome) => self.app.set_chrome(view, &chrome),
+            ClientMsg::Command(command) => self.command(index, command),
+        }
+        // What's shared changed for everyone; each client's own frame shows it.
+        self.stale_all();
+    }
+
+    fn command(&mut self, index: usize, command: WireCommand) {
+        let view = self.clients[index].view;
+        match command {
+            WireCommand::Detach => self.clients[index].disconnected = true,
+            WireCommand::RequestQuit
+            | WireCommand::Quit
+            | WireCommand::KeepRunning
+            | WireCommand::Stop
+            | WireCommand::CloseWorkspace => {
+                // With other clients attached, a quit only lets this one go, asking nothing.
+                if self.clients.len() > 1 {
+                    self.clients[index].quit = QuitResult::Kept;
+                    return;
+                }
+                let keep = !matches!(command, WireCommand::Stop);
+                self.app.closing_workspace = matches!(command, WireCommand::CloseWorkspace);
+                let desktop = self.app.with_view(view, |app| app.view.desktop);
+                let asked = self.app.with_view(view, |app| {
+                    if desktop && matches!(command, WireCommand::KeepRunning | WireCommand::Stop) {
+                        app.request_desktop_quit(keep)
+                    } else {
+                        app.run(Command::Quit);
+                        true
+                    }
+                });
+                self.clients[index].quit = if asked {
+                    QuitResult::Pending
+                } else {
+                    QuitResult::Cancelled
+                };
+            }
+            WireCommand::OpenFile(path) => {
+                let path = self.root.join(path);
+                // Asked for by name, it has the keyboard, as a file named to `cellix` has.
+                self.app.with_view(view, |app| match app.open(&path) {
+                    Ok(()) => app.keep_keys_in_file(),
+                    Err(e) => app.say(format!("Could not open {}: {e}", path.display())),
+                });
+            }
+            WireCommand::Unknown => {}
+            WireCommand::ShowCompass(show) => self
+                .app
+                .with_view(view, |app| app.set_compass_visible(show)),
+            WireCommand::Say(text) => self.app.with_view(view, |app| app.say(text)),
+            WireCommand::LookAtAgent(session) | WireCommand::ShowAgent { session, .. } => {
+                self.app.with_view(view, |app| app.look_at_agent(&session))
+            }
+            WireCommand::Attend(key) => self.app.with_view(view, |app| app.attend(&key)),
+            WireCommand::Dismiss(key) => self.app.inbox.dismiss(&key),
+            WireCommand::Answer { key, allow } => self
+                .app
+                .with_view(view, |app| app.answer_from_list(&key, allow)),
+            WireCommand::ReviveAll => {
+                self.app.with_view(view, App::revive_all);
+            }
+            WireCommand::OpenProjectCompass(root) => self
+                .app
+                .with_view(view, |app| app.open_project_compass(root.into())),
+            WireCommand::ScheduleBrief { revision, ids } => self
+                .app
+                .with_view(view, |app| app.schedule_brief(revision, ids)),
+            // The test window supplies a branch without a repository. In a real
+            // workspace the server reads the branch from the repository itself.
+            WireCommand::SetBranch(_branch) => {
+                #[cfg(test)]
+                self.app.set_branch(&_branch);
+            }
+            WireCommand::Unpoint => self.app.with_view(view, App::unpoint),
+            WireCommand::Run(name) => {
+                if let Some((_, cmd)) = crate::palette::COMMANDS
+                    .iter()
+                    .find(|(label, _)| *label == name)
+                {
+                    self.app.with_view(view, |app| app.run(*cmd));
+                }
+            }
+            WireCommand::OpenWorkspace => self
+                .app
+                .with_view(view, |app| app.run(Command::OpenWorkspace)),
+            WireCommand::SetupProjectHarness => self
+                .app
+                .with_view(view, |app| app.run(Command::SetupProjectHarness)),
+            WireCommand::AdoptProjectHarness => self
+                .app
+                .with_view(view, |app| app.run(Command::AdoptProjectHarness)),
+            WireCommand::ManageProjectHarness => self
+                .app
+                .with_view(view, |app| app.run(Command::ManageProjectHarness)),
+            WireCommand::StartAgent(program) => {
+                self.app.with_view(view, |app| app.open_agent(&program))
+            }
+            WireCommand::ClearFinished => self.app.inbox.clear_finished(),
+            WireCommand::KeepKeysInFile => self.app.with_view(view, App::keep_keys_in_file),
+        }
+    }
+
+    /// Takes what the route passed on: agents' and the CLI's requests, as a window answers
+    /// them, and polls the App. Says whether anything changed.
+    fn serve(&mut self) -> bool {
+        let sizing = self.app.sizing_view();
+        let mut changed = false;
+        let requests: Vec<cellix_agent::Request> = match &self.server {
+            Some(server) => server.requests.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for request in requests {
+            self.app.with_view(sizing, |app| app.serve(request));
+            changed = true;
+        }
+        changed |= self.app.with_view(sizing, App::poll);
+        let (printed, behind) = self.app.take_printed();
+        changed || printed || behind
+    }
+
+    /// Where a quit asked in a client has got to: stopped, the server ends with its sessions;
+    /// kept running, the clients go and the server stays while anything runs.
+    fn settle_quit(&mut self, now: Instant) {
+        let asking = self.app.asking();
+        match self.app.take_quit() {
+            Some(false) => {
+                for client in &mut self.clients {
+                    client.quit = QuitResult::Stopped;
+                }
+                self.summarize(now);
+                self.end(ByeReason::Stopped);
+            }
+            Some(true) => {
+                for client in &mut self.clients {
+                    client.quit = QuitResult::Kept;
+                }
+                self.app.cancel_desktop_quit();
+                let _ = self.app.finish();
+            }
+            None => {
+                for client in &mut self.clients {
+                    if client.quit == QuitResult::Pending && !asking {
+                        client.quit = QuitResult::Cancelled;
+                        self.app.cancel_desktop_quit();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hands each client what goes back to it: a copy, kitty's packets, the pointer's shape,
+    /// a display setting chosen; and what the workspace asks of a client's workspaces, to the
+    /// client that acted last.
+    fn relay(&mut self) {
+        let sizing = self.app.sizing_view();
+        let ask = self.app.take_workspace_ask();
+        let views: Vec<ViewId> = self.clients.iter().map(|client| client.view).collect();
+        let outs: Vec<Outgoing> = (views.into_iter())
+            .map(|view| self.app.take_outgoing(view))
+            .collect();
+        // A display setting chosen in any view is the workspace's: every client hears all of
+        // them as they stand now.
+        let none = cellix_wire::DisplayChange::default();
+        let settings = (outs.iter().any(|out| out.display != none))
+            .then(|| ServerMsg::Display(self.app.display_settings()));
+        for (client, out) in self.clients.iter_mut().zip(outs) {
+            if out.detach {
+                client.quit = QuitResult::Kept;
+            }
+            if let Some(text) = out.clipboard {
+                client.send(&ServerMsg::Clipboard(text));
+            }
+            for packet in out.terminal {
+                if client.kind == ClientKind::Terminal {
+                    client.send(&ServerMsg::Transfer(packet));
+                } else if packet.contains("5522;") && client.caps.clipboard_read {
+                    // Paste from Clipboard's ask for a picture, which Desktop answers itself.
+                    client.reads += 1;
+                    let id = client.reads;
+                    client.send(&ServerMsg::ReadClipboard { id });
+                }
+            }
+            if client.pointer != Some(out.pointer) {
+                client.pointer = Some(out.pointer);
+                client.send(&ServerMsg::Pointer(out.pointer));
+            }
+            if let Some(settings) = &settings {
+                client.send(settings);
+            }
+            if client.view == sizing
+                && let Some(ask) = ask.clone()
+            {
+                client.send(&ServerMsg::Workspace(ask));
+            }
+        }
+    }
+
+    /// News for the person while no client's window is in front: every client hears it and
+    /// shows it as its own system does.
+    fn notify(&mut self) {
+        let fresh = self.app.inbox.take_fresh();
+        if fresh.is_empty() || self.app.settings.notify == Some(false) {
+            return;
+        }
+        if self.clients.iter().any(|c| c.focused) {
+            return;
+        }
+        let title = self
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        for item in fresh {
+            let msg = ServerMsg::Notify {
+                title: title.clone(),
+                body: item.title.clone(),
+                kind: if item.kind.needs_you() {
+                    NotifyKind::NeedsYou
+                } else {
+                    NotifyKind::News
+                },
+            };
+            for client in &mut self.clients {
+                client.send(&msg);
+            }
+        }
+    }
+
+    /// Stops the language servers once no client has been attached for a while: a server
+    /// holding agents with no window needn't hold rust-analyzer as well.
+    fn rest(&mut self, now: Instant) {
+        let alone = self
+            .alone_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= REST_AFTER);
+        if alone && !self.resting {
+            self.resting = true;
+            self.app.rest_language_servers();
+        }
+    }
+
+    /// Draws for one client and sends the change, if it's due and the client can take it.
+    /// Gives when it's due next, if it waits on the pace.
+    fn draw_for(&mut self, index: usize, now: Instant) -> Option<Instant> {
+        let client = &self.clients[index];
+        if !client.stale || client.in_flight() >= IN_FLIGHT {
+            return None;
+        }
+        if !client.echo
+            && let Some(last) = client.last_frame
+            && now < last + FRAME_GAP
+        {
+            return Some(last + FRAME_GAP);
+        }
+        let view = client.view;
+        let mut next = Grid::new(1, 1, cellix_render::Style::default());
+        self.app.draw_view(view, &mut next);
+        let scroll = self
+            .app
+            .with_view(view, App::take_scroll)
+            .map(|(area, rows)| cellix_wire::ScrollHint { area, rows });
+        self.drawn_mark = Some(self.app.tick_mark());
+        let client = &mut self.clients[index];
+        client.stale = false;
+        client.echo = false;
+        let facts = self.app.with_view(view, |app| app.view_facts());
+        if client.facts.as_ref() != Some(&facts) {
+            client.send(&ServerMsg::View(facts.clone()));
+            client.facts = Some(facts);
+        }
+        let (frame, heads) = client.sender.frame(&next, scroll, &mut client.sent)?;
+        let forget = client.sent.take_forget();
+        let mut sent = true;
+        if !forget.is_empty() {
+            sent &= client.send(&ServerMsg::ForgetBitmaps(forget));
+        }
+        for head in heads {
+            sent &= client.send(&ServerMsg::Bitmap(head));
+        }
+        sent &= client.send(&ServerMsg::Frame(frame));
+        if sent {
+            client.last_frame = Some(now);
+        }
+        None
+    }
+
+    /// The workspace's summary, for each client whose last one differs, at most twice a
+    /// second. Gives when the next may go, if one waits.
+    fn summarize(&mut self, now: Instant) -> Option<Instant> {
+        let mut next = None;
+        for client in &mut self.clients {
+            if let Some(at) = client.summary_at
+                && now < at + SUMMARY_GAP
+                && client
+                    .summary
+                    .as_ref()
+                    .is_some_and(|s| s.quit.result == client.quit)
+            {
+                let due = at + SUMMARY_GAP;
+                next = Some(next.map_or(due, |previous: Instant| previous.min(due)));
+                continue;
+            }
+            // The clients age items themselves. Compare at the previous send time,
+            // then report the current ages only if something actually changed.
+            let update = self.app.with_view(client.view, |app| {
+                if let Some(at) = client.summary_at {
+                    let mut previous = app.summary_at(at);
+                    previous.quit.result = client.quit;
+                    if client.summary.as_ref() == Some(&previous) {
+                        return None;
+                    }
+                }
+                let mut own = app.summary_at(now);
+                own.quit.result = client.quit;
+                Some(own)
+            });
+            if let Some(summary) = update {
+                client.send(&ServerMsg::Summary(summary.clone()));
+                client.summary = Some(summary);
+                client.summary_at = Some(now);
+            }
+        }
+        next
+    }
+}
+
+/// Whether a client may attach, by its `Hello`: the same major, and this server if it asked
+/// for one by its identity.
+fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
+    let major = major();
+    let refuse = |reason| Refused {
+        reason,
+        major,
+        minor: cellix_wire::MINOR,
+        version: env!("CARGO_PKG_VERSION").into(),
+    };
+    if hello.major < major {
+        return Err(refuse(RefuseReason::TooOld));
+    }
+    if hello.major > major {
+        return Err(refuse(RefuseReason::TooNew));
+    }
+    if hello
+        .runtime
+        .as_deref()
+        .is_some_and(|asked| asked != runtime)
+    {
+        return Err(refuse(RefuseReason::WrongRuntime));
+    }
+    Ok(Welcome {
+        major,
+        minor: cellix_wire::MINOR,
+        version: env!("CARGO_PKG_VERSION").into(),
+        runtime: runtime.to_string(),
+        view: 0,
+        folder: String::new(),
+    })
+}
+
+fn paste_into(app: &mut App, paste: Paste) {
+    match paste {
+        Paste::Text(text) => app.handle(Event::Paste(text)),
+        Paste::Picture(picture) => app.paste_picture(&picture.bytes, &picture.mime),
+        Paste::Files(files) => app.paste_files(files),
+        Paste::Paths(paths) => app.paste_copied_files(paths),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -209,6 +209,8 @@ impl Message for ServerMsg {
 
 /// One end of a connection: a socket, a child's stdio, or a `Pipe`'s end.
 pub trait Conn<Out, In> {
+    /// Select compression for outgoing messages once the greeting identifies the link.
+    fn set_deflate(&mut self, deflate: bool);
     /// Sends a message, and the bytes that go after it if it has any (a bitmap's).
     fn send(&mut self, msg: &Out) -> io::Result<()>;
     /// Sends raw bytes as a frame of their own.

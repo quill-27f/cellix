@@ -4302,3 +4302,10 @@ given out, which Doing then lists one after the other.
 - The merge tour showed the ring touching the tail of “High”. On a 50 px row the ring was 25.4 px tall for a 37 px line. The selected segment now reaches the normal control height. Clear the editor's caret before drawing the form so only a focused field can place one.
 - Extended the priority and keyboard deletion tests. Both failed on the old form. Reviewed the dark, light, narrow, scrolling, heading and deletion scenes. The air baseline records only reviewed overlaps from the minimap, background content behind menus and dialogs, and the narrow dialog corners. Removed the old priority findings.
 - Real terminal windows remain unchecked. Next is the workspace server core.
+
+## 2026-12-14 · One workspace core for multiple clients (#78, B2 step 1)
+
+- Connected the server core to the real views, frame sender and bitmap ledger. It drains route requests, polls and ticks the workspace, relays per-window messages and limits each client's outstanding frames independently. The greeting sets compression and sends all display settings before drawing.
+- OpenFile resolves relative names in the workspace. Ctrl+Q, palette Quit and a quit request let just that client go when another remains. A last client sees the save question and receives its quit result before goodbye.
+- All 13 focused tests passed through the server and its input adapter. The idle inbox test first caught summaries sent just because an item got older. Comparing at the previous send time stopped those updates.
+- The tests use in-process connections. Next is the headless loop and signal handling, followed by the socket route, stdio bridge and process tests.

@@ -12121,5 +12121,82 @@
     "title": "An unchanged view sends no data and the next change uses the last sent frame until a whole redraw is requested",
     "test": "an_idle_view_sends_no_frame_until_it_changes_or_restarts",
     "passes": true
+  },
+  {
+    "id": "server-hello",
+    "milestone": 16,
+    "title": "A client receives the workspace identity, display settings and an exact copy of its own grid",
+    "test": "a_client_is_welcomed_and_holds_the_grid_drawn_for_it",
+    "passes": true
+  },
+  {
+    "id": "server-keys",
+    "milestone": 16,
+    "title": "A key echoes to its client immediately even within the frame interval",
+    "test": "a_key_from_a_client_comes_back_in_its_next_frame",
+    "passes": true
+  },
+  {
+    "id": "server-flow",
+    "milestone": 16,
+    "title": "A slow client holds at most three unacknowledged frames and catches up to the latest state",
+    "test": "no_more_than_three_frames_go_unacknowledged",
+    "passes": true
+  },
+  {
+    "id": "server-idle",
+    "milestone": 16,
+    "title": "An idle workspace sends no updates",
+    "test": "an_idle_workspace_sends_nothing",
+    "passes": true
+  },
+  {
+    "id": "server-inbox",
+    "milestone": 16,
+    "title": "An inbox item aging sends no summary and dismissing it sends the change",
+    "test": "the_age_of_an_inbox_item_alone_sends_no_summary",
+    "passes": true
+  },
+  {
+    "id": "server-redraw",
+    "milestone": 16,
+    "title": "A client can request a whole frame and resize independently of another client",
+    "test": "a_redraw_restarts_only_the_client_that_requested_it",
+    "passes": true
+  },
+  {
+    "id": "server-detach",
+    "milestone": 16,
+    "title": "Losing the connection releases a view and leaves the workspace running",
+    "test": "a_client_that_goes_leaves_the_workspace_as_it_was",
+    "passes": true
+  },
+  {
+    "id": "server-quit",
+    "milestone": 16,
+    "title": "Quitting one of two clients keeps shared edits and the last client still gets the save question",
+    "test": "quitting_one_of_two_clients_leaves_the_other_editing_the_same_file",
+    "passes": true
+  },
+  {
+    "id": "server-stop",
+    "milestone": 16,
+    "title": "The last client receives the quit result before the workspace says goodbye",
+    "test": "the_last_client_receives_the_quit_result_before_goodbye",
+    "passes": true
+  },
+  {
+    "id": "server-upgrade",
+    "milestone": 16,
+    "title": "A client refused for a version mismatch can ask the workspace to step down and save unsent edits",
+    "test": "a_refused_client_may_still_ask_the_server_to_step_down",
+    "passes": true
+  },
+  {
+    "id": "server-ctrl-j",
+    "milestone": 16,
+    "title": "Command+P and Ctrl+J from a client reach the workspace with the right modifiers",
+    "test": "cmd_counts_as_ctrl_and_ctrl_j_stays_ctrl_j",
+    "passes": true
   }
 ]

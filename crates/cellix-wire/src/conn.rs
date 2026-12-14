@@ -64,6 +64,10 @@ struct PipeEnd<Out, In> {
 }
 
 impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
+    fn set_deflate(&mut self, deflate: bool) {
+        self.deflate = deflate;
+    }
+
     fn send(&mut self, msg: &Out) -> io::Result<()> {
         let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
         if out.reader_gone {
@@ -234,6 +238,10 @@ impl<Out: Message, In: Message> Stream<Out, In> {
 }
 
 impl<Out: Message, In: Message> Conn<Out, In> for Stream<Out, In> {
+    fn set_deflate(&mut self, deflate: bool) {
+        Stream::set_deflate(self, deflate);
+    }
+
     fn send(&mut self, msg: &Out) -> io::Result<()> {
         put(&mut self.writer, msg, self.options.deflate)
     }

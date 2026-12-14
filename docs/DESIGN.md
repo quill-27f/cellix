@@ -4009,6 +4009,16 @@ so the client checks retained ranges against the paint left after the scroll. Th
 learns the link type from the greeting and can then compress large messages on remote links.
 The terminal reads kitty file transfer replies only while its view has a transfer in progress.
 
+`server::Core` polls the workspace once and draws each attached view separately. Each client
+has its own acknowledgement count and picture cache. At three outstanding frames the server
+waits for that client to acknowledge one, then draws the latest state. Keys can echo inside
+the usual 16 ms interval. Changes to the window's layout and transfer state go ahead of the
+frame. Ordinary summaries go at most twice a second. Elapsed time alone sends no update.
+
+Quit in one of several windows lets that window go and keeps the sessions and unsaved edits
+for the others. The last window still asks about saving and stopping work. A lost connection
+leaves the workspace available for the next window.
+
 ### Above the workspaces
 
 What covers many workspaces belongs to none of them, so it isn't opened inside one. The inbox

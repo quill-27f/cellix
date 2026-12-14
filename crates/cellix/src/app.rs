@@ -93,6 +93,7 @@ mod remote;
 mod report;
 mod reviewer;
 mod roles_ui;
+mod serving;
 mod setup_ui;
 mod side;
 mod start;
@@ -11497,6 +11498,10 @@ impl App {
     }
 
     pub fn run(&mut self, command: Command) {
+        // Quit from a key, menu or palette belongs to this window while others remain.
+        if command == Command::Quit && self.detach_if_shared() {
+            return;
+        }
         // Ctrl+Z with the comments in hand undoes their last action, not the document's.
         if command == Command::Undo && self.comments_have_undo() {
             self.undo_comment();

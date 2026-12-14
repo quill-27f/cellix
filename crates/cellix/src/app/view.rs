@@ -183,6 +183,7 @@ pub struct View {
     /// first step, which the client turns and blinks itself (`Grid::blink_to`, `turn_to`), so
     /// an idle workspace sends nothing.
     pub(super) steady: bool,
+    detach: bool,
 }
 
 impl View {
@@ -258,6 +259,7 @@ impl View {
             dock_open: false,
             chosen_theme: None,
             steady: false,
+            detach: false,
         }
     }
 }
@@ -293,6 +295,8 @@ impl Default for Views {
 /// setting chosen in Settings for it to act on.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Outgoing {
+    /// This window quit while another was using the same workspace.
+    pub detach: bool,
     /// Text for the person's clipboard (`ServerMsg::Clipboard`).
     pub clipboard: Option<String>,
     /// Kitty's OSC 5113 packets and OSC 5522 clipboard reads, for a terminal client
@@ -327,6 +331,14 @@ impl App {
         view.steady = true;
         self.views.parked.push((id, view));
         id
+    }
+
+    pub(super) fn detach_if_shared(&mut self) -> bool {
+        if self.view.steady && !self.views.parked.is_empty() {
+            self.view.detach = true;
+            return true;
+        }
+        false
     }
 
     /// A window went: its view goes with it. The last view stays, since an `App` always
@@ -427,6 +439,7 @@ impl App {
     /// What goes back to `view`'s client, taken.
     pub fn take_outgoing(&mut self, view: ViewId) -> Outgoing {
         self.with_view(view, |app| Outgoing {
+            detach: std::mem::take(&mut app.view.detach),
             clipboard: app.view.outgoing_clipboard.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),
@@ -457,8 +470,10 @@ impl App {
     /// type's line is that row over `rows_tall`, as the terminal loop's measure has it.
     fn take_display(&mut self, display: &cellix_wire::Display) {
         let measure: Rc<dyn Measure> = match display.cell {
-            Some((width, row)) if display.tier != cellix_wire::Tier::Cells => {
-                let tall = if display.rows_tall > 0.0 {
+            Some((width, row))
+                if display.tier != cellix_wire::Tier::Cells && width != 0 && row != 0 =>
+            {
+                let tall = if display.rows_tall.is_finite() && display.rows_tall > 0.0 {
                     display.rows_tall
                 } else {
                     1.0
@@ -534,12 +549,16 @@ impl App {
     /// view in `App::view`'s; the rest is the workspace's. A quit's result is the server's
     /// to fill in, since the quit flow runs there.
     pub fn summary(&self) -> cellix_wire::Summary {
+        self.summary_at(std::time::Instant::now())
+    }
+
+    /// Compare a summary with the last one using the same clock for event ages.
+    pub(crate) fn summary_at(&self, now: std::time::Instant) -> cellix_wire::Summary {
         let root = self.workspace.root();
         let title = root.file_name().map_or_else(
             || root.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let now = std::time::Instant::now();
         let ago = |since: std::time::Instant| {
             u64::try_from(now.saturating_duration_since(since).as_millis()).unwrap_or(u64::MAX)
         };

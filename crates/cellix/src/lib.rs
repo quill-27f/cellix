@@ -69,6 +69,7 @@ mod review;
 mod roles;
 mod rows;
 mod search;
+pub mod server;
 mod settings;
 mod settings_page;
 mod setup_page;
