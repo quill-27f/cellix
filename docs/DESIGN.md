@@ -5626,15 +5626,41 @@ coordination sequence it read. Moving the lead records who leads and starts noth
 agent nobody has reported on counts as usable, as the scheduler has it, so its switch rests
 on. `cellix harness manage` stays for terminals, SSH and scripts, Unix-only like the broker.
 
+**Now on top, settings folded** (decided 14 December 2026, to-do #61, from the approved
+board `ManageNow` option A; option B, tabs with Now in front, was turned down): today's work
+sat among Pause, Move lead, the agent switches and Replace/Remove, every button alike. The
+page now opens, under its title, on a **Now** card: the lead with its agent's mark, name and
+what its tab is doing ("working", "free", "not started", "failed to start") and **Go to its
+tab**; **Doing**, the first piece of work out and for how long (`manage::read`'s `doing`, from
+the binding's scheduled time); **Next**, the next to-do To assign would give and whether it's
+ready, after another, or waits for the lead; and one filled button for the next press, with
+what it does beside it: **Start the lead** while the lead isn't open; **Retry** with the cause
+in the person's words (`lead_start::explain`) and a quiet **Start in …**, which asks
+the lead's move in the foot with the reason filled in and starts the lead once confirmed;
+**Give #n to …** when the next to-do is ready and its taker (the role's own tab for a stage
+of its own, else the lead) is open and not working, which asks in the foot as To assign's
+press does; **Resume…** while paused; none when nothing waits on the person. Under it
+**Team**, one row a role: its agent's mark and name and what its tab is doing, a role of the
+harness's own saying it opens once the lead starts, and a role of the person's own that isn't
+open its **Open in …**; then To assign; **How it's going** on one line ("Done 0 of 2 · 0
+reviews · cost not recorded", "· nothing given out yet" before anything is); and **Harness
+settings**, a row that folds and unfolds, holding Work (State, Pause, Resume), Who leads, the
+agent each role of the person's opens in (the picks Team's rows had), Agents it can use and
+Replace or remove, each as it was. The checkboxes and **Open N sessions** went: Start the lead
+opens the harness's roles after the lead, as Open did with them ticked, and a role of the
+person's opens by itself.
+
 **Team** (asked for 8 December 2026: opening each role by hand was too much work) lists the
 approved workflow's roles, the lead first, then the project's, the person's and the built-in
 ones but the Harness Architect; a stage the lead's own helpers run isn't a tab and isn't
-listed. Each row is a checkbox (the workflow's roles ticked), what the role does, and the agent
-it opens in: Claude Code or Codex, as installed, picked beside it and kept machine-wide in
+listed. Each row is the role, its agent and what its tab is doing (until 14 December 2026 a
+checkbox, what the role does and the agent picked beside it). The agent it opens in is Claude
+Code or Codex, as installed, picked under Harness settings and kept machine-wide in
 `team_agents`, first from the role file's `agent:`. The Agents pane and its + menu use the same installed
 pick for the role's mark and next launch. Changing the pick leaves role files and running
 sessions alone. The lead's row in both places follows the approved harness's lead:
-moving the lead is what changes it. **Open N sessions** opens each ticked role not running:
+moving the lead is what changes it. **Start the lead** (until 14 December 2026, **Open N
+sessions**) opens the lead and then the harness's roles not running:
 the lead through the broker as Approve starts it (`lead_start::request`, again after one that
 ended, or over one whose check never finished), the others with `start_role` and their files'
 words. With the lead ticked it starts first, and the others open only once it has (decided 13

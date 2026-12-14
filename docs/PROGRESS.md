@@ -3864,3 +3864,52 @@ change. Picture: `target/tour-fix-welcome/14-agents.png`.
 ## 2026-12-14 · 0.36.0 — review speed, Compass answers and research, harness from a prompt, attention
 
 Seven branches built in parallel from the 13 Dec to-dos (#15, #26, #35, #42, #46, #57 and the harness walk), merged one at a time with a verify of each merge, then four fixes from a UI review of the merged screens (welcome walkthrough, one needs-you set, Manage harness Retry, Review's list header) and the Compass git-once fix found by Desktop's suite inside verify. Verify now builds and tests Desktop. Unverified: the Desktop hand checks (keep running, drag), which need an unlocked screen; a real lead and reviewer taking typed work; a real scout, SSH run and SageMaker job; Claude Code's real AskUserQuestion and PreCompact payloads. Not done: #58 and #61 wait for a design in Claude Design.
+
+## 2026-12-14 · Manage harness opens on Now, its settings folded below (#61)
+
+Manage harness had today's work (Team, To assign) among Pause, Move lead, the agent
+switches and Replace/Remove, every button alike. Built from the approved board
+(`ManageNow`, option A): under the title a **Now** card says who leads, with its
+agent's mark, what its tab is doing and **Go to its tab**; **Doing**, the first piece of
+work out and for how long (`manage::read` now gives `doing`, from the binding's
+scheduled time); **Next**, the next to-do To assign would give, and whether it's ready,
+after another or waiting for the lead; and one filled button for the next press with
+what it does beside it: **Start the lead** while the lead isn't open, **Retry** with the
+cause in plain words and a quiet **Start in …** after a failed start (it asks the
+move in the foot, its reason filled in, and starts the lead once confirmed), **Give #n to
+…** when the next to-do is ready and its taker is open and free (it asks in the foot as
+To assign's press does), **Resume…** while paused, none when nothing waits on the
+person. **Team** is one row a role: its agent and what its tab is doing; a role of the
+harness's own "opens once the lead starts", one of the person's own has **Open in …**.
+**How it's going** is one line. **Harness settings** folds the rest (Work, Who leads,
+Roles open in, Agents it can use, Replace or remove), unchanged in behaviour. The
+checkboxes and Open N sessions went: Start the lead starts the lead and then the
+harness's roles, as Open did with them ticked. 0.36.0's behaviour is kept: the state
+comes from the sessions, Retry restarts the lead, To assign gives out in order and
+refuses blocked work, and what a press came to is said where it was pressed.
+
+The ui-expert's review of the renders: the card's air (its words a quarter row under its
+top, its fill as strong as the board's), its values on the page's label column, the lead
+row saying "not started" whenever the lead's tab isn't open (work given through another
+tab said "working" beside Start the lead), Now's button quiet while the foot asks
+something, and the settings' summary kept when they unfold. Left from the review: wrapped
+lines in the card are a row apart, not the board's 20 px line; results still show under
+Team and To assign, where they were pressed, as 0.36.0 decided; the settings' sections
+keep their own headings; the selected segment of Roles open in uses the accent fill, as
+segments do across the app; the header tag still stands at the row's right. Air: the
+tag's words and the TT of HARNESS SETTINGS were accepted (the chip is the kit's 16 px tag;
+two crossbars read as a line). Where the board doesn't map one-to-one: buttons carry no icons (the page's buttons have
+none); the board's "opens when the lead asks" reads "opens once the lead starts", which is
+what happens; the roles' agent picks, which sat beside each Team row, moved into Harness
+settings as **Roles open in**; paused, Now's button is Resume…, which the board doesn't
+show. Tests: `manage_harness_says_what_goes_on_now_and_the_one_press_next` (new, ledger
+`manage-harness-now`). Changed for the new layout, not weakened, each still proving its
+behaviour: `manage_harness_opens_the_ticked_roles_with_one_press` (a role of the person's
+opened by its own Open in, in the agent picked under Harness settings; the lead by Start
+the lead), `a_lead_that_does_not_start_leaves_the_other_roles_unopened` (Start the lead,
+then the cause in Now, Retry filled beside a quiet Start in Codex instead), and the Manage
+tests that press Pause, Move to, Replace or Remove now unfold Harness settings first; the
+To assign tests look for their rows under TO ASSIGN, since Now's Next names the same
+to-do. The PTY tests open a role by Open in Claude Code and wait for Now's Doing.
+Unverified: Doing's time on a real long-running assignment; a real lead's tab word
+("working") from its hooks.

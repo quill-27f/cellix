@@ -2727,6 +2727,7 @@ def compass_scenes(scratch):
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+             "298-manage-harness-settings", "299-manage-harness-settings-72",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2905,7 +2906,8 @@ def compass_scenes(scratch):
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
-                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned"}:
+                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+                                              "298-manage-harness-settings", "299-manage-harness-settings-72"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2999,16 +3001,23 @@ def approved_brief_scene(scratch, brief):
     for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40"),
                         ("264-manage-harness-72", "72x44")]:
         shoot(scene, manage, cwd=root, size=size, expect="Manage warehouse")
+    # Harness settings unfolded under Now, Team and how it's going: Pause, who leads, what
+    # roles open in, the agents it can use, replace or remove.
+    unfolded = [*manage, ["click", *ON("HARNESS SETTINGS")], ["until", "WHO LEADS"]]
+    for scene, size in [("298-manage-harness-settings", "150x44"), ("299-manage-harness-settings-72", "72x44")]:
+        shoot(scene, [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 6], ["until", "AGENTS IT CAN USE"],
+                      ["wait", 0.4]], cwd=root, size=size, expect="WHO LEADS")
     shoot("263-manage-harness-pause-ask",
-          [*manage, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
+          [*unfolded, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
            ["keys", "Waiting on the ledger export"], ["until", "ledger export"], ["wait", 0.4]],
           cwd=root, size="150x44", expect="Pause warehouse?")
     shoot("265-manage-harness-ask-72",
-          [*manage, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
+          [*unfolded, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
            ["keys", "Codex is over its limit"], ["until", "over its limit"], ["wait", 0.4]],
           cwd=root, size="72x44", expect="Move the lead from")
-    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the Tester
-    # (the lead itself would start through the broker), then Assign… asks who takes the to-do.
+    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the
+    # Reviewer, a role of the person's own (the lead itself would start through the broker),
+    # then Assign… asks who takes the to-do.
     # The stand-in sleeps a while and ends, so no session stays for the scenes after.
     tools = f"{scratch}/assign-bin"
     os.makedirs(tools, exist_ok=True)
@@ -3017,9 +3026,8 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexec sleep 20\n")
         os.chmod(f"{tools}/{program}", 0o755)
     shoot("269-manage-harness-assign-ask",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
            ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
           expect="Give “Reconcile")
@@ -3034,15 +3042,13 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexec sleep 60\n")
         os.chmod(f"{told}/{program}", 0o755)
     shoot("297-manage-harness-assigned",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
            ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{told}:{os.environ['PATH']}"},
           expect="Gave “Reconcile")
-    # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
-    # doesn't start, and Team says so under its button with what to do; the Tester, ticked
-    # beside it, isn't opened without it.
+    # Start the lead with a Codex that can't say how it's signed in: the lead doesn't start,
+    # and Now says so, with why, Retry and the other agent to start it in.
     failing = f"{scratch}/lead-fails-bin"
     os.makedirs(failing, exist_ok=True)
     for program in ("claude", "codex"):
@@ -3050,13 +3056,13 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(f"{failing}/{program}", 0o755)
     shoot("296-manage-harness-lead-failed",
-          [*manage, ["click", *ON("Tester")], ["until", "Open 2 sessions"],
-           ["click", *ON("Open 2 sessions")], ["until", "The lead didn't start"], ["wait", 0.4]],
+          [*manage, ["click", *ON("Start the lead")], ["until", "failed to start"], ["until", "Retry"],
+           ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{failing}:{os.environ['PATH']}"},
-          expect="The lead didn't start")
+          expect="failed to start")
     # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
     # Asked only: confirming takes off the harness the scenes after these use.
-    ended = [*manage, ["wheel", *ON("HOW IT'S GOING"), 12], ["until", "Remove…"], ["wait", 0.4]]
+    ended = [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 20], ["until", "Remove…"], ["wait", 0.4]]
     shoot("266-manage-harness-start-over", ended, cwd=root, size="150x44", expect="REPLACE OR REMOVE")
     shoot("267-manage-harness-start-over-ask",
           [*ended, ["click", *ON("Replace…")], ["until", "Replace warehouse's"],

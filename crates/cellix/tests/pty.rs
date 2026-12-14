@@ -8753,9 +8753,10 @@ fn reach_activation(setup: &mut Screen) {
 
 /// Manage harness gives a pinned to-do to the lead, as `cellix harness native schedule` does
 /// once it's confirmed, without a terminal's prompt. The to-do is one the lead made and pinned,
-/// as its role tells it to, so its owner is the lead's agent. Team opens a Claude Code session the
-/// broker's host holds, To assign's Assign… asks who takes it, and its button records the
-/// assignment the lead's inbox then shows. The agents are stand-ins that only sleep.
+/// as its role tells it to, so its owner is the lead's agent. Team opens a role in a Claude Code
+/// session the broker's host holds, To assign's Assign… asks who takes it, and its button records
+/// the assignment the lead's inbox then shows, and Now says what's being done. The agents are
+/// stand-ins that only sleep.
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
@@ -8880,15 +8881,13 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     std::thread::sleep(Duration::from_millis(200));
     screen.send(b"\r");
     screen.wait_for("TO ASSIGN");
-    // A Claude Code session, the lead's agent, opened from Team.
-    click_on(&mut screen, "☑ Project lead");
-    screen.wait_for("☐ Project lead");
-    click_on(&mut screen, "☐ Tester");
-    screen.wait_for("[Open 1 session]");
-    click_on(&mut screen, "[Open 1 session]");
-    screen.wait_for("running in Claude Code");
+    // A Claude Code session, the lead's agent, opened from Team: the first role of the
+    // person's own, the Reviewer.
+    screen.wait_for("[Open in Claude Code]");
+    click_on(&mut screen, "[Open in Claude Code]");
+    screen.wait_for("Opened Reviewer in Claude Code.");
     click_on(&mut screen, "[Assign…]");
-    screen.wait_for("Give “Calibrate the scale” to the Tester tab");
+    screen.wait_for("Give “Calibrate the scale” to the Reviewer");
     click_on(&mut screen, "[Assign]");
     screen.wait_for("Gave “Calibrate the scale”");
     let shown = json(&["native", "show", &task]);
@@ -8914,8 +8913,8 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     // And the page says it was told, under To assign: a tell that never reached the tab was
     // dropped unseen, and the work sat in the inbox (13 December 2026).
     screen.wait_for("Told");
-    // And the state says what is being worked on, from the work given out.
-    screen.wait_for("Working on #1");
+    // And Now says what is being worked on, from the work given out.
+    screen.wait_for("Doing");
     // A second to-do can't go out to the same session beside the first, which this harness
     // allows one at a time: said under To assign in plain words, naming what's out and what
     // to do instead (the scheduler's "native concurrency limit" at the page's top read as
@@ -8932,16 +8931,16 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     json(&["pin", &number, &revision]);
     screen.wait_for(&format!("#{number} Weigh the sample"));
     click_on(&mut screen, "[Assign…]");
-    screen.wait_for("Give “Weigh the sample” to the Tester tab");
+    screen.wait_for("Give “Weigh the sample” to the Reviewer");
     click_on(&mut screen, "[Assign]");
     // Scrolled into view under the rows, in this short window too.
     screen.wait_for("Not assigned: #1 “Calibrate the scale” is out");
     screen.wait_for("takes no more at once");
 }
 
-/// Team's Open with the lead ticked starts the lead first. Here Claude Code isn't signed in
-/// with a subscription, so the lead doesn't start: Team says so under its button, with why and
-/// what to do, and the reviewer isn't opened beside a lead that isn't there (the person, 13
+/// Now's Start the lead starts the lead first. Here Claude Code isn't signed in with a
+/// subscription, so the lead doesn't start: Now says so, with why and what to do and Retry,
+/// and the reviewer isn't opened beside a lead that isn't there (the person, 13
 /// December 2026: the lead failed with an error, the reviewer started, and the lead they
 /// started by hand couldn't get reviews to it). Signed in, the same press again starts the
 /// lead and then the reviewer, and the lead's review reaches the harness's reviewer: its
@@ -9092,20 +9091,20 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
     std::thread::sleep(Duration::from_millis(200));
     screen.send(b"\r");
     screen.wait_for("TEAM");
-    screen.wait_for("☑ Reviewer");
+    screen.wait_for("opens once the lead starts");
     let opened = |who: &str| std::fs::read_to_string(home.path().join(format!("{who}-opened")));
 
     // Not signed in with a subscription: the lead doesn't start, and nor does the reviewer.
-    click_on(&mut screen, "[Open 2 sessions]");
-    screen.wait_for("The lead didn't start");
+    click_on(&mut screen, "[Start the lead]");
+    screen.wait_for("failed to start");
     screen.wait_for("signed in with a subscription");
     assert!(opened("lead").is_err(), "no lead");
     assert!(opened("reviewer").is_err(), "no reviewer without its lead");
-    assert!(screen.contents().contains("[Open 2 sessions]"));
+    screen.wait_for("[Retry]");
 
-    // Signed in, the same press starts the lead, then the reviewer.
+    // Signed in, Retry starts the lead, then the reviewer.
     std::fs::write(home.path().join("subscribed"), "").unwrap();
-    click_on(&mut screen, "[Open 2 sessions]");
+    click_on(&mut screen, "[Retry]");
     screen.wait_for("Started the lead.");
     screen.wait_for("Opened Reviewer in Codex.");
     let until = Instant::now() + WAIT;
