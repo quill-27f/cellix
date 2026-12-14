@@ -355,6 +355,7 @@ pub struct Terminal {
     login: Option<crate::credentials::ConsoleLogin>,
     console_starting: bool,
     closing_compass: Option<(std::time::Instant, u8)>,
+    opening_compass: Option<std::time::Instant>,
     session: Option<Session>,
     screen: Term<Events>,
     events: Receiver<Signal>,
@@ -374,6 +375,9 @@ pub struct Terminal {
     /// Pictures pasted into Cellix, as paste events (OSC 5522).
     paste_events: pictures::PasteEvents,
     sent_theme: Option<bool>,
+    // Something came back on this connection since it was (re)started, so
+    // the screen is its own and not the last one's.
+    heard: bool,
     pub(super) exited_cleanly: bool,
 }
 
@@ -430,6 +434,7 @@ impl Terminal {
             login: None,
             console_starting: false,
             closing_compass: None,
+            opening_compass: None,
             screen,
             events,
             size,
@@ -447,6 +452,7 @@ impl Terminal {
             local,
             paste_events: Default::default(),
             sent_theme: None,
+            heard: false,
             exited_cleanly: false,
         }
     }
@@ -505,10 +511,12 @@ impl Terminal {
             }
         };
         self.session = None;
+        self.heard = false;
         self.exited_cleanly = false;
         self.console = Default::default();
         self.console_starting = false;
         self.closing_compass = None;
+        self.opening_compass = None;
         self.sent_theme = None;
         self.fresh = false;
         self.inbox.partial.clear();
@@ -544,8 +552,11 @@ impl Terminal {
     }
     pub(super) fn set_compass(&mut self, open: bool) {
         self.closing_compass = None;
+        self.opening_compass = None;
         if self.compass_state().is_some() {
-            if !open {
+            if open {
+                self.opening_compass = Some(std::time::Instant::now());
+            } else {
                 self.closing_compass = Some((std::time::Instant::now(), 3));
             }
             let code = if open { b"\x1b[103;8u" } else { b"\x1b[117;8u" };
@@ -598,16 +609,57 @@ impl Terminal {
     pub(super) fn connection_state(&self) -> State {
         self.recovery.state()
     }
-    pub fn label(&self) -> String {
-        if (self.connection_state() == State::Console || self.login.is_some())
+    fn signing_in(&self) -> bool {
+        (self.connection_state() == State::Console || self.login.is_some())
             && self.login_line().is_some_and(|line| {
                 crate::credentials::login_prompt(&line)
                     || line.trim().eq_ignore_ascii_case("password:")
             })
-        {
+    }
+    pub fn label(&self) -> String {
+        if self.signing_in() {
             return "Sign in to continue".into();
         }
         self.recovery.label()
+    }
+    /// What a workspace's row says: a connection being made or remade, that
+    /// it couldn't be, or its usual words.
+    pub(super) fn status(&self) -> String {
+        let state = self.connection_state();
+        if self.signing_in() {
+            "Sign in to continue".into()
+        } else if let Some(words) = state.progress() {
+            words.into()
+        } else if state.couldnt_connect().is_some() {
+            "Couldn't connect".into()
+        } else if state == State::Picking {
+            "Connected".into()
+        } else {
+            self.recovery.label()
+        }
+    }
+    /// A remote connection is being made or remade and nothing of its has
+    /// come back yet: what the screen holds is the last connection's, or
+    /// nothing, so the pane says what's happening instead.
+    pub(super) fn waiting(&self) -> bool {
+        self.recovery.remote()
+            && !self.console_starting
+            && match self.connection_state() {
+                State::Retrying | State::WaitingForNetwork => true,
+                State::Connecting | State::Reattaching => !self.heard,
+                _ => false,
+            }
+    }
+    /// A remote connection couldn't be made and printed nothing on its way
+    /// out, so there's nothing on the screen to keep under the reason.
+    pub(super) fn failed_blank(&self) -> bool {
+        self.recovery.remote()
+            && !self.heard
+            && !self.console_starting
+            && self.connection_state().couldnt_connect().is_some()
+    }
+    pub(super) fn retry_in(&self) -> Option<u64> {
+        self.recovery.retry_in()
     }
     pub fn identity(&self) -> Option<&str> {
         self.recovery.identity()
@@ -798,6 +850,7 @@ impl Terminal {
             };
             match output {
                 Ok(Output::Data(data)) => {
+                    self.heard = true;
                     let data = self.take_paste_events(data);
                     if let Some(login) = &mut self.login {
                         login.observe(&data);
@@ -905,6 +958,21 @@ impl Terminal {
                     self.closing_compass = Some((std::time::Instant::now(), left - 1));
                 }
                 ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+        // Showing is explicit too, so it's repeated until the editor shows the
+        // projects layer: one show the editor wasn't ready for (an open dialog,
+        // a busy moment) would otherwise leave Desktop's Compass waiting on it.
+        if let Some(sent) = self.opening_compass {
+            match self.compass_state() {
+                Some(true) | None => self.opening_compass = None,
+                Some(false) => {
+                    if sent.elapsed() >= Duration::from_millis(300) {
+                        self.send(b"\x1b[103;8u".to_vec());
+                        self.opening_compass = Some(std::time::Instant::now());
+                    }
+                    ctx.request_repaint_after(Duration::from_millis(300));
+                }
             }
         }
         // Only a verified Cellix client accepts terminal background reports.
@@ -2757,6 +2825,12 @@ impl Terminal {
     }
 
     pub(super) fn silent_client(state: &str) -> Self {
+        Self::stand_in(state, "sleep 30", "")
+    }
+
+    /// A client that announces itself and `state`, then runs `then`, which
+    /// has `$2` as `more`.
+    pub(super) fn stand_in(state: &str, then: &str, more: &str) -> Self {
         let mut term = Self::pending(
             Profile::Vitrine {
                 picker: false,
@@ -2774,7 +2848,8 @@ impl Terminal {
         let mut command = Command::new("/bin/sh");
         command.args([
             "-c",
-            r#"
+            &format!(
+                r#"
 stty -echo -icanon min 1
 printf '\033]777;cellix;1;console\033\\Linux login: '
 IFS= read -r user
@@ -2783,10 +2858,12 @@ IFS= read -r line
 printf '\033]777;cellix;1;ready;1234567890abcdef1234567890abcdef\033\\'
 printf '\033]777;cellix;1;inbox;[]\033\\'
 printf '\033]777;cellix;1;state;%s\033\\' "$1"
-sleep 30
-"#,
+{then}
+"#
+            ),
             "stand-in",
             state,
+            more,
         ]);
         term.act(Some(Action::Launch {
             generation,
@@ -3371,7 +3448,10 @@ exec "$HOME/cellix" "$@"
         None,
         false,
     );
-    wait(&mut first, "Getting Started");
+    // Start's own row: an empty window always shows it, where the walkthrough's
+    // foot (its Getting Started guide) falls below a terminal this short once
+    // the agents found are listed under its first step.
+    wait(&mut first, "Start an Agent");
     palette(&mut first, "Open Codex");
     wait(&mut first, "fixture-agent-");
     let started = std::fs::read_to_string(home.join("starts")).unwrap();
@@ -3394,7 +3474,7 @@ exec "$HOME/cellix" "$@"
     let fresh = home.join("fresh");
     std::fs::create_dir(&fresh).unwrap();
     let mut next = Terminal::with_pixels(local(fresh), None, false);
-    wait(&mut next, "Getting Started");
+    wait(&mut next, "Start an Agent");
     palette(&mut next, "List Agents");
     wait(&mut next, "Claude Code");
     wait(&mut next, "Codex");
@@ -3402,4 +3482,38 @@ exec "$HOME/cellix" "$@"
     wait(&mut next, "fixture-agent-");
     std::fs::write(home.join("done"), "").unwrap();
     next.disconnect();
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn compass_asks_again_until_the_editor_shows_it() {
+    // An editor that lets the first show go by, as one that wasn't ready for it
+    // does, and shows Compass on the next. Nothing else Desktop sends has a `u`.
+    let shown =
+        r#"{"compass":true,"can_keep":false,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#;
+    let mut term = Terminal::stand_in(
+        r#"{"compass":false,"can_keep":false,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#,
+        r#"n=0
+while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+    [ "$c" = u ] || continue
+    n=$((n + 1))
+    [ "$n" -ge 2 ] && printf '\033]777;cellix;1;state;%s\033\\' "$2"
+done"#,
+        shown,
+    );
+    let ctx = Context::default();
+    assert_eq!(term.compass_state(), Some(false));
+    term.set_compass(true);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while term.compass_state() != Some(true) {
+        term.tick(&ctx);
+        assert!(
+            std::time::Instant::now() < end,
+            "Compass was asked for once"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Shown, it isn't asked for again.
+    assert!(term.opening_compass.is_none());
+    term.disconnect();
 }

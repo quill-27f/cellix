@@ -90,7 +90,9 @@ fn local_request(mut machine: Bookmark, action: Action) -> ResultList {
 
 // A shell positional parameter carries the path. Only the script is shell code.
 // Frame the listing so startup banners cannot become selectable entries. Empty
-// names end the list; NUL cannot occur in a POSIX pathname.
+// names end the list; NUL cannot occur in a POSIX pathname. The folder is
+// named with its links resolved, as the CLI names a running workspace's, so
+// one opened from here is the same workspace its machine lists as running.
 fn remote_command(machine: &Bookmark, action: Action) -> Result<Command, String> {
     let create = match action {
         Action::List => "",
@@ -104,7 +106,7 @@ fn remote_command(machine: &Bookmark, action: Action) -> Result<Command, String>
 case "$1" in /*) dir=$1 ;; *) dir=./$1 ;; esac"#;
     const LIST: &str = r#"cd "$dir" || exit 44
 [ -r . ] && [ -x . ] || exit 44
-printf "\000cellix-folders-v1\000%s\000" "$PWD"
+printf "\000cellix-folders-v1\000%s\000" "$(pwd -P)"
 for entry in ./* ./.[!.]* ./..?*; do
     [ -d "$entry" ] && printf "%s\000" "${entry#./}"
 done
@@ -946,7 +948,8 @@ exec sh -c "$1""#,
         assert!(!target.exists());
         let opened = create_and_open(&ctx, &mut picker);
         assert!(target.is_dir());
-        assert_eq!(Path::new(&opened.directory), target);
+        // Named as the CLI names it, with the temporary folder's link resolved.
+        assert_eq!(Path::new(&opened.directory), target.canonicalize().unwrap());
         assert_eq!(opened.host, machine.host);
     }
 

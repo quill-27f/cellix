@@ -90,7 +90,37 @@ pub enum State {
     Blocked(Failure),
 }
 
+impl Failure {
+    /// The connection itself couldn't be made: not a session that ended or
+    /// changed, and not a console someone else holds, which say so themselves.
+    fn connecting(self) -> bool {
+        !matches!(
+            self,
+            Self::Missing | Self::Mismatch | Self::Ended | Self::ConsoleBusy
+        )
+    }
+}
+
 impl State {
+    /// A connection being made or remade, in the words a workspace's row and
+    /// its pane show beside a spinner. None once it's settled either way.
+    pub fn progress(self) -> Option<&'static str> {
+        match self {
+            Self::Connecting => Some("Connecting…"),
+            Self::Reattaching | Self::Retrying => Some("Reconnecting…"),
+            Self::WaitingForNetwork => Some("Waiting for network…"),
+            _ => None,
+        }
+    }
+
+    /// Why the connection couldn't be made, when that's what stopped it.
+    pub fn couldnt_connect(self) -> Option<&'static str> {
+        match self {
+            Self::Blocked(reason) if reason.connecting() => Some(self.label()),
+            _ => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Disconnected => "Disconnected",
@@ -591,6 +621,27 @@ impl Recovery {
             return format!("Connection lost · retry in {seconds}s");
         }
         self.state.label().to_owned()
+    }
+
+    /// Seconds until the next automatic attempt, while one is waiting.
+    pub fn retry_in(&self) -> Option<u64> {
+        (self.state == State::Retrying).then(|| {
+            self.deadline.map_or(0, |deadline| {
+                deadline.saturating_duration_since(Instant::now()).as_secs() + 1
+            })
+        })
+    }
+
+    /// The connection goes to another machine, so it can take a while to
+    /// make, or remake, before anything comes back.
+    pub fn remote(&self) -> bool {
+        matches!(
+            self.profile,
+            Profile::Ssh { .. }
+                | Profile::Vitrine { .. }
+                | Profile::RemoteCommand { .. }
+                | Profile::RemoteShell { .. }
+        )
     }
 
     pub(super) fn console_target(&self) -> Option<&str> {
@@ -1452,6 +1503,46 @@ mod tests {
         assert_eq!((r.disconnects, r.retries), (100, 100));
         assert_eq!(r.events.len(), 64);
         assert!(!r.diagnostics().contains(TOKEN) && !r.diagnostics().contains("project"));
+    }
+
+    #[test]
+    fn a_connection_says_connecting_reconnecting_or_why_it_couldnt_in_plain_words() {
+        let mut r = Recovery::new(ssh(), None);
+        assert!(r.remote());
+        let (id, _) = launch(r.connect());
+        assert_eq!(r.state().progress(), Some("Connecting…"));
+        r.received(id, &ready());
+        assert_eq!(
+            (r.state().progress(), r.state().couldnt_connect()),
+            (None, None)
+        );
+        r.terminated(id, 255);
+        assert_eq!(r.state().progress(), Some("Reconnecting…"));
+        assert!(r.retry_in().is_some_and(|s| (1..=2).contains(&s)));
+        let (id, _) = launch(r.tick_at(r.deadline.unwrap()));
+        assert_eq!(r.state(), State::Reattaching);
+        assert_eq!(r.state().progress(), Some("Reconnecting…"));
+        assert_eq!(r.retry_in(), None);
+        r.exited(id, Failure::Authentication);
+        assert_eq!(r.state().progress(), None);
+        assert_eq!(r.state().couldnt_connect(), Some("Sign in to reconnect"));
+        // A session that ended or changed says so itself, not "couldn't connect".
+        for ended in [Failure::Ended, Failure::Missing, Failure::Mismatch] {
+            assert_eq!(State::Blocked(ended).couldnt_connect(), None);
+        }
+        assert_eq!(
+            State::WaitingForNetwork.progress(),
+            Some("Waiting for network…")
+        );
+        let local = Recovery::new(
+            Profile::Local {
+                executable: "cellix".into(),
+                directory: "/".into(),
+                theme: "auto".into(),
+            },
+            None,
+        );
+        assert!(!local.remote());
     }
 
     #[test]

@@ -145,6 +145,7 @@ case $task in
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
     scenes=${*:-launcher settings profile shell cellix agents pair search split dock focus compass recovery
       notifications inbox local-agents details close machine exit remove new-ssh new-machine
+      connecting reconnecting connect-failed
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark}
     status=0

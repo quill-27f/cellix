@@ -11634,6 +11634,34 @@
     "passes": true
   },
   {
+    "id": "desktop-one-workspace-home-when-chosen",
+    "milestone": 15,
+    "title": "Creating a workspace on a Desktop machine opens only that one: a Cellix running in the machine's home is listed only through a workspace that names home, a folder from the picker is the one its machine lists, and typing reaches the picker over the machine's page",
+    "test": "creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen",
+    "passes": true
+  },
+  {
+    "id": "desktop-workspace-through-a-link",
+    "milestone": 15,
+    "title": "A Desktop workspace opened through a link on its machine (~/workplace to /workplace/user) is one row by the name it was opened by, opening it by the folder's own name finds it, and closing it with Stop leaves no row offering to join the ended session",
+    "test": "a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none",
+    "passes": true
+  },
+  {
+    "id": "desktop-connecting-rows",
+    "milestone": 15,
+    "title": "While a Desktop machine is reached or a workspace's connection is made or remade, its rows show a spinner with Connecting… or Reconnecting…, its pane says so where the workspace will be instead of the last picture, and the window keeps drawing",
+    "test": "a_slow_machine_shows_connecting_on_its_workspace_rows_and_pane_while_the_window_keeps_drawing",
+    "passes": true
+  },
+  {
+    "id": "desktop-couldnt-connect",
+    "milestone": 15,
+    "title": "A Desktop workspace or machine that can't be reached says Couldn't connect with the reason on its row and in its pane, and the row's Retry tries that workspace or the machine again",
+    "test": "a_machine_that_cant_be_reached_says_why_on_its_rows_and_pane_and_retries_from_a_row",
+    "passes": true
+  },
+  {
     "id": "manage-harness-now",
     "milestone": 15,
     "title": "Manage harness opens on Now: the lead and what its tab does, what's being done, what's next, and one filled button for the next press (Start the lead, Retry with why, Give #n to who takes it); Team one row a role with Open in; How it's going on a line; Harness settings folded until pressed",
@@ -11960,6 +11988,13 @@
     "milestone": 15,
     "title": "A message on the bottom bar that runs out of room beside Compass's count is cut after a whole word with an ellipsis, not mid-word at Compass's item",
     "test": "a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis",
+    "passes": true
+  },
+  {
+    "id": "desktop-compass-asks-again",
+    "milestone": 15,
+    "title": "Desktop's Compass asks the editor to show its projects again until it does, as it already did to hide them, so one request the editor wasn't ready for doesn't leave Compass unavailable",
+    "test": "compass_asks_again_until_the_editor_shows_it",
     "passes": true
   }
 ]
