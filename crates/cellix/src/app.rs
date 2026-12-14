@@ -9862,6 +9862,9 @@ impl App {
                 {
                     self.overlay = Overlay::Palette(palette);
                 }
+                Key::Enter if palette.toggle_new_option() => {
+                    self.overlay = Overlay::Palette(palette);
+                }
                 Key::Enter if palette.folders.is_some() => match palette.folder_item() {
                     Ok(item) => self.pick(Some(item)),
                     Err(why) => self.say(why),
@@ -10862,7 +10865,7 @@ impl App {
                 self.mark_jump();
                 self.go_to(place);
             }
-            Some(Item::Gap | Item::Header(_)) | None => {}
+            Some(Item::Gap | Item::Header(_) | Item::Note(_) | Item::NewOption(..)) | None => {}
         }
     }
 
@@ -21076,6 +21079,9 @@ impl App {
             Overlay::Palette(mut palette) => {
                 use crate::palette::Press;
                 match palette.press(self.palette_screen(), mouse, &*self.measure) {
+                    Press::Pick if palette.toggle_new_option() => {
+                        self.overlay = Overlay::Palette(palette)
+                    }
                     Press::Pick => self.pick_at(palette.current().cloned(), palette.place),
                     Press::Stay => self.overlay = Overlay::Palette(palette),
                     Press::Outside => self.restore_symbol_origin(),

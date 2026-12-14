@@ -4622,8 +4622,11 @@ fn pty_new_workspace_harness_previews_in_its_folder_and_can_cancel() {
     screen.send(b"\r");
     screen.wait_for("Folder or path");
     screen.send(b"~/new-study");
-    screen.wait_for("set up a project harness");
+    screen.wait_for("Set up a project harness");
+    // Tick the harness's choice (Enter on it), then go up to the offer and make the folder.
     screen.send(b"\x1b[B\x1b[B\r");
+    screen.wait_for("\u{2611} Set up a project harness");
+    screen.send(b"\x1b[A\x1b[A\r");
     // The new workspace's Project setup page; Cancel leaves it, writing nothing.
     screen.wait_for("Set up new-study");
     screen.wait_for("What should this project deliver?");

@@ -518,12 +518,15 @@ impl Page {
     /// The workflow the Team step shows as picked: the person's, or the one the kinds call
     /// for.
     pub fn workflow_shown(&self) -> &'static str {
-        self.workflow.unwrap_or_else(|| {
-            let kinds = self.asked_kinds();
-            crate::harness::preview("x", &kinds, &[], None)
-                .map(|p| crate::harness::workflow::recommended(&p))
-                .unwrap_or("single-lead")
-        })
+        self.workflow.unwrap_or_else(|| self.workflow_recommended())
+    }
+
+    /// The workflow the kinds of work call for.
+    pub fn workflow_recommended(&self) -> &'static str {
+        let kinds = self.asked_kinds();
+        crate::harness::preview("x", &kinds, &[], None)
+            .map(|p| crate::harness::workflow::recommended(&p))
+            .unwrap_or("single-lead")
     }
 
     /// The Review's state, as its tag says it.
@@ -1971,8 +1974,7 @@ fn team(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         .map(|(id, label)| (label.to_string(), *id == page.lead, Hit::Lead(*id)))
         .collect();
     r += pen.choices((x, r), &options, right);
-    let second = pen.second();
-    r += pen.para((x, r), lead_note(page.lead), (second, NOTE), right);
+    r += lead_lines(pen, page.lead, (x, r), right);
     r += 1;
     question(pen, (x, r), "How do the agents work together?", None, right);
     r += 1;
@@ -1988,35 +1990,58 @@ fn team(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     if let Ok(proposal) = &shown {
         r += stage_line(pen, proposal, (x, r), right);
     }
-    let note = workflow_note(picked, page.workflow.is_none());
-    r += pen.para((x, r), &note, (second, NOTE), right);
+    r += workflow_lines(pen, picked, page.workflow_recommended(), (x, r), right);
     r
+}
+
+/// One line under the lead's choices for each, saying what picking it does; the picked one
+/// in the page's second colour and the others quieter.
+fn lead_lines(pen: &mut Pen, lead: Option<&str>, (x, r): (u16, u16), right: u16) -> u16 {
+    let (second, quiet) = (pen.second(), pen.quiet());
+    let mut used = 0;
+    for (id, name) in LEADS {
+        let said = format!("{name}: {}", lead_note(id));
+        let fg = if id == lead { second } else { quiet };
+        used += pen.para((x, r + used), &said, (fg, NOTE), right);
+    }
+    used
+}
+
+/// One line under the workflow's choices for each, saying how the agents work in it and
+/// which one is recommended for these kinds of work.
+fn workflow_lines(
+    pen: &mut Pen,
+    picked: &str,
+    recommended: &str,
+    (x, r): (u16, u16),
+    right: u16,
+) -> u16 {
+    let (second, quiet) = (pen.second(), pen.quiet());
+    let mut used = 0;
+    for (id, name) in setup::WORKFLOWS {
+        let said = format!("{name}: {}", workflow_note(id, id == recommended));
+        let fg = if id == picked { second } else { quiet };
+        used += pen.para((x, r + used), &said, (fg, NOTE), right);
+    }
+    used
 }
 
 fn lead_note(lead: Option<&str>) -> &'static str {
     match lead {
-        None => {
-            "Cellix picks the agent that's signed in, and moves the work to the other if it runs out."
-        }
-        Some("claude") => {
-            "Claude Code leads. You can move the work to Codex later in Manage harness."
-        }
-        _ => "Codex leads. You can move the work to Claude Code later in Manage harness.",
+        None => "starts whichever agent is signed in.",
+        Some("claude") => "starts Claude Code as the lead.",
+        _ => "starts Codex as the lead.",
     }
 }
 
 fn workflow_note(id: &str, recommended: bool) -> String {
     let said = match id {
-        "independent-review" => {
-            "A second agent, in a session of its own, checks what the lead reports."
-        }
-        "native-design" => {
-            "The lead hands the journey to a designer it starts itself, then tries the prototype."
-        }
-        _ => "One agent does the work and checks it against the criteria.",
+        "independent-review" => "starts a second agent to check the lead.",
+        "native-design" => "starts a designer for the journey.",
+        _ => "one agent, checking its own work.",
     };
     if recommended {
-        format!("{said} Recommended for these kinds of work.")
+        format!("{said} Recommended for this work.")
     } else {
         said.to_string()
     }
@@ -2248,6 +2273,9 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         r = at + 1;
     }
     r += stage_line(pen, proposal, (value, r), right);
+    if editable {
+        r += workflow_lines(pen, id, page.workflow_recommended(), (value, r), right);
+    }
     r += reason(pen, page, "workflow", (value, r), right);
     let at = label(pen, (x, r), "Lead", stacked);
     let lead = proposal.strategy.preferred_lead.as_deref();
@@ -2262,14 +2290,23 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         pen.words((value, at), name, (fg, false, 100), right);
         r = at + 1;
     }
-    let quiet = pen.quiet();
-    r += pen.para((value, r), lead_note(lead), (quiet, NOTE), right);
+    r += lead_lines(pen, lead, (value, r), right);
     r += reason(pen, page, "lead", (value, r), right);
     r += 1;
 
     // Roles.
     pen.heading((x, r), "Roles it adds to this project", right);
     r += 1;
+    if editable {
+        // What a role's agent choices do, once for them all.
+        let quiet = pen.quiet();
+        r += pen.para(
+            (x, r),
+            "Same as lead uses the lead's agent. Claude Code or Codex starts its own.",
+            (quiet, NOTE),
+            right,
+        );
+    }
     for id in setup::roles(proposal) {
         r = role_row(pen, page, proposal, &id, (x, r), right);
     }

@@ -5011,8 +5011,8 @@ with tempfile.TemporaryDirectory() as made:
               "PLAN.md", cwd=research, size="150x44", expect="A reviewer who didn't write it agrees")
     shoot("238-workspace-harness-choice",
           [*command("Open Folder as a Workspace"), ["until", "Folder or path"],
-           ["keys", "./new-harness-project"], ["until", "set up a project harness"]],
-          CODE_FILE, cwd=ROOT, size="100x36", expect="set up a project harness")
+           ["keys", "./new-harness-project"], ["until", "Set up a project harness"]],
+          CODE_FILE, cwd=ROOT, size="100x36", expect="Set up a project harness")
     adopt = os.path.join(scratch, "adoption-example")
     os.makedirs(adopt, exist_ok=True)
     with open(os.path.join(adopt, "AGENTS.md"), "w") as instructions:

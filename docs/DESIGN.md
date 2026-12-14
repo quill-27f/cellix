@@ -5443,8 +5443,9 @@ it; it saves and approves nothing.
 
 Setting up a harness is a page, a tab of its own as Settings is (`setup_page.rs`, its window
 glue in `app/setup_ui.rs`), laid out from the approved Setup and Adopt boards. **Harness: Set
-up project**, **Workspace: Adopt harness**, New Workspace's "Create it and set up a project
-harness" and an agent's `cellix harness offer` all open it; `cellix harness setup` stays the
+up project**, **Workspace: Adopt harness**, New Workspace's "Set up a project harness" tick
+(a choice of its own beside "Start a git repository", each saying what it does, with the whole path
+the folder will be made at shown under the offer) and an agent's `cellix harness offer` all open it; `cellix harness setup` stays the
 terminal's way, for SSH and scripts, unchanged.
 
 - **Where it opens.** A workspace with a saved draft opens on its Review ("Draft saved, not
@@ -5756,7 +5757,7 @@ freshness line, **No harness yet** or **Harness drafted, not approved**, with **
 Brief of the project the workspace is in, the button sets up the workspace's own harness, where
 its agents run, as the sidebar's link did. Both it and the Agents tab's **Set up a harness** open
 the Project setup page on an existing project's first screen (scan with an agent, or answer the
-questions); New Workspace's "Create it and set up a project harness" opens it on the questions.
+questions); New Workspace's ticked "Set up a project harness" opens it on the questions.
 Approving on the page writes the harness's roles, as `cellix harness approve` does.
 
 A finished catch-up closes its tab once its agent's turn on the Brief's summary is over, written
