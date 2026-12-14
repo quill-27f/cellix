@@ -51,7 +51,7 @@ const DESCRIPTION_TOP: u16 = 5;
 const TOOLBAR_DROP: f32 = 0.12;
 /// How far the priority's track stands inside its row, top and foot, in rows: as tall as the
 /// fields and buttons round it, its words centred in it.
-const SEGMENT_TOP: f32 = 0.12;
+const SEGMENT_TOP: f32 = 0.05;
 
 /// The to-do dialog: a new one, or the one `id` names, which `parent` ties to a to-do when
 /// the new one is its child. The words as they were opened are kept, so a save writes only
@@ -1257,6 +1257,9 @@ impl App {
     pub(super) fn draw_todo_form(&self, grid: &mut Grid, form: &TodoForm) {
         let theme = &self.view.theme;
         let area = self.todo_form_area(form);
+        // Only a focused field in the dialog may put a caret on this grid.
+        grid.cursor = None;
+        grid.caret = None;
         popup(grid, area, theme);
         let (lift, raise) = self.todo_form_lifts();
         let words = grid.painted_so_far();

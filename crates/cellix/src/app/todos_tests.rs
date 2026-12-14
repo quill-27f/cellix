@@ -1762,6 +1762,25 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
         screen(&app).cell(high.x, high.y).style.bg,
         app.view.theme.pick
     );
+    // On a taller row the ring must clear the descender in "High".
+    let chip = screen(&app)
+        .paint
+        .iter()
+        .find_map(|paint| match paint {
+            Paint::Panel {
+                bounds,
+                border: Some(_),
+                ..
+            } if bounds.x == cellix_render::units(f32::from(high.x) + 0.1)
+                && bounds.y / cellix_render::UNIT == i32::from(high.y) =>
+            {
+                Some(*bounds)
+            }
+            _ => None,
+        })
+        .expect("the selected priority has a ring");
+    let (_, height) = cellix_render::stood(chip.y, chip.h, 50.0, 37.0);
+    assert!(height >= 37.0, "a 37 px line inside a {height} px ring");
     ctrl_enter(&mut app);
     let items = todos::list(root);
     assert_eq!(
@@ -2637,6 +2656,10 @@ fn the_keyboard_reaches_delete_and_answers_its_question() {
     todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     todos::add(root, "Write the notes", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
+    let path = root.join("notes.txt");
+    std::fs::write(&path, "one").unwrap();
+    app.open(&path).unwrap();
+    assert!(screen(&app).cursor.is_some());
     app.run(Command::ShowTodos);
     open_row(&mut app, "Fix the sort");
     let at = |app: &App| match &app.view.overlay {
@@ -2677,6 +2700,11 @@ fn the_keyboard_reaches_delete_and_answers_its_question() {
     assert_eq!(buttons[1].foot, Foot::Keep);
     let cell = screen(&app).cell(buttons[1].x + 1, row).clone();
     assert!(cell.style.underline, "Keep it has the keyboard");
+    let grid = screen(&app);
+    assert!(
+        grid.cursor.is_none() && grid.caret.is_none(),
+        "no editor caret behind the question"
+    );
     key(&mut app, Key::Enter);
     assert_eq!(at(&app), (FOOT, 0, None), "kept, back on Delete");
     assert_eq!(kept(root).len(), 2);

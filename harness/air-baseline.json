@@ -362,14 +362,22 @@
     "ink at 3328x1568 below a line": 0
   },
   "164-todo-dialog": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
-    "'Priority' above a line": 4,
-    "'Priority' below a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "164-todo-dialog-long": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "164-todo-dialog-scrolled": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
+  "168-todo-dialog-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 0,
+    "'Read the sort' right of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 4,
+    "'☐#6 ! Add the export' right of a line": 1
   },
   "169-todo-dialog-narrow": {
     "'Delete' right of a line": 0,
-    "'Priority' above a line": 3,
-    "'Priority' below a line": 2,
     "'▾' left of a line": 0
   },
   "17-settings-integrations": {
@@ -388,6 +396,10 @@
   "170-agent-asks-narrow": {
     "'◍ ◎' below a line": 4
   },
+  "170-todo-dialog-narrow-light": {
+    "'Delete' right of a line": 0,
+    "'▾' left of a line": 0
+  },
   "171-pdf-flow-select": {
     "'▪ README.md' left of a line": 6,
     "'▪ README.md' right of a line": 3,
@@ -397,8 +409,37 @@
   "171-pdf-picked": {
     "ink at 640x512 below a line": 7
   },
+  "171-todo-dialog-heading-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'Code Block' right of a line": 2,
+    "'Heading 1' right of a line": 0,
+    "'Read the sort' left of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 4,
+    "ink at 416x896 left of a line": 2,
+    "ink at 416x992 left of a line": 0
+  },
   "172-pdf-comment": {
     "'Clarity CorrectnessEvidence 0StructureReproducibil' below a line": 5
+  },
+  "172-todo-delete-ask": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'Read the sort' left of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 4
+  },
+  "172-todo-delete-ask-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 0,
+    "'Read the sort' right of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 4,
+    "'☐#6 ! Add the export' right of a line": 1
+  },
+  "172-todo-delete-ask-narrow": {
+    "'Keep it' left of a line": 0,
+    "ink at 0x1120 right of a line": 0
+  },
+  "172-todo-delete-focus": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'Read the sort' left of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 4
   },
   "173-pdf-scan-ask": {
     "'On p. 1' above a line": 1,

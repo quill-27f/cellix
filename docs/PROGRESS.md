@@ -4296,3 +4296,9 @@ given out, which Doing then lists one after the other.
 - Integrated `main` at `8445daa3`. The new Give, handoff, plan and to-do controls use the active window's view. A pending assignment stays with the workspace. The wire crate now follows the released workspace version.
 - Preserved every release ledger entry, including six Desktop entries, and appended the 16 server and view entries. Kept the New Workspace path note and the PTY suite's per-test home directories.
 - Live multi-client rendering still awaits B2 and C. Next is the workspace server core.
+
+## 2026-12-14 · Give the selected to-do priority room and keep the caret in the dialog
+
+- The merge tour showed the ring touching the tail of “High”. On a 50 px row the ring was 25.4 px tall for a 37 px line. The selected segment now reaches the normal control height. Clear the editor's caret before drawing the form so only a focused field can place one.
+- Extended the priority and keyboard deletion tests. Both failed on the old form. Reviewed the dark, light, narrow, scrolling, heading and deletion scenes. The air baseline records only reviewed overlaps from the minimap, background content behind menus and dialogs, and the narrow dialog corners. Removed the old priority findings.
+- Real terminal windows remain unchecked. Next is the workspace server core.
