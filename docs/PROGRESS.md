@@ -8468,3 +8468,20 @@ box's foot, "Airy" in its segment, and the foot bar's chips 3 px from their fill
 pictures; it no longer counts a segmented control's rounded corners. Unverified: how many
 of the baseline's findings a designer would call faults; the ui-expert still reviews
 pictures. Next: fix the baseline's worst and shrink it.
+
+## 2026-12-14 · The air baseline, from a whole tour and Desktop's scenes
+
+A whole tour (463 scenes) and 28 of Desktop's scenes, taken on this branch, are the air
+check's baseline: 1360 findings in 339 scenes, about three a scene, so a change that adds one
+or tightens one fails. Before accepting it the check was made to leave out the minimap: its
+bars of code, two pixels tall, read as lines with "words" beside them (a whole column of
+findings in every code scene). Ink now has to stand at least 5 px tall, upright in the
+picture, to count: letters, dots and icons do; the minimap's bars, an underline or a second
+hairline don't (test `a_minimaps_bars_of_code_are_not_words`). Looked at: the settings scene's
+search field (a descender 4 px over its box's foot), a context menu over a transcript (the
+words under the menu touch its edge: a menu over content, kept in the baseline), Desktop's
+launcher (only the app icon's own artwork). Not in the baseline: two of the tour's four parts
+stopped at the guard's 30 minutes under other agents' load, and 95-editor-maximized and
+96-tab-drag-split missed their words twice, so those scenes' findings will read as new the
+first time they're taken; Desktop's split, recovery and exit scenes wrote no picture within
+120 s. Next: take those, accept them after a look, and fix the baseline's tightest first.

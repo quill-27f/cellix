@@ -39,6 +39,9 @@ const HOLE: usize = 2;
 const CLUSTER_GAP: usize = 10;
 /// The least ink pixels that make a thing: fewer is a speck.
 const CLUSTER_LEAST: usize = 6;
+/// How tall ink must stand, upright in the picture, to be a word or an icon: a letter's body
+/// is taller. The minimap's bars of code, an underline or a second hairline are thinner.
+const INK_DEPTH: usize = 5;
 
 pub type Rgb = [u8; 3];
 
@@ -158,8 +161,8 @@ pub struct Finding {
 
 /// Everything in the picture closer than `air` pixels to a line or an edge, nearest first.
 pub fn measure(image: &Image, air: usize) -> Vec<Finding> {
-    let mut found = along_rows(image, air, Side::Above, Side::Below);
-    for f in along_rows(&image.transposed(), air, Side::Left, Side::Right) {
+    let mut found = along_rows(image, air, Side::Above, Side::Below, true);
+    for f in along_rows(&image.transposed(), air, Side::Left, Side::Right, false) {
         let [a, b, c, d] = f.ink;
         let [e, g, h, i] = f.line;
         found.push(Finding {
@@ -218,7 +221,9 @@ fn ground(image: &Image, y: usize, a: usize, b: usize) -> Rgb {
 }
 
 /// Lines and edges along rows, with what stands too close over them (`up`) and under them.
-fn along_rows(image: &Image, air: usize, up: Side, down: Side) -> Vec<Finding> {
+/// `upright` is whether the picture's rows are its own; a transposed one's rows are its
+/// columns, and ink's height is then its length along the line.
+fn along_rows(image: &Image, air: usize, up: Side, down: Side, upright: bool) -> Vec<Finding> {
     let lengths = runs(image);
     let mut found = Vec::new();
     for y in 0..image.height {
@@ -257,6 +262,7 @@ fn along_rows(image: &Image, air: usize, up: Side, down: Side) -> Vec<Finding> {
                                 side,
                                 step,
                                 [start + MARGIN, y, last.saturating_sub(MARGIN), y],
+                                upright,
                             ));
                         }
                     }
@@ -275,37 +281,46 @@ fn beside(
     side: Side,
     step: isize,
     line: [usize; 4],
+    upright: bool,
 ) -> Vec<Finding> {
     let [a, y, b, _] = line;
     if b <= a {
         return Vec::new();
     }
-    let rows: Vec<usize> = (1..=air as isize)
+    // The band, and past it as far as ink's height is looked for.
+    let rows: Vec<usize> = (1..=(air + INK_DEPTH) as isize)
         .map_while(|k| y.checked_add_signed(step * k).filter(|&r| r < image.height))
         .collect();
-    if rows.is_empty() {
+    let grounds: Vec<Rgb> = rows.iter().map(|&r| ground(image, r, a, b)).collect();
+    let band = rows.len().min(air);
+    if band == 0 {
         return Vec::new();
     }
-    let grounds: Vec<Rgb> = rows.iter().map(|&r| ground(image, r, a, b)).collect();
-    let mut ink: Vec<(usize, usize)> = Vec::new();
+    // Each ink pixel nearest the line, by column, with how deep its ink reaches.
+    let mut ink: Vec<(usize, usize, usize)> = Vec::new();
     for x in a..=b {
         // A line across the band, as a box's side or a divider meeting this one, runs the
         // band's whole depth in one colour.
         let first = image.at(x, rows[0]);
         let across = difference(first, grounds[0]) > STEADY
-            && rows
+            && rows[..band]
                 .iter()
                 .all(|&r| difference(image.at(x, r), first) <= STEADY);
         if across {
             continue;
         }
-        for (k, &r) in rows.iter().enumerate() {
+        for (k, &r) in rows[..band].iter().enumerate() {
             let p = image.at(x, r);
             let row = &lengths[r * image.width..][..image.width];
             let near_fill = (x.saturating_sub(FILL_EDGE)..=(x + FILL_EDGE).min(image.width - 1))
                 .any(|i| row[i] >= RUN);
             if difference(p, grounds[k]) >= INK && !near_fill {
-                ink.push((x, k));
+                // Each row past it against its own row's ground.
+                let depth = 1
+                    + (k + 1..rows.len().min(k + INK_DEPTH))
+                        .take_while(|&j| difference(image.at(x, rows[j]), grounds[j]) >= INK)
+                        .count();
+                ink.push((x, k, depth));
                 break;
             }
         }
@@ -316,11 +331,18 @@ fn beside(
         if i == ink.len() || ink[i].0 - ink[i - 1].0 > CLUSTER_GAP {
             let cluster = &ink[start..i];
             start = i;
-            if cluster.len() < CLUSTER_LEAST {
+            // Upright, ink's height is its depth from the line; on its side, its length
+            // along the line.
+            let tall = if upright {
+                cluster.iter().any(|&(_, _, depth)| depth >= INK_DEPTH)
+            } else {
+                cluster[cluster.len() - 1].0 + 1 - cluster[0].0 >= INK_DEPTH
+            };
+            if cluster.len() < CLUSTER_LEAST || !tall {
                 continue;
             }
-            let gap = cluster.iter().map(|&(_, k)| k).min().unwrap_or(air);
-            let deepest = cluster.iter().map(|&(_, k)| k).max().unwrap_or(gap);
+            let gap = cluster.iter().map(|&(_, k, _)| k).min().unwrap_or(air);
+            let deepest = cluster.iter().map(|&(_, k, _)| k).max().unwrap_or(gap);
             let (near, far) = (rows[gap], rows[deepest]);
             out.push(Finding {
                 side,
@@ -456,6 +478,18 @@ mod tests {
         let found = measure(&image, AIR);
         let said: Vec<(Side, usize)> = found.iter().map(|f| (f.side, f.gap)).collect();
         assert_eq!(said, vec![(Side::Below, 4)], "{found:?}");
+    }
+
+    #[test]
+    fn a_minimaps_bars_of_code_are_not_words() {
+        // The minimap draws each line of code as a bar two pixels tall, a few apart: long
+        // bars look like lines, short ones beside them aren't words to space.
+        let mut image = picture();
+        for (i, y) in (20..180).step_by(6).enumerate() {
+            image.fill(300, y, 300 + 50 + (i % 3) * 10, y + 2, [150, 120, 220]);
+            image.fill(362, y, 372, y + 2, [200, 160, 110]);
+        }
+        assert_eq!(measure(&image, AIR), Vec::new());
     }
 
     #[test]
