@@ -165,6 +165,27 @@ fn section_end(rest: &str) -> usize {
         .unwrap_or(rest.len())
 }
 
+/// The heading, inside the skill's Compass section, of what a literature scout does.
+const SCOUT_HEADING: &str = "### Scouting the literature";
+
+/// What an agent started to scout the literature is told: the skill's "Scouting the
+/// literature", from its first step, so the two never differ.
+pub fn scout_prompt() -> String {
+    let guide = guide();
+    let steps = guide.find(SCOUT_HEADING).map_or("", |start| {
+        let rest = &guide[start + SCOUT_HEADING.len()..];
+        let rest = &rest[..section_end(rest)];
+        rest[rest.find("1. ").unwrap_or(0)..].trim()
+    });
+    let mut prompt = String::from(
+        "Scout the literature for this research project: find what recent papers report on \
+         its task and benchmark, and what's worth trying to beat them.\n\n",
+    );
+    prompt.push_str(steps);
+    prompt.push('\n');
+    prompt
+}
+
 /// Now, in milliseconds since the epoch, as the read model's times are.
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -1349,5 +1370,32 @@ mod tests {
             "{again}"
         );
         assert!(again.contains("git log --since=2026-11-20"), "{again}");
+    }
+
+    /// What a literature scout is told is the skill's "Scouting the literature", from its
+    /// first step: where the project stands, read the papers' tables, rows only on the same
+    /// dataset and protocol with their source, suggestions tied to a row, and no runs started.
+    #[test]
+    fn the_scout_prompt_is_the_skills_scouting_the_literature() {
+        let prompt = scout_prompt();
+        assert!(prompt.starts_with("Scout the literature for this research project"));
+        for words in [
+            "1. Read where the project stands",
+            "cellix compass --json",
+            "arXiv, Semantic Scholar",
+            "Read the tables themselves",
+            "runs/reference.json",
+            "same dataset under the same evaluation protocol",
+            "\"added\": \"<today>\"",
+            "runs/suggestions.json",
+            "\"row\": \"HSTU\"",
+            "Don't write numbers in the suggestion",
+            "Don't start any runs",
+        ] {
+            assert!(prompt.contains(words), "{words:?} not in:\n{prompt}");
+        }
+        assert!(!prompt.contains("## Clean up"), "{prompt}");
+        assert!(!prompt.contains("Catch Compass up"), "{prompt}");
+        assert!(!catch_up_prompt(None).contains("Scouting"));
     }
 }

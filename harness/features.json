@@ -11102,6 +11102,34 @@
     "passes": true
   },
   {
+    "id": "compass-scout-plan-run",
+    "milestone": 15,
+    "title": "A literature scout's suggestion shows its paper's reported number from the reference file, what it would beat and the gain; Plan a run makes it a to-do once",
+    "test": "a_scouts_suggestion_becomes_a_planned_run_with_one_press",
+    "passes": true
+  },
+  {
+    "id": "compass-scout-agent",
+    "milestone": 15,
+    "title": "Scout the literature starts the person's agent with the skill's scouting steps, and what it writes fills Try next",
+    "test": "scout_the_literature_starts_an_agent_whose_files_fill_the_suggestions",
+    "passes": true
+  },
+  {
+    "id": "compass-scout-prompt",
+    "milestone": 15,
+    "title": "The scout's prompt is the skill's Scouting the literature, and the catch-up's prompt doesn't run into it",
+    "test": "the_scout_prompt_is_the_skills_scouting_the_literature",
+    "passes": true
+  },
+  {
+    "id": "compass-scout-numbers-from-files",
+    "milestone": 15,
+    "title": "A suggestion's numbers come only from its reference row",
+    "test": "a_suggestion_takes_its_numbers_from_the_reference_file",
+    "passes": true
+  },
+  {
     "id": "compass-stale-leaderboard",
     "milestone": 15,
     "title": "A newer published result past the row a target was set against flags the bar as moved, and a leaderboard unchecked for 60 days says so",
@@ -11113,6 +11141,20 @@
     "milestone": 15,
     "title": "The bar moved by the named row, or by date since the target or the best run; a newer row that isn't above the rest isn't flagged",
     "test": "the_bar_moved_when_a_newer_paper_passes_the_row_planned_against",
+    "passes": true
+  },
+  {
+    "id": "compass-experiment-ledger",
+    "milestone": 15,
+    "title": "The experiment ledger lists each idea with its runs and whether it held, measured from the results files or as the run records it",
+    "test": "the_ledger_says_what_came_of_each_idea",
+    "passes": true
+  },
+  {
+    "id": "compass-experiment-ledger-model",
+    "milestone": 15,
+    "title": "Ideas tie to runs by their idea field; a run's own outcome stands and is said to be its record",
+    "test": "the_ledger_ties_each_idea_to_its_runs_and_what_came_of_them",
     "passes": true
   }
 ]

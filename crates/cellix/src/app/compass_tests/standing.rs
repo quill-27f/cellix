@@ -237,6 +237,104 @@ fn the_research_view_says_whether_the_results_carry_a_paper() {
     assert_eq!(colour_of(&grid, "✓ Ablations"), app.theme().git_added);
 }
 
+/// The scout's suggestion says what its paper reports on the same benchmark, read from the
+/// reference file, what that would beat and the gain over your best; one press plans a run
+/// of it as a to-do that says how to link the run back, and a second press doesn't plan it
+/// twice.
+#[test]
+fn a_scouts_suggestion_becomes_a_planned_run_with_one_press() {
+    let (dir, mut app) = opened((170, 90));
+    let grid = scrolled_to(&mut app, "Try HSTU from Zhai et al. 2024");
+    let text = grid.text();
+    for words in [
+        "Try next",
+        "Scout again",
+        "Suggested by claude on",
+        "It reports NDCG@10 0.0410 on Beauty (leave-one-out), past SASRec, TIGER, production",
+        "Long-sequence attention",
+        "Cost: 2 GPU days",
+        "Risk: Needs long histories",
+        "Plan a run",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    click(&mut app, on_row(&grid, "Try HSTU", "Plan a run"));
+    let wanted = "Try HSTU from Zhai et al. 2024 on Beauty to beat SASRec, TIGER, production and your best (Ours)";
+    let items = cellix_review::todos::list(dir.path());
+    let item = items
+        .iter()
+        .find(|i| i.text == wanted)
+        .unwrap_or_else(|| panic!("{items:?}"));
+    for words in [
+        "Paper: Zhai et al. 2024 (https://arxiv.org/abs/2402.17152)",
+        "Reported: NDCG@10 0.0410 on Beauty under leave-one-out (the paper's number, not reproduced)",
+        "Cost: 2 GPU days",
+        "\"idea\": \"hstu\"",
+    ] {
+        assert!(
+            item.description.contains(words),
+            "{words:?}: {}",
+            item.description
+        );
+    }
+    let grid = screen(&app);
+    click(&mut app, on_row(&grid, "Try HSTU", "Plan a run"));
+    let again = cellix_review::todos::list(dir.path());
+    assert_eq!(again.iter().filter(|i| i.text == wanted).count(), 1);
+}
+
+/// Scout the literature starts the person's agent with the skill's scouting steps; what it
+/// writes, a paper's row with its source and a suggestion tied to it, shows on the page.
+#[cfg(unix)]
+#[test]
+fn scout_the_literature_starts_an_agent_whose_files_fill_the_suggestions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = study();
+    fs::remove_file(dir.path().join("runs/suggestions.json")).unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let agent = bin.join("claude");
+    // A stand-in for the person's agent: given the scouting steps as its first argument, it
+    // writes what a scout writes and says so; anything else, it says what it got.
+    fs::write(
+        &agent,
+        r#"#!/bin/sh
+for last do :; done
+case "$last" in
+  "Scout the literature"*)
+    printf '{"checked": "2026-12-01", "by": "stand-in", "suggestions": [{"id": "hstu", "technique": "HSTU", "paper": "Zhai et al. 2024", "metric": "NDCG@10", "dataset": "Beauty", "protocol": "leave-one-out", "row": "HSTU", "cost": "2 GPU days"}]}' > runs/suggestions.json
+    printf 'scouted\n' ;;
+  *) printf 'argv: %s\n' "$last" ;;
+esac
+while IFS= read -r line; do printf 'got: %s\n' "$line"; done
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 90));
+    app.side_path = Some(bin.clone().into_os_string());
+    app.agent_program = Some(agent.display().to_string());
+    app.team.quiet = Duration::from_millis(100);
+    track_research(&mut app);
+    open_research(&mut app);
+    let grid = scrolled_to(&mut app, "No suggestions yet.");
+    click(&mut app, on_row(&grid, "Try next", "Scout the literature"));
+    assert!(app.member_index("scout").is_some(), "the scout's tab");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !dir.path().join("runs/suggestions.json").exists() {
+        app.poll();
+        assert!(
+            Instant::now() < deadline,
+            "the stand-in never wrote its file"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.compass.read();
+    until(&mut app, "the scout's suggestion", |t| {
+        t.contains("Try HSTU from Zhai et al. 2024") && t.contains("Suggested by stand-in")
+    });
+}
+
 /// A newer paper past the row a target was set against flags the bar as moved, in the
 /// attention colour, so a win isn't claimed against an old table; a leaderboard nobody has
 /// checked in months says so too.
@@ -263,4 +361,23 @@ fn a_newer_published_result_says_the_bar_moved() {
         colour_of(&grid, "The published rows were last checked"),
         app.theme().attention
     );
+}
+
+/// The ledger: each idea, suggested or named by a run, what came of it, and its runs.
+#[test]
+fn the_ledger_says_what_came_of_each_idea() {
+    let (_dir, mut app) = opened((170, 90));
+    let grid = scrolled_to(&mut app, "Ideas tried");
+    let text = grid.text();
+    for words in [
+        "HSTU from Zhai et al. 2024 · 1 run",
+        "Its runs haven't finished.",
+        "Didn't hold",
+        "text-ids · 1 run",
+        "Text IDs reached NDCG@10 0.0360 on Beauty, not past Ours's 0.0401.",
+        "Titles carry what IDs miss",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert_eq!(colour_of(&grid, "Didn't hold"), app.theme().attention);
 }

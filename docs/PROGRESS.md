@@ -8332,3 +8332,22 @@ command. The verdict lists what's missing: "Not yet: 1 more seed on Beauty and o
 dataset." The Brief gains a Scoreboard finding with each row's lead verdict, a moved bar and
 what a paper still needs. Tests: the view's checklist, the interval, the Brief's finding.
 Unverified: the wording on a project that passes every point. Next: the literature scout.
+
+## Literature scout and experiment ledger
+
+To-dos #53 and #55. Scout the literature (Try next's button) starts the person's default agent
+in the side pane with the skill's new "Scouting the literature": read the papers' tables, add
+comparable rows to `runs/reference.json` with source, link and `added`, and write
+`runs/suggestions.json`. Cellix reads no web page. A suggestion carries no numbers: its
+reported number is its reference row's, and Compass works out what that would beat and the gain
+over your best. Plan a run makes it a to-do naming the paper and what it should beat, its
+description asking the run for `"idea": "<id>"`; a second press doesn't plan it twice. Ideas
+tried lists each suggestion and each idea a run names, with its runs and whether it held,
+measured from the results files or as the run records it (`outcome`). The catch-up's prompt now
+ends at the next `###`, so it doesn't run into the scouting steps. Tests: plan a run, the scout
+started with a stand-in agent whose files fill Try next, the prompt, the ledger. The tour's lumen
+is now on Amazon Beauty with a target, production and a suggestion: scenes 300-302 are new, and
+the research scenes scroll past the new sections to the table; they were read, and the ui-expert's
+review led to marks before the verdicts, rules between metrics and a spaced checklist. Unverified: a
+real agent's scouting run (its search quality and whether it keeps to comparable tables).
+Next: live numbers from remote runs.

@@ -4355,6 +4355,23 @@ says how many.
   `command`. Each point is met, not met or unknown, with what the files show and the files;
   the verdict lists what's missing ("Not yet: 1 more seed on Beauty and one more dataset.").
   It checks the files, not the science, and says so.
+- **The literature scout** is an agent, as the catch-up is: **Scout the literature** on the
+  Research view starts the person's default agent in the side pane with the skill's
+  "Scouting the literature" (`compass::scout_prompt`). It reads papers' tables (Cellix reads
+  no web page), adds each comparable paper's row to `runs/reference.json` with its source,
+  and writes `runs/suggestions.json`: `{checked, by, suggestions: [{id, technique, paper,
+  link, metric, dataset, protocol, row, why, cost, risk}]}`. A suggestion carries no numbers
+  of its own: its reported number is its `row`'s, and Compass works out what that is past
+  (published rows, production, your best) and the gain over your best, said as the paper's
+  number, not reproduced. **Plan a run** makes it a to-do ("Try HSTU from Zhai et al. 2024
+  on Beauty to beat SASRec, TIGER, production and your best") whose description holds the
+  paper, the reported number, cost and risk, and asks the run to say `"idea": "<id>"`; a
+  second press says it's already planned.
+- **The experiment ledger**: each scout suggestion, then each `idea` a run names, with its
+  runs and what came of it: not tried, running, held, didn't hold or inconclusive. A run's
+  own `outcome` (`confirmed`, `refuted`, `inconclusive`, with `outcome_why`) stands and is
+  said to be its record; otherwise the idea's best finished run is set against the best
+  finished run that didn't test it on the same metric, dataset and protocol.
 
 The Brief has a **Scoreboard** finding from the same: each row's lead verdict, a bar that
 moved, and what a paper still needs.

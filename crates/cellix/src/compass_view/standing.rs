@@ -4,7 +4,7 @@
 //! and the ledger of ideas tried. All of it is worked out in `compass::scoreboard` from the
 //! project's files; this only lays it out.
 use super::*;
-use cellix_review::compass::scoreboard::{Bar, ScoreRow, number};
+use cellix_review::compass::scoreboard::{Bar, Outcome, ScoreRow, number};
 
 /// A value column on the scoreboard, in cells.
 const COLUMN: u16 = 17;
@@ -306,5 +306,193 @@ pub(super) fn paper_check(
         (quiet, NOTE),
         reading,
     );
+    r
+}
+
+/// What to try next: the scout's suggestions, each with what its paper reports on the same
+/// benchmark, what that would beat, and a button that plans a run of it.
+pub(super) fn suggestions(
+    pen: &mut Pen,
+    project: &Project,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let reading = right.min(x + READING);
+    let mut r = r;
+    pen.words((x, r), "Try next", (text, true, 100), right);
+    let label = if research.scout.is_some() {
+        "Scout again"
+    } else {
+        "Scout the literature"
+    };
+    let width = pen.button_width(label);
+    pen.button(
+        (reading.saturating_sub(width).max(x + 12), r),
+        label,
+        research.scout.is_none(),
+        Hit::Scout(project.root.clone()),
+    );
+    r += 1;
+    let Some(scout) = &research.scout else {
+        r += pen.para(
+            (x, r),
+            "No suggestions yet. Your agent can read recent papers on this benchmark, add their \
+             numbers with their sources, and suggest what to try.",
+            (quiet, NOTE),
+            reading,
+        );
+        return r;
+    };
+    let who = if scout.by.is_empty() {
+        "the literature scout".to_string()
+    } else {
+        scout.by.clone()
+    };
+    let when = scout
+        .checked
+        .map_or_else(String::new, |at| format!(" on {}", date_words(at)));
+    r += pen.para(
+        (x, r),
+        &format!(
+            "Suggested by {who}{when}. What a paper reports is its own number, read from \
+             runs/reference.json, not a result here."
+        ),
+        (quiet, NOTE),
+        reading,
+    );
+    if scout.suggestions.is_empty() {
+        r += pen.para(
+            (x, r),
+            "It found nothing worth trying.",
+            (quiet, NOTE),
+            reading,
+        );
+        return r;
+    }
+    for s in &scout.suggestions {
+        r += 1;
+        let title = format!("Try {} from {}", s.technique, s.paper);
+        let button = "Plan a run";
+        let bw = pen.button_width(button);
+        let words_end = reading.saturating_sub(bw + 2).max(x + 12);
+        pen.words((x, r), &title, (text, true, 100), words_end);
+        pen.button(
+            (reading.saturating_sub(bw).max(x + 12), r),
+            button,
+            false,
+            Hit::PlanRun(s.id.clone()),
+        );
+        r += 1;
+        let reported = match (s.reported, &s.metric, &s.dataset) {
+            (Some(value), Some(metric), Some(dataset)) => {
+                let mut said = format!("It reports {metric} {} on {dataset}", number(value));
+                if let Some(p) = &s.protocol {
+                    said.push_str(&format!(" ({p})"));
+                }
+                if !s.beats.is_empty() {
+                    said.push_str(&format!(
+                        ", past {}",
+                        cellix_review::compass::scoreboard::join_names(&s.beats)
+                    ));
+                }
+                match s.gain {
+                    Some(gain) if gain > 0.0 => said.push_str(&format!(
+                        ": {} over your best if it reproduces.",
+                        signed(gain)
+                    )),
+                    Some(gain) => {
+                        said.push_str(&format!(", {} under your best.", number(gain.abs())))
+                    }
+                    None => said.push('.'),
+                }
+                said
+            }
+            _ => s.unmatched.clone().unwrap_or_default(),
+        };
+        r += pen.para((x, r), &reported, (text, NOTE), reading);
+        // Why it should work, then what it costs and risks, each its own line.
+        if !s.why.is_empty() {
+            r += pen.para((x, r), &s.why, (quiet, NOTE), reading);
+        }
+        for (label, words) in [("Cost", &s.cost), ("Risk", &s.risk)] {
+            if !words.is_empty() {
+                r += pen.para((x, r), &format!("{label}: {words}"), (quiet, NOTE), reading);
+            }
+        }
+    }
+    r
+}
+
+/// The colour an idea's outcome is said in.
+fn outcome_colour(outcome: Outcome, theme: &Theme) -> Rgb {
+    match outcome {
+        Outcome::Held => theme.git_added,
+        Outcome::DidNotHold => theme.attention,
+        Outcome::Running => theme.keyword,
+        Outcome::Inconclusive => theme.warning(),
+        Outcome::Untried => theme.secondary_words(),
+    }
+}
+
+/// The experiment ledger: each idea, what came of it, and the runs that tried it.
+pub(super) fn ledger(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, u16)) -> u16 {
+    if research.ledger.is_empty() {
+        return r;
+    }
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let reading = right.min(x + READING);
+    let mut r = r;
+    pen.words((x, r), "Ideas tried", (text, true, 100), right);
+    r += 1;
+    // The chips' column, as wide as the widest.
+    let chips = [
+        Outcome::Untried,
+        Outcome::Running,
+        Outcome::Held,
+        Outcome::DidNotHold,
+        Outcome::Inconclusive,
+    ]
+    .iter()
+    .map(|o| pen.chip_wide(o.words()))
+    .fold(0.0_f32, f32::max)
+    .ceil() as u16
+        + 2;
+    for idea in &research.ledger {
+        r += 1;
+        pen.chip(
+            (f32::from(x), r),
+            idea.outcome.words(),
+            outcome_colour(idea.outcome, theme),
+        );
+        let runs = match idea.runs.len() {
+            0 => String::new(),
+            1 => " · 1 run".to_string(),
+            n => format!(" · {n} runs"),
+        };
+        let end = pen.words((x + chips, r), &idea.title, (text, true, 100), reading);
+        pen.words((end.ceil() as u16, r), &runs, (quiet, false, NOTE), reading);
+        r += 1;
+        let by = if idea.recorded {
+            " The run's own record."
+        } else if matches!(idea.outcome, Outcome::Held | Outcome::DidNotHold) {
+            " Read from the results files."
+        } else {
+            ""
+        };
+        r += pen.para(
+            (x + chips, r),
+            &format!("{}{by}", idea.said),
+            (quiet, NOTE),
+            reading,
+        );
+        if !idea.why.is_empty() {
+            r += pen.para((x + chips, r), &idea.why, (quiet, NOTE), reading);
+        }
+    }
     r
 }

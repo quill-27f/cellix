@@ -164,6 +164,10 @@ pub enum Hit {
     OpenArchitecture(String),
     /// A to-do made in the project, its words naming what it's about.
     Todo(String),
+    /// The literature scout's suggestion, by its id, made a planned run: a to-do.
+    PlanRun(String),
+    /// Start an agent scouting the literature for the project.
+    Scout(PathBuf),
     /// Start an agent catching the project up on its history, or again after one stopped.
     CatchUp(PathBuf),
     /// Not now, to the offer or to a catch-up that stopped.
@@ -3458,6 +3462,12 @@ fn research(
     r += 1;
     if research.paper_check.is_some() {
         r = standing::paper_check(pen, research, (x, r, right));
+        r += 1;
+    }
+    r = standing::suggestions(pen, project, research, (x, r, right));
+    r += 1;
+    if !research.ledger.is_empty() {
+        r = standing::ledger(pen, research, (x, r, right));
         r += 1;
     }
     r = results_table(pen, page, project, research, (x, r, right));
