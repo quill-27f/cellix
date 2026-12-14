@@ -2979,10 +2979,16 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
     let stop = match &button {
         Some(label) => {
             let wide = pen.button_width(label);
+            // Quiet over a failed start, where State's Retry is the one filled action.
+            let weight = if page.lead_failed && !page.team.iter().any(|r| r.lead && r.running) {
+                Weight::Quiet
+            } else {
+                Weight::Primary
+            };
             pen.button(
                 (right.saturating_sub(wide), r),
                 label,
-                Weight::Primary,
+                weight,
                 Hit::OpenTeam,
             );
             right.saturating_sub(wide + 2)

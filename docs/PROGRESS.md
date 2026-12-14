@@ -8909,3 +8909,10 @@ Team ticks what is open. The `<cellix>...</cellix>` in the Codex pane is Cellix'
 own marker around messages it types to an agent (documented in the cellix-agents
 skill), so a real agent's pane shows it too. Test:
 `a_lead_that_does_not_start_leaves_the_other_roles_unopened`.
+
+### 2026-12-14 · Open stays quiet while the lead's start has failed
+
+The ui-expert found Retry and "Open 2 sessions" both filled over a failed start. Team's
+Open button is now quiet then, so Retry is the page's one filled action. Test:
+`a_lead_that_does_not_start_leaves_the_other_roles_unopened` (button words' colour
+differs from Retry's and matches a quiet button's).

@@ -1012,6 +1012,15 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
     // The State row offers Retry, not Pause: nothing runs to pause (14 December 2026).
     assert!(grid.text().contains("[Retry]"), "{}", grid.text());
     assert!(!grid.text().contains("Pause…"), "{}", grid.text());
+    // Retry is the one filled action: Open's button is quiet over a failed start, drawn as
+    // Move to's is, with words in the plain colour a filled button's aren't.
+    let (rx, ry) = place(&grid, "Retry");
+    let (ox, oy) = place(&grid, "Open 2 sessions");
+    let fill = |x, y| grid.cell(x, y).style.fg;
+    let (retry_fill, open_fill) = (fill(rx, ry), fill(ox, oy));
+    assert_ne!(retry_fill, open_fill, "{}", grid.text());
+    let (mx, my) = place(&grid, "Move to Codex");
+    assert_eq!(open_fill, fill(mx, my), "Open is as quiet as Move to");
     // Retry starts the lead again, as Open does.
     press(&mut app, "[Retry]");
     let text = screen(&app).text();
