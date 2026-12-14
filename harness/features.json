@@ -11634,6 +11634,48 @@
     "passes": true
   },
   {
+    "id": "manage-harness-now",
+    "milestone": 15,
+    "title": "Manage harness opens on Now: the lead and what its tab does, what's being done, what's next, and one filled button for the next press (Start the lead, Retry with why, Give #n to who takes it); Team one row a role with Open in; How it's going on a line; Harness settings folded until pressed",
+    "test": "manage_harness_says_what_goes_on_now_and_the_one_press_next",
+    "passes": true
+  },
+  {
+    "id": "give-on-the-row",
+    "milestone": 15,
+    "title": "Give on the To-dos row under the pointer gives a to-do to the default agent's free tab with one press, sending it the to-do as its prompt and marking it in progress with that tab as its owner; its ▾ lists the open tabs and a new agent of each kind, and a new one starts with the to-do as its first prompt",
+    "test": "a_to_do_is_given_to_an_open_tab_and_to_a_new_agent_from_its_row",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-owner-give",
+    "milestone": 15,
+    "title": "The to-do dialog has an Owner, you or an open tab, kept on Save, and Give as its one filled button, which saves and gives the to-do",
+    "test": "the_to_do_dialog_has_an_owner_and_gives_from_its_foot",
+    "passes": true
+  },
+  {
+    "id": "to-assign-give",
+    "milestone": 15,
+    "title": "Manage harness's To assign rows carry Give in place of Assign…: one press asks in the foot as before, and its ▾ offers the harness's lead, new agents and open tabs; no pin on screen",
+    "test": "to_assigns_give_offers_the_harness_and_anyone_else",
+    "passes": true
+  },
+  {
+    "id": "brief-give",
+    "milestone": 15,
+    "title": "A Compass recommendation's one main action is Give: it becomes its to-do and goes to the default agent, in progress with that agent as its owner; More holds Add as a to-do",
+    "test": "a_recommendation_is_given_to_an_agent_from_its_one_button",
+    "passes": true
+  },
+  {
+    "id": "todo-owner-line",
+    "milestone": 15,
+    "title": "Who answers for a to-do changes with an owner line in its log, as cellix todo owner and Give write it, kept through a replay",
+    "test": "an_owner_set_later_is_kept_through_a_replay",
+    "passes": true
+  },
+  {
     "id": "setup-choices-say-what-they-do",
     "milestone": 15,
     "title": "Project setup's Team and Review steps put a line under each lead and workflow choice saying what picking it does, and the Review says once what a role's agent choices do",

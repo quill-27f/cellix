@@ -12,7 +12,9 @@ use cellix_agent::{AgentEvent, AgentState, Decision, Request};
 use cellix_input::Command;
 
 use super::App;
-use super::setup_tests::{Home, approved_with_roles, place, press, project, screen};
+use super::setup_tests::{
+    Home, approved_with_roles, click, on_row, place, press, project, screen, unfold,
+};
 
 /// How long a test waits on a stand-in in a terminal, on a machine that may be busy.
 const BACKGROUND: Duration = Duration::from_secs(30);
@@ -62,15 +64,18 @@ fn opened(dir: &Path, root: &Path) -> (App, Roles) {
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     app.agent_program = Some(fake.display().to_string());
     app.team.quiet = Duration::from_millis(100);
-    // The reviewer and the tester from Team, the lead from its role, as a person opens it.
+    // The lead from its role, as a person opens it, then the reviewer and the tester from
+    // Team, each by its Open in.
     app.run(Command::ManageProjectHarness);
-    press(&mut app, "☑ Project lead");
-    press(&mut app, "☐ Tester");
-    press(&mut app, "[Open 2 sessions]");
     let lead_stem = crate::harness_revisions::summary(root)
         .and_then(|s| s.lead_stem)
         .unwrap();
     app.start_listed_role(&lead_stem, "claude", "You lead this project.");
+    app.poll();
+    for role in ["Reviewer", "Tester"] {
+        let (x, y) = on_row(&screen(&app), role, "[Open in");
+        click(&mut app, (x + 1, y));
+    }
     let name = |app: &App, stem: &str| {
         let (_, serial, _) = (app.agents.team_tabs.iter())
             .find(|(s, _, _)| s == stem)
@@ -130,11 +135,11 @@ fn never_in(app: &mut App, name: &str, unwanted: &str, time: Duration) {
 fn flowing(grid: &cellix_render::Grid, (from, back): (&str, u16), rows: u16) -> String {
     let (x, y) = place(grid, from);
     let x = x - back;
-    // The page's edge: where Manage harness's foot ends, its Close or Assign button.
+    // The page's edge: where Manage harness's foot ends, its Close or Give button.
     let edge = (0..grid.height())
         .filter_map(|r| {
             let text = grid.row_text(r);
-            let at = text.find("[Close]").or_else(|| text.find("[Assign]"))?;
+            let at = text.find("[Close]").or_else(|| text.find("[Give]"))?;
             Some(text[..at].chars().count() + 9)
         })
         .next()
@@ -315,11 +320,20 @@ fn approving_a_plan_gives_its_independent_steps_to_free_roles_at_once() {
     ] {
         assert!(shown.contains(words), "{words:?} missing:\n{shown}");
     }
-    let (_, state_row) = place(&grid, "State");
-    assert!(plan_row > state_row, "under Work's state");
-    assert!(grid.row_text(plan_row).contains("Plan"), "named Plan");
-    // With no lead open, State says the steps are being worked on, not that nothing is.
-    let state = grid.row_text(state_row);
+    // In Now, what's being done, on the Doing rows.
+    let (_, now) = place(&grid, "NOW");
+    let (_, team) = place(&grid, "TEAM");
+    assert!(
+        now < plan_row && plan_row < team,
+        "in Now:\n{}",
+        grid.text()
+    );
+    assert!(grid.row_text(plan_row).contains("Doing"), "under Doing");
+    // State says the steps are being worked on, not that nothing is.
+    assert!(grid.text().contains("Working"), "{}", grid.text());
+    unfold(&mut app);
+    let grid = screen(&app);
+    let state = grid.row_text(place(&grid, "State").1);
     assert!(state.contains("Working on steps 1 and 3"), "{state}");
 
     // Step 1 done: step 2, about tests, goes to the Tester, now free, and not to the
@@ -456,7 +470,7 @@ fn a_step_whose_role_closes_goes_to_the_next_free_role() {
 /// roles message each other; subagents unless the person picks a team. The plan bar offers the
 /// choice with a line saying what it changes, and each role is told what was chosen, a team's
 /// roles each other's names; a role that joins a team's plan later is named to those on it.
-/// Assign's question in Manage harness offers the same choice, its line saying what it changes.
+/// Give's question in Manage harness offers the same choice, its line saying what it changes.
 #[cfg(unix)]
 #[test]
 fn a_piece_of_work_runs_as_subagents_or_as_a_team_and_each_role_is_told_so() {
@@ -531,7 +545,7 @@ fn a_piece_of_work_runs_as_subagents_or_as_a_team_and_each_role_is_told_so() {
     assert_eq!(app.fanout.mode, crate::fanout::Mode::Subagents);
 }
 
-/// Assign's question offers subagents or a team, subagents first, in the place of the box for
+/// Give's question offers subagents or a team, subagents first, in the place of the box for
 /// why, and says what the choice changes for the tab that takes the work.
 #[cfg(unix)]
 #[test]
@@ -563,7 +577,7 @@ fn assign_asks_whether_its_work_runs_as_subagents_or_a_team() {
     }
     app.run(Command::ManageProjectHarness);
     app.poll();
-    press(&mut app, "[Assign…]");
+    press(&mut app, "[Give to");
     let text = screen(&app).text();
     for words in ["Give “Calibrate the scale”", "Run as", "Subagents", "Team"] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
@@ -587,7 +601,7 @@ fn assign_asks_whether_its_work_runs_as_subagents_or_a_team() {
     assert!(!shown.contains("As subagents:"), "{shown}");
 }
 
-/// What the lead is told with work Assign gives out, as the person chose: as subagents, the
+/// What the lead is told with work Give gives out, as the person chose: as subagents, the
 /// role that takes it reports only to the lead; as a team, the roles open here are named to it
 /// to message each other. (The real binary's
 /// `a_pinned_to_do_is_given_to_the_lead_from_manage_harness` sees a team's words typed into the

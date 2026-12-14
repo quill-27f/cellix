@@ -216,6 +216,8 @@ Usage: cellix [--wait] [files]
                             Sets the form under way, renames, or removes one
   cellix todo describe <N|id|text> <description…>
                             What it's about, as Markdown; N is its number, 12 or #12
+  cellix todo owner <N|id|text> <name|you>
+                            Who answers for it: the agent it's given to, or you
   cellix todo list [--json]
                             What is left, as words or JSON
   cellix harness --help     Preview and validate a project harness
@@ -502,6 +504,7 @@ Usage: cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active
        cellix todo active <N|id|text> <text>
        cellix todo edit <N|id|text> <new text>
        cellix todo describe <N|id|text> <description…>
+       cellix todo owner <N|id|text> <name|you>    who answers for it
        cellix todo rm <N|id|text>
        cellix todo list [--json]
 A to-do is named by its number (12 or #12), its id, or its words exactly.
@@ -756,6 +759,13 @@ fn todo(args: &[&str]) -> ExitCode {
         },
         ["describe", key, text @ ..] => match found(key) {
             Some(id) => todos::describe(&root, &id, &text.join(" ")),
+            None => {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            }
+        },
+        ["owner", key, name @ ..] if !name.is_empty() => match found(key) {
+            Some(id) => todos::own(&root, &id, &name.join(" ")),
             None => {
                 eprintln!("cellix todo: no to-do matches {key:?}");
                 return ExitCode::FAILURE;

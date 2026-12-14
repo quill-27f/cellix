@@ -134,6 +134,10 @@ pub enum Action {
     DocumentNotes(PathBuf),
     /// Removes the to-do with this id, whatever the list holds by now.
     RemoveTodo(String),
+    /// Gives a to-do, or a recommendation that becomes one, to an agent: Give's ▾.
+    Give(crate::give::Giving, crate::give::GiveTo),
+    /// Says who answers for the to-do in the dialog under the menu: you, or an agent's tab.
+    TodoOwner(String),
     /// Opens the transcript of the agent in a tab of the side pane, by its place there.
     Transcript(usize),
     /// Closes a tab of the side pane.

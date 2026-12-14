@@ -158,12 +158,24 @@ pub enum Hit {
     OpenReview,
     StartOver,
     RemoveHarness,
-    /// Team's: tick a role by its file's name, pick the agent it opens in, open those ticked.
-    TeamTick(String),
+    /// Team's: pick the agent a role opens in, by its file's name, and open those of the
+    /// harness's own with the lead.
     TeamAgent(String, &'static str),
     OpenTeam,
-    /// To assign's: give a pinned to-do, by its id, to the session that takes it.
+    /// To assign's Give: a pinned to-do, by its id, to the session the harness would pick;
+    /// and its ▾, the menu of everyone else.
     Assign(String),
+    GiveMenu(String),
+    /// Now's one press: the next to-do, by its id, given to who takes it.
+    GiveNext(String),
+    /// Now's: the lead's tab brought to the front.
+    GoToLead,
+    /// Now's, when the lead didn't start: the lead moved to this agent and started there.
+    StartIn(String),
+    /// Team's: a role that isn't open, opened in its agent.
+    OpenRole(String),
+    /// Harness settings, folded or unfolded.
+    Settings,
     /// Assign's question: run the work as subagents or as a team.
     GiveAs(crate::fanout::Mode),
     Confirm,
@@ -201,8 +213,19 @@ pub struct Manage {
     pub work: Vec<Work>,
     /// Work given out and not reported yet, by its to-do's number ("#2").
     pub out: Vec<String>,
+    /// The same work as Now says it: its number, title and when it went out.
+    pub doing: Vec<Doing>,
     /// When the revision was approved, in seconds, where the record says.
     pub approved_at: Option<u64>,
+}
+
+/// Work given out and not reported yet, as Now's Doing says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Doing {
+    pub number: Option<u64>,
+    pub title: String,
+    /// When it went out, in milliseconds since the epoch.
+    pub since: Option<u64>,
 }
 
 /// A to-do pinned to the approved harness that nobody has, and the stage it's at, as
@@ -265,6 +288,10 @@ pub struct TeamRole {
     pub ticked: bool,
     /// Open in a tab of the side pane already.
     pub running: bool,
+    /// What its tab is doing, while it's open: "free", "working" or "needs you".
+    pub word: &'static str,
+    /// One of the approved harness's own roles, which open once the lead has started.
+    pub harness: bool,
     /// What the agent it opens in is told first: the role's file.
     pub prompt: String,
 }
@@ -403,6 +430,13 @@ pub struct Page {
     pub work_note: Option<(String, bool)>,
     /// Whether Team's last start of the lead failed, for the state to say so.
     pub lead_failed: bool,
+    /// Why it failed, in the person's words, for Now to say beside Retry.
+    pub lead_why: Option<String>,
+    /// Harness settings unfolded: Pause, who leads, the agents it can use, replace or remove.
+    pub settings_open: bool,
+    /// The lead is started once the move the foot asks about is made: Now's "Start in …
+    /// instead".
+    pub start_after_move: bool,
     /// The lead told of work given out, and its answer to come.
     pub telling: Option<(String, std::sync::mpsc::Receiver<String>)>,
     /// Manage harness's view of the approved harness.
@@ -454,6 +488,9 @@ impl Page {
             work_note: None,
             telling: None,
             lead_failed: false,
+            lead_why: None,
+            settings_open: false,
+            start_after_move: false,
             manage_read: None,
             manage: None,
             ask: None,
@@ -1162,57 +1199,63 @@ impl Pen<'_> {
     }
 
     /// A small icon, its left at `x`.
-    /// A checkbox and its words, one control: VS Code's 16 px box with round corners,
-    /// outlined when it's off and filled with a check when it's on, then the words in the
-    /// text's colour; `☐` or `☑` on cells. Gives the column after the words.
-    fn checkbox(&mut self, (x, r): (u16, u16), label: &str, on: bool, hit: Hit, stop: u16) -> u16 {
-        let font = Font {
-            size: 100,
-            ..Font::default()
-        };
-        let words = if self.cells() {
-            label.chars().count() as u16
-        } else {
-            (self.measure.width(label, font).ceil() as u16).max(1)
-        };
-        let width = (2 + words).min(stop.saturating_sub(x));
-        let focused = self.focused(&hit);
-        let hovered = self.spot((x, r), width, hit);
-        let theme = self.theme;
-        let border = if on || hovered {
-            theme.button
-        } else {
-            self.quiet()
-        };
-        let shown = Style {
-            painted: true,
-            ..self.style(if on { theme.button } else { border }, false)
-        };
-        let in_cells = self.cells();
+    /// Give's split button from `x` on row `r`: its words give to who the harness would pick,
+    /// its ▾ opens the menu of everyone else. Gives the column after it.
+    fn give_split(
+        &mut self,
+        (x, r): (u16, u16),
+        (label, icon): (&str, Option<(Icon, Rgb)>),
+        primary: bool,
+        (main, arrow): (Hit, Hit),
+    ) -> u16 {
+        let (main_w, arrow_w) = crate::give::widths(label, icon.is_some(), self.measure);
+        let focused = (self.focused(&main), self.focused(&arrow));
+        let on_main = self.spot((x, r), main_w, main);
+        let on_arrow = self.spot((x + main_w, r), arrow_w, arrow);
+        let (theme, measure, ground) = (self.theme, self.measure, self.ground);
         if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
-            grid.put_str(x, y, if on { "☑" } else { "☐" }, shown, x + 1);
-            if !in_cells {
-                // As tall as an agent's mark beside its name: a column and a half square,
-                // leaving half a column before the words.
-                let (w, h) = (1.5, 1.5 * 17.0 / 37.0);
-                let bounds = Bounds::cells(f32::from(x), f32::from(y) + (1.0 - h) / 2.0, w, h);
-                let fill = on.then_some(theme.button);
-                grid.panel(bounds, 8, fill, Some(border));
-                if on {
-                    grid.paint.push(cellix_render::Paint::Icon {
-                        bounds,
-                        icon: Icon::Check,
-                        color: theme.button_text,
-                    });
-                }
+            crate::give::draw(
+                grid,
+                (x, y),
+                &crate::give::Look {
+                    label,
+                    icon,
+                    primary,
+                    ground,
+                    large: false,
+                },
+                (on_main, on_arrow),
+                (theme, measure),
+            );
+        }
+        if let Some(y) = self.y(r) {
+            if focused.0 {
+                self.ring(Rect::new(x, y, main_w, 1));
+            }
+            if focused.1 {
+                self.ring(Rect::new(x + main_w, y, arrow_w, 1));
             }
         }
-        let fg = self.theme.text.fg;
-        self.words((x + 2, r), label, (fg, false, 100), stop);
-        if focused && let Some(y) = self.y(r) {
-            self.ring(Rect::new(x, y, width, 1));
+        x + main_w + arrow_w
+    }
+
+    /// An empty box, VS Code's 16 px with round corners, for a role that isn't open: `☐` on
+    /// cells.
+    fn empty_box(&mut self, (x, r): (u16, u16), colour: Rgb) {
+        let in_cells = self.cells();
+        let shown = Style {
+            painted: true,
+            ..self.style(colour, false)
+        };
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            grid.put_str(x, y, "☐", shown, x + 1);
+            if !in_cells {
+                // As tall as an agent's mark beside its name.
+                let (w, h) = (1.5, 1.5 * 17.0 / 37.0);
+                let bounds = Bounds::cells(f32::from(x), f32::from(y) + (1.0 - h) / 2.0, w, h);
+                grid.panel(bounds, 8, None, Some(colour));
+            }
         }
-        x + width
     }
 
     fn icon(&mut self, (x, r): (f32, u16), icon: Icon, color: Rgb, fallback: &str) {
@@ -1265,6 +1308,40 @@ impl Pen<'_> {
             self.ring(Rect::new(x, y, width, 1));
         }
         x + width
+    }
+
+    /// A raised card from `x` to `right`, `rows` tall from row `r`, reaching `above` of a row
+    /// over its first and `below` under its last.
+    /// Moves what was painted since `from` down by `by` of a row, where there are pixels.
+    fn drop_since(&mut self, from: Option<usize>, by: f32) {
+        if let (Some(from), Some(grid)) = (from, self.grid.as_deref_mut())
+            && !self.measure.in_cells()
+        {
+            grid.lift_since(from, -by);
+        }
+    }
+
+    fn card_padded(
+        &mut self,
+        (x, r): (u16, u16),
+        (right, rows): (u16, u16),
+        (above, below): (f32, f32),
+    ) {
+        let top = f32::from(self.area.y + r) - f32::from(self.top);
+        if top + f32::from(rows) <= f32::from(self.area.y) || top >= f32::from(self.area.bottom()) {
+            return;
+        }
+        let theme = self.theme;
+        let fill = mix(self.ground, theme.text.fg, 0.06);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let bounds = Bounds::cells(
+                f32::from(x),
+                top - above,
+                f32::from(right - x),
+                f32::from(rows) + above + below,
+            );
+            grid.panel(bounds, 30, Some(fill), Some(theme.border));
+        }
     }
 
     /// A raised card from `x` to `right`, `rows` tall from row `r`, its line brighter under the
@@ -2561,6 +2638,9 @@ fn manage_columns(x: u16, right: u16) -> (u16, bool) {
     }
 }
 
+/// How far Now's card's words stand under its top, in rows: a quarter row's air.
+const CARD_DROP: f32 = 0.25;
+
 /// The narrow label column: "Accepted" and "Fallback", the longest labels, and two cells.
 const MANAGE_LABEL: u16 = 10;
 
@@ -2578,21 +2658,32 @@ fn agent_named(pen: &mut Pen, (x, r): (u16, u16), id: &str, bold: bool, stop: u1
     )
 }
 
-/// Manage harness: whether work runs, who leads, which agents it can use and how this
-/// revision is going, each with what changes it. A change is asked about in the foot first.
-fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
-    let Some(m) = &page.manage else {
-        return 0;
-    };
-    let fg = pen.theme.text.fg;
+/// Where the harness stands, from the sessions as well as the record: its tag's word, the
+/// State row's words and colour, and what Now says of the lead.
+struct RunState {
+    tag: &'static str,
+    words: String,
+    fg: Rgb,
+    /// The lead's tab is open.
+    lead_open: bool,
+    /// Its start failed and nothing is starting it again: Now offers Retry.
+    retry: bool,
+    /// What Now's Lead row says of it, and in what colour.
+    lead_word: &'static str,
+    lead_fg: Rgb,
+}
+
+/// The harness's state as the page says it. From the sessions, not the record alone:
+/// "Running" in green with no lead open, or after the lead didn't start, said work was going
+/// on when nothing was (13 December 2026).
+fn run_state(pen: &Pen, page: &Page, m: &Manage) -> RunState {
     let quiet = pen.quiet();
-    let second = pen.second();
     let green = pen.theme.git_added;
     let held = guess_colour(pen.theme);
-    // From the sessions, not the record alone: "Running" in green with no lead open, or after
-    // the lead didn't start, said work was going on when nothing was (13 December 2026).
-    let lead_open = page.team.iter().find(|r| r.lead).is_none_or(|r| r.running);
-    let (state, state_words, state_fg) = if m.paused.is_some() {
+    let lead = page.team.iter().find(|r| r.lead);
+    let lead_open = lead.is_none_or(|r| r.running);
+    let retry = m.paused.is_none() && !lead_open && page.lead_failed && page.lead_start.is_none();
+    let (tag, words, fg) = if m.paused.is_some() {
         ("Paused", "Paused by you".to_string(), held)
     } else if !lead_open && page.lead_start.is_some() {
         ("Starting", "Starting the lead…".to_string(), quiet)
@@ -2617,21 +2708,57 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     } else if !lead_open {
         (
             "Not started",
-            "Not started: open the lead".to_string(),
+            "Not started: start the lead".to_string(),
             quiet,
         )
     } else {
         ("Running", "Running".to_string(), green)
     };
+    let (lead_word, lead_fg) = match tag {
+        "Paused" => ("paused", held),
+        "Starting" => ("starting…", quiet),
+        "Lead failed" => ("failed to start", pen.theme.error),
+        "Not started" => ("not started", quiet),
+        // Work out through another tab says nothing of the lead's own: not started.
+        _ if !lead_open => ("not started", quiet),
+        _ => match lead.map(|r| r.word) {
+            Some("free") if m.out.is_empty() => ("free", quiet),
+            Some("needs you") => ("needs you", pen.theme.attention),
+            _ if !m.out.is_empty() => ("working", green),
+            Some("working") => ("working", green),
+            _ => ("running", green),
+        },
+    };
+    RunState {
+        tag,
+        words,
+        fg,
+        lead_open,
+        retry,
+        lead_word,
+        lead_fg,
+    }
+}
+
+/// Manage harness: on top, under its title, what's going on now and the one button for the
+/// next press; under it the team, the work to give out and how it's going in a line; and the
+/// harness's settings folded under those, each with what changes it, as they were. A change
+/// is asked about in the foot first.
+fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let Some(m) = &page.manage else {
+        return 0;
+    };
+    let state = run_state(pen, page, m);
+    let second = pen.second();
     let heading = pen.theme.heading;
-    let tag_room = state.chars().count() as u16 + 4;
+    let tag_room = state.tag.chars().count() as u16 + 4;
     pen.words(
         (x, 1),
         &format!("Manage {}", page.name),
         (heading, true, HEADING),
         right.saturating_sub(tag_room),
     );
-    tag_right(pen, (right, 1), state, state_fg);
+    tag_right(pen, (right, 1), state.tag, state.fg);
     let mut r = 2;
     let open = "Open its review";
     let link = pen.ghost_words(open).ceil() as u16 + 1;
@@ -2657,27 +2784,557 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r += 1;
     r += note(pen, page, (x, r), right);
     r += 1;
+    let (after, pressed) = now_card(pen, page, m, &state, (x, right), r);
+    r = after + 1;
+    r = team_rows(pen, page, &state, (x, right), r);
+    r = work_rows(pen, page, m, (x, right), r, pressed);
+    r = going(pen, m, (x, right), r);
+    settings(pen, page, m, &state, (x, right), r)
+}
+
+/// How long ago `since`, in milliseconds since the epoch, as Now's Doing says it.
+fn for_how_long(since: u64) -> String {
+    let now = cellix_review::todos::now();
+    let minutes = now.saturating_sub(since) / 60_000;
+    match minutes {
+        0 => "just now".into(),
+        1..=59 => format!("{minutes} min"),
+        60..=2879 => format!("{} h", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    }
+}
+
+/// A role's name as a sentence's subject says it: "the lead", "the tester".
+fn the_role(name: &str) -> String {
+    format!("the {}", name.to_lowercase())
+}
+
+/// Now: a card with who leads and what its tab is doing, the work out and the next to give,
+/// and the one button for the next press, with what it does beside it. Gives the row after.
+fn now_card(
+    pen: &mut Pen,
+    page: &Page,
+    m: &Manage,
+    state: &RunState,
+    (x, right): (u16, u16),
+    mut r: u16,
+) -> (u16, bool) {
+    pen.heading((x, r), "Now", right);
+    r += 1;
+    let fg = pen.theme.text.fg;
+    let quiet = pen.quiet();
+    let second = pen.second();
+    let (inner, end) = (x + 2, right.saturating_sub(2));
+    // The values on the page's column where there's room, as Harness settings' are.
+    let value = if end - inner >= 34 {
+        manage_columns(x, right).0.max(inner + 9)
+    } else {
+        inner + 7
+    };
+    let font = Font {
+        size: NOTE,
+        ..Font::default()
+    };
+    let rows_of = |pen: &Pen, text: &str, from: u16, to: u16| -> u16 {
+        let width = f32::from(to.saturating_sub(from).max(8));
+        (crate::threads::wrap_in(text, width, font, pen.measure).len() as u16).max(1)
+    };
+    // Why the lead didn't start, or what starting it says while it starts.
+    let lead_said = (page.lead_failed || page.lead_start.is_some())
+        .then(|| page.team_note.as_ref().map(|(said, _)| said.clone()))
+        .flatten();
+    let cause = state
+        .retry
+        .then(|| page.lead_why.clone().or_else(|| lead_said.clone()))
+        .flatten();
+    let next = m.work.first();
+    let number = |n: Option<u64>| n.map_or_else(|| "it".to_string(), |n| format!("#{n}"));
+    let lead_role = page.team.iter().find(|role| role.lead);
+    // Who takes the next to-do, as To assign would give it: the role's own tab for a stage of
+    // its own, else the lead; and whether it's free to.
+    let taker = next.map(|work| {
+        let role = (work.separate)
+            .then(|| {
+                page.team
+                    .iter()
+                    .find(|t| Some(&t.stem) == work.role.as_ref())
+            })
+            .flatten();
+        match role {
+            Some(role) => (role.name.clone(), role.running, role.word),
+            None if work.separate => (
+                work.role
+                    .as_deref()
+                    .map_or("its role".into(), crate::roles::title),
+                false,
+                "",
+            ),
+            None => (
+                "lead".to_string(),
+                state.lead_open,
+                lead_role.map_or("", |r| r.word),
+            ),
+        }
+    });
+    // The words beside the button, and the buttons: a quiet one at the left, the one filled
+    // at the right.
+    let mut buttons: Vec<(String, Weight, Hit)> = Vec::new();
+    let caption: Option<String> = if let Some((_, why, _)) = &m.paused {
+        buttons.push(("Resume…".into(), Weight::Primary, Hit::Resume));
+        Some(format!("Paused: {why}"))
+    } else if page.lead_start.is_some() {
+        Some(
+            lead_said
+                .clone()
+                .unwrap_or_else(|| "Starting the lead…".into()),
+        )
+    } else if state.retry {
+        let other = (page.team_agents.iter())
+            .find(|id| Some(**id) != m.lead.as_deref())
+            .filter(|id| {
+                !m.agents
+                    .iter()
+                    .any(|a| a.id == **id && a.available == Some(false))
+            });
+        if let Some(other) = other {
+            buttons.push((
+                format!("Start in {}", agent(other)),
+                Weight::Quiet,
+                Hit::StartIn(other.to_string()),
+            ));
+        }
+        buttons.push(("Retry".into(), Weight::Primary, Hit::OpenTeam));
+        None
+    } else if !state.lead_open {
+        match lead_role.and_then(|role| role.agent) {
+            Some(id) => {
+                buttons.push(("Start the lead".into(), Weight::Primary, Hit::OpenTeam));
+                Some(format!("Starts {}, then the other roles.", agent(id)))
+            }
+            None => Some("Install Claude Code or Codex to start the lead.".into()),
+        }
+    } else {
+        match (next, &taker) {
+            (Some(work), _) if !work.after.is_empty() => Some(format!(
+                "{} waits on {}.",
+                sentence(&number(work.number)),
+                work.after.join(" and ")
+            )),
+            (Some(work), Some((name, true, word))) if *word != "working" => {
+                let who = if work.separate {
+                    name.clone()
+                } else {
+                    "the lead".into()
+                };
+                buttons.push((
+                    format!("Give {} to {who}", number(work.number)),
+                    Weight::Primary,
+                    Hit::GiveNext(work.task.clone()),
+                ));
+                Some(format!("{} is free.", sentence(&the_role(name))))
+            }
+            (Some(work), Some((name, true, _))) => Some(format!(
+                "{} is working; give {} when it's free.",
+                sentence(&the_role(name)),
+                number(work.number)
+            )),
+            (Some(work), Some((name, false, _))) => Some(format!(
+                "Open {} below to give it {}.",
+                the_role(name),
+                number(work.number)
+            )),
+            _ => Some("Tell the lead what to do in its tab, or give it a to-do.".into()),
+        }
+    };
+    let button_room: u16 = (buttons.iter())
+        .map(|(label, _, _)| pen.button_width(label) + 2)
+        .sum();
+    let foot_from = if buttons.len() > 1 {
+        end
+    } else {
+        end.saturating_sub(button_room)
+    };
+    // The card's rows: Lead and why it failed, Doing, Next, then a clear row and its foot.
+    let cause_rows = cause.as_ref().map_or(0, |c| rows_of(pen, c, value, end));
+    // An approved plan's steps given out to the roles (`app::fan_out`): where each step is, a
+    // line each, then quietly what started together and how the roles work.
+    let plan = page.plan.as_ref().filter(|p| !p.lines.is_empty());
+    let plan_rows = plan.map_or(0, |plan| {
+        let caption = if plan.caption.is_empty() {
+            0
+        } else {
+            rows_of(pen, &plan.caption, value, end)
+        };
+        plan.lines.len() as u16 + caption
+    });
+    let doing_rows = u16::from(!m.doing.is_empty()) + plan_rows;
+    let foot_rows = match &caption {
+        Some(words) if buttons.len() <= 1 => rows_of(pen, words, inner, foot_from.max(inner + 8)),
+        _ if !buttons.is_empty() => 1,
+        _ => 0,
+    };
+    // While the foot asks something, its button is the one filled: Now's goes quiet.
+    if page.ask.is_some() {
+        for (_, weight, _) in &mut buttons {
+            *weight = Weight::Quiet;
+        }
+    }
+    let rows = 1 + cause_rows + doing_rows + 1 + if foot_rows > 0 { 1 + foot_rows } else { 0 };
+    // The card from its first row's top, clear of the heading over it, and past its last
+    // row, clear of the button in it; what's in it a quarter row down, for air under its top.
+    pen.card_padded((x, r), (right, rows), (0.0, 0.3 + CARD_DROP));
+    let from = pen.grid.as_deref().map(Grid::painted_so_far);
+    let lead_label = |pen: &mut Pen, r: u16, words: &str| {
+        pen.words(
+            (inner, r),
+            words,
+            (quiet, false, 100),
+            value.saturating_sub(1),
+        );
+    };
+
+    // Lead: its agent, what it's doing, and the way to its tab.
+    lead_label(pen, r, "Lead");
+    let go = "Go to its tab";
+    let go_room = if state.lead_open {
+        pen.ghost_words(go).ceil() as u16 + 2
+    } else {
+        0
+    };
+    let stop = end.saturating_sub(go_room);
+    let (ink, cell) = match &m.lead {
+        Some(lead) => agent_named(pen, (value, r), lead, true, stop),
+        None => {
+            let ink = pen.words((value, r), "Not chosen yet", (quiet, false, 100), stop);
+            (ink, value + 14)
+        }
+    };
+    pen.say(
+        (ink + 1.0, cell + 1),
+        r,
+        state.lead_word,
+        (state.lead_fg, false, NOTE),
+        stop,
+    );
+    if state.lead_open {
+        let accent = pen.theme.accent;
+        pen.ghost_in((end, r), go, (Hit::GoToLead, true), Some(accent));
+    }
+    r += 1;
+    if let Some(cause) = &cause {
+        r += pen.para((value, r), cause, (second, NOTE), end);
+    }
+
+    // Doing: what's out, and for how long.
+    if let Some(first) = m.doing.first() {
+        lead_label(pen, r, "Doing");
+        let title = match first.number {
+            Some(n) => format!("#{n} {}", first.title),
+            None => first.title.clone(),
+        };
+        let mut aside = first.since.map(|s| format!("· {}", for_how_long(s)));
+        if m.doing.len() > 1 {
+            let more = format!("· and {} more", m.doing.len() - 1);
+            aside = Some(aside.map_or(more.clone(), |a| format!("{a} {more}")));
+        }
+        let aside_room = aside.as_ref().map_or(0, |a| {
+            (pen.measure.width(a, font).ceil() as u16).max(a.chars().count() as u16) + 1
+        });
+        let ink = pen.words(
+            (value, r),
+            &title,
+            (fg, false, 100),
+            end.saturating_sub(aside_room),
+        );
+        if let Some(aside) = &aside {
+            let cell =
+                (value + title.chars().count() as u16 + 1).min(end.saturating_sub(aside_room));
+            pen.say((ink + 0.8, cell), r, aside, (quiet, false, NOTE), end);
+        }
+        r += 1;
+    }
+    if let Some(plan) = plan {
+        if m.doing.is_empty() {
+            lead_label(pen, r, "Doing");
+        }
+        for line in &plan.lines {
+            pen.words((value, r), line, (fg, false, 100), end);
+            r += 1;
+        }
+        if !plan.caption.is_empty() {
+            r += pen.para((value, r), &plan.caption, (quiet, NOTE), end);
+        }
+    }
+
+    // Next: the next to give out, and whether it's ready or what it waits for.
+    lead_label(pen, r, "Next");
+    match next {
+        Some(work) => {
+            let title = match work.number {
+                Some(n) => format!("#{n} {}", work.title),
+                None => work.title.clone(),
+            };
+            let aside = if !work.after.is_empty() {
+                format!("· after {}", work.after.join(", "))
+            } else if !state.lead_open || m.paused.is_some() {
+                "· waits for the lead".to_string()
+            } else {
+                "· ready".to_string()
+            };
+            let aside_room = (pen.measure.width(&aside, font).ceil() as u16)
+                .max(aside.chars().count() as u16)
+                + 1;
+            let ink = pen.words(
+                (value, r),
+                &title,
+                (fg, false, 100),
+                end.saturating_sub(aside_room),
+            );
+            let cell =
+                (value + title.chars().count() as u16 + 1).min(end.saturating_sub(aside_room));
+            pen.say((ink + 0.8, cell), r, &aside, (quiet, false, NOTE), end);
+        }
+        None => {
+            pen.words(
+                (value, r),
+                "Nothing waiting to be given out",
+                (quiet, false, 100),
+                end,
+            );
+        }
+    }
+    r += 1;
+    if foot_rows == 0 {
+        pen.drop_since(from, CARD_DROP);
+        return (r, false);
+    }
+    r += 1;
+    // The foot: what the button does, or the quiet choice beside Retry, and the one filled.
+    let mut at = inner;
+    if let Some(words) = &caption
+        && buttons.len() <= 1
+    {
+        pen.para((inner, r), words, (second, NOTE), foot_from.max(inner + 8));
+    }
+    // The quiet choice at the left, the last button at the right.
+    let last = buttons.pop();
+    for (label, weight, hit) in &buttons {
+        at = pen.button((at, r), label, *weight, hit.clone()) + 2;
+    }
+    let primary: Vec<(String, Weight, Hit)> = last.into_iter().collect();
+    let pressed = primary.iter().any(|(_, w, _)| *w == Weight::Primary);
+    buttons_right(pen, (end, r), &primary);
+    pen.drop_since(from, CARD_DROP);
+    (r + foot_rows, pressed)
+}
+
+/// Team: one row a role, its agent's mark and name and what its tab is doing, or, for one
+/// that isn't open, its agent and the button that opens it there. Under them what the last
+/// press here came to. Gives the row after it.
+fn team_rows(
+    pen: &mut Pen,
+    page: &Page,
+    state: &RunState,
+    (x, right): (u16, u16),
+    mut r: u16,
+) -> u16 {
+    if page.team.is_empty() {
+        return r;
+    }
+    pen.heading((x, r), "Team", right);
+    r += 1;
+    let quiet = pen.quiet();
+    let second = pen.second();
+    let green = pen.theme.git_added;
+    let fg = pen.theme.text.fg;
+    // One column for every row's agent, past the longest name.
+    let longest = (page.team.iter())
+        .map(|role| role.name.chars().count() as u16)
+        .max()
+        .unwrap_or(0);
+    let names_end = (x + 2 + longest + 2)
+        .max(x + 15)
+        .min(right.saturating_sub(20));
+    for role in &page.team {
+        // The right first: what its tab is doing, why the lead isn't open, or Open in.
+        let (status, button): (Option<(&str, Rgb)>, Option<String>) = if role.running {
+            let colour = match role.word {
+                "working" => green,
+                "needs you" => pen.theme.attention,
+                _ => quiet,
+            };
+            (Some((role.word, colour)), None)
+        } else if role.lead {
+            match state.tag {
+                "Lead failed" => (Some(("failed", pen.theme.error)), None),
+                "Starting" => (Some(("starting…", quiet)), None),
+                _ => (Some(("not started", quiet)), None),
+            }
+        } else if role.harness && !state.lead_open {
+            (None, None)
+        } else {
+            (None, role.agent.map(|id| format!("Open in {}", agent(id))))
+        };
+        let stop = if let Some(label) = &button {
+            let wide = pen.button_width(label);
+            pen.button(
+                (right.saturating_sub(wide), r),
+                label,
+                Weight::Quiet,
+                Hit::OpenRole(role.stem.clone()),
+            );
+            right.saturating_sub(wide + 2)
+        } else if let Some((words, colour)) = status {
+            pen.words_right((right, r), words, (colour, NOTE));
+            right.saturating_sub(words.chars().count() as u16 + 2)
+        } else {
+            right
+        };
+        // Its mark: the agent's, open; an empty box, not.
+        let (mark, colour) = role.agent.map_or((Icon::Program, quiet), |id| {
+            crate::agents::mark(id, pen.theme)
+        });
+        if role.running || role.lead {
+            pen.icon((f32::from(x), r), mark, colour, "•");
+        } else {
+            pen.empty_box((x, r), quiet);
+        }
+        let name_fg = if role.running || role.lead {
+            fg
+        } else {
+            second
+        };
+        pen.words(
+            (x + 2, r),
+            &role.name,
+            (name_fg, false, 100),
+            names_end.saturating_sub(1),
+        );
+        // Its agent, or why it isn't open.
+        let said = if role.running || role.lead {
+            role.agent
+                .map_or("no agent installed".to_string(), |id| agent(id).to_string())
+        } else if role.harness && !state.lead_open {
+            "opens once the lead starts".to_string()
+        } else if role.agent.is_none() {
+            "no agent installed".to_string()
+        } else {
+            "not open".to_string()
+        };
+        pen.words((names_end, r), &said, (quiet, false, NOTE), stop);
+        r += 1;
+    }
+    // What the last press here came to: a start of the lead says it in Now.
+    if let Some((said, problem)) = &page.team_note
+        && !page.lead_failed
+        && page.lead_start.is_none()
+    {
+        let colour = if *problem { pen.theme.error } else { green };
+        r += 1 + pen.para((x, r + 1), said, (colour, NOTE), right);
+    }
+    r + 1
+}
+
+/// How it's going, in a line: how many to-dos are done, its reviews and its cost, and under
+/// it what the evaluation suggests. Gives the row after it.
+fn going(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
+    pen.heading((x, r), "How it's going", right);
+    r += 1;
+    let fg = pen.theme.text.fg;
+    let quiet = pen.quiet();
+    let second = pen.second();
+    let [assigned, ..] = m.reviews;
+    let done = format!("Done {} of {}", m.accepted, m.pinned);
+    let (ink, cell) = pen.say((f32::from(x), x), r, &done, (fg, false, 100), right);
+    let rest = if m.out.is_empty() && assigned == 0 && m.accepted == 0 {
+        "· nothing given out yet".to_string()
+    } else {
+        let reviews = if assigned == 1 {
+            "1 review".to_string()
+        } else {
+            format!("{assigned} reviews")
+        };
+        let cost = m.cost.map_or_else(
+            || "cost not recorded".to_string(),
+            |cost| format!("{cost:.2} per accepted outcome"),
+        );
+        format!("· {reviews} · {cost}")
+    };
+    pen.say((ink + 0.8, cell + 1), r, &rest, (quiet, false, NOTE), right);
+    r += 1;
+    for suggestion in m.suggestions.iter().take(3) {
+        r += pen.para((x, r), suggestion, (second, NOTE), right);
+    }
+    r + 1
+}
+
+/// Harness settings: a row that folds and unfolds them, saying what's in it while folded, and
+/// unfolded whether work runs, who leads, what each role opens in, the agents it can use and
+/// replace or remove, as they were. Gives the row after it.
+fn settings(
+    pen: &mut Pen,
+    page: &Page,
+    m: &Manage,
+    state: &RunState,
+    (x, right): (u16, u16),
+    mut r: u16,
+) -> u16 {
+    let fg = pen.theme.text.fg;
+    let quiet = pen.quiet();
+    let second = pen.second();
+    let green = pen.theme.git_added;
+    let open = page.settings_open;
+    let focused = pen.focused(&Hit::Settings);
+    let hovered = pen.spot((x, r), right - x, Hit::Settings);
+    if let (Some(y), true) = (pen.y(r), hovered || focused) {
+        let wash = pen.theme.row_hover;
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            let band = Bounds::cells(
+                f32::from(x) - 0.5,
+                f32::from(y) + 0.06,
+                f32::from(right - x) + 1.0,
+                0.88,
+            );
+            grid.panel(band, 12, Some(wash), None);
+        }
+    }
+    let (chevron, fallback) = if open {
+        (Icon::ChevronDown, "▾")
+    } else {
+        (Icon::ChevronRight, "›")
+    };
+    pen.icon((f32::from(x), r), chevron, second, fallback);
+    pen.heading((x + 2, r), "Harness settings", right);
+    if focused && let Some(y) = pen.y(r) {
+        pen.ring(Rect::new(x, y, right - x, 1));
+    }
+    r += 1;
+    // What's in it, folded or not, so the heading is never bare and nothing jumps.
+    let words = "Pause, who leads, agents it can use, replace or remove";
+    r += pen.para((x + 2, r), words, (quiet, NOTE), right);
+    if !open {
+        return r;
+    }
+    r += 1;
     let (value, stacked) = manage_columns(x, right);
 
-    // Work.
+    // Work: whether it runs, and Pause or Resume. Pause stays where the harness can still be
+    // held, not over a failed start, which Now's Retry starts again (14 December 2026).
     pen.heading((x, r), "Work", right);
     r += 1;
     let at = label(pen, (x, r), "State", stacked);
-    // A lead that failed is started again from here, with the button that opened it; Pause
-    // stays where the harness can still be held, not over a failed start (14 December 2026).
-    let retry = m.paused.is_none() && !lead_open && page.lead_failed && page.lead_start.is_none();
     let button = match &m.paused {
-        Some(_) => Some(("Resume…", Weight::Primary, Hit::Resume)),
-        None if retry => Some(("Retry", Weight::Primary, Hit::OpenTeam)),
-        None => Some(("Pause…", Weight::Quiet, Hit::Pause)),
+        Some(_) => Some(("Resume…", Hit::Resume)),
+        None if state.retry => None,
+        None => Some(("Pause…", Hit::Pause)),
     };
     let wide = button.as_ref().map_or(0, |(b, ..)| pen.button_width(b));
     let stop = right.saturating_sub(wide + 2);
     let (ink, cell) = pen.say(
         (f32::from(value), value),
         at,
-        &state_words,
-        (state_fg, false, 100),
+        &state.words,
+        (state.fg, false, 100),
         stop,
     );
     if let Some((_, _, since)) = &m.paused {
@@ -2690,8 +3347,8 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
             stop,
         );
     }
-    if let Some((button, weight, hit)) = button {
-        pen.button((right.saturating_sub(wide), at), button, weight, hit);
+    if let Some((button, hit)) = button {
+        pen.button((right.saturating_sub(wide), at), button, Weight::Quiet, hit);
     }
     r = at + 1;
     if let Some((paused, reason, at_s)) = &m.last_change {
@@ -2703,7 +3360,6 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         let at = label(pen, (x, r), name, stacked);
         r = at + pen.para((value, at), &words, (second, 100), right);
     }
-    r = plan_rows(pen, page, (x, right), r, (value, stacked));
     r += 1;
 
     // Who leads.
@@ -2754,16 +3410,32 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     }
     r += 1;
 
-    // Team's roles and the agents below say what each is on one column: the values', or
-    // past the longest name of either, in letters, so no name's cells run into it.
-    let longest = (m.agents.iter())
-        .map(|a| 2 + agent(&a.id).chars().count() as u16)
-        .chain(page.team.iter().map(|t| 2 + t.name.chars().count() as u16))
-        .max()
-        .unwrap_or(0);
-    let column = value.max(x + longest + 2);
-    r = team_rows(pen, page, (x, right), r, column);
-    r = work_rows(pen, page, m, (x, right), r);
+    // What each role that isn't open opens in, kept for every session on the machine.
+    let pickable: Vec<&TeamRole> = (page.team.iter())
+        .filter(|role| !role.lead && !role.running)
+        .collect();
+    if !pickable.is_empty() && !page.team_agents.is_empty() {
+        pen.heading((x, r), "Roles open in", right);
+        r += 1;
+        for role in pickable {
+            let options: Vec<(String, bool, Hit)> = page
+                .team_agents
+                .iter()
+                .map(|id| {
+                    (
+                        agent(id).to_string(),
+                        role.agent == Some(*id),
+                        Hit::TeamAgent(role.stem.clone(), id),
+                    )
+                })
+                .collect();
+            let wide: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
+            let from = right.saturating_sub(wide);
+            pen.words((x, r), &role.name, (fg, false, 100), from.saturating_sub(2));
+            r += pen.choices((from, r), &options, right);
+        }
+        r += 1;
+    }
 
     // The agents it can use.
     pen.heading((x, r), "Agents it can use", right);
@@ -2778,7 +3450,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         .map(|a| agent(&a.id).chars().count() as u16)
         .max()
         .unwrap_or(0);
-    let status = column.max(value.max(x + 2 + longest + 2));
+    let status = value.max(x + 2 + longest + 2);
     for a in &m.agents {
         let stop = right.saturating_sub(track + 2);
         let (_, cell) = agent_named(pen, (x, r), &a.id, false, stop);
@@ -2813,62 +3485,6 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     );
     r += 1;
 
-    // How this revision is going.
-    let caption = "this revision";
-    let font = Font {
-        size: NOTE,
-        ..Font::default()
-    };
-    let wide = pen.measure.width(caption, font).ceil() as u16;
-    pen.heading((x, r), "How it's going", right.saturating_sub(wide + 2));
-    pen.words_right((right, r), caption, (quiet, NOTE));
-    r += 1;
-    let [assigned, passed, changes, waiting] = m.reviews;
-    let at = label(pen, (x, r), "Reviews", stacked);
-    let (ink, cell) = pen.say(
-        (f32::from(value), value),
-        at,
-        &format!("{assigned} assigned"),
-        (fg, false, 100),
-        right,
-    );
-    if assigned > 0 {
-        let words = format!("· {passed} passed · {changes} changes asked · {waiting} waiting");
-        pen.say(
-            (ink + 0.8, cell + 1),
-            at,
-            &words,
-            (quiet, false, NOTE),
-            right,
-        );
-    }
-    r = at + 1;
-    let at = label(pen, (x, r), "Done", stacked);
-    let words = format!("{} of {}", m.accepted, m.pinned);
-    pen.words((value, at), &words, (fg, false, 100), right);
-    r = at + 1;
-    let at = label(pen, (x, r), "Cost", stacked);
-    match m.cost {
-        Some(cost) => {
-            let words = format!("{cost:.2} per accepted outcome");
-            pen.words((value, at), &words, (fg, false, 100), right);
-            r = at + 1;
-        }
-        None => {
-            let words = "Not recorded: no paid run reports a cost yet";
-            r = at + pen.para((value, at), words, (second, 100), right);
-        }
-    }
-    for (i, suggestion) in m.suggestions.iter().take(3).enumerate() {
-        let at = if i == 0 {
-            label(pen, (x, r), "Suggests", stacked)
-        } else {
-            r
-        };
-        r = at + pen.para((value, at), suggestion, (second, NOTE), right);
-    }
-    r += 1;
-
     // Replace it, or work without one: each a row of the page's own, its button on the
     // right as every change here has, and words short enough for one row at 72 columns.
     pen.heading((x, r), "Replace or remove", right);
@@ -2892,233 +3508,19 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r
 }
 
-/// The plan given out to the roles, under Work's state, from row `r`: where each step is, then
-/// quietly what started together and how the roles work. Gives the row after it.
-fn plan_rows(
+/// Manage harness's To assign from row `r`: each pinned to-do nobody has, its number and what
+/// it waits on, with Give: one press to who the harness would pick, its ▾ for anyone else. The
+/// first ready is filled where Now has no button of its own. With none, and none out, where
+/// the next work comes from. Nothing while work is out, but what the last press came to.
+/// Gives the row after it.
+fn work_rows(
     pen: &mut Pen,
     page: &Page,
+    m: &Manage,
     (x, right): (u16, u16),
-    r: u16,
-    (value, stacked): (u16, bool),
+    mut r: u16,
+    now_pressed: bool,
 ) -> u16 {
-    let Some(plan) = &page.plan else {
-        return r;
-    };
-    let fg = pen.theme.text.fg;
-    let quiet = pen.quiet();
-    let at = label(pen, (x, r), "Plan", stacked);
-    let mut r = at;
-    for line in &plan.lines {
-        r += pen.para((value, r), line, (fg, 100), right);
-    }
-    r + pen.para((value, r), &plan.caption, (quiet, NOTE), right)
-}
-
-/// Manage harness's Team from row `r`: each role with a tick, what it does and the agent it
-/// opens in, or that it's running, and one button that opens every role ticked. Gives the
-/// row after it.
-fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, does_at: u16) -> u16 {
-    if page.team.is_empty() {
-        return r;
-    }
-    pen.heading((x, r), "Team", right);
-    r += 1;
-    let quiet = pen.quiet();
-    let green = pen.theme.git_added;
-    let fg = pen.theme.text.fg;
-    let font = |size| Font {
-        size,
-        ..Font::default()
-    };
-    // The room words take, in columns: never fewer than their letters, so their cells, which
-    // the screen's text reads, never run into what's beside them.
-    let width = |pen: &Pen, text: &str, size| {
-        let letters = text.chars().count() as u16;
-        if pen.cells() {
-            letters
-        } else {
-            (pen.measure.width(text, font(size)).ceil() as u16).max(letters)
-        }
-    };
-    // What's at a row's right end takes this much room, the two cells before it with it.
-    let reserved = |pen: &Pen, role: &TeamRole| -> u16 {
-        if role.running {
-            let words = role.agent.map_or("running".to_string(), |a| {
-                format!("running in {}", self::agent(a))
-            });
-            width(pen, &words, NOTE) + 2
-        } else if role.lead {
-            role.agent
-                .map_or(width(pen, "no lead installed", NOTE) + 2, |id| {
-                    agent(id).chars().count() as u16 + 4
-                })
-        } else if page.team_agents.is_empty() {
-            0
-        } else {
-            (page.team_agents.iter())
-                .map(|id| pen.choice_width(agent(id)))
-                .sum::<u16>()
-                + 2
-        }
-    };
-    // Each says what it does beside its name, or, where one wouldn't fit there, every one on
-    // a line of its own under its name: one way for the whole section.
-    let beside = page.team.iter().all(|role| {
-        role.does.is_empty()
-            || does_at + width(pen, &role.does, NOTE) <= right.saturating_sub(reserved(pen, role))
-    });
-    for role in &page.team {
-        // The right first: running, the lead's agent as Who leads shows it, or the agents to
-        // pick from.
-        let stop = if role.running {
-            let words = match role.agent {
-                Some(agent) => format!("running in {}", self::agent(agent)),
-                None => "running".to_string(),
-            };
-            pen.words_right((right, r), &words, (green, NOTE));
-            right.saturating_sub(width(pen, &words, NOTE) + 2)
-        } else if role.lead {
-            match role.agent {
-                Some(id) => {
-                    // Its name ends on the column's edge, as the boxes' and buttons' do.
-                    let name = agent(id);
-                    let cell = right.saturating_sub(name.chars().count() as u16);
-                    let ink = if pen.cells() {
-                        f32::from(cell)
-                    } else {
-                        f32::from(right) - pen.measure.width(name, font(100))
-                    };
-                    let (icon, colour) = crate::agents::mark(id, pen.theme);
-                    pen.icon((ink - 2.0, r), icon, colour, "•");
-                    pen.say((ink, cell), r, name, (fg, false, 100), right);
-                    cell.saturating_sub(4)
-                }
-                None => {
-                    let words = "no lead installed";
-                    pen.words_right((right, r), words, (quiet, NOTE));
-                    right.saturating_sub(width(pen, words, NOTE) + 2)
-                }
-            }
-        } else if !page.team_agents.is_empty() {
-            let options: Vec<(String, bool, Hit)> = page
-                .team_agents
-                .iter()
-                .map(|id| {
-                    (
-                        agent(id).to_string(),
-                        role.agent == Some(*id),
-                        Hit::TeamAgent(role.stem.clone(), id),
-                    )
-                })
-                .collect();
-            let wide: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
-            let from = right.saturating_sub(wide);
-            pen.choices((from, r), &options, right);
-            from.saturating_sub(2)
-        } else {
-            right
-        };
-        // Then the role: its box to tick, or, open already, its agent's mark and its name.
-        let end = if role.running {
-            let mark = role.agent.unwrap_or("");
-            let (icon, colour) = crate::agents::mark(mark, pen.theme);
-            pen.icon((f32::from(x), r), icon, colour, "•");
-            pen.say(
-                (f32::from(x + 2), x + 2),
-                r,
-                &role.name,
-                (fg, false, 100),
-                stop,
-            )
-            .1
-        } else {
-            pen.checkbox(
-                (x, r),
-                &role.name,
-                role.ticked,
-                Hit::TeamTick(role.stem.clone()),
-                stop,
-            )
-        };
-        // What it does: beside it, or on a quiet line of its own under the name, so it's
-        // never cut to a word.
-        let from = does_at.max(end + 2);
-        if role.does.is_empty() {
-        } else if beside {
-            pen.words((from, r), &role.does, (quiet, false, NOTE), stop);
-        } else {
-            r += 1;
-            r += pen.para((x + 2, r), &role.does, (quiet, NOTE), right) - 1;
-        }
-        r += 1;
-    }
-    let count = page
-        .team
-        .iter()
-        .filter(|role| role.ticked && !role.running)
-        .count();
-    let button = match count {
-        0 => None,
-        1 => Some("Open 1 session".to_string()),
-        n => Some(format!("Open {n} sessions")),
-    };
-    // A row clear of the rows above where there's a button, so it doesn't stand in their
-    // column of boxes; the words alone follow the rows.
-    if button.is_some() {
-        r += 1;
-    }
-    let stop = match &button {
-        Some(label) => {
-            let wide = pen.button_width(label);
-            // Quiet over a failed start, where State's Retry is the one filled action.
-            let weight = if page.lead_failed && !page.team.iter().any(|r| r.lead && r.running) {
-                Weight::Quiet
-            } else {
-                Weight::Primary
-            };
-            pen.button(
-                (right.saturating_sub(wide), r),
-                label,
-                weight,
-                Hit::OpenTeam,
-            );
-            right.saturating_sub(wide + 2)
-        }
-        None => right,
-    };
-    // Where work starts once the team is open: typed to the lead, or a to-do assigned below.
-    // The lead waited for an assigned to-do when nothing said it could be told what to do (the
-    // person, 13 December 2026).
-    let lead = page.team.iter().find(|role| role.lead);
-    let words = match (button.is_some(), lead) {
-        (true, Some(lead)) if lead.running => "Tell the lead what to do in its tab.",
-        (false, Some(lead)) if lead.running => {
-            "Tell the lead what to do in its tab, or assign a to-do below."
-        }
-        (true, Some(lead)) if lead.ticked => "Opens the lead first.",
-        (true, _) => "Opens the ticked roles in tabs.",
-        (false, _) => "Tick a role to open it.",
-    };
-    let mut rows = pen.para((x, r), words, (quiet, NOTE), stop);
-    // What the last press came to, where it was pressed: the note at the page's top is out
-    // of sight with Team in view.
-    if let Some((said, problem)) = &page.team_note {
-        let fg = if *problem {
-            pen.theme.error
-        } else {
-            pen.theme.git_added
-        };
-        // A row apart from the hint and the button, so it reads as what the press came to.
-        rows += 1 + pen.para((x, r + rows + 1), said, (fg, NOTE), right);
-    }
-    r + rows + 1
-}
-
-/// Manage harness's To assign from row `r`: each pinned to-do nobody has, the stage it's at
-/// and who takes it, with a button to give it out. With none, and none out, that pinned
-/// to-dos show here, the lead's or the person's. Nothing while work is out, but what the last
-/// press came to. Gives the row after it.
-fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     if m.work.is_empty() {
         // What the last press came to stays where it was pressed, the work it gave out gone.
         if page.work_note.is_some() {
@@ -3132,7 +3534,7 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
         pen.heading((x, r), "To assign", right);
         r += 1;
         // Optional: work typed to the lead needs no to-do, so nothing here is waited on.
-        let words = "None pinned yet. You or the lead pin to-dos to assign here.";
+        let words = "Nothing to give out yet. Give the lead a to-do from To-dos, or tell it what to do in its tab.";
         let quiet = pen.quiet();
         let rows = pen.para((x, r), words, (quiet, NOTE), right);
         return r + rows + 1;
@@ -3141,62 +3543,86 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
     r += 1;
     let fg = pen.theme.text.fg;
     let quiet = pen.quiet();
-    let label = "Assign…";
-    let wide = pen.button_width(label);
+    let font = Font {
+        size: NOTE,
+        ..Font::default()
+    };
+    // One filled button a view: Now's, or the foot's while it asks something.
+    let mut filled = now_pressed || page.ask.is_some();
     for work in &m.work {
-        pen.button(
-            (right.saturating_sub(wide), r),
-            label,
-            Weight::Quiet,
-            Hit::Assign(work.task.clone()),
+        // Who one press gives it to: the role's own tab for a stage of its own, else the lead.
+        let role = (work.separate)
+            .then(|| {
+                page.team
+                    .iter()
+                    .find(|t| Some(&t.stem) == work.role.as_ref())
+            })
+            .flatten();
+        let (label, icon) = match (work.separate, role) {
+            (true, Some(role)) => (
+                format!("Give to {}", role.name),
+                role.agent.map(|id| crate::agents::mark(id, pen.theme)),
+            ),
+            (true, None) => (
+                format!(
+                    "Give to {}",
+                    work.role
+                        .as_deref()
+                        .map_or("its role".into(), crate::roles::title)
+                ),
+                None,
+            ),
+            // The lead's own tab, or, until it's open, a tab of its agent, which takes it as
+            // the lead: named so, as the question after says.
+            _ => match (state_lead_open(page), m.lead.as_deref()) {
+                (false, Some(id)) => (
+                    format!("Give to {}", agent(id)),
+                    Some(crate::agents::mark(id, pen.theme)),
+                ),
+                _ => ("Give to the lead".to_string(), Some((Icon::Harness, fg))),
+            },
+        };
+        let primary = !filled && work.after.is_empty();
+        filled |= primary;
+        let (main, arrow) = crate::give::widths(&label, icon.is_some(), pen.measure);
+        let at = right.saturating_sub(main + arrow);
+        pen.give_split(
+            (at, r),
+            (&label, icon),
+            primary,
+            (
+                Hit::Assign(work.task.clone()),
+                Hit::GiveMenu(work.task.clone()),
+            ),
         );
-        // Who takes it ends two cells before the button: the lead's agent with its mark, as
-        // Team shows it, or the stage and its role.
-        let stop = right.saturating_sub(wide + 2);
-        let font = |size| Font {
-            size,
-            ..Font::default()
-        };
-        let who_at = match (work.separate, &work.stage, &work.role, m.lead.as_deref()) {
-            (true, Some(stage), Some(role), _) => {
-                let who = format!("{stage} · {}", crate::roles::title(role));
-                pen.words_right((stop, r), &who, (quiet, NOTE));
-                let letters = who.chars().count() as u16;
-                let ink = (pen.measure.width(&who, font(NOTE)).ceil() as u16).max(letters);
-                stop.saturating_sub(if pen.cells() { letters } else { ink })
-            }
-            (_, _, _, Some(id)) => {
-                let name = agent(id);
-                let cell = stop.saturating_sub(name.chars().count() as u16);
-                let ink = if pen.cells() {
-                    f32::from(cell)
-                } else {
-                    f32::from(stop) - pen.measure.width(name, font(100))
-                };
-                let (icon, colour) = crate::agents::mark(id, pen.theme);
-                pen.icon((ink - 2.0, r), icon, colour, "•");
-                pen.say((ink, cell), r, name, (fg, false, 100), stop);
-                cell.saturating_sub(2)
-            }
-            _ => {
-                let who = "the lead";
-                pen.words_right((stop, r), who, (quiet, NOTE));
-                stop.saturating_sub(who.chars().count() as u16)
-            }
-        };
-        // Its number first, as the lead names it ("#1 first").
-        let mut title = match work.number {
+        let stop = at.saturating_sub(2);
+        // Its number first, as the lead names it ("#1 first"), then what it waits on.
+        let title = match work.number {
             Some(n) => format!("#{n} {}", work.title),
             None => work.title.clone(),
         };
-        // What it waits on, so it isn't given out first.
-        if !work.after.is_empty() {
-            title = format!("{title} · after {}", work.after.join(", "));
+        let aside = (!work.after.is_empty()).then(|| format!("· after {}", work.after.join(", ")));
+        let aside_room = aside.as_ref().map_or(0, |a| {
+            (pen.measure.width(a, font).ceil() as u16).max(a.chars().count() as u16) + 1
+        });
+        let ink = pen.words(
+            (x, r),
+            &title,
+            (fg, false, 100),
+            stop.saturating_sub(aside_room),
+        );
+        if let Some(aside) = &aside {
+            let cell = (x + title.chars().count() as u16 + 1).min(stop.saturating_sub(aside_room));
+            pen.say((ink + 0.8, cell), r, aside, (quiet, false, NOTE), stop);
         }
-        pen.words((x, r), &title, (fg, false, 100), who_at.saturating_sub(2));
         r += 1;
     }
     r + work_note(pen, page, (x, right), r) + 1
+}
+
+/// Whether the harness's lead has a tab open, as Now and Team say it.
+fn state_lead_open(page: &Page) -> bool {
+    page.team.iter().find(|r| r.lead).is_none_or(|r| r.running)
 }
 
 /// What To assign's last press came to, a row under its rows: the rows it took.
@@ -3306,7 +3732,7 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             (
                 format!("Give “{}” to {work_tab}?", work.title),
                 format!("{stage}{hands}{can}{how}"),
-                "Assign",
+                "Give",
                 "",
             )
         }

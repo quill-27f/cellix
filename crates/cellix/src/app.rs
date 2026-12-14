@@ -82,6 +82,7 @@ mod context_drop;
 mod fan_out;
 mod focus;
 mod gitops;
+mod give;
 mod glance;
 mod layer;
 pub(crate) mod layouts;
@@ -1793,6 +1794,9 @@ pub struct App {
     /// question over: what they write goes in its description, and it comes back when they
     /// close.
     todo_under: Option<TodoForm>,
+    /// A recommendation being made a to-do, to give once it's there: its to-do's id, who to,
+    /// and when Compass was asked.
+    pending_give: Option<(String, crate::give::GiveTo, std::time::Instant)>,
     size: (u16, u16),
     theme: Theme,
     registry: Rc<Registry>,
@@ -2302,6 +2306,7 @@ impl App {
             show_sidebar: true,
             overlay: Overlay::None,
             todo_under: None,
+            pending_give: None,
             size,
             theme: Theme::named(settings.theme.as_deref()),
             registry: Rc::default(),
@@ -3973,6 +3978,19 @@ impl App {
                 self.open_todo_form(at);
                 return;
             }
+            crate::todos::Hit::Give { at } | crate::todos::Hit::GiveMenu { at } => {
+                let Some(item) = self.todos.items.get(at) else {
+                    return;
+                };
+                let giving = crate::give::Giving::Todo(item.id.clone());
+                match (hit, self.give_default()) {
+                    (crate::todos::Hit::Give { .. }, Some(default)) => {
+                        self.give(giving, default.to)
+                    }
+                    _ => self.show_give_menu((x, y + 1), giving),
+                }
+                return;
+            }
             crate::todos::Hit::Remove { at } => {
                 let Some(item) = self.todos.items.get(at) else {
                     return;
@@ -4417,6 +4435,8 @@ impl App {
             | self.poll_acp()
             | self.poll_remote()
             | self.todos.poll(self.workspace.root())
+            | self.refresh_give()
+            | self.poll_pending_give()
             | self.poll_compass()
             | self.poll_runs_histories()
             | self.poll_catch_up()
@@ -6291,6 +6311,7 @@ impl App {
             }
             Event::Tick => self.tick(),
         }
+        self.refresh_give();
         // A to-do's dialog comes back once the menu, picker or question its toolbar opened
         // over it is closed, whatever closed it.
         if matches!(self.overlay, Overlay::None)
@@ -21966,6 +21987,16 @@ impl App {
                     self.say("That comment's file is gone");
                 }
             }
+            // From the to-do dialog's foot, it's saved first; anywhere else, given as it is.
+            MenuAction::Give(giving, to) => match self.todo_under.take() {
+                Some(form) => self.give_from_form(form, to),
+                None => self.give(giving, to),
+            },
+            MenuAction::TodoOwner(owner) => {
+                if let Some(form) = self.todo_under.as_mut() {
+                    form.owner = owner;
+                }
+            }
             MenuAction::RemoveTodo(id) => {
                 // By its id: the list may have changed under an open menu, and a place in
                 // it would name another to-do by now. The dialog's Delete comes the same way.
@@ -29098,6 +29129,8 @@ mod find_wheel_tests;
 mod focus_tests;
 #[cfg(test)]
 mod foot_settings_tests;
+#[cfg(test)]
+mod give_tests;
 #[cfg(test)]
 mod glance_tests;
 #[cfg(test)]

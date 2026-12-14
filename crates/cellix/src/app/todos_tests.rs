@@ -1196,11 +1196,13 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     // edge, and the buttons the row under them.
     let buttons_row = app.todo_form_button_row(form);
     let priority_row = app.todo_form_priority_row();
+    // Then the Owner's label and box, and the buttons the row under it.
     assert_eq!(
         (dialog.y + priority_row, dialog.y + buttons_row),
-        (description.bottom() + 1, description.bottom() + 2),
-        "the priority's row between the box and the buttons"
+        (description.bottom() + 1, description.bottom() + 4),
+        "the priority's row, then the Owner's, between the box and the buttons"
     );
+    assert_eq!(app.todo_form_owner_row(), priority_row + 2);
     let segments = app.todo_form_priorities(form);
     assert_eq!(
         segments.first().map(|(rect, _)| rect.x),
@@ -2428,7 +2430,11 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     click(&mut app, area.x + 5, add);
     let (buttons, row) = foot(&app);
     let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
-    assert_eq!(feet, [Foot::Cancel, Foot::Save], "no Delete on a new one");
+    assert_eq!(
+        feet,
+        [Foot::Cancel, Foot::Save, Foot::Give, Foot::GiveMenu],
+        "no Delete on a new one"
+    );
     assert!(!screen(&app).row_text(row).contains("Delete"));
     key(&mut app, Key::Esc);
 
@@ -2437,7 +2443,16 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     open_row(&mut app, "Write the notes");
     let (buttons, row) = foot(&app);
     let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
-    assert_eq!(feet, [Foot::Delete, Foot::Cancel, Foot::Save]);
+    assert_eq!(
+        feet,
+        [
+            Foot::Delete,
+            Foot::Cancel,
+            Foot::Save,
+            Foot::Give,
+            Foot::GiveMenu
+        ]
+    );
     let Overlay::TodoForm(form) = &app.overlay else {
         unreachable!()
     };
@@ -2621,11 +2636,16 @@ fn the_keyboard_reaches_delete_and_answers_its_question() {
     assert_eq!(at(&app), (FOOT, 1, None));
     key(&mut app, Key::Tab);
     assert_eq!(at(&app), (FOOT, 2, None));
+    // Then Give's words and its ▾.
+    key(&mut app, Key::Tab);
+    assert_eq!(at(&app), (FOOT, 3, None));
+    key(&mut app, Key::Tab);
+    assert_eq!(at(&app), (FOOT, 4, None));
     key(&mut app, Key::Tab);
     assert_eq!(at(&app).0, super::todos_form::TITLE);
-    key(&mut app, Key::BackTab);
-    key(&mut app, Key::BackTab);
-    key(&mut app, Key::BackTab);
+    for _ in 0..5 {
+        key(&mut app, Key::BackTab);
+    }
     assert_eq!(at(&app), (FOOT, 0, None), "and back by Shift+Tab");
 
     // Enter asks, and Keep it, the safe answer, has the keyboard.
@@ -2689,14 +2709,28 @@ fn a_narrow_to_do_dialog_keeps_every_foot_button() {
                 let area = app.todo_form_area(form);
                 let mut edge = area.x + 2;
                 for button in buttons {
-                    assert!(button.x >= edge, "{says}: apart: {buttons:?}");
+                    // Give's ▾ stands against its words, as one button.
+                    let want = if button.foot == Foot::GiveMenu {
+                        edge - 2
+                    } else {
+                        edge
+                    };
+                    assert!(button.x >= want, "{says}: apart: {buttons:?}");
                     edge = button.x + button.cells.chars().count() as u16 + 2;
                 }
                 assert!(edge - 2 <= area.right() - 2, "{says}: inside: {buttons:?}");
             };
             let (buttons, row) = foot(&app);
             let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
-            assert_eq!(feet, [Foot::Delete, Foot::Cancel, Foot::Save], "{says}");
+            // Give where the foot has room for it; the list's row has it where not.
+            assert_eq!(
+                feet[..3],
+                [Foot::Delete, Foot::Cancel, Foot::Save],
+                "{says}"
+            );
+            if width >= 58 {
+                assert_eq!(feet[3..], [Foot::Give, Foot::GiveMenu], "{says}");
+            }
             inside(&app, &buttons);
             if !pixels {
                 let text = screen(&app).row_text(row);
