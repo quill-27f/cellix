@@ -11,8 +11,8 @@ use cellix_wire::{
     AboveTab, AgentRow, BarPlace, BitmapHead, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Conn,
     Display, DisplayChange, Dropped, FileItem, Hello, InboxItem, InboxKind, InboxTarget, Incoming,
     Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pipe, Pointer, QuitResult,
-    QuitState, RefuseReason, Refused, ServerMsg, StatusRoom, Stream, StreamOptions, Summary, Tier,
-    TileState, Urgency, Welcome, WireCommand, WorkspaceAsk, armor, frame,
+    QuitState, RefuseReason, Refused, ServerMsg, StatusItems, StatusRoom, Stream, StreamOptions,
+    Summary, Tier, TileState, Urgency, ViewFacts, Welcome, WireCommand, WorkspaceAsk, armor, frame,
 };
 use serde::Serialize;
 
@@ -134,6 +134,9 @@ fn client_messages() -> Vec<ClientMsg> {
             allow: false,
         }),
         ClientMsg::Command(WireCommand::OpenFile("src/main.rs".into())),
+        ClientMsg::Command(WireCommand::Run("CommandPalette".into())),
+        ClientMsg::Command(WireCommand::StartAgent("claude".into())),
+        ClientMsg::Command(WireCommand::KeepKeysInFile),
         ClientMsg::Ack { seq: 41 },
         ClientMsg::Redraw,
         ClientMsg::Shutdown {
@@ -172,6 +175,8 @@ fn summary() -> Summary {
         },
         compass: true,
         version: "0.37.0".into(),
+        context: Some(83),
+        changes: true,
     }
 }
 
@@ -222,6 +227,22 @@ fn server_messages() -> Vec<ServerMsg> {
             smooth: Some(false),
             rows_tall: Some(1.25),
             interface_size: None,
+        }),
+        ServerMsg::View(ViewFacts {
+            status_paint: (10, 24),
+            status_items: StatusItems {
+                workspaces: Some((0, 30)),
+                compass: Some((80, 92)),
+                bell: Some((94, 97)),
+                tail: Some(80),
+                full: 120,
+            },
+            agents_layout: true,
+            agents_rail: 3,
+            rail_width: 6,
+            layout_session: Some("s1".into()),
+            overlay_open: true,
+            settling: vec!["pages".into()],
         }),
         ServerMsg::Bye {
             reason: ByeReason::Upgrading,

@@ -11877,5 +11877,26 @@
     "title": "A message on the bottom bar that runs out of room beside Compass's count is cut after a whole word with an ellipsis, not mid-word at Compass's item",
     "test": "a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis",
     "passes": true
+  },
+  {
+    "id": "wire-frames-exact",
+    "milestone": 16,
+    "title": "A client's grid equals the server's, field for field, after every frame: random grids and edits, scrolls, resizes, pictures and whole frames, through the real codec",
+    "test": "a_client_grid_equals_the_server_grid_after_every_frame",
+    "passes": true
+  },
+  {
+    "id": "wire-scroll-hint",
+    "milestone": 16,
+    "title": "A scroll sends only the rows that came into view, not the sidebar beside them nor the rows that moved",
+    "test": "a_scroll_sends_only_the_rows_that_came_into_view",
+    "passes": true
+  },
+  {
+    "id": "wire-picture-once",
+    "milestone": 16,
+    "title": "A picture crosses once per client, however often frames name it, and past the budget the oldest the frame doesn't name is forgotten and sent again when named",
+    "test": "a_picture_crosses_once_per_client",
+    "passes": true
   }
 ]

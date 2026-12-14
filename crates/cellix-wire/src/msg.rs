@@ -118,13 +118,19 @@ pub enum Link {
 pub struct Display {
     pub cols: u16,
     pub rows: u16,
-    /// A cell's size in device pixels; none on the cell tier.
+    /// The grid's own cell in device pixels, as (column width, row height), after the client
+    /// has applied Interface size and Row height; none on the cell tier. The server measures
+    /// with `FontMeasure::new(cell.0, cell.1)`, its type row
+    /// `(cell.1 as f32 / rows_tall).round()` (`with_type_row`).
+    /// Space under the last row (Desktop's spare, a terminal's padding) is the client's own and
+    /// isn't sent.
     pub cell: Option<(u16, u16)>,
     /// Device pixels per point (Desktop); 1.0 in a terminal.
     pub scale: f32,
     /// Settings' Interface size, in percent.
     pub interface_size: u16,
-    /// Lines a row is tall (Settings' Row height); 1.0 is the terminal's line.
+    /// The exact ratio of a row to the terminal's line that the client used for `cell`, not the
+    /// nominal Row height setting; 1.0 where rows are the terminal's lines.
     pub rows_tall: f32,
     pub tier: Tier,
     /// Light or dark, as the client's terminal background or Desktop's appearance says.
@@ -328,6 +334,24 @@ pub enum WireCommand {
     SetBranch(String),
     /// The pointer left the client's window.
     Unpoint,
+    /// A `cellix_input::Command`, by its name. (1.1)
+    Run(String),
+    /// Quit, as the client's own Quit asks it. (1.1)
+    Quit,
+    /// The App's Open Workspace. (1.1)
+    OpenWorkspace,
+    /// The project's harness: set it up, adopt an existing one, or manage it. (1.1)
+    SetupProjectHarness,
+    AdoptProjectHarness,
+    ManageProjectHarness,
+    /// Start this agent in the side pane, by its command. (1.1)
+    StartAgent(String),
+    /// Let go of every finished turn. (1.1)
+    ClearFinished,
+    /// The App's Close Workspace. (1.1)
+    CloseWorkspace,
+    /// The App's Keep Keys in File. (1.1)
+    KeepKeysInFile,
     #[serde(other)]
     Unknown,
 }
@@ -472,6 +496,49 @@ pub enum WorkspaceAsk {
     Unknown,
 }
 
+/// Where the status bar's items stand, in columns, for the client's bar to meet them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusItems {
+    #[serde(default)]
+    pub workspaces: Option<(u16, u16)>,
+    #[serde(default)]
+    pub compass: Option<(u16, u16)>,
+    #[serde(default)]
+    pub bell: Option<(u16, u16)>,
+    /// Where the trailing items start.
+    #[serde(default)]
+    pub tail: Option<u16>,
+    /// All the bar needs with nothing cut.
+    #[serde(default)]
+    pub full: u16,
+}
+
+/// What the terminal client reads of the view the server drew for it, to lay its own chrome
+/// around the frame. Sent just before the frame it goes with, and only when it changed. (1.1)
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewFacts {
+    /// The range of the frame's paint that is the status bar's.
+    #[serde(default)]
+    pub status_paint: (u32, u32),
+    #[serde(default)]
+    pub status_items: StatusItems,
+    #[serde(default)]
+    pub agents_layout: bool,
+    #[serde(default)]
+    pub agents_rail: u16,
+    #[serde(default)]
+    pub rail_width: u16,
+    /// The session the Agents layout shows, by id.
+    #[serde(default)]
+    pub layout_session: Option<String>,
+    /// Whether the view has an overlay open (a palette, a menu, a picker).
+    #[serde(default)]
+    pub overlay_open: bool,
+    /// What the view has still settling, by name, as the App reports it.
+    #[serde(default)]
+    pub settling: Vec<String>,
+}
+
 /// A display setting changed in the workspace, for the client to act on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DisplayChange {
@@ -514,6 +581,8 @@ pub enum ServerMsg {
     Said(String),
     Workspace(WorkspaceAsk),
     Display(DisplayChange),
+    /// What the client's chrome reads of its view, just before the frame it goes with. (1.1)
+    View(ViewFacts),
     /// The server is going. Frozen.
     Bye {
         reason: ByeReason,

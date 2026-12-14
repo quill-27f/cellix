@@ -23,7 +23,8 @@ pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
     FileItem, Hello, Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pointer,
-    RefuseReason, Refused, ServerMsg, Tier, Welcome, WireCommand, WorkspaceAsk,
+    RefuseReason, Refused, ServerMsg, StatusItems, Tier, ViewFacts, Welcome, WireCommand,
+    WorkspaceAsk,
 };
 pub use summary::{
     AboveTab, AgentRow, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState, StatusRoom,
@@ -34,7 +35,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 0;
+pub const MINOR: u16 = 1;
 /// The first line a client writes on the folder's socket, before the binary protocol.
 pub const GREETING: &str = "view 1";
 /// The longest payload a frame may carry.

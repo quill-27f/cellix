@@ -320,8 +320,9 @@ struct Frame {
   server's, field for field (`Grid::to_parts`/`from_parts` in `cellix-render` expose the private
   fields). The tests assert `==` after every frame.
 - **Scrolling.** The view's `scrolled` (what `App::take_scroll` hands the terminal loop now)
-  becomes a `ScrollHint`. Both sides first move the base's rows in the area (`Grid::scroll_rows`)
-  and its paint whose top row is in the area (`Grid::scroll_paint`, new, dropping what leaves the
+  becomes a `ScrollHint`. Both sides first move the base's cells in the area, its columns only so a
+  sidebar beside it isn't sent again (`cellix_wire::grid::shift`), and its paint that starts in the
+  area (`Grid::scroll_paint`, new, dropping what leaves the
   area), then the diff is taken against that. A scroll then sends the rows that came into view,
   as tiles do today. The terminal client also hands the hint to its backend's `scroll`, so the
   glide on the direct tier is unchanged.

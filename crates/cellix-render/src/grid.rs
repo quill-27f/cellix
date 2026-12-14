@@ -328,6 +328,70 @@ impl Grid {
         }
     }
 
+    /// Every part but the cells and the paint, which are left empty: what `cellix-wire`
+    /// compares from frame to frame besides them, without copying them.
+    pub fn meta_parts(&self) -> GridParts {
+        GridParts {
+            width: self.width,
+            height: self.height,
+            cells: Vec::new(),
+            cursor: self.cursor,
+            caret: self.caret,
+            paint: Vec::new(),
+            bands: self.bands.clone(),
+            edge: self.edge,
+            roomy: self.roomy,
+            row_air: self.row_air,
+            foot: self.foot,
+            row_bands: self.row_bands.clone(),
+            turn: self.turn,
+            spinning: self.spinning,
+            turning: self.turning.clone(),
+            kept: self.kept.clone(),
+            cursor_shape: self.cursor_shape,
+            cursor_blinks: self.cursor_blinks,
+            term_cursors: self.term_cursors.clone(),
+            blinking: self.blinking.clone(),
+            blinked: self.blinked.clone(),
+        }
+    }
+
+    /// Moves the paint that starts in `area` (its top in the area's rows, its left in its
+    /// columns) up by `rows` rows, or down if negative, as `scroll_rows` moves those rows'
+    /// cells, and drops what that takes out of the area's rows. Other paint stays where it is. Runs kept to rows
+    /// (`keep_to_rows`) keep to the same rows, over what's left of them. A frame sent after a
+    /// scroll then needs only the paint that came into view (`cellix-wire`).
+    pub fn scroll_paint(&mut self, area: Rect, rows: i32) {
+        if rows == 0 || area.h == 0 {
+            return;
+        }
+        let (top, bottom) = (i32::from(area.y) * UNIT, i32::from(area.bottom()) * UNIT);
+        let (left, right) = (i32::from(area.x) * UNIT, i32::from(area.right()) * UNIT);
+        let inside = |y: i32| y >= top && y < bottom;
+        let starts_in =
+            |item: &Paint| inside(item.top()) && (left..right).contains(&item.reach().0);
+        let by = rows.saturating_mul(UNIT);
+        // How many items stay before each old place, for the runs kept to rows.
+        let mut before = Vec::with_capacity(self.paint.len() + 1);
+        let mut paint = Vec::with_capacity(self.paint.len());
+        for mut item in std::mem::take(&mut self.paint) {
+            before.push(paint.len());
+            if starts_in(&item) {
+                item.lift(by);
+                if !inside(item.top()) {
+                    continue;
+                }
+            }
+            paint.push(item);
+        }
+        before.push(paint.len());
+        self.paint = paint;
+        for ((from, to), _) in &mut self.kept {
+            *from = before[(*from).min(before.len() - 1)];
+            *to = before[(*to).min(before.len() - 1)];
+        }
+    }
+
     /// The grid `parts` are of. Cells short of `width` by `height` are made up with blanks
     /// and those past it dropped, so parts read from elsewhere can't make a grid that
     /// indexes out of its cells.

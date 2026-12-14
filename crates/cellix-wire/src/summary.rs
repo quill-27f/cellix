@@ -163,4 +163,10 @@ pub struct Summary {
     pub compass: bool,
     /// The server's Cellix version.
     pub version: String,
+    /// How full the front agent's context is, in percent, where its transcript says. (1.1)
+    #[serde(default)]
+    pub context: Option<u8>,
+    /// Whether the workspace has changes to review. (1.1)
+    #[serde(default)]
+    pub changes: bool,
 }
