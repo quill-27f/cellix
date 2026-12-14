@@ -208,12 +208,31 @@ fn find_from(grid: &Grid, text: &str, from: u16) -> Option<(u16, u16)> {
     })
 }
 
-/// Presses the button that says `words` first under the card that says `card`.
+/// Presses the button that says `words` first under the card that says `card`: on the card,
+/// or in the menu its "⋯" opens, where the reviewer's own card on a page keeps Validate,
+/// Polish, Copy, Edit and Delete.
 fn press_on_card(app: &mut App, card: &str, words: &str) {
     let grid = screen(app);
     let (_, top) = find(&grid, card);
-    let (x, y) = find_from(&grid, words, top)
-        .unwrap_or_else(|| panic!("no {words:?} under {card:?}:\n{}", grid.text()));
+    // The card's last row of buttons: the first under its words with a "⋯" or Reply.
+    let deck = (top..grid.height()).find(|y| {
+        let row = grid.row_text(*y);
+        row.contains('\u{22ef}') || row.contains("Reply")
+    });
+    if let Some((x, y)) = find_from(&grid, words, top).filter(|(_, y)| deck.is_none_or(|d| *y <= d))
+    {
+        click(app, x + 1, y);
+        return;
+    }
+    let menu = deck.filter(|d| grid.row_text(*d).contains('\u{22ef}'));
+    let menu = menu.unwrap_or_else(|| panic!("no {words:?} under {card:?}:\n{}", grid.text()));
+    let row = grid.row_text(menu);
+    let more = row[..row.find('\u{22ef}').unwrap()].chars().count() as u16;
+    click(app, more, menu);
+    let grid = screen(app);
+    let (x, y) = find_from(&grid, words, menu)
+        .or_else(|| find_from(&grid, words, 0))
+        .unwrap_or_else(|| panic!("no {words:?} in the menu:\n{}", grid.text()));
     click(app, x + 1, y);
 }
 
@@ -1081,9 +1100,9 @@ fn in_order(said: &str, words: &[&str]) -> bool {
     })
 }
 
-/// A card reads the same on a page of the project and on a remote doc: the reviewer's own has
-/// Validate, Polish, Copy, Ask Agent and Reply, in that order, a remote draft Post to Doc
-/// before them and a page's Resolve after them; someone else's Reply and Ask Agent. Polish
+/// The reviewer's own card on a page of the project has one filled Send, then Reply and Resolve,
+/// with Validate, Polish and Copy behind its "⋯" (to-do #66); a remote draft keeps Post to Doc,
+/// Validate, Polish, Copy, Ask Agent and Reply, and someone else's Reply and Ask Agent. Polish
 /// works on a page's comment as on a draft: Use This takes its words as Edit's Save does, so a
 /// comment an agent was told of is an edited one, not told again; Copy copies its words.
 #[test]
@@ -1100,17 +1119,7 @@ fn the_same_buttons_stand_on_both_and_polish_works_on_a_page() {
     let grid = screen(&app);
     let said = buttons_after(&grid, "I wonder if one", "\u{2003}");
     assert!(
-        in_order(
-            &said,
-            &[
-                "Validate",
-                "Polish",
-                "Copy",
-                "Ask Agent",
-                "Reply",
-                "Resolve"
-            ]
-        ),
+        in_order(&said, &["Send to", "Reply", "Resolve"]) && !said.contains("Validate"),
         "{said}"
     );
     press_on_card(&mut app, words, "Copy");
@@ -2684,7 +2693,7 @@ fn a_reply_on_a_page_has_validate_and_polish_and_use_this_replaces_its_words() {
     }
     app.dock.open = true;
     app.dock.show_comments();
-    press_beside(&mut app, words, "Ask Agent", "Reply");
+    press_beside(&mut app, words, "Send to", "Reply");
     let long = "Then I think the doc should say how a slow one is found, because otherwise we \
                 only learn of it from the people waiting.";
     typed(&mut app, long);

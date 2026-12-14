@@ -35,8 +35,13 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 
 1. Choose **Start an Agent** and pick an installed agent. Use **Ctrl+J** to open a terminal.
 2. Open a file while the agent works. Select a line to leave a comment, then
-   [review the edits](GUIDE.md#review-what-it-did) one hunk at a time. Validate and Polish
-   work on your comments and replies, and Ctrl+Z takes back a comment action.
+   [review the edits](GUIDE.md#review-what-it-did) one hunk at a time, keeping or discarding each (Undo brings a discarded one back). A comment's card sends it to your agent in one press;
+   Validate and Polish, under its ⋯, work on your comments and replies, and Ctrl+Z takes back a comment action.
+   Undo Turn takes back one agent turn and keeps what came after.
+   **Review** beside Commit has an agent check your changes before you commit or push.
+   Review lists the agent turns waiting for you, oldest first.
+   When several agents changed the same files, Review groups them by agent.
+   Agents can attach test output and screenshots as evidence beside their changes.
 3. Press **Ctrl+Alt+L** to cycle through [layouts](GUIDE.md#layouts). Keep two agents
    beside the file or follow four at once. Drag a divider to resize a split.
 

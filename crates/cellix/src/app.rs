@@ -870,6 +870,9 @@ enum Choice {
     ReceiveFile(String, PathBuf, crate::files::Conflict),
     CloseSession(usize),
     Undo(String),
+    /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
+    /// latest turn, whose writing runs to the tree now.
+    UndoTurnOnly(String, Option<String>),
     /// Remove a comment and its replies.
     DeleteComment(u32),
     /// Post All Drafts, the person having said Post.
@@ -908,6 +911,8 @@ fn engines_for(name: Option<&str>, vim_may_use_neovim: bool) -> (Option<Vim>, Op
 
 /// Asked before a change is turned down: Enter turns it down, Esc keeps it.
 const REJECT_ASK: &str = "Why reject it? Enter rejects, Esc keeps it";
+/// Asked before a hunk of the working tree is discarded, in Review's own word for it.
+const DISCARD_ASK: &str = "Why discard it? Enter discards, Esc keeps it";
 
 /// The browser Cellix runs in the pane, and its own installer, from its releases page, for
 /// macOS and Linux alike.
@@ -3998,6 +4003,10 @@ impl App {
             }
             Some(SourceHit::Sync) => {
                 self.sync_remote();
+                return;
+            }
+            Some(SourceHit::Review) => {
+                self.review_pass();
                 return;
             }
             Some(SourceHit::Open(path)) => {
@@ -9617,6 +9626,32 @@ impl App {
                     app.save_threads();
                 }
             }),
+            Choice::UndoTurnOnly(before, after) => {
+                let root = self.workspace.root().to_path_buf();
+                let result = cellix_review::undo_turn(&root, &before, after.as_deref());
+                self.say(match result {
+                    Ok(undone) if undone.left.is_empty() => format!(
+                        "Put back {} file{}, and saved a point to redo",
+                        undone.files,
+                        if undone.files == 1 { "" } else { "s" }
+                    ),
+                    Ok(undone) => {
+                        let names: Vec<String> =
+                            undone.left.iter().map(|p| p.display().to_string()).collect();
+                        format!(
+                            "Put back {} file{}; left {} as it is, since later work changed the same lines",
+                            undone.files,
+                            if undone.files == 1 { "" } else { "s" },
+                            names.join(", ")
+                        )
+                    }
+                    Err(e) => format!("Could not undo: {e}"),
+                });
+                if let Some(review) = &mut self.review {
+                    review.refresh();
+                }
+                self.refresh_task_page();
+            }
             Choice::Undo(commit) => {
                 let root = self.workspace.root().to_path_buf();
                 let result = restore(&root, &commit);
@@ -11412,8 +11447,8 @@ impl App {
             }
             PromptAction::RejectHunk(hunk) => {
                 let hunk = *hunk;
-                self.note_rejection(hunk, name);
-                self.reject(hunk);
+                let note = self.note_rejection(hunk, name);
+                self.reject(hunk, note);
                 Ok(())
             }
             PromptAction::RejectProposal => {
@@ -11471,6 +11506,15 @@ impl App {
         // Ctrl+Z with the comments in hand undoes their last action, not the document's.
         if command == Command::Undo && self.comments_have_undo() {
             self.undo_comment();
+            return;
+        }
+        // Ctrl+Z in Review, after a discard, puts the hunk back: Review has no text of its own
+        // to undo.
+        if command == Command::Undo
+            && !self.dock.focused
+            && self.review.as_ref().is_some_and(|r| r.discarded.is_some())
+        {
+            self.undo_discard();
             return;
         }
         if self.desktop_command(command) {
@@ -12001,6 +12045,8 @@ impl App {
                 }
             }
             Command::ReviewWith => self.review_with_menu(),
+            Command::ReviewPass => self.review_pass(),
+            Command::ReviewWaiting => self.review_waiting(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
             Command::Commit => self.ask("Commit message", PromptAction::Commit),
@@ -19521,14 +19567,20 @@ impl App {
             }
             Some(Hit::Accept(hunk)) => {
                 let result = review.accept(hunk);
-                if let Err(e) = result {
-                    self.say(format!("Could not stage: {e}"));
-                }
+                // Keep says what it did: against the last commit it wasn't clear that Accept
+                // staged anything.
+                self.say(match result {
+                    Ok(()) => "Kept: staged for the next commit".to_string(),
+                    Err(e) => format!("Could not stage: {e}"),
+                });
             }
+            Some(Hit::UndoDiscard) => self.undo_discard(),
+            Some(Hit::Waiting(index)) => self.open_waiting(index),
+            Some(Hit::Evidence(index)) => self.open_evidence(index),
             Some(Hit::Base(base)) => review.set_base(base),
             Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
             Some(Hit::Test(index)) => self.show_test_output(index),
-            Some(Hit::Reject(hunk)) => self.ask(REJECT_ASK, PromptAction::RejectHunk(hunk)),
+            Some(Hit::Reject(hunk)) => self.ask(DISCARD_ASK, PromptAction::RejectHunk(hunk)),
             Some(Hit::PreviousFile) => review.step_file(-1),
             Some(Hit::NextFile) => review.step_file(1),
             Some(Hit::Close) => self.review = None,
@@ -19895,28 +19947,34 @@ impl App {
 
     /// Tells the agent why a change was turned down, as a comment on where it was, so it
     /// doesn't try the same again. No reason, no comment.
-    fn note_rejection(&mut self, hunk: usize, reason: &str) {
-        let Some(review) = &self.review else {
-            return;
-        };
+    /// Leaves the agent a note of why a change was turned down, and gives it back, so an undo
+    /// can take it away again.
+    fn note_rejection(&mut self, hunk: usize, reason: &str) -> Option<Comment> {
+        let review = self.review.as_ref()?;
         let (Some(path), Some((line, quote, removed))) =
             (review.current_path(), review.hunk_place(hunk))
         else {
-            return;
+            return None;
         };
         if reason.trim().is_empty() {
-            return;
+            return None;
         }
+        let verb = if review.is_proposal() {
+            "rejected"
+        } else {
+            "discarded"
+        };
         let comment = Comment {
             file: path.to_string_lossy().into_owned(),
             line,
-            text: format!("I rejected this change: {}", reason.trim()),
+            text: format!("I {verb} this change: {}", reason.trim()),
             quote,
             removed,
         };
         if let Ok(mut comments) = self.comments.lock() {
-            comments.push(comment);
+            comments.push(comment.clone());
         }
+        Some(comment)
     }
 
     /// A changed line's own choices: comment on it, or undo just it when most of its hunk is
@@ -19984,13 +20042,17 @@ impl App {
         }
     }
 
-    fn reject(&mut self, hunk: usize) {
+    /// Discards one hunk of the working tree: writes its file without it, and keeps what was
+    /// there so Undo puts it back.
+    fn reject(&mut self, hunk: usize, note: Option<Comment>) {
         let Some(review) = &self.review else {
             return;
         };
         let (Some(path), Some(text)) = (review.absolute_path(), review.rejected_text(hunk)) else {
             return;
         };
+        let relative = review.current_path().map(Path::to_path_buf);
+        let label = review.hunk_name(hunk);
         let dirty = self
             .editors
             .iter()
@@ -19999,14 +20061,59 @@ impl App {
             self.say("Save or undo your edits to this file first");
             return;
         }
-        let note = match std::fs::write(&path, text) {
-            Ok(()) => "Rejected the hunk".to_string(),
-            Err(e) => format!("Could not write the file: {e}"),
-        };
-        self.say(note);
+        let before = std::fs::read_to_string(&path).ok();
+        let written = std::fs::write(&path, &text);
         if let Some(review) = &mut self.review {
+            if let (Ok(()), Some(before), Some(relative)) = (&written, before, relative) {
+                review.discarded = Some(crate::review::Discarded {
+                    path: relative,
+                    before,
+                    after: text,
+                    label,
+                    note,
+                });
+            }
             review.refresh();
         }
+        self.say(match written {
+            Ok(()) => "Discarded the change \u{b7} Undo (Ctrl+Z)".to_string(),
+            Err(e) => format!("Could not write the file: {e}"),
+        });
+    }
+
+    /// Puts back the hunk discarded last, if its file is still as the discard left it, and
+    /// takes away the note it left for the agent.
+    fn undo_discard(&mut self) {
+        let Some(discarded) = self.review.as_mut().and_then(|r| r.discarded.take()) else {
+            return;
+        };
+        let path = self.workspace.root().join(&discarded.path);
+        let now = std::fs::read_to_string(&path).unwrap_or_default();
+        if now != discarded.after {
+            self.say(format!(
+                "{} has changed since, so Undo would lose that: nothing was put back",
+                discarded.path.display()
+            ));
+            return;
+        }
+        if let Err(e) = std::fs::write(&path, &discarded.before) {
+            self.say(format!("Could not put it back: {e}"));
+            if let Some(review) = &mut self.review {
+                review.discarded = Some(discarded);
+            }
+            return;
+        }
+        if let Some(note) = &discarded.note
+            && let Ok(mut comments) = self.comments.lock()
+            && let Some(at) = comments.iter().position(|c| c == note)
+        {
+            comments.remove(at);
+        }
+        if let Some(review) = &mut self.review {
+            review.refresh();
+            review.show_path(discarded.path.clone());
+        }
+        self.say(format!("Put back \u{201c}{}\u{201d}", discarded.label));
     }
 
     /// Vim's `p`: a copied line goes below this one, and other text after the cursor.
@@ -31083,7 +31190,7 @@ mod tests {
         let (_, y) = find(&grid, "second line");
         assert!(grid.row_text(y + 1).contains("CHANGED"), "{}", grid.text());
         assert_eq!(find(&grid, "first line").1 + 1, y);
-        assert!(grid.text().contains("[Accept]") && grid.text().contains("[Reject]"));
+        assert!(grid.text().contains("[Keep]") && grid.text().contains("[Discard]"));
         assert!(
             grid.text().contains("since the last commit"),
             "{}",
@@ -31106,11 +31213,72 @@ mod tests {
         assert!(grid.row_text(y).contains("Your comment"), "{}", grid.text());
     }
 
+    /// A hunk of the working tree says Keep and Discard, not Accept and Reject. Keep says it
+    /// staged; a discarded hunk leaves a row over the cards whose Undo puts it back, and so does
+    /// Ctrl+Z, taking away the note for the agent with it.
+    #[test]
+    fn a_discarded_hunk_comes_back_with_undo() {
+        let (dir, mut app) = reviewed();
+        app.run(Command::OpenDiff);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("[Keep]") && text.contains("[Discard]"),
+            "{text}"
+        );
+        assert!(!text.contains("[Accept]") && !text.contains("[Reject]"));
+        let changed = "first line\nCHANGED\n";
+        for by_key in [false, true] {
+            let (x, y) = find(&screen(&app), "[Discard]");
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            assert!(screen(&app).text().contains("Why discard it?"));
+            typed(&mut app, "not needed");
+            enter(&mut app);
+            let file = dir.path().join("alpha.txt");
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                "first line\nsecond line\n"
+            );
+            let grid = screen(&app);
+            assert!(grid.text().contains("Discarded"), "{}", grid.text());
+            assert!(
+                app.comments
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c.text == "I discarded this change: not needed")
+            );
+            if by_key {
+                app.handle(Event::Key(KeyEvent {
+                    key: Key::Char('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                }));
+            } else {
+                let (x, y) = find(&grid, "[Undo]");
+                app.handle(mouse(MouseKind::Left, x + 1, y));
+            }
+            assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+            assert!(app.comments.lock().unwrap().is_empty(), "its note goes too");
+            let text = screen(&app).text();
+            assert!(!text.contains("[Undo]"), "{text}");
+            assert!(
+                text.contains("CHANGED") && text.contains("[Keep]"),
+                "{text}"
+            );
+        }
+        // Keep says what it does: it stages.
+        let (x, y) = find(&screen(&app), "[Keep]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(app.message.borrow().contains("staged"));
+    }
+
     #[test]
     fn reject_hunk_restores_file() {
         let (dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
-        let (x, y) = find(&screen(&app), "[Reject]");
+        let (x, y) = find(&screen(&app), "[Discard]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         // It asks why, and Enter turns it down.
         enter(&mut app);
@@ -31125,7 +31293,7 @@ mod tests {
     fn accept_stages_a_hunk_and_keeps_the_file() {
         let (dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
-        let (x, y) = find(&screen(&app), "[Accept]");
+        let (x, y) = find(&screen(&app), "[Keep]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         assert!(screen(&app).text().contains("staged"));
         let staged = cellix_review::index_text(dir.path(), Path::new("alpha.txt"));
@@ -31141,7 +31309,7 @@ mod tests {
     fn commit_from_review() {
         let (dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
-        let (x, y) = find(&screen(&app), "[Accept]");
+        let (x, y) = find(&screen(&app), "[Keep]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         let (x, y) = find(&screen(&app), "[Commit · 1 staged]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
@@ -31187,7 +31355,7 @@ mod tests {
     fn reviews_buttons_stand_after_a_row_of_air_each_its_own_width() {
         let (_dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
-        let (x, y) = find(&screen(&app), "[Accept]");
+        let (x, y) = find(&screen(&app), "[Keep]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         let grid = screen(&app);
         let (left, commit) = find(&grid, "[Commit · 1 staged]");
@@ -31385,7 +31553,7 @@ mod tests {
         app.open(&dir.path().join("alpha.txt")).unwrap();
         typed(&mut app, "mine");
         app.run(Command::OpenDiff);
-        let (x, y) = find(&screen(&app), "[Reject]");
+        let (x, y) = find(&screen(&app), "[Discard]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         // It asks why, and Enter turns it down.
         enter(&mut app);
@@ -36757,20 +36925,35 @@ mod tests {
         enter(app);
     }
 
-    /// Where a card's Ask Agent button is: on a row of its buttons, which flow over two with
-    /// Validate first and Resolve last, and not in the hint over them, which names it too.
+    /// Where a card's Send button is: first on its row of buttons, with Reply and Resolve,
+    /// and not in the hint over them, which names it too.
     fn ask_button(grid: &Grid) -> (u16, u16) {
         let y = (0..grid.height())
             .find(|y| {
                 let row = grid.row_text(*y);
-                row.contains("Ask Agent") && (row.contains("Resolve") || row.contains("Validate"))
+                row.contains("Send to ") && row.contains("Reply")
             })
-            .unwrap_or_else(|| panic!("no Ask Agent button:\n{}", grid.text()));
+            .unwrap_or_else(|| panic!("no Send button:\n{}", grid.text()));
         let row = grid.row_text(y);
         (
-            row[..row.find("Ask Agent").unwrap()].chars().count() as u16,
+            row[..row.find("Send to ").unwrap()].chars().count() as u16,
             y,
         )
+    }
+
+    /// Presses `words` in a card's "⋯" menu, opening it from the first row with one.
+    fn card_menu(app: &mut App, words: &str) {
+        let (x, y) = find(&screen(app), "\u{22ef}");
+        app.handle(mouse(MouseKind::Left, x, y));
+        let grid = screen(app);
+        let (x, y) = (y..grid.height())
+            .find_map(|row| {
+                let text = grid.row_text(row);
+                text.find(words)
+                    .map(|at| (text[..at].chars().count() as u16, row))
+            })
+            .unwrap_or_else(|| panic!("no {words:?} in the menu:\n{}", grid.text()));
+        app.handle(mouse(MouseKind::Left, x + 1, y));
     }
 
     #[test]
@@ -45143,21 +45326,19 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn your_comment_can_be_edited_in_place_and_deleted() {
         let (_dir, mut app) = page_app("line\n");
         comment_on(&mut app, "Note");
-        let (x, y) = find(&screen(&app), "Edit");
-        app.handle(mouse(MouseKind::Left, x, y));
+        // Edit and Delete are behind the card's "⋯".
+        card_menu(&mut app, "Edit");
         typed(&mut app, " better");
         enter(&mut app);
         assert_eq!(app.threads[0].text, "Note better");
         assert!(app.threads[0].replies.is_empty(), "an edit, not a reply");
         assert!(screen(&app).text().contains("Note better"));
         // Deleting asks first, and Cancel keeps it.
-        let (x, y) = find(&screen(&app), "Delete");
-        app.handle(mouse(MouseKind::Left, x, y));
+        card_menu(&mut app, "Delete");
         assert!(screen(&app).text().contains("Delete this comment?"));
         key(&mut app, Key::Esc);
         assert_eq!(app.threads.len(), 1);
-        let (x, y) = find(&screen(&app), "Delete");
-        app.handle(mouse(MouseKind::Left, x, y));
+        card_menu(&mut app, "Delete");
         // The dialog's own Delete, on its row of buttons, under its wrapped words.
         let grid = screen(&app);
         let (_, asked) = find(&grid, "Delete this comment?");
@@ -49667,7 +49848,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::OpenDiff);
         let grid = screen(&app);
         assert_eq!(find(&grid, "second line").1 + 1, find(&grid, "CHANGED").1);
-        let (x, y) = find(&grid, "[Reject]");
+        let (x, y) = find(&grid, "[Discard]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         // It asks why, and Enter turns it down.
         enter(&mut app);
@@ -50869,9 +51050,9 @@ while True:
         );
     }
 
-    /// A kind with no comments is outlined and quiet; one with comments is outlined too, its
-    /// kind in the words' colour. Filled grey, one with comments read as switched on, which only
-    /// the kind listed alone is.
+    /// A kind with no comments has no pill (five at 0 stood over one comment); one with comments
+    /// is outlined, its kind in the words' colour. Filled grey, one with comments read as
+    /// switched on, which only the kind listed alone is.
     #[test]
     fn a_comment_kind_with_none_is_quiet_and_one_with_some_is_outlined() {
         let dir = tempfile::tempdir().unwrap();
@@ -50889,7 +51070,13 @@ while True:
             thread.kind = "Correctness".into();
         }
         let outlined = (None, Some(app.theme.popup_border));
-        assert_eq!(panel_under(&app, "Clarity"), outlined, "quiet");
+        let shown = |words: &str| {
+            screen(&app)
+                .paint
+                .iter()
+                .any(|p| matches!(p, Paint::Text { text, .. } if text == words))
+        };
+        assert!(!shown("Clarity"), "no comment of it, no pill");
         assert_eq!(panel_under(&app, "Correctness"), outlined, "not filled");
         let colour = |words: &str| {
             screen(&app)
@@ -50901,7 +51088,6 @@ while True:
                 })
                 .unwrap()
         };
-        assert_eq!(colour("Clarity"), app.theme.gutter.fg, "none of it, quiet");
         assert_eq!(
             colour("Correctness"),
             app.theme.text.fg,
@@ -50989,14 +51175,14 @@ while True:
         app.threads = vec![serde_json::from_str(&format!("{{{fields}}}")).unwrap()];
         app.run(Command::ShowComments);
         // Those on its first row: the rest flow to the next.
-        check(&app, &["Validate", "Polish"]);
+        check(&app, &["Send to Agent", "Reply", "Resolve"]);
 
         // A change in Review.
         let (dir, mut app) = reviewed();
         app.set_measure(measure.clone());
         fs::write(dir.path().join("alpha.txt"), "first line\nchanged\n").unwrap();
         app.run(Command::OpenDiff);
-        check(&app, &["Reject", "Accept"]);
+        check(&app, &["Discard", "Keep"]);
 
         // Source Control's Commit, which was as wide as its panel whatever it said.
         let (_dir, mut app) = source_app();

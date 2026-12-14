@@ -16,8 +16,9 @@ use crate::history::{Turn, checkpoint};
 /// The log, one event a line, under the project.
 const FILE: &str = ".cellix/tasks.jsonl";
 /// What `.cellix/.gitignore` holds, so nothing Cellix keeps there shows as a change.
-pub const IGNORED: &str =
-    "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\n";
+pub const IGNORED: &str = "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\nevidence/\n";
+/// Where what agents attach as proof of their work is kept, under the project.
+const EVIDENCE: &str = ".cellix/evidence";
 /// Longest prompt kept. A pasted log can be megabytes; the start says what was asked.
 const PROMPT_LENGTH: usize = 4000;
 /// Longest test output kept, from the end, where failures are.
@@ -102,6 +103,19 @@ pub enum Event {
         #[serde(default)]
         commit: Option<String>,
     },
+    /// The person read one turn's changes in Review: the turn, by the checkpoint it began at.
+    /// It leaves what waits on their review.
+    Reviewed { at: u64, commit: String },
+    /// An agent attached proof of its work to the turn under way: a test's output, a screenshot
+    /// of the browser, a recording. `file` is the copy kept under `.cellix/evidence`, from the
+    /// project's folder; `note` says what it shows.
+    Evidence {
+        at: u64,
+        agent: String,
+        file: String,
+        #[serde(default)]
+        note: String,
+    },
 }
 
 impl Event {
@@ -114,7 +128,9 @@ impl Event {
             | Event::Split { at, .. }
             | Event::Rename { at, .. }
             | Event::Decision { at, .. }
-            | Event::Change { at, .. } => *at,
+            | Event::Change { at, .. }
+            | Event::Reviewed { at, .. }
+            | Event::Evidence { at, .. } => *at,
         }
     }
 
@@ -646,6 +662,8 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             Event::Decision { .. } => {}
             // The audit trail's: read by `trail`, not part of a turn.
             Event::Change { .. } => {}
+            // What's been reviewed is the queue's, and evidence is Review's, not a task's.
+            Event::Reviewed { .. } | Event::Evidence { .. } => {}
         }
     }
 
@@ -691,6 +709,231 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             .unwrap_or_else(|| "Untitled task".to_string());
     }
     tasks
+}
+
+/// How many turns back the queue looks: older ones are long reviewed or forgotten.
+const QUEUE_DEPTH: usize = 40;
+
+/// A turn whose changes wait for the person's review: who did it and what they were asked,
+/// when, the checkpoint it began at and the next one (None for the latest turn, which runs to
+/// the tree now), and how many files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub at: u64,
+    pub agent: String,
+    pub text: String,
+    pub commit: String,
+    pub until: Option<String>,
+    pub files: usize,
+}
+
+/// The turns whose changes wait for the person's review, oldest first: every prompt with a
+/// checkpoint since the last commit, from it to the next checkpoint taken in the project (the
+/// tree now for the latest), that changed a file and hasn't been opened in Review. A commit
+/// takes what came before it out of the queue: what's committed was looked at. `head` is the
+/// last commit's time, in milliseconds; reading what each turn changed asks git, so it's for a
+/// background read or a press.
+pub fn waiting(root: &Path, events: &[Event], head: Option<u64>) -> Vec<Waiting> {
+    let reviewed: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Reviewed { commit, .. } => Some(commit.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut prompts: Vec<(u64, &str, &str, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt {
+                at,
+                agent,
+                text,
+                commit: Some(commit),
+                ..
+            } => Some((*at, agent.as_str(), text.as_str(), commit.as_str())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let start = prompts.len().saturating_sub(QUEUE_DEPTH);
+    let mut found = Vec::new();
+    for (index, (at, agent, text, commit)) in prompts.iter().enumerate().skip(start) {
+        let until = prompts.get(index + 1).map(|next| next.3.to_string());
+        // Each checkpoint is taken only when the tree changed, so two prompts can share one.
+        if until.as_deref() == Some(*commit)
+            || reviewed.contains(commit)
+            || head.is_some_and(|head| *at <= head)
+        {
+            continue;
+        }
+        let files = match &until {
+            Some(until) => crate::history::changed_between(root, commit, until).len(),
+            None => crate::history::changed_since(root, commit).len(),
+        };
+        if files == 0 {
+            continue;
+        }
+        found.push(Waiting {
+            at: *at,
+            agent: agent.to_string(),
+            text: text.to_string(),
+            commit: commit.to_string(),
+            until,
+            files,
+        });
+    }
+    found
+}
+
+/// Which agents changed each file since the last commit, by the turns in the log: each
+/// prompt with a checkpoint after `head` (the last commit's time, in milliseconds) runs to the
+/// next checkpoint in the project, or the tree now, and the files changed in that span are its
+/// agent's. Agents working at once share spans, so a file can be put to the one that prompted
+/// last; the log is all there is to go by. Each file's agents are in the order they first
+/// changed it.
+pub fn authors(root: &Path, events: &[Event], head: Option<u64>) -> HashMap<PathBuf, Vec<String>> {
+    let mut prompts: Vec<(u64, &str, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt {
+                at,
+                agent,
+                commit: Some(commit),
+                ..
+            } => Some((*at, agent.as_str(), commit.as_str())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let start = prompts.len().saturating_sub(QUEUE_DEPTH);
+    let mut found: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    for (index, (at, agent, commit)) in prompts.iter().enumerate().skip(start) {
+        if head.is_some_and(|head| *at <= head) {
+            continue;
+        }
+        let changes = match prompts.get(index + 1).map(|next| next.2) {
+            Some(until) if until == *commit => continue,
+            Some(until) => crate::history::changed_between(root, commit, until),
+            None => crate::history::changed_since(root, commit),
+        };
+        for change in changes {
+            let agents = found.entry(change.path).or_default();
+            if !agents.iter().any(|a| a == agent) {
+                agents.push(agent.to_string());
+            }
+        }
+    }
+    found
+}
+
+/// The agents that prompted since the last commit, in the order they first did.
+pub fn agents_since(events: &[Event], head: Option<u64>) -> Vec<String> {
+    let mut prompts: Vec<(u64, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt { at, agent, .. } if head.is_none_or(|head| *at > head) => {
+                Some((*at, agent.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let mut agents: Vec<String> = Vec::new();
+    for (_, agent) in prompts {
+        if !agents.iter().any(|a| a == agent) {
+            agents.push(agent.to_string());
+        }
+    }
+    agents
+}
+
+/// One thing an agent attached as proof of its work: when, who, the kept copy, from the
+/// project's folder, and what it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    pub at: u64,
+    pub agent: String,
+    pub file: PathBuf,
+    pub note: String,
+}
+
+/// Keeps a copy of `source` under the project's `.cellix/evidence`, named for when it came, and
+/// logs it as `agent`'s proof of the turn under way. A copy, so a screenshot in a temporary
+/// folder is still there when the person reviews. Gives the copy's path from the project.
+pub fn attach_evidence(root: &Path, source: &Path, agent: &str, note: &str) -> io::Result<PathBuf> {
+    let at = now();
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file"))?;
+    let folder = root.join(EVIDENCE);
+    fs::create_dir_all(&folder)?;
+    if let Some(cellix) = folder.parent() {
+        ignore_own_files(cellix)?;
+    }
+    let kept = Path::new(EVIDENCE).join(format!("{at}-{name}"));
+    fs::copy(source, root.join(&kept))?;
+    record(
+        root,
+        &Event::Evidence {
+            at,
+            agent: agent.to_string(),
+            file: kept.display().to_string(),
+            note: note.to_string(),
+        },
+    )?;
+    Ok(kept)
+}
+
+/// What agents attached as proof from `from` up to `to` (on, where None), milliseconds since
+/// the epoch, oldest first.
+pub fn evidence(events: &[Event], from: u64, to: Option<u64>) -> Vec<Evidence> {
+    let mut found: Vec<Evidence> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Evidence {
+                at,
+                agent,
+                file,
+                note,
+            } if *at >= from && to.is_none_or(|to| *at < to) => Some(Evidence {
+                at: *at,
+                agent: agent.clone(),
+                file: PathBuf::from(file),
+                note: note.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|e| e.at);
+    found
+}
+
+/// When the prompt that took `commit` as its checkpoint came, and when the next prompt in the
+/// project did, which bound what that turn's evidence can be.
+pub fn turn_span(events: &[Event], commit: &str) -> Option<(u64, Option<u64>)> {
+    let mut prompts: Vec<(u64, Option<&str>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Prompt { at, commit, .. } => Some((*at, commit.as_deref())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_by_key(|p| p.0);
+    let at = prompts.iter().position(|p| p.1 == Some(commit))?;
+    // The prompt after the last one to share this checkpoint.
+    let last = prompts[at..]
+        .iter()
+        .take_while(|p| p.1 == Some(commit))
+        .count()
+        + at;
+    Some((prompts[at].0, prompts.get(last).map(|p| p.0)))
+}
+
+/// The last commit's time in milliseconds, for `waiting`.
+pub fn head_time(root: &Path) -> Option<u64> {
+    let seconds = crate::git::git(root, &["log", "-1", "--format=%ct"])?;
+    seconds.trim().parse::<u64>().ok().map(|s| s * 1000)
 }
 
 /// The heading a plan starts with, as a name for its task.
@@ -774,6 +1017,145 @@ mod tests {
         assert_eq!(made.agent, "Claude Code");
         assert!(trail.commit("fedcba9").is_none());
         assert_eq!(trail.log.len(), 3);
+    }
+
+    /// What an agent attaches is copied under `.cellix/evidence`, which git ignores, and
+    /// belongs to the turn it came in.
+    #[test]
+    fn evidence_is_kept_and_belongs_to_its_turn() {
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let first = checkpoint(root, "one").unwrap();
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        let second = checkpoint(root, "two").unwrap();
+        let shot = dir.path().join("shot.png");
+        fs::write(&shot, b"png").unwrap();
+        let mut events = vec![Event::Prompt {
+            at: now() - 10,
+            session: "s".into(),
+            agent: "Claude Code".into(),
+            text: "one".into(),
+            commit: Some(first.commit.clone()),
+            threads: 0,
+        }];
+        let kept = attach_evidence(root, &shot, "Claude Code", "The refund page").unwrap();
+        fs::remove_file(&shot).unwrap();
+        assert!(root.join(&kept).exists(), "a copy, kept");
+        assert!(kept.starts_with(".cellix/evidence"));
+        let ignore = fs::read_to_string(root.join(".cellix/.gitignore")).unwrap();
+        assert!(ignore.lines().any(|l| l == "evidence/"));
+        events.extend(load(root));
+        events.push(Event::Prompt {
+            at: now() + 10,
+            session: "s".into(),
+            agent: "Claude Code".into(),
+            text: "two".into(),
+            commit: Some(second.commit.clone()),
+            threads: 0,
+        });
+        let (from, to) = turn_span(&events, &first.commit).unwrap();
+        let found = evidence(&events, from, to);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].note, "The refund page");
+        let (from, to) = turn_span(&events, &second.commit).unwrap();
+        assert!(
+            evidence(&events, from, to).is_empty(),
+            "not the next turn's"
+        );
+    }
+
+    /// Each file is put to the agents whose turns changed it since the last commit; one both
+    /// changed has both, in the order they came to it.
+    #[test]
+    fn files_are_put_to_the_agents_whose_turns_changed_them() {
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let head = head_time(root);
+        let prompt = |at: u64, agent: &str| {
+            let turn = checkpoint(root, agent).unwrap();
+            Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: "work".into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            }
+        };
+        let at = now();
+        let first = prompt(at, "Claude Code");
+        fs::write(root.join("queue.rs"), "fn push() {}\n").unwrap();
+        fs::write(root.join("refund.rs"), "fn refund() {}\n").unwrap();
+        let second = prompt(at + 1, "Codex");
+        fs::write(root.join("queue.rs"), "fn push() {}\nfn pop() {}\n").unwrap();
+        fs::write(root.join("bound.rs"), "fn bound() {}\n").unwrap();
+        let found = authors(root, &[first, second], head);
+        let of = |name: &str| found.get(Path::new(name)).cloned().unwrap_or_default();
+        assert_eq!(of("queue.rs"), ["Claude Code", "Codex"]);
+        assert_eq!(of("refund.rs"), ["Claude Code"]);
+        assert_eq!(of("bound.rs"), ["Codex"]);
+        let events = [
+            Event::Prompt {
+                at: at + 5,
+                session: "b".into(),
+                agent: "Codex".into(),
+                text: String::new(),
+                commit: None,
+                threads: 0,
+            },
+            Event::Prompt {
+                at,
+                session: "a".into(),
+                agent: "Claude Code".into(),
+                text: String::new(),
+                commit: None,
+                threads: 0,
+            },
+        ];
+        assert_eq!(agents_since(&events, head), ["Claude Code", "Codex"]);
+    }
+
+    /// The queue holds each turn that changed something since the last commit, oldest first,
+    /// until it's opened in Review or committed; a turn that changed nothing isn't in it.
+    #[test]
+    fn turns_wait_for_review_oldest_first_until_reviewed() {
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let head = head_time(root);
+        let prompt = |at: u64, agent: &str, text: &str| {
+            let turn = checkpoint(root, text).unwrap();
+            Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: text.into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            }
+        };
+        let at = now();
+        let first = prompt(at, "Claude Code", "Add a refund route");
+        fs::write(root.join("refund.rs"), "fn refund() {}\n").unwrap();
+        let second = prompt(at + 1, "Codex", "Only explain the queue");
+        // Codex's turn changed nothing, so the next checkpoint is the same commit.
+        let third = prompt(at + 2, "Codex", "Bound the queue");
+        fs::write(root.join("queue.rs"), "fn push() {}\n").unwrap();
+        let mut events = vec![first, second, third];
+        let queue = waiting(root, &events, head);
+        let asked: Vec<&str> = queue.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(asked, ["Add a refund route", "Bound the queue"]);
+        assert_eq!(queue[0].files, 1);
+        assert!(queue[0].until.is_some() && queue[1].until.is_none());
+
+        events.push(Event::Reviewed {
+            at: at + 3,
+            commit: queue[0].commit.clone(),
+        });
+        let queue = waiting(root, &events, head);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].agent, "Codex");
+        // Committed, it's looked at.
+        assert!(waiting(root, &events, Some(at + 5)).is_empty());
     }
 
     #[test]

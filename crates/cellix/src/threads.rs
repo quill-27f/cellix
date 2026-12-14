@@ -192,7 +192,15 @@ const MAKE_TODO: &str = "Make a To-do";
 /// remote comment is resolved in the doc, by the doc tool. A posted comment of the reviewer's
 /// is the doc's now, so Polish, which would change its words here only, isn't on it, nor
 /// Edit and Delete; while it posts there's only Copy.
-const LOCAL_BUTTONS: [&str; 6] = [VALIDATE, POLISH, COPY, ASK, REPLY, RESOLVE];
+/// The reviewer's own card on a page of the project: one filled button that sends it to the
+/// agent by name, then Reply and Resolve, and the rest behind its "⋯". Eight equal buttons
+/// stood on it, with nothing to say which was the one to press (the person's tour of 13
+/// December 2026).
+const LOCAL_BUTTONS: [&str; 2] = [REPLY, RESOLVE];
+/// What the reviewer's own card keeps behind its "⋯", before Edit and Delete.
+const LOCAL_MENU: [&str; 3] = [VALIDATE, POLISH, COPY];
+/// The filled button's words with no agent here to name: a press offers to start one.
+const SEND_ANY: &str = "Send to Agent";
 const DRAFT_BUTTONS: [&str; 6] = [POST, VALIDATE, POLISH, COPY, ASK, REPLY];
 const FAILED_BUTTONS: [&str; 6] = [RETRY, VALIDATE, POLISH, COPY, ASK, REPLY];
 const POSTING_BUTTONS: [&str; 1] = [COPY];
@@ -400,30 +408,66 @@ fn icon_button(
     grid.centre_span_since(painted);
 }
 
-/// Which buttons a card has: the reviewer's own on a page of the project, or a remote one's by
-/// where it stands.
+/// Which buttons a card has: the reviewer's own on a page of the project, with what its Send
+/// says and whether it's filled (not while a rewrite on the card waits, whose Accept Rewrite is
+/// then the one to press), or a remote one's by where it stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Deck {
-    Local,
+    Local(&'static str, bool),
     Remote(PostState),
 }
 
+/// What the reviewer's own card's filled button says: "Send to" the agent its comment goes to,
+/// by name, or "Send to Agent" with none here. Each name's words are made once and kept, as a
+/// card's labels are, for the few agents a person has.
+pub fn send_words(agent: &str) -> &'static str {
+    use std::sync::Mutex;
+    static MADE: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let agent = agent.trim();
+    if agent.is_empty() || agent == "the agent" {
+        return SEND_ANY;
+    }
+    let words = format!("Send to {agent}");
+    let Ok(mut made) = MADE.lock() else {
+        return SEND_ANY;
+    };
+    if let Some(found) = made.iter().find(|w| **w == words) {
+        return found;
+    }
+    let kept: &'static str = Box::leak(words.into_boxed_str());
+    made.push(kept);
+    kept
+}
+
+/// Whether a button is a card's Send.
+fn is_send(label: &str) -> bool {
+    label.starts_with("Send to ")
+}
+
 /// The chips of a card's buttons, in their order.
-fn deck_chips(deck: Deck) -> &'static [&'static str] {
+fn deck_chips(deck: Deck) -> Vec<&'static str> {
     match deck {
-        Deck::Local => &LOCAL_BUTTONS,
-        Deck::Remote(PostState::Draft) => &DRAFT_BUTTONS,
-        Deck::Remote(PostState::Posting) => &POSTING_BUTTONS,
-        Deck::Remote(PostState::Failed) => &FAILED_BUTTONS,
-        Deck::Remote(PostState::Posted) => &POSTED_BUTTONS,
-        Deck::Remote(PostState::Theirs) => &THEIRS_BUTTONS,
+        Deck::Local(send, _) => [send].into_iter().chain(LOCAL_BUTTONS).collect(),
+        Deck::Remote(PostState::Draft) => DRAFT_BUTTONS.to_vec(),
+        Deck::Remote(PostState::Posting) => POSTING_BUTTONS.to_vec(),
+        Deck::Remote(PostState::Failed) => FAILED_BUTTONS.to_vec(),
+        Deck::Remote(PostState::Posted) => POSTED_BUTTONS.to_vec(),
+        Deck::Remote(PostState::Theirs) => THEIRS_BUTTONS.to_vec(),
+    }
+}
+
+/// What a card always keeps behind its "⋯", first in its menu.
+fn deck_menu(deck: Deck) -> &'static [&'static str] {
+    match deck {
+        Deck::Local(..) => &LOCAL_MENU,
+        Deck::Remote(_) => &[],
     }
 }
 
 /// The plain ones at its end: the reviewer's Edit and Delete, a posted one's Open in Doc.
 fn deck_ends(deck: Deck) -> &'static [&'static str] {
     match deck {
-        Deck::Local | Deck::Remote(PostState::Draft | PostState::Failed) => &EDITS,
+        Deck::Local(..) | Deck::Remote(PostState::Draft | PostState::Failed) => &EDITS,
         Deck::Remote(PostState::Posting) => &[],
         Deck::Remote(PostState::Posted | PostState::Theirs) => &[OPEN_IN_DOC],
     }
@@ -443,6 +487,7 @@ fn deck_hit(label: &str, id: u32) -> Hit {
         "Edit" => Hit::Edit(id),
         "Delete" => Hit::Delete(id),
         MAKE_TODO => Hit::MakeTodo(id),
+        send if is_send(send) => Hit::Ask(id),
         _ => Hit::More(id),
     }
 }
@@ -459,6 +504,24 @@ struct DeckRows {
 }
 
 fn deck_labels(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> DeckRows {
+    let mut laid = deck_flow(deck, short, width, measure);
+    let menu = deck_menu(deck);
+    if menu.is_empty() {
+        return laid;
+    }
+    // What the card always keeps behind its "⋯" goes first there, then what didn't fit, and
+    // Edit and Delete last.
+    let mut more = menu.to_vec();
+    more.extend(laid.more.drain(..).filter(|label| *label != MORE));
+    more.extend(deck_ends(deck).iter().copied());
+    DeckRows {
+        rows: laid.rows,
+        ends: vec![MORE],
+        more,
+    }
+}
+
+fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> DeckRows {
     let gap = f32::from(BUTTON_GAP);
     let mut rows: Vec<Vec<&'static str>> = Vec::new();
     let mut more = Vec::new();
@@ -466,14 +529,14 @@ fn deck_labels(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> De
     for label in deck_chips(deck) {
         let wide = chip_cells(label, measure).chars().count() as f32;
         match rows.last_mut() {
-            _ if !more.is_empty() => more.push(*label),
+            _ if !more.is_empty() => more.push(label),
             Some(row) if used + gap + wide <= width + 1.0 => {
-                row.push(*label);
+                row.push(label);
                 used += gap + wide;
             }
-            Some(_) if short => more.push(*label),
+            Some(_) if short => more.push(label),
             _ => {
-                rows.push(vec![*label]);
+                rows.push(vec![label]);
                 used = wide;
             }
         }
@@ -485,7 +548,12 @@ fn deck_labels(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> De
             .sum()
     };
     let room = width + f32::from(PLAIN_GAP);
-    let ends = deck_ends(deck);
+    // A card that keeps a menu always ends in its "⋯"; Edit and Delete are in the menu.
+    let ends: &[&'static str] = if deck_menu(deck).is_empty() {
+        deck_ends(deck)
+    } else {
+        &[MORE]
+    };
     if more.is_empty() && used + gap + plain(ends) <= room {
         return DeckRows {
             rows,
@@ -923,7 +991,8 @@ fn words_of(thread: &Thread) -> (Words, Option<String>) {
 /// What a short card's row of buttons says while the pointer isn't on it: how many answers
 /// it has and what it waits on. None with nothing to say, and then its buttons stand.
 fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Option<String> {
-    let (Line::Deck(id, Deck::Local, _) | Line::Choices(id) | Line::Addressed(id)) = line else {
+    let (Line::Deck(id, Deck::Local(..), _) | Line::Choices(id) | Line::Addressed(id)) = line
+    else {
         return None;
     };
     let thread = threads.iter().find(|t| t.id == *id)?;
@@ -1905,10 +1974,16 @@ pub enum Goes {
 /// What a waiting card says of how it reaches `agent`.
 fn goes_note(goes: Goes, agent: &str) -> String {
     match goes {
-        Goes::Prompt => format!("Goes to {agent} with your next prompt, or now with Ask Agent."),
+        Goes::Prompt => format!(
+            "Goes to {agent} with your next prompt, or now with {}.",
+            send_words(agent)
+        ),
         Goes::Later => format!("{agent} sees this with its next prompt."),
-        Goes::Ask => format!("{agent} isn't handed comments with its prompts: Ask Agent sends it."),
-        Goes::Nobody => "Goes to an agent with its next prompt. Ask Agent starts one.".to_string(),
+        Goes::Ask => format!(
+            "{agent} isn't handed comments with its prompts: {} sends it.",
+            send_words(agent)
+        ),
+        Goes::Nobody => format!("Goes to an agent with its next prompt. {SEND_ANY} starts one."),
     }
 }
 
@@ -3272,6 +3347,12 @@ fn lay_out(
         let mut used = 0.0;
         for kind in KINDS {
             let picked = view.kind == Some(kind);
+            // A kind with no comment of it has nothing to list: five pills at 0 stood over one
+            // comment (the person's tour of 13 December 2026). The one listed alone stays, for
+            // its ×.
+            if count(kind) == 0 && !picked {
+                continue;
+            }
             let pill = coverage_width(kind, count(kind), picked, measure) + PILL_GAP;
             if used + pill > head_width + PILL_GAP && !row.is_empty() {
                 out.push(Line::Coverage(std::mem::take(&mut row)));
@@ -3280,7 +3361,9 @@ fn lay_out(
             row.push((kind, count(kind)));
             used += pill;
         }
-        out.push(Line::Coverage(row));
+        if !row.is_empty() {
+            out.push(Line::Coverage(row));
+        }
         let addressed = open.iter().filter(|t| t.addressed_by().is_some()).count();
         out.push(Line::Sort(addressed));
         out.push(Line::Gap);
@@ -3559,6 +3642,12 @@ fn lay_out(
         // A short card says what it waits on once it's lit.
         let waiting = !short && asked_about && !thread.resolved && thread.waiting_answer();
         let unsent = view.unsent.is_some_and(|unsent| unsent.has(id));
+        // Sent, and waiting on the agent's answer.
+        let sent = asked_about
+            && !thread.resolved
+            && thread.waiting_answer()
+            && !(thread.waiting() || unsent)
+            && thread.told == Some(thread.replies.len());
         if waiting && (thread.waiting() || unsent) {
             // Asked of an agent outside the pane, it goes with that one's next prompt.
             let goes = if thread.asked { Goes::Later } else { view.goes };
@@ -3581,7 +3670,9 @@ fn lay_out(
         let deck = match posting {
             Some(posting) => Some(Deck::Remote(posting)),
             None if thread.resolved || suggested || thread.addressed_by().is_some() => None,
-            None => Some(Deck::Local),
+            // Send is the card's one filled button until it has gone: while the card waits on
+            // the agent's answer, filled, it invited sending twice (the ui-expert, 14 December).
+            None => Some(Deck::Local(send_words(agent), !deciding && !sent)),
         };
         if let Some(written) = writing {
             out.push(Line::Send(id, send_label(written, posting.is_some())));
@@ -5669,8 +5760,17 @@ pub fn draw(
                 for (index, (label, cells, x)) in placed.into_iter().enumerate() {
                     let width = cells.chars().count() as u16;
                     let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
-                    let main = first && index == 0 && matches!(label, POST | RETRY);
-                    let plain = EDITS.contains(&label) || label == MORE || label == OPEN_IN_DOC;
+                    // Send to the agent is the reviewer's own card's one filled button.
+                    let main = first
+                        && index == 0
+                        && (matches!(label, POST | RETRY)
+                            || (is_send(label) && matches!(deck, Deck::Local(_, true))));
+                    // The reviewer's card keeps five actions behind its "⋯", so it's a quiet
+                    // button in the words' colour, as Reply is: as plain dots it was the
+                    // faintest thing on the card (the ui-expert, 14 December).
+                    let boxed = label == MORE && matches!(deck, Deck::Local(..));
+                    let plain =
+                        !boxed && (EDITS.contains(&label) || label == MORE || label == OPEN_IN_DOC);
                     let fill = match (main, on_it, plain) {
                         (true, true, _) => theme.quiet_button(theme.button),
                         (true, false, _) => theme.button,
@@ -5700,7 +5800,7 @@ pub fn draw(
                     } else {
                         grid.button(x, y, &cells, label, fill, style);
                     }
-                    grid.nudge_since(drawn, if plain { at_end } else { nudge });
+                    grid.nudge_since(drawn, if plain || boxed { at_end } else { nudge });
                 }
             }
             Line::ReplyPost(_, _, posting) => {
@@ -6041,6 +6141,33 @@ mod tests {
         let all: Vec<&str> = short.rows[0].iter().chain(&short.more).copied().collect();
         let want: Vec<&str> = chips.iter().chain(&EDITS).copied().collect();
         assert_eq!(all, want);
+    }
+
+    /// The reviewer's own card has one button to press, Send to the agent by name, then Reply
+    /// and Resolve; Validate, Polish, Copy, Edit and Delete are behind its "⋯", wide or short.
+    #[test]
+    fn the_reviewers_card_sends_to_the_agent_by_name_and_keeps_the_rest_in_its_menu() {
+        let measure = CellMeasure;
+        let send = send_words("Claude Code");
+        assert_eq!(send, "Send to Claude Code");
+        assert!(std::ptr::eq(send, send_words("Claude Code")), "made once");
+        assert_eq!(send_words("the agent"), "Send to Agent");
+        let deck = Deck::Local(send, true);
+        for short in [false, true] {
+            let laid = deck_labels(deck, short, 200.0, &measure);
+            assert_eq!(laid.rows, [vec![send, REPLY, RESOLVE]]);
+            assert_eq!(laid.ends, [MORE]);
+            assert_eq!(laid.more, [VALIDATE, POLISH, COPY, "Edit", "Delete"]);
+        }
+        // Too narrow for all three, the short card's last ones go behind the "⋯" too, after
+        // what's always there and before Edit and Delete.
+        let short = deck_labels(deck, true, 26.0, &measure);
+        assert_eq!(short.rows.len(), 1);
+        assert_eq!(short.rows[0][0], send);
+        let all: Vec<&str> = short.rows[0].iter().chain(&short.more).copied().collect();
+        assert_eq!(all.len(), 8, "{all:?}");
+        assert_eq!(deck_hit(send, 4), Hit::Ask(4));
+        assert_eq!(deck_hit(SEND_ANY, 4), Hit::Ask(4));
     }
 
     #[test]

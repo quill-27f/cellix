@@ -109,6 +109,9 @@ pub struct Settings {
     /// `true` once VS Code's settings and keybindings were brought across, so the welcome
     /// page stops offering to.
     pub vscode_imported: Option<bool>,
+    /// The agent last picked in Review with…, by its program: the one Source Control's Review
+    /// starts on what a commit or a push would take. Kept for every session on the machine.
+    pub review_agent: Option<String>,
 }
 
 /// One of the person's own agent runners, from the `agents` setting: `command` runs the

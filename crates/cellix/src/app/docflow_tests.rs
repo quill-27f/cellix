@@ -129,18 +129,39 @@ fn press(app: &mut App, words: &str) {
     click(app, x + 1, y);
 }
 
-/// Presses a card's button: `words` on a row of a card's buttons, which flow over two rows
-/// with Validate on the first and Resolve on the last, and not where a card's words name it.
+/// Presses a card's button: `words` on its row of buttons, Send, Reply and Resolve, and not
+/// where a card's words name it; else in the menu its "⋯" opens.
 fn press_button(app: &mut App, words: &str) {
     let grid = screen(app);
+    // A row of buttons has Reply or Resolve; the hint over them names Send too.
+    let deck = |row: &str| row.contains("Resolve") || row.contains(" Reply ");
+    let y = (0..grid.height()).find(|y| {
+        let row = grid.row_text(*y);
+        row.contains(words) && deck(&row)
+    });
+    if let Some(y) = y {
+        let row = grid.row_text(y);
+        let x = row[..row.find(words).unwrap()].chars().count() as u16;
+        click(app, x + 1, y);
+        return;
+    }
     let y = (0..grid.height())
         .find(|y| {
             let row = grid.row_text(*y);
-            row.contains(words) && (row.contains("Resolve") || row.contains("Validate"))
+            deck(&row) && row.contains('\u{22ef}')
         })
         .unwrap_or_else(|| panic!("no button {words:?}:\n{}", grid.text()));
     let row = grid.row_text(y);
-    let x = row[..row.find(words).unwrap()].chars().count() as u16;
+    let more = row[..row.find('\u{22ef}').unwrap()].chars().count() as u16;
+    click(app, more, y);
+    let grid = screen(app);
+    let (x, y) = (y..grid.height())
+        .find_map(|at| {
+            let text = grid.row_text(at);
+            text.find(words)
+                .map(|i| (text[..i].chars().count() as u16, at))
+        })
+        .unwrap_or_else(|| panic!("no {words:?} in the menu:\n{}", grid.text()));
     click(app, x + 1, y);
 }
 
@@ -154,7 +175,7 @@ fn a_comment_waits_on_the_agent_it_was_sent_to() {
     stand_in(&mut app, "Claude Code", "claude.txt");
     comment(&mut app, "cache", "Why first?");
     app.dock.show_comments();
-    press_button(&mut app, "Ask Agent");
+    press_button(&mut app, "Send to Claude Code");
     let said = heard(&mut app, &dir.path().join("claude.txt"), "Why first?");
     assert!(said.contains("cellix reply"), "{said}");
     let codex = fs::read_to_string(dir.path().join("codex.txt")).unwrap_or_default();
@@ -664,10 +685,9 @@ fn a_kinds_pill_lists_that_kind_and_counts_only_your_own() {
         !text.contains("Which ones?") && !text.contains("Cite the timing."),
         "{text}"
     );
-    press(&mut app, "Correctness 0");
-    let text = screen(&app).text();
-    assert!(text.contains("No Correctness comments"), "{text}");
-    press(&mut app, "Correctness 0");
+    // A kind with no comments has no pill to list it by.
+    assert!(!text.contains("Correctness"), "{text}");
+    press(&mut app, "Clarity 1");
     let text = screen(&app).text();
     assert!(
         text.contains("Why first?") && text.contains("Which ones?"),
@@ -818,7 +838,7 @@ fn a_narrow_panes_cards_are_short_until_one_is_lit() {
     let (x, y) = find(&screen(&app), "2 replies");
     let row = screen(&app).row_text(y);
     assert!(
-        !row.contains("Validate"),
+        !row.contains("Send to"),
         "no buttons till pointed at: {text}"
     );
     // Pointed at, its buttons stand in the row that said so: one row, what doesn't fit it
@@ -827,7 +847,7 @@ fn a_narrow_panes_cards_are_short_until_one_is_lit() {
     let text = screen(&app).text();
     let row = screen(&app).row_text(y);
     assert!(
-        row.contains("Validate") && !text.contains("2 replies"),
+        row.contains("Send to") && !text.contains("2 replies"),
         "{text}"
     );
     let row = screen(&app).row_text(y);
@@ -835,7 +855,7 @@ fn a_narrow_panes_cards_are_short_until_one_is_lit() {
     click(&mut app, more, y);
     let text = screen(&app).text();
     assert!(
-        text.contains("Resolve") && text.contains("Delete"),
+        text.contains("Delete") && (text.contains("Resolve") || row.contains("Resolve")),
         "what has no room on its row is behind it: {text}"
     );
     app.handle(Event::Key(KeyEvent::plain(Key::Esc)));

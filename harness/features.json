@@ -11408,5 +11408,96 @@
     "title": "A decision noted from the person's answer says so on its card, and the map's detail lists what its work changed",
     "test": "a_decision_noted_from_your_answer_says_so_and_what_it_changed",
     "passes": true
+  },
+  {
+    "id": "review-keep-discard-undo",
+    "milestone": 15,
+    "title": "Review's hunks say Keep and Discard; Keep says it staged, and a discarded hunk comes back with Undo over the cards or Ctrl+Z",
+    "test": "a_discarded_hunk_comes_back_with_undo",
+    "passes": true
+  },
+  {
+    "id": "comment-card-one-send",
+    "milestone": 15,
+    "title": "The reviewer's comment card has one filled Send to <agent>, then Reply and Resolve, with Validate, Polish, Copy, Edit and Delete behind its ⋯; kinds with no comment have no pill",
+    "test": "a_cards_buttons_say_what_the_palette_calls_them",
+    "passes": true
+  },
+  {
+    "id": "comment-card-deck-unit",
+    "milestone": 15,
+    "title": "The reviewer's card's buttons are Send to the agent by name, Reply and Resolve, and its menu holds the rest, wide or short",
+    "test": "the_reviewers_card_sends_to_the_agent_by_name_and_keeps_the_rest_in_its_menu",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-own-writing",
+    "milestone": 15,
+    "title": "Undo Turn on the Task page takes back what that turn wrote and keeps later turns' work; Undo From Here in the step's menu puts the whole tree back",
+    "test": "undo_turn_takes_back_only_what_that_turn_wrote",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-three-way",
+    "milestone": 15,
+    "title": "Undoing one turn reverses its change in files changed since, leaves a file whose later changes touch the same lines, and can itself be undone",
+    "test": "undoing_one_turn_keeps_what_came_after",
+    "passes": true
+  },
+  {
+    "id": "review-pass-one-press",
+    "milestone": 15,
+    "title": "Review beside Source Control's Commit starts the reviewer in one press on what's staged, else what changed, else the commits not pushed, with the agent last picked",
+    "test": "one_press_beside_commit_reviews_what_is_staged",
+    "passes": true
+  },
+  {
+    "id": "review-queue",
+    "milestone": 15,
+    "title": "Review's list starts with the agent turns waiting for review, oldest first, each opening its changes and leaving the list; the + offers to review them first while three wait",
+    "test": "turns_waiting_for_review_are_listed_oldest_first_and_open_their_changes",
+    "passes": true
+  },
+  {
+    "id": "review-queue-unit",
+    "milestone": 15,
+    "title": "Turns wait for review oldest first until opened in Review or committed; a turn that changed nothing doesn't",
+    "test": "turns_wait_for_review_oldest_first_until_reviewed",
+    "passes": true
+  },
+  {
+    "id": "review-grouped-by-agent",
+    "milestone": 15,
+    "title": "Against the last commit, Review groups changes by agent once several made them, files more than one changed first, and a shared file names its agents over its cards",
+    "test": "changes_from_several_agents_are_grouped_by_agent_with_shared_files_first",
+    "passes": true
+  },
+  {
+    "id": "review-authors-unit",
+    "milestone": 15,
+    "title": "Each file is put to the agents whose turns changed it since the last commit",
+    "test": "files_are_put_to_the_agents_whose_turns_changed_them",
+    "passes": true
+  },
+  {
+    "id": "evidence-beside-turn",
+    "milestone": 15,
+    "title": "What an agent attaches as proof stands under EVIDENCE in Review beside the turn it proves, with who attached it, and opens",
+    "test": "evidence_stands_beside_the_turn_it_proves_and_opens",
+    "passes": true
+  },
+  {
+    "id": "evidence-cli",
+    "milestone": 15,
+    "title": "cellix evidence keeps a copy of an agent's proof in the project and logs it under the agent, with no Cellix running",
+    "test": "an_agent_attaches_evidence_to_its_turn",
+    "passes": true
+  },
+  {
+    "id": "evidence-unit",
+    "milestone": 15,
+    "title": "Evidence is kept under .cellix/evidence, which git ignores, and belongs to its turn",
+    "test": "evidence_is_kept_and_belongs_to_its_turn",
+    "passes": true
   }
 ]

@@ -24,6 +24,7 @@ pub enum Act {
     Show(usize),
     ReviewTurn,
     UndoTurn,
+    UndoFromHere,
     Split,
     Rename,
 }
@@ -213,18 +214,21 @@ impl App {
         };
         let mut items = Vec::new();
         if let Some(turn) = page.chosen_turn() {
-            let undo = if page.turns_after() == 0 {
-                "Undo Turn"
-            } else {
-                "Undo From Here"
-            };
             items.push(MenuItem::new(
                 "Review Turn",
                 MenuAction::Task(Act::ReviewTurn),
             ));
             items.push(
-                MenuItem::new(undo, MenuAction::Task(Act::UndoTurn)).when(turn.commit.is_some()),
+                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn))
+                    .when(turn.commit.is_some()),
             );
+            // The whole tree back to before it, where anything came after.
+            if page.turns_after() > 0 || !page.others_after().is_empty() {
+                items.push(
+                    MenuItem::new("Undo From Here", MenuAction::Task(Act::UndoFromHere))
+                        .when(turn.commit.is_some()),
+                );
+            }
             items.push(
                 MenuItem::new("Start a New Task Here", MenuAction::Task(Act::Split))
                     .when(turn.number > 1)
@@ -270,6 +274,7 @@ impl App {
             }
             Act::ReviewTurn => self.use_task_hit(Hit::ReviewTurn),
             Act::UndoTurn => self.use_task_hit(Hit::UndoTurn),
+            Act::UndoFromHere => self.use_task_hit(Hit::UndoFromHere),
             Act::Split => {
                 let event = self.task_page.as_ref().and_then(TaskPage::split_here);
                 if let Some(TaskEvent::Split { at, session }) = &event {
@@ -339,6 +344,41 @@ impl App {
                 }
             }
             Hit::UndoTurn => {
+                let Some(turn) = page.chosen_turn().cloned() else {
+                    return;
+                };
+                let Some(commit) = turn.commit.clone() else {
+                    self.say(
+                        "This folder isn't in git, so the turn has no checkpoint to go back to",
+                    );
+                    return;
+                };
+                let files = page.changes_of(&turn).map(Vec::len);
+                let what = match files {
+                    Some(1) => "the file it changed".to_string(),
+                    Some(n) => format!("the {n} files it changed"),
+                    None => "the files it changed".to_string(),
+                };
+                // Only what this turn wrote goes: later turns, this agent's and others', stay.
+                let later = page.turns_after() > 0 || !page.others_after().is_empty();
+                let detail = if later {
+                    format!(
+                        "Puts back {what}, keeping what came after. A checkpoint is kept, so you can redo."
+                    )
+                } else {
+                    format!("Puts back {what}. A checkpoint is kept, so you can redo.")
+                };
+                self.overlay = Overlay::Confirm(Confirm {
+                    title: format!("Undo turn {}?", turn.number),
+                    detail,
+                    buttons: vec![
+                        ("Undo", Choice::UndoTurnOnly(commit, turn.until.clone())),
+                        ("Cancel", Choice::Cancel),
+                    ],
+                    selected: 0,
+                });
+            }
+            Hit::UndoFromHere => {
                 let after = page.turns_after();
                 let others = page.others_after();
                 let Some(turn) = page.chosen_turn().cloned() else {
@@ -455,6 +495,8 @@ impl App {
             return;
         };
         let root = page.root().to_path_buf();
+        // Read, it no longer waits for the person's review.
+        super::reviewer::mark_reviewed(&root, &commit);
         let mut review = self.new_review(root);
         if !review.show_turn(&commit, turn.until) {
             self.say("That turn's checkpoint is gone");
@@ -1010,13 +1052,15 @@ mod tests {
             "only what that turn changed:\n{text}"
         );
         assert!(
-            !text.contains("[Accept]"),
+            !text.contains("[Keep]"),
             "a past turn is only to read:\n{text}"
         );
 
         press(&mut app, Key::Esc);
         assert!(screen(&app).text().contains("Turn 1"), "back on the page");
-        click_on(&mut app, MouseKind::Left, "[Undo From Here]");
+        // The step's menu puts the whole tree back, the turn after it too.
+        click_on(&mut app, MouseKind::Right, "1  Add a refund route");
+        click_on(&mut app, MouseKind::Left, "Undo From Here");
         let text = screen(&app).text();
         assert!(text.contains("Undo turn 1 and the one after it?"), "{text}");
         press(&mut app, Key::Enter);
@@ -1025,6 +1069,44 @@ mod tests {
             "fn refund() {}\n"
         );
         assert!(!root.join("unpaid.rs").exists());
+    }
+
+    /// Undo Turn takes back what that turn wrote and nothing after it: turn 1's change to
+    /// orders.rs goes, and turn 2's unpaid.rs stays. A file the later turn changed on the same
+    /// lines is left, and named.
+    #[test]
+    fn undo_turn_takes_back_only_what_that_turn_wrote() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        app.run(Command::ShowAgentTask);
+        wait_for(&mut app, "1 file +1 -0");
+        click_on(&mut app, MouseKind::Left, "1  Add a refund route");
+        let text = screen(&app).text();
+        assert!(text.contains("[Undo Turn]"), "{text}");
+        assert!(!text.contains("[Undo From Here]"), "{text}");
+        click_on(&mut app, MouseKind::Left, "[Undo Turn]");
+        let flat = screen(&app)
+            .text()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(flat.contains("Undo turn 1?"), "{flat}");
+        // The dialog stands over the page, so its words are read a line at a time.
+        assert!(
+            flat.contains("Puts back the file it changed, keeping what came"),
+            "{flat}"
+        );
+        press(&mut app, Key::Enter);
+        assert_eq!(
+            fs::read_to_string(root.join("orders.rs")).unwrap(),
+            "fn refund() {}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("unpaid.rs")).unwrap(),
+            "fn unpaid() {}\n",
+            "the later turn's file stays"
+        );
+        assert!(app.message.borrow().contains("Put back 1 file"));
     }
 
     /// Undo puts the whole tree back, so it says when another agent's work goes with it.
@@ -1044,8 +1126,8 @@ mod tests {
         tasks::record(&root, &codex).unwrap();
         app.run(Command::ShowAgentTask);
         wait_for(&mut app, "1 file +1 -0");
-        click_on(&mut app, MouseKind::Left, "1  Add a refund route");
-        click_on(&mut app, MouseKind::Left, "[Undo From Here]");
+        click_on(&mut app, MouseKind::Right, "1  Add a refund route");
+        click_on(&mut app, MouseKind::Left, "Undo From Here");
         let text = screen(&app).text().replace('\n', " ");
         assert!(text.contains("Undo turn 1 and the one after it?"), "{text}");
         let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");

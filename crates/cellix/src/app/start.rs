@@ -13,6 +13,8 @@ const TERMINAL_KEY: (char, &str) = ('t', "T");
 const AGENT_KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /// What a row says of an agent or a role that can't be started here.
 const NOT_INSTALLED: &str = "not installed";
+/// How many turns waiting for review make the + offer to review them before starting more.
+const HOLD_AT: usize = 3;
 
 impl App {
     /// Opens what the + starts, dropping from it at `at`.
@@ -39,17 +41,34 @@ impl App {
     }
 
     /// The menu's rows: Terminal; every agent Cellix starts, those not installed dimmed, the
-    /// person's own runners among them by name; the roles; and a new worktree.
+    /// person's own runners among them by name; the roles; and a new worktree. While
+    /// `HOLD_AT` or more agent turns wait for the person's review, the first row offers to
+    /// review them before starting more: generation outruns review, and a queue that grows
+    /// unread is the reason people run fewer agents (to-do #16).
     fn start_items(&self, roles: &[Role]) -> Vec<MenuItem> {
         let theme = &self.theme;
         let installed = self.agents.installed_agents();
         let has = |program: &str| installed.iter().any(|o| o.program == program);
         let (icon, color) = crate::agents::mark(SHELL.1, theme);
-        let mut items = vec![
-            MenuItem::new(SHELL.0, MenuAction::Start(SHELL.1.to_string()))
-                .icon(icon, color)
-                .key(TERMINAL_KEY),
-        ];
+        let mut items = Vec::new();
+        let waiting = self.waiting_count();
+        if waiting >= HOLD_AT {
+            items.push(
+                MenuItem::new(
+                    format!("Review {waiting} Waiting Turns First"),
+                    MenuAction::Run(Command::ReviewWaiting),
+                )
+                .icon(Icon::Git, theme.attention),
+            );
+        }
+        let terminal = MenuItem::new(SHELL.0, MenuAction::Start(SHELL.1.to_string()))
+            .icon(icon, color)
+            .key(TERMINAL_KEY);
+        items.push(if items.is_empty() {
+            terminal
+        } else {
+            terminal.after_rule()
+        });
         let mut keys = AGENT_KEYS.iter().zip("123456789".chars());
         for (index, (name, program)) in AGENTS
             .iter()

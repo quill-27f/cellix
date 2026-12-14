@@ -483,9 +483,9 @@ fn the_picked_emoji_for_a_name_starts_on_the_boxs_column() {
     );
 }
 
-/// A card's Edit and Delete, the least of its actions, are in the secondary words' colour in
-/// both themes: light, they were #53566f, all but the body text's #4c4f69, where dark's are
-/// quiet beside its words.
+/// A card's "⋯", which holds Validate, Polish, Copy, Edit and Delete, is a quiet button with its
+/// dots in the words' colour, readable on the card in both themes: as plain dots in the
+/// secondary words it was the faintest thing on the card (the ui-expert, 14 December).
 #[test]
 fn a_cards_edit_and_delete_are_quiet_in_both_themes() {
     for light in [false, true] {
@@ -497,19 +497,25 @@ fn a_cards_edit_and_delete_are_quiet_in_both_themes() {
         app.lit_thread = None;
         let grid = painted(&mut app);
         let theme = &app.theme;
-        for name in ["Edit", "Delete"] {
-            let colour = painted_in(&grid, name);
-            if light {
-                assert_eq!(colour, theme.secondary_words(), "{name}: Latte's subtext0");
-            }
+        // Edit and Delete are behind the card's "⋯", which stands in their place, as quiet.
+        let name = "\u{22ef}";
+        {
+            let colour = grid
+                .paint
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Icon {
+                        icon: cellix_render::Icon::More,
+                        color,
+                        ..
+                    } => Some(*color),
+                    _ => None,
+                })
+                .expect("the card's ⋯");
+            assert_ne!(colour, theme.secondary_words(), "{name} isn't quiet words");
             let card = theme.popup;
             let read = crate::theme::contrast(colour, card);
             assert!(read >= 4.5, "light {light}: {name} {read} to 1 on the card");
-            let apart = crate::theme::contrast(colour, theme.text.fg);
-            assert!(
-                apart >= 1.4,
-                "light {light}: {name} {apart} to 1 from the words"
-            );
         }
     }
 }
@@ -525,24 +531,74 @@ fn answer(app: &mut App, id: u32, text: &str) {
     });
 }
 
-/// A button says what the palette calls the same thing, in its Title Case: a card's Ask Agent,
-/// under a hint that names Ask Agent, and the pane's Check My Review, the palette's "Comments:
-/// Check My Review". The card said "Ask agent" and the pane "Check my review".
+/// The reviewer's own card has one button to press, filled: Send to the agent by name, here
+/// "Send to Agent" with none started, which the hint over it names. Reply and Resolve are quiet
+/// beside it, and Validate, Polish, Copy, Edit and Delete are behind its "⋯". The kinds' pills
+/// show only kinds with comments: five at 0 stood over one comment (to-do #66). The pane's
+/// Check My Review is the palette's "Comments: Check My Review".
 #[test]
 fn a_cards_buttons_say_what_the_palette_calls_them() {
     let (_dir, mut app) = page("The cache goes first.\n");
     comment(&mut app, "cache", "Why first?");
     let grid = screen(&app);
     let text = grid.text();
-    assert!(text.contains("prompt. Ask Agent"), "the hint: {text}");
-    // The card's buttons, over the rows they flow on, Validate first and Resolve last.
-    let buttons: String = (0..grid.height())
-        .map(|y| grid.row_text(y))
-        .skip_while(|row| !row.contains(" Validate ") || row.contains("Validate All"))
-        .take_while(|row| !row.trim().is_empty())
-        .collect();
-    assert!(buttons.contains("Resolve"), "{buttons}");
-    assert!(buttons.contains(" Ask Agent "), "{buttons}");
+    assert!(
+        text.contains("prompt. Send to") && text.contains("Agent starts one."),
+        "the hint: {text}"
+    );
+    let (_, row) = (0..grid.height())
+        .map(|y| (grid.row_text(y), y))
+        .find(|(row, _)| row.contains(" Send to Agent "))
+        .unwrap_or_else(|| panic!("no Send on the card: {text}"));
+    let buttons = grid.row_text(row);
+    assert!(
+        buttons.contains(" Reply ") && buttons.contains(" Resolve "),
+        "{buttons}"
+    );
+    assert!(buttons.contains('\u{22ef}'), "{buttons}");
+    assert!(
+        !buttons.contains("Validate") && !buttons.contains("Polish"),
+        "{buttons}"
+    );
+    // Filled with the accent, the one button on it that is.
+    let drawn = painted(&mut app);
+    let filled = |name: &str| {
+        let (x, y, wide) = run(&drawn, name);
+        chips_on(&drawn, y, app.theme.button)
+            .into_iter()
+            .any(|c| c.0 <= x && x + wide <= c.1)
+    };
+    assert!(filled("Send to Agent"), "Send is filled");
+    assert!(!filled("Reply") && !filled("Resolve"), "the rest are quiet");
+    for kind in crate::threads::KINDS {
+        assert!(
+            !text.contains(kind),
+            "{kind} has no comment, and no pill: {text}"
+        );
+    }
+    // The rest are behind the "⋯".
+    let x = buttons
+        .find('\u{22ef}')
+        .map(|at| buttons[..at].chars().count() as u16);
+    click(&mut app, x.unwrap(), row);
+    let super::Overlay::Menu(menu) = &app.overlay else {
+        panic!("the ⋯ opens a menu");
+    };
+    let labels = menu.labels();
+    for label in [
+        "Validate",
+        "Polish",
+        "Copy",
+        "Edit",
+        "Delete",
+        "Make a To-do",
+    ] {
+        assert!(labels.iter().any(|l| l == label), "{label}: {labels:?}");
+    }
+    app.overlay = super::Overlay::None;
+    // Send asks for an agent to send it to, with none here.
+    press(&mut app, "Send to Agent");
+    assert!(app.message.borrow().contains("Pick an agent"));
     assert!(text.contains("Check My Review"), "{text}");
     assert!(!text.contains("Ask agent") && !text.contains("Check my review"));
     // The palette's command is the button's words.
@@ -609,21 +665,18 @@ fn the_card_over_the_page_says_a_verdict_as_the_pane_does() {
 /// edge, and whether a × stands in it.
 type Pill = (&'static str, Rgb, Rgb, Option<Rgb>, Option<Rgb>, bool);
 
-/// The words of each kind's pill in the strip over the list, as painted.
+/// The words of each kind's pill in the strip over the list, as painted: only the kinds with
+/// a pill, which a kind with no comments hasn't.
 fn strip(grid: &Grid) -> Vec<Pill> {
     crate::threads::KINDS
         .iter()
-        .map(|kind| {
-            let (x, y, named) = grid
-                .paint
-                .iter()
-                .find_map(|p| match p {
-                    Paint::Text {
-                        x, y, text, color, ..
-                    } if text == kind => Some((*x, *y, *color)),
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("no pill for {kind}"));
+        .filter_map(|kind| {
+            let (x, y, named) = grid.paint.iter().find_map(|p| match p {
+                Paint::Text {
+                    x, y, text, color, ..
+                } if text == kind => Some((*x, *y, *color)),
+                _ => None,
+            })?;
             // The count after it on its row, and the pill under both.
             let counted = grid
                 .paint
@@ -662,15 +715,15 @@ fn strip(grid: &Grid) -> Vec<Pill> {
                 matches!(p, Paint::Icon { bounds: b, icon: cellix_render::Icon::Close, .. }
                     if b.x > x && b.x < bounds.x + bounds.w && b.y >= y && b.y < y + UNIT)
             });
-            (*kind, named, counted, fill, edge, cleared)
+            Some((*kind, named, counted, fill, edge, cleared))
         })
         .collect()
 }
 
 /// The kinds' pills are outlines: none is filled until it's picked, where those with comments
 /// were filled grey and read as switched on. A kind with comments says its name in the words'
-/// colour and one with none quietly, so what isn't covered still stands out; every count is
-/// quiet. A pressed one is the accent's with a × in it, and the head says what's listed,
+/// colour, and one with none has no pill (to-do #66: five at 0 stood over one comment); every
+/// count is quiet. A pressed one is the accent's with a × in it, and the head says what's listed,
 /// "Evidence · 1 of 3", where it said "3 of yours" over the one card. In both themes.
 #[test]
 fn the_kinds_pills_are_outlines_and_the_head_says_the_kind_listed() {
@@ -687,6 +740,12 @@ fn the_kinds_pills_are_outlines_and_the_head_says_the_kind_listed() {
         show_comments(&mut app);
         let theme = app.theme;
         let grid = painted(&mut app);
+        let kinds: Vec<&str> = strip(&grid).iter().map(|p| p.0).collect();
+        assert_eq!(
+            kinds,
+            ["Clarity", "Evidence"],
+            "only the kinds with comments"
+        );
         for (kind, named, counted, fill, edge, cleared) in strip(&grid) {
             assert_eq!(fill, None, "{kind} isn't filled");
             assert_eq!(edge, Some(theme.popup_border), "{kind} is outlined");
@@ -994,15 +1053,25 @@ fn every_card_keeps_one_inset_on_every_side() {
     near(first - left, inset, "the first button from the card's left");
     let lowest = resolve.iter().map(|c| c.3).fold(0.0, f32::max);
     near(foot - lowest, inset, "the card's foot under its buttons");
-    // The other card: Delete's words end 24 px from its right.
+    // The other card: its "⋯", where Edit and Delete are, ends 24 px from its right: its
+    // dots, which take the middle 16 of the 24 its square is drawn to.
     let (_, which_y, _) = run(&grid, "Which ones?");
     let (_, right, ..) = card_round(&app, &grid, which_y);
-    let (delete_x, _, delete_wide) = run(&grid, "Delete");
-    near(
-        right - (delete_x + delete_wide),
-        inset,
-        "Delete from the card's right",
-    );
+    let more = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Icon {
+                bounds,
+                icon: cellix_render::Icon::More,
+                ..
+            } if bounds.y > which_y => Some(*bounds),
+            _ => None,
+        })
+        .min_by_key(|b| b.y)
+        .expect("the card's ⋯");
+    let dots = px(more.x + more.w) - px(more.w) * 4.0 / 24.0;
+    near(right - dots, inset, "the ⋯ from the card's right");
 
     // The box a comment is written in stands on the card's columns.
     app.thread_hit(crate::threads::Hit::Reply(id));

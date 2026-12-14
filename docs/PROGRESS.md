@@ -8637,3 +8637,80 @@ end to end (it needs a window approving a plan; the note it writes goes through 
 code as answers), Claude Code's real PostToolUse payload for AskUserQuestion (the test uses
 `tool_response.answers` keyed by the question, as documented), and Codex's and Gemini's
 questions, which aren't captured. Next: those agents' question tools.
+## Review: Keep and Discard, with Undo (to-do #67)
+
+A working-tree hunk in Review says Keep (filled) and Discard (quiet), where Accept and Reject
+didn't say that Accept stages, nor let a rejected hunk back. Keep stages and says "Kept: staged
+for the next commit". Discard asks why, as Reject did, then leaves a one-row card over the
+cards, "Discarded “…” in <file>", with Undo; Undo or Ctrl+Z in Review writes the file back and
+takes the note for the agent away, only while the file is as the discard left it. An agent's
+proposed edit keeps Accept and Reject. Test `a_discarded_hunk_comes_back_with_undo`; scenes 13,
+35 and 36 wait for Discard. Unverified: the Undo row by eye in a real terminal. Next: #66.
+
+## Comment cards: one Send, the rest under ⋯ (to-do #66)
+
+The reviewer's own card on a project page had eight equal buttons. It now has one filled button,
+"Send to Claude Code" (the agent it goes to by name, "Send to Agent" with none, which offers
+one), then Reply and Resolve, and a ⋯ with Validate, Polish, Copy, Edit, Delete and Make a
+To-do; the ⋯ is a quiet button in the words' colour, and Send is quiet once sent, while the card
+waits on the answer. The waiting hint names the same Send. The kinds' pills show only kinds with comments.
+Remote-doc cards keep their decks (37 tests describe them). Validate and Polish keep their names:
+"Check" would read as Check My Review. Tests `a_cards_buttons_say_what_the_palette_calls_them`
+(rewritten for this) and a deck unit test. Unverified: the card in a real terminal. Next: #20.
+
+## Undo one agent turn's own writing (to-do #20)
+
+Undo Turn put the whole tree back to the turn's checkpoint, taking later turns with it. It now
+takes back what that turn wrote, from its checkpoint to the next (`history::undo_turn`): a file
+untouched since goes back as it was, one changed since has the turn's change taken out with git's
+three-way file merge, and one whose later changes touch the same lines is left and named. It
+checkpoints first, so it can be undone. The step's menu keeps Undo From Here, the whole-tree
+rewind, with its warning about other agents' turns. Tests `undo_turn_takes_back_only_what_that_turn_wrote`
+and `undoing_one_turn_keeps_what_came_after`. Unverified: binary files and renames, which are
+left untouched when changed since. Next: #19.
+
+## A reviewer pass before commit or push, one press (to-do #19)
+
+Source Control's buttons have Review after Commit, and the palette Git: Review Before Commit or
+Push. It starts the Reviewer role on what's staged (`git diff --cached`), else every change
+since the last commit, else the commits not pushed yet, in the agent last picked in Review
+with… (kept as `review_agent`), else the first installed; with none it drops Review with…'s
+menu. Findings land as suggestions, as Review with…'s do. Test
+`one_press_beside_commit_reviews_what_is_staged`. Unverified: the unpushed range against a real
+remote, and the button in a narrow sidebar, where it drops before Push. Next: #16.
+
+## What waits on your review (to-do #16)
+
+Review's list starts with TO REVIEW and a count: each agent turn since the last commit that
+changed a file and hasn't been read, oldest first, "Codex · Bound the queue" with its file count.
+A press opens that turn's changes and logs it `reviewed` in the task log; Review Turn on the Task
+page does too, and a commit clears what came before it. Agent: Review Waiting Turns opens the
+oldest, and the side pane's + offers "Review 3 Waiting Turns First" while three or more wait.
+Built on the task log rather than a new list; Notifications (another agent's) still gathers
+finished turns across workspaces, and its rows don't yet open a turn's diff. Not done: a count
+across machines, and on the bar. Tests in reviewer.rs and tasks.rs. Next: #18.
+
+## Several agents' changes reviewed together (to-do #18)
+
+Once more than one agent changed things since the last commit, Review's CHANGES becomes MORE
+THAN ONE AGENT (attention colour, files two or more changed), then a heading per agent with its
+own files, then NOT IN AN AGENT'S TURN. A shared file has a row over its cards naming who changed
+it. Who changed what comes from the task log's turn spans (`tasks::authors`); agents working at
+the same moment share spans, so a file can go to the one that prompted last. Tests in reviewer.rs
+and tasks.rs. Unverified: a long agent name in a narrow list (it's cut at the list's edge). Next: #17.
+
+## Proof of work beside the diff (to-do #17)
+
+`cellix evidence <file> [what it shows]` copies a test log or screenshot under `.cellix/evidence`
+(ignored by git) and logs it under `CELLIX_AGENT` for the turn under way. Review lists EVIDENCE
+after TESTS: a turn's own beside that turn's changes, or all since the last commit, with who
+attached it; a press opens it. The cellix-agents skill tells agents to attach proof before
+handing back. Not done: Cellix taking browser screenshots itself, and the Task page showing
+evidence on a turn. Tests: a CLI test, an App test and a unit test.
+
+With it, the ui-expert's review of Review's list: a row of air over every heading but the first,
+CHANGES kept over the agents' groups, which are sub-headings a column in (the shared one with a
+dot of the attention colour, no longer a whole heading in it), the queue's count at the row's
+end, a waiting turn's words before its agent, and the shared-file row a tinted strip with a bar
+and the words in the words' colour. The #16 and #18 tests changed with it. Unverified: these by
+eye in a real terminal (seen in `harness/x snapshot` pictures only). Next: the lead's integration.

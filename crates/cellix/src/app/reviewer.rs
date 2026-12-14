@@ -74,26 +74,147 @@ impl App {
 
     /// Starts `program` reviewing the changes Review compares, or those since the last
     /// commit with Review closed: the Reviewer role's prompt, its first line saying which
-    /// changes, as the agent called reviewer.
+    /// changes, as the agent called reviewer. The agent picked is kept for the one-press pass
+    /// before a commit or a push.
     pub(super) fn review_with(&mut self, program: &str) {
+        let range = self.review.as_ref().map(Review::agent_range);
+        if self.start_reviewer(program, range.as_deref()) {
+            let name = self.agent_called(program);
+            self.say(format!(
+                "{name} is reviewing: what it finds shows in Review, to keep or dismiss"
+            ));
+        }
+        if self.settings.review_agent.as_deref() != Some(program) {
+            self.settings.review_agent = Some(program.to_string());
+            let _ = crate::settings::Settings::store("review_agent", program.into());
+        }
+    }
+
+    /// The Reviewer role's prompt with `range` as its first line, started in `program` as the
+    /// agent called reviewer. Says whether there was a Reviewer to start.
+    fn start_reviewer(&mut self, program: &str, range: Option<&str>) -> bool {
         let roles = roles::find(self.workspace.root(), self.personal_roles().as_deref());
         let Some(role) = roles.iter().find(|r| r.name.eq_ignore_ascii_case(REVIEWER)) else {
-            return;
+            return false;
         };
-        let range = self.review.as_ref().map(Review::agent_range);
-        let prompt = with_range(&role.prompt, range.as_deref());
+        let prompt = with_range(&role.prompt, range);
         self.team.wanted.replace(Some(REVIEWER.to_string()));
         self.start_role(program, &prompt);
         self.team.wanted.replace(None);
-        let name = self
-            .agents
+        true
+    }
+
+    /// What an installed agent is called, by its program.
+    fn agent_called(&self, program: &str) -> String {
+        self.agents
             .installed_agents()
             .iter()
             .find(|o| o.program == program)
-            .map_or_else(|| crate::agents::display_name(program), |o| o.name.as_str());
-        self.say(format!(
-            "{name} is reviewing: what it finds shows in Review, to keep or dismiss"
-        ));
+            .map_or_else(
+                || crate::agents::display_name(program).to_string(),
+                |o| o.name.clone(),
+            )
+    }
+
+    /// One press before a commit or a push: the reviewer reads what that would take, and what
+    /// it finds lands as suggested comments, in Review and in Comments. It reads what's staged
+    /// where anything is, else every change since the last commit, else the commits not pushed
+    /// yet. The agent is the one last picked in Review with…, else the first installed; with
+    /// none installed, Review with…'s menu says how to set one up.
+    pub(super) fn review_pass(&mut self) {
+        let root = self.workspace.root().to_path_buf();
+        let Some((range, what)) = pass_range(&root) else {
+            self.say("Nothing to review: no changes, and nothing to push");
+            return;
+        };
+        self.agents.look_for_agents(
+            &self.settings.agents,
+            &self.settings.disabled_agents,
+            &self.side_path(),
+        );
+        let installed: Vec<String> = self
+            .agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.program != crate::agents::SHELL.1)
+            .map(|o| o.program.clone())
+            .collect();
+        let remembered = self.settings.review_agent.clone();
+        let program = remembered
+            .filter(|p| installed.contains(p))
+            .or_else(|| installed.first().cloned());
+        let Some(program) = program else {
+            self.review_with_menu();
+            return;
+        };
+        if self.start_reviewer(&program, Some(&range)) {
+            let name = self.agent_called(&program);
+            self.say(format!(
+                "{name} is reviewing {what}: what it finds shows in Review and Comments"
+            ));
+        }
+    }
+
+    /// Opens what a waiting turn changed, by its place in Review's queue, and takes it out of
+    /// the queue: it's been looked at.
+    pub(super) fn open_waiting(&mut self, index: usize) {
+        let Some(turn) = self
+            .review
+            .as_ref()
+            .and_then(|r| r.waiting.get(index).cloned())
+        else {
+            return;
+        };
+        let root = self.workspace.root().to_path_buf();
+        mark_reviewed(&root, &turn.commit);
+        let shown = self
+            .review
+            .as_mut()
+            .and_then(|r| r.show_waiting_turn(&turn));
+        if shown.is_none() {
+            self.say("That turn's checkpoint is gone");
+        }
+    }
+
+    /// Opens what an agent attached as proof, by its place in Review's list: a screenshot
+    /// as a picture, a test's output as text.
+    pub(super) fn open_evidence(&mut self, index: usize) {
+        let Some(proof) = self
+            .review
+            .as_ref()
+            .and_then(|r| r.evidence.get(index).cloned())
+        else {
+            return;
+        };
+        let path = self.workspace.root().join(&proof.file);
+        if !path.is_file() {
+            self.say(format!("{} is gone", proof.file.display()));
+        } else if let Err(e) = self.open(&path) {
+            self.say(format!("Could not open {}: {e}", proof.file.display()));
+        }
+    }
+
+    /// Review on the oldest turn that waits for the person, from the palette or the +'s offer.
+    pub(super) fn review_waiting(&mut self) {
+        if self.review.is_none() {
+            self.review = Some(self.new_review(self.workspace.root().to_path_buf()));
+        }
+        if let Some(review) = &mut self.review {
+            review.refresh();
+        }
+        if self.review.as_ref().is_some_and(|r| r.waiting.is_empty()) {
+            self.say("No agent turn waits for your review");
+            return;
+        }
+        self.open_waiting(0);
+    }
+
+    /// How many agent turns here wait for the person's review, read now.
+    pub(super) fn waiting_count(&self) -> usize {
+        let root = self.workspace.root();
+        let events = cellix_review::tasks::load(root);
+        let head = cellix_review::tasks::head_time(root);
+        cellix_review::tasks::waiting(root, &events, head).len()
     }
 
     /// What agents have suggested that nobody has kept or dismissed yet, for Review.
@@ -148,6 +269,41 @@ impl App {
             app.save_threads();
         });
     }
+}
+
+/// Logs that the person read one turn's changes, by the checkpoint it began at, which takes
+/// it out of what waits for their review.
+pub(super) fn mark_reviewed(root: &Path, commit: &str) {
+    let event = cellix_review::tasks::Event::Reviewed {
+        at: cellix_review::tasks::now(),
+        commit: commit.to_string(),
+    };
+    let _ = cellix_review::tasks::record(root, &event);
+}
+
+/// What a pass before a commit or a push reads, as the reviewer's first line and as said
+/// on the bar: what's staged, else every change since the last commit, else the commits not
+/// pushed yet. None with nothing to commit or push.
+pub(super) fn pass_range(root: &Path) -> Option<(String, &'static str)> {
+    if cellix_review::staged_count(root) > 0 {
+        return Some((
+            "Review the changes staged for the next commit in this folder: see them with `git diff --cached`.".to_string(),
+            "the staged changes",
+        ));
+    }
+    if !cellix_review::changed_files(root).is_empty() {
+        return Some((
+            "Review the changes in this folder since the last commit: see them with `git diff HEAD`, and `git status` for files that are new.".to_string(),
+            "the changes since the last commit",
+        ));
+    }
+    let ahead = cellix_review::ahead_behind(root).is_some_and(|(ahead, _)| ahead > 0);
+    ahead.then(|| {
+        (
+            "Review the commits not pushed yet in this folder: see them with `git diff @{upstream}...HEAD`, and `git log @{upstream}..HEAD` for what each says.".to_string(),
+            "the commits not pushed yet",
+        )
+    })
 }
 
 /// The reviewer's prompt with its first line saying which changes: `range` in place of the
@@ -394,6 +550,286 @@ mod tests {
         let thread = app.threads.iter().find(|t| t.id == dropped).unwrap();
         assert!(thread.resolved);
         assert!(!screen(&app).text().contains("Name it."));
+    }
+
+    /// Review beside Commit is one press: the reviewer reads what's staged, else what changed
+    /// since the last commit, in the agent last picked in Review with…, else the first
+    /// installed, and what it finds lands as suggestions.
+    #[cfg(unix)]
+    #[test]
+    fn one_press_beside_commit_reviews_what_is_staged() {
+        let (dir, _aside, mut app, file) = project();
+        // The agent picked last in Review with… is the one the pass uses.
+        app.settings.review_agent = Some("gemini".to_string());
+        git(dir.path(), &["add", "queue.txt"]);
+        app.run(Command::ShowSourceControl);
+        // On Commit's row, after it, once the panel has read git.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (x, y) = loop {
+            app.poll();
+            let grid = screen(&app);
+            let found = (0..grid.height()).find_map(|y| {
+                let row = grid.row_text(y);
+                let commit = row.find("Commit")?;
+                let at = commit + row[commit..].find("Review")?;
+                Some((row[..at].chars().count() as u16 + 1, y))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Review stands beside Commit:\n{}",
+                grid.text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        press(&mut app, (x, y));
+        assert_eq!(app.dock.sessions.len(), 1, "one press starts it");
+        assert_eq!(app.dock.sessions[0].called(), Some("reviewer"));
+        let said = heard(&mut app, &file);
+        assert!(said.contains("staged for the next commit"), "{said}");
+        assert!(said.contains("`git diff --cached`"), "{said}");
+        assert!(said.contains("cellix suggest"), "{said}");
+        let told = app.message.borrow().clone();
+        assert!(
+            told.contains("Gemini CLI is reviewing the staged changes"),
+            "{told}"
+        );
+        // What it finds lands as a suggestion, as any reviewer's does.
+        suggest(&mut app, 3, "Bound the queue.");
+        assert!(app.threads.iter().any(|t| t.suggested_by == "Codex"));
+
+        // With nothing staged, it reads every change since the last commit.
+        git(dir.path(), &["reset", "-q"]);
+        assert_eq!(
+            pass_range(dir.path()).map(|(_, what)| what),
+            Some("the changes since the last commit")
+        );
+        git(dir.path(), &["commit", "-qam", "done"]);
+        assert_eq!(pass_range(dir.path()), None, "no remote: nothing to push");
+    }
+
+    /// The turns that wait for review are one list at the head of Review's, oldest first, each
+    /// with its agent, what it was asked and how many files it changed. A press opens what that
+    /// turn changed and takes it out of the list; the + offers to review them first while three
+    /// or more wait, and the palette opens the oldest.
+    #[test]
+    fn turns_waiting_for_review_are_listed_oldest_first_and_open_their_changes() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        let prompt = |at: u64, agent: &str, text: &str| {
+            let turn = cellix_review::checkpoint(root, text).unwrap();
+            let event = cellix_review::tasks::Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: text.into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        let now = cellix_review::tasks::now();
+        prompt(now, "Claude Code", "Refunds");
+        fs::write(
+            root.join("refund.rs"),
+            "fn refund() {}
+",
+        )
+        .unwrap();
+        prompt(now + 1, "Codex", "Bound");
+        fs::write(
+            root.join("bound.rs"),
+            "fn bound() {}
+",
+        )
+        .unwrap();
+        prompt(now + 2, "Gemini CLI", "Limit");
+        fs::write(
+            root.join("limit.rs"),
+            "fn limit() {}
+",
+        )
+        .unwrap();
+
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        let grid = screen(&app);
+        let (_, heading) = place_of(&grid, "TO REVIEW");
+        let (_, first) = place_of(&grid, "Refunds · Claude");
+        let (_, second) = place_of(&grid, "Bound · Codex");
+        assert!(heading < first && first < second, "{}", grid.text());
+        assert!(
+            grid.row_text(heading).contains('3'),
+            "{}",
+            grid.row_text(heading)
+        );
+        assert!(grid.row_text(first).contains("1 file"));
+
+        // Three wait, so the + offers to review them before starting more.
+        app.show_start_menu((10, 2));
+        let Overlay::Menu(menu) = &app.overlay else {
+            panic!("the + drops its menu");
+        };
+        assert_eq!(menu.labels()[0], "Review 3 Waiting Turns First");
+        app.overlay = Overlay::None;
+
+        // A press opens what that turn changed, and it leaves the list.
+        let at = place_of(&screen(&app), "Refunds · Claude");
+        press(&mut app, at);
+        let text = screen(&app).text();
+        assert!(text.contains("refund.rs"), "{text}");
+        assert!(
+            !text.contains("limit.rs"),
+            "only that turn's changes:
+{text}"
+        );
+        assert!(!text.contains("Refunds · Claude"), "{text}");
+        assert!(text.contains("Bound · Codex"), "{text}");
+
+        // The palette goes to the oldest still waiting.
+        app.run(Command::ReviewWaiting);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("bound.rs") && !text.contains("refund.rs"),
+            "{text}"
+        );
+        assert_eq!(app.waiting_count(), 1);
+    }
+
+    /// Where more than one agent changed things since the last commit, Review's list is one
+    /// review grouped by agent: first the files more than one changed, to read together, then
+    /// each agent's own, then what no agent's turn changed. A shared file says so over its cards.
+    #[test]
+    fn changes_from_several_agents_are_grouped_by_agent_with_shared_files_first() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        let prompt = |at: u64, agent: &str| {
+            let turn = cellix_review::checkpoint(root, agent).unwrap();
+            let event = cellix_review::tasks::Event::Prompt {
+                at,
+                session: agent.into(),
+                agent: agent.into(),
+                text: "work".into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        let now = cellix_review::tasks::now();
+        prompt(now, "Claude Code");
+        fs::write(root.join("orders.rs"), "fn order() {}\n").unwrap();
+        fs::write(root.join("shared.rs"), "fn one() {}\n").unwrap();
+        prompt(now + 1, "Codex");
+        fs::write(root.join("shared.rs"), "fn one() {}\nfn two() {}\n").unwrap();
+        fs::write(root.join("limits.rs"), "fn limit() {}\n").unwrap();
+
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        let grid = screen(&app);
+        // The groups are sub-headings under CHANGES, a column in from the files; the shared one
+        // has its dot first.
+        let (_, changes) = place_of(&grid, "CHANGES");
+        let (words, shared) = place_of(&grid, "More than one agent");
+        assert!(changes < shared, "{}", grid.text());
+        let column = usize::from(words - 1) - 3;
+        let at = |from: usize, name: &str| {
+            (0..grid.height())
+                .find(|y| {
+                    let text: String = grid.row_text(*y).chars().skip(from).collect();
+                    text.starts_with(name)
+                })
+                .unwrap_or_else(|| panic!("no {name}:\n{}", grid.text()))
+        };
+        let claude = at(column + 1, "Claude Code");
+        let codex = at(column + 1, "Codex");
+        let other = at(column + 1, "Not in an agent");
+        assert!(
+            shared < claude && claude < codex && codex < other,
+            "{}",
+            grid.text()
+        );
+        // The files, in the list's column.
+        let file = |name: &str| at(column, name);
+        assert!(shared < file("shared.rs") && file("shared.rs") < claude);
+        assert!(claude < file("orders.rs") && file("orders.rs") < codex);
+        assert!(codex < file("limits.rs") && file("limits.rs") < other);
+        // queue.txt was changed before any agent's turn.
+        assert!(other < file("queue.txt"), "{}", grid.text());
+
+        // Open, the shared file names both over its cards.
+        press(&mut app, (column as u16 + 1, file("shared.rs")));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Claude Code and Codex both changed this file"),
+            "{text}"
+        );
+        // One agent's own file says nothing of the sort.
+        press(&mut app, (column as u16 + 1, file("orders.rs")));
+        assert!(!screen(&app).text().contains("both changed this file"));
+    }
+
+    /// What an agent attached as proof of a turn stands in Review's list beside that turn's
+    /// changes, with who attached it, and a press opens it; another turn's proof isn't there.
+    #[test]
+    fn evidence_stands_beside_the_turn_it_proves_and_opens() {
+        let (dir, _aside, mut app, _) = project();
+        let root = dir.path();
+        let prompt = |at: u64, text: &str| {
+            let turn = cellix_review::checkpoint(root, text).unwrap();
+            let event = cellix_review::tasks::Event::Prompt {
+                at,
+                session: "s".into(),
+                agent: "Codex".into(),
+                text: text.into(),
+                commit: Some(turn.commit),
+                threads: 0,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        let now = cellix_review::tasks::now();
+        prompt(now, "Refunds");
+        fs::write(root.join("refund.rs"), "fn refund() {}\n").unwrap();
+        let output = root.join("tests.txt");
+        fs::write(&output, "test refund ... ok\n").unwrap();
+        cellix_review::tasks::attach_evidence(root, &output, "Codex", "Refund tests pass").unwrap();
+        fs::remove_file(&output).unwrap();
+        prompt(cellix_review::tasks::now() + 100, "Bound");
+        fs::write(root.join("bound.rs"), "fn bound() {}\n").unwrap();
+
+        app.review = Some(app.new_review(root.to_path_buf()));
+        settle(&mut app);
+        // Since the last commit, every turn's proof.
+        let grid = screen(&app);
+        let (_, heading) = place_of(&grid, "EVIDENCE");
+        let (_, row) = place_of(&grid, "Refund tests pass");
+        assert_eq!(row, heading + 1);
+        assert!(
+            grid.row_text(row).contains("Codex"),
+            "{}",
+            grid.row_text(row)
+        );
+
+        // The second turn's own changes have none of the first's proof.
+        let at = place_of(&grid, "Bound · Codex");
+        press(&mut app, at);
+        assert!(!screen(&app).text().contains("Refund tests pass"));
+        let at = place_of(&screen(&app), "Refunds · Codex");
+        press(&mut app, at);
+        let grid = screen(&app);
+        let at = place_of(&grid, "Refund tests pass");
+        press(&mut app, at);
+        let opened = app.editors[app.active()]
+            .buffer
+            .path()
+            .map(Path::to_path_buf);
+        let opened = opened.expect("the proof opens in a tab");
+        assert!(
+            opened.starts_with(root.join(".cellix/evidence")),
+            "{opened:?}"
+        );
+        assert_eq!(fs::read_to_string(&opened).unwrap(), "test refund ... ok\n");
     }
 
     /// From the palette, with Review closed: it opens on the changes and the menu drops

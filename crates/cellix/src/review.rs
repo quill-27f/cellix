@@ -9,6 +9,7 @@ use cellix_lang::{Registry, Token};
 use cellix_render::{
     BOTTOM_LEFT, BOTTOM_RIGHT, Bounds, Grid, Rect, Rgb, Style, TOP_LEFT, TOP_RIGHT,
 };
+use cellix_review::tasks::Waiting;
 use cellix_review::{
     Change, Comment, FileDiff, Row, RowKind, Side, Turn, changed_between, changed_files,
     changed_since, commit, head_text, hunk_patch, index_text, numstat, numstat_between,
@@ -27,6 +28,22 @@ pub const REVIEW_WITH: &str = "Review with…";
 /// What a suggestion under its line answers with.
 const KEEP: &str = "Keep";
 const DISMISS: &str = "Dismiss";
+/// A hunk's two buttons in the working tree: Keep stages it for the next commit, Discard puts
+/// the file back as it was there. Accept and Reject said neither, against the last commit
+/// (the person's tour of 13 December 2026), and stay for an agent's proposed edit, which is
+/// accepted or rejected as a whole as well.
+pub const KEEP_HUNK: &str = "Keep";
+pub const DISCARD_HUNK: &str = "Discard";
+const ACCEPT_HUNK: &str = "Accept";
+const REJECT_HUNK: &str = "Reject";
+/// What the row over the cards offers once a hunk is discarded.
+pub const UNDO_DISCARD: &str = "Undo";
+/// The list's heading over the turns that wait for review.
+const QUEUE_HEADING: &str = "TO REVIEW";
+/// The list's headings over files more than one agent changed, and over those no agent's turn
+/// did, where the changes are grouped by agent.
+const SHARED_HEADING: &str = "More than one agent";
+const OTHER_HEADING: &str = "Not in an agent's turn";
 /// Between who suggests and what, in cells: about 13 px.
 const SUGGESTION_GAP: f32 = 1.5;
 const NUMBER_WIDTH: u16 = 5;
@@ -78,6 +95,12 @@ pub enum Hit {
     Close,
     /// Review with…, its menu dropping from the place given.
     ReviewWith((u16, u16)),
+    /// Puts back the hunk discarded last.
+    UndoDiscard,
+    /// A turn waiting for review, by its place in the queue: opens what it changed.
+    Waiting(usize),
+    /// Something an agent attached as proof of its work, by its place: opens it.
+    Evidence(usize),
     /// A suggestion's Keep or Dismiss, by its comment's id.
     KeepSuggestion(u32),
     DismissSuggestion(u32),
@@ -106,12 +129,36 @@ enum Stacked<'a> {
     Suggested(usize),
     /// After a file's last change, what's next: the next file, or that it's all been seen.
     End,
+    /// Over the cards: the hunk discarded last, with Undo.
+    Discarded,
+    /// Over the cards: which agents changed this file, where more than one did.
+    Shared,
+}
+
+/// A hunk the person discarded, kept so Undo can put it back: the file, its text before and
+/// after, what the hunk's card was called, and the note it left for the agent, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discarded {
+    pub path: PathBuf,
+    pub before: String,
+    pub after: String,
+    pub label: String,
+    pub note: Option<Comment>,
 }
 
 /// A row of the column beside the diff.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ListRow {
     Heading(&'static str),
+    /// The queue's heading, with how many turns wait.
+    Queue(usize),
+    /// A turn waiting for review, by its place in the queue, oldest first.
+    Waiting(usize),
+    /// A heading over the files one agent changed, or more than one, by its place in
+    /// `groups`.
+    Group(usize),
+    /// What an agent attached as proof of the work shown, by its place in `evidence`.
+    Evidence(usize),
     Base(Option<usize>),
     Test(usize),
     File(usize),
@@ -209,6 +256,16 @@ pub struct Review {
     hover: Cell<Option<(u16, u16)>>,
     /// A commit, stash or comparison to read, in place of the working tree.
     pub fixed: Option<Fixed>,
+    /// The hunk discarded last, which Undo puts back.
+    pub discarded: Option<Discarded>,
+    /// The agents' turns whose changes wait for the person's review, oldest first.
+    pub waiting: Vec<Waiting>,
+    /// Which agents changed each file since the last commit, by their turns.
+    pub authors: HashMap<PathBuf, Vec<String>>,
+    /// The agents that prompted since the last commit, in the order they came.
+    pub agent_order: Vec<String>,
+    /// What agents attached as proof of the work shown: a turn's, or since the last commit.
+    pub evidence: Vec<cellix_review::tasks::Evidence>,
 }
 
 /// What git says about the tree, gathered off the main thread: several git commands take
@@ -221,6 +278,10 @@ struct Reading {
     staged: usize,
     /// The file that was selected, with its two sides.
     file: Option<(PathBuf, String, String)>,
+    waiting: Vec<Waiting>,
+    authors: HashMap<PathBuf, Vec<String>>,
+    agent_order: Vec<String>,
+    evidence: Vec<cellix_review::tasks::Evidence>,
 }
 
 impl Reading {
@@ -245,6 +306,27 @@ impl Reading {
             _ => numstat(root, commit.as_deref()),
         };
         let staged = staged_count(root);
+        let events = cellix_review::tasks::load(root);
+        let head = cellix_review::tasks::head_time(root);
+        let waiting = cellix_review::tasks::waiting(root, &events, head);
+        // Who changed what is asked only against the last commit, where several agents'
+        // work meets.
+        let authors = if commit.is_none() {
+            cellix_review::tasks::authors(root, &events, head)
+        } else {
+            HashMap::new()
+        };
+        // The proof agents attached to what's shown: a turn's own, from its prompt to the
+        // next, or to now from where the comparison starts.
+        let span = match &commit {
+            Some(commit) => cellix_review::tasks::turn_span(&events, commit)
+                .map(|(from, to)| (from, if until.is_some() { to } else { None })),
+            None => Some((head.unwrap_or(0), None)),
+        };
+        let evidence = span.map_or_else(Vec::new, |(from, to)| {
+            cellix_review::tasks::evidence(&events, from, to)
+        });
+        let agent_order = cellix_review::tasks::agents_since(&events, head);
         let path = selected
             .filter(|p| changes.iter().any(|c| c.path == *p))
             .or_else(|| changes.first().map(|c| c.path.clone()));
@@ -266,6 +348,10 @@ impl Reading {
             stats,
             staged,
             file,
+            waiting,
+            authors,
+            agent_order,
+            evidence,
         }
     }
 }
@@ -382,6 +468,11 @@ impl Review {
             suggested: RefCell::new(Vec::new()),
             wanted: None,
             fixed: None,
+            discarded: None,
+            waiting: Vec::new(),
+            authors: HashMap::new(),
+            agent_order: Vec::new(),
+            evidence: Vec::new(),
         };
         review.refresh();
         review
@@ -448,6 +539,11 @@ impl Review {
             suggested: RefCell::new(Vec::new()),
             wanted: None,
             fixed: None,
+            discarded: None,
+            waiting: Vec::new(),
+            authors: HashMap::new(),
+            agent_order: Vec::new(),
+            evidence: Vec::new(),
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -583,6 +679,10 @@ impl Review {
         self.changes = reading.changes;
         self.stats = reading.stats;
         self.staged = reading.staged;
+        self.waiting = reading.waiting;
+        self.authors = reading.authors;
+        self.evidence = reading.evidence;
+        self.agent_order = reading.agent_order;
         self.selected = current
             .and_then(|p| self.changes.iter().position(|c| c.path == p))
             .unwrap_or(0);
@@ -621,6 +721,13 @@ impl Review {
         self.top = 0;
         self.refresh();
         true
+    }
+
+    /// Shows what a waiting turn changed, as `show_turn` does. None where its checkpoint is
+    /// gone.
+    pub fn show_waiting_turn(&mut self, turn: &Waiting) -> Option<()> {
+        self.show_turn(&turn.commit, turn.until.clone())
+            .then_some(())
     }
 
     /// Steps the base one turn back, from HEAD to the newest turn and on.
@@ -770,19 +877,46 @@ impl Review {
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
+        // A row of air over every heading but the first, so each section reads as one: the
+        // headings stood every row, as the rows under them do (the ui-expert, 14 December).
+        let section = |rows: &mut Vec<ListRow>, heading: ListRow| {
+            if !rows.is_empty() {
+                rows.push(ListRow::Space);
+            }
+            rows.push(heading);
+        };
+        // What waits on the person first, oldest first: each a turn whose changes nobody has
+        // read yet, which a press opens.
+        if !self.waiting.is_empty() {
+            section(&mut rows, ListRow::Queue(self.waiting.len()));
+            rows.extend((0..self.waiting.len()).map(ListRow::Waiting));
+        }
         if !self.turns.is_empty() {
-            rows.push(ListRow::Heading("COMPARE WITH"));
+            section(&mut rows, ListRow::Heading("COMPARE WITH"));
             rows.push(ListRow::Base(None));
             let newest = (0..self.turns.len()).rev().take(SHOWN_TURNS);
             rows.extend(newest.map(|i| ListRow::Base(Some(i))));
         }
         if !self.tests.is_empty() {
-            rows.push(ListRow::Heading("TESTS"));
+            section(&mut rows, ListRow::Heading("TESTS"));
             let newest = (0..self.tests.len()).rev().take(SHOWN_TESTS);
             rows.extend(newest.map(ListRow::Test));
         }
-        rows.push(ListRow::Heading("CHANGES"));
-        rows.extend((0..self.changes.len()).map(ListRow::File));
+        // What the agents attached as proof, beside what it's proof of.
+        if !self.evidence.is_empty() {
+            section(&mut rows, ListRow::Heading("EVIDENCE"));
+            rows.extend((0..self.evidence.len()).map(ListRow::Evidence));
+        }
+        // The changes, under the agents that made them where more than one did.
+        section(&mut rows, ListRow::Heading("CHANGES"));
+        let groups = self.groups();
+        if groups.is_empty() {
+            rows.extend((0..self.changes.len()).map(ListRow::File));
+        }
+        for (index, (_, files, _)) in groups.iter().enumerate() {
+            rows.push(ListRow::Group(index));
+            rows.extend(files.iter().copied().map(ListRow::File));
+        }
         let (commit, review) = (self.staged > 0, !self.changes.is_empty());
         if commit || review {
             rows.push(ListRow::Space);
@@ -794,6 +928,71 @@ impl Review {
             }
         }
         rows
+    }
+
+    /// The changes since the last commit by who made them, where more than one agent did:
+    /// first what more than one changed, to read together, then each agent's own in the order
+    /// they came, then what no agent's turn changed. Each is its heading, its files by their
+    /// place in `changes`, and whether it's the shared one. Empty where one agent or none
+    /// made the changes, or this compares anything else.
+    fn groups(&self) -> Vec<(String, Vec<usize>, bool)> {
+        if self.base.is_some() || self.fixed.is_some() || self.is_proposal() {
+            return Vec::new();
+        }
+        let of = |index: usize| {
+            self.changes
+                .get(index)
+                .and_then(|c| self.authors.get(&c.path))
+                .map_or(&[][..], Vec::as_slice)
+        };
+        let mut agents: Vec<&str> = Vec::new();
+        for index in 0..self.changes.len() {
+            for agent in of(index) {
+                if !agents.contains(&agent.as_str()) {
+                    agents.push(agent);
+                }
+            }
+        }
+        if agents.len() < 2 {
+            return Vec::new();
+        }
+        // In the order they came.
+        let came = |agent: &&str| {
+            self.agent_order
+                .iter()
+                .position(|a| a == agent)
+                .unwrap_or(usize::MAX)
+        };
+        agents.sort_by_key(came);
+        let mut groups = Vec::new();
+        let shared: Vec<usize> = (0..self.changes.len())
+            .filter(|i| of(*i).len() > 1)
+            .collect();
+        if !shared.is_empty() {
+            groups.push((SHARED_HEADING.to_string(), shared, true));
+        }
+        for agent in &agents {
+            let own: Vec<usize> = (0..self.changes.len())
+                .filter(|i| of(*i) == [agent.to_string()])
+                .collect();
+            if !own.is_empty() {
+                groups.push((agent.to_string(), own, false));
+            }
+        }
+        let none: Vec<usize> = (0..self.changes.len())
+            .filter(|i| of(*i).is_empty())
+            .collect();
+        if !none.is_empty() {
+            groups.push((OTHER_HEADING.to_string(), none, false));
+        }
+        groups
+    }
+
+    /// The agents that changed the file in view, where more than one did and the list says so.
+    fn shared_by(&self) -> Option<&[String]> {
+        let path = self.current_path()?;
+        let agents = self.authors.get(path)?;
+        (agents.len() > 1 && !self.groups().is_empty()).then_some(agents.as_slice())
     }
 
     /// What Commit says in Review's list: how many files it takes.
@@ -893,6 +1092,16 @@ impl Review {
             .current_path()
             .map(|p| p.to_string_lossy().into_owned());
         let mut rows = Vec::new();
+        // What was discarded last stays in view over the cards until it's undone or another
+        // takes its place, so putting it back is a press away, whatever file is shown.
+        if self.discarded.is_some() && self.fixed.is_none() && !self.is_proposal() {
+            rows.push(Stacked::Gap);
+            rows.push(Stacked::Discarded);
+        }
+        if self.shared_by().is_some() {
+            rows.push(Stacked::Gap);
+            rows.push(Stacked::Shared);
+        }
         let suggested = self.suggested.borrow();
         let note = |rows: &mut Vec<Stacked<'a>>, side: &Side| {
             let here = |c: &&Comment| Some(&c.file) == file.as_ref() && c.line == side.number;
@@ -933,7 +1142,7 @@ impl Review {
                 }
             }
         }
-        if !rows.is_empty() {
+        if !self.diff.rows.is_empty() {
             rows.push(Stacked::Gap);
             rows.push(Stacked::End);
         }
@@ -954,7 +1163,7 @@ impl Review {
         }
         match &self.fixed {
             None => {
-                "That's every change. Accept what you want, then Git: Commit Staged Changes \
+                "That's every change. Keep what you want, then Git: Commit Staged Changes \
                  in the palette."
             }
             Some(Fixed::Commit(_)) => "That's every change in this commit.",
@@ -1008,13 +1217,24 @@ impl Review {
         }
     }
 
+    /// A hunk's two buttons, as (the one that takes it, the one that drops it): Keep and
+    /// Discard in the working tree, Accept and Reject on a proposed edit.
+    pub fn hunk_words(&self) -> (&'static str, &'static str) {
+        if self.is_proposal() {
+            (ACCEPT_HUNK, REJECT_HUNK)
+        } else {
+            (KEEP_HUNK, DISCARD_HUNK)
+        }
+    }
+
     /// The two buttons at the end of a row, as (accept x, reject x).
     fn button_spots(&self, body: Rect) -> (u16, u16) {
         let width = |label: &str| self.cells_of(label).chars().count() as u16;
+        let (take, drop) = self.hunk_words();
         // As far in from the card's right as its name is from its left.
-        let accept = body.right().saturating_sub(width("Accept") + 2);
+        let accept = body.right().saturating_sub(width(take) + 2);
         let gap = crate::measures::BUTTON_GAP;
-        (accept, accept.saturating_sub(width("Reject") + gap))
+        (accept, accept.saturating_sub(width(drop) + gap))
     }
 
     /// The body with its width cut to what the title row may use.
@@ -1067,9 +1287,10 @@ impl Review {
             Stacked::Header(hunk) => {
                 let (accept, reject) = self.button_spots(body);
                 let width = |label: &str| self.cells_of(label).chars().count() as u16;
-                if x >= accept && x < accept + width("Accept") {
+                let (take, drop) = self.hunk_words();
+                if x >= accept && x < accept + width(take) {
                     Some(Hit::Accept(*hunk))
-                } else if x >= reject && x < reject + width("Reject") {
+                } else if x >= reject && x < reject + width(drop) {
                     Some(Hit::Reject(*hunk))
                 } else {
                     None
@@ -1100,8 +1321,22 @@ impl Review {
                     None
                 }
             }
-            Stacked::Gap | Stacked::Note(_) => None,
+            Stacked::Discarded => {
+                let (cells, at) = self.undo_button(body);
+                (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::UndoDiscard)
+            }
+            Stacked::Gap | Stacked::Note(_) | Stacked::Shared => None,
         }
+    }
+
+    /// Undo at the end of the row over the cards, as its cells and where it starts: as far in
+    /// from the card's right as a hunk's buttons are.
+    fn undo_button(&self, card: Rect) -> (String, u16) {
+        let cells = self.cells_of(UNDO_DISCARD);
+        let at = card
+            .right()
+            .saturating_sub(cells.chars().count() as u16 + 2);
+        (cells, at)
     }
 
     /// A suggestion's Keep and Dismiss, as the cells each takes and where it starts, at the
@@ -1375,7 +1610,8 @@ impl Review {
             grid.label_right(card.right().saturating_sub(2), y, word, done, 90);
             return;
         }
-        // Accept is what a hunk is there for: the primary, filled with the accent.
+        // Keep is what a hunk is there for: the primary, filled with the accent.
+        let (take, drop) = self.hunk_words();
         let primary = Style {
             fg: theme.button_text,
             ..theme.text
@@ -1384,37 +1620,121 @@ impl Review {
             fg: theme.text.fg,
             ..theme.text
         };
-        let accept_fill = if self.on_button(accept, y, &self.cells_of("Accept")) {
+        let accept_fill = if self.on_button(accept, y, &self.cells_of(take)) {
             theme.quiet_button(theme.button)
         } else {
             theme.button
         };
         // The secondary button every other surface has.
         let rest = theme.quiet_button(theme.text.bg);
-        let reject_fill = if self.on_button(reject, y, &self.cells_of("Reject")) {
+        let reject_fill = if self.on_button(reject, y, &self.cells_of(drop)) {
             theme.quiet_button(rest)
         } else {
             rest
         };
         // On the hunk's heading's baseline (`Grid::beside_words`): they rode 3 px over it.
         let from = grid.painted_so_far();
-        grid.button(
-            accept,
-            y,
-            &self.cells_of("Accept"),
-            "Accept",
-            accept_fill,
-            primary,
-        );
-        grid.button(
-            reject,
-            y,
-            &self.cells_of("Reject"),
-            "Reject",
-            reject_fill,
-            quiet,
-        );
+        grid.button(accept, y, &self.cells_of(take), take, accept_fill, primary);
+        grid.button(reject, y, &self.cells_of(drop), drop, reject_fill, quiet);
         grid.beside_words(from);
+    }
+
+    /// The row over the cards once a hunk is discarded: a card of its own saying which, in
+    /// which file, with Undo at its end where a hunk's Keep stands.
+    fn draw_discarded(&self, grid: &mut Grid, card: Rect, (y, first): (u16, bool), theme: &Theme) {
+        let Some(discarded) = &self.discarded else {
+            return;
+        };
+        grid.fill(Rect::new(card.x, y, card.w, 1), theme.text);
+        if !first {
+            let edge = Bounds::cells(
+                card.x as f32,
+                y as f32 - HEADER_REACH,
+                card.w as f32,
+                1.0 + HEADER_REACH,
+            );
+            grid.panel(edge, CARD_RADIUS, Some(theme.text.bg), None);
+        }
+        let from = grid.painted_so_far();
+        let (cells, at) = self.undo_button(card);
+        let dim = Style {
+            fg: theme.status.fg,
+            ..theme.text
+        };
+        let words = format!(
+            "Discarded \u{201c}{}\u{201d} in {}",
+            discarded.label,
+            discarded.path.display()
+        );
+        grid.label(card.x + 2, y, &words, dim, at.saturating_sub(2));
+        let rest = theme.quiet_button(theme.text.bg);
+        let fill = if self.on_button(at, y, &cells) {
+            theme.quiet_button(rest)
+        } else {
+            rest
+        };
+        let quiet = Style {
+            fg: theme.text.fg,
+            ..theme.text
+        };
+        let buttons = grid.painted_so_far();
+        grid.button(at, y, &cells, UNDO_DISCARD, fill, quiet);
+        grid.beside_words(buttons);
+        if !first {
+            grid.lift_since(from, HEADER_LIFT);
+        }
+    }
+
+    /// The row over the cards of a file more than one agent changed: a card of its own naming
+    /// them, in what needs the person's colour, so their changes are read together.
+    fn draw_shared(&self, grid: &mut Grid, card: Rect, (y, first): (u16, bool), theme: &Theme) {
+        let Some(agents) = self.shared_by() else {
+            return;
+        };
+        grid.fill(Rect::new(card.x, y, card.w, 1), theme.text);
+        if !first {
+            let edge = Bounds::cells(
+                card.x as f32,
+                y as f32 - HEADER_REACH,
+                card.w as f32,
+                1.0 + HEADER_REACH,
+            );
+            grid.panel(edge, CARD_RADIUS, Some(theme.text.bg), None);
+        }
+        let from = grid.painted_so_far();
+        let names = match agents {
+            [one, two] => format!("{one} and {two}"),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => String::new(),
+        };
+        let words = format!("{names} both changed this file: read their changes together.");
+        let words = if agents.len() > 2 {
+            words.replace(" both changed", " all changed")
+        } else {
+            words
+        };
+        // A strip of the attention colour's tint the card's width, a bar of it at its left,
+        // and the words in the words' colour: the whole sentence in that colour read as an
+        // error (the ui-expert, 14 December).
+        let (left, top, tall) = (f32::from(card.x + 1), f32::from(y) + 0.08, 0.84);
+        let wide = f32::from(card.w.saturating_sub(2));
+        let tint = crate::theme::mix(theme.text.bg, theme.attention, 0.12);
+        grid.panel(Bounds::cells(left, top, wide, tall), 20, Some(tint), None);
+        let bar = Bounds::cells(left, top, 0.12, tall);
+        grid.panel(bar, 0, Some(theme.attention), None);
+        let style = Style {
+            bg: tint,
+            ..theme.text
+        };
+        grid.label(card.x + 3, y, &words, style, card.right().saturating_sub(3));
+        if !first {
+            grid.lift_since(from, HEADER_LIFT);
+        }
+    }
+
+    /// The label a hunk's card goes by, for what's said once it's discarded.
+    pub fn hunk_name(&self, hunk: usize) -> String {
+        self.hunk_label(hunk)
     }
 
     fn draw_note(&self, grid: &mut Grid, card: Rect, y: u16, text: &str, theme: &Theme) {
@@ -1542,6 +1862,8 @@ impl Review {
                     self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme)
                 }
                 Stacked::Note(text) => self.draw_note(grid, body, y, text, theme),
+                Stacked::Discarded => self.draw_discarded(grid, body, (y, y == top), theme),
+                Stacked::Shared => self.draw_shared(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
                 Stacked::Line(side, kind) => {
                     let bg = match kind {
@@ -1565,7 +1887,11 @@ impl Review {
             }
             let bounds = Bounds::inset(row, 0.0, 0.0);
             // Its top edge is in the gap above, unless that's out of view.
-            if matches!(entry, Stacked::Header(_)) && y == top {
+            if matches!(
+                entry,
+                Stacked::Header(_) | Stacked::Discarded | Stacked::Shared
+            ) && y == top
+            {
                 grid.corners(bounds, CARD_RADIUS, ground, TOP_LEFT | TOP_RIGHT);
             }
             if matches!(rows.get(index + 1), None | Some(Stacked::Gap)) {
@@ -1632,7 +1958,11 @@ impl Review {
         let (list, body) = self.layout(area);
         if list.is_some_and(|l| x < l.right()) {
             return match self.list_rows().get((y - area.y) as usize)? {
-                ListRow::Heading(_) | ListRow::Space => None,
+                ListRow::Heading(_) | ListRow::Queue(_) | ListRow::Group(_) | ListRow::Space => {
+                    None
+                }
+                ListRow::Waiting(index) => Some(Hit::Waiting(*index)),
+                ListRow::Evidence(index) => Some(Hit::Evidence(*index)),
                 ListRow::Base(base) => Some(Hit::Base(*base)),
                 ListRow::Test(index) => Some(Hit::Test(*index)),
                 ListRow::File(index) => Some(Hit::File(*index)),
@@ -1691,11 +2021,21 @@ impl Review {
             }
         };
         let selected = match row {
+            ListRow::Waiting(index) => self.waiting.get(*index).is_some_and(|w| {
+                self.base_commit().as_deref() == Some(w.commit.as_str()) && self.until == w.until
+            }),
             ListRow::Base(base) => self.base == *base,
             ListRow::File(index) => self.selected == *index,
             _ => false,
         };
-        let usable = matches!(row, ListRow::Base(_) | ListRow::Test(_) | ListRow::File(_));
+        let usable = matches!(
+            row,
+            ListRow::Base(_)
+                | ListRow::Test(_)
+                | ListRow::File(_)
+                | ListRow::Waiting(_)
+                | ListRow::Evidence(_)
+        );
         let hovered = usable && self.hover.get().is_some_and(|h| line.contains(h.0, h.1));
         if selected || hovered {
             // Pixels get a pill like every other list, over the cell tier's full row.
@@ -1733,6 +2073,100 @@ impl Review {
                 // Clear of the band's end as the words are of its start.
                 let end = f32::from(list.right()) - BAND_INSET - BAND_CLEAR;
                 self.list_words(grid, (list.x + 2, y, end), &text, style);
+            }
+            ListRow::Queue(count) => {
+                // A heading as the others are, its count in what needs the person's colour.
+                let dim = Style {
+                    fg: theme.gutter.fg,
+                    bold: true,
+                    ..theme.sidebar
+                };
+                let x = list.x as f32 + 2.0;
+                grid.label_at(x, list.x + 2, y, QUEUE_HEADING, dim, list.right(), 80);
+                // Its count at the row's end, where a waiting turn's file count stands.
+                let counted = Style {
+                    fg: theme.attention,
+                    ..dim
+                };
+                let right = list.right().saturating_sub(2);
+                grid.label_right(right, y, &count.to_string(), counted, 80);
+            }
+            ListRow::Evidence(index) => {
+                let Some(proof) = self.evidence.get(*index) else {
+                    return;
+                };
+                grid.fill(line, theme.sidebar);
+                // Who attached it, quiet at the row's end, and what it shows: its note, else the
+                // file's own name without the time it was kept under.
+                let quiet = Style {
+                    fg: theme.gutter.fg,
+                    ..theme.sidebar
+                };
+                let right = list.right().saturating_sub(2);
+                grid.label_right(right, y, &proof.agent, quiet, 85);
+                let end = f32::from(right) - self.list_width(&proof.agent, 85) - BAND_CLEAR;
+                let words = if proof.note.is_empty() {
+                    let name = proof
+                        .file
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    name.split_once('-')
+                        .map_or(name.clone(), |(_, rest)| rest.to_string())
+                } else {
+                    proof.note.clone()
+                };
+                self.list_words(grid, (list.x + 2, y, end), &words, theme.sidebar);
+            }
+            ListRow::Group(index) => {
+                let groups = self.groups();
+                let Some((heading, _, shared)) = groups.get(*index) else {
+                    return;
+                };
+                // A heading under CHANGES, a column in and in the quiet words; the one over what
+                // more than one agent changed has a dot in what needs the person's colour.
+                let dim = Style {
+                    fg: theme.gutter.fg,
+                    ..theme.sidebar
+                };
+                let mut x = list.x + 3;
+                if *shared {
+                    let dot = Style {
+                        fg: theme.attention,
+                        ..theme.sidebar
+                    };
+                    grid.label(x, y, "\u{25cf}", dot, list.right());
+                    x += 2;
+                }
+                let end = f32::from(list.right()) - BAND_CLEAR;
+                self.list_words(grid, (x, y, end), heading, dim);
+            }
+            ListRow::Waiting(index) => {
+                let Some(turn) = self.waiting.get(*index) else {
+                    return;
+                };
+                let style = pick(selected);
+                grid.fill(line, style);
+                // How many files, quiet at the row's end, as a test's result stands.
+                let files = match turn.files {
+                    1 => "1 file".to_string(),
+                    n => format!("{n} files"),
+                };
+                let quiet = Style {
+                    fg: theme.gutter.fg,
+                    ..style
+                };
+                let right = list.right().saturating_sub(2);
+                grid.label_right(right, y, &files, quiet, 85);
+                let end = f32::from(right) - self.list_width(&files, 85) - BAND_CLEAR;
+                // What it was asked first, which tells turns apart, and then who: a narrow list
+                // cut the words and kept the agent's name.
+                let words = format!(
+                    "{} \u{b7} {}",
+                    cellix_review::tasks::name_from(&turn.text),
+                    turn.agent
+                );
+                self.list_words(grid, (list.x + 2, y, end), &words, style);
             }
             ListRow::Space => {}
             ListRow::Actions(commit, review) => {

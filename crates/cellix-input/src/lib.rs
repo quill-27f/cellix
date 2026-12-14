@@ -349,6 +349,10 @@ pub enum Command {
     ReviewPreviousTurn,
     /// Starts an agent reviewing the changes, from a menu of the agents.
     ReviewWith,
+    /// Has the reviewer read what a commit or a push would take, in one press.
+    ReviewPass,
+    /// Opens Review on the oldest agent turn that waits for the person's review.
+    ReviewWaiting,
     /// Asks for a link to a doc that lives elsewhere, to read through the agent and review.
     ReviewRemoteDoc,
     UndoTurn,

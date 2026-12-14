@@ -852,9 +852,20 @@ card's column under a line across the card, its verdict's chip first, the line 1
 words over it and from the answer's own (`ANSWER_AIR`: the words over it go up a few pixels
 for the room, and over a rewrite the answer's words keep 8 px from its box; it stood 12 px
 under a comment and 10 over "Claude suggests a rewrite"): it stood in a box of the
-buttons' colour whose words were 10 px from its edge. Edit and Delete stand at the end of a
-card's buttons where all five fit, and where they don't, a "⋯" there opens a menu of the two:
-on a row of their own, a narrow card had three rows of buttons.
+buttons' colour whose words were 10 px from its edge.
+
+The reviewer's own card on a page of the project has one filled button, "Send to Claude Code",
+naming the agent it goes to ("Send to Agent" with none here, which offers one), then Reply and
+Resolve, quiet, and a "⋯" at the row's end with Validate, Polish, Copy, Edit, Delete and Make a
+To-do. Eight equal buttons stood on it, with nothing to say which was the one to press (the
+person's tour of 13 December 2026, to-do #66). A short card keeps one row and its last buttons go
+behind the "⋯" after those. A remote doc's cards keep their buttons as below. Validate and
+Polish keep their names, which the palette, Validate All and Polish All share; "Check" would
+have read as Check My Review. The kinds' pills over the list show only the kinds that have
+comments, and the one listed alone: five pills at 0 stood over one comment. The "⋯" is a quiet
+button with its dots in the words' colour, as Reply is, since it holds five actions (as plain
+dots it was the faintest thing on the card), and Send is quiet once the comment has gone and the
+card waits on the answer, so nothing invites sending it twice.
 A reply has them too, as plain words at the end of the line that says who wrote it, while the
 pointer is on that reply (`threads::reply_edits`): Edit and Delete on the reviewer's own, only
 Delete on an agent's, whose words aren't the reviewer's to change, and the "⋯" in their place
@@ -1430,12 +1441,12 @@ and kept with the approved copy in `.cellix/plans`, and the hook puts that plan'
 A comment reaches an agent one of three ways, and its card says which until it has. One on code
 goes with the review's comments; one on a document is a thread no agent has had until it's told.
 The prompt hook of Claude Code, Codex or Gemini CLI hands over everything waiting with the agent's
-next prompt; Ask Agent sends one now; and Send Comments to Agent sends all of it, the review's
+next prompt; a card's Send to <agent> sends one now; and Send Comments to Agent sends all of it, the review's
 comments and the threads, in one message to the agent the side pane sends to (inside Claude Code it
 starts a turn, which the hook fills). Until 18 November 2026 it sent only the review's, so on a
 page it said there was nothing to send. A waiting card says "Goes to Claude Code with your next
-prompt, or now with Ask Agent"; for an agent whose hooks can't hand comments over (OpenCode,
-Copilot CLI, Cursor's agent, Kiro CLI) that only Ask Agent sends it; with no agent here, that it goes with
+prompt, or now with Send to Claude Code"; for an agent whose hooks can't hand comments over (OpenCode,
+Copilot CLI, Cursor's agent, Kiro CLI) that only its Send sends it; with no agent here, that it goes with
 the next one's prompt. Once it has gone, "Waiting for Claude Code…" names the agent it went to:
 the one in front of the pane, which is the one sent to, where it named the first agent there.
 Check My Review asks for a verdict on each comment, so each counts as told and the hook doesn't
@@ -1524,7 +1535,7 @@ name too long for its room is cut in its middle, as the merge panel cuts a branc
 any after it. On cells a chip is its name on the wash. In paint the message runs to a column
 before the age's measured words; the age's count of cells left 72 px empty after it.
 
-Commits, stashes and Compare With use the diff view read-only: no Accept or Reject, a list of
+Commits, stashes and Compare With use the diff view read-only: no Keep or Discard, a list of
 what's in them, and a title naming both sides. A stash is named by its commit, never its
 place in the list, since every worktree shares one list and agents push and pop it.
 
@@ -2054,7 +2065,7 @@ ink for a while, each label had its own baseline, and a row's rode high whenever
 review); centred by a capital's top to a tail's foot, "Hg", every label without tails stood 2
 to 3 px high and segmented controls 3 px over their row's words (the release review of next). A
 button in a row of words, at the row's end or on its own, goes down with its words onto the
-row's baseline (`Grid::beside_words`), the box moving and not the words: Reject and Accept
+row's baseline (`Grid::beside_words`), the box moving and not the words: Discard and Keep
 on a hunk's heading, Keep and Dismiss on a suggestion's row, Ask Agent, Install. A button by
 itself is 38 px, one in a row 30 (32 nominal). A selection's buttons, the conflict header's,
 the pane's order, segmented controls and Check My Review stand by it too. A workspace's chip is three quarters of the bar's row, keeps 8 px from the
@@ -2441,6 +2452,16 @@ Git has two places. Source Control in the sidebar decides what goes in: a messag
 unstaged files, Commit, and Push or Pull, as in VS Code. Review reads what changed, hunk by hunk,
 and takes over the explorer's width unless Source Control is showing, in which case it stands
 beside the panel with no list of its own.
+
+A hunk of the working tree has Keep, filled, and Discard, quiet (the person's tour of 13
+December 2026: against the last commit Accept didn't say that it staged, and a rejected hunk
+couldn't be brought back). Keep stages the hunk and says so, and its heading then says Staged.
+Discard asks why, as Reject did, leaves the answer for the agent, and writes the file without
+the hunk; a one-row card over the cards then says "Discarded “…” in <file>" with Undo at its
+end, where a hunk's Keep stands, whatever file is shown, until it's undone or another discard
+takes its place. Undo, or Ctrl+Z while Review is in front, writes the file back and takes the
+note for the agent away, only while the file is still as the discard left it. An agent's
+proposed edit keeps Accept and Reject, which it shares with the proposal's own title.
 
 Cellix often lives in a pane beside an agent, so width decides the layout. Under 70
 columns the activity bar goes, the sidebar becomes a drawer over the code, splits collapse
@@ -3066,8 +3087,14 @@ to leave it or get back (the canvas's board B, picked for the user on 2026-11-11
 strip: the task's name with
 a list of the others, then the timeline of plan versions and turns beside the chosen step. A
 turn shows its prompt, what it changed, its tests and its comments, with Review Turn (Review
-limited to that turn, read-only, since the tree has moved on) and Undo Turn (back to its
-checkpoint, itself undoable). A waiting plan has Approve, Send Back and Compare. Open Transcript
+limited to that turn, read-only, since the tree has moved on) and Undo Turn, which takes back
+what that turn wrote and nothing else (to-do #20): each file it changed between its checkpoint
+and the next goes back as it was before it, a file changed since has the turn's change taken out
+by git's three-way file merge, so later turns' lines stay, and a file whose later changes touch
+the same lines is left as it is and named. Its question says how many files go back, and that
+what came after is kept. The step's menu keeps Undo From Here, which puts the whole tree back
+to the turn's checkpoint and says whose later turns go with it. Both checkpoint the tree first,
+so either can be undone. A waiting plan has Approve, Send Back and Compare. Open Transcript
 opens the session's transcript as the transcript page does, and each turn shows how full the
 agent's context grew over it, from that transcript. The line between the two columns is a
 hairline, as the header's rule is, and stops as far short of the page's foot as it starts under
@@ -3456,6 +3483,59 @@ made with `create_new`, so a link at the name is never followed, and the project
 made a step at a time, refusing a `.cellix` or `roles` that's a link, so nothing lands outside
 the project. Saving a role's file reads the roles again.
 
+### What waits on your review
+
+Generation outruns review (to-do #15: three in four practitioners generate faster than they
+can check), so what agents finish waits in one place for the person. Review's list starts with
+TO REVIEW, its count at the row's end in the attention colour: each agent turn since the last
+commit that changed a file and hasn't been read, oldest first, as "Bound the queue · Codex"
+with how many files at the row's end. What it was asked comes first, since that tells turns
+apart and a narrow list cuts the end. Every heading in the list but the first has a row of air
+over it (the ui-expert, 14 December: the headings stood every row, as their rows do). A turn runs from its checkpoint to the next one in the project, or the
+tree now, as the Task page has it. A press opens what that turn changed, as Review Turn does,
+and takes it off the list; so does Review Turn on the Task page. A commit takes what came
+before it off: what's committed was looked at. What was read is logged in the task log
+(`reviewed`, by the turn's checkpoint), so every window on the project agrees. The palette has
+Agent: Review Waiting Turns, which opens the oldest. While three or more wait, the side pane's
++ first offers "Review 3 Waiting Turns First", over a rule, before Terminal and the agents:
+an offer to hold new starts, not a lock, since the person may know better.
+
+It's per project, where the task log is. Notifications, above the workspaces, already gathers
+every workspace's finished turns and what needs the person, by when; the queue is the review
+side of the same work, by what changed.
+
+### Several agents' changes, reviewed together
+
+Tools review one agent at a time, and nobody looks at what happens where two agents edit
+coupled code (to-do #18). Against the last commit, where several agents' work meets, Review's
+list groups the changes by who made them once more than one agent did, under CHANGES, each
+group a sub-heading a column in, in the quiet words: "More than one agent" first, a dot of the
+attention colour before it, with every file two or more changed, to read together; then each
+agent by name with the files only it changed, in the order the agents came; then "Not in an
+agent's turn" for the rest. (They were headings of their own in capitals, and read as peers of
+COMPARE WITH; the attention colour is for marks, not whole headings.) Who changed what comes from the task log: each
+turn's span, its checkpoint to the next, put to its agent (`tasks::authors`). Agents working at
+the same moment share spans, so a file can go to the one that prompted last; the log has nothing
+finer. A file more than one changed has a row over its cards, a strip of the attention colour's tint
+with a bar of it at its left and the words in the words' colour: "Claude Code and Codex both
+changed this file: read their changes together." (The sentence in the attention colour read as
+an error.) With one agent or none, the
+list is CHANGES as before; a turn's own changes are never grouped.
+
+### Proof of work
+
+Review is a check of evidence when the work brings its own (to-do #17, after Antigravity's
+artifacts). An agent attaches it with `cellix evidence <file> [what it shows]`: a test's output
+saved to a file, a screenshot of the browser, a recording. Cellix keeps a copy under
+`.cellix/evidence`, which git ignores, named for when it came, so a screenshot in a temporary
+folder is still there to review, and logs it in the task log under the agent's name
+(`CELLIX_AGENT`) with no Cellix running. It belongs to the turn under way when it came. Review's
+list has EVIDENCE after TESTS: a turn's own evidence beside that turn's changes, or everything
+since the last commit, each row its note (else its file's name) with who attached it at the end,
+and a press opens it, a picture as a picture. The cellix-agents skill tells agents to attach
+what proves their work before they hand it back. The test runs the hooks already log stay in
+TESTS.
+
 ### Review with an agent
 
 Review's list ends, a row under its files, with its buttons: Commit with how many files it
@@ -3484,6 +3564,16 @@ Dismiss words, and under the line both had been words in the accent.
 Kept, it's the person's comment, and goes to the agent as theirs do, one on code with the review
 and one on a document as a thread (a kept one on a document was left as told, so it never went); dismissed,
 it's resolved and gone. The Comments list's Keep and Dismiss do the same.
+
+A pass before a commit or a push is one press (to-do #19, after Cursor's /review before a
+push): Source Control's row of buttons has Review, quiet, after Commit, wherever there's
+something Commit or Push would take and no merge or rebase is under way, and the palette has
+Git: Review Before Commit or Push. It starts the reviewer as Review with… does, on what's staged
+where anything is (`git diff --cached`), else every change since the last commit, else the
+commits not pushed yet (`git diff @{upstream}...HEAD`), and says which on the bar. The agent is
+the one last picked in Review with…, kept machine-wide as `review_agent`, else the first
+installed; with none installed it drops Review with…'s menu, whose last row sets one up. What
+it finds lands as suggestions, in Review under their lines and in Comments.
 
 ### Workspaces, in place of tmux
 

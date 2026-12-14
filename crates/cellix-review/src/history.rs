@@ -248,10 +248,166 @@ pub fn restore(root: &Path, commit: &str) -> Result<usize, String> {
     Ok(changes.len())
 }
 
+/// What undoing one turn did: how many files it put back, and those it left as they are,
+/// because what came after changed the same lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnUndone {
+    pub files: usize,
+    pub left: Vec<PathBuf>,
+}
+
+/// A file's bytes at a commit, or None where it didn't exist.
+fn bytes_at(root: &Path, commit: &str, path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let spec = format!("{commit}:./{}", path.display());
+    let shown = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", &spec])
+        .output()
+        .map_err(|e| e.to_string())?;
+    Ok(shown.status.success().then_some(shown.stdout))
+}
+
+/// `ours` with what `base` to `theirs` did put on it, as git's three-way file merge does, or
+/// None where the two change the same lines.
+fn merged(ours: &[u8], base: &[u8], theirs: &[u8]) -> Option<Vec<u8>> {
+    let dir = tempfile_dir()?;
+    let files = [("ours", ours), ("base", base), ("theirs", theirs)];
+    for (name, bytes) in files {
+        fs::write(dir.join(name), bytes).ok()?;
+    }
+    let output = Command::new("git")
+        .current_dir(&dir)
+        .args(["merge-file", "-p", "--quiet", "ours", "base", "theirs"])
+        .output()
+        .ok();
+    let _ = fs::remove_dir_all(&dir);
+    let output = output?;
+    // The exit code is how many conflicts there were.
+    output.status.success().then_some(output.stdout)
+}
+
+/// A folder of its own under the system's temporary one, for a merge's three files.
+fn tempfile_dir() -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "cellix-undo-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// Takes back what one turn wrote, and nothing else: each file it changed between its
+/// checkpoint `before` and `after`, the next one (the tree now for the latest turn), goes back
+/// as it was before the turn. What came after, in other files or other lines of the same file,
+/// stays: a file changed since has the turn's change taken out of it, as a reverse patch, and
+/// one whose later changes touch the same lines is left as it is and named. The tree is
+/// checkpointed first, so the undo can itself be undone.
+pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnUndone, String> {
+    let now =
+        checkpoint(root, "Before undoing a turn").ok_or("Could not save the current state")?;
+    let after = after.unwrap_or(&now.commit);
+    let mut undone = TurnUndone::default();
+    for change in changed_between(root, before, after) {
+        let target = root.join(&change.path);
+        let was = bytes_at(root, before, &change.path)?;
+        let then = bytes_at(root, after, &change.path)?;
+        let here = fs::read(&target).ok();
+        let wanted = if here == then {
+            // Nothing touched it since the turn: as it was before.
+            Some(was)
+        } else {
+            // Changed since: the turn's change taken out of what's there, where the two
+            // don't overlap. A file made or removed on either side can't be merged.
+            match (&here, &then, &was) {
+                (Some(here), Some(then), Some(was)) => merged(here, then, was).map(Some),
+                _ => None,
+            }
+        };
+        match wanted {
+            Some(Some(bytes)) => {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                fs::write(&target, bytes).map_err(|e| e.to_string())?;
+                undone.files += 1;
+            }
+            Some(None) => {
+                if target.exists() {
+                    fs::remove_file(&target).map_err(|e| e.to_string())?;
+                }
+                undone.files += 1;
+            }
+            None => undone.left.push(change.path.clone()),
+        }
+    }
+    Ok(undone)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::git::tests::repo;
+
+    /// Undoing a turn takes back what it wrote and keeps what came after: another file a
+    /// later turn changed, and the later turn's lines in a file both changed. Where the later
+    /// turn changed the very lines, the file is left and named.
+    #[test]
+    fn undoing_one_turn_keeps_what_came_after() {
+        let dir = repo();
+        let root = dir.path();
+        let lines = |n: &[&str]| n.iter().map(|l| format!("{l}\n")).collect::<String>();
+        write(
+            root,
+            "a.txt",
+            &lines(&["1", "2", "3", "4", "5", "6", "7", "8"]),
+        );
+        write(root, "b.txt", "b\n");
+        write(root, "c.txt", "c\n");
+        let first = checkpoint(root, "turn one").unwrap();
+        // Turn one: a.txt's first line, a new file, and c.txt.
+        write(
+            root,
+            "a.txt",
+            &lines(&["one", "2", "3", "4", "5", "6", "7", "8"]),
+        );
+        write(root, "new.txt", "made\n");
+        write(root, "c.txt", "c by one\n");
+        let second = checkpoint(root, "turn two").unwrap();
+        // Turn two, after it: a.txt's last line, b.txt, and c.txt's very line.
+        write(
+            root,
+            "a.txt",
+            &lines(&["one", "2", "3", "4", "5", "6", "7", "eight"]),
+        );
+        write(root, "b.txt", "b by two\n");
+        write(root, "c.txt", "c by two\n");
+
+        let undone = undo_turn(root, &first.commit, Some(&second.commit)).unwrap();
+        assert_eq!(undone.files, 2, "{undone:?}");
+        assert_eq!(undone.left, [PathBuf::from("c.txt")]);
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt")).unwrap(),
+            lines(&["1", "2", "3", "4", "5", "6", "7", "eight"]),
+            "turn one's line goes, turn two's stays"
+        );
+        assert!(!root.join("new.txt").exists(), "what it made goes");
+        assert_eq!(
+            fs::read_to_string(root.join("b.txt")).unwrap(),
+            "b by two\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("c.txt")).unwrap(),
+            "c by two\n"
+        );
+        // And it can be undone: a checkpoint of the tree as it was stands last.
+        let last = turns(root).last().cloned().unwrap();
+        assert_eq!(last.label, "Before undoing a turn");
+        assert_eq!(text_at(root, &last.commit, Path::new("new.txt")), "made\n");
+    }
 
     fn write(root: &Path, name: &str, text: &str) {
         fs::write(root.join(name), text).unwrap();

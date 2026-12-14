@@ -104,7 +104,7 @@ EXPECT = {
     "125-inlay-hints-light": "run.rs",
     "13-agents-click": "WORKTREES",
     "13-quit-beside-pane": "WORKTREES",
-    "13-review": "Accept",
+    "13-review": "Discard",
     "13-source-control": "SOURCE CONTROL",
     # The diff it opens: SOURCE CONTROL shows before the press too, and a loaded machine
     # can take more than a second to read what changed.
@@ -174,8 +174,8 @@ EXPECT = {
     "172-todo-delete-focus": "Description",
     "166-program-monograms": "C  I  J  W",
     "167-task-decision": "Accepted the rewrite",
-    "35-hover-review": "Accept",
-    "36-hover-accept": "Accept",
+    "35-hover-review": "Discard",
+    "36-hover-accept": "Discard",
     "37-hover-settings": "files save",
     "38-hover-dialog": "Save changes",
     # Folding is ready (its chevrons show), and the agent's finding has come in.
@@ -3823,10 +3823,10 @@ with tempfile.TemporaryDirectory() as made:
     # and a moment under the pointer, as a person's hover has.
     shoot("34-hover-header", [["until", "•"], ["move", *ON("QUEUE main", 7)], ["wait", 0.6]],
           CODE_FILE)
-    shoot("35-hover-review", [["keys", "\u0007"], ["until", "Accept"], ["wait", 0.6],
+    shoot("35-hover-review", [["keys", "\u0007"], ["until", "Discard"], ["wait", 0.6],
                               ["move", *ON("docs/PLAN.md")], ["wait", 0.4]], CODE_FILE)
-    shoot("36-hover-accept", [["keys", "\u0007"], ["until", "Accept"], ["wait", 0.6],
-                              ["move", *ON("Accept")], ["wait", 0.4]], CODE_FILE)
+    shoot("36-hover-accept", [["keys", "\u0007"], ["until", "Discard"], ["wait", 0.6],
+                              ["move", *ON("Keep")], ["wait", 0.4]], CODE_FILE)
     shoot("37-hover-settings", [*settings, EDITOR_PAGE, ["move", *ON("After a pause")]], CODE_FILE)
     # On Don't Save by its words: a cell fixed by number fell under the dialog once its air
     # was evened out. The buttons stand lifted half a row over the row their words are

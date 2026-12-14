@@ -28,7 +28,8 @@ pub use git::{
     staged_count, status_entries, switch_branch, unstage, valid_branch, worktrees,
 };
 pub use history::{
-    Turn, changed_between, changed_since, checkpoint, numstat_between, restore, text_at, turns,
+    Turn, TurnUndone, changed_between, changed_since, checkpoint, numstat_between, restore,
+    text_at, turns, undo_turn,
 };
 pub use log::{Commit, GraphRow, age, commit_files, commit_sides, file_history, graph, log};
 pub use stash::{

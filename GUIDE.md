@@ -695,11 +695,12 @@ Use `harness preview --max-workers 2` with a strategy permitting parallel work. 
 Whatever you can see, you can talk about, the same way in every file type. Select text and **Comment**
 and **Ask** appear beside it. A picture, diagram or formula has a Comment button under the
 pointer, and a PDF or image in the side pane's Preview takes one too. Comments are threads in the side pane,
-kept in `.cellix/threads.json`. **Ask Agent** on a comment's card sends that comment, alone, to the
-agent with its file, line and quote, the agent answers with `cellix reply <id> "text"`, and the
+kept in `.cellix/threads.json`. **Send to Claude Code** (or whichever agent is here) on a comment's
+card sends that comment, alone, to the agent with its file, line and quote, the agent answers with `cellix reply <id> "text"`, and the
 answer lands under your question. A comment
 not sent yet says on its card how it gets there: with your next prompt to Claude Code, Codex or
-Gemini CLI, whose hooks hand it over, or now with Ask Agent. **Send Comments to Agent** sends
+Gemini CLI, whose hooks hand it over, or now with its Send. Validate, Polish, Copy, Edit and Delete
+are under the card's **⋯**. **Send Comments to Agent** sends
 everything waiting, on code and on pages, in one message, as does **Send 3 to Claude Code** under
 Check My Review. Each comment and answer says how long ago
 it was written, and a suggestion can be answered with **Reply** without keeping it. A comment is
@@ -845,13 +846,26 @@ Getting Started, in the command palette or on the empty window, is a short guide
 ## Review what it did
 
 - **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
+- **What waits for you.** Review's list starts with TO REVIEW: every agent turn since the last
+  commit that changed something and that you haven't read, oldest first, with its agent and how
+  many files. Click one to read just that turn's changes, and it leaves the list; a commit clears
+  what came before it. **Agent: Review Waiting Turns** opens the oldest, and while three or more
+  wait the side pane's + offers to review them before you start another agent.
+- **Several agents at once.** When more than one agent changed things since the last commit,
+  Review groups the files by agent, with the files two of them touched first, and a file they
+  both changed says so over its changes, so coupled edits are read together.
+- **Proof of work.** An agent can attach evidence to its turn with `cellix evidence shot.png
+  "The refund page after the fix"`: a screenshot, a test log, anything it saved. Review lists it
+  under EVIDENCE beside that turn's changes, and a click opens it.
 - **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
+  **Keep** stages a hunk; **Discard** takes it out of the file, and **Undo** puts it back.
   Right-click a changed line to comment on it or to undo just that line.
 - **Comments** you write can be edited in place or deleted from their card.
 - **Tasks.** Show Agent Task opens one piece of agent work as a tab among your files, laid out as a timeline: its plan versions and
   its turns, each with its prompt, what it changed, its tests and your comments. Review Turn reads
-  one turn's changes, Undo Turn takes them back (and says so when that also takes another agent's
-  later turns), and a waiting plan has Approve, Send Back and Compare. When two agents send plans,
+  one turn's changes, and Undo Turn takes back what that turn wrote and nothing else: later turns,
+  this agent's or another's, stay, and a file they changed on the same lines is left and named.
+  Right-click a turn for Undo From Here, which puts the whole folder back to before it. A waiting plan has Approve, Send Back and Compare. When two agents send plans,
   the second waits until the first is answered.
 - **Transcripts.** Open Transcript on an agent's tab shows its Claude Code or Codex transcript as a
   page: each turn, its prompt, the steps it took and the output that failed. Comment on a step and
@@ -1028,7 +1042,10 @@ which git ignores.
 
 The Git icon on the left lists staged and unstaged files with a box for the message, and hovering
 over a file offers stage, unstage and discard. Enter commits what's staged, or everything if nothing
-is. The button beside Commit pushes, pulls or publishes, and clicking a file shows its diff. Ctrl+G
+is. **Review** beside Commit has an agent read what's staged (or every change, or the commits not
+pushed yet) before you commit or push, in one press: the agent you last picked in Review with…,
+and what it finds lands as suggestions to keep or dismiss. The button after it pushes, pulls or
+publishes, and clicking a file shows its diff. Ctrl+G
 opens the full Review beside Source Control, with its own list of files, turns to compare against and
 test runs, and reads what changed hunk by hunk; the × after its title or Esc closes it.
 
@@ -1520,7 +1537,8 @@ header, tabs that don't fit fold into "N more" chips, and the page menu folds in
   needs you, and every worktree. Agents started without a plugin still show up, found by
   their working folder. Agents that are installed can be started from the list above the worktrees.
 - **Tests** an agent runs appear in review with their results.
-- **Staging**: Accept stages the hunk in git, and the Commit button commits what's staged.
+- **Staging**: Keep stages the hunk in git, and the Commit button commits what's staged. Discard
+  takes the hunk out of the file, and Undo over the changes, or Ctrl+Z, puts it back.
 
 The pane needs a terminal with Kitty graphics, such as Ghostty, Kitty or WezTerm, so it isn't
 available on Windows yet. Over SSH
