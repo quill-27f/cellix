@@ -627,3 +627,56 @@ fn usage_shows_per_agent_and_a_compaction_is_warned_of() {
         "{told:?}"
     );
 }
+
+/// HOW IT WORKS points to Start in words true wherever it stands: with nothing listed the
+/// steps lead, over Start; with an agent listed they stand at the foot, under it. It said
+/// "Start an agent below" there too. Its steps are captions, in the quiet colour, not rows to
+/// press.
+#[test]
+#[cfg(unix)]
+fn how_it_works_points_to_start_where_it_stands_and_reads_as_captions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (131, 60));
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    app.run(cellix_input::Command::ListAgents);
+    let row_of = |grid: &Grid, words: &str| {
+        (0..grid.height())
+            .find(|y| grid.row_text(*y).contains(words))
+            .unwrap_or_else(|| panic!("{words}: {}", grid.text()))
+    };
+    let quiet = app.theme.gutter.fg;
+    let colour_of = |grid: &Grid, words: &str| {
+        (0..grid.height())
+            .flat_map(|y| grid.paint_on_row(y))
+            .find_map(|paint| match paint {
+                cellix_render::Paint::Text { text, color, .. } if text.starts_with(words) => {
+                    Some(*color)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{words}: not painted"))
+    };
+    let grid = screen(&app);
+    let step = row_of(&grid, "Pick an agent under Start");
+    assert!(step < row_of(&grid, "START"), "{}", grid.text());
+    for words in [
+        "Pick an agent under Start",
+        "Click a file on the left",
+        "Ask in the agent",
+    ] {
+        assert_eq!(colour_of(&grid, words), quiet, "{words}: a caption");
+    }
+    assert_ne!(colour_of(&grid, "Terminal"), quiet, "what's pressed isn't");
+
+    start(dir.path(), &mut app, "✳ pricing page");
+    app.serve(said(AgentState::Working, "Working"));
+    assert_eq!(app.agent_rows().len(), 1, "an agent listed");
+    app.run(cellix_input::Command::ListAgents);
+    let grid = screen(&app);
+    let text = grid.text();
+    assert!(!text.contains("below") && !text.contains("above"), "{text}");
+    let step = row_of(&grid, "Pick an agent under Start");
+    assert!(step > row_of(&grid, "START"), "at the foot: {text}");
+    assert_eq!(colour_of(&grid, "Pick an agent under Start"), quiet);
+}

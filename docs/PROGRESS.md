@@ -8943,3 +8943,21 @@ Start, as VS Code has it (Recent beside Start was chosen earlier); and whether t
 agent step should count as done once any agent has run here, not only while one
 runs. Pictures: `target/tour-fix-welcome/01-welcome.png`, `138-welcome-recent.png`,
 `201-compass-side-tracked.png`.
+
+### 2026-12-14 · The Agents tab's How it works names Start, in captions
+
+The 0.36.0 review found HOW IT WORKS saying "Start an agent below" while, with an
+agent listed, it stands at the tab's foot with START above it; and its three
+steps were in the same white, size and rhythm as the rows to press. The first
+step now says "Pick an agent under Start. It runs here.", true where the steps
+lead (over Start) and at the foot (under it): "above" there, as first done, was
+twenty rows up past the roles' own marks and pointed nowhere in particular, as the
+ui-expert's review said. The second no longer says "it" twice ("Click a file on
+the left. It opens beside the agent."). The steps, numbers included, are drawn in
+the quiet caption colour at a role note's size. Test:
+`how_it_works_points_to_start_where_it_stands_and_reads_as_captions`;
+`the_agents_panel_explains_itself_before_anything_runs` looks for the new words.
+Unverified: the docked steps (beside a chat), which were already quiet and now
+take the note's size too. Left: the "<1m" on an agent's row ends 8 cells short of
+the pane's other right-hand values, which the review saw before and after this
+change. Picture: `target/tour-fix-welcome/14-agents.png`.

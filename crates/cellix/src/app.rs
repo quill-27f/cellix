@@ -40390,7 +40390,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let text = screen(&app).text();
         for want in [
             "HOW IT WORKS",
-            "Start an agent below",
+            "Pick an agent under Start",
             "Click a file on the left",
         ] {
             assert!(text.contains(want), "{want}: {text}");

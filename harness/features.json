@@ -11576,5 +11576,12 @@
     "title": "The welcome walkthrough stands beside Start where there's room, as wide and centred with it, under it where there isn't; the page stands from its own height, every step's words start in one place, and an agent's row has its mark there",
     "test": "the_walkthrough_stands_beside_start_with_room_and_its_words_line_up",
     "passes": true
+  },
+  {
+    "id": "agents-how-it-works-where",
+    "milestone": 15,
+    "title": "The Agents tab's How it works points to Start in words true wherever it stands, and its steps are quiet captions rather than rows",
+    "test": "how_it_works_points_to_start_where_it_stands_and_reads_as_captions",
+    "passes": true
   }
 ]

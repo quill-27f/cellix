@@ -1224,7 +1224,9 @@ Getting Started guide closes it rather than being a row of Start.
 An empty folder's Explorer offers New Document and Start an Agent. Icons without words are named by a
 tip under the pointer, the bar's Workspaces, Compass and bell included; the layouts button has its own
 icon (`Icon::Layout`) so it is not read as the document's table. The Agents tab's How it works shows
-whether or not agents are listed: above the list when none are, at its foot otherwise.
+whether or not agents are listed: above the list when none are, at its foot otherwise. Its first
+step names Start ("Pick an agent under Start"), which is true in both places, and its steps are
+captions in the quiet colour at a note's size, so they don't read as rows to press.
 
 A page of the app's own (Review, Settings, Project setup, Compass) lays out compact under 90
 columns, as a file does under 70, so its sidebar is a drawer behind the button at the start of the
