@@ -82,7 +82,7 @@ fn startable(history: &History, revision: &str) -> io::Result<()> {
 pub fn explain(why: &str, cli: Cli) -> String {
     let program = cli.program();
     let agent = crate::harness_setup::agent_name(program);
-    let again = "then press Open again.";
+    let again = "then press Retry.";
     let by_hand = format!(
         "Or open the lead by hand, from the Project lead role in the Agents tab: the harness \
          records {agent} as its lead either way, so work you assign reaches it."
@@ -620,6 +620,6 @@ mod tests {
         let said = explain("a native subscription login was not confirmed", Cli::Codex);
         assert!(said.contains("`codex login status`"), "{said}");
         let said = explain("something new.", Cli::Claude);
-        assert_eq!(said, "something new. Fix that, then press Open again.");
+        assert_eq!(said, "something new. Fix that, then press Retry.");
     }
 }

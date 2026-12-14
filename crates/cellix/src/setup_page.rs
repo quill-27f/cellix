@@ -2595,11 +2595,15 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     pen.heading((x, r), "Work", right);
     r += 1;
     let at = label(pen, (x, r), "State", stacked);
-    let (button, weight, hit) = match &m.paused {
-        Some(_) => ("Resume…", Weight::Primary, Hit::Resume),
-        None => ("Pause…", Weight::Quiet, Hit::Pause),
+    // A lead that failed is started again from here, with the button that opened it; Pause
+    // stays where the harness can still be held, not over a failed start (14 December 2026).
+    let retry = m.paused.is_none() && !lead_open && page.lead_failed && page.lead_start.is_none();
+    let button = match &m.paused {
+        Some(_) => Some(("Resume…", Weight::Primary, Hit::Resume)),
+        None if retry => Some(("Retry", Weight::Primary, Hit::OpenTeam)),
+        None => Some(("Pause…", Weight::Quiet, Hit::Pause)),
     };
-    let wide = pen.button_width(button);
+    let wide = button.as_ref().map_or(0, |(b, ..)| pen.button_width(b));
     let stop = right.saturating_sub(wide + 2);
     let (ink, cell) = pen.say(
         (f32::from(value), value),
@@ -2618,7 +2622,9 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
             stop,
         );
     }
-    pen.button((right.saturating_sub(wide), at), button, weight, hit);
+    if let Some((button, weight, hit)) = button {
+        pen.button((right.saturating_sub(wide), at), button, weight, hit);
+    }
     r = at + 1;
     if let Some((paused, reason, at_s)) = &m.last_change {
         let (name, words) = if *paused {

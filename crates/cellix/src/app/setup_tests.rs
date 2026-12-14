@@ -993,7 +993,7 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
     for words in [
         "The lead didn't start, so Reviewer wasn't opened.",
         "workspace broker didn't answer",
-        "then press Open again.",
+        "then press Retry.",
     ] {
         assert!(said.contains(words), "{words:?} missing: {said}");
     }
@@ -1009,6 +1009,15 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
     let (_, button) = place(&grid, "[Open 2 sessions]");
     let (_, said) = place(&grid, "The lead didn't start");
     assert!(said > button + 1, "a row under the button: {}", grid.text());
+    // The State row offers Retry, not Pause: nothing runs to pause (14 December 2026).
+    assert!(grid.text().contains("[Retry]"), "{}", grid.text());
+    assert!(!grid.text().contains("Pause…"), "{}", grid.text());
+    // Retry starts the lead again, as Open does.
+    press(&mut app, "[Retry]");
+    let text = screen(&app).text();
+    assert!(text.contains("Starting Claude Code as the lead"), "{text}");
+    assert!(!text.contains("[Retry]"), "{text}");
+    lead_answered(&mut app);
 }
 
 /// With nothing pinned and nothing out, the page says where the next work comes from: Team,

@@ -8896,3 +8896,16 @@ could be wrong; the resolved path in New Workspace, since a full path at the
 row's end cut the row's own words short in a narrow palette, and it needs its own
 place (the input's hint, say) and a design pass; git and harness as two
 checkboxes, which the palette's rows don't have.
+
+### 2026-12-14 · Manage harness offers Retry when the lead failed
+
+After a lead that didn't start, State offered "Pause…" and the message said "press
+Open again", a button nobody had. State's button is now a filled Retry (the same
+press as Open: it starts the lead, then the other ticked roles), Pause is
+replaced by it while the lead's start is failed, and the message says "then press Retry."
+Not changed, on checking: scene 297's "Working on #1" with Project lead unticked is
+true, because the scene unticks the lead and gives the to-do to the Tester tab, and
+Team ticks what is open. The `<cellix>...</cellix>` in the Codex pane is Cellix's
+own marker around messages it types to an agent (documented in the cellix-agents
+skill), so a real agent's pane shows it too. Test:
+`a_lead_that_does_not_start_leaves_the_other_roles_unopened`.
