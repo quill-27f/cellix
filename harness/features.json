@@ -11632,5 +11632,33 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "agent-worktree-git",
+    "milestone": 15,
+    "title": "An agent's own branch and worktree: a free branch per agent, its work read against where it left the project, merged with what it left uncommitted, a conflict found before anything changes, the person's own changes in the way named, and discarding takes the worktree and branch",
+    "test": "a_merge_brings_the_work_back_and_a_conflict_is_said_before_anything_changes",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-review-merge",
+    "milestone": 15,
+    "title": "The Agents tab's box gives each agent started there a worktree and branch of its own, kept per project; its tab says the branch; Review lists its files under its name and branch; its whole branch opens, and Merge into the project's branch stands once each file has been read",
+    "test": "an_agent_in_its_own_worktree_is_reviewed_and_merged_back_with_one_press",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-conflict-discard",
+    "milestone": 15,
+    "title": "Merging an agent's worktree that conflicts says which files before anything changes, Merge and Resolve marks the conflict in the project with the worktree kept, and Discard… asks, then stops the agent and takes its worktree and branch",
+    "test": "a_conflict_is_said_before_anything_merges_and_discard_asks_first",
+    "passes": true
+  },
+  {
+    "id": "agent-worktree-hooks-reach",
+    "milestone": 15,
+    "title": "An agent started in its own worktree reports through its real hooks to the window that started it, where no Cellix serves the worktree, and the project's files stay as they were",
+    "test": "pty_an_agent_in_its_own_worktree_reports_to_the_workspace",
+    "passes": true
   }
 ]

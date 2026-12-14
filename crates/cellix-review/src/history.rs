@@ -56,7 +56,7 @@ fn git_with_index(root: &Path, index: &Path, args: &[&str]) -> Option<String> {
 
 /// The tree object for the working directory as it stands, ignored files and untracked files
 /// over `LARGEST_UNTRACKED` aside.
-fn snapshot_tree(root: &Path) -> Option<String> {
+pub(crate) fn snapshot_tree(root: &Path) -> Option<String> {
     let dir = PathBuf::from(git(root, &["rev-parse", "--absolute-git-dir"])?.trim());
     // Kept from one checkpoint to the next, so git knows each file's size and time and hashes
     // only what changed. Rebuilt from scratch, every file was read again on every prompt.

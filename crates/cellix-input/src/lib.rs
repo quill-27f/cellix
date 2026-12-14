@@ -353,6 +353,11 @@ pub enum Command {
     ReviewPass,
     /// Opens Review on the oldest agent turn that waits for the person's review.
     ReviewWaiting,
+    /// Merges the work of the agent Review shows, from its worktree, into the project's branch.
+    MergeAgentWork,
+    /// Throws away the worktree and branch of the agent Review shows, after asking.
+    DiscardAgentWork,
+
     /// Asks for a link to a doc that lives elsewhere, to read through the agent and review.
     ReviewRemoteDoc,
     UndoTurn,

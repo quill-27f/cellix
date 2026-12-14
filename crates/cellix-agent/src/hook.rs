@@ -186,8 +186,15 @@ pub fn workspaces(folder: &std::path::Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The workspace an agent in a worktree of its own belongs to: set by the Cellix that started it
+/// there, whose socket serves the project's folder and not the worktree's. Its hooks still log
+/// in the worktree, where its turns are; only what they tell Cellix goes to the workspace.
+pub const WORKSPACE_VAR: &str = "CELLIX_WORKSPACE";
+
 fn ask(roots: &[PathBuf], line: &str) -> Option<String> {
-    roots.iter().find_map(|root| request(root, line).ok())
+    let workspace = std::env::var_os(WORKSPACE_VAR).map(PathBuf::from);
+    let workspace = workspace.filter(|w| w.is_absolute() && !roots.contains(w));
+    (roots.iter().chain(workspace.as_ref())).find_map(|root| request(root, line).ok())
 }
 
 /// The agent's own id for the session a hook is about.
