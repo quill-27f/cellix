@@ -181,9 +181,14 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
     let grid = screen(&app);
     assert!(grid.text().contains("Workflow changed."), "{}", grid.text());
     // A reviewer that names no agent runs on the lead's, and says so.
-    on_row(&grid, "checks reported work", "As lead");
-    let at = on_row(&grid, "checks reported work", "Claude Code");
-    click(&mut app, (at.0 + 1, at.1));
+    // Which agent that is, by name (to-do #71), on a row under its work where both don't
+    // fit on one.
+    place(&grid, "checks reported work");
+    let (_, y) = place(&grid, "Same as lead (Codex)");
+    // Claude Code on its own, after the lead's.
+    let row = grid.row_text(y);
+    let at = row.rfind("Claude Code").unwrap();
+    click(&mut app, (row[..at].chars().count() as u16 + 1, y));
     assert!(screen(&app).text().contains("Reviewer changed."));
     assert!(
         !root.join(FILE_NAME).exists(),

@@ -11114,5 +11114,12 @@
     "title": "Work pinned --after another to-do is listed after it, marked after #n, and Assign says what it waits on instead of giving it out first",
     "test": "to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then",
     "passes": true
+  },
+  {
+    "id": "setup-same-as-lead",
+    "milestone": 15,
+    "title": "Setup's role choices say which agent Same as lead is, and a role's work goes under its name where it and the choices don't fit on one row",
+    "test": "a_new_project_is_set_up_on_the_page_saved_and_approved",
+    "passes": true
   }
 ]

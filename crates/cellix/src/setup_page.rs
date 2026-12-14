@@ -2342,9 +2342,16 @@ fn role_row(
     pen.words((x + 2, r), &name, (fg, true, 100), x + 2 + ROLE_NAME - 1);
     let narrow = right - x < NARROW;
     let choosing = !lead && !page.read_only();
-    // One is always lit: As lead where the role names no agent of its own.
+    // One is always lit: Same as lead where the role names no agent of its own, saying which
+    // agent that is where the lead is chosen ("As lead" didn't, to-do #71). Narrow, the long
+    // words stacked the choices a row each, so there it stays "As lead".
+    let as_lead = match proposal.strategy.preferred_lead.as_deref() {
+        _ if narrow => "As lead".to_string(),
+        Some(lead) => format!("Same as lead ({})", setup::agent_name(lead)),
+        None => "Same as lead".to_string(),
+    };
     let options: Vec<(String, bool, Hit)> = [
-        (setup::AS_LEAD, "As lead"),
+        (setup::AS_LEAD, as_lead.as_str()),
         ("claude", "Claude Code"),
         ("codex", "Codex"),
     ]
@@ -2361,7 +2368,32 @@ fn role_row(
     let choice_width: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
     let second = pen.second();
     let work = setup::role_work(proposal, id);
-    if narrow {
+    // Where its work and its choices don't fit on one row, as with "Same as lead (Claude
+    // Code)", its work goes under its name rather than be cut to a word.
+    let letters = work.chars().count() as u16;
+    let work_width = if pen.cells() {
+        letters
+    } else {
+        let font = Font {
+            size: NOTE,
+            ..Font::default()
+        };
+        (pen.measure.width(&work, font).ceil() as u16).max(letters)
+    };
+    let crowded =
+        choosing && x + 2 + ROLE_NAME + work_width + 1 > right.saturating_sub(choice_width);
+    // Crowded but wide enough: the choices stay beside the name, its work goes under it.
+    if crowded && !narrow && x + 2 + ROLE_NAME < right.saturating_sub(choice_width) {
+        pen.choices((right - choice_width, r), &options, right);
+        pen.words(
+            (x + 2, r + 1),
+            &work,
+            (second, false, NOTE),
+            right.saturating_sub(choice_width + 1),
+        );
+        return r + 2;
+    }
+    if narrow || crowded {
         // Its work under its name, with its agent after it in the same quiet words, or its
         // choices on a row of their own.
         if choosing {

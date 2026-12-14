@@ -8468,3 +8468,22 @@ the work either way (tell the lead, or assign a to-do). The rest of the section
 is reference, the CLI included. Docs only: no feature or test. Not done: the
 reference below is still in its old order; moving the CLI parts after every
 screen's description is a larger rewrite.
+
+### 2026-12-14 · Setup says which agent "Same as lead" is (to-do #71, part)
+
+The Review's role choices said "As lead" without saying which agent that is. They
+now say "Same as lead (Claude Code)", or "Same as lead" while Cellix is to pick
+the lead; where a role's work and its choices no longer fit on one row, the work
+goes under its name rather than be cut to a word. In a narrow page it stays "As
+lead": the long words stacked the choices one to a row. The ui-expert's review: in the
+wide Review the Reviewer's work now sits under its name while the Project lead's stays
+beside it, and the Reviewer's choices start further right than the page's other
+choices; one layout for every role (work under the name, choices at the value
+column) is left for a pass on the whole section. Test:
+`a_new_project_is_set_up_on_the_page_saved_and_approved`. Not done, and why:
+"Recommended (Claude Code)" for the lead, since which agent Recommended becomes is
+settled only when the lead starts (the one signed in), so naming one at setup
+could be wrong; the resolved path in New Workspace, since a full path at the
+row's end cut the row's own words short in a narrow palette, and it needs its own
+place (the input's hint, say) and a design pass; git and harness as two
+checkboxes, which the palette's rows don't have.
