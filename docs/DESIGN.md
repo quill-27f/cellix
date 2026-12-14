@@ -3901,6 +3901,9 @@ window and several windows use the same code for input and drawing.
   fill the extra space with the sheet colour.
 - A client gets a steady frame with the caret visible and spinners at their first step.
   Its own clock animates them so an idle workspace can stay silent.
+- Pages, comment lists and minimaps keep their two most recent layouts. Two windows with
+  different widths can take turns drawing without laying out the same content again. Changes
+  to page measurements or appearance still invalidate the affected layouts.
 
 ### Above the workspaces
 

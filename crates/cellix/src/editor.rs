@@ -216,8 +216,8 @@ type Regions = ((u64, usize), Rc<Vec<fold::Range>>);
 /// What a code view's rows were laid out for: the revision, the wrap width, and the folds.
 type RowsKey = (u64, Option<usize>, u64);
 
-/// Bars per row, with the revision, height and width they fit.
-type MinimapRows = ((u64, u16, u16), Vec<Vec<Strip>>);
+/// A minimap's bars, with the revision, height, width and sheet they were built for.
+type MinimapRows = ((u64, u16, u16, Rgb), Vec<Vec<Strip>>);
 
 pub struct Editor {
     pub buffer: Buffer,
@@ -233,6 +233,11 @@ pub struct Editor {
     changes: RefCell<(u64, HashMap<usize, LineChange>)>,
     /// Bars for each row of the minimap, with what they were built for.
     minimap: RefCell<Option<MinimapRows>>,
+    /// The bars built before those, kept so two windows of different sizes or sheets
+    /// showing this file don't build them again for each other's every frame.
+    minimap_other: RefCell<Option<MinimapRows>>,
+    #[cfg(test)]
+    pub(crate) minimap_builds: Cell<usize>,
     pub top: usize,
     pub left: usize,
     /// How far each table or block of code wider than its page has been moved sideways,
@@ -277,6 +282,9 @@ pub struct Editor {
     pub hints_asked: Option<(u64, usize, usize)>,
     /// The laid-out page, for one revision and width.
     page: RefCell<Option<PageCache>>,
+    /// The page laid out before that one, at another width, kept so two windows of different
+    /// widths showing this file don't lay it out again for each other's every frame.
+    page_other: RefCell<Option<PageCache>>,
     /// Formulas and images already drawn, so typing doesn't redo them.
     library: RefCell<Library>,
     /// Whether the sheet is dark, which diagrams are drawn for.
@@ -603,6 +611,9 @@ impl Editor {
             committed: None,
             changes: RefCell::new((u64::MAX, HashMap::new())),
             minimap: RefCell::new(None),
+            minimap_other: RefCell::new(None),
+            #[cfg(test)]
+            minimap_builds: Cell::new(0),
             top: 0,
             left: 0,
             sideways: HashMap::new(),
@@ -623,6 +634,7 @@ impl Editor {
             hints_for: (0, 0),
             hints_asked: None,
             page: RefCell::new(None),
+            page_other: RefCell::new(None),
             library: RefCell::default(),
             dark: Cell::new(false),
             view_width: Cell::new(0),
@@ -825,6 +837,8 @@ impl Editor {
     /// Bars for each row of a minimap `rows` tall, in the colours of the code. The whole
     /// file always fits, so the map's fill shows how long the file is.
     fn minimap_rows(&self, rows: u16, text: Rect, theme: &Theme) -> Vec<Vec<Strip>> {
+        #[cfg(test)]
+        self.minimap_builds.set(self.minimap_builds.get() + 1);
         let page = self.rendered.then(|| self.page(text));
         let lines = page
             .as_ref()
@@ -919,15 +933,21 @@ impl Editor {
         }
         .max(1);
         let revision = self.buffer.revision();
-        let built = (revision, track.h, text.w);
+        let built = (revision, track.h, text.w, theme.text.bg);
         let stale = !self
             .minimap
             .borrow()
             .as_ref()
             .is_some_and(|(key, _)| *key == built);
         if stale {
-            let rows = self.minimap_rows(track.h, text, theme);
-            *self.minimap.borrow_mut() = Some((built, rows));
+            let other = self.minimap_other.borrow().as_ref().map(|(key, _)| *key);
+            if other == Some(built) {
+                self.minimap.swap(&self.minimap_other);
+            } else {
+                let rows = self.minimap_rows(track.h, text, theme);
+                let old = self.minimap.replace(Some((built, rows)));
+                *self.minimap_other.borrow_mut() = old.filter(|((r, ..), _)| *r == revision);
+            }
         }
         let height = track.h as f32;
         let filled = (total as f32 / MINIMAP_LINES_PER_ROW as f32).min(height);
@@ -1327,7 +1347,7 @@ impl Editor {
     /// Shows or hides a paper's preamble.
     pub fn toggle_preamble(&mut self) {
         self.show_preamble = !self.show_preamble;
-        *self.page.borrow_mut() = None;
+        self.forget_page();
     }
 
     pub fn dialect(&self) -> Dialect {
@@ -1402,6 +1422,12 @@ impl Editor {
         )
     }
 
+    /// Lets go of the laid-out pages, both widths', for them to be laid out again.
+    fn forget_page(&self) {
+        *self.page.borrow_mut() = None;
+        *self.page_other.borrow_mut() = None;
+    }
+
     /// The rendered page for this width, laid out again only after an edit, or when the
     /// caret moves into or out of a formula.
     fn page(&self, area: Rect) -> Rc<Vec<Row>> {
@@ -1411,10 +1437,15 @@ impl Editor {
         let head = self.selections.primary().head;
         let zoom = self.zoom_shown();
         let mut cache = self.page.borrow_mut();
-        let stale = cache.as_ref().is_none_or(|c| {
-            c.revision != revision || c.width != width || c.wide != wide || c.zoom != zoom
-        });
-        if stale {
+        let fits = |c: &PageCache| {
+            c.revision == revision && c.width == width && c.wide == wide && c.zoom == zoom
+        };
+        let stale = !cache.as_ref().is_some_and(fits);
+        let mut other = self.page_other.borrow_mut();
+        if stale && other.as_ref().is_some_and(fits) {
+            std::mem::swap(&mut *cache, &mut *other);
+        } else if stale {
+            *other = cache.take().filter(|c| c.revision == revision);
             let text = self.buffer.text();
             let (rows, figures, spans, _) = self.lay_out(&text, (width, wide), None);
             *cache = Some(PageCache {
@@ -1657,7 +1688,7 @@ impl Editor {
 
     /// Sets the page again, now something it was waiting for has come.
     pub fn refresh_page(&mut self) {
-        *self.page.borrow_mut() = None;
+        self.forget_page();
     }
 
     /// The largest this tab's words can be shown at as things stand: as large as a row
@@ -1704,7 +1735,7 @@ impl Editor {
             crate::zoom::STEPS[crate::zoom::STEPS.len() - 1],
         );
         self.zoom = zoom.clamp(least, most);
-        *self.page.borrow_mut() = None;
+        self.forget_page();
         self.left = 0;
         self.sideways.clear();
         let text = self.text_area(area);
@@ -1724,7 +1755,7 @@ impl Editor {
             crate::zoom::STEPS[crate::zoom::STEPS.len() - 1],
         );
         self.zoom = zoom.clamp(least, most);
-        *self.page.borrow_mut() = None;
+        self.forget_page();
     }
 
     /// The place in the text the view's top row starts with.
@@ -1750,7 +1781,7 @@ impl Editor {
     /// Text is measured differently from here on, so the page has to be set again.
     pub fn set_measure(&mut self, measure: Rc<dyn Measure>) {
         self.measure = measure;
-        *self.page.borrow_mut() = None;
+        self.forget_page();
         *self.library.borrow_mut() = Library::default();
     }
 
@@ -3731,6 +3762,7 @@ impl Editor {
             *self.spans.borrow_mut() = Some((revision, spans));
             // Its bars were drawn without colours.
             *self.minimap.borrow_mut() = None;
+            *self.minimap_other.borrow_mut() = None;
             true
         } else {
             false
@@ -4081,7 +4113,7 @@ impl Editor {
         let notebook = Notebook::read(&text?).map_err(io::Error::other)?;
         let page = notebook.page();
         self.notebook = Some(notebook);
-        *self.page.borrow_mut() = None;
+        self.forget_page();
         self.buffer.reload_as(&mut self.selections, page)
     }
 
@@ -5104,7 +5136,7 @@ impl Editor {
         self.view_width.set(area.w);
         let dark = !theme.is_light();
         if self.dark.replace(dark) != dark {
-            *self.page.borrow_mut() = None;
+            self.forget_page();
             *self.library.borrow_mut() = Library::default();
         }
         if self.rendered {

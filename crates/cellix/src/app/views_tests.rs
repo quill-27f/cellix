@@ -229,3 +229,93 @@ fn a_shared_question_keeps_input_out_of_another_windows_palette() {
     key(&mut app, other, Key::Esc);
     assert!(find(&draw(&mut app, 0), "xline 1").is_some());
 }
+
+/// Two windows of different widths show the Comments pane and take turns drawing, as a
+/// server draws one frame for each: the list is laid out once for each width, not again at
+/// every frame for the other's.
+#[test]
+fn two_widths_of_the_comments_are_laid_out_once_each() {
+    let (dir, mut app) = project(5);
+    app.open(&dir.path().join("notes.txt")).unwrap();
+    let thread = |id: u32| -> cellix_review::Thread {
+        let fields =
+            format!(r#""id":{id},"file":"notes.txt","line":1,"text":"remark {id} of many""#);
+        serde_json::from_str(&format!("{{{fields},\"quote\":\"\"}}")).unwrap()
+    };
+    app.threads = (1..=30).map(thread).collect();
+    app.run(Command::ShowComments);
+    let wide = attach(&mut app, (160, 40));
+    let width = |app: &App| app.dock_area().map(|area| area.w);
+    let other = app.with_view(wide, |app| width(app));
+    assert_ne!(width(&app), other, "the pane is of another width in each");
+
+    let narrow = draw(&mut app, 0);
+    let large = draw(&mut app, wide);
+    assert!(
+        find(&narrow, "remark 1 of many").is_some(),
+        "{}",
+        narrow.text()
+    );
+    assert!(
+        find(&large, "remark 1 of many").is_some(),
+        "{}",
+        large.text()
+    );
+    let laid = app.comment_rows.times();
+    for _ in 0..10 {
+        draw(&mut app, 0);
+        draw(&mut app, wide);
+    }
+    assert_eq!(
+        app.comment_rows.times(),
+        laid,
+        "each width's rows were kept"
+    );
+}
+
+/// Alternate two pixel views of a long Markdown file. Both the text and the
+/// minimap depend on the width. Editing must invalidate both copies.
+#[test]
+fn two_windows_reuse_their_pages_and_minimaps_until_an_edit() {
+    use cellix_render::Paint;
+    use cellix_wire::{Display, Tier};
+    use std::rc::Rc;
+
+    let (dir, mut app) = project(5);
+    let path = dir.path().join("page.md");
+    fs::write(&path, "A long paragraph with ordinary text. ".repeat(600)).unwrap();
+    app.settings.reading_width = Some(false);
+    let display = Display {
+        cols: 140,
+        rows: 30,
+        cell: Some((10, 20)),
+        tier: Tier::Direct,
+        ..Display::default()
+    };
+    app.set_display(0, &display);
+    app.open(&path).unwrap();
+    let wide = app.add_view(&Display {
+        cols: 180,
+        rows: 40,
+        ..display
+    });
+    let render = |app: &mut App, view| {
+        let grid = draw(app, view);
+        assert!(grid.paint.iter().any(|p| matches!(p, Paint::Strips { .. })));
+        app.with_view(view, |app| app.editors[0].page_rows(app.focused_area()))
+    };
+    let small = render(&mut app, 0);
+    let large = render(&mut app, wide);
+    assert!(small.len() > large.len());
+    let builds = app.editors[0].minimap_builds.get();
+    assert!(builds >= 2);
+    for _ in 0..3 {
+        assert!(Rc::ptr_eq(&small, &render(&mut app, 0)));
+        assert!(Rc::ptr_eq(&large, &render(&mut app, wide)));
+    }
+    assert_eq!(app.editors[0].minimap_builds.get(), builds);
+    typed(&mut app, wide, "Z");
+    assert!(!Rc::ptr_eq(&small, &render(&mut app, 0)));
+    assert!(!Rc::ptr_eq(&large, &render(&mut app, wide)));
+    assert!(app.editors[0].minimap_builds.get() >= builds + 2);
+}

@@ -4000,3 +4000,10 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 - The four tests in §6.2 cover two sizes sharing edits, separate menus, a shared Save question and the size of a real shell. A fifth tests that pasting while Save is open leaves the other window's palette intact.
 - Reviewed six tour scenes covering the Explorer menu and Save, Quit, Delete and Discard questions. Two identical captures of `06-menu-explorer` showed that the air checker mistook the tops of the letters in GET STARTED for a line. Accepted that finding for this scene alone.
 - Still to verify with the server and client are the Agents column, quit result and a gesture aimed at a tab that another window closed. Next are two-entry caches for pages, comment rows and the minimap.
+
+## 2026-12-14 · Reuse two window widths (#78, B1 step 3)
+
+- Pages, comment lists and minimaps keep two layouts. Minimap keys also include the sheet colour. Page refreshes and newly available syntax colours invalidate both affected entries.
+- Two App tests alternate widths on the cell and pixel tiers. The comment test counts layouts. The Markdown test checks that each view reuses its rows and minimap until an edit, then rebuilds both.
+- The tour measured 6 px above the capitals inside the Comments filters in both the dock and side pane. Raised the top of those outlines by 0.06 rows while keeping the foot in place.
+- Different font measurements and changes of page appearance can still trigger layout. Live client coverage waits for the server. Next are the golden wire encoding, scroll validation and frame measurements.

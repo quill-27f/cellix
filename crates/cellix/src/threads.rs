@@ -2061,6 +2061,9 @@ pub struct View<'a> {
 #[derive(Default)]
 pub struct Laid {
     rows: RefCell<Option<(u64, Rc<Vec<Line>>)>>,
+    /// The rows laid out before those, kept so two windows whose panes are of different
+    /// widths don't lay the list out again for each other's every frame.
+    other: RefCell<Option<(u64, Rc<Vec<Line>>)>>,
     /// How many times a list has been laid out here, which a test holds it to.
     times: Cell<usize>,
 }
@@ -2218,9 +2221,20 @@ fn lines(shown: Shown, width: f32, measure: &dyn Measure) -> Rc<Vec<Line>> {
     {
         return rows.clone();
     }
+    let previous = laid
+        .other
+        .borrow()
+        .as_ref()
+        .filter(|(of, _)| *of == mark)
+        .map(|(_, rows)| rows.clone());
+    if let Some(rows) = previous {
+        laid.rows.swap(&laid.other);
+        return rows;
+    }
     let rows = Rc::new(lay_out(shown, width, measure));
     laid.times.set(laid.times.get() + 1);
-    *laid.rows.borrow_mut() = Some((mark, rows.clone()));
+    let old = laid.rows.replace(Some((mark, rows.clone())));
+    *laid.other.borrow_mut() = old;
     rows
 }
 
@@ -5556,7 +5570,9 @@ pub fn draw(
                         .find(|(k, _)| *k == kind)
                         .map_or(0, |(_, n)| *n);
                     let picked = view.kind == Some(kind);
-                    let bounds = Bounds::cells(x, y as f32 + PILL.0, end - x, PILL.1);
+                    // Leave room above capitals in the filter row while keeping the foot
+                    // aligned with the other pills. The old top left only 6 px above Clarity.
+                    let bounds = Bounds::cells(x, y as f32 + 0.06, end - x, 0.82);
                     let on_it = hover.is_some_and(|h| {
                         let at = f32::from(h.0) + 0.5;
                         h.1 == y && at >= x && at < end

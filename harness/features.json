@@ -11933,5 +11933,19 @@
     "title": "A Save question blocks input to another window's palette and cancelling it leaves the palette as it was",
     "test": "a_shared_question_keeps_input_out_of_another_windows_palette",
     "passes": true
+  },
+  {
+    "id": "two-views-comment-widths",
+    "milestone": 15,
+    "title": "Two windows can take turns drawing the Comments pane without laying out the list again at each width",
+    "test": "two_widths_of_the_comments_are_laid_out_once_each",
+    "passes": true
+  },
+  {
+    "id": "two-views-page-widths",
+    "milestone": 15,
+    "title": "Two pixel windows reuse their page layouts and minimaps at different sizes and rebuild both after an edit",
+    "test": "two_windows_reuse_their_pages_and_minimaps_until_an_edit",
+    "passes": true
   }
 ]
