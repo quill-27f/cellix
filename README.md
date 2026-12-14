@@ -51,16 +51,23 @@ a question goes to the exact tab that asked, and Cellix's own asks take **Allow*
 Agents list shows each agent's context and tokens, Cellix warns before a context compacts, and Blame
 and the Timeline name the agent that made a change.
 
-The first screen walks you through it: open a folder, start an agent (each one found on your
-machine has a Start row), comment, set up a harness and track projects in Compass, and offers to import
-your VS Code keybindings and settings. Drag a file from the Explorer onto an agent's tab to give it as
-context.
+The first screen has a **Get started** walkthrough beside Start: work with an agent (each one
+found on your machine has a Start row), comment, set up a harness and track the project in
+Compass, with the steps you've done ticked. It also offers to import your VS Code keybindings and
+settings. Drag a file from the Explorer onto an agent's tab to give it as context.
 
 [Compass](GUIDE.md#where-your-projects-stand) keeps where each project stands and why, so you
 don't ask an agent for the same status twice. Ask it "where are we on sync?" or "why did we
 drop SSH?" on a project's Brief: your agent answers from the project's files, citing them.
 Plans you approve and your answers to an agent's questions become decisions waiting for your
 yes, linked to the files they changed.
+For research, its scoreboard sets your best run against your target, the best published
+result and production, says when a newer paper moves the bar and whether the results would carry
+a paper, and a literature scout suggests what to try next.
+
+A [project harness](GUIDE.md#a-harness-for-each-project) opens the roles you approved, lead
+first. Tell the lead what to do in its tab, or assign a to-do from Manage harness; the lead hands
+parts to the other roles and the reviewer checks its work.
 
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.

@@ -2,6 +2,29 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.36.0] - 2026-12-14
+
+### Added
+- **Review moves faster.** Review lists TO REVIEW first: each agent turn since the last commit that changed files and hasn't been opened, oldest first. A hunk says Keep or Discard, and a discard can be undone. When several agents changed things, files are grouped by agent with shared files first. Agents attach proof with `cellix evidence <file>`, listed under EVIDENCE beside their turn. Source Control's Review button starts a reviewer on what a commit or push would take.
+- Undo Turn takes back only what that turn wrote, keeping later changes; the old whole-folder rewind is Undo From Here.
+- A comment card has one Send to the agent, with Reply and Resolve; the rest is under ⋯.
+- **Compass answers so you don't ask twice.** Ask Compass on a project's Brief ("where are we on sync?", "why did we drop SSH?") gets an answer from the project's files with its sources; agents use `cellix compass ask` when asked for status in chat. A project's summary can keep itself current (Settings › Integrations › Compass summaries, off by default). Plans you approve and your answers to an agent's questions become decisions waiting for your yes, linked to the files they changed; `cellix compass why <file>` lists them.
+- **Compass research scoreboard.** The Research view sets your best run against the target, the best published result and production, flags when a newer paper moves the bar, and says whether the results carry a paper (seeds, an interval, a second dataset, an ablation). Scout the literature starts an agent that adds paper rows and suggestions; a suggestion becomes a planned run with one press, and the ideas ledger says what came of each. Runs training over SSH or on SageMaker are copied in while they train.
+- **Harness work starts from a prompt.** Tell the lead what to do in its tab, or assign a to-do; to-dos are optional. Manage harness's State comes from the sessions (Not started, Starting the lead, Lead failed to start with Retry, Working on #n), work can wait on another to-do, and the page uses plain words.
+- **Attention.** An agent that asks says what in a line at the top of its pane ("Claude Code is asking to run cargo publish"), and its tab's tip says Running, Needs you, Done or Failed. Every count of what needs you agrees: the bar, the bell, Notifications, Compass and the Agents list. A question goes to the exact tab that asked, Cellix's own asks take Allow or Deny, and the bell counts Compass's open decisions too.
+- The Agents list shows each agent's context and tokens under USAGE, and Cellix warns before a context compacts. Blame and the Timeline name the agent that made a change.
+- The welcome page has a GET STARTED walkthrough beside START, with a Start row for each agent found on the machine and done steps ticked. Preferences: Import VS Code Settings and Keybindings brings your keys and settings across.
+- Drag a file from the Explorer onto an agent's tab to give it as context; messages sent while an agent works show as queued chips.
+- Review, Settings, Project setup and Compass fit a narrow window, with the sidebar behind its button.
+- Cellix Desktop's Notifications has Clear finished, as the terminal's has.
+
+### Fixed
+- Assign in Manage harness gives out the to-do beside it, in order, and says what came of the press under the rows; the note to the lead waits up to ten minutes while you type in its tab.
+- Cellix Desktop no longer asks you to choose an app before its first notification.
+- In Cellix Desktop, Cellix's rows fill the pane down to its foot, and its status line stands level with New machine.
+- A lead's failed start keeps its own words and the Cellix version after the plain-words cause, so a report from another machine carries it.
+- Icons on the status bar name themselves on hover, and the layouts button has an icon of its own.
+
 ## [0.35.1] - 2026-12-13
 
 ### Fixed
