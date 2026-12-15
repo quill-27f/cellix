@@ -220,6 +220,19 @@ impl Terminal {
         if !self.writable() {
             return;
         }
+        if keyboard
+            && matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Paste,
+                    pressed: true,
+                    ..
+                }
+            )
+        {
+            self.paste_direct(pictures::copied());
+            return;
+        }
         let view = self.view.as_mut().unwrap();
         let requests = view.events(
             std::slice::from_ref(&event),
@@ -322,6 +335,45 @@ mod tests {
             panic!("message")
         };
         cellix_wire::decode(&bytes).unwrap()
+    }
+
+    #[test]
+    fn command_v_takes_a_picture_only_in_the_focused_ssh_pane() {
+        let (mut term, server) = connected(false);
+        let picture = pictures::Picture {
+            mime: "image/png",
+            bytes: vec![0, 255, 42],
+        };
+        pictures::CLIPBOARD.with(|c| *c.borrow_mut() = (vec![], Some(picture.clone())));
+        let mut raw = egui::RawInput::default();
+        raw.events.push(egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                mac_cmd: true,
+                command: true,
+                ..Default::default()
+            },
+        });
+        crate::route_mac_clipboard(&egui::Context::default(), &mut raw, true);
+        let event = raw.events.pop().unwrap();
+        term.direct_event(event.clone(), false, true, false, egui::Modifiers::NONE);
+        term.direct_event(event, true, false, false, egui::Modifiers::NONE);
+        pictures::CLIPBOARD.with(|c| *c.borrow_mut() = Default::default());
+        term.direct_event(
+            egui::Event::Paste("after".into()),
+            true,
+            false,
+            false,
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(
+            read(&server),
+            ClientMsg::Paste(Paste::Picture(picture.into()))
+        );
+        assert_eq!(read(&server), ClientMsg::Paste(Paste::Text("after".into())));
     }
 
     #[test]

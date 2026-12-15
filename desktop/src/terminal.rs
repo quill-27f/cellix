@@ -1438,6 +1438,14 @@ impl Terminal {
         }
     }
 
+    pub(super) fn takes_paste(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.view.as_ref().is_some_and(|v| v.browser.editing()) {
+            return false;
+        }
+        !self.finding()
+    }
+
     pub(super) fn finding(&self) -> bool {
         self.find.is_some()
     }
@@ -1954,6 +1962,11 @@ impl Terminal {
         match event {
             Event::Copy if focused => self.copy(ctx),
             Event::Cut if focused && self.client => self.request_copy(b"\x18"),
+            Event::Key {
+                key: egui::Key::Paste,
+                pressed: true,
+                ..
+            } if focused => self.paste(ctx),
             Event::Paste(text) if focused => {
                 // A Finder copy's text is only the files' names: what's pasted is the files.
                 let files = if self.client && self.paste_events.on {
@@ -2758,6 +2771,38 @@ fn paste_over_ssh(direct: bool) {
     let paste_image = Event::PasteImage(std::sync::Arc::new(image));
     paste(&mut term, paste_image);
     wait_for(&mut term, &shot, "the copied screenshot");
+    // A PNG copied by an app need not have text or a TIFF for egui to translate.
+    // Send the actual shortcut through Desktop, not a pre-decoded PasteImage.
+    let command_v = |term: &mut Terminal| {
+        let mut raw = egui::RawInput::default();
+        raw.events.push(Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                mac_cmd: true,
+                command: true,
+                ..Default::default()
+            },
+        });
+        crate::route_mac_clipboard(&ctx, &mut raw, true);
+        for event in raw.events {
+            paste(term, event);
+        }
+    };
+    let app = picture(9, 130);
+    pictures::CLIPBOARD.with(|c| {
+        *c.borrow_mut() = (
+            vec![],
+            Some(pictures::Picture {
+                mime: "image/png",
+                bytes: app.clone(),
+            }),
+        );
+    });
+    command_v(&mut term);
+    wait_for(&mut term, &app, "the app picture on Cmd+V");
     // A picture file and a PDF copied in Finder: egui hands over only their names.
     let local = tempfile::tempdir().unwrap();
     let file = picture(7, 200);
@@ -2786,6 +2831,14 @@ fn paste_over_ssh(direct: bool) {
             .collect();
         assert!(!names.iter().any(|n| n.contains("notes")), "{names:?}");
     }
+    // A file URL alone, with neither a text name nor a decodable icon.
+    let finder = picture(11, 212);
+    let path = local.path().join("another.png");
+    std::fs::write(&path, &finder).unwrap();
+    pictures::CLIPBOARD.with(|c| *c.borrow_mut() = (vec![path], None));
+    command_v(&mut term);
+    wait_for(&mut term, &finder, "the Finder file on Cmd+V");
+    pictures::CLIPBOARD.with(|c| *c.borrow_mut() = Default::default());
     term.disconnect();
 }
 

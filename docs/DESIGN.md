@@ -4202,25 +4202,19 @@ doesn't answer that it has them (Ghostty 1.4 and kitty 0.44.1 do; others weren't
 paste events, so there a paste is text only and a picture can't cross. There, copy the file to
 the server (`scp`) or save it in the project and paste its path.
 
-**In Desktop** (the person, 14 December 2026: "Through the Desktop app I cannot copy images from
-local to SSH"). Desktop is the terminal, an alacritty grid that answered DECRQM 5522 "not
-recognised" and dropped egui's `PasteImage`, so up to 0.36 a picture pasted into Cellix on an SSH
-machine went nowhere, and Paste from Clipboard on a comment said the clipboard there is the far
-machine's. Desktop now has paste events for its own Cellix clients, as Ghostty does
-(`desktop/src/terminal/pictures.rs`): it answers the question at start (set or reset), notes
-Cellix turning mode 5522 on, and takes Cellix's reads out of the output before the grid sees
-them. It still pastes text as bracketed text. A picture it reads itself: egui's `PasteImage` (a
-screenshot or a picture copied from an app) is read again from the clipboard and sent as PNG; a
-Finder copy, whose text egui hands over is only the files' names, is read as its file list, and
-each file that is a picture by its first bytes (PNG, JPEG, GIF, WebP, TIFF) and at most 20 MB is
-read here and sent, one exchange each with a space pasted between; the banner names the files
-that stayed, not pictures or too big. Nothing but pictures is sent unasked. Where Cellix runs on
-this computer a Finder copy pastes as its paths, which are paths there. A Cellix that already
-had paste events takes a picture from this Desktop as it does from Ghostty; only Paste from
-Clipboard needs the Cellix beside it. Desktop's side is proved by its own tests
-(`a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture` runs the real CLI with
-`SSH_CONNECTION` set), which `harness/x desktop` and CI's Desktop job run; the ledger names the
-CLI's, since CI's Linux check reads only the workspace's log.
+**In Desktop** Cmd+V goes to the pane with the keyboard. Desktop reads the pasteboard
+itself because the window library on macOS only asks for TIFF and can swallow a paste when
+an app put only PNG there. Finder files come first so a file's name or icon never stands in
+for its contents. Otherwise text still wins. Desktop keeps PNG and JPEG bytes and uses
+AppKit to turn a TIFF screenshot into PNG. A directly drawn workspace gets a picture or
+the copied files over the same connection as its keys, up to 20 MB each. Files on the
+same machine go by path.
+
+For the terminal fallback Desktop answers the question about mode 5522 and offers each
+picture with a password (`desktop/src/terminal/pictures.rs`). Of Finder files only pictures
+cross on this route. The banner names anything left behind. A comment's Paste from
+Clipboard can read a picture once after a press in the focused pane. Tests use a private
+Mac pasteboard and drive both workspace connections through Desktop.
 
 Paste from Clipboard (a comment's picture button, and a page's) can't read the person's
 clipboard over SSH. Where the terminal is Desktop with paste events on, Cellix asks it, with a

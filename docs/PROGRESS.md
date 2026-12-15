@@ -4557,3 +4557,9 @@ given out, which Doing then lists one after the other.
 - Linux reproduced both PTY failures. After the server restarted, the bar changed the height from 33 rows to 34 and back. Resize cleared the notice before the next frame. Preserve messages on resize. The next input still clears them.
 - After Resume All the quit dialog reached the window at 47 rows before the summary removed Resume from the bar. The server had already moved Stop and Quit from row 23 to 24 by the time the click on row 23 arrived. Send the summary first so the window can wait for the frame at the correct height.
 - Two deterministic wire tests failed before and passed after on Linux and macOS. Both full Linux arm64 PTY runs passed (default and inproc, each 112 passed and two existing macOS-only ignores). The crash test itself always requests a separate process. Both original PTY flows also passed 12 consecutive pairs on Linux. Nine scenes passed air and visual review for the resize fixes. The existing 6 px below the g in Keep Running remains a spacing follow-up. Hosted CI and packaged hand checks remain with the lead.
+
+## 2026-12-15 · Paste a picture into Desktop over SSH (#88)
+
+- Cmd+V now reaches the focused pane even when the window library finds neither text nor TIFF. The Mac pasteboard reader takes PNG and JPEG directly and converts TIFF with AppKit. A Finder file takes priority over its name and icon.
+- On a live Linux arm64 OpenSSH machine, the old shortcut lost the app picture on both connections. The direct workspace and the terminal fallback now keep the screenshot, app picture and Finder picture byte for byte. Tests used a stand-in clipboard for the connection and private AppKit pasteboards for PNG and TIFF. Three tour and three Desktop scenes passed air. The person's Mac and physical clipboard remain unverified.
+- Next is finding agents when Desktop starts with a short PATH (#89).

@@ -52,7 +52,7 @@ fn main() -> eframe::Result {
     }
     recovery::warm_shell_path();
     let options = eframe::NativeOptions {
-        clipboard_shortcuts: cfg!(target_os = "macos"),
+        clipboard_shortcuts: false,
         viewport: window::viewport(cfg!(target_os = "macos"))
             .with_icon(app_icon())
             .with_inner_size(if cfg!(feature = "visual") {
@@ -959,6 +959,45 @@ impl Desktop {
     }
 }
 
+// egui-winit consumes Cmd+V even when it can't decode the pasteboard.
+// Let the focused pane read all representations at the time of the press.
+fn route_mac_clipboard(ctx: &Context, raw: &mut egui::RawInput, terminal: bool) {
+    for event in &mut raw.events {
+        let egui::Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        match key {
+            Key::C | Key::Copy if *key == Key::Copy || modifiers.command_only() => {
+                *event = egui::Event::Copy
+            }
+            Key::X | Key::Cut if *key == Key::Cut || modifiers.command_only() => {
+                *event = egui::Event::Cut
+            }
+            Key::V | Key::Paste if *key == Key::Paste || modifiers.command_only() => {
+                if terminal {
+                    *key = Key::Paste;
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    *event = egui::Event::Key {
+                        key: Key::V,
+                        physical_key: None,
+                        pressed: false,
+                        repeat: false,
+                        modifiers: *modifiers,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 // With eframe translation disabled, terminal Ctrl+C remains a real key.
 fn route_clipboard(ctx: &Context, raw: &mut egui::RawInput, terminal: bool) {
     for event in &mut raw.events {
@@ -998,13 +1037,15 @@ fn route_clipboard(ctx: &Context, raw: &mut egui::RawInput, terminal: bool) {
 
 impl eframe::App for Desktop {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
-        if !cfg!(target_os = "macos") {
-            let terminal = self.page == Page::Session
-                && self.picker.is_none()
-                && self
-                    .tabs
-                    .get_mut(self.current)
-                    .is_some_and(|t| !t.active().finding());
+        let terminal = self.page == Page::Session
+            && self.picker.is_none()
+            && self
+                .tabs
+                .get_mut(self.current)
+                .is_some_and(|t| t.active().takes_paste());
+        if cfg!(target_os = "macos") {
+            route_mac_clipboard(ctx, raw, terminal);
+        } else {
             route_clipboard(ctx, raw, terminal);
         }
         if self.library.theme == Theme::Auto

@@ -73,12 +73,73 @@ pub(super) fn copied_files() -> Vec<PathBuf> {
 }
 
 /// The picture on the clipboard, as PNG: a screenshot copied, or a picture copied from an app.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_os = "macos")))]
 pub(super) fn copied_picture() -> Option<Picture> {
     let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
     let width = u32::try_from(image.width).ok()?;
     let height = u32::try_from(image.height).ok()?;
     png(width, height, &image.bytes)
+}
+
+#[cfg(all(not(test), target_os = "macos"))]
+pub(super) fn copied_picture() -> Option<Picture> {
+    objc2::rc::autoreleasepool(|_| mac_picture(&objc2_app_kit::NSPasteboard::generalPasteboard()))
+}
+
+// arboard on macOS only asks for TIFF. An app can put just PNG or JPEG on the
+// pasteboard. Keep the original bytes, including alpha, where possible.
+#[cfg(target_os = "macos")]
+fn mac_picture(board: &objc2_app_kit::NSPasteboard) -> Option<Picture> {
+    use objc2_app_kit::{
+        NSBitmapImageFileType, NSBitmapImageRep, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
+    };
+    use objc2_foundation::{NSDictionary, NSString};
+    // SAFETY: immutable AppKit string constants.
+    let (png, tiff) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+    for kind in [png, &NSString::from_str("public.jpeg")] {
+        if let Some(data) = board.dataForType(kind) {
+            let bytes = data.to_vec();
+            if let Some(mime) = picture_kind(&bytes) {
+                return Some(Picture { mime, bytes });
+            }
+        }
+    }
+    let data = board.dataForType(tiff)?;
+    let bitmap = NSBitmapImageRep::imageRepWithData(&data)?;
+    // SAFETY: an empty dictionary requests the default PNG properties.
+    let data = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(Picture {
+        mime: "image/png",
+        bytes: data.to_vec(),
+    })
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "AppKit pasteboard")]
+fn a_mac_app_can_copy_only_png_or_only_tiff() {
+    #[cfg(target_os = "macos")]
+    objc2::rc::autoreleasepool(|_| {
+        use objc2_app_kit::{
+            NSBitmapImageRep, NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
+        };
+        use objc2_foundation::NSData;
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let image = png(3, 4, &[125; 48]).unwrap();
+        let data = NSData::with_bytes(&image.bytes);
+        let bitmap = NSBitmapImageRep::imageRepWithData(&data).unwrap();
+        // SAFETY: immutable AppKit string constants on a private pasteboard.
+        let (png, tiff) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+        board.clearContents();
+        assert!(board.setData_forType(Some(&data), png));
+        assert_eq!(mac_picture(&board), Some(image));
+        board.clearContents();
+        assert!(board.setData_forType(Some(&bitmap.TIFFRepresentation().unwrap()), tiff));
+        let shot = mac_picture(&board).unwrap();
+        assert_eq!(picture_kind(&shot.bytes), Some("image/png"));
+        board.clearContents();
+    });
 }
 
 #[cfg(test)]

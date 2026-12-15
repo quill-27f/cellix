@@ -12829,5 +12829,21 @@
     "title": "The window receives the summary that sizes its workspace before showing quit buttons",
     "test": "a_quit_question_follows_the_summary_that_sizes_its_window",
     "passes": true
+  },
+  {
+    "id": "desktop-mac-picture-types",
+    "milestone": 16,
+    "title": "Desktop reads a PNG-only app copy or a TIFF-only screenshot from a private Mac pasteboard",
+    "test": "a_mac_app_can_copy_only_png_or_only_tiff",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-command-v",
+    "milestone": 16,
+    "title": "Cmd+V sends the picture once to the SSH pane with keyboard focus",
+    "test": "command_v_takes_a_picture_only_in_the_focused_ssh_pane",
+    "passes": true,
+    "where": "desktop"
   }
 ]
