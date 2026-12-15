@@ -921,7 +921,9 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         if let Some((count, tint)) = tab_count(tab, shown, theme) {
             let start = x + count_gap;
             let cell = start.ceil() as u16;
-            if tab == Tab::Workspaces || cells {
+            // The desktop row can pack the note’s descenders below a short pill.
+            // Keep the count in its attention colour with the full row for its ink.
+            if tab == Tab::Workspaces || cells || shown.desktop {
                 let shade = if tab == Tab::Workspaces { quiet } else { tint };
                 ink.words_at((start, cell, 0), &count, (shade, false, NOTE), last);
             } else {
@@ -976,7 +978,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
             // It ends a column short of the sheet's edge, wherever its columns start, so its
             // words have the same air on both sides.
             let left = f32::from(area.right()) - 1.0 - wide;
-            back_chip(grid, (left, y, wide), fill, measure);
+            back_chip(grid, (left, y, wide), fill, measure, shown.desktop);
             let words_at = left + crate::measures::BUTTON_ROOM;
             let words_wide = measure.width(&back, button_font);
             let key_at = words_at + words_wide + BACK_KEY_GAP;
@@ -1004,7 +1006,13 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
 /// the middle of what's left of the row under that line, and no taller than keeps `LINE_AIR`
 /// from it and from the line under the row. Centred on the whole row it stood 7 px under the
 /// sheet's edge and 8 over the line.
-fn back_chip(grid: &mut Grid, (left, y, wide): (f32, u16, f32), fill: Rgb, measure: &dyn Measure) {
+fn back_chip(
+    grid: &mut Grid,
+    (left, y, wide): (f32, u16, f32),
+    fill: Rgb,
+    measure: &dyn Measure,
+    desktop: bool,
+) {
     let Some((_, row_px)) = measure.cell_pixels() else {
         crate::measures::bar_chip(grid, (left, y, wide), (22, fill), measure);
         return;
@@ -1014,7 +1022,10 @@ fn back_chip(grid: &mut Grid, (left, y, wide): (f32, u16, f32), fill: Rgb, measu
     let edge = crate::measures::line_pixels(measure);
     let clear = row - edge;
     let (share, _) = crate::measures::bar_chip_height(measure);
-    let high = (share * line).min(clear - 2.0 * crate::measures::LINE_AIR);
+    // At Desktop's 54 px row the Esc capital starts 7 px below the fill.
+    // Use the two spare pixels in a tall row while preserving both outer gaps.
+    let extra = if desktop { 2.0 } else { 0.0 };
+    let high = (share * line + extra).min(clear - 2.0 * crate::measures::LINE_AIR);
     let top = edge + (clear - high) / 2.0;
     // It's kept at its height in pixels (`inset`), standing in the middle of its bounds.
     let rows = high / line;

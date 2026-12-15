@@ -79,6 +79,7 @@ mod clashes;
 mod comment_undo;
 mod compass_ui;
 mod context_drop;
+mod desktop_page;
 mod fan_out;
 mod focus;
 mod gitops;
@@ -6054,6 +6055,9 @@ impl App {
 
     pub fn handle(&mut self, event: Event) {
         self.blink_on(&event);
+        if self.desktop_page_input(&event) {
+            return;
+        }
         // The window that types or presses sizes the side pane's programs from now on.
         let acts = match &event {
             Event::Key(_) | Event::Paste(_) => true,

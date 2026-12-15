@@ -151,8 +151,17 @@ case $task in
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"
+      # Compass reads and updates the user's tracking file as soon as its page opens.
+      home=$(mktemp -d "$root/target/desktop-home.XXXXXXXX") || exit 1
       EFRAME_SCREENSHOT_TO="$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
-        desktop/target/debug/cellix-desktop --visual="$scene" > /dev/null 2>&1
+        env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" \
+        desktop/target/debug/cellix-desktop --visual="$scene" > "$out/desktop-$scene.log" 2>&1
+      code=$?
+      if [ "$code" != 0 ]; then
+        tail -10 "$out/desktop-$scene.log"
+        [ "$code" != 137 ] || exit 137
+        status=1
+      fi
       if [ -f "$out/desktop-$scene.png" ]; then echo "desktop-$scene"; else echo "FAILED desktop-$scene"; status=1; fi
     done
     taken=$(for scene in $scenes; do f=$out/desktop-$scene.png; [ -f "$f" ] && echo "$f"; done)

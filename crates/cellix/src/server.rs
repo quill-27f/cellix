@@ -446,6 +446,7 @@ impl Core {
         let previous = self.app.sizing_view();
         let view = self.app.add_view(&hello.display);
         self.app.with_view(view, |app| {
+            app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;
@@ -625,6 +626,9 @@ impl Core {
                     mods: cellix_wire::Mods::default(),
                 };
                 self.app.with_view(view, |app| {
+                    if app.view.page.is_some() {
+                        return;
+                    }
                     for event in input::events(to, size) {
                         app.handle(event);
                     }
@@ -694,6 +698,7 @@ impl Core {
                 let desktop = self.app.with_view(view, |app| app.view.desktop);
                 let asked = self.app.with_view(view, |app| {
                     if desktop && matches!(command, WireCommand::KeepRunning | WireCommand::Stop) {
+                        app.view.page = None;
                         app.request_desktop_quit(keep)
                     } else {
                         app.run(Command::Quit);
@@ -1065,6 +1070,9 @@ pub(crate) fn read_raw(r: &mut impl io::Read) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn paste_into(app: &mut App, paste: Paste) {
+    if app.view.page.is_some() {
+        return;
+    }
     match paste {
         Paste::Text(text) => app.handle(Event::Paste(text)),
         Paste::Picture(picture) => app.paste_picture(&picture.bytes, &picture.mime),

@@ -282,6 +282,10 @@ impl CellixView {
         self.link.as_mut().is_some_and(|link| link.send(msg))
     }
 
+    pub fn take_summary(&mut self) -> Option<Summary> {
+        self.summary.take()
+    }
+
     pub fn welcome(&self) -> Option<&Welcome> {
         self.welcome.as_ref()
     }

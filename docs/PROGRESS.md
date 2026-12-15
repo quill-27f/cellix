@@ -4415,3 +4415,11 @@ given out, which Doing then lists one after the other.
 - Forwarded shortcuts, text and IME commits, pointer events, wheel steps, drops and clipboard messages. A click follows the status rows through the spare pixels at the bottom of the window. An inactive tab cannot supply clipboard pictures.
 - Moved the picture paste test to the bridge and kept the terminal path in a companion test. Both run the real CLI with SSH_CONNECTION and a test clipboard. The direct link also delivered a PDF. No live SSH connection checked.
 - All 15 focused tests passed. The editor and List Agents passed air. Next are sidebar alerts, quitting and Compass from the server summary.
+
+## 2026-12-15 · Follow the server’s alerts, Compass and quit state (#79, D step 4)
+
+- Mapped summaries to Desktop and sent explicit commands for Keep Running, Stop and Compass. A two-client regression showed ShowCompass opened the sidebar. It now draws All Projects in the requesting view and leaves the other window alone. The bridge test opens and closes the page and checks the reported state.
+- Both Keep Running scenarios and the machine quit passed on the direct connection. The old CLI stand-in understands only the terminal handshake. It passed in its usual mode. The terminal Compass test explicitly asks for cells and once again stays on the terminal with the opt-in flag set.
+- The sidebar no longer adds a fourth dot at a hostname separator. The first Compass capture used the account’s tracking list and may have advanced its last-viewed times. Each Desktop scene now has a private home, and Compass has a sample project with an agent note.
+- Fixed the count’s clipped descender and the Back button’s 7 px gap. One capture hit the machine-wide 1024 MB GPU limit after 26 s. The harness now retains logs and propagates the kill. The direct scene waits for the real frame, summary and sample note, completing in 5 s under the same limit. The source of that GPU spike is unconfirmed.
+- All four scenes passed air. Updated one existing exception for the dimmed login prompt behind Quit. The mark moved one bucket and is still 21 px from the divider. Next are the CLI probe and setting.

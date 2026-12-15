@@ -12469,5 +12469,28 @@
     "test": "a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "server-desktop-compass",
+    "milestone": 16,
+    "title": "Desktop opens and closes All Projects while the terminal stays in its own workspace view",
+    "test": "desktop_compass_opens_all_projects_in_just_its_own_view",
+    "passes": true
+  },
+  {
+    "id": "desktop-wire-summary",
+    "milestone": 16,
+    "title": "The sidebar and quit dialog follow the server’s state and show at most 100 bounded alerts",
+    "test": "desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-heading-dots",
+    "milestone": 16,
+    "title": "An ellipsis replaces a trailing hostname separator in the sidebar",
+    "test": "a_truncated_machine_heading_never_ends_in_four_dots",
+    "passes": true,
+    "where": "desktop"
   }
 ]

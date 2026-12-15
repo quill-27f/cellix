@@ -17,7 +17,11 @@ impl App {
             ));
             return;
         }
-        self.workspace_request = Some(WorkspaceRequest::Above(tab));
+        if self.view.direct_desktop {
+            self.desktop_page(tab);
+        } else {
+            self.workspace_request = Some(WorkspaceRequest::Above(tab));
+        }
     }
 
     /// Where the button that opens Workspaces sits in the status bar, as (start, end)
@@ -67,6 +71,9 @@ impl App {
 
     /// The pointer has gone where this workspace isn't drawn: nothing here stays lit.
     pub(crate) fn unpoint(&mut self) {
+        if let Some(page) = &mut self.view.page {
+            page.hover = None;
+        }
         self.view.hover = None;
     }
 

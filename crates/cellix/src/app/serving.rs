@@ -9,12 +9,6 @@ use super::*;
 pub const PASTED_FILE_MOST: usize = 20 << 20;
 
 impl App {
-    pub(crate) fn set_compass_visible(&mut self, show: bool) {
-        if self.rail_on(Command::ShowCompass) != show {
-            self.run(Command::ShowCompass);
-        }
-    }
-
     /// The bar and the surrounding window need the layout of the view just drawn.
     pub(crate) fn view_facts(&self) -> cellix_wire::ViewFacts {
         let (start, end) = self.view.status_paint.get();

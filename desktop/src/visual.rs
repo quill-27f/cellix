@@ -9,6 +9,30 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .canonicalize()?
         .join("orchard");
     std::fs::create_dir(&dir)?;
+    if scene == "compass" {
+        // Only write sample settings in a private home the harness created.
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        if !home.starts_with(std::env::current_dir()?.join("target"))
+            || !home
+                .file_name()
+                .is_some_and(|s| s.to_string_lossy().starts_with("desktop-home."))
+        {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let config = home.join(".config/cellix");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "compass":{"tracked":[{"folder":dir,"kind":"product"}]}
+            }))?,
+        )?;
+        std::fs::create_dir_all(dir.join(".cellix"))?;
+        let note = serde_json::json!({"id":"orchard-note","kind":"change","by":"agent",
+            "at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(),
+            "title":"Group the harvest by orchard block.","why":"Pickers work one block at a time."});
+        std::fs::write(dir.join(".cellix/compass.jsonl"), format!("{note}\n"))?;
+    }
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
     app.library.theme = if scene.ends_with("-light")
         || matches!(
@@ -271,10 +295,7 @@ if __name__ == "__main__":
                 }
             };
             let mut client = Terminal::new(profile, None);
-            for _ in 0..50 {
-                client.tick(ctx);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+            ready(ctx, &mut client);
             if let Some(view) = client.visual_view() {
                 use cellix_wire::{ClientMsg, WireCommand};
                 let action = if scene == "local-agents" {
@@ -283,7 +304,9 @@ if __name__ == "__main__":
                     WireCommand::OpenFile("harvest.py".into())
                 };
                 assert!(view.send(&ClientMsg::Command(action)));
-                settle(ctx, &mut client);
+                if scene != "compass" {
+                    settle(ctx, &mut client);
+                }
             } else if scene == "local-agents" {
                 client.send(b"\x1b[112;6u".to_vec());
                 settle(ctx, &mut client);
@@ -347,7 +370,7 @@ if __name__ == "__main__":
                         },
                         None,
                     );
-                    settle(ctx, &mut client);
+                    ready(ctx, &mut client);
                     app.tabs.push(Tab {
                         entry: app.library.bookmarks[1].clone(),
                         client,
@@ -359,7 +382,28 @@ if __name__ == "__main__":
                     app.page = Page::Compass;
                     let tab = &mut app.tabs[0];
                     tab.client.set_compass(true);
-                    settle(ctx, &mut tab.client);
+                    if tab.client.visual_view().is_some() {
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                        loop {
+                            tab.client.tick(ctx);
+                            if tab.client.compass_state() == Some(true)
+                                && tab
+                                    .client
+                                    .visual_view()
+                                    .and_then(|v| v.grid())
+                                    .is_some_and(|grid| grid.text().contains("1 needs you"))
+                            {
+                                break;
+                            }
+                            assert!(
+                                std::time::Instant::now() < until,
+                                "All projects did not show the sample note"
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                    } else {
+                        settle(ctx, &mut tab.client);
+                    }
                     app.compass_target = Some((tab.entry.clone(), None));
                 }
                 "focus" => app.focus = true,
@@ -508,6 +552,21 @@ if __name__ == "__main__":
         ctx.memory_mut(|m| *m.areas_mut() = areas);
     }
     Ok(app)
+}
+
+fn ready(ctx: &Context, term: &mut Terminal) {
+    if term.visual_view().is_none() {
+        return settle(ctx, term);
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !term.live() || term.compass_state().is_none() {
+        term.tick(ctx);
+        assert!(
+            std::time::Instant::now() < until,
+            "Desktop did not receive a grid and summary"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn settle(ctx: &Context, term: &mut Terminal) {

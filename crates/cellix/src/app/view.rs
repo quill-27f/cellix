@@ -120,6 +120,10 @@ pub struct View {
     /// columns with their fractions, for a press on it to open its menu. Where it goes is
     /// the bar's to work out as it lays its details out, beside a message or not.
     pub(super) status_zoom: std::cell::Cell<Option<(f32, f32)>>,
+    /// Desktop's bridge has no terminal window to draw its All Projects or
+    /// Notifications page. Keep that page with just this client.
+    pub(crate) direct_desktop: bool,
+    pub(crate) page: Option<crate::above::Layer>,
     /// The tab of the layer above the workspaces, while it's up over this one: the bar's
     /// item for it shows it's open.
     pub above: std::cell::Cell<Option<crate::above::Tab>>,
@@ -237,6 +241,8 @@ impl View {
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
             status_zoom: std::cell::Cell::new(None),
+            direct_desktop: false,
+            page: None,
             above: std::cell::Cell::new(None),
             inbox_shared: None,
             workspaces: 1,
@@ -422,7 +428,10 @@ impl App {
             }
             let (width, height) = app.view.size;
             *grid = Grid::new(width, height, app.background());
-            if app.view.above.get().is_some() {
+            if app.view.page.is_some() && app.nothing_over() {
+                app.draw_foot(grid);
+                app.draw_desktop_page(Some(grid));
+            } else if app.view.above.get().is_some() {
                 app.draw_foot(grid);
             } else {
                 app.draw(grid);
@@ -612,7 +621,7 @@ impl App {
                 dirty,
                 result: cellix_wire::QuitResult::Idle,
             },
-            compass: self.compass_page.is_some(),
+            compass: self.projects_visible(),
             context: self.context_percent(),
             changes: self.layout_branch().1,
             version: env!("CARGO_PKG_VERSION").to_string(),

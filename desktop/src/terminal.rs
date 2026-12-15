@@ -227,6 +227,51 @@ struct Snapshot {
     at: Option<std::time::Instant>,
 }
 
+/// The quit state a workspace's Summary carries, as Desktop's quit flow reads it.
+fn client_state_of(summary: &cellix_wire::Summary) -> ClientState {
+    use cellix_wire::QuitResult as Wire;
+    ClientState {
+        compass: Some(summary.compass),
+        can_keep: summary.quit.can_keep,
+        has_jobs: summary.quit.has_jobs,
+        dirty: summary.quit.dirty,
+        quit_result: match summary.quit.result {
+            Wire::Pending => QuitResult::Pending,
+            Wire::Cancelled => QuitResult::Cancelled,
+            Wire::Stopped => QuitResult::Stopped,
+            Wire::Kept => QuitResult::Kept,
+            Wire::Idle | Wire::Unknown => QuitResult::Idle,
+        },
+    }
+}
+
+/// A Summary's waiting items as Desktop's alerts: no more than a hundred, titles without
+/// control characters and cut at 160, ids that stand for the item's key and never show it.
+fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
+    use cellix_wire::InboxKind as Kind;
+    use std::hash::{Hash, Hasher};
+    let items = &summary.inbox[summary.inbox.len().saturating_sub(100)..];
+    items
+        .iter()
+        .map(|item| {
+            let mut id = std::collections::hash_map::DefaultHasher::new();
+            item.key.hash(&mut id);
+            crate::alerts::Item {
+                id: format!("{:016x}", id.finish()),
+                title: item
+                    .title
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(160)
+                    .collect(),
+                needs: !matches!(item.kind, Kind::Finished | Kind::TestFailed | Kind::Context),
+                kind: format!("{:?}", item.kind),
+                age: item.ago_ms / 1000,
+            }
+        })
+        .collect()
+}
+
 impl Snapshot {
     // Limit both the number of items and the wire size. Preserve partial
     // reports across PTY reads, but never across a reconnect.
@@ -453,7 +498,7 @@ impl Terminal {
                 | Profile::RemoteCommand { .. }
         );
         let local = matches!(profile, Profile::Local { .. });
-        let view = draws_directly(&profile).then(|| {
+        let view = (use_pixels && draws_directly(&profile)).then(|| {
             let theme = match &profile {
                 Profile::Local { theme, .. } | Profile::Ssh { theme, .. } => Some(theme.clone()),
                 _ => None,
@@ -511,6 +556,7 @@ impl Terminal {
         self.offered = None;
         self.requested_copy = None;
         self.paste_events.pressed = None;
+        self.inbox.state = None;
         let link =
             crate::wire_link::Link::spawn(command, generation, view.options(false), view.waker());
         match link {
@@ -694,6 +740,12 @@ impl Terminal {
         self.closing_compass = None;
         self.opening_compass = None;
         if self.compass_state().is_some() {
+            if let Some(view) = &mut self.view {
+                view.send(&cellix_wire::ClientMsg::Command(
+                    cellix_wire::WireCommand::ShowCompass(open),
+                ));
+                return;
+            }
             if open {
                 self.opening_compass = Some(std::time::Instant::now());
             } else {
@@ -707,12 +759,20 @@ impl Terminal {
         if !self.live() || self.inbox.state.is_none() {
             return false;
         }
-        let chord = if keep { b"\x1b[107;8u" } else { b"\x1b[113;8u" };
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.send(Zeroizing::new(chord.to_vec())))
-        {
+        let sent = if let Some(view) = &mut self.view {
+            use cellix_wire::WireCommand;
+            view.send(&cellix_wire::ClientMsg::Command(if keep {
+                WireCommand::KeepRunning
+            } else {
+                WireCommand::Stop
+            }))
+        } else {
+            let chord = if keep { b"\x1b[107;8u" } else { b"\x1b[113;8u" };
+            self.session
+                .as_ref()
+                .is_some_and(|s| s.send(Zeroizing::new(chord.to_vec())))
+        };
+        if sent {
             self.inbox.state.as_mut().unwrap().quit_result = QuitResult::Idle;
             return true;
         }
@@ -994,6 +1054,11 @@ impl Terminal {
             // Only what the current generation's link brought: a stale one is gone already.
             let generation = view.generation();
             let heard = view.poll(ctx);
+            if let Some(summary) = view.take_summary() {
+                self.inbox.items = alerts_of(&summary);
+                self.inbox.at = Some(std::time::Instant::now());
+                self.inbox.state = Some(client_state_of(&summary));
+            }
             for heard in heard {
                 if let Some(generation) = generation {
                     self.hear(ctx, generation, heard);
@@ -3971,5 +4036,75 @@ fn desktop_resizes_a_workspace_over_the_stdio_bridge() {
             thread::sleep(Duration::from_millis(10));
         }
     }
+    for open in [false, true, false] {
+        if term.compass_state().is_some() {
+            term.set_compass(open);
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            term.tick(&ctx);
+            let text = term.view.as_ref().unwrap().grid().unwrap().text();
+            if term.compass_state() == Some(open) && text.contains("All projects") == open {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "Compass {open} was {:?} in {text}",
+                term.compass_state()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     term.disconnect();
+}
+
+#[test]
+fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
+    use cellix_wire::{InboxItem, InboxKind, InboxTarget, QuitState, Summary};
+    let mut summary = Summary {
+        compass: true,
+        quit: QuitState {
+            can_keep: true,
+            has_jobs: true,
+            dirty: true,
+            result: cellix_wire::QuitResult::Pending,
+        },
+        ..Summary::default()
+    };
+    for n in 0..105 {
+        summary.inbox.push(InboxItem {
+            kind: if n == 104 {
+                InboxKind::Permission
+            } else {
+                InboxKind::Finished
+            },
+            key: format!("private-key-{n}"),
+            title: format!("Row {n}\n{}", "é".repeat(200)),
+            detail: String::new(),
+            ago_ms: 3401,
+            target: InboxTarget::Unknown,
+            answerable: false,
+            folder: String::new(),
+            place: String::new(),
+            here: true,
+        });
+    }
+    let state = client_state_of(&summary);
+    assert_eq!(state.compass, Some(true));
+    assert!(state.dirty && state.can_keep && state.has_jobs);
+    assert_eq!(state.quit_result, QuitResult::Pending);
+    let alerts = alerts_of(&summary);
+    assert_eq!(alerts.len(), 100);
+    assert!(alerts[0].title.starts_with("Row 5"));
+    assert!(!alerts[0].needs);
+    assert!(alerts[99].needs);
+    for alert in &alerts {
+        assert_eq!(alert.title.chars().count(), 160);
+        assert!(!alert.title.chars().any(char::is_control));
+        assert_eq!(alert.age, 3);
+        assert_eq!(alert.id.len(), 16);
+        assert!(alert.id.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    summary.inbox.last_mut().unwrap().ago_ms += 1000;
+    assert_eq!(alerts_of(&summary)[99].id, alerts[99].id);
 }

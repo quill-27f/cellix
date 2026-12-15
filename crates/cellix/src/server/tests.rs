@@ -593,3 +593,40 @@ fn a_clipboard_picture_belongs_to_one_view_and_one_request() {
     assert_eq!(files.len(), 1);
     assert_eq!(std::fs::read(&files[0]).unwrap(), png);
 }
+
+#[test]
+fn desktop_compass_opens_all_projects_in_just_its_own_view() {
+    let (_dir, mut core) = core();
+    let (server, mut window) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (150, 40)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.display.tier = cellix_wire::Tier::Desktop;
+    window.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    let mut other = attach(&mut core, (100, 30));
+    let mut desktop = Held::default();
+    let mut terminal = Held::default();
+    let mut now = Instant::now();
+    for open in [true, false, true, false] {
+        desktop.said.clear();
+        window
+            .send(&ClientMsg::Command(WireCommand::ShowCompass(open)))
+            .unwrap();
+        now += Duration::from_secs(1);
+        core.step(now);
+        desktop.take(&mut window, true);
+        terminal.take(&mut other, true);
+        let text = desktop.mirror.grid().text();
+        assert_eq!(text.contains("All projects"), open, "{text}");
+        assert!(
+            desktop
+                .said
+                .iter()
+                .any(|m| matches!(m,ServerMsg::Summary(s) if s.compass==open))
+        );
+        assert!(!terminal.mirror.grid().text().contains("All projects"));
+        assert!(terminal.mirror.grid().text().contains("notes.txt"));
+    }
+}

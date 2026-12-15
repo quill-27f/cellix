@@ -6517,3 +6517,9 @@ when spare pixels separate the rows at the foot of the grid. Desktop sends local
 paths or, for a remote machine, file contents up to 20 MB per file. A server may
 request a clipboard picture once within five seconds of a press in the focused
 tab. Leaving that tab or reconnecting cancels permission.
+
+For a directly connected Desktop window, the server holds All Projects and the
+workspace notification list in that window's view. It draws them with the same
+layout as the terminal. The Desktop sidebar, machine switcher and quit dialog
+read the server's summary. Keeping or stopping a session still gives the editor
+the last word on unsaved files. Alerts use bounded titles and stable opaque ids.
