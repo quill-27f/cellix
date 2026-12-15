@@ -4073,9 +4073,17 @@ left running when the last window went away. A request to open a file needs a wi
 
 `server::Core` polls the workspace once and draws each attached view separately. Each client
 has its own acknowledgement count and picture cache. At three outstanding frames the server
-waits for that client to acknowledge one, then draws the latest state. Keys can echo inside
-the usual 16 ms interval. Changes to the window's layout and transfer state go ahead of the
-frame. Ordinary summaries go at most twice a second. Elapsed time alone sends no update.
+waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
+wheel input can echo inside the usual 16 ms interval. A program visible in any window wakes
+the server when it prints. Output hidden from every window waits for the half-second tick
+to draw. The broker drains its own copy independently. Changes to the window's layout and
+transfer state go ahead of the frame.
+Ordinary summaries go at most twice a second. Elapsed time alone sends no update.
+
+For a named workspace the terminal can connect to the folder while it learns its cell size.
+The route greeting lets the server start loading files. The client sends Hello once it knows
+the display and presents only a received frame that fits. Forwarded input waits for its
+answer to draw. The window still draws its own controls immediately.
 
 Quit in one of several windows lets that window go and keeps the sessions and unsaved edits
 for the others. The last window still asks about saving and stopping work. A lost connection

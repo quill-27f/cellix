@@ -91,7 +91,7 @@ class Terminal:
             left = deadline - time.monotonic()
             if left <= 0:
                 return
-            wait = 0.003 if until else 0.05
+            wait = 0.001 if until else 0.05
             ready, _, _ = select.select([self.master], [], [], min(left, wait))
             if not ready:
                 if until and until():
@@ -116,7 +116,10 @@ class Terminal:
             # what comes is small, which a frame of tiles isn't.
             if len(data) < 4096:
                 self.answer(data)
-            if until and until():
+            # Check for visible changes at a complete frame or a quiet PTY.
+            # Parsing the screen on each chunk of a tile stalls the reader
+            # while the program is still writing that frame.
+            if ended and until and until():
                 return
 
     def said(self):

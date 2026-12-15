@@ -162,6 +162,37 @@ fn a_key_from_a_client_comes_back_in_its_next_frame() {
     assert!(core.app().desktop_work().2, "unsaved");
 }
 
+#[test]
+fn the_wheel_moves_the_page_even_just_after_a_frame() {
+    let (dir, mut core) = core();
+    let path = dunce::canonicalize(dir.path()).unwrap().join("notes.txt");
+    let rows = (1..=90)
+        .map(|n| format!("Evidence line {n:02}\n"))
+        .collect::<String>();
+    std::fs::write(&path, rows).unwrap();
+    core.app_mut().open(&path).unwrap();
+    let mut client = attach(&mut core, (100, 30));
+    let now = Instant::now();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    let first = text_of(held.mirror.grid());
+    assert!(first.contains("Evidence line 01"), "{first}");
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+            kind: cellix_wire::MouseKind::ScrollDown,
+            x: 50.0,
+            y: 12.0,
+            mods: Default::default(),
+        }))
+        .unwrap();
+    core.step(now + Duration::from_millis(1));
+    held.take(&mut client, true);
+    let scrolled = text_of(held.mirror.grid());
+    assert!(!scrolled.contains("Evidence line 01"), "{scrolled}");
+    assert!(scrolled.contains("Evidence line 05"), "{scrolled}");
+}
+
 /// No more than three frames go unacknowledged: while three are out the client is only
 /// marked as wanting one, and when an ack comes the state as it is then is drawn.
 #[test]

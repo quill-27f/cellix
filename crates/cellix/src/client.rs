@@ -97,6 +97,11 @@ impl Space {
         )
     }
 
+    /// A reconnect notice is drawn and handled by the window itself.
+    pub(crate) fn waiting_for_echo(&self) -> bool {
+        matches!(self, Self::Remote(remote) if remote.notice.is_none())
+    }
+
     pub fn handle(&mut self, event: Event) {
         match self {
             Self::Local(app) => app.handle(event),
@@ -1154,6 +1159,24 @@ impl Remote {
         }
     }
 
+    /// Use the socket opened during terminal setup when possible. A broker
+    /// from a previous version still goes through reach's upgrade path.
+    #[cfg(unix)]
+    pub(crate) fn opening(
+        root: &Path,
+        display: &wire::Display,
+        preparing: Option<crate::server::Preparing>,
+    ) -> io::Result<Remote> {
+        if let Some(preparing) = preparing {
+            let mut said = Vec::new();
+            wire::write(&mut said, &hello(display.clone(), None), false)?;
+            if let Some(reached) = preparing.finish(root, &said) {
+                return Self::from_answer(root, display, None, reached);
+            }
+        }
+        Self::connect(root, display, None)
+    }
+
     /// The folder's server, over its socket: the one that runs, else one started apart from
     /// this window (`server::reach`). With `runtime`, that server only, never another.
     #[cfg(unix)]
@@ -1209,7 +1232,8 @@ impl Remote {
     /// A change to the workspace bar can take or give a row as a dialog opens.
     /// A click on the previous frame would land a row away on the server.
     pub(crate) fn frame_fits(&self) -> bool {
-        self.notice.is_some() || self.size() == (self.grid.width(), self.grid.height())
+        self.notice.is_some()
+            || (self.seq != 0 && self.size() == (self.grid.width(), self.grid.height()))
     }
 
     fn handle(&mut self, event: Event) {
@@ -1773,10 +1797,14 @@ impl Remote {
     }
 
     fn take_facts(&mut self, facts: wire::ViewFacts) {
-        if self.facts != facts {
-            self.facts = facts;
-            self.changed = true;
-        }
+        // The hit targets, pending work and status paint range describe the
+        // incoming frame. Presenting the old grid with them races that frame.
+        // Transfers still need a flush, as does the window's own rail.
+        self.changed |= self.facts.transfer != facts.transfer
+            || self.facts.agents_layout != facts.agents_layout
+            || self.facts.agents_rail != facts.agents_rail
+            || self.facts.layout_session != facts.layout_session;
+        self.facts = facts;
     }
 
     /// Says what the window shows around the workspace, when that changed.
@@ -2331,6 +2359,31 @@ mod tests {
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         assert!(!space.poll());
         (dir, server, space)
+    }
+
+    #[test]
+    fn the_terminal_waits_for_a_real_frame_at_its_size() {
+        let (_dir, mut server, window) = terminal_link();
+        let Space::Remote(mut window) = window else {
+            unreachable!()
+        };
+        assert!(
+            !window.frame_fits(),
+            "the initial blank grid is only storage"
+        );
+        let (cols, rows) = window.size();
+        let mut next = Grid::new(cols, rows, window.theme.activity);
+        next.label(0, 0, "Connected", window.theme.status, cols);
+        let mut sent = wire::ledger::Sent::new(window.display.link);
+        let (frame, _) = wire::grid::Sender::new()
+            .frame(&next, None, &mut sent)
+            .unwrap();
+        server.send(&ServerMsg::Frame(frame)).unwrap();
+        assert!(window.poll());
+        assert!(window.frame_fits());
+        assert_eq!(window.grid, next);
+        window.handle(Event::Resize(cols + 1, rows));
+        assert!(!window.frame_fits());
     }
 
     #[test]

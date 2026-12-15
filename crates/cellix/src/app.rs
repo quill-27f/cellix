@@ -4171,13 +4171,7 @@ impl App {
         self.keep_in_view(shown);
         self.bring_back_maximized(was_open);
         self.tell_selection();
-        let mut visible = [self.shown_session(), None, None, None];
-        if visible[0].is_some() && self.peek.is_none() {
-            for (slot, (g, _)) in visible.iter_mut().zip(self.group_rects()) {
-                *slot = self.visible_tab(g);
-            }
-        }
-        let polled = self.dock.poll(&self.view.theme, &visible);
+        let polled = self.poll_dock();
         self.printed |= polled.shown;
         self.behind |= polled.behind;
         // A comment whose words were read and are gone says so once the page's text is in.
@@ -35166,6 +35160,47 @@ mod tests {
         assert_eq!(
             app.clipboard, "from the agent",
             "Ctrl+V in Cellix has it too"
+        );
+    }
+
+    #[test]
+    fn a_server_waits_for_the_tick_to_draw_hidden_output() {
+        use crate::client::{Remote, Space};
+        use std::time::{Duration, Instant};
+
+        let (dir, app) = project();
+        let mut core = crate::server::Core::new(app, None);
+        let (server, client) = cellix_wire::Pipe::pair();
+        let display = cellix_wire::Display {
+            cols: 100,
+            rows: 30,
+            ..Default::default()
+        };
+        let remote = Remote::over(client, dir.path().to_owned(), display, None);
+        let mut window = Space::Remote(Box::new(remote));
+        core.connect(server).unwrap();
+        let now = Instant::now();
+        // Drain the first frame and the window's initial Chrome.
+        for n in 0..3 {
+            core.step(now + Duration::from_secs(n));
+            window.poll();
+        }
+        // The flag set by Dock::poll in output_behind_another_tab_draws_nothing.
+        // Leave a mark on the next draw so even an unnecessary layout is visible.
+        core.app_mut().behind = true;
+        core.app().say("waiting on the tick");
+        let mut grid = Grid::new(100, 30, window.background());
+        core.step(now + Duration::from_millis(2100));
+        window.poll();
+        window.draw(&mut grid);
+        assert!(!grid.text().contains("waiting on the tick"));
+        core.step(now + Duration::from_millis(2500));
+        window.poll();
+        window.draw(&mut grid);
+        assert!(
+            grid.text().contains("waiting on the tick"),
+            "{}",
+            grid.text()
         );
     }
 

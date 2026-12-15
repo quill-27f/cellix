@@ -12724,5 +12724,61 @@
     "title": "The project objective leaves room for descenders on a taller row",
     "test": "the_project_objective_has_room_below_descenders",
     "passes": true
+  },
+  {
+    "id": "server-hidden-output",
+    "title": "A single window's hidden terminal output waits for the next tick to draw",
+    "test": "a_server_waits_for_the_tick_to_draw_hidden_output",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "server-wheel-echo",
+    "title": "A wheel notch moves the page even inside the output frame interval",
+    "test": "the_wheel_moves_the_page_even_just_after_a_frame",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "terminal-first-frame",
+    "title": "The terminal presents a server frame only at the expected size",
+    "test": "the_terminal_waits_for_a_real_frame_at_its_size",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "grid-fill-wide-edges",
+    "title": "Filling rows clears both edges of split wide characters just as individual writes do",
+    "test": "filling_a_span_clears_both_wide_edges_like_individual_writes",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "icon-coverage-reuse",
+    "milestone": 16,
+    "title": "Reused icon coverage follows new colours, clipping and subpixel positions",
+    "test": "cached_icon_coverage_follows_colour_clipping_and_position",
+    "passes": true
+  },
+  {
+    "id": "panel-fill-coverage",
+    "milestone": 16,
+    "title": "Filling panel interiors in spans preserves individual rounded edge pixels",
+    "test": "solid_panel_interiors_match_the_rounded_edge_calculation",
+    "passes": true
+  },
+  {
+    "id": "broker-quiet-watch",
+    "milestone": 16,
+    "title": "The broker drains its copy of terminal output without waking the workspace",
+    "test": "broker_output_reaches_its_watcher_without_waking_the_workspace",
+    "passes": true
+  },
+  {
+    "id": "server-other-view-output",
+    "milestone": 16,
+    "title": "Output in a terminal visible in another window wakes the workspace immediately",
+    "test": "output_visible_in_only_the_other_window_is_foreground_output",
+    "passes": true
   }
 ]

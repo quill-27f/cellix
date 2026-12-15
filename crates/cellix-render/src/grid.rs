@@ -1377,10 +1377,26 @@ impl Grid {
     }
 
     pub fn fill(&mut self, rect: Rect, style: Style) {
+        let right = rect.right().min(self.width);
+        if rect.x >= right {
+            return;
+        }
+        let blank = Cell {
+            symbol: " ".into(),
+            style,
+        };
         for y in rect.y..rect.bottom().min(self.height) {
-            for x in rect.x..rect.right().min(self.width) {
-                self.put_cell(x, y, " ", style);
+            let from = self.index(rect.x, y);
+            let to = from + usize::from(right - rect.x);
+            // Only a wide character straddling an edge needs its other half
+            // cleared. Everything inside the span is being replaced together.
+            if rect.x > 0 && self.cells[from].symbol.is_empty() {
+                self.cells[from - 1].symbol = " ".into();
             }
+            if right < self.width && self.cells[to].symbol.is_empty() {
+                self.cells[to].symbol = " ".into();
+            }
+            self.cells[from..to].fill(blank.clone());
         }
     }
 
@@ -1406,6 +1422,12 @@ impl Grid {
             return x;
         }
         let max_x = max_x.min(self.width);
+        // A terminal pane writes one cell at a time. A printable ASCII
+        // byte is already one complete grapheme of exactly one column.
+        if matches!(text.as_bytes(), [b' '..=b'~']) && x < max_x {
+            self.put_cell(x, y, text, style);
+            return x + 1;
+        }
         let mut at = x;
         let text = visible(text);
         for g in text.graphemes(true) {
@@ -1646,6 +1668,31 @@ mod tests {
         g.put_str(1, 0, "x", Style::default(), 10);
         assert_eq!(g.cell(0, 0).symbol, " ");
         assert_eq!(g.cell(1, 0).symbol, "x");
+    }
+
+    #[test]
+    fn filling_a_span_clears_both_wide_edges_like_individual_writes() {
+        let style = Style::default();
+        let other = Style {
+            bold: true,
+            ..style
+        };
+        let mut original = Grid::new(8, 2, style);
+        original.put_str(0, 0, "a界bc界d", style, 8);
+        original.put_str(0, 1, "界界界界", style, 8);
+        for x in 0..=9 {
+            for w in 0..=10 {
+                let mut span = original.clone();
+                span.fill(Rect::new(x, 0, w, 3), other);
+                let mut single = original.clone();
+                for y in 0..2 {
+                    for at in x..(x + w).min(8) {
+                        single.put_cell(at, y, " ", other);
+                    }
+                }
+                assert_eq!(span, single, "x={x}, w={w}");
+            }
+        }
     }
 
     #[test]

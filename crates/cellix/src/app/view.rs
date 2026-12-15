@@ -455,6 +455,37 @@ impl App {
         self.views.sizing == self.views.current
     }
 
+    fn visible_sessions(&mut self) -> [Option<usize>; 4] {
+        let mut visible = [self.shown_session(), None, None, None];
+        if visible[0].is_some() && self.peek.is_none() {
+            for (slot, (g, _)) in visible.iter_mut().zip(self.group_rects()) {
+                *slot = self.visible_tab(g);
+            }
+        }
+        visible
+    }
+
+    /// The view that sizes the programs need not be the only one showing
+    /// them. A session's reader should wake the workspace for any viewer.
+    pub(super) fn poll_dock(&mut self) -> crate::dock::Polled {
+        let shown = self.visible_sessions();
+        if self.views.parked.is_empty() || self.dock.sessions.is_empty() {
+            return self.dock.poll(&self.view.theme, &shown);
+        }
+        let mut visible = shown.to_vec();
+        let others: Vec<_> = self
+            .views
+            .parked
+            .iter()
+            .filter(|(_, view)| view.in_front)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in others {
+            visible.extend(self.with_view(id, Self::visible_sessions));
+        }
+        self.dock.poll(&self.view.theme, &visible)
+    }
+
     /// The view that sent the last key or press, which sizes the side pane's programs.
     pub fn sizing_view(&self) -> ViewId {
         self.views.sizing

@@ -29,6 +29,8 @@ pub mod input;
 #[cfg(unix)]
 mod serve;
 #[cfg(unix)]
+pub(crate) use serve::Preparing;
+#[cfg(unix)]
 pub use serve::{Reached, connect, launch, reach, run, step_down};
 
 #[cfg(not(unix))]
@@ -45,7 +47,7 @@ pub use headless::{run_headless, start_headless};
 /// Frames a client may have unacknowledged; with this many out it's only marked as wanting
 /// one, and is drawn for as it is when an ack comes.
 const IN_FLIGHT: u64 = 3;
-/// The least time between two frames for one client, unless the second is a key's echo.
+/// The least time between two frames for one client, unless answering input.
 const FRAME_GAP: Duration = Duration::from_millis(16);
 /// The workspace's tick: the disk look, timers, what waits.
 const TICK: Duration = Duration::from_millis(500);
@@ -115,7 +117,7 @@ struct Client {
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
-    /// Its last input was a key, whose echo goes at once.
+    /// A key, press or wheel event wants its echo at once.
     echo: bool,
     last_frame: Option<Instant>,
     summary: Option<Summary>,
@@ -153,6 +155,8 @@ pub struct Core {
     /// The broker also counts legacy windows attached without the view protocol.
     showing: Option<std::sync::Arc<std::sync::Mutex<cellix_agent::route::Showing>>>,
     tick_at: Instant,
+    /// A session out of sight printed. Refresh its tab on the next tick.
+    behind: bool,
     /// The App's tick mark when its state was last kept, and frames last drawn.
     kept_mark: Option<u64>,
     drawn_mark: Option<u64>,
@@ -191,6 +195,7 @@ impl Core {
             clients: Vec::new(),
             showing: None,
             tick_at: Instant::now() + TICK,
+            behind: false,
             kept_mark: None,
             drawn_mark: None,
             alone_since: Some(Instant::now()),
@@ -302,9 +307,10 @@ impl Core {
                 self.kept_mark = Some(mark);
                 self.app.keep_now();
             }
-            changed |= self.drawn_mark != Some(mark);
+            changed |= self.behind || self.drawn_mark != Some(mark);
         }
         if changed {
+            self.behind = false;
             self.stale_all();
         }
         self.settle_quit(now);
@@ -583,14 +589,17 @@ impl Core {
                     panic!("CELLIX_SERVER_PANIC_FOR_TEST");
                 }
                 let size = self.app.with_view(view, |app| app.size());
-                let key = matches!(
+                let immediate = !matches!(
                     input,
-                    cellix_wire::Input::Key { .. } | cellix_wire::Input::Text(_)
+                    cellix_wire::Input::Mouse {
+                        kind: cellix_wire::MouseKind::Move | cellix_wire::MouseKind::Drag,
+                        ..
+                    }
                 );
                 for event in input::events(input, size) {
                     self.app.with_view(view, |app| app.handle(event));
                 }
-                self.clients[index].echo |= key;
+                self.clients[index].echo |= immediate;
             }
             ClientMsg::Resize(display) => {
                 self.clients[index]
@@ -805,7 +814,8 @@ impl Core {
         }
         changed |= self.app.with_view(sizing, App::poll);
         let (printed, behind) = self.app.take_printed();
-        changed || printed || behind
+        self.behind |= behind;
+        changed || printed
     }
 
     /// Where a quit asked in a client has got to: stopped, the server ends with its sessions;
@@ -976,7 +986,7 @@ impl Core {
             client.send(&ServerMsg::View(facts.clone()));
             client.facts = Some(facts);
         }
-        let (frame, heads) = client.sender.frame(&next, scroll, &mut client.sent)?;
+        let (frame, heads) = client.sender.frame_owned(next, scroll, &mut client.sent)?;
         let forget = client.sent.take_forget();
         let mut sent = true;
         if !forget.is_empty() {

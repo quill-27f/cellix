@@ -171,13 +171,62 @@ pub struct Reached {
     pub said: ServerMsg,
 }
 
-/// Says `hello` (a whole frame) to `root`'s server and takes its answer.
-fn greet(root: &Path, hello: &[u8]) -> io::Result<Reached> {
-    let (reader, mut writer) = connect(root)?;
+/// The first folder can load while the terminal learns its cell size. Send
+/// only the route greeting until the display is known. A reconnect to a
+/// particular runtime must always use the ordinary identity check in reach.
+pub(crate) struct Preparing {
+    root: std::path::PathBuf,
+    socket: std::thread::JoinHandle<io::Result<(UnixStream, UnixStream)>>,
+}
+
+impl Preparing {
+    pub(crate) fn start(root: &Path) -> Option<Self> {
+        let folder = root.to_path_buf();
+        let socket = std::thread::Builder::new()
+            .spawn(move || {
+                match connect(&folder) {
+                    Ok(pair) => return Ok(pair),
+                    Err(e)
+                        if !matches!(
+                            e.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        return Err(e);
+                    }
+                    Err(_) => {}
+                }
+                launch(&folder)?;
+                let started = Instant::now();
+                loop {
+                    match connect(&folder) {
+                        Err(_) if started.elapsed() < Duration::from_millis(500) => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        result => return result,
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            root: root.into(),
+            socket,
+        })
+    }
+
+    pub(crate) fn finish(self, root: &Path, hello: &[u8]) -> Option<Reached> {
+        if self.root != root {
+            return None;
+        }
+        greet(self.socket.join().ok()?.ok()?, hello).ok()
+    }
+}
+
+/// Says `hello` (a whole frame) to a connected server and takes its answer.
+fn greet((mut reader, mut writer): (UnixStream, UnixStream), hello: &[u8]) -> io::Result<Reached> {
     writer.write_all(hello)?;
     writer.flush()?;
     reader.set_read_timeout(Some(START_TIME))?;
-    let mut reader = reader;
     let answer = read_raw(&mut reader)?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -228,7 +277,7 @@ fn retire_broker(root: &Path) {
 /// and a server started in its place.
 pub fn reach(root: &Path, hello: &[u8], runtime: Option<&str>) -> io::Result<Reached> {
     let gone = || io::Error::new(io::ErrorKind::NotFound, "the workspace's server is gone");
-    match greet(root, hello) {
+    match connect(root).and_then(|pair| greet(pair, hello)) {
         Ok(reached) => return Ok(reached),
         Err(_) if runtime.is_some() => return Err(gone()),
         Err(e) if e.kind() == io::ErrorKind::InvalidData => retire_broker(root),
@@ -243,7 +292,7 @@ pub fn reach(root: &Path, hello: &[u8], runtime: Option<&str>) -> io::Result<Rea
             launch(root)?;
             launched = Some(Instant::now());
         }
-        match greet(root, hello) {
+        match connect(root).and_then(|pair| greet(pair, hello)) {
             Ok(reached) => return Ok(reached),
             Err(e) if Instant::now() > deadline => return Err(e),
             Err(_) => std::thread::sleep(Duration::from_millis(20)),

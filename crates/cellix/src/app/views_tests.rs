@@ -443,3 +443,36 @@ fn desktop_keeps_the_sheet_colours_under_a_palettes_round_corners() {
         }
     }
 }
+
+/// The window whose keys set the terminal size can have another workspace
+/// in front. A terminal visible in the second window still needs to wake it.
+#[test]
+fn output_visible_in_only_the_other_window_is_foreground_output() {
+    use std::time::{Duration, Instant};
+    let (_dir, mut app) = project(5);
+    let root = app.workspace.root().to_path_buf();
+    let script = [
+        "sh".to_string(),
+        "-c".to_string(),
+        "read go; printf 'second window\\n'; sleep 10".to_string(),
+    ];
+    app.start_session(crate::agents::SHELL.0, &script, &[], &root);
+    app.view.in_front = true;
+    let other = attach(&mut app, (130, 40));
+    app.view.in_front = false;
+    assert_eq!(app.sizing_view(), 0);
+    app.poll();
+    app.take_printed();
+    app.dock.sessions[0].write(b"go\n");
+    let started = Instant::now();
+    loop {
+        app.poll();
+        let (shown, behind) = app.take_printed();
+        assert!(!behind, "the second window shows this session");
+        if shown && draw(&mut app, other).text().contains("second window") {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

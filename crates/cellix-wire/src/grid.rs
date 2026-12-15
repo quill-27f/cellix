@@ -365,6 +365,26 @@ impl Sender {
         scroll: Option<ScrollHint>,
         sent: &mut ledger::Sent,
     ) -> Option<(Frame, Vec<BitmapHead>)> {
+        self.make_frame(std::borrow::Cow::Borrowed(next), scroll, sent)
+    }
+
+    /// Keep a freshly drawn grid as the next base without copying its cells
+    /// and paint. The caller has finished with it once the frame is made.
+    pub fn frame_owned(
+        &mut self,
+        next: Grid,
+        scroll: Option<ScrollHint>,
+        sent: &mut ledger::Sent,
+    ) -> Option<(Frame, Vec<BitmapHead>)> {
+        self.make_frame(std::borrow::Cow::Owned(next), scroll, sent)
+    }
+
+    fn make_frame(
+        &mut self,
+        next: std::borrow::Cow<'_, Grid>,
+        scroll: Option<ScrollHint>,
+        sent: &mut ledger::Sent,
+    ) -> Option<(Frame, Vec<BitmapHead>)> {
         let from_blank = self.last.is_none();
         let base = self
             .last
@@ -372,7 +392,7 @@ impl Sender {
             .unwrap_or_else(|| blank((next.width(), next.height())));
         // A whole frame moves nothing first.
         let scroll = scroll.filter(|_| !from_blank);
-        let (mut frame, heads) = encode(&base, next, scroll, sent);
+        let (mut frame, heads) = encode(&base, &next, scroll, sent);
         let unchanged = frame.base != 0
             && frame.scroll.is_none()
             && frame.runs.is_empty()
@@ -391,7 +411,7 @@ impl Sender {
         } else {
             self.seq - 1
         };
-        self.last = Some(next.clone());
+        self.last = Some(next.into_owned());
         Some((frame, heads))
     }
 

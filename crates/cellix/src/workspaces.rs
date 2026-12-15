@@ -480,11 +480,17 @@ impl Workspaces {
     }
 
     pub fn handle(&mut self, event: Event) {
+        self.dispatch(event);
+    }
+
+    /// Whether the window itself needs a frame for this input. When all it
+    /// did was forward input, the next frame comes from the workspace.
+    pub(crate) fn dispatch(&mut self, event: Event) -> bool {
         // Once the last workspace has quit there's no app to hand anything to: what came in
         // the same read as the quit, as a click's release after the press that quit, goes
         // nowhere. It went to the app in front, which was gone, and Cellix panicked.
         if self.list.is_empty() {
-            return;
+            return true;
         }
         if !self.choosing
             && self.layer.is_none()
@@ -510,7 +516,7 @@ impl Workspaces {
                         -3
                     })
                     .min(max);
-                return;
+                return true;
             }
             if !self.space().desktop() && m.y == 0 && m.x >= self.space().agents_rail() - 5 {
                 self.space_mut().run(Command::OpenWorkspace);
@@ -525,7 +531,7 @@ impl Workspaces {
                     self.space_mut().look_at_agent(&id)
                 }
             }
-            return;
+            return true;
         }
         // An app can't see the others. It's told how many there are, for the commands that
         // move between them.
@@ -546,6 +552,7 @@ impl Workspaces {
             }
             event => event,
         };
+        let mut local = true;
         match event {
             Event::Resize(width, height) => {
                 self.size = (width, height);
@@ -564,18 +571,25 @@ impl Workspaces {
             }
             Event::Mouse(mouse) => {
                 // Leaving the bar, nothing there stays lit.
+                local = self.hover.is_some() || !self.space().waiting_for_echo();
                 self.hover = None;
                 self.space_mut().handle(Event::Mouse(mouse));
             }
             Event::Key(key) if self.choosing => self.choose_key(key),
             Event::Key(key) if self.layer.is_some() => self.layer_key(key),
             _ if self.choosing => {}
-            event => self.space_mut().handle(event),
+            event => {
+                local = !self.space().waiting_for_echo();
+                self.space_mut().handle(event);
+            }
         }
+        let view = |w: &Self| (w.shown(), w.list.len(), w.layer.is_some());
+        let was = view(self);
         self.settle();
         if !self.list.is_empty() {
-            self.fit();
+            local |= self.fit();
         }
+        local || was != view(self)
     }
 
     /// What the tick can change on screen in every workspace, as one number: the bar shows

@@ -233,6 +233,8 @@ struct Leftovers {
 
 /// How each new workspace is made to look, as the terminal said, and kept up as it changes.
 struct Look {
+    #[cfg(unix)]
+    preparing: Option<crate::server::Preparing>,
     measure: Rc<dyn Measure>,
     wheel_lines: isize,
     light: Option<bool>,
@@ -269,7 +271,7 @@ impl Held {
 fn start_workspace(
     root: PathBuf,
     size: (u16, u16),
-    (look, left): (&Look, &Left),
+    (look, left): (&mut Look, &Left),
     wait: bool,
 ) -> Workspace {
     // Held by the folder's server, apart from this window: the window shows its frames, and
@@ -280,7 +282,7 @@ fn start_workspace(
     if Held::chosen() == Held::Process && !wait {
         let mut display = look.wire.clone();
         (display.cols, display.rows) = size;
-        match crate::client::Remote::connect(&root, &display, None) {
+        match crate::client::Remote::opening(&root, &display, look.preparing.take()) {
             Ok(remote) => {
                 return Workspace {
                     space: Space::Remote(Box::new(remote)),
@@ -1950,6 +1952,12 @@ pub fn run(options: Options) -> io::Result<()> {
         survey = chosen.survey;
         note = chosen.note;
     }
+    #[cfg(unix)]
+    let preparing = if !desktop && !away && !options.wait && Held::chosen() == Held::Process {
+        crate::server::Preparing::start(&root)
+    } else {
+        None
+    };
     let mut display = Display::start(&root, desktop)?;
     // A stop the loop can't see to clears the tiles the terminal hasn't taken as well.
     if let (Some(folder), Ok(mut left)) = (
@@ -1976,6 +1984,8 @@ pub fn run(options: Options) -> io::Result<()> {
         1
     };
     let look = Rc::new(std::cell::RefCell::new(Look {
+        #[cfg(unix)]
+        preparing,
         measure: display.measure(),
         wheel_lines,
         light: display.light,
@@ -2032,7 +2042,12 @@ pub fn run(options: Options) -> io::Result<()> {
     };
     let starting = (look.clone(), left.clone());
     let start = Box::new(move |root: PathBuf, size: (u16, u16)| {
-        start_workspace(root, size, (&starting.0.borrow(), &starting.1), wait)
+        start_workspace(
+            root,
+            size,
+            (&mut starting.0.borrow_mut(), &starting.1),
+            wait,
+        )
     });
     let mut spaces = Workspaces::new(
         display.grid_size(size()?),
@@ -2514,6 +2529,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 spaces
                     .space_mut()
                     .set_terminal_clipboard(display.paste_events && desktop);
+                let mut local =
+                    desktop || came_back || left || !messages.is_empty() || batch.is_empty();
                 for (kind, body) in messages {
                     if kind == Msg::Transfer {
                         spaces.space_mut().transfer_message(&body);
@@ -2614,7 +2631,7 @@ pub fn run(options: Options) -> io::Result<()> {
                                 Some(row) => on_the_foot(event, rows, row, &foot),
                                 None => event,
                             };
-                            spaces.handle(on_the_grid(event, (cols, rows)));
+                            local |= spaces.dispatch(on_the_grid(event, (cols, rows)));
                             if desktop_quit.pending_keep.is_some() {
                                 desktop_quit.sync(&mut out, &mut spaces)?;
                                 if spaces.quit {
@@ -2673,8 +2690,10 @@ pub fn run(options: Options) -> io::Result<()> {
                 if let Some(prof) = &mut prof {
                     prof.took(Phase::Events, started.elapsed());
                 }
-                redraw = true;
+                // Keep the cause until the frame is drawn, including an
+                // echo that arrives on a later trip round the loop.
                 causes.add(Cause::Input);
+                redraw |= local || shown.is_none();
             }
             // On its time whatever comes in: with every pointer move reported, a hand on the
             // mouse used to hold the tick off, and with it the look at the disk. And with a

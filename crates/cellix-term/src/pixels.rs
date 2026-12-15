@@ -154,6 +154,8 @@ pub enum Placement {
 /// by reference, so only new content crosses the wire.
 pub struct PixelBackend<R> {
     rasterizer: R,
+    // Each tile is a separate zlib stream, with the same scratch space.
+    compressor: Option<ZlibEncoder<Vec<u8>>>,
     placement: Placement,
     tiles: HashMap<u64, Tile>,
     /// What's showing in each row, band by band.
@@ -202,16 +204,11 @@ fn place_number(y: u16, band: usize) -> usize {
     y as usize + 1 + band * BAND_PLACEMENTS
 }
 
-fn zlib(data: &[u8]) -> Vec<u8> {
-    let mut z = ZlibEncoder::new(Vec::with_capacity(data.len() / 8), Compression::fast());
-    z.write_all(data).expect("writing to a Vec");
-    z.finish().expect("writing to a Vec")
-}
-
 impl<R: Rasterizer> PixelBackend<R> {
     pub fn new(rasterizer: R, placement: Placement, quota: usize) -> Self {
         Self {
             rasterizer,
+            compressor: None,
             placement,
             tiles: HashMap::new(),
             shown: Vec::new(),
@@ -333,7 +330,7 @@ impl<R: Rasterizer> PixelBackend<R> {
         out.extend_from_slice(if wrap { b"\x1b\x1b\\\x1b\\" } else { b"\x1b\\" });
     }
 
-    fn transmit(&self, out: &mut Vec<u8>, id: u32, image: &Image) {
+    fn transmit(&mut self, out: &mut Vec<u8>, id: u32, image: &Image) {
         // A terminal on this machine reads the pixels from a file and deletes it, so only the
         // file's name is written, and nothing is compressed: it reads them from memory.
         if let Some(path) = self
@@ -348,7 +345,13 @@ impl<R: Rasterizer> PixelBackend<R> {
             self.apc(out, &control, payload(&path).as_bytes());
             return;
         }
-        let b64 = base64::engine::general_purpose::STANDARD.encode(zlib(&image.rgb));
+        let buffer = || Vec::with_capacity(image.rgb.len() / 8);
+        let z = self
+            .compressor
+            .get_or_insert_with(|| ZlibEncoder::new(buffer(), Compression::fast()));
+        z.write_all(&image.rgb).expect("writing to a Vec");
+        let tile = z.reset(buffer()).expect("writing to a Vec");
+        let b64 = base64::engine::general_purpose::STANDARD.encode(tile);
         let chunks: Vec<&[u8]> = b64.as_bytes().chunks(CHUNK).collect();
         for (i, chunk) in chunks.iter().enumerate() {
             let more = u8::from(i + 1 < chunks.len());
@@ -442,7 +445,7 @@ impl<R: Rasterizer> PixelBackend<R> {
                 line.extend_from_slice(&[color.0, color.1, color.2]);
             }
         };
-        let mut rgb = Vec::new();
+        let mut rgb = Vec::with_capacity(width * image.height * 3);
         // Past the row's end: the frame's colour where the grid says what that is, so a sheet
         // that ends at the grid's edge ends there and the window's padding stays the frame's.
         let beyond = grid.edge.unwrap_or(last.style.bg);

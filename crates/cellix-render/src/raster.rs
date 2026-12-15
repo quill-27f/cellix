@@ -341,6 +341,7 @@ pub struct SoftwareRasterizer {
     /// own, unless Cellix lays out rows taller than the terminal's line: then it's that line.
     type_row: usize,
     masks: HashMap<GlyphKey, Mask>,
+    icons: IconMasks,
     /// Glyphs with colours of their own, such as emoji, as pixels with those colours.
     painted: HashMap<GlyphKey, Painted>,
     text: HashMap<TextKey, Rc<TextMask>>,
@@ -364,6 +365,7 @@ impl SoftwareRasterizer {
             cell: (cell_width, cell_height),
             type_row: cell_height,
             masks: HashMap::new(),
+            icons: IconMasks::default(),
             painted: HashMap::new(),
             text: HashMap::new(),
         })
@@ -679,7 +681,7 @@ impl SoftwareRasterizer {
                 // An icon is the size it is on the terminal's own line, in the middle of
                 // where a taller row puts it.
                 let (left, top, side) = square(bounds);
-                target.icon(*icon, left, top, side, *color);
+                target.icon(&mut self.icons, *icon, left, top, side, *color);
             }
             Paint::Monogram {
                 bounds,
@@ -688,7 +690,7 @@ impl SoftwareRasterizer {
                 ground,
             } => {
                 let (left, top, side) = square(bounds);
-                target.icon(Icon::Program, left, top, side, *color);
+                target.icon(&mut self.icons, Icon::Program, left, top, side, *color);
                 let font = Font {
                     bold: true,
                     size: (bounds.h * MONOGRAM_SIZE / UNIT) as u8,
@@ -803,6 +805,7 @@ fn caret_color(grid: &Grid) -> Rgb {
     grid.cell(x.min(grid.width().saturating_sub(1)), y).style.fg
 }
 
+#[derive(Clone, Copy)]
 struct Shape {
     x: f32,
     y: f32,
@@ -899,8 +902,37 @@ impl Target<'_> {
         let y0 = ((s.y - above).floor() as i32).max(self.top);
         let y1 = ((s.y + s.h + reach).ceil() as i32).min(self.top + self.height as i32);
         let stroke = (row / 30.0).max(1.0);
+        // A wide panel has many pixels well inside every edge. Across
+        // this span neither a stroke nor a rounded corner can reach, so
+        // the fill is opaque. Keep the distance test on all four edges.
+        let margin = stroke + 1.0;
+        let inset = s.radius.max(margin);
+        let x0 = x0.max(0);
+        let x1 = x1.min(self.width as i32);
+        let inner = (s.x + inset).ceil() as i32;
+        let end = (s.x + s.w - inset).floor() as i32;
         for y in y0..y1 {
-            for x in x0..x1 {
+            let from = inner.max(x0);
+            let to = end.min(x1);
+            let middle =
+                from < to && y as f32 >= s.y + margin && y as f32 + 1.0 <= s.y + s.h - margin;
+            let (left, right) = if middle {
+                if let Some(Rgb(r, g, b)) = fill {
+                    let row = (y - self.top) as usize * self.width;
+                    let span = row + from as usize..row + to as usize;
+                    self.rgb[span.start * 3..span.end * 3]
+                        .as_chunks_mut::<3>()
+                        .0
+                        .fill([r, g, b]);
+                    if let Some(coverage) = &mut self.alpha {
+                        coverage[span].fill(255);
+                    }
+                }
+                (from, to)
+            } else {
+                (x1, x1)
+            };
+            for x in (x0..left).chain(right..x1) {
                 let d = rounded_distance(&s, x as f32 + 0.5, y as f32 + 0.5);
                 if shadow && d > 0.0 && y as f32 + 0.5 > s.y + s.radius {
                     let fade = (1.0 - d / reach).clamp(0.0, 1.0);
@@ -1051,27 +1083,105 @@ impl Target<'_> {
         }
     }
 
-    fn icon(&mut self, icon: Icon, left: f32, top: f32, side: f32, color: Rgb) {
-        // Five by five keeps thin curved strokes smooth, and tiles only draw this once.
-        const SAMPLES: usize = 5;
+    fn icon(
+        &mut self,
+        masks: &mut IconMasks,
+        icon: Icon,
+        left: f32,
+        top: f32,
+        side: f32,
+        color: Rgb,
+    ) {
+        let x0 = (left.floor() as i32).max(0);
+        let x1 = ((left + side).ceil() as i32).min(self.width as i32);
         let y0 = (top.floor() as i32).max(self.top);
         let y1 = ((top + side).ceil() as i32).min(self.top + self.height as i32);
-        for y in y0..y1 {
-            for x in left.floor() as i32..(left + side).ceil() as i32 {
-                let mut hits = 0;
-                for sy in 0..SAMPLES {
-                    for sx in 0..SAMPLES {
-                        let u = (x as f32 + (sx as f32 + 0.5) / SAMPLES as f32 - left) / side;
-                        let v = (y as f32 + (sy as f32 + 0.5) / SAMPLES as f32 - top) / side;
-                        if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) && inked(icon, u, v) {
-                            hits += 1;
-                        }
-                    }
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let bounds = (x0, y0, x1, y1);
+        let key = IconKey::Paint(icon, left.to_bits(), top.to_bits(), side.to_bits(), bounds);
+        masks.draw(
+            key,
+            ((x1 - x0) as usize, (y1 - y0) as usize),
+            |x, y| {
+                coverage::<5>(
+                    icon,
+                    x0 as f32 + x as f32,
+                    y0 as f32 + y as f32,
+                    left,
+                    top,
+                    side,
+                )
+            },
+            |x, y, alpha| self.blend(x0 + x as i32, y0 + y as i32, color, alpha),
+        );
+    }
+}
+
+/// A terminal printing beside an icon makes a new row tile, but the
+/// icon's coverage is unchanged. Keep only the coverage so the colours,
+/// background and Desktop's transparent layers can change independently.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+enum IconKey {
+    Paint(Icon, u32, u32, u32, (i32, i32, i32, i32)),
+    Piece(char, usize),
+}
+
+#[derive(Default)]
+struct IconMasks(HashMap<IconKey, Box<[u8]>>);
+
+impl IconMasks {
+    fn draw(
+        &mut self,
+        key: IconKey,
+        (width, height): (usize, usize),
+        sample: impl Fn(usize, usize) -> u8,
+        mut draw: impl FnMut(usize, usize, u8),
+    ) {
+        // At most 2 MiB of coverage. Large or unusual sizes can draw directly.
+        if width.saturating_mul(height) > 4096 {
+            for y in 0..height {
+                for x in 0..width {
+                    draw(x, y, sample(x, y));
                 }
-                self.blend(x, y, color, (hits * 255 / (SAMPLES * SAMPLES)) as u8);
+            }
+            return;
+        }
+        if self.0.len() >= 512 && !self.0.contains_key(&key) {
+            self.0.clear();
+        }
+        let mask = self.0.entry(key).or_insert_with(|| {
+            let mut mask = vec![0; width * height];
+            for (y, row) in mask.chunks_exact_mut(width).enumerate() {
+                for (x, alpha) in row.iter_mut().enumerate() {
+                    *alpha = sample(x, y);
+                }
+            }
+            mask.into_boxed_slice()
+        });
+        for (y, row) in mask.chunks_exact(width).enumerate() {
+            for (x, &alpha) in row.iter().enumerate() {
+                if alpha != 0 {
+                    draw(x, y, alpha);
+                }
             }
         }
     }
+}
+
+fn coverage<const N: usize>(icon: Icon, x: f32, y: f32, left: f32, top: f32, side: f32) -> u8 {
+    let mut hits = 0;
+    for sy in 0..N {
+        for sx in 0..N {
+            let u = (x + (sx as f32 + 0.5) / N as f32 - left) / side;
+            let v = (y + (sy as f32 + 0.5) / N as f32 - top) / side;
+            if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) && inked(icon, u, v) {
+                hits += 1;
+            }
+        }
+    }
+    (hits * 255 / (N * N)) as u8
 }
 
 /// Whether a cell holds box-drawing or a block element, which join across rows.
@@ -1124,42 +1234,31 @@ fn draw_icon(
     rgb: &mut [u8],
     stride: usize,
     left: usize,
-    cell: (usize, usize),
-    line: usize,
+    (cell, line): ((usize, usize), usize),
+    masks: &mut IconMasks,
     piece: Piece,
     fg: Rgb,
 ) {
-    const SAMPLES: usize = 4;
     let (cw, ch) = cell;
     let (full_w, full_h) = (cw * piece.width as usize, ch * piece.height as usize);
     // As for Paint::Icon, size from the scaled line and centre in the row.
     let side = full_w.min(line * piece.height as usize) as f32 * 0.94;
     let (off_x, off_y) = ((full_w as f32 - side) / 2.0, (full_h as f32 - side) / 2.0);
-    for y in 0..ch {
-        for x in 0..cw {
-            let mut hits = 0;
-            for sy in 0..SAMPLES {
-                for sx in 0..SAMPLES {
-                    let px = (piece.column as usize * cw + x) as f32
-                        + (sx as f32 + 0.5) / SAMPLES as f32;
-                    let py =
-                        (piece.row as usize * ch + y) as f32 + (sy as f32 + 0.5) / SAMPLES as f32;
-                    let (u, v) = ((px - off_x) / side, (py - off_y) / side);
-                    if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) && inked(piece.icon, u, v)
-                    {
-                        hits += 1;
-                    }
-                }
-            }
-            if hits > 0 {
-                let alpha = (hits * 255 / (SAMPLES * SAMPLES)) as u8;
-                let at = (y * stride + left + x) * 3;
-                rgb[at] = blend(fg.0, rgb[at], alpha);
-                rgb[at + 1] = blend(fg.1, rgb[at + 1], alpha);
-                rgb[at + 2] = blend(fg.2, rgb[at + 2], alpha);
-            }
-        }
-    }
+    masks.draw(
+        IconKey::Piece(piece.symbol(), line),
+        cell,
+        |x, y| {
+            let px = (piece.column as usize * cw + x) as f32;
+            let py = (piece.row as usize * ch + y) as f32;
+            coverage::<4>(piece.icon, px, py, off_x, off_y, side)
+        },
+        |x, y, alpha| {
+            let at = (y * stride + left + x) * 3;
+            rgb[at] = blend(fg.0, rgb[at], alpha);
+            rgb[at + 1] = blend(fg.1, rgb[at + 1], alpha);
+            rgb[at + 2] = blend(fg.2, rgb[at + 2], alpha);
+        },
+    );
 }
 
 fn blend(fg: u8, bg: u8, alpha: u8) -> u8 {
@@ -1193,8 +1292,17 @@ impl SoftwareRasterizer {
         let width = cw * cells.len();
         let mut rgb = vec![0; width * ch * 3];
         // Backgrounds first: a wide glyph runs into the next cell, whose colour would cut it.
-        for (i, cell) in cells.iter().enumerate() {
-            fill(&mut rgb, width, i * cw, 0, cw, ch, cell.style.bg);
+        // Every scanline begins with the same backgrounds. Build one and
+        // copy it down before adding glyphs and paint.
+        if width > 0 && ch > 0 {
+            let (line, below) = rgb.split_at_mut(width * 3);
+            for (part, cell) in line.chunks_exact_mut(cw * 3).zip(cells) {
+                let Rgb(r, g, b) = cell.style.bg;
+                part.as_chunks_mut::<3>().0.fill([r, g, b]);
+            }
+            for row in below.chunks_exact_mut(width * 3) {
+                row.copy_from_slice(line);
+            }
         }
         for (i, cell) in cells.iter().enumerate() {
             let fg = cell.style.fg;
@@ -1207,7 +1315,15 @@ impl SoftwareRasterizer {
                 continue;
             }
             if let Some(piece) = Piece::decode(&cell.symbol) {
-                draw_icon(&mut rgb, width, i * cw, (cw, ch), self.type_row, piece, fg);
+                draw_icon(
+                    &mut rgb,
+                    width,
+                    i * cw,
+                    ((cw, ch), self.type_row),
+                    &mut self.icons,
+                    piece,
+                    fg,
+                );
                 continue;
             }
             let key = GlyphKey {
@@ -1383,6 +1499,65 @@ mod tests {
         let image = r.row(&grid, 0);
         assert_eq!((image.width, image.height), (80, 20));
         assert_eq!(image.rgb.len(), 80 * 20 * 3);
+    }
+
+    #[test]
+    fn solid_panel_interiors_match_the_rounded_edge_calculation() {
+        for radius in [0., 4.3, 13.] {
+            for x in [-9.7, 0., 3.2, 72.5] {
+                let shape = Shape {
+                    x,
+                    y: 1.4,
+                    w: 70.7,
+                    h: 26.3,
+                    radius,
+                };
+                let mut rgb = vec![0; 80 * 30 * 3];
+                let mut alpha = vec![0; 80 * 30];
+                let white = Rgb(255, 255, 255);
+                let mut target = Target {
+                    rgb: &mut rgb,
+                    alpha: Some(&mut alpha),
+                    width: 80,
+                    height: 30,
+                    top: 0,
+                };
+                target.panel(shape, (Some(white), Some(Rgb(0, 0, 0))), false, false, 36.);
+                for (i, &coverage) in alpha.iter().enumerate() {
+                    let d = rounded_distance(&shape, (i % 80) as f32 + 0.5, (i / 80) as f32 + 0.5);
+                    let inside = ((0.5 - d) * 255.).clamp(0., 255.) as u8;
+                    let edge = ((0.5 - (d + 0.6).abs() + 0.6) * 255.).clamp(0., 255.) as u8;
+                    assert_eq!(coverage, blend(255, inside, edge));
+                    assert_eq!(rgb[i * 3], blend(0, inside, edge));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cached_icon_coverage_follows_colour_clipping_and_position() {
+        let mut r = rasterizer().unwrap();
+        let mut fresh = rasterizer().unwrap();
+        for x in [2.17, 2.17, 2.23, -0.5] {
+            for fg in [Rgb(220, 100, 40), Rgb(40, 100, 220)] {
+                let mut grid = Grid::new(9, 2, style());
+                grid.put_icon(5, 0, Icon::Files, (3, 2), Style { fg, ..style() });
+                grid.paint.push(Paint::Icon {
+                    bounds: Bounds::cells(x, 0.4, 2.0, 1.2),
+                    icon: Icon::Program,
+                    color: fg,
+                });
+                for y in 0..2 {
+                    fresh.icons.0.clear();
+                    let expected = fresh.row(&grid, y);
+                    assert_eq!(r.row(&grid, y), expected);
+                    assert_eq!(r.row(&grid, y), expected);
+                    let (_, alpha) = r.overlay(&grid, y, &[&grid.paint[0]], false);
+                    assert!(alpha.iter().any(|&a| a > 0));
+                }
+            }
+        }
+        assert_eq!(r.icons.0.len(), 6 + 3 * 2);
     }
 
     /// Compare the ink seen on screen with the pixels of the same badge before its cutout.
@@ -2104,6 +2279,7 @@ mod tests {
             cell: (10, 20),
             type_row: 20,
             masks: HashMap::new(),
+            icons: IconMasks::default(),
             painted: HashMap::new(),
             text: HashMap::new(),
         };

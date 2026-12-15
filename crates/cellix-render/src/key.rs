@@ -23,7 +23,13 @@ pub fn band_key(grid: &Grid, y: u16, (from, to): (u16, u16)) -> u64 {
 pub fn band_key_before(grid: &Grid, y: u16, (from, to): (u16, u16), cut: Option<usize>) -> u64 {
     let mut hasher = DefaultHasher::new();
     (from, to).hash(&mut hasher);
-    grid.row(y)[from as usize..to as usize].hash(&mut hasher);
+    // A blank stretch in a pane can be most of a row. Its length and
+    // one cell identify the entire stretch, including its style.
+    let cells = &grid.row(y)[from as usize..to as usize];
+    for run in cells.chunk_by(|a, b| a == b) {
+        run.len().hash(&mut hasher);
+        run[0].hash(&mut hasher);
+    }
     // The band at the row's end runs on past it in this colour.
     if to == grid.width() {
         grid.edge.hash(&mut hasher);
