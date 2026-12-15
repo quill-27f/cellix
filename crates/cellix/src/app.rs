@@ -5940,7 +5940,18 @@ impl App {
                 let at = (left, cell.y, wide);
                 measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.view.measure.as_ref());
             }
-            let color = if on && accent {
+            // With no tab to say so, the icon does.
+            let waiting = match command {
+                Command::ListAgents => self.needing_you() > 0,
+                Command::ShowComments => self.dock.comment_count.get() > 0 && !on,
+                _ => false,
+            };
+            // There isn't room between the robot's antenna and the header
+            // rule for a separate dot. The icon itself carries the alert
+            // colour, including on the cell tier.
+            let color = if waiting {
+                theme.attention
+            } else if on && accent {
                 theme.accent
             } else if on || hovered {
                 theme.text.fg
@@ -5948,18 +5959,6 @@ impl App {
                 theme.activity.fg
             };
             toolbar::draw_icon(grid, (icon, ACTION_ICON), cell, color, ground);
-            // With no tab to say so, the icon does.
-            let waiting = match command {
-                Command::ListAgents => self.needing_you() > 0,
-                Command::ShowComments => self.dock.comment_count.get() > 0 && !on,
-                _ => false,
-            };
-            if waiting {
-                // Anchor the badge to the icon's shoulder, independent of hit width.
-                let middle = cell.x as f32 + cell.w as f32 / 2.0;
-                let dot = Bounds::cells(middle + 0.3, cell.y as f32 + 0.07, 0.7, 0.35);
-                grid.panel(dot, 22, Some(theme.attention), None);
-            }
         }
     }
 
@@ -14599,7 +14598,7 @@ impl App {
 
     /// Makes the inbox's asks square with who is asking: one for each agent or tab that is,
     /// and none for one that has gone on, ended or closed. The bell, the bar, the tile and the
-    /// Agents icon's dot then count one list.
+    /// Agents icon's alert then count one list.
     fn square_asks(&mut self) {
         for (key, agent, detail) in self.asks_not_noted() {
             let generic = detail.is_empty() || detail == "Needs your attention";

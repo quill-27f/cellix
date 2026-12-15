@@ -12703,5 +12703,12 @@
     "title": "Discard refuses a file or parent replaced by a symlink",
     "test": "discard_does_not_follow_a_replaced_file_or_folder",
     "passes": true
+  },
+  {
+    "id": "pane-agent-alert",
+    "milestone": 16,
+    "title": "The Agents icon shows a waiting question until the person answers",
+    "test": "the_agents_icon_signals_a_waiting_question_without_covering_its_antenna",
+    "passes": true
   }
 ]

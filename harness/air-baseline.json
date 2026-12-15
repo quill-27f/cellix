@@ -142,9 +142,6 @@
     "'onsumer.' left of a line": 1,
     "'onsumer.' right of a line": 2
   },
-  "108-program-asks-agents": {
-    "'◍ ◎' below a line": 4
-  },
   "109-problem-ask": {
     "'Ask Agent' above a line": 2
   },
@@ -381,18 +378,6 @@
     "'Integrations' above a line": 5,
     "'Search settings' above a line": 4
   },
-  "170-agent-asks": {
-    "'◍ ◎' below a line": 4
-  },
-  "170-agent-asks-full": {
-    "'◍ ◎' below a line": 4
-  },
-  "170-agent-asks-light": {
-    "'◍ ◎' below a line": 4
-  },
-  "170-agent-asks-narrow": {
-    "'◍ ◎' below a line": 4
-  },
   "170-todo-dialog-narrow-light": {
     "'Delete' right of a line": 0,
     "'▾' left of a line": 0
@@ -577,9 +562,6 @@
     "'Ctrl+Alt+Shift+L' below a line": 5,
     "'Right' above a line": 4
   },
-  "253-acp-asking": {
-    "'◍ ◎' below a line": 4
-  },
   "253-acp-edit-agent": {
     "'Command' above a line": 5,
     "'Cursor CLI cursor-agent' above a line": 4,
@@ -745,11 +727,7 @@
     "'/// Returned when the q' left of a line": 4
   },
   "300-plan-run-on": {
-    "'▪ PLAN.md' right of a line": 7,
-    "'◍ ◎' below a line": 4
-  },
-  "301-plan-run-on-menu": {
-    "'◍ ◎' below a line": 4
+    "'▪ PLAN.md' right of a line": 7
   },
   "303-agent-on-machine-menu": {
     "'Ed' left of a line": 4,
@@ -765,7 +743,6 @@
     "'▪ .gitignore' above a line": 5
   },
   "310-plan-steps-fan-out": {
-    "'◍ ◎' below a line": 4,
     "ink at 576x224 right of a line": 7
   },
   "311-manage-harness-plan-steps": {
@@ -776,12 +753,6 @@
   },
   "313-agent-worktree-branch": {
     "'return sum(i.price for i in items)' right of a line": 2
-  },
-  "316-agent-clash-bar": {
-    "'◍ ◎' below a line": 4
-  },
-  "317-agent-clash-row": {
-    "'◍ ◎' below a line": 4
   },
   "32-hover-toolbar": {
     "'•' right of a line": 0
@@ -1194,26 +1165,21 @@
     "ink at 1248x800 below a line": 6
   },
   "51-agent-copilot-asks": {
-    "'◍ ◎' below a line": 4,
     "ink at 1248x800 below a line": 6,
     "ink at 576x224 right of a line": 0
   },
   "51-agent-kiro": {
-    "'◍ ◎' below a line": 4,
     "ink at 1248x800 below a line": 6
   },
   "51-agent-kiro-asks": {
-    "'◍ ◎' below a line": 4,
     "ink at 1248x800 below a line": 6,
     "ink at 576x224 right of a line": 0
   },
   "51-agent-kiro-asks-light": {
-    "'◍ ◎' below a line": 4,
     "ink at 1248x800 below a line": 6,
     "ink at 576x224 right of a line": 0
   },
   "51-agent-kiro-light": {
-    "'◍ ◎' below a line": 4,
     "ink at 1248x800 below a line": 6
   },
   "51-agent-list": {
@@ -1872,32 +1838,14 @@
     "ink at 1344x864 below a line": 0,
     "ink at 992x864 below a line": 0
   },
-  "m1-agent-tab-asking": {
-    "'◍ ◎' below a line": 4
-  },
   "m1-agent-tab-rename-caret": {
     "'pricing page' above a line": 4
-  },
-  "m1-agents-in-terminals": {
-    "'◍ ◎' below a line": 4
-  },
-  "m1-agents-in-terminals-list": {
-    "'◍ ◎' below a line": 4
   },
   "m1-prompt-keys-reopened": {
     "'> go on' left of a line": 4
   },
   "m1-prompt-keys-typed": {
     "'> fix the queue' left of a line": 4
-  },
-  "m2-agents-urgency": {
-    "'◍ ◎' below a line": 4
-  },
-  "m2-agents-urgency-hover": {
-    "'◍ ◎' below a line": 4
-  },
-  "m2-agents-urgency-light": {
-    "'◍ ◎' below a line": 4
   },
   "q6-ask-markdown-narrow": {
     "'roma sfm a oersm arty' left of a line": 1,

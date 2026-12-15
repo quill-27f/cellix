@@ -4491,3 +4491,8 @@ given out, which Doing then lists one after the other.
 - The workspace keeps the conversation, file references and inline reviews when a window leaves. Desktop draws the tool cards, input and buttons alongside the editor. Keep and Discard use the writes Cellix made. Discard refuses later edits, dirty buffers and replaced links, and saves a recoverable copy of a newly created file.
 - The chip test initially matched a tab with the same name. It now checks the actual chip row and the pending prompt. All 21 ACP tests passed against the stand-in. Real adapters remain untested.
 - The ten terminal scenes include adding a file and allowing a real edit. The tour restores its sample after the edit. Review of the Desktop scenes led to clearer checkmarks, button baselines and a one-line explanation. The shared toolbar still crowds the robot’s antenna with its red dot. Fix that next, then check Settings and the release measurements.
+
+## 2026-12-15 · Give the toolbar alert room
+
+- The alert sat 4 px under the header and touched the robot’s antenna. Agents and Comments now show the alert colour on the icon. The status words, tab mark and count remain. Removed the overlapping dot’s 22 exceptions from the air baseline.
+- A real ACP question failed the new test before the change. The icon now lights and clears when the person answers. Desktop’s question scene passed air. The full tour, Settings and performance checks remain.

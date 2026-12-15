@@ -1619,7 +1619,7 @@ tab's mark is once it stopped (it had none beside chips that each had one), and 
 a tab would have none, idle or empty, where it had a dark dot and a ring no tab has; with no
 mark its name has the chip's padding before it. The status bar's "An agent needs you" has the
 same dot at the same size, where a dot half that size stood. What it says is the most urgent
-thing any of its tabs says, and the badge on the Agents icon and the status bar count the same
+thing any of its tabs says, and the Agents icon's alert and the status bar count the same
 way: a tab asking stood beside a tile that said "done just now" once another agent's news from
 the same process had taken the asking one's place among the agents (`App::needing_you`). What
 waits in a workspace's Inbox and no tab's mark shows, an agent's answer to a comment, gives its
@@ -3885,8 +3885,12 @@ name, in one shape, naming the other ("Wants port 3000, which Claude Code holds"
 3000, which Codex wants"; an ask outranks it there). It leaves the inbox once the look no longer
 finds it. Elsewhere than macOS and Linux nothing is looked at.
 
+The Agents and Comments toolbar icons use the alert colour themselves when attention is due.
+A separate dot above the icon crowded the header rule and covered the robot's antenna. The tab
+mark, the status bar's words and the count remain visible cues.
+
 **One count of what needs the person** (to-do 65). Each workspace's inbox is the one list every
-count reads: the status bar's "An agent needs you (n)", the Agents icon's dot, the workspace's
+count reads: the status bar's "An agent needs you (n)", the Agents icon's alert, the workspace's
 tile, the bell and the Notifications tab. The bell said 2 beside a bar that said 1 and a tab that
 said 3, each having worked out its own. An agent's ask is in the inbox for as long as its news
 says it asks and it has a tab here: `App::square_asks`, on every poll, notes one for each agent or
@@ -3904,7 +3908,7 @@ Notifications tab count and list both, Compass's from `Compass::listed`, read on
 workspace in front, since each window's Compass reads every project; Compass's rows aren't put
 in any workspace's own list, so nothing tells them twice or lets them go but answering them.
 The bar's two items each count a part and say whose it is: "An agent needs you (1)" and
-"Compass · 3 need you", the bell their sum. The workspace's tile and the Agents icon's dot stay
+"Compass · 3 need you", the bell their sum. The workspace's tile and the Agents icon's alert stay
 the agents' and tabs' there, as they say what a workspace is doing rather than count. Beside the
 bar's "3 need you" the bell had said nothing while Notifications claimed "what needs you first"
 (the release review of 0.36.0); having the bar count only the agents' would have taken "needs
@@ -4556,7 +4560,7 @@ running outside Cellix, in another terminal, isn't listed, whether its hooks rep
 the folder (`lsof`) found it, idle, working or asking alike (the user's choice, 19 November 2026,
 after "There are idle agents session list in the agents tab but they are not actionable. Seeing
 that list is not useful"). Nor is it counted where the list's agents are: the status bar's "An
-agent needs you", the Agents icon's dot, the workspace's tile, and the bell and the
+agent needs you", the Agents icon's alert, the workspace's tile, and the bell and the
 notifications it gives, which its news doesn't reach. It still hears about comments, as the agent
 working on this project outside the pane (`Agents::outside`).
 

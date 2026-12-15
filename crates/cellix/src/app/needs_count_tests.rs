@@ -1,6 +1,6 @@
 //! What needs the person is counted once, from one list, and every place that says how many
 //! reads it: the status bar's "An agent needs you", the bell, the Notifications tab, the
-//! workspace's tile and the Agents icon's dot (to-do 65). The bell said 2 beside a bar that
+//! workspace's tile and the Agents icon's alert (to-do 65). The bell said 2 beside a bar that
 //! said 1, and Notifications 3, each having worked its own count out.
 
 use cellix_agent::{AgentEvent, AgentState, Request};

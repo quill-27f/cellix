@@ -484,3 +484,26 @@ fn the_acp_conversation_and_its_review_survive_a_view_leaving() {
         assert!(grid.text().contains("Discard"), "{}", grid.text());
     }
 }
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
+fn the_agents_icon_signals_a_waiting_question_without_covering_its_antenna() {
+    #[cfg(unix)]
+    {
+        use cellix_render::{Icon, Paint};
+        let (_dir, mut app) = project();
+        start(&mut app);
+        send(&mut app, "edit notes");
+        let question = until_shown(&mut app, "Always Allow");
+        let attention = app.view.theme.attention;
+        let lit = |grid: &Grid| {
+            grid.paint_on_row(0)
+                .any(|p| matches!(p,Paint::Icon{icon:Icon::Agents,color,..} if *color == attention))
+        };
+        assert!(lit(&question));
+        let (x, y) = place_of(&question, "Deny");
+        press(&mut app, x, y);
+        until_shown(&mut app, "Not allowed, so I left it.");
+        assert!(!lit(&screen(&app)));
+    }
+}
