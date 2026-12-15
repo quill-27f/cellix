@@ -4463,3 +4463,9 @@ given out, which Doing then lists one after the other.
 
 - The grid describes editor and side pane tabs, menus and their rows, the palette, dialogs, tooltips, list rows, scrollbars, dividers, images and status items. A divider with no ink of its own still has a hit area.
 - Verified that a menu item keeps its identity on hover and its menu stays in one window, while a shared save question includes its buttons on both grids. All 32 focused tests passed. These tags leave the drawing unchanged. Next is Desktop’s native drawing and the Motion setting on the wire.
+
+## 2026-12-15 · Draw controls and their feedback in Desktop
+
+- Desktop now interleaves native shapes and shadows with cached runs of the server’s text. A press or hover responds before the server replies. Menus fade in over 100 ms. Turning Motion off in one window reaches both clients in the new test. Protocol 1.2 replays the original 1.1 fixture too.
+- The first palette image had square patches behind its rounded corners and only 4 px under the search hint. A regression failed on the changed corner colours. Keeping the sheet’s original ground fixed it. The field now has 11 px above and 10 below, and the selected row has 12 and 9.
+- The raster comparison and 17 focused Desktop tests passed. Reviewed seven scenes and four retakes. Air passed after accepting four marks on code behind a menu and one within the letters of GET STARTED. The review found an empty strip where the terminal draws the Agents list. Address that next, then the native browser. The full tour and performance comparison remain.

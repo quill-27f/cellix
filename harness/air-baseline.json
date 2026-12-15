@@ -1828,20 +1828,6 @@
     "ink at 512x1504 right of a line": 0,
     "ink at 640x544 right of a line": 0
   },
-  "desktop-agents": {
-    "ink at 1440x1120 above a line": 7,
-    "ink at 1440x1120 below a line": 6,
-    "ink at 1440x256 above a line": 7,
-    "ink at 1440x256 below a line": 6,
-    "ink at 1440x576 below a line": 6,
-    "ink at 1440x608 above a line": 7,
-    "ink at 1440x832 below a line": 6,
-    "ink at 1440x864 above a line": 7,
-    "ink at 1536x1120 above a line": 7,
-    "ink at 1536x256 above a line": 7,
-    "ink at 1536x608 above a line": 7,
-    "ink at 1536x864 above a line": 7
-  },
   "desktop-close": {
     "ink at 1184x448 above a line": 4,
     "ink at 1312x416 above a line": 3,
@@ -1853,6 +1839,15 @@
   "desktop-launcher": {
     "ink at 864x192 right of a line": 0,
     "ink at 928x256 above a line": 1
+  },
+  "desktop-local-agents": {
+    "ink at 1248x1216 below a line": 0
+  },
+  "desktop-native-menu": {
+    "ink at 1248x192 right of a line": 2,
+    "ink at 1248x288 right of a line": 2,
+    "ink at 1248x384 right of a line": 3,
+    "ink at 1248x448 right of a line": 3
   },
   "desktop-pair": {
     "ink at 1280x224 left of a line": 3,

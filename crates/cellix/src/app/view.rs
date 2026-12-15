@@ -154,6 +154,7 @@ pub struct View {
     pub(super) fetching_pasted: Option<FetchingPasted>,
     /// A change to smooth scrolling for the terminal loop to pick up.
     pub(super) smooth_change: Option<bool>,
+    pub(super) motion_change: Option<bool>,
     /// A row height just chosen in Settings, as how many of the terminal's lines a row is
     /// tall, for the terminal's loop to act on.
     pub(super) row_height_change: Option<f32>,
@@ -254,6 +255,7 @@ impl View {
             transfer: crate::transfer::Transfer::default(),
             fetching_pasted: None,
             smooth_change: None,
+            motion_change: None,
             row_height_change: None,
             interface_size_change: None,
             attention: None,
@@ -461,6 +463,7 @@ impl App {
             pointer: cellix_wire::Pointer::from_css(app.pointer()),
             display: cellix_wire::DisplayChange {
                 smooth: app.take_smooth_change(),
+                motion: app.view.motion_change.take(),
                 rows_tall: app.take_row_height_change(),
                 interface_size: app.take_interface_size_change(),
             },

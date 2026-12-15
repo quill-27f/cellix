@@ -10,6 +10,7 @@ mod graphics;
 mod grid_paint;
 mod launcher;
 mod machines;
+mod native;
 mod preferences;
 mod quit;
 pub mod recovery;

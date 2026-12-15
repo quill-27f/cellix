@@ -12580,5 +12580,50 @@
     "title": "A shared save question describes the dialog and its buttons in both windows",
     "test": "a_shared_save_question_marks_its_dialog_and_buttons_on_both_grids",
     "passes": true
+  },
+  {
+    "id": "desktop-native-immediate",
+    "milestone": 16,
+    "title": "Desktop responds to hover and press before another frame arrives",
+    "test": "native_hover_and_press_change_before_another_frame_arrives",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-native-motion",
+    "milestone": 16,
+    "title": "Menus fade in once and open immediately with Motion off",
+    "test": "a_menu_fades_once_and_motion_off_is_immediate",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-native-depth",
+    "milestone": 16,
+    "title": "Controls respect row clips and the three shadow depths",
+    "test": "native_controls_respect_clipping_and_shadow_depth",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "native-text",
+    "milestone": 16,
+    "title": "The original label blends back over a separately drawn control",
+    "test": "text_over_a_native_control_composites_like_the_complete_row",
+    "passes": true
+  },
+  {
+    "id": "native-palette-background",
+    "milestone": 16,
+    "title": "The sheet behind a palette shows through its round corners in Desktop",
+    "test": "desktop_keeps_the_sheet_colours_under_a_palettes_round_corners",
+    "passes": true
+  },
+  {
+    "id": "motion-across-clients",
+    "milestone": 16,
+    "title": "Changing Motion in Settings reaches all windows on a workspace",
+    "test": "switching_motion_off_in_one_view_reaches_both_clients",
+    "passes": true
   }
 ]

@@ -85,7 +85,10 @@ fn golden_bytes() -> Vec<u8> {
         client: ClientKind::Test,
         runtime: None,
         display: Display::default(),
-        caps: Caps::default(),
+        caps: Caps {
+            regions: true,
+            ..Caps::default()
+        },
     });
     cellix_wire::write(&mut out, &hello, false).unwrap();
     let key = ClientMsg::Input(Input::Key {
@@ -107,7 +110,18 @@ fn golden_bytes() -> Vec<u8> {
     cellix_wire::write(&mut out, &view, false).unwrap();
     let mut sender = Sender::new();
     let mut sent = Sent::with_budget(1 << 20, false);
-    let grid = golden_grid();
+    let setting = ServerMsg::Display(cellix_wire::DisplayChange {
+        motion: Some(false),
+        ..Default::default()
+    });
+    cellix_wire::write(&mut out, &setting, false).unwrap();
+    let mut grid = golden_grid();
+    grid.tag_since(
+        0,
+        cellix_render::RegionKind::Dialog,
+        Bounds::cells(2., 1., 10., 3.),
+        123,
+    );
     let (frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
     for head in heads {
         let bytes = head.bytes.clone();
@@ -144,7 +158,13 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     );
 
     // And they read back to the grid they were made from.
-    let mut rest = &held[..];
+    replay(&held, true);
+    replay(include_bytes!("golden/wire-1.1.bin"), false);
+}
+
+fn replay(held: &[u8], regions: bool) {
+    let mut rest = held;
+    let mut motion = None;
     let mut held_bitmaps = Held::new();
     let mut mirror = Mirror::new();
     while let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut rest) {
@@ -158,6 +178,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
             head.bytes = Arc::new(bytes);
         }
         match msg {
+            ServerMsg::Display(settings) => motion = settings.motion,
             ServerMsg::Bitmap(head) => held_bitmaps.take(head).unwrap(),
             ServerMsg::Frame(frame) => {
                 mirror.apply(frame, &held_bitmaps).unwrap();
@@ -165,7 +186,16 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
             _ => {}
         }
     }
+    assert_eq!(motion, regions.then_some(false));
     let mut typed = golden_grid();
+    if regions {
+        typed.tag_since(
+            0,
+            cellix_render::RegionKind::Dialog,
+            Bounds::cells(2., 1., 10., 3.),
+            123,
+        );
+    }
     typed.put_str(3, 0, "x", Style::default(), 24);
     typed.cursor = Some((4, 0));
     assert_eq!(mirror.grid(), &typed);

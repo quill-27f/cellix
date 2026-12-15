@@ -132,6 +132,7 @@ pub struct CellixView {
     mirror: grid::Mirror,
     held: ledger::Held,
     paint: GridPaint,
+    motion: bool,
     layout: Option<Layout>,
     /// The display last sent.
     sent: Option<Display>,
@@ -162,6 +163,7 @@ impl CellixView {
             mirror: grid::Mirror::new(),
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
+            motion: true,
             layout: None,
             sent: None,
             settings: Settings::default(),
@@ -372,6 +374,9 @@ impl CellixView {
 
     /// The workspace's Row height or Interface size changed: laid out again at the next show.
     fn settle(&mut self, change: DisplayChange) {
+        if let Some(on) = change.motion {
+            self.motion = on;
+        }
         if let Some(rows_tall) = change.rows_tall {
             self.settings.rows_tall = rows_tall;
         }
@@ -404,6 +409,13 @@ impl CellixView {
             return;
         };
         let shown = self.shown(grid);
+        self.paint.motion = self.motion;
+        #[cfg(feature = "visual")]
+        if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
+            // The one-frame capture shows an open menu at rest.
+            self.paint.motion = false;
+        }
+        self.paint.interactive = !self.stale;
         let drawn = self.paint.paint(
             &painter,
             layout.origin,
@@ -520,6 +532,7 @@ mod tests {
         let grid = fake::grid("code");
         let settings = ServerMsg::Display(DisplayChange {
             smooth: Some(true),
+            motion: Some(false),
             rows_tall: Some(1.3),
             interface_size: Some(100),
         });
@@ -548,6 +561,7 @@ mod tests {
         assert_eq!(view.grid(), Some(&grid));
         assert!(!view.stale());
         assert_eq!(view.settings.rows_tall, 1.3);
+        assert!(!view.motion);
         let deadline = Instant::now() + Duration::from_secs(10);
         let words = loop {
             let heard = std::fs::read(dir.path().join("heard")).unwrap_or_default();

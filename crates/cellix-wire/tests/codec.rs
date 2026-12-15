@@ -225,6 +225,7 @@ fn server_messages() -> Vec<ServerMsg> {
         ServerMsg::Workspace(WorkspaceAsk::Above(AboveTab::Projects)),
         ServerMsg::Display(DisplayChange {
             smooth: Some(false),
+            motion: Some(true),
             rows_tall: Some(1.25),
             interface_size: None,
         }),

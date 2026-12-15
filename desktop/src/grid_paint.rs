@@ -14,9 +14,10 @@
 //! them in a terminal's padding (`stood_apart` in `cellix-term`), and the last row's tile runs
 //! down to the end of it in that row's own colours.
 
+use crate::native::{Native, Plan};
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Image, Rasterizer, SoftwareRasterizer, band_key};
+use cellix_render::{Grid, Image, SoftwareRasterizer, band_key_before};
 use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions, pos2, vec2};
 
 /// Texture memory the tiles may hold before the least recently drawn go, as `graphics.rs`.
@@ -157,7 +158,7 @@ fn stood_apart(band: usize, rows: u16) -> Vec<usize> {
 
 /// How far below their own places the row over `y` and `y` itself stand, in a grid of `rows`
 /// rows with `foot` at its foot and `under` pixels under its last row.
-fn stand(rows: u16, foot: u16, under: usize, y: u16) -> (usize, usize) {
+pub(crate) fn stand(rows: u16, foot: u16, under: usize, y: u16) -> (usize, usize) {
     if under == 0 || rows == 0 {
         return (0, 0);
     }
@@ -197,6 +198,9 @@ fn band_image(
 pub struct GridPaint {
     cell: CellPixels,
     rasterizer: Option<SoftwareRasterizer>,
+    native: Native,
+    pub motion: bool,
+    pub interactive: bool,
     tiles: HashMap<TileKey, Tile>,
     bytes: usize,
     frame: u64,
@@ -209,6 +213,9 @@ impl GridPaint {
         Self {
             cell,
             rasterizer: None,
+            native: Native::default(),
+            motion: true,
+            interactive: true,
             tiles: HashMap::new(),
             bytes: 0,
             frame: 0,
@@ -251,7 +258,11 @@ impl GridPaint {
 
     /// Makes the tiles `grid` needs that aren't held, and says where each goes, with `under`
     /// pixels under its last row for the foot to stand in.
+    #[cfg(test)]
     pub fn lay_out(&mut self, grid: &Grid, under: usize) -> Vec<Placed> {
+        self.layout_under(grid, under, &Plan::default())
+    }
+    fn layout_under(&mut self, grid: &Grid, under: usize, plan: &Plan) -> Vec<Placed> {
         self.frame += 1;
         let CellPixels { width: cw, row, .. } = self.cell;
         let rows = grid.height();
@@ -266,16 +277,17 @@ impl GridPaint {
             };
             let top = y as usize * row + above;
             let spans = grid.spans(y);
+            let cut = plan.cut(y);
             let keys: Vec<TileKey> = spans
                 .iter()
                 .map(|span| TileKey {
-                    band: band_key(grid, y, *span),
+                    band: band_key_before(grid, y, *span, cut),
                     lead,
                     height,
                 })
                 .collect();
             if keys.iter().any(|key| !self.tiles.contains_key(key)) {
-                self.make(grid, y, &spans, &keys);
+                self.make(grid, y, &spans, &keys, cut);
             }
             for (&(from, to), key) in spans.iter().zip(&keys) {
                 if let Some(tile) = self.tiles.get_mut(key) {
@@ -295,12 +307,19 @@ impl GridPaint {
     }
 
     /// Rasterizes row `y` and keeps the bands of it that aren't held.
-    fn make(&mut self, grid: &Grid, y: u16, spans: &[(u16, u16)], keys: &[TileKey]) {
+    fn make(
+        &mut self,
+        grid: &Grid,
+        y: u16,
+        spans: &[(u16, u16)],
+        keys: &[TileKey],
+        cut: Option<usize>,
+    ) {
         let cw = self.cell.width;
         let Some(rasterizer) = self.rasterizer() else {
             return;
         };
-        let image = rasterizer.row(grid, y);
+        let image = rasterizer.row_before(grid, y, cut);
         self.rasterized += 1;
         let cells = grid.row(y);
         for (&(from, to), key) in spans.iter().zip(keys) {
@@ -375,7 +394,15 @@ impl GridPaint {
             (origin.x * ppp).round() / ppp,
             (origin.y * ppp).round() / ppp,
         );
-        let placed = self.lay_out(grid, under);
+        let plan = self.native.plan(
+            painter,
+            grid,
+            self.cell,
+            (origin, under),
+            self.motion,
+            self.interactive,
+        );
+        let placed = self.layout_under(grid, under, &plan);
         let whole = vec2(
             (grid.width() as usize * self.cell.width) as f32,
             (grid.height() as usize * self.cell.row + under) as f32,
@@ -397,14 +424,19 @@ impl GridPaint {
                 );
             }
         }
-        Rect::from_min_size(origin, whole)
+        let bounds = Rect::from_min_size(origin, whole);
+        if let Some(raster) = self.rasterizer.as_mut() {
+            self.native
+                .paint(&painter.with_clip_rect(bounds), grid, raster, plan, side);
+        }
+        bounds
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cellix_render::{GridParts, Rgb, Style};
+    use cellix_render::{GridParts, Rasterizer, Rgb, Style};
     use egui::epaint::{ImageData, Primitive, TextureId};
     use std::sync::Arc;
 
@@ -667,7 +699,13 @@ mod tests {
             let top = row as usize * cell.row;
             let got = crop((stride, &drawn), [rect[0], rect[1] + top, width, cell.row]);
             let expected = &want[top * width * 3..(top + cell.row) * width * 3];
-            assert!(expected.chunks_exact(3).any(|p| p != &expected[..3]));
+            assert!(
+                expected
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .any(|p| p != &expected[..3])
+            );
             assert_same_pixels(words, width, &got, expected);
         }
     }

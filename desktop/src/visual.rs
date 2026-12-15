@@ -268,8 +268,9 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus"
-        | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
+        "native-dialog" | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair"
+        | "cellix" | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close"
+        | "machine" | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -330,6 +331,65 @@ if __name__ == "__main__":
                 client.send(
                     b"PS1='orchard $ '; clear\rcat harvest.py\rpython3 harvest.py\r".to_vec(),
                 );
+            }
+            if scene.starts_with("native-") {
+                use cellix_render::RegionKind;
+                use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, WireCommand};
+                let view = client.visual_view().expect("direct connection");
+                let wanted = match scene {
+                    "native-dialog" => {
+                        assert!(view.send(&ClientMsg::Input(Input::Text("# picked".to_owned()))));
+                        assert!(view.send(&ClientMsg::Command(WireCommand::Run(
+                            "View: Close Tab".into()
+                        ))));
+                        RegionKind::Dialog
+                    }
+                    "native-menu" => {
+                        let tab = view
+                            .grid()
+                            .unwrap()
+                            .regions()
+                            .iter()
+                            .find(|r| {
+                                matches!(r.kind, RegionKind::Tab { .. })
+                                    && r.label.as_deref() == Some("harvest.py")
+                            })
+                            .expect("file tab");
+                        let x =
+                            (tab.bounds.x + tab.bounds.w / 2) as f32 / cellix_render::UNIT as f32;
+                        let y =
+                            (tab.bounds.y + tab.bounds.h / 2) as f32 / cellix_render::UNIT as f32;
+                        assert!(view.send(&ClientMsg::Input(Input::Mouse {
+                            kind: MouseKind::Right,
+                            x,
+                            y,
+                            mods: Mods::default()
+                        })));
+                        RegionKind::Menu
+                    }
+                    _ => {
+                        assert!(view.send(&ClientMsg::Input(Input::Key {
+                            key: Key::Char('p'),
+                            mods: Mods {
+                                ctrl: true,
+                                shift: true,
+                                ..Default::default()
+                            },
+                            repeat: false
+                        })));
+                        RegionKind::Menu
+                    }
+                };
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                while !client
+                    .visual_view()
+                    .and_then(|v| v.grid())
+                    .is_some_and(|grid| grid.regions().iter().any(|r| r.kind == wanted))
+                {
+                    client.tick(ctx);
+                    assert!(std::time::Instant::now() < until, "missing {wanted:?}");
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
             }
             if matches!(scene, "agents" | "pair") {
                 for _ in 0..if scene == "agents" { 2 } else { 1 } {

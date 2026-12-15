@@ -1318,20 +1318,22 @@ impl Grid {
     }
 
     pub fn paint_on_row(&self, y: u16) -> impl Iterator<Item = &Paint> {
+        self.indexed_paint_on_row(y).map(|(_, paint)| paint)
+    }
+
+    /// The paint visible on this row with its original place in the grid.
+    /// A presenter can interleave its own controls without losing row clips.
+    pub fn indexed_paint_on_row(&self, y: u16) -> impl Iterator<Item = (usize, &Paint)> {
         let (top, bottom) = (y as i32 * UNIT, (y as i32 + 1) * UNIT);
         let kept_off = move |index: usize| {
             self.kept.iter().any(|((from, to), (first, end))| {
                 (*from..*to).contains(&index) && !(*first..*end).contains(&y)
             })
         };
-        self.paint
-            .iter()
-            .enumerate()
-            .filter(move |(index, p)| {
-                let (from, to) = p.span();
-                from < bottom && to > top && !kept_off(*index)
-            })
-            .map(|(_, paint)| paint)
+        self.paint.iter().enumerate().filter(move |(index, p)| {
+            let (from, to) = p.span();
+            from < bottom && to > top && !kept_off(*index)
+        })
     }
 
     /// The bands of row `y`, as (first column, column past the last), each a tile of its own:
@@ -1444,6 +1446,17 @@ impl Grid {
                     self.put_cell(cx, cy, piece.symbol().encode_utf8(&mut [0; 4]), style);
                 }
             }
+        }
+    }
+
+    /// A floating control carries its own painted ground. Keep the sheet
+    /// behind it for rounded corners and fades, while retaining the control's
+    /// words in the cells for selection and accessibility.
+    pub fn over_background(&mut self, draw: impl FnOnce(&mut Grid)) {
+        let behind: Vec<_> = self.cells.iter().map(|c| c.style.bg).collect();
+        draw(self);
+        for (c, bg) in self.cells.iter_mut().zip(behind) {
+            c.style.bg = bg;
         }
     }
 

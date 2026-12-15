@@ -22476,6 +22476,7 @@ impl App {
             Control::Motion => {
                 let on = self.settings.motion == Some(false);
                 self.settings.motion = Some(on);
+                self.view.motion_change = Some(on);
                 note = store("motion", on.into());
             }
             Control::CursorBlink => {
@@ -25087,6 +25088,16 @@ impl App {
     }
 
     fn draw_overlay(&self, grid: &mut Grid) {
+        if self.view.direct_desktop
+            && (self.asking.is_some() || !matches!(self.view.overlay, Overlay::None))
+        {
+            grid.over_background(|grid| self.draw_overlay_content(grid));
+        } else {
+            self.draw_overlay_content(grid);
+        }
+    }
+
+    fn draw_overlay_content(&self, grid: &mut Grid) {
         let theme = &self.view.theme;
         self.draw_dock_drag(grid);
         self.draw_sidebar_drag(grid);

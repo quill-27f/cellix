@@ -1817,6 +1817,12 @@ impl Palette {
         grid.fill(inside, base);
         let boxed = Bounds::inset(inside, 0.0, BOX_AIR);
         grid.panel(boxed, 22, Some(base.bg), Some(theme.focus));
+        grid.tag_since(
+            grid.painted_so_far() - 1,
+            cellix_render::RegionKind::Field,
+            boxed,
+            cellix_render::region::key("palette query"),
+        );
         if self.has_icons() {
             grid.small_glyph(
                 area.x as f32 + TEXT_INSET,

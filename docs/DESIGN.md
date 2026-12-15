@@ -6508,6 +6508,24 @@ textures. Oversized bands split at the texture limit and all corners land on
 whole device pixels, including at fractional scales. A 96 MiB cache evicts the
 least recently drawn bands first and always keeps the current frame.
 
+### Controls drawn by Desktop (#80)
+
+The grid sets the geometry, wording, type, colours and input targets. For
+a control it recognises, Desktop paints the shape with egui in its original
+place among the layers of ink. Cards, menus and dialogs have progressively
+deeper shadows. Buttons have a radius of about seven points and menus and
+cards twelve. The server’s text rasterizer draws the label into a transparent
+texture. The area below the first such control on each row stays in the band
+cache. Rows of code, terminal output, pages and minimaps keep their ink.
+
+Desktop can highlight controls under its pointer and show a press on the
+current frame. Scrolling stays immediate. Each menu takes 100 ms to appear
+unless Motion is off. Protocol 1.2 carries Motion with the workspace’s display
+settings. Changing it reaches every attached window. An older client can
+still present the original drawing of every control.
+
+### Desktop connections
+
 A directly drawn Desktop tab owns one `CellixView`. Its child runs `cellix attach
 --stdio` locally or through SSH without a pseudo-terminal. When installing the
 CLI over SSH, the installer keeps diagnostics on stderr and gives only the bridge

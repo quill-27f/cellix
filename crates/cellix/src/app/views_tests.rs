@@ -414,3 +414,32 @@ fn a_shared_save_question_marks_its_dialog_and_buttons_on_both_grids() {
         );
     }
 }
+
+#[test]
+fn desktop_keeps_the_sheet_colours_under_a_palettes_round_corners() {
+    let (dir, mut app) = project(30);
+    app.open(&dir.path().join("notes.txt")).unwrap();
+    let view = attach(&mut app, (130, 42));
+    app.with_view(view, |a| a.view.direct_desktop = true);
+    let before = draw(&mut app, view);
+    app.with_view(view, |a| a.run(Command::CommandPalette));
+    let after = draw(&mut app, view);
+    let panel = after
+        .regions()
+        .iter()
+        .find(|r| matches!(r.kind, cellix_render::RegionKind::Menu))
+        .expect("palette");
+    let left = (panel.bounds.x / cellix_render::UNIT) as u16;
+    let top = (panel.bounds.y / cellix_render::UNIT) as u16;
+    let right = ((panel.bounds.x + panel.bounds.w) / cellix_render::UNIT) as u16;
+    let bottom = ((panel.bounds.y + panel.bounds.h) / cellix_render::UNIT) as u16;
+    for x in [left, right - 1] {
+        for y in [top, bottom - 1] {
+            assert_eq!(
+                before.cell(x, y).style.bg,
+                after.cell(x, y).style.bg,
+                "backdrop at {x},{y}"
+            );
+        }
+    }
+}

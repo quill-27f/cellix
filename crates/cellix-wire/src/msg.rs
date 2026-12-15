@@ -546,6 +546,8 @@ pub struct ViewFacts {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DisplayChange {
     pub smooth: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<bool>,
     pub rows_tall: Option<f32>,
     pub interface_size: Option<u16>,
 }

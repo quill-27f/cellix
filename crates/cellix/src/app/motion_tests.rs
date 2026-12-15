@@ -100,3 +100,63 @@ fn motion_is_a_switch_in_settings() {
         cellix_render::spinner::FRAMES[step as usize]
     );
 }
+
+#[test]
+fn switching_motion_off_in_one_view_reaches_both_clients() {
+    use cellix_wire::{ClientKind, ClientMsg, Display, Hello, Pipe, ServerMsg};
+    use std::time::Instant;
+    let (_dir, app) = project();
+    let mut core = crate::server::Core::new(app, None);
+    let mut connect = || {
+        let (server, mut client) = Pipe::pair();
+        client
+            .send(&ClientMsg::Hello(Hello {
+                major: cellix_wire::MAJOR,
+                minor: cellix_wire::MINOR,
+                client: ClientKind::Desktop,
+                version: "test".into(),
+                runtime: None,
+                display: Display {
+                    cols: 120,
+                    rows: 42,
+                    ..Display::default()
+                },
+                caps: Default::default(),
+            }))
+            .unwrap();
+        core.connect(server).unwrap();
+        let Some(ServerMsg::Welcome(w)) = client.try_recv() else {
+            panic!("missing welcome")
+        };
+        let Some(ServerMsg::Display(d)) = client.try_recv() else {
+            panic!("missing initial settings")
+        };
+        assert_eq!(d.motion, Some(true));
+        (w.view, client)
+    };
+    let (a, mut first) = connect();
+    let (_, mut second) = connect();
+    core.app_mut().with_view(a, |app| {
+        app.run(Command::OpenSettings);
+        let area = app.sheet_area();
+        let (rect, _) = app
+            .settings_page
+            .as_ref()
+            .unwrap()
+            .controls(area)
+            .into_iter()
+            .find(|(_, c)| *c == Control::Motion)
+            .unwrap();
+        click(app, rect.x + 1, rect.y);
+    });
+    core.step(Instant::now());
+    for window in [&mut first, &mut second] {
+        let mut motion = None;
+        while let Some(message) = window.try_recv() {
+            if let ServerMsg::Display(d) = message {
+                motion = d.motion;
+            }
+        }
+        assert_eq!(motion, Some(false));
+    }
+}

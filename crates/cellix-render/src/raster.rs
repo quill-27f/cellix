@@ -823,6 +823,7 @@ fn rounded_distance(shape: &Shape, x: f32, y: f32) -> f32 {
 /// The part of the screen one row's tile covers, in screen pixels.
 struct Target<'a> {
     rgb: &'a mut [u8],
+    alpha: Option<&'a mut [u8]>,
     width: usize,
     height: usize,
     top: i32,
@@ -864,6 +865,9 @@ impl Target<'_> {
             return;
         }
         let at = (row as usize * self.width + x as usize) * 3;
+        if let Some(coverage) = &mut self.alpha {
+            coverage[at / 3] = blend(255, coverage[at / 3], alpha);
+        }
         self.rgb[at] = blend(color.0, self.rgb[at], alpha);
         self.rgb[at + 1] = blend(color.1, self.rgb[at + 1], alpha);
         self.rgb[at + 2] = blend(color.2, self.rgb[at + 2], alpha);
@@ -1176,6 +1180,14 @@ fn fill(rgb: &mut [u8], stride: usize, x: usize, y: usize, w: usize, h: usize, c
 
 impl Rasterizer for SoftwareRasterizer {
     fn row(&mut self, grid: &Grid, y: u16) -> Image {
+        self.row_before(grid, y, None)
+    }
+}
+
+impl SoftwareRasterizer {
+    /// Cells and the paint before the first native control on the row, or
+    /// the complete row including the caret where there is no control.
+    pub fn row_before(&mut self, grid: &Grid, y: u16, cut: Option<usize>) -> Image {
         let cells = grid.row(y);
         let (cw, ch) = self.cell;
         let width = cw * cells.len();
@@ -1230,16 +1242,67 @@ impl Rasterizer for SoftwareRasterizer {
                 fill(&mut rgb, width, i * cw, ch - 2, cw, 1, cell.style.fg);
             }
         }
-        let paint: Vec<Paint> = grid.paint_on_row(y).cloned().collect();
         let mut target = Target {
             rgb: &mut rgb,
+            alpha: None,
             width,
             height: ch,
             top: y as i32 * ch as i32,
         };
-        for item in &paint {
+        for (index, item) in grid.indexed_paint_on_row(y) {
+            if cut.is_some_and(|end| index >= end) {
+                break;
+            }
             self.draw_paint(&mut target, item);
         }
+        if cut.is_none() {
+            self.draw_caret(grid, y, &mut target);
+        }
+        Image {
+            width,
+            height: ch,
+            rgb,
+        }
+    }
+
+    /// Ink between native controls, with premultiplied colours and coverage.
+    /// The caller selects the visible items with indexed_paint_on_row.
+    pub fn overlay(
+        &mut self,
+        grid: &Grid,
+        y: u16,
+        items: &[&Paint],
+        last: bool,
+    ) -> (Image, Vec<u8>) {
+        let (cw, ch) = self.cell;
+        let width = cw * grid.width() as usize;
+        let mut rgb = vec![0; width * ch * 3];
+        let mut alpha = vec![0; width * ch];
+        let mut target = Target {
+            rgb: &mut rgb,
+            alpha: Some(&mut alpha),
+            width,
+            height: ch,
+            top: y as i32 * ch as i32,
+        };
+        for paint in items {
+            self.draw_paint(&mut target, paint);
+        }
+        if last {
+            self.draw_caret(grid, y, &mut target);
+        }
+        (
+            Image {
+                width,
+                height: ch,
+                rgb,
+            },
+            alpha,
+        )
+    }
+
+    fn draw_caret(&self, grid: &Grid, y: u16, target: &mut Target) {
+        let (cw, ch) = self.cell;
         // A thin caret, as in a real editor, not a terminal's block.
         if let Some(bounds) = caret_bounds(grid) {
             let row = (y as i32 * UNIT, (y as i32 + 1) * UNIT);
@@ -1258,12 +1321,6 @@ impl Rasterizer for SoftwareRasterizer {
                     h: own,
                     radius: 0.0,
                 };
-                let mut target = Target {
-                    rgb: &mut rgb,
-                    width,
-                    height: ch,
-                    top: y as i32 * ch as i32,
-                };
                 target.panel(
                     shape,
                     (Some(caret_color(grid)), None),
@@ -1273,11 +1330,6 @@ impl Rasterizer for SoftwareRasterizer {
                 );
             }
         }
-        Image {
-            width,
-            height: ch,
-            rgb,
-        }
     }
 }
 
@@ -1285,6 +1337,21 @@ impl Rasterizer for SoftwareRasterizer {
 mod tests {
     use super::*;
     use crate::grid::{Grid, Rect, Style};
+
+    #[test]
+    fn text_over_a_native_control_composites_like_the_complete_row() {
+        let mut r = rasterizer().unwrap();
+        let mut grid = Grid::new(30, 4, style());
+        grid.button(3, 1, " OK ", "OK", Rgb(39, 62, 81), style());
+        let complete = r.row(&grid, 1);
+        let back = r.row_before(&grid, 1, Some(1));
+        let (front, alpha) = r.overlay(&grid, 1, &[&grid.paint[1]], true);
+        assert!(alpha.contains(&0) && alpha.iter().any(|a| *a > 0));
+        for (at, value) in complete.rgb.iter().enumerate() {
+            let blended = front.rgb[at].saturating_add(blend(0, back.rgb[at], alpha[at / 3]));
+            assert!(value.abs_diff(blended) <= 1);
+        }
+    }
 
     fn rasterizer() -> Option<SoftwareRasterizer> {
         SoftwareRasterizer::new(10, 20)

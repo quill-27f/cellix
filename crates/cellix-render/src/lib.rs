@@ -17,7 +17,7 @@ pub use grid::{
     on_large_button, row_button_in_row,
 };
 pub use icon::{Icon, Piece, inked};
-pub use key::{band_key, row_key};
+pub use key::{band_key, band_key_before, row_key};
 pub use measure::{CellMeasure, EMOJI_AIR, Font, FontMeasure, Measure};
 pub use paint::{
     ALL_CORNERS, BOTTOM_LEFT, BOTTOM_RIGHT, Bitmap, Bounds, Paint, Pixels, Strip, TOP_LEFT,

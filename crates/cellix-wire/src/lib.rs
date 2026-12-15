@@ -35,7 +35,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 1;
+pub const MINOR: u16 = 2;
 /// The first line a client writes on the folder's socket, before the binary protocol.
 pub const GREETING: &str = "view 1";
 /// The longest payload a frame may carry.
