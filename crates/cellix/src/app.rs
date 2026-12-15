@@ -13457,6 +13457,19 @@ impl App {
     /// The first window back on a server that stayed up. A host may have died
     /// meanwhile. Keep the live connections, including their terminal state.
     pub(crate) fn welcome_back(&mut self) {
+        // No window is left to finish its quit. Don't carry its question
+        // or permission to stop jobs into the new window. Other shared
+        // questions (such as whether to close a tab) still belong here.
+        if self.asking.as_ref().is_some_and(|confirm| {
+            confirm
+                .buttons
+                .iter()
+                .any(|(_, choice)| matches!(choice, Choice::Stop | Choice::Save(Leaving::Quit)))
+        }) {
+            self.asking = None;
+        }
+        self.cancel_desktop_quit();
+        self.closing_workspace = false;
         let folder = crate::hold::folder_of(self.workspace.root());
         if let Some(first) = self.recover_stopped(&folder) {
             self.dock.active = Some(first);
@@ -38407,6 +38420,26 @@ mod tests {
         assert!(!app.quit && !app.stop_confirmed);
         assert!(app.request_desktop_quit(false));
         assert!(app.quit);
+    }
+
+    #[test]
+    fn returning_after_a_lost_quit_asks_again_before_stopping_a_job() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "unsaved");
+        session(&mut app, "echo ready; sleep 9");
+        app.run(Command::Quit);
+        assert!(screen(&app).text().contains("Stand-in will stop"));
+        app.welcome_back();
+        assert!(!app.asking());
+        app.run(Command::Quit);
+        key(&mut app, Key::Char('s'));
+        assert!(screen(&app).text().contains("Save changes"));
+        app.welcome_back();
+        assert!(!app.asking());
+        app.run(Command::Quit);
+        assert!(screen(&app).text().contains("Stand-in will stop"));
+        assert!(!app.quit);
     }
 
     #[test]

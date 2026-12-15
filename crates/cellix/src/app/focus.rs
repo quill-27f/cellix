@@ -79,6 +79,8 @@ impl App {
     /// it isn't moved to the agent in front.
     pub fn keep_keys_in_file(&mut self) {
         self.view.keys_placed = true;
+        self.dock.focused = false;
+        self.tell_keys();
     }
 
     /// The side pane, for a test of the workspaces around this one.

@@ -127,7 +127,19 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
                 Some("f".repeat(32)),
             );
             app.open_client(entry, client);
-            settle(ctx, &mut app.tabs[0].client);
+            // The folder exists but the requested server identity does
+            // not. Capture the refusal and the explicit Reopen Folder action.
+            let term = &mut app.tabs[0].client;
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !term.can_reopen_folder() {
+                term.tick(ctx);
+                assert!(
+                    std::time::Instant::now() < until,
+                    "expected Reopen Folder, got {:?}",
+                    term.connection_state()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
         "launcher" => {
             app.previous = app
@@ -505,7 +517,16 @@ if __name__ == "__main__":
                 "close" => app.page = Page::Close,
                 "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
                 "details" => app.page = Page::Diagnostics,
-                "machine" => app.browse_machine(app.tabs[0].entry.clone(), ctx),
+                "machine" => {
+                    // Show the sample location, keeping the real transport in its private folder.
+                    let saved = Bookmark {
+                        directory: "~/dev/orchard".into(),
+                        ..app.tabs[0].entry.clone()
+                    };
+                    app.library.bookmarks[0] = saved.clone();
+                    app.tabs[0].entry = saved.clone();
+                    app.browse_machine(saved, ctx);
+                }
                 "dock" | "split" | "exit" => {
                     let mut shell = Terminal::new(
                         Profile::Shell {
@@ -584,7 +605,9 @@ if __name__ == "__main__":
                 ("Cider press", Kind::Local, ""),
                 ("Staging server", Kind::Ssh, "staging.example.org"),
             ] {
-                let folder = if kind == Kind::Local {
+                let folder = if name == entry.name {
+                    app.library.bookmarks[0].directory.clone()
+                } else if kind == Kind::Local {
                     let path = dir.join(name.to_lowercase().replace(' ', "-"));
                     std::fs::create_dir_all(&path)?;
                     path.display().to_string()
@@ -600,7 +623,8 @@ if __name__ == "__main__":
                         host: host.into(),
                         keepalive: None,
                     },
-                    client: Terminal::silent_client(&json),
+                    // Clear the simulated login prompt before showing local tabs.
+                    client: Terminal::stand_in(&json, r"printf '\033[2J\033[H'; sleep 30", ""),
                     in_shell: false,
                     shell_focus: false,
                     shell: None,

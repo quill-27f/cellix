@@ -184,6 +184,8 @@ pub struct View {
     /// Whether the side pane is shown in this window: its tabs are the workspace's, but one
     /// window may hide it while another shows it.
     pub(super) dock_open: bool,
+    /// The agent can have the keyboard here while another window edits the file.
+    pub(super) dock_focused: bool,
     /// The theme this window's client chose for itself (Desktop's dark, light or auto), in
     /// place of the workspace's setting.
     pub(super) chosen_theme: Option<String>,
@@ -271,6 +273,7 @@ impl View {
             tree_pressed: false,
             keys_placed: false,
             dock_open: false,
+            dock_focused: false,
             chosen_theme: None,
             steady: false,
             detach: false,
@@ -410,6 +413,7 @@ impl App {
     /// What the shared state holds of the view leaving `App::view`.
     fn leave_view(&mut self) {
         self.view.dock_open = self.dock.open;
+        self.view.dock_focused = self.dock.focused;
     }
 
     /// The shared state put as the view coming into `App::view` sees it: the pane shown or
@@ -418,6 +422,7 @@ impl App {
         // Another window may have closed the split this one had the keys in.
         self.view.focus = self.view.focus.min(self.panes.len().saturating_sub(1));
         self.dock.open = self.view.dock_open;
+        self.dock.focused = self.view.dock_focused;
         self.dock.docked = self.docked();
         self.agents.docked = self.docked();
         let measure = self.view.measure.clone();
@@ -583,6 +588,10 @@ impl App {
                         .collect()
                 });
             app.view.in_front = chrome.front;
+            if chrome.front {
+                app.place_keys();
+            }
+            app.tell_keys();
         });
     }
 

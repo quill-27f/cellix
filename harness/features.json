@@ -12780,5 +12780,26 @@
     "title": "Output in a terminal visible in another window wakes the workspace immediately",
     "test": "output_visible_in_only_the_other_window_is_foreground_output",
     "passes": true
+  },
+  {
+    "id": "server-reattach-focus",
+    "milestone": 16,
+    "title": "Typing in a reopened workspace reaches its front agent while a window opened on a named file keeps editing that file",
+    "test": "a_reopened_agent_and_a_named_file_in_another_window_each_keep_their_keys",
+    "passes": true
+  },
+  {
+    "id": "server-reattach-quit",
+    "milestone": 16,
+    "title": "After the last window disconnects during quit, a new window keeps the edits and asks afresh on quit",
+    "test": "a_new_window_after_a_lost_quit_keeps_the_edits_without_the_question",
+    "passes": true
+  },
+  {
+    "id": "server-reattach-jobs",
+    "milestone": 16,
+    "title": "Losing the last window during quit never grants a later quit permission to stop jobs",
+    "test": "returning_after_a_lost_quit_asks_again_before_stopping_a_job",
+    "passes": true
   }
 ]

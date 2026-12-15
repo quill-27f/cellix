@@ -4522,3 +4522,10 @@ given out, which Doing then lists one after the other.
 - Reuse the server grid, tab measurements, repeated cells, panel interiors, icon coverage and compression workspace. Profiling on a busy side pane found the same icons being sampled on every changed row. The pixel tests cover clipping, colours and edge coverage. Perf checks screen text on complete frames and quiet intervals, avoiding a file read for every fragment of a tile.
 - Before separating the watcher, the full comparison with 0.36.0 failed hidden CPU at 4.27% vs 3.38%. Afterward the short run had 2.68% combined CPU, 8.18% editing with four hidden writers, and 47.69% with one visible. Warm starts took 217–218 ms. Next are the complete tour and Desktop review, full comparisons against both releases and two final verifies.
 - The PTY counter test caught a real regression. A key’s later reply was counted only as a poll. Carry its input cause to the next draw, keeping the test unchanged.
+
+## 2026-12-15 · Keep the keyboard and quit choices with the right window
+
+- The full tour found the first words for a reopened agent typed into queue.rs. The server now places the keys when the terminal first shows the workspace, or when Desktop attaches. Store pane focus per view. A second window opened on a named file can edit it while the first types at the prompt.
+- Losing the last window mid-quit left a stale confirmation and could leave permission to stop jobs behind. Cancel only the abandoned quit when a window returns. Three new regressions failed before the fixes and passed afterward.
+- The quit tour now presses Stop and Quit, checks a clean exit and waits for both conversations on reopening. Previously it killed the hosts and manufactured the recovery files. The prompt scene checks the agent and the original editor line. Eleven terminal retakes passed air.
+- Desktop's recovery scene asked for an absent server and then waited for that server's grid. Wait for Reopen Folder instead. Clear the mock login and use consistent sample bookmarks. Six Desktop retakes passed air. Next are the remaining seven tour misses, spacing review, both performance comparisons and the final verifies.

@@ -3996,9 +3996,11 @@ page, and offers nothing that types into a pane.
 
 An `App` owns the workspace. Its windows share files, tabs, carets, scroll positions, comments,
 Review and the tabs of the side pane. Each window has its own `View` in `app/view.rs`. It keeps
-the window's size, text measurements, theme, pointer, gestures, overlays, sidebar arrangement
-and clipboard requests. Two windows can show the same file at the same line and lay it out at
-different widths.
+the window's size, text measurements, theme, pointer, gestures, overlays, sidebar arrangement,
+keyboard focus and clipboard requests. A newly shown workspace puts the keys in its front
+agent when the pane is open, unless the window opened a named file. Each window then
+keeps the keys where the person put them. Two windows can show the same file at the same
+line and lay it out at different widths.
 
 The terminal window owns the workspace bar and the layer across all workspaces. It
 holds each workspace as a `Space`. A local space calls its `App` directly. A remote

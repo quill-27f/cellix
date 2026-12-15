@@ -308,6 +308,60 @@ fn a_refused_client_may_still_ask_the_server_to_step_down() {
     assert!(kept.contains("xone"), "{kept}");
 }
 
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs in a shell")]
+fn a_reopened_agent_and_a_named_file_in_another_window_each_keep_their_keys() {
+    #[cfg(unix)]
+    {
+        let (dir, mut core) = core();
+        let path = dunce::canonicalize(dir.path()).unwrap().join("notes.txt");
+        core.app_mut().open(&path).unwrap();
+        core.app_mut().start_stand_in("Claude Code", "exec cat");
+        // The last window was editing the file with the agent still in front.
+        core.app_mut().dock_for_test().focused = false;
+        let mut prompt = attach(&mut core, (120, 35));
+        let front = ClientMsg::Chrome(cellix_wire::Chrome {
+            front: true,
+            ..Default::default()
+        });
+        let typed = |text: &str| ClientMsg::Input(cellix_wire::Input::Text(text.into()));
+        prompt.send(&front).unwrap();
+        prompt.send(&typed("go on")).unwrap();
+        let now = Instant::now();
+        core.step(now);
+        assert_eq!(core.app().active_text().as_deref(), Some("one\n"));
+        assert!(core.app().session_with_keys().is_some());
+
+        let mut file = attach(&mut core, (100, 30));
+        file.send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+        file.send(&front).unwrap();
+        file.send(&typed("edit")).unwrap();
+        core.step(now + FRAME_GAP);
+        assert_eq!(core.app().active_text().as_deref(), Some("editone\n"));
+        prompt.send(&typed(" please")).unwrap();
+        core.step(now + FRAME_GAP * 2);
+        assert_eq!(core.app().active_text().as_deref(), Some("editone\n"));
+        let mut held = Held::default();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            core.step(Instant::now());
+            held.take(&mut prompt, true);
+            let text = text_of(held.mirror.grid());
+            if text.contains("go on please") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "agent did not hear both inputs: {text}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 /// A client that goes lets go of its view; the server and the workspace stay.
 #[test]
 fn a_client_that_goes_leaves_the_workspace_as_it_was() {
@@ -331,6 +385,46 @@ fn ctrl(c: char, shift: bool) -> ClientMsg {
         },
         repeat: false,
     })
+}
+
+#[test]
+fn a_new_window_after_a_lost_quit_keeps_the_edits_without_the_question() {
+    for quit in [
+        ctrl('q', false),
+        ClientMsg::Command(WireCommand::RequestQuit),
+    ] {
+        let (_dir, mut core) = core();
+        let mut first = attach(&mut core, (100, 30));
+        let now = Instant::now();
+        first
+            .send(&ClientMsg::Command(WireCommand::OpenFile(
+                "notes.txt".into(),
+            )))
+            .unwrap();
+        first
+            .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+            .unwrap();
+        first.send(&quit).unwrap();
+        core.step(now);
+        let mut held = Held::default();
+        held.take(&mut first, true);
+        assert!(text_of(held.mirror.grid()).contains("Save changes"));
+        drop(first);
+        core.step(now + FRAME_GAP);
+        assert_eq!(core.clients(), 0);
+
+        let mut next = attach(&mut core, (100, 30));
+        let mut held = Held::default();
+        core.step(now + FRAME_GAP * 2);
+        held.take(&mut next, true);
+        let text = text_of(held.mirror.grid());
+        assert!(!text.contains("Save changes"), "{text}");
+        assert!(text.contains("abcone"), "{text}");
+        next.send(&ctrl('q', false)).unwrap();
+        core.step(now + FRAME_GAP * 3);
+        held.take(&mut next, true);
+        assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    }
 }
 
 #[test]

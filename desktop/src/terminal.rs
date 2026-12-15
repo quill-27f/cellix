@@ -1665,7 +1665,12 @@ impl Terminal {
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         ui.spacing_mut().item_spacing.y = row_gap;
         #[cfg(feature = "visual")]
-        if self.view.is_some() && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
+        // A missing session shows recovery actions. The refused server
+        // cannot send a grid at any size.
+        if self.view.is_some()
+            && !self.can_reopen_folder()
+            && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some()
+        {
             // A one-frame native capture must show the server's actual layout.
             let until = std::time::Instant::now() + Duration::from_secs(10);
             while let Some(view) = self.view.as_mut() {
@@ -3271,6 +3276,7 @@ impl Terminal {
         self.warning = Some("Terminal busy · input was not sent".into());
     }
 
+    #[cfg(test)]
     pub(super) fn silent_client(state: &str) -> Self {
         Self::stand_in(state, "sleep 30", "")
     }

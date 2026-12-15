@@ -474,6 +474,14 @@ impl Core {
                 self.app.welcome_back();
             }
         }
+        // Desktop has no workspace bar and never sends Chrome.
+        if hello.client == ClientKind::Desktop {
+            self.app.with_view(view, |app| {
+                app.view.in_front = true;
+                app.place_keys();
+                app.tell_keys();
+            });
+        }
         if self.resting {
             self.resting = false;
             self.app.wake_language_servers();

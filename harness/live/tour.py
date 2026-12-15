@@ -737,7 +737,7 @@ def run_pair(run, cwd, env, timeout, peer):
 
 
 def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None, timeout=70,
-          expect=None, setup_for=(), cellix=False, peer=None):
+          expect=None, setup_for=(), cellix=False, peer=None, after=()):
     """Runs one scene and writes `<name>.png` and `<name>.txt`, with `steps` run first. With
     `expect`, only once the screen says it.
 
@@ -772,6 +772,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     script = [*steps, *waited, ["wait", 0.3], ["shot", f"{shots}/{name}.png"]]
     if peer:
         script.append(["sync", "shot"])
+    script.extend(after)
     # A picture from an earlier tour mustn't stand in for one this tour didn't take. One run
     # only as another's setup takes none, so its earlier picture stays: deleted here, w0-notes,
     # w0-api-server and w0-infra went from a tour when 142-inbox-find was taken again.
@@ -1410,28 +1411,13 @@ def stop_and_resume(scratch):
     later = ["287-stopped-by-quit", "287-stopped-by-quit-light"]
     shoot("286-quit-keeps-conversations", [*agents, ["keys", CTRL("q")], ["until", "Stop and Quit"],
                                            ["wait", 0.4]],
-          CODE_FILE, size="150x44", setup_for=later, **space)
-    # What Stop and Quit leaves, as `hold::keep_to_resume` leaves it: each agent's job, log and
-    # session id put aside with the hosts that held them gone, marked as stopped by quitting.
-    subprocess.run(["pkill", "-9", "-f", cache])
-    base = f"{cache}/cellix/sessions"
-    for folder in os.listdir(base) if os.path.isdir(base) else []:
-        folder = f"{base}/{folder}"
-        for name in os.listdir(folder):
-            stem, extension = os.path.splitext(name)
-            if extension != ".sock":
-                continue
-            aside = f"{folder}/stopped"
-            os.makedirs(aside, mode=0o700, exist_ok=True)
-            for kept in (".json", ".log", ".agent", ".pid"):
-                if os.path.exists(f"{folder}/{stem}{kept}"):
-                    os.replace(f"{folder}/{stem}{kept}", f"{aside}/{stem}{kept}")
-            open(f"{aside}/{stem}.quit", "w").close()
-            os.unlink(f"{folder}/{name}")
-    shoot("287-stopped-by-quit", [["wait", 1.0]], CODE_FILE, size="150x44", expect="Stopped when you quit",
-          **space)
-    shoot("287-stopped-by-quit-light", [["wait", 1.0]], CODE_FILE, size="150x44", background="eff1f5",
-          expect="Stopped when you quit", **space)
+          CODE_FILE, size="150x44", setup_for=later, **space,
+          after=[["press", *ON("Stop and Quit", 5, -0.5, -1)], ["exit"]])
+    # Let the real quit finish saving both conversations. Killing the hosts
+    # left the server up, with the old window's question over the new one.
+    resumed = [["until", "Stopped when you quit"], ["until", "Resume All"], ["gone", "Stop and Quit"]]
+    shoot("287-stopped-by-quit", resumed, CODE_FILE, size="150x44", **space)
+    shoot("287-stopped-by-quit-light", resumed, CODE_FILE, size="150x44", background="eff1f5", **space)
     subprocess.run(["pkill", "-9", "-f", cache])
     shutil.rmtree(cache, ignore_errors=True)
 
@@ -2015,8 +2001,8 @@ def prompt_keys(scratch):
           setup_for=("m1-prompt-keys-reopened",))
     # The same project opened again, with nothing named: the agent kept running, its tab in
     # front, and the keyboard starts in it, so the first keys go there.
-    again = [["until", "for shortcuts"], ["wait", 0.8], ["keys", "go on"], ["until", "go on"],
-             ["wait", 0.6]]
+    again = [["until", "for shortcuts"], ["wait", 0.8], ["keys", "go on"], ["until", "> go on"],
+             ["until", "pub struct Queue<T>"], ["wait", 0.6]]
     shoot("m1-prompt-keys-reopened", again, size="150x44", env=env)
     subprocess.run(["pkill", "-9", "-f", cache])
     shutil.rmtree(cache, ignore_errors=True)
