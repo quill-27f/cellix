@@ -1665,8 +1665,14 @@ impl Palette {
         use cellix_render::{RegionKind, region};
         let start = grid.painted_so_far();
         let area = self.shown(screen);
-        raised(grid, area, theme);
         let fine = !measure.in_cells();
+        if self.folders.is_some() && fine {
+            // The folder picker can float over several different surfaces.
+            // Let the rounded panel supply its own background at the corners.
+            grid.over_background(|grid| raised(grid, area, theme));
+        } else {
+            raised(grid, area, theme);
+        }
         let from = grid.painted_so_far();
         let caret = self.draw_field(grid, area, measure, theme);
         let drop = if fine { FIELD_DROP } else { 0.0 };
@@ -2025,7 +2031,12 @@ impl Palette {
         }
         let (mut x, mut cell) = (area.x as f32 + TEXT_INSET, area.x + 2);
         if let Some((icon, fallback, colour)) = parts.icon {
-            grid.glyph(x, y, icon, colour, fallback, Style { fg: colour, ..base });
+            let style = Style { fg: colour, ..base };
+            if self.folders.is_some() {
+                grid.small_glyph(x, y, icon, colour, fallback, style);
+            } else {
+                grid.glyph(x, y, icon, colour, fallback, style);
+            }
             x += AFTER_ICON;
             cell += 2;
         }

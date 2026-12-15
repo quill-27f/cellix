@@ -12801,5 +12801,12 @@
     "title": "Losing the last window during quit never grants a later quit permission to stop jobs",
     "test": "returning_after_a_lost_quit_asks_again_before_stopping_a_job",
     "passes": true
+  },
+  {
+    "id": "status-wait-keeps-port",
+    "milestone": 16,
+    "title": "A port conflict keeps the port number on the status bar while the language server is busy",
+    "test": "a_port_clash_on_the_bar_keeps_the_port_beside_a_language_server_wait",
+    "passes": true
   }
 ]

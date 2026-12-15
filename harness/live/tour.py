@@ -19,7 +19,7 @@ TOUR_ONLY=a,b takes just those scenes. TOUR_PART=2/3 takes the second third of t
 order: the whole tour is longer than one guarded job may run. TOUR_LIST=1 names the scenes
 it would take, and takes none.
 """
-import fcntl, hashlib, json, os, shutil, struct, subprocess, sys, tempfile, time, zlib
+import fcntl, hashlib, json, os, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
 
 from pathlib import Path
 
@@ -799,6 +799,9 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         "CELLIX_SCREEN_TEXT": said.name,
         # A stand-in, so no picture has the name of the machine it was taken on.
         "CELLIX_MACHINE": "dev-box",
+        # A scene's PATH is complete. A login-shell probe on a minimal
+        # PATH would put the host's Homebrew and real agents back in.
+        "CELLIX_SHELL_PATH": "read",
         # And a plain shell with a plain prompt, so none has a login or a host in a terminal.
         "SHELL": "/bin/sh",
         "PS1": "$ ",
@@ -849,11 +852,16 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             else:
                 done = subprocess.run(run, cwd=cwd or ROOT, env=env, timeout=timeout, capture_output=True, text=True)
             missing = not setup and not os.path.exists(f"{shots}/{name}.png")
+            why = None
+            if name == "80-paper-drawn-no-latex" and not done.returncode and not missing:
+                # The note is proportional text. Check the reason the page
+                # is showing under its source before discarding the cache.
+                figures = Path(env["XDG_CACHE_HOME"], "cellix", "figures")
+                if not any(f.read_text() == "LaTeX isn't installed" for f in figures.glob("*.slow")):
+                    why = ["no-LaTeX scene did not exercise the missing engine"]
             if done.returncode or missing:
                 output = (done.stderr.strip() or done.stdout.strip()).splitlines()
                 why = output[-3:] or [f"terminal driver exited {done.returncode} without a picture"]
-            else:
-                why = None
         except subprocess.TimeoutExpired:
             why = [f"took more than {timeout} seconds"]
         if setup:
@@ -1094,7 +1102,7 @@ import json, os, subprocess, sys, time
 if sys.argv[1:] == ["--version"]:
     print("kiro-cli 3.5.0")
     sys.exit(0)
-print("A stand-in for Kiro CLI, running the hooks Cellix set up", flush=True)
+print("Kiro CLI stand-in running Cellix hooks", flush=True)
 with open(os.path.expanduser("~/.kiro/hooks/cellix.json")) as f:
     hooks = {hook["trigger"]: hook["action"]["command"] for hook in json.load(f)["hooks"]}
 def run(event, prompt="", **fields):
@@ -1294,7 +1302,7 @@ def git_scenes(scratch):
     shoot("87-git-conflict", [["wait", 0.8]], "src/queue.rs", size="120x40", cwd=root)
     shoot("88-git-conflict-hover", [["wait", 1.0], ["move", *ON("Incoming")], ["wait", 0.6]],
           "src/queue.rs", size="120x40", cwd=root)
-    shoot("89-git-stashes", [*source, ["wheel", 14, 20, 3], ["wait", 0.4]], "src/queue.rs", size="120x40", cwd=root)
+    shoot("89-git-stashes", [*source, ["wheel", *ON("STASHES"), 2], ["until", "Tidy the README"]], "src/queue.rs", size="120x40", cwd=root)
 
 
 def transcript_lines(root, scale=1.0):
@@ -1354,15 +1362,15 @@ def transcripts(scratch):
     log = f"{scratch}/transcript.jsonl"
     with open(log, "w") as f:
         f.write(transcript_lines(ROOT))
-    # The same session nearer the end of its window: 172k of 200k.
+    # The same session nearer the end of its window: 860k of 1M.
     full = f"{scratch}/transcript-full.jsonl"
     with open(full, "w") as f:
-        f.write(transcript_lines(ROOT, 172 / 124))
+        f.write(transcript_lines(ROOT, 860 / 124))
     said = json.dumps({"session_id": "abc-123", "cwd": ROOT, "transcript_path": "LOG"})
     said = said.replace('"LOG"', '"$LOG"')
     with open(f"{tools}/claude", "w") as f:
         f.write(f"#!/bin/sh\nprintf 'Claude Code (stand-in)\\n'\nLOG=${{TRANSCRIPT:-{log}}}\n"
-                f"printf '%s' \"{said.replace(chr(34), chr(92) + chr(34))}\" | '{binary}' hook session-start\n"
+                f"printf '%s' \"{said.replace(chr(34), chr(92) + chr(34))}\" | '{binary}' hook session-start >/dev/null\n"
                 f"exec sleep 300\n")
     os.chmod(f"{tools}/claude", 0o755)
     # The meter reads the transcript every couple of seconds, away from the screen.
@@ -1374,7 +1382,7 @@ def transcripts(scratch):
         # conversation's title its transcript keeps, its terminal's being only "Claude Code".
         ("64-transcript-tab-hover", [*start, ["move", *ON("Add a ref")], ["wait", 0.6]], [CODE_FILE], {}),
         ("64-transcript-tab-menu", [*start, ["right", *ON("Add a ref")], ["wait", 0.4]], [CODE_FILE], {}),
-        ("64-transcript-tab-full", start, [CODE_FILE], {"TRANSCRIPT": full}),
+        ("64-transcript-tab-full", [*start, ["until", "86%"]], [CODE_FILE], {"TRANSCRIPT": full}),
         ("64-transcript-tab-light", start, [CODE_FILE], {"background": "eff1f5"}),
         ("65-transcript-page", opened, [], {}),
         ("66-transcript-light", opened, [], {"background": "eff1f5"}),
@@ -1623,11 +1631,16 @@ def acp_scenes(scratch):
     except (OSError, ValueError):
         kept = {}
     fake = os.path.join(here, "..", "..", "crates", "cellix", "tests", "fixtures", "fake_acp.py")
-    fake = os.path.realpath(fake)
-    kept["agents"] = [{"name": "Fake ACP", "command": f"python3 -I {fake}", "like": "acp"}]
+    # Keep the whole command readable in Edit Agent, even in a deep checkout.
+    tools = Path(scratch, "acp-bin")
+    tools.mkdir()
+    program = tools / "fake-acp"
+    program.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {shlex.quote(fake)}\n")
+    program.chmod(0o755)
+    kept["agents"] = [{"name": "Fake ACP", "command": "fake-acp", "like": "acp"}]
     with open(settings, "w") as f:
         json.dump(kept, f)
-    env = {"FAKE_ACP_FILE": PAGE_FILE}
+    env = {"FAKE_ACP_FILE": PAGE_FILE, "PATH": f"{tools}:{os.environ['PATH']}"}
     start = [*LIST_AGENTS, ["until", "Fake ACP"], ["click", *ON("Fake ACP")],
              ["until", "Enter to send"], ["wait", 0.4]]
     asked = [*start, ["keys", "What does the README say?\r"], ["until", "Done."], ["wait", 0.4]]
@@ -1660,7 +1673,7 @@ def acp_scenes(scratch):
     edit = [*command("Open Settings", F1), ["until", "Changes apply"], ["click", ["Integrations"]],
             ["wheel", 40, 20, 40], ["wait", 0.8], ["until", "Fake ACP"],
             ["click", ["Edit", 1, 0, -1]], ["until", "Works like"], ["wait", 0.6]]
-    shoot("253-acp-edit-agent", edit, CODE_FILE, size="150x44", expect="Agent Client Protocol")
+    shoot("253-acp-edit-agent", edit, CODE_FILE, size="150x44", env=env, expect="Agent Client Protocol")
     forget_setting("agents")
 
 
@@ -1907,10 +1920,10 @@ def draw():
     width = max(20, min(os.get_terminal_size(1).columns - 2, 60))
     cursor = "\x1b[7m \x1b[27m" if focused else " "
     rule = "\x1b[90m" + "─" * width + "\x1b[39m"
-    sys.stdout.write(f"\x1b[?25l\x1b[3;1H\x1b[2K{rule}\x1b[4;1H\x1b[2K> {typed}{cursor}"
+    sys.stdout.write(f"\x1b[?25l\x1b[2J\x1b[1;1HClaude Code (stand-in)\x1b[3;1H\x1b[2K{rule}\x1b[4;1H\x1b[2K> {typed}{cursor}"
                      f"\x1b[5;1H\x1b[2K{rule}\x1b[6;1H\x1b[2K\x1b[90m  ? for shortcuts\x1b[39m")
     sys.stdout.flush()
-sys.stdout.write("\x1b[?1004h\x1b[2J\x1b[1;1HClaude Code (stand-in)")
+sys.stdout.write("\x1b[?1004h")
 draw()
 while True:
     came = os.read(0, 1024)
@@ -2950,9 +2963,10 @@ def setup_scenes(scratch, binary):
                        "lead": "A guess: most recent commits came from Codex sessions."}, reasons)
         shoot("279-setup-review-offered",
               [["keys", CTRL("j")], ["until", "sh$"],
-               ["keys", f"'{binary}' harness offer .cellix/harness-draft.json\r"],
+               ["keys", "cellix harness offer .cellix/harness-draft.json\r"],
                ["until", "Proposed by Harness Architect"]],
-              "README.md", cwd=offered, size="180x50", env={"PS1": "sh$ "},
+              "README.md", cwd=offered, size="180x50",
+              env={"PS1": "sh$ ", "PATH": f"{os.path.dirname(binary)}:{os.environ['PATH']}"},
               expect="A guess: most recent commits")
 
 
@@ -3129,8 +3143,10 @@ def compass_scenes(scratch):
                     ("Retrieval head", "Metrics")]]}}, config)
         for name, size, background, tier in architecture_scenes:
             compass_home([folder])
-            shoot(name, [*side, ["click", *ON("runs done")], ["until", "Open model.json"],
-                         ["until", "Model architecture declared"]],
+            # On cells, the wrapped paragraphs put the button below the fold.
+            scroll = [["wheel", 60, 20, 4]] if tier else []
+            shoot(name, [*side, ["click", *ON("runs done")], ["until", "Model architecture declared"],
+                         ["until", "Research"], *scroll, ["until", "Open model.json"]],
                   cwd=folder, size=size, background=background, env=tier,
                   expect="Retrieval head")
     if not only or any(name in only.split(",") for name in MANY_RUNS_SCENES):
@@ -3302,7 +3318,7 @@ def approved_brief_scene(scratch, brief):
     os.makedirs(told, exist_ok=True)
     for program in ("claude", "codex"):
         with open(f"{told}/{program}", "w") as f:
-            f.write("#!/bin/sh\nexec sleep 60\n")
+            f.write("#!/bin/sh\nstty -echo\nexec sleep 60\n")
         os.chmod(f"{told}/{program}", 0o755)
     shoot("297-manage-harness-assigned",
           [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
@@ -3320,7 +3336,7 @@ def approved_brief_scene(scratch, brief):
     for program in ("claude", "codex"):
         with open(f"{idle}/{program}", "w") as f:
             # Said again every second, as a word said before its tab is named goes unheard.
-            f.write("#!/bin/sh\nfor _ in $(seq 120); do printf '\\033]7501;state=idle\\033\\\\'; "
+            f.write("#!/bin/sh\nstty -echo\nfor _ in $(seq 120); do printf '\\033]7501;state=idle\\033\\\\'; "
                     "sleep 1; done\n")
         os.chmod(f"{idle}/{program}", 0o755)
     plan = f"{scratch}/csv-export-plan.md"
@@ -3940,7 +3956,7 @@ with scene_home.tour_root(binary) as made:
     with open(f"{ROOT}/docs/refs.bib", "w") as f:
         f.write("@book{knuth84,\n  title={The TeXbook},\n}\n")
     # Where the terminal's output and the Problems tab are, at 150x44 and 170x44.
-    OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (98, 7), (126, 10), (144, 6)
+    OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (96, 7), (126, 10), (144, 6)
     PROBLEM_COUNT, PROBLEM_ROW = FOOT("⊗", 0), (150, 3)
     # Settings, on the bar at the foot after the bell, found by the gear the screen's text has
     # there; and the button that hides the sidebar, at the end of the views' row over a sidebar
@@ -4096,7 +4112,7 @@ with scene_home.tour_root(binary) as made:
     said = json.dumps({"session_id": "s-one", "cwd": ROOT})
     with open(f"{agents_bin}/claude", "w") as f:
         f.write("#!/bin/sh\nprintf '\\033]0;pricing page\\007'\n"
-                f"printf '%s' '{said}' | '{binary}' hook session-start\nexec sleep 300\n")
+                f"printf '%s' '{said}' | '{binary}' hook session-start >/dev/null\nexec sleep 300\n")
     os.chmod(f"{agents_bin}/claude", 0o755)
     shoot("14-agents", [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4],
                         *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.5]], CODE_FILE,
@@ -4687,7 +4703,7 @@ with scene_home.tour_root(binary) as made:
           NOTE_FILE, size="150x44", cellix=True)
     # Narrow, as Claude Code docks it, where cards are short until one is lit.
     # The addressed comment is third in document order, below the dock's first screen.
-    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("Always exactly"), 3],
+    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("Always exactly"), 4],
                            ["until", "Addressed by"], ["wait", 1.0]], NOTE_FILE, size="64x40", cellix=True)
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/threads.json", "w") as f:

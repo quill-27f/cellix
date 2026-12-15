@@ -5897,29 +5897,15 @@ impl App {
             // Docked, the view showing is named beside its icon, on a tab as its own was.
             let label = self.docked().then(|| self.panel_label(command)).flatten();
             if let Some(label) = label {
-                // Lit with the chip an open panel's icon gets, so it reads as the one showing.
-                // At its height on the terminal's line: grown to a taller row's control it
-                // stood 4 px under the line over the header and 5 over the one under it.
-                let (_, high) = ACTION_PILL;
-                let top = cell.y as f32 + (1.0 - high) / 2.0;
-                let bounds = Bounds::cells(cell.x as f32 + 0.15, top, cell.w as f32 - 0.3, high);
-                grid.paint.push(Paint::Panel {
-                    bounds,
-                    radius: PILL_RADIUS,
-                    fill: Some(theme.tint),
-                    border: None,
-                    shadow: false,
-                    dashed: false,
-                    inset: true,
-                });
-                // Painted, the cells keep the tab's ground: the chip shows through, shorter than its row.
+                // A chip between two rules left only two pixels around the
+                // mark. Use the accent on the mark and name, as in Desktop.
                 let icon_cell = Rect::new(cell.x, cell.y, ACTION_WIDTH, 1);
-                toolbar::draw_icon(grid, (icon, ACTION_ICON), icon_cell, theme.text.fg, ground);
+                toolbar::draw_icon(grid, (icon, ACTION_ICON), icon_cell, theme.accent, ground);
                 let style = Style {
-                    fg: theme.text.fg,
+                    fg: theme.accent,
                     ..ground
                 };
-                let at = cell.x as f32 + ACTION_WIDTH as f32 - 0.5;
+                let at = cell.x as f32 + ACTION_WIDTH as f32;
                 let start = cell.x + ACTION_WIDTH;
                 grid.label_at(at, start, cell.y, &label, style, cell.right(), 100);
                 continue;
@@ -28246,11 +28232,10 @@ impl App {
         // on and the file's details, and give way only to a shorter wording.
         let asking =
             std::ptr::eq(left.as_ptr(), attention.as_ptr()) && left.len() == attention.len();
-        let kept = if message.is_empty() && !asking {
-            24
-        } else {
-            usize::MAX
-        };
+        // A drop target and the way back from a maximized view are
+        // instructions. Keep them ahead of the optional file details too.
+        let priority = !message.is_empty() || landing.is_some() || hidden.is_some();
+        let kept = if !priority && !asking { 24 } else { usize::MAX };
         let start = self
             .status_branch()
             .map_or(self.status_start(), |(_, end)| end + 1);
@@ -28298,7 +28283,10 @@ impl App {
         // The words after the wait start at its cells' end, a column to a letter, though
         // they're painted narrower.
         let step = |words: &str| {
-            if asking {
+            // Reserve the cells up to where the next message actually
+            // starts. Measuring only the spinner label's ink lost the
+            // port number at the end of a clash notice.
+            if asking || priority {
                 words.chars().count() as u16
             } else {
                 span(words)
@@ -28312,7 +28300,14 @@ impl App {
                 let details = span(&right.join("   "));
                 return keeps - least + details + left_wide - 2 + wide <= width;
             }
-            message.is_empty() || start + flagged + wide + left_wide < end
+            // The zoom control is how the person can change the size
+            // again. Drop the wait before losing it to a long message.
+            let keep_zoom = if zoom_words.is_some() && right.len() >= 2 {
+                span(&right[..2].join("   "))
+            } else {
+                0
+            };
+            !priority || start + flagged + wide + left_wide + 3 + keep_zoom <= end
         });
         let wait_wide = waits.as_ref().map_or(0, |words| step(words) + WAIT_ROOM);
         let used = left_wide + start + flagged + wait_wide + 3 + (width - end);
@@ -28340,7 +28335,7 @@ impl App {
         let mut right_x = end.saturating_sub(span(&right) + 1);
         // The cursor's place is back when the message goes, at the next key.
         let wide = self.view.measure.width(left, status_font).ceil() as u16;
-        if !message.is_empty() && start + flagged + wide + 1 > right_x {
+        if priority && start + flagged + wait_wide + wide + 1 > right_x {
             right.clear();
             right_x = end.saturating_sub(1);
         }
@@ -29946,15 +29941,11 @@ impl App {
         for (rect, program) in self.agent_form_segments(form) {
             let picked = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(program);
             let name = crate::agents::display_name(program);
-            // Each a choice on a row of its own: outlined, and the picked one washed and
-            // ringed in the accent, its ring filled.
-            let ground = Bounds::cells(rect.x as f32, rect.y as f32 + 0.08, rect.w as f32, 0.84);
-            let (fill, edge) = if picked {
-                (Some(theme.pick), theme.accent)
-            } else {
-                (None, theme.popup_border)
-            };
-            grid.panel(ground, 12, fill, Some(edge));
+            // The radio marks identify every choice. Only the picked row
+            // needs a wash, with the whole row for icons and descenders.
+            if picked {
+                grid.panel(Bounds::inset(rect, 0.0, 0.0), 12, Some(theme.pick), None);
+            }
             let (ring, ring_colour) = if picked {
                 (Icon::RadioOn, theme.accent)
             } else {
@@ -51102,6 +51093,29 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(Event::Key(KeyEvent::plain(Key::Right)));
         let status = status_line(&app);
         assert!(status.contains("Ln 1, Col 2"), "{status}");
+    }
+
+    #[test]
+    fn a_port_clash_on_the_bar_keeps_the_port_beside_a_language_server_wait() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("beta.rs")).unwrap();
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        app.fetching_for_test();
+        let notice = "Codex and Claude Code both want port 50123";
+        for width in 90..=130 {
+            app.handle(Event::Resize(width, 30));
+            app.say(notice);
+            let grid = screen(&app);
+            assert!(
+                grid.paint
+                    .iter()
+                    .any(|p| matches!(p, Paint::Text { text, .. } if text == notice)),
+                "{width} columns: {}",
+                grid.row_text(29)
+            );
+        }
     }
 
     #[test]

@@ -1907,23 +1907,9 @@ impl App {
                                 let all = Rect::new(x - 1, y, wide_box, lines);
                                 let ground = Bounds::inset(all, 0.0, 0.0);
                                 grid.panel(ground, 0, Some(theme.popup), None);
-                                // One line's box is shorter than its row, so it's drawn on the
-                                // words' line's scale in the middle of the row; a taller one
-                                // on the row's. Its edges stand where one line's would: at the
-                                // row's scale they stood 2 px higher and 4 px nearer the last
-                                // line's letters, and 4 px nearer the buttons (ui-expert).
-                                let edge = match self.view.measure.cell_pixels() {
-                                    Some((_, row)) if lines > 1 => {
-                                        let row = row.max(1) as f32;
-                                        let line = row / self.view.measure.row_air().max(1.0);
-                                        let one = (
-                                            cellix_render::units(air),
-                                            cellix_render::units(1.0 - air * 2.0),
-                                        );
-                                        cellix_render::stood(one.0, one.1, row, line).0 / row
-                                    }
-                                    _ => air,
-                                };
+                                // A wrapped line uses the full row. Match that
+                                // height so the last descender clears the edge.
+                                let edge = if lines > 1 { 0.0 } else { air };
                                 let tall = f32::from(lines) - edge * 2.0;
                                 let bounds = Bounds::cells(left, f32::from(y) + edge, wide, tall);
                                 let (fill, line) = (theme.popup_input(), theme.focus);

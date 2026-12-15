@@ -930,6 +930,21 @@ impl Grid {
         self.button_of((BUTTON_HEIGHT, 0.0), (x, y), cells, label, fill, style);
     }
 
+    /// A button with a row of its own. Use the full hit area for its
+    /// background so long labels with descenders clear the bottom edge.
+    pub fn full_row_button(
+        &mut self,
+        x: u16,
+        y: u16,
+        cells: &str,
+        label: &str,
+        fill: Rgb,
+        style: Style,
+    ) {
+        let height = if self.roomy { 1.0 } else { BUTTON_HEIGHT };
+        self.button_of((height, 0.0), (x, y), cells, label, fill, style);
+    }
+
     /// A button at the end of a row of words, which may be washed under the pointer. Where a
     /// row has room, it's the height it has on the terminal's line, 32 px in a row of 50 and
     /// inside a pointed row's wash: as tall as the wash, the two read as one shape with a step
