@@ -148,7 +148,11 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             } else {
                 Terminal::test_console(&dir)
             };
-            settle(ctx, &mut client);
+            if matches!(scene, "guest-multi" | "guest-editors" | "guest-picker") {
+                wait_for_guest(ctx, &mut client, true);
+            } else {
+                settle(ctx, &mut client);
+            }
             let host = Machine {
                 name: "Workstation".into(),
                 kind: Kind::Vitrine,
@@ -162,16 +166,16 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             if matches!(scene, "guest-multi" | "guest-editors") {
                 let first = &mut app.tabs[0].client;
                 first.send(b"development\r".to_vec());
-                settle(ctx, first);
+                wait_for_guest(ctx, first, false);
                 assert!(first.shared() && first.live());
                 app.accept_guest_folders();
                 app.add_workspace(Some(entry));
                 let next = &mut app.tabs[1].client;
-                settle(ctx, next);
+                wait_for_guest(ctx, next, true);
                 assert_eq!(next.connection_state(), recovery::State::Picking);
                 if scene == "guest-editors" {
                     next.send(b"design\r".to_vec());
-                    settle(ctx, next);
+                    wait_for_guest(ctx, next, false);
                     assert!(next.live());
                     app.accept_guest_folders();
                     app.toggle_split();
@@ -552,6 +556,26 @@ if __name__ == "__main__":
         ctx.memory_mut(|m| *m.areas_mut() = areas);
     }
     Ok(app)
+}
+
+fn wait_for_guest(ctx: &Context, client: &mut Terminal, picker: bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        client.tick(ctx);
+        if picker {
+            if client.connection_state() == recovery::State::Picking {
+                return;
+            }
+        } else if client.live() && client.visual_view().is_some() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "Guest did not open, {:?}",
+            client.connection_state()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn ready(ctx: &Context, term: &mut Terminal) {

@@ -6523,3 +6523,13 @@ workspace notification list in that window's view. It draws them with the same
 layout as the terminal. The Desktop sidebar, machine switcher and quit dialog
 read the server's summary. Keeping or stopping a session still gives the editor
 the last word on unsaved files. Alerts use bounded titles and stable opaque ids.
+
+On Unix, Desktop draws local and SSH workspaces directly by default. Draw
+Cellix directly in Settings applies to the next workspace opened. Desktop
+checks for the attach command with stdin closed to the probe. An older CLI
+that supports the Desktop terminal handshake can keep using it. Once the
+server welcomes the window, connection failures follow the usual reconnect
+path. A signed-in guest on a shared Vitrine console keeps its picker open
+until the replacement channel has a grid. The bridge uses armoured frames
+there. Shells, custom commands and guests without that channel keep the
+terminal widget.

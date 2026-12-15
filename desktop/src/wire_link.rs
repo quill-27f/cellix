@@ -120,7 +120,6 @@ impl Link {
 
     /// A link over a reader and a writer that aren't a child's: a console channel's, or a
     /// test's. It ends when the reader does, with status 0.
-    #[cfg(all(test, unix))]
     pub fn over(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,

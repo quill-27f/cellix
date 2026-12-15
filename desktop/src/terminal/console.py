@@ -23,7 +23,10 @@ def start(key, dimensions, args):
     pid, fd = pty.fork()
     if not pid:
         try:
-            termios.tcsetattr(0, termios.TCSANOW, saved)
+            if args and args[0] == "attach":
+                tty.setraw(0, termios.TCSANOW)
+            else:
+                termios.tcsetattr(0, termios.TCSANOW, saved)
             if args:
                 if args[0] == "shell":
                     os.chdir(os.path.expanduser(args[1]))
@@ -34,6 +37,10 @@ def start(key, dimensions, args):
             os.execvp(sys.argv[2], sys.argv[2:])
         finally:
             os._exit(127)
+    if args and args[0] == "attach":
+        # The first frame can already be in the outer input buffer. Disable
+        # echo on the child before writing a byte to it.
+        tty.setraw(fd, termios.TCSANOW)
     # Serialize the initial size with resize frames on the same descriptor.
     size(fd, dimensions)
     os.set_blocking(fd, False)
@@ -104,7 +111,10 @@ def loop():
 
 try:
     tty.setraw(0)
-    send(b"\x1b]777;cellix;1;share;" + sys.argv[1].encode() + b"\x1b\\")
+    import subprocess
+    help = subprocess.run([sys.argv[2], "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    mode = b"grid;" if b"attach --stdio" in help.stdout else b"share;"
+    send(b"\x1b]777;cellix;1;" + mode + sys.argv[1].encode() + b"\x1b\\")
     loop()
 finally:
     termios.tcsetattr(0, termios.TCSANOW, saved)

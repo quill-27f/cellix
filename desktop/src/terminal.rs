@@ -432,43 +432,54 @@ pub struct Terminal {
     /// The workspace drawn by Desktop itself, over the protocol, where the connection speaks
     /// it (`Recovery::wire`).
     view: Option<crate::cellix_view::CellixView>,
-}
-
-/// Whether Desktop draws a workspace on `profile` itself, over the protocol. Until
-/// Settings › Desktop › Draw Cellix directly and the probe for `attach` land, only where
-/// `CELLIX_DESKTOP_WIRE=1` asks: the CLI's `attach --stdio` is being built beside this.
-fn draws_directly(profile: &Profile) -> bool {
-    profile.speaks_wire() && std::env::var("CELLIX_DESKTOP_WIRE").as_deref() == Ok("1")
+    direct_console: bool,
+    stream_channel: Option<console::StreamChannel>,
 }
 
 impl Terminal {
+    #[cfg(any(test, feature = "visual"))]
     pub fn new(profile: Profile, identity: Option<String>) -> Self {
-        Self::with_pixels(profile, identity, cfg!(unix))
+        Self::workspace(profile, identity, true)
+    }
+
+    pub(super) fn workspace(profile: Profile, identity: Option<String>, direct: bool) -> Self {
+        if !cfg!(unix) || !direct || !profile.speaks_wire() {
+            let mut term = Self::with_pixels(profile, identity, cfg!(unix));
+            term.direct_console = cfg!(unix) && direct;
+            return term;
+        }
+        let mut this = Self::pending(profile, identity, true);
+        this.prepare_view();
+        let action = this.recovery.connect();
+        this.act(action);
+        this
     }
 
     pub(super) fn alongside(&self, profile: Profile, identity: Option<String>) -> Self {
+        self.alongside_with_setting(profile, identity, self.direct_console)
+    }
+    pub(super) fn alongside_with_setting(
+        &self,
+        profile: Profile,
+        identity: Option<String>,
+        direct: bool,
+    ) -> Self {
         let mut this = Self::pending(profile, identity, cfg!(unix));
         this.link = self.link.clone();
+        this.direct_console = cfg!(unix) && direct;
         this.recovery.sharing = this.link.active();
         let action = this.recovery.connect();
         this.act(action);
         this
     }
 
-    /// A workspace drawn by Desktop itself, whatever `CELLIX_DESKTOP_WIRE` says.
-    #[cfg(test)]
-    pub(super) fn drawn(profile: Profile, identity: Option<String>) -> Self {
-        let theme = match &profile {
+    fn prepare_view(&mut self) {
+        let theme = match &self.recovery.profile {
             Profile::Local { theme, .. } | Profile::Ssh { theme, .. } => Some(theme.clone()),
             _ => None,
         };
-        let remote = !matches!(profile, Profile::Local { .. });
-        let mut this = Self::pending(profile, identity, true);
-        this.view = Some(crate::cellix_view::CellixView::new(theme, remote));
-        this.recovery.wire = true;
-        let action = this.recovery.connect();
-        this.act(action);
-        this
+        self.view = Some(crate::cellix_view::CellixView::new(theme, !self.local));
+        self.recovery.wire = true;
     }
 
     pub(super) fn with_pixels(
@@ -498,15 +509,8 @@ impl Terminal {
                 | Profile::RemoteCommand { .. }
         );
         let local = matches!(profile, Profile::Local { .. });
-        let view = (use_pixels && draws_directly(&profile)).then(|| {
-            let theme = match &profile {
-                Profile::Local { theme, .. } | Profile::Ssh { theme, .. } => Some(theme.clone()),
-                _ => None,
-            };
-            crate::cellix_view::CellixView::new(theme, !local)
-        });
-        let mut recovery = Recovery::new(profile, identity);
-        recovery.wire = view.is_some();
+        let recovery = Recovery::new(profile, identity);
+        let view = None;
         Self {
             pixels: client && use_pixels,
             graphics: Default::default(),
@@ -539,6 +543,8 @@ impl Terminal {
             heard: false,
             exited_cleanly: false,
             reopened: false,
+            direct_console: false,
+            stream_channel: None,
             view,
         }
     }
@@ -585,7 +591,27 @@ impl Terminal {
                 generation,
                 refused.reason == cellix_wire::RefuseReason::WrongRuntime,
             ),
+            Heard::Ended { status, .. }
+                if status == crate::bootstrap::NEEDS_TERMINAL
+                    && self
+                        .view
+                        .as_ref()
+                        .is_some_and(|view| view.welcome().is_none()) =>
+            {
+                let action = self.recovery.terminal_fallback(generation);
+                if action.is_some() {
+                    self.view = None;
+                }
+                action
+            }
             Heard::Ended { status, stderr } => {
+                let status = if let Some(channel) = &self.stream_channel {
+                    let code = channel.status.unwrap_or(-1);
+                    self.release_channel();
+                    code
+                } else {
+                    status
+                };
                 // What the bridge or the install script said on the way is read as a
                 // terminal's handshake would be: a failure's word, an SSH diagnostic.
                 let said = self.recovery.received(generation, stderr.as_bytes());
@@ -617,10 +643,76 @@ impl Terminal {
         self.act(action);
     }
 
+    /// Login and the folder picker use a PTY. Once the guest has named the
+    /// runtime, attach to that exact server over an independent channel before
+    /// dropping the old PTY. A picker or a shell cannot receive protocol input.
+    fn draw_guest(&mut self, ctx: &Context) {
+        if !self.direct_console
+            || !self.link.direct()
+            || !self.live()
+            || !matches!(self.session, Some(Session::Shared(_)))
+        {
+            return;
+        }
+        let Profile::Vitrine {
+            picker: false,
+            theme,
+            directory,
+            ..
+        } = &self.recovery.profile
+        else {
+            return;
+        };
+        let Some(id) = self.identity().map(str::to_owned) else {
+            return;
+        };
+        let args = [
+            "attach",
+            "--stdio",
+            "--armor",
+            "--runtime",
+            &id,
+            "--theme",
+            theme,
+            directory,
+        ]
+        .map(str::to_owned);
+        let mut view = crate::cellix_view::CellixView::new(Some(theme.clone()), true);
+        let generation = self.recovery.console_stream();
+        match self.link.open(generation, self.size, &args) {
+            Ok(channel) => {
+                self.inbox.state = None;
+                self.fresh = false;
+                self.paste_events.pressed = None;
+                self.stream_channel =
+                    Some(console::StreamChannel::connect(channel, &mut view, &id));
+                self.view = Some(view);
+                ctx.request_repaint();
+            }
+            Err(message) => {
+                self.warning = Some(message);
+                self.recovery.wire = false;
+                let action = self.recovery.welcomed(generation, &id);
+                self.act(action);
+            }
+        }
+    }
+
+    fn release_channel(&mut self) {
+        self.view = None;
+        self.stream_channel = None;
+        self.session = None;
+        self.recovery.wire = false;
+        self.recovery.sharing = self.link.active();
+    }
+
     fn act(&mut self, action: Option<Action>) {
         let Some(action) = action else {
             return;
         };
+        if self.stream_channel.is_some() {
+            self.release_channel();
+        }
         let action = match action {
             Action::Launch {
                 generation,
@@ -1051,6 +1143,9 @@ impl Terminal {
         let action = self.recovery.tick();
         self.act(action);
         if let Some(view) = &mut self.view {
+            if let Some(channel) = &mut self.stream_channel {
+                channel.pump(ctx);
+            }
             // Only what the current generation's link brought: a stale one is gone already.
             let generation = view.generation();
             let heard = view.poll(ctx);
@@ -1063,6 +1158,9 @@ impl Terminal {
                 if let Some(generation) = generation {
                     self.hear(ctx, generation, heard);
                 }
+            }
+            if self.stream_channel.is_some() && self.live() {
+                self.session = None;
             }
             if matches!(
                 self.recovery.state(),
@@ -1109,7 +1207,7 @@ impl Terminal {
                     if std::mem::take(&mut self.recovery.share_ready)
                         && let Some(Session::Direct(pty)) = self.session.take()
                     {
-                        match self.link.start(pty, self.size) {
+                        match self.link.start(pty, self.size, self.recovery.share_direct) {
                             Ok(channel) => {
                                 self.session = Some(Session::Shared(channel));
                                 self.recovery.sharing = true;
@@ -1178,6 +1276,10 @@ impl Terminal {
                     break;
                 }
             }
+        }
+        self.draw_guest(ctx);
+        if self.view.is_some() {
+            return;
         }
         if self.login.as_ref().is_some_and(|login| login.expired()) {
             self.login = None;
@@ -2417,13 +2519,14 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         .canonicalize()
         .unwrap();
     std::fs::write(dir.path().join("proof.txt"), "desktop selection proof").unwrap();
-    let mut term = Terminal::new(
+    let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: cli,
             directory: dir.path().to_owned(),
             theme: "dark".into(),
         },
         None,
+        true,
     );
     let ctx = Context::default();
     let mut pressed = false;
@@ -2982,7 +3085,7 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
 #[cfg(all(unix, feature = "cli-smoke"))]
 fn desktop_repaints_the_same_graphical_session_in_both_directions() {
     let dir = tempfile::tempdir().unwrap();
-    let mut term = Terminal::new(
+    let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../target/debug/cellix")
@@ -2992,6 +3095,7 @@ fn desktop_repaints_the_same_graphical_session_in_both_directions() {
             theme: "dark".into(),
         },
         None,
+        true,
     );
     let ctx = Context::default();
     let mut broker = None;
@@ -3256,6 +3360,7 @@ impl Terminal {
         let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
             panic!("no connection")
         };
+        term.direct_console = true;
         let line = crate::bootstrap::console_line(
             "dark",
             "~",
@@ -3316,6 +3421,11 @@ fn signed_in_guest_picker_completes_the_path_and_starts_the_selected_editor() {
         thread::sleep(Duration::from_millis(20));
     }
     assert!(picked && term.live(), "{}", term.diagnostics());
+    assert!(
+        term.stream_channel.is_some()
+            && term.view.as_ref().is_some_and(|view| view.grid().is_some()),
+        "a signed-in console carries frames"
+    );
     assert_eq!(term.take_folder().as_deref(), project.to_str());
     assert!(term.identity().is_some());
     term.disconnect();
@@ -3867,6 +3977,7 @@ fn desktop_keeps_the_last_frame_while_reconnecting() {
         "cellix",
         &format!(
             r#"d='{}'
+if [ "$1" = --help ]; then echo "cellix attach --stdio"; exit 0; fi
 printf '%s\n' "$*" >> "$d/runs"
 if [ ! -e "$d/once" ]; then
   touch "$d/once"
@@ -3888,7 +3999,7 @@ exec sleep 30"#,
         theme: "dark".into(),
     };
     let ctx = Context::default();
-    let mut term = Terminal::drawn(profile, None);
+    let mut term = Terminal::new(profile, None);
     let until = |term: &mut Terminal, what: &str, done: &dyn Fn(&Terminal) -> bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !done(term) {
@@ -4107,4 +4218,55 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
     }
     summary.inbox.last_mut().unwrap().ago_ms += 1000;
     assert_eq!(alerts_of(&summary)[99].id, alerts[99].id);
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_falls_back_to_the_terminal_for_a_cli_without_attach() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("my 'work' $(echo hello)");
+    std::fs::create_dir(&folder).unwrap();
+    crate::bootstrap::tests::executable(
+        dir.path(),
+        "old-cellix",
+        r#"
+echo "$1" >> "$0.runs"
+case "$1" in
+--help) echo 'cellix --desktop-attach TOKEN dark|light|auto FOLDER'; exit 0 ;;
+--desktop-attach)
+    [ "$2" = 0123456789abcdef0123456789abcdef ] && [ -d "$4" ] && [ -t 0 ] || exit 73
+    printf '\033]777;cellix;1;ready;%s\033\\' "$2"
+    printf '\033]777;cellix;1;inbox;[]\033\\'
+    exec sleep 15 ;;
+*) exit 42 ;;
+esac"#,
+    );
+    let ctx = Context::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    for direct in [true, false] {
+        let profile = Profile::Local {
+            executable: dir.path().join("old-cellix"),
+            directory: folder.clone(),
+            theme: "dark".into(),
+        };
+        let mut term = Terminal::workspace(profile, Some(token.into()), direct);
+        let until = std::time::Instant::now() + Duration::from_secs(8);
+        while !term.live() {
+            term.tick(&ctx);
+            assert!(
+                std::time::Instant::now() < until,
+                "{:?}",
+                term.connection_state()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(term.view.is_none() && term.session.is_some());
+        assert_eq!(term.connection_state(), State::Restored);
+        assert_eq!(term.identity(), Some(token));
+        term.disconnect();
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("old-cellix.runs")).unwrap(),
+        "--help\n--desktop-attach\n--desktop-attach\n"
+    );
 }

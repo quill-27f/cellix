@@ -1346,6 +1346,15 @@ impl Display {
         self.smooth = scrolling(on, self.remote);
     }
 
+    /// Before there is a workspace, the guest asks for a folder. Its search
+    /// box and selected folder icon need more room than a normal editor line.
+    /// A workspace opens its own display with its saved row height afterwards.
+    fn fit_folder_picker(&mut self) {
+        if self.desktop && self.own_layout() {
+            self.own_rows = Some(self.own_rows.unwrap_or_default().max(1.7));
+        }
+    }
+
     /// Whether Cellix can lay out rows and columns of its own: where a tile can stand
     /// between two lines and two columns and the terminal says where the mouse is in pixels,
     /// which is direct placement with a known cell.
@@ -1736,6 +1745,7 @@ fn desktop_pick(
         receive
     };
     let mut display = Display::start(&root, true)?;
+    display.fit_folder_picker();
     let theme = Theme::named(Some(if theme == "auto" && display.light == Some(true) {
         "light"
     } else {
@@ -1773,6 +1783,8 @@ fn desktop_pick(
         }
         let (width, height) = display.grid_size(lines);
         let mut grid = Grid::new(width, height, theme.text);
+        grid.roomy = crate::measures::roomy(measure.as_ref());
+        grid.row_air = (measure.row_air() * 100.).round() as u16;
         let screen = grid.area();
         let area = palette.shown(screen);
         grid.label(area.x + 2, 1, "Open Folder", theme.text, area.right());
@@ -3059,6 +3071,22 @@ mod tests {
             files: None,
             desktop: false,
             under: 0,
+        }
+    }
+
+    #[test]
+    fn guest_folder_picker_has_room_for_the_search_field_and_selected_icon() {
+        let mut display = ghostty(100);
+        display.desktop = true;
+        display.fit = true;
+        display.fit_folder_picker();
+        for lines in 18..60 {
+            display.lines = lines;
+            let row = display.grid_cell().unwrap().1;
+            // A 24 px icon with eight pixels on either side, inside a band
+            // that fills 78 percent of the row at this size.
+            assert!(row * 78 / 100 >= 40, "{lines} lines, {row} px");
+            assert_eq!(display.type_row(), Some(36));
         }
     }
 

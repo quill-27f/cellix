@@ -12492,5 +12492,36 @@
     "test": "a_truncated_machine_heading_never_ends_in_four_dots",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-fallback",
+    "milestone": 16,
+    "title": "Desktop opens an older local CLI on a terminal when attach is absent",
+    "test": "desktop_falls_back_to_the_terminal_for_a_cli_without_attach",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-ssh-probe",
+    "milestone": 16,
+    "title": "Desktop recognizes an older SSH CLI before writing protocol bytes",
+    "test": "ssh_probes_an_older_cli_before_starting_it_on_a_terminal",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-setting",
+    "milestone": 16,
+    "title": "Draw Cellix directly defaults on and remembers the person’s choice",
+    "test": "drawing_cellix_directly_is_on_by_default_and_the_setting_survives_restart",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "guest-picker-air",
+    "milestone": 16,
+    "title": "The graphical guest picker leaves room for the search field and the selected folder icon",
+    "test": "guest_folder_picker_has_room_for_the_search_field_and_selected_icon",
+    "passes": true
   }
 ]

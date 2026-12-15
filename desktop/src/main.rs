@@ -511,9 +511,13 @@ impl Desktop {
                 .iter()
                 .find(|t| t.entry.machine_key() == entry.machine_key())
         {
-            return tab.client.alongside(profile, id);
+            return tab.client.alongside_with_setting(
+                profile,
+                id,
+                !self.library.terminal_workspaces,
+            );
         }
-        Terminal::new(profile, id)
+        Terminal::workspace(profile, id, !self.library.terminal_workspaces)
     }
 
     fn open(&mut self, mut b: Bookmark, id: Option<String>) {

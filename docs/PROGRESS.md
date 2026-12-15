@@ -4423,3 +4423,9 @@ given out, which Doing then lists one after the other.
 - The sidebar no longer adds a fourth dot at a hostname separator. The first Compass capture used the account’s tracking list and may have advanced its last-viewed times. Each Desktop scene now has a private home, and Compass has a sample project with an agent note.
 - Fixed the count’s clipped descender and the Back button’s 7 px gap. One capture hit the machine-wide 1024 MB GPU limit after 26 s. The harness now retains logs and propagates the kill. The direct scene waits for the real frame, summary and sample note, completing in 5 s under the same limit. The source of that GPU spike is unconfirmed.
 - All four scenes passed air. Updated one existing exception for the dimmed login prompt behind Quit. The mark moved one bucket and is still 21 px from the divider. Next are the CLI probe and setting.
+
+## 2026-12-15 · Draw supported Desktop workspaces directly by default (#79, D step 5)
+
+- Added local and SSH capability probes, terminal fallback for older clients and a saved setting. A shared guest console now carries the selected workspace over a separate channel. The picker test waits for a real grid. Two emulator tests now request the terminal explicitly so they still exercise pixel transfers and scrolling.
+- All 172 Desktop binary tests and three library tests passed. The 23 focused tests passed again after sharing argument validation. Live SSH and Vitrine machines remain unchecked.
+- Reviewed Settings, Cellix, Compass and the guest scenes. Enlarged the guest picker rows after the review found 4 px by the search caret and 7 px above the icon. The three retakes passed air and visual review. Next are scene isolation checks and a comparison with the server’s actual grid.

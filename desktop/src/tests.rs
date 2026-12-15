@@ -1875,6 +1875,7 @@ fn a_kept_local_workspace_whose_session_ended_reopens_without_asking_for_its_fol
         "cellix",
         &format!(
             r#"
+if [ "$1" = --help ]; then echo 'cellix --desktop-attach TOKEN THEME FOLDER'; exit 0; fi
 printf '%s\n' "$*" >> '{log}'
 case "$1" in
     --desktop-attach) printf '\033]777;cellix;1;missing\033\\' >&2; exit 78 ;;
@@ -1940,4 +1941,29 @@ exit 2
         Some(fresh)
     );
     app.tabs[0].client.disconnect();
+}
+
+#[test]
+#[cfg(unix)]
+fn drawing_cellix_directly_is_on_by_default_and_the_setting_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let path = dir.path().join("profiles.json");
+    std::fs::write(&path, br#"{"restore":false}"#).unwrap();
+    for fallback in [false, true] {
+        let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+        assert_eq!(app.library.terminal_workspaces, fallback);
+        app.page = Page::Settings;
+        frame(&mut app, &ctx, None);
+        let rows = painted(&mut app, &ctx, vec![]);
+        let pos = rows
+            .iter()
+            .find(|(t, _)| t == "Draw Cellix directly")
+            .unwrap_or_else(|| panic!("{rows:?}"))
+            .1;
+        press(&mut app, &ctx, pos + vec2(4., 4.));
+        assert_ne!(app.library.terminal_workspaces, fallback);
+        app.save_changes();
+    }
+    assert!(!Library::load(&path).unwrap().terminal_workspaces);
 }
