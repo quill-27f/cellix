@@ -39,6 +39,20 @@ def alive(pid):
     return True
 
 
+def unsampled_live(pids):
+    # kill(pid, 0) also succeeds for a child waiting to be reaped. Only pay
+    # for ps when footprint misses a process, and require proof of exit.
+    if not pids:
+        return set()
+    states = subprocess.run(["/bin/ps", "-o", "pid=,state=", "-p", ",".join(map(str, pids))],
+                            capture_output=True, text=True, timeout=3)
+    # On macOS an exiting task can already have lost its address space
+    # ("?NEs" for the session leader) before it becomes a zombie.
+    gone = {int(pid) for pid, state in map(str.split, states.stdout.splitlines())
+            if state.startswith("Z") or (state.startswith("?") and "E" in state)}
+    return {pid for pid in pids - gone if alive(pid)}
+
+
 def measure(pids):
     # Sampling the tree and asking the kernel for its mappings can't be atomic.
     # A short-lived helper can disappear between them. Never pass an empty pid
@@ -53,10 +67,15 @@ def measure(pids):
             try:
                 report = json.load(output)
             except ValueError:
+                pids = unsampled_live(pids)
+                if not pids:
+                    return None
                 continue
         missing = pids.difference(p["pid"] for p in report["processes"])
-        if not any(alive(pid) for pid in missing):
+        live = unsampled_live(missing)
+        if not live:
             return report
+        pids -= missing - live
     raise RuntimeError(f"cannot measure GPU mappings for {sorted(pids)}: {result.stderr[:150]!r}")
 
 
