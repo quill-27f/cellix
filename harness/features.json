@@ -12874,5 +12874,33 @@
     "test": "command_numbers_follow_open_workspaces_down_the_sidebar",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "progressive-open",
+    "milestone": 16,
+    "title": "A large file accepts input during loading and keeps the unread part",
+    "test": "opening_a_large_file_shows_progress_and_keeps_input_and_the_unread_tail",
+    "passes": true
+  },
+  {
+    "id": "progressive-read",
+    "milestone": 16,
+    "title": "A read boundary keeps split characters and no save can truncate the file",
+    "test": "a_progressive_read_keeps_split_characters_and_never_saves_a_prefix",
+    "passes": true
+  },
+  {
+    "id": "large-code-window",
+    "milestone": 16,
+    "title": "Large sources show colours far down the file and the end of a minified line",
+    "test": "large_files_colour_the_visible_window_and_reveal_a_minified_line_end",
+    "passes": true
+  },
+  {
+    "id": "large-undo",
+    "milestone": 16,
+    "title": "Reopening a large file remembers a deletion and can undo it",
+    "test": "restoring_a_large_file_keeps_an_unsaved_deletion_and_can_undo_it",
+    "passes": true
   }
 ]

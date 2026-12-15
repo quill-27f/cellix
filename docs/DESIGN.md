@@ -2795,6 +2795,15 @@ tree-sitter highlighting; LSP definition, references, rename, completion, diagno
 fix and formatting; Source Control with staging and commit, blame, and side-by-side diffs;
 the integrated terminal; notebooks; the minimap; settings and themes; Vim and Neovim modes.
 
+Above 2 MiB a text file opens as source, with wrapping off. A reader builds the first
+16 KiB, then the rest, away from the input thread. The tab says Loading until the file
+is complete. Edits to the first part stay in place as the rest arrives. Saving waits for
+a complete read. When restoring unsaved edits at startup, the editor needs the whole
+disk version for Undo. The language server and the comparison against the last commit
+stay off for large files. Highlighting works on windows around the visible rows, so a
+construct that begins far above them can lose its colour. Conflict and suggestion
+checks run in the background.
+
 The gaps found in daily use as a standalone editor (2026-11-07), all closed in 0.6.0:
 
 | Area | What was missing |

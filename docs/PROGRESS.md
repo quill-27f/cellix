@@ -4579,3 +4579,10 @@ given out, which Doing then lists one after the other.
 
 - Cmd+1 used to pick the first workspace opened, even when another machine's workspaces appeared above it. Use the sidebar's order for Cmd+1 through Cmd+9 and Ctrl+Shift+number, counting only open rows.
 - A Desktop test reads the painted names across two machines and a saved folder before pressing the keys. It failed at Cmd+1 and now passes on both modifier layouts. Physical keyboard input on the other Mac remains unverified. Next is large-file responsiveness (#91).
+
+## 2026-12-16 · Keep the editor responsive while large files open (#91)
+
+- Above 2 MiB read a preview and the remaining rope on a worker. Keep edits, pending jumps and Undo, refuse partial saves, bound line rendering and highlight around each view. Move repeated palette and conflict scans off the input thread. A red App test caught the synchronous open and another caught recovery of an unsaved deletion. Both pass, as do the split UTF-8/CRLF, bad tail, last line and minified editing checks. Ten tour and two Desktop scenes passed air and visual review.
+- The existing big-chat regression caught Find opening before the transcript had loaded. It passes again. A new transcript reuses its generated text and Show All Turns prepares the buffer on its worker before announcing it. Linux passed the five focused file tests.
+- In three alternating runs against installed 0.38.0, median ms from the palette key to its words, sent 20 ms after clicking a file, in order for 10 MB Rust (200k lines), 10 MB one-line JS, 10 MB one-line JSON, 30 MB log (300k lines). Terminal 104/181/167/259 → 36/22/25/21. Direct Desktop 132/209/186/340 → 77/40/56/65. Click to first text was 51/103/67/83 → 39/28/24/39 and 66/107/83/367 → 62/38/45/59 respectively.
+- Both used the optimized CLI in process mode. Desktop was driven through its headless view, so these exclude window presentation. Recovery of a previously unsaved file at startup still reads the complete original for Undo. Next is the browser over SSH (#92).

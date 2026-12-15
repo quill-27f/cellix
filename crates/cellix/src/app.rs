@@ -1587,7 +1587,7 @@ struct SourceSearch {
 struct AllTurns {
     /// Set by Esc: the page isn't written, or is taken away if it just was.
     cancel: Arc<AtomicBool>,
-    done: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
+    done: std::sync::mpsc::Receiver<Result<(PathBuf, Buffer), String>>,
 }
 
 /// How a build of a paper went.
@@ -2600,6 +2600,9 @@ impl App {
     }
 
     fn load_committed(&self, editor: &mut Editor) {
+        if editor.large() {
+            return;
+        }
         let Some(path) = editor.buffer.path() else {
             return;
         };
@@ -2613,6 +2616,20 @@ impl App {
     }
 
     pub fn open(&mut self, path: &Path) -> io::Result<()> {
+        self.open_file(path, |large| {
+            if large {
+                Buffer::opening(path, crate::wake::poke)
+            } else {
+                Buffer::open(path)
+            }
+        })
+    }
+
+    fn open_file(
+        &mut self,
+        path: &Path,
+        read: impl FnOnce(bool) -> io::Result<Buffer>,
+    ) -> io::Result<()> {
         let picture = ["png", "jpg", "jpeg", "gif", "webp"];
         let extension = path.extension().and_then(|e| e.to_str());
         if extension.is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
@@ -2641,7 +2658,10 @@ impl App {
             }
             return Ok(());
         }
-        let buffer = Buffer::open(path).map_err(|e| {
+        let large = path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > crate::editor::LARGE as u64);
+        let buffer = read(large).map_err(|e| {
             if e.kind() != io::ErrorKind::InvalidData {
                 return e;
             }
@@ -2649,7 +2669,7 @@ impl App {
             let megabytes = size as f64 / 1_000_000.0;
             io::Error::other(format!("it's a binary file of {megabytes:.1} MB"))
         })?;
-        let book = path.extension().is_some_and(|e| e == "ipynb");
+        let book = !large && path.extension().is_some_and(|e| e == "ipynb");
         let book = book.then(|| Notebook::read(&buffer.text()).ok()).flatten();
         let buffer = match &book {
             Some(book) => Buffer::open_as(path, &book.page())?,
@@ -2660,7 +2680,7 @@ impl App {
         editor.reading_width = self.settings.reading_width != Some(false);
         editor.page_line_numbers = self.settings.page_line_numbers == Some(true);
         editor.bracket_pairs = self.settings.bracket_pairs != Some(false);
-        editor.wrap = self.settings.word_wrap == Some(true) && !editor.rendered;
+        editor.wrap = !large && self.settings.word_wrap == Some(true) && !editor.rendered;
         editor.sticky_lines = self.sticky_lines();
         editor.built = Some(self.built_folder.clone());
         editor.notebook = book;
@@ -2744,6 +2764,9 @@ impl App {
     /// Starts this language's server if there is one. A missing server only costs the
     /// language features, so it isn't an error.
     fn attach_server(&mut self, path: &Path) {
+        if self.editors.get(self.active()).is_some_and(Editor::large) {
+            return;
+        }
         let Some(language) = Registry::language_name(path) else {
             return;
         };
@@ -4116,14 +4139,28 @@ impl App {
         let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
         self.fit_pdf_tabs();
         let mut pdf = false;
+        let mut loaded = false;
+        let mut error = None;
         for editor in &mut self.editors {
+            match editor.poll_read() {
+                Ok(changed) => loaded |= changed,
+                Err(e) => {
+                    editor.label = Some("Incomplete file".into());
+                    error = Some(format!("Couldn't finish reading the file: {e}"));
+                    loaded = true;
+                }
+            }
+            loaded |= editor.poll_scan();
             if let Some(view) = &mut editor.pdf {
                 pdf |= view.poll();
             }
         }
+        if let Some(error) = error {
+            self.say(error);
+        }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let clashed = self.poll_clashes();
-        let changed = self.poll_rest() || scrolled || pdf || turns || clashed;
+        let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -4135,7 +4172,7 @@ impl App {
             self.refresh_outline();
         }
         for editor in &mut self.editors {
-            if editor.synced == editor.buffer.revision() {
+            if editor.large() || editor.synced == editor.buffer.revision() {
                 continue;
             }
             let Some(path) = editor.buffer.path() else {
@@ -4664,9 +4701,7 @@ impl App {
                 if self.open(&path).is_ok() {
                     let area = self.focused_area();
                     if let Some(editor) = self.editor_mut() {
-                        let at = editor.buffer.position(line, column);
-                        editor.selections.set_single(Selection::cursor(at));
-                        editor.reveal(area);
+                        editor.jump_to(line, column, 0, area, false);
                     }
                 }
             }
@@ -10915,9 +10950,7 @@ impl App {
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             let column = place.column.map_or(0, |column| column.saturating_sub(1));
-            let at = editor.buffer.position(place.line.saturating_sub(1), column);
-            editor.selections.set_single(Selection::cursor(at));
-            editor.reveal_centred(area);
+            editor.jump_to(place.line.saturating_sub(1), column, 0, area, true);
         }
     }
 
@@ -11300,9 +11333,7 @@ impl App {
         }
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
-            let at = editor.buffer.position(symbol.line, symbol.column);
-            editor.selections.set_single(Selection::cursor(at));
-            editor.reveal_centred(area);
+            editor.jump_to(symbol.line, symbol.column, 0, area, true);
         }
     }
 
@@ -12901,7 +12932,8 @@ impl App {
         let big = transcript.whole;
         let root = self.workspace.root().to_path_buf();
         let named = crate::transcript::page_name(name, id);
-        let page = match crate::transcript::write_page(&root, &named, &transcript) {
+        let (page, text) = match crate::transcript::write_page_with_text(&root, &named, &transcript)
+        {
             Ok(page) => page,
             Err(e) => {
                 self.say(format!("Could not write the transcript's page: {e}"));
@@ -12919,7 +12951,9 @@ impl App {
         if length <= FOLLOW_BYTES {
             self.transcript_pages.insert(page.clone(), (source, length));
         }
-        if let Err(e) = self.open(&page) {
+        // Find is open immediately. Reuse the text we just wrote so it
+        // searches the snapshot from the first keystroke.
+        if let Err(e) = self.open_file(&page, |_| Buffer::open_as(&page, &text)) {
             self.say(format!("Could not open the transcript: {e}"));
             return;
         }
@@ -12988,7 +13022,12 @@ impl App {
         let stopping = cancel.clone();
         std::thread::spawn(move || {
             let result =
-                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping);
+                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping)
+                    .and_then(|page| {
+                        Buffer::open(&page)
+                            .map(|buffer| (page, buffer))
+                            .map_err(|e| format!("Could not open all of the chat: {e}"))
+                    });
             let _ = send.send(result);
         });
         self.all_turns = Some(AllTurns { cancel, done });
@@ -13018,8 +13057,8 @@ impl App {
         };
         self.all_turns = None;
         match answer {
-            Ok(page) => {
-                if let Err(e) = self.open(&page) {
+            Ok((page, buffer)) => {
+                if let Err(e) = self.open_file(&page, |_| Ok(buffer)) {
                     self.say(format!("Could not open all of the chat: {e}"));
                     return true;
                 }
@@ -16836,13 +16875,7 @@ impl App {
         let area = self.focused_area();
         let length = self.search.query.chars().count();
         if let Some(editor) = self.editor_mut() {
-            let start = editor.buffer.position(found.line, found.column);
-            editor.selections.set_single(Selection {
-                anchor: start,
-                head: start + length,
-                goal: None,
-            });
-            editor.reveal(area);
+            editor.jump_to(found.line, found.column, length, area, false);
         }
     }
 
@@ -19632,11 +19665,15 @@ impl App {
             .filter_map(|editor| {
                 let path = editor.buffer.path()?;
                 let unsaved =
-                    (editor.buffer.is_dirty() && !self.discarded).then(|| editor.buffer.text());
+                    (editor.buffer.is_dirty() && !editor.buffer.incomplete() && !self.discarded)
+                        .then(|| editor.buffer.text());
+                let (cursor, top) = editor
+                    .restore_view
+                    .unwrap_or((editor.selections.primary().head, editor.top));
                 Some(KeptFile {
                     path: self.relative(path),
-                    cursor: editor.selections.primary().head,
-                    top: editor.top,
+                    cursor,
+                    top,
                     // What the file held when the edits began, to tell if it changed since.
                     base: unsaved.as_ref().and_then(|_| disk_hash(path)),
                     unsaved,
@@ -19765,7 +19802,17 @@ impl App {
         let mut opened = Vec::new();
         for file in &state.files {
             let path = root.join(&file.path);
-            if !path.is_file() || self.open(&path).is_err() {
+            if !path.is_file() {
+                continue;
+            }
+            // Recovering edits needs the full disk version for Undo,
+            // including when the edit deleted everything.
+            let result = if file.unsaved.is_some() {
+                self.open_file(&path, |_| Buffer::open(&path))
+            } else {
+                self.open(&path)
+            };
+            if result.is_err() {
                 continue;
             }
             opened.push(self.active());
@@ -19784,7 +19831,11 @@ impl App {
             if let Some(zoom) = file.zoom {
                 editor.keep_zoom(zoom);
             }
-            editor.top = file.top;
+            if editor.buffer.incomplete() {
+                editor.restore_view = Some((file.cursor, file.top));
+            } else {
+                editor.top = file.top;
+            }
         }
         // Remote docs come back as the tabs they were: the kept files name them like any
         // other, and one whose tab was closed stays closed. Its cached review, drafts and
@@ -20513,6 +20564,14 @@ impl App {
     }
 
     fn save(&mut self) {
+        if self
+            .editors
+            .get(self.active())
+            .is_some_and(|e| e.buffer.incomplete())
+        {
+            self.say("The file hasn't finished loading");
+            return;
+        }
         // A PDF document tab's buffer is a stand-in: saving would write it over the PDF.
         if self
             .editors
@@ -50023,6 +50082,122 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         key(&mut app, Key::Tab);
         assert_eq!(app.active_text().unwrap(), "deployment\n\ndeployment");
+    }
+
+    #[test]
+    fn opening_a_large_file_shows_progress_and_keeps_input_and_the_unread_tail() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("large.rs");
+        let text = format!("fn start() {{}}\n{}// last", "// body ✎\n".repeat(220_000));
+        fs::write(&path, &text).unwrap();
+        app.open(&path).unwrap();
+        let first = screen(&app).text();
+        assert!(first.contains("Loading"), "{first}");
+        app.run(Command::CommandPalette);
+        assert!(screen(&app).text().contains("Type to search"));
+        key(&mut app, Key::Esc);
+        typed(&mut app, "x");
+        app.run(Command::Save);
+        assert_eq!(fs::metadata(&path).unwrap().len(), text.len() as u64);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut saw_preview = false;
+        loop {
+            app.poll();
+            let shown = screen(&app).text();
+            if !shown.contains("Loading") {
+                break;
+            }
+            saw_preview |= shown.contains("xfn start");
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(saw_preview);
+        let actual = app.active_text().unwrap();
+        assert!(
+            actual.strip_prefix('x') == Some(text.as_str()),
+            "length {}",
+            actual.len()
+        );
+        app.run(Command::Undo);
+        assert!(app.active_text().unwrap() == text);
+    }
+
+    #[test]
+    fn large_files_colour_the_visible_window_and_reveal_a_minified_line_end() {
+        let (dir, mut app) = project();
+        for (name, body) in [
+            (
+                "long.rs",
+                "// row of code\n".repeat(200_000) + "fn finish() {}",
+            ),
+            ("flat.js", "a".repeat(2_200_000) + "; const finish = 1;"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, &body).unwrap();
+            app.open(&path).unwrap();
+            let area = app.focused_area();
+            if name == "long.rs" {
+                app.editor_mut().unwrap().go_to_line(200_001, area);
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while app.editors[app.active()].buffer.incomplete() {
+                app.poll();
+                screen(&app);
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if name == "flat.js" {
+                let editor = app.editor_mut().unwrap();
+                editor.selections.set_single(Selection::cursor(body.len()));
+                editor.reveal(area);
+            }
+            loop {
+                app.poll();
+                let grid = screen(&app);
+                let text = grid.text();
+                let y = text
+                    .lines()
+                    .position(|row| row.contains("finish"))
+                    .unwrap_or_else(|| panic!("missing last token in {name}: {text}"))
+                    as u16;
+                if name == "flat.js"
+                    || (area.x..grid.width())
+                        .any(|x| grid.cell(x, y).style.fg == app.view.theme.keyword)
+                {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "no colours for {name}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        typed(&mut app, "z");
+        assert!(screen(&app).text().contains("finish = 1;z"));
+    }
+
+    #[test]
+    fn restoring_a_large_file_keeps_an_unsaved_deletion_and_can_undo_it() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("large.txt");
+        let body = "a".repeat(2_200_000);
+        fs::write(&path, &body).unwrap();
+        app.open(&path).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.editors[app.active()].buffer.incomplete() {
+            app.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.editor_mut().unwrap().set_all_text("");
+        app.keep_state();
+        let mut back = App::new(dir.path().to_path_buf(), (100, 30));
+        assert_eq!(back.restore_state(), 1);
+        assert!(back.editors[back.active()].buffer.is_dirty());
+        assert!(back.active_text().unwrap().is_empty());
+        back.run(Command::Undo);
+        assert!(back.active_text().unwrap() == body);
     }
 
     #[test]

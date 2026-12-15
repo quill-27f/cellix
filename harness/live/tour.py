@@ -276,7 +276,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 635
+SCENES_IN_ALL = 637
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -3992,6 +3992,16 @@ with scene_home.tour_root(binary) as made:
     remote_scenes(scratch)
     shoot("01-welcome", [])
     shoot("02-code", [], CODE_FILE)
+    # Large sources use the same visible rows on cells and pixels. Give them
+    # their own project so the files don't change other scenes' explorers.
+    big = Path(scratch) / "generated"
+    big.mkdir(exist_ok=True)
+    (big / "queue.rs").write_text((Path(ROOT) / CODE_FILE).read_text() + "\n// Generated entry\n" * 150000)
+    (big / "data.json").write_text('{"warehouse":"north","items":[' + '1,' * 1100000 + '2]}')
+    shoot("02-code-large", [["until", "VecDeque"], ["gone", "Loading"], ["wait", 0.6]],
+          "queue.rs", cwd=str(big), expect="VecDeque", size="150x44")
+    shoot("02-code-minified", [["until", "warehouse"], ["gone", "Loading"]],
+          "data.json", cwd=str(big), expect="warehouse", env={"CELLIX_TIER": "cells"})
     # Code zoomed, in its own tab: Ctrl+= is 110%, as large as Airy rows hold code's letters;
     # then with Find's marks over the zoomed letters, smaller, and on cells, where the
     # terminal's own zoom is the one, which a press says.
