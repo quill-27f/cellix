@@ -583,9 +583,13 @@ fn the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds() {
     for name in ["serve", "serve", "workspace-broker"] {
         let place = Place::new();
         std::fs::write(place.root.join("notes.txt"), "message from the route\n").unwrap();
+        let mut command = place.cellix();
+        let launch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
         let start = Instant::now();
-        let mut child = place
-            .cellix()
+        let mut child = command
+            .env("CELLIX_LAUNCH_NS_FOR_TEST", launch.as_nanos().to_string())
             .arg(name)
             .arg(&place.root)
             .stdin(Stdio::null())

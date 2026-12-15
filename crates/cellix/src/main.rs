@@ -1620,6 +1620,9 @@ fn take_shell_path() {
 }
 
 fn main() -> ExitCode {
+    // Capture this before argument parsing and the shell path probe. The
+    // process test already times spawn, bind and Welcome on its own clock.
+    let entered = std::time::SystemTime::now();
     // Settings and the agents' folders are found under HOME, which Windows sets only inside
     // Git Bash. Elsewhere it's the profile folder, which is where the agents keep theirs.
     #[cfg(windows)]
@@ -1654,6 +1657,17 @@ fn main() -> ExitCode {
         }
         // Older windows launch the server by the broker's old name.
         ["serve" | "workspace-broker", root] => {
+            if let Some(start) = std::env::var("CELLIX_LAUNCH_NS_FOR_TEST")
+                .ok()
+                .and_then(|v| v.parse::<u128>().ok())
+            {
+                let delta = entered
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+                    .saturating_sub(start);
+                eprintln!("{} to main {:.3} ms", words[0], delta as f64 / 1e6);
+            }
             #[cfg(unix)]
             take_shell_path();
             cellix::apart::take_label();
