@@ -1828,6 +1828,12 @@
     "ink at 512x1504 right of a line": 0,
     "ink at 640x544 right of a line": 0
   },
+  "desktop-browser": {
+    "ink at 1440x544 left of a line": 5
+  },
+  "desktop-browser-inspect": {
+    "ink at 1440x928 left of a line": 5
+  },
   "desktop-close": {
     "ink at 1184x448 above a line": 4,
     "ink at 1312x416 above a line": 3,

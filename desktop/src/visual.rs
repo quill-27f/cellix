@@ -268,9 +268,9 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "native-dialog" | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair"
-        | "cellix" | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close"
-        | "machine" | "exit" | "remove" => {
+        "browser" | "browser-inspect" | "native-dialog" | "native-menu" | "native-palette"
+        | "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split"
+        | "focus" | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -331,6 +331,15 @@ if __name__ == "__main__":
                 client.send(
                     b"PS1='orchard $ '; clear\rcat harvest.py\rpython3 harvest.py\r".to_vec(),
                 );
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(scene, "browser" | "browser-inspect") {
+                let view = client.visual_view().expect("direct connection");
+                view.browser.request(
+                    "https://orchard.example/harvest".into(),
+                    Some("Codex".into()),
+                );
+                view.browser.sample(scene == "browser-inspect");
             }
             if scene.starts_with("native-") {
                 use cellix_render::RegionKind;
@@ -662,4 +671,24 @@ fn settle(ctx: &Context, term: &mut Terminal) {
         term.tick(ctx);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// A native page needs several frames to finish loading and return its
+/// snapshot, so the usual second-frame screenshot would miss it.
+#[cfg(target_os = "macos")]
+pub(crate) fn browser_capture(ctx: &Context) {
+    let target = std::env::var_os("CELLIX_SCENE_CAPTURE").unwrap();
+    ctx.request_screenshot(move |image| {
+        let file = std::fs::File::create(target).unwrap();
+        let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+        writer.write_image_data(&bytes).unwrap();
+        writer.finish().unwrap();
+        // Match eframe's screenshot exit. A normal window close opens
+        // the Keep Running dialog and waits for a person.
+        std::process::exit(0);
+    });
 }

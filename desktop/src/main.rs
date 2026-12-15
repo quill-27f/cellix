@@ -1,5 +1,7 @@
 mod alerts;
 mod bootstrap;
+#[cfg(target_os = "macos")]
+mod browser;
 mod cellix_view;
 mod chrome;
 mod closing;
@@ -1027,7 +1029,10 @@ impl eframe::App for Desktop {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
     }
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        browser::in_window(_frame, || self.draw(ui));
+        #[cfg(not(target_os = "macos"))]
         self.draw(ui);
         window::edges(ui);
     }

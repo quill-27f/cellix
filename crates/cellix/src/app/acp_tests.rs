@@ -348,3 +348,26 @@ fn the_add_agent_dialog_offers_an_acp_agent() {
         grid.text()
     );
 }
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
+fn a_browser_comment_reaches_the_agent_without_submitting_the_persons_draft() {
+    #[cfg(unix)]
+    {
+        let (dir, mut app) = project();
+        let index = start(&mut app);
+        type_in(&mut app, "private draft");
+        app.view.native_browser = true;
+        app.element_comment(
+            "https://orchard.example/harvest?token=sample",
+            "#shipment",
+            "Show the basket count",
+        );
+        until_shown(&mut app, "Done.");
+        let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+        assert_eq!(tab.input.text(), "private draft");
+        let log = task_log(dir.path());
+        assert!(log.contains("Review the web element #shipment on https://orchard.example/harvest. Show the basket count"),"{log}");
+        assert!(!log.contains("private draft") && !log.contains("token=sample"));
+    }
+}

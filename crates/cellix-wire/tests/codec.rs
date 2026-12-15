@@ -39,6 +39,7 @@ fn hello() -> Hello {
         },
         caps: Caps {
             regions: true,
+            browser: true,
             bitmaps: true,
             clipboard_read: true,
             files: true,

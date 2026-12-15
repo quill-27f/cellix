@@ -1967,3 +1967,10 @@ fn drawing_cellix_directly_is_on_by_default_and_the_setting_survives_restart() {
     }
     assert!(!Library::load(&path).unwrap().terminal_workspaces);
 }
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn the_person_can_take_over_a_page_between_two_agent_opens() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_takeover();
+}

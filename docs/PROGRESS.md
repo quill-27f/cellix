@@ -4479,3 +4479,9 @@ given out, which Doing then lists one after the other.
 
 - The pixel test measured 3 px over the selected agent icon and 4 below. Making the chip taller crowded the toolbar rules instead. A full-height highlight left 2 px beside the globe. Desktop now shows selection in the icon’s accent colour. The test checks that colour and the distance from the toolbar edges. The Agents file chip has 8 px above the name and 9 below.
 - Ten layout tests passed. The test locates the actual painted name since proportional letters can occupy fewer terminal cells than the string has characters. Next is the browser pane and then the ACP conversation.
+
+## 2026-12-15 · Browse and comment on a page beside the file
+
+- Direct local macOS windows can open a private WebKit pane with history, an address, element inspection, comments, screenshot evidence and Take over. Other clients keep their existing browser path. Protocol 1.3 replays 1.1 and 1.2. A recorded older greeting leaves the browser off.
+- The first visual check reentered the window loop. Asynchronous snapshots exposed a number where Desktop expected a boolean, which lost all page state. Both issues are fixed. The scenes load offline HTML, select the real shipment button, and include the native snapshot in the capture. The two accepted air marks are the gap between c and h in Orchard. Review confirmed the corrected selector hint.
+- Three protocol, 14 app and three Desktop tests passed, including a real ACP turn with a separate unsent draft and takeover across a reconnect. Live websites and Safari’s external inspector were not exercised. Next is inline file review and context in the ACP conversation.

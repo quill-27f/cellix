@@ -1641,6 +1641,27 @@ impl Terminal {
             ui.add_space(BANNER_GAP);
         }
         let size = ui.available_size();
+        #[cfg(target_os = "macos")]
+        let (size, browser_input) = if let Some(view) = &mut self.view
+            && !view.stale()
+            && !finding
+            && !self.inbox.state.is_some_and(|s| s.compass == Some(true))
+        {
+            let area = ui.available_rect_before_wrap();
+            let mut messages = Vec::new();
+            let width = view.browser.show(ui, area, &mut messages);
+            for command in messages {
+                view.send(&cellix_wire::ClientMsg::Command(command));
+            }
+            (
+                egui::vec2((size.x - width).max(0.), size.y),
+                view.browser.editing() || width >= size.x,
+            )
+        } else {
+            (size, false)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let browser_input = false;
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         ui.spacing_mut().item_spacing.y = row_gap;
         #[cfg(feature = "visual")]
@@ -1666,7 +1687,7 @@ impl Terminal {
         if let Some(view) = &mut self.view {
             view.show(ui, outer, cell);
             let enabled = ui.is_enabled() && !finding && !egui::Popup::is_any_open(ui.ctx());
-            let active = self.focus && enabled;
+            let active = self.focus && enabled && !browser_input;
             if active && !response.has_focus() && ui.input(|i| i.focused) {
                 response.request_focus();
             }
@@ -1681,7 +1702,12 @@ impl Terminal {
                     },
                 )
             });
-            self.direct_input(ui, &response, active && response.has_focus(), enabled);
+            self.direct_input(
+                ui,
+                &response,
+                active && response.has_focus(),
+                enabled && !browser_input,
+            );
             return;
         }
         let area = if client {

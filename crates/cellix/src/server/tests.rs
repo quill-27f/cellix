@@ -656,3 +656,48 @@ fn desktop_compass_opens_all_projects_in_just_its_own_view() {
         assert!(terminal.mirror.grid().text().contains("notes.txt"));
     }
 }
+
+#[test]
+fn only_the_desktop_requesting_a_browser_gets_its_page() {
+    let (_dir, mut core) = core();
+    let mut terminal = attach(&mut core, (100, 30));
+    let (server, mut desktop) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.caps.browser = true;
+    desktop.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    desktop
+        .send(&ClientMsg::Command(WireCommand::Run(
+            "View: Show Browser".into(),
+        )))
+        .unwrap();
+    let now = Instant::now();
+    core.step(now);
+    let mut window = Held::default();
+    let mut other = Held::default();
+    window.take(&mut desktop, true);
+    other.take(&mut terminal, true);
+    assert!(window.said.contains(&ServerMsg::Browser {
+        url: "about:blank".into(),
+        driver: None
+    }));
+    assert!(
+        !other
+            .said
+            .iter()
+            .any(|message| matches!(message, ServerMsg::Browser { .. }))
+    );
+    desktop
+        .send(&ClientMsg::Command(WireCommand::BrowserTaken(true)))
+        .unwrap();
+    core.step(now + FRAME_GAP);
+    let id = core.clients.iter().find(|c| c.caps.browser).unwrap().view;
+    core.app
+        .with_view(id, |app| assert!(app.view.browser_taken));
+    let id = core.clients.iter().find(|c| !c.caps.browser).unwrap().view;
+    core.app
+        .with_view(id, |app| assert!(!app.view.browser_taken));
+}

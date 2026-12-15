@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 use crate::agents::{Agents, Hit as AgentHit};
 mod acp_tab;
 mod agent_task;
+mod browser_page;
 pub use agent_task::Act as TaskAct;
 
 use crate::agent_task::TaskPage;
@@ -5992,6 +5993,14 @@ impl App {
 
     /// Brings up the pane's browser, on the page in view if it hasn't got one yet.
     fn show_browser(&mut self) {
+        if self.view.native_browser && self.settings.browser.is_none() {
+            let target = self
+                .browser_target()
+                .filter(|url| is_web_address(Path::new(url)))
+                .unwrap_or_else(|| "about:blank".into());
+            self.view.page_request = Some((target, None));
+            return;
+        }
         let browser = self.dock.sessions.iter().position(|s| s.browser);
         let showing = self.dock.showing(Front::Session) && self.dock.active == browser;
         match browser {
@@ -12264,6 +12273,13 @@ impl App {
 
     /// Opens a page in the side pane, in place of any page already there.
     fn open_in_pane(&mut self, target: &str) -> bool {
+        if self.view.native_browser
+            && self.settings.browser.is_none()
+            && is_web_address(Path::new(target))
+        {
+            self.view.page_request = Some((target.to_owned(), None));
+            return true;
+        }
         let Some(mut argv) = self.pane_browser() else {
             return false;
         };
@@ -18594,7 +18610,20 @@ impl App {
             // person's own "open in browser" does, or else the system's.
             Request::Open { path, opened } if is_web_address(&path) => {
                 let url = path.to_string_lossy().into_owned();
-                let answer = if self.open_in_pane(&url) {
+                let answer = if self.view.native_browser && self.settings.browser.is_none() {
+                    if self.view.browser_taken {
+                        "The person has taken over this browser tab".to_owned()
+                    } else {
+                        let driver = self
+                            .dock
+                            .agent_session()
+                            .map(|session| session.name.clone())
+                            .or_else(|| self.agents.outside())
+                            .unwrap_or_else(|| "An agent".to_owned());
+                        self.view.page_request = Some((url.clone(), Some(driver)));
+                        format!("Requested {url} in Desktop’s browser tab")
+                    }
+                } else if self.open_in_pane(&url) {
                     format!("Opened {url} in Cellix's browser tab, in the side pane")
                 } else {
                     self.open_page(url.clone());

@@ -1746,7 +1746,10 @@ impl Remote {
                 self.quit |= matches!(reason, wire::ByeReason::Stopped | wire::ByeReason::Shutdown);
                 self.changed = true;
             }
-            ServerMsg::Title(_) | ServerMsg::Said(_) | ServerMsg::Unknown => {}
+            ServerMsg::Browser { .. }
+            | ServerMsg::Title(_)
+            | ServerMsg::Said(_)
+            | ServerMsg::Unknown => {}
         }
     }
 
@@ -2092,6 +2095,7 @@ fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
         display,
         caps: wire::Caps {
             regions: false,
+            browser: false,
             bitmaps: true,
             clipboard_read,
             files: false,

@@ -87,6 +87,7 @@ fn golden_bytes() -> Vec<u8> {
         display: Display::default(),
         caps: Caps {
             regions: true,
+            browser: true,
             ..Caps::default()
         },
     });
@@ -160,6 +161,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     // And they read back to the grid they were made from.
     replay(&held, true);
     replay(include_bytes!("golden/wire-1.1.bin"), false);
+    replay(include_bytes!("golden/wire-1.2.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -284,4 +286,18 @@ fn an_unknown_message_or_paint_from_a_newer_peer_is_skipped() {
     assert!(matches!(&paint[1], Paint::Strips { strips, .. } if strips.is_empty()));
     assert_eq!(paint[2], words("after"));
     assert_eq!(mirror.grid().row_text(0), "kept      ");
+}
+
+#[test]
+fn an_older_hello_never_opts_a_window_into_web_pages() {
+    let mut previous = &include_bytes!("golden/wire-1.2.bin")[..];
+    let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut previous).unwrap() else {
+        panic!("missing greeting");
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode(&bytes).unwrap() else {
+        panic!("missing Hello");
+    };
+    assert_eq!(hello.minor, 2);
+    assert!(hello.caps.regions);
+    assert!(!hello.caps.browser);
 }

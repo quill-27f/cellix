@@ -154,6 +154,8 @@ pub struct CellixView {
     /// Desktop's theme setting, said in each Hello.
     theme: Option<String>,
     remote: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) browser: crate::browser::Browser,
 }
 
 impl CellixView {
@@ -182,6 +184,8 @@ impl CellixView {
             wake: Arc::new(OnceLock::new()),
             theme,
             remote,
+            #[cfg(target_os = "macos")]
+            browser: Default::default(),
         }
     }
 
@@ -238,6 +242,7 @@ impl CellixView {
             display: self.display(),
             caps: Caps {
                 regions: true,
+                browser: cfg!(target_os = "macos") && !self.remote,
                 bitmaps: true,
                 clipboard_read: true,
                 files: true,
@@ -307,6 +312,14 @@ impl CellixView {
         while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
             match msg {
                 ServerMsg::Welcome(welcome) => {
+                    // A replacement connection has a fresh view. Keep the
+                    // person's decision about this window's page in effect.
+                    #[cfg(target_os = "macos")]
+                    if self.browser.taken() && !self.remote && welcome.minor >= 3 {
+                        self.send(&ClientMsg::Command(cellix_wire::WireCommand::BrowserTaken(
+                            true,
+                        )));
+                    }
                     self.welcome = Some(welcome.clone());
                     self.heard.push(Heard::Welcomed(welcome));
                 }
@@ -338,6 +351,11 @@ impl CellixView {
                 ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
                 ServerMsg::Pointer(pointer) => self.pointer = pointer,
                 ServerMsg::Title(title) => self.title = Some(title),
+                #[cfg(target_os = "macos")]
+                ServerMsg::Browser { url, driver } if !self.remote => {
+                    self.browser.request(url, driver)
+                }
+                ServerMsg::Browser { .. } => {}
                 ServerMsg::Clipboard(text) => self.heard.push(Heard::Clipboard(text)),
                 ServerMsg::ReadClipboard { id } => self.heard.push(Heard::ReadClipboard(id)),
                 ServerMsg::Notify { title, body, .. } => {

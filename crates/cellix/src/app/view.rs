@@ -123,6 +123,9 @@ pub struct View {
     /// Desktop's bridge has no terminal window to draw its All Projects or
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
+    pub(crate) native_browser: bool,
+    pub(crate) browser_taken: bool,
+    pub(super) page_request: Option<(String, Option<String>)>,
     pub(crate) page: Option<crate::above::Layer>,
     /// The tab of the layer above the workspaces, while it's up over this one: the bar's
     /// item for it shows it's open.
@@ -243,6 +246,9 @@ impl View {
             status_paint: std::cell::Cell::new((0, 0)),
             status_zoom: std::cell::Cell::new(None),
             direct_desktop: false,
+            native_browser: false,
+            browser_taken: false,
+            page_request: None,
             page: None,
             above: std::cell::Cell::new(None),
             inbox_shared: None,
@@ -305,6 +311,7 @@ impl Default for Views {
 pub struct Outgoing {
     /// This window quit while another was using the same workspace.
     pub detach: bool,
+    pub page_request: Option<(String, Option<String>)>,
     /// Text for the person's clipboard (`ServerMsg::Clipboard`).
     pub clipboard: Option<String>,
     /// Kitty's OSC 5113 packets and OSC 5522 clipboard reads, for a terminal client
@@ -458,6 +465,7 @@ impl App {
         self.with_view(view, |app| Outgoing {
             detach: std::mem::take(&mut app.view.detach),
             clipboard: app.view.outgoing_clipboard.take(),
+            page_request: app.view.page_request.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
             transfer: app.transfer_waiting(),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),

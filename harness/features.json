@@ -12639,5 +12639,41 @@
     "title": "Desktop leaves room around the selected side pane icon and the Agents file name",
     "test": "desktop_gives_the_browser_toolbar_and_the_agents_file_chip_room_for_their_ink",
     "passes": true
+  },
+  {
+    "id": "browser-window",
+    "milestone": 16,
+    "title": "Browser requests stay in the Desktop window that asked",
+    "test": "only_the_desktop_requesting_a_browser_gets_its_page",
+    "passes": true
+  },
+  {
+    "id": "browser-privacy",
+    "milestone": 16,
+    "title": "Browser comments and screenshots omit URL queries and fragments from notes",
+    "test": "browser_comments_and_evidence_stay_in_the_workspace_without_url_secrets",
+    "passes": true
+  },
+  {
+    "id": "browser-acp-comment",
+    "milestone": 16,
+    "title": "An element comment reaches the agent and leaves the message being drafted alone",
+    "test": "a_browser_comment_reaches_the_agent_without_submitting_the_persons_draft",
+    "passes": true
+  },
+  {
+    "id": "browser-takeover",
+    "milestone": 16,
+    "title": "Taking control stops agent navigation in that view",
+    "test": "taking_over_the_browser_stops_another_request_in_that_view",
+    "passes": true
+  },
+  {
+    "id": "desktop-browser-page",
+    "milestone": 16,
+    "title": "Desktop lets the person take control of a WebKit page while an agent is driving",
+    "test": "the_person_can_take_over_a_page_between_two_agent_opens",
+    "passes": true,
+    "where": "desktop"
   }
 ]

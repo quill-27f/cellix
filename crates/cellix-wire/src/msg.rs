@@ -26,6 +26,9 @@ pub enum ClientKind {
 pub struct Caps {
     /// `Frame::regions` (#80).
     pub regions: bool,
+    /// This window can open web pages in its own browser pane.
+    #[serde(default)]
+    pub browser: bool,
     /// Pictures as `ServerMsg::Bitmap` and paint that names them.
     pub bitmaps: bool,
     /// `ServerMsg::ReadClipboard`, answered with `ClientMsg::ClipboardAnswer`.
@@ -295,6 +298,18 @@ pub struct Chrome {
 pub enum WireCommand {
     /// Show or hide Compass (Desktop's control).
     ShowCompass(bool),
+    /// The person took control of the browser, or handed it back.
+    BrowserTaken(bool),
+    ElementComment {
+        url: String,
+        selector: String,
+        text: String,
+    },
+    PageEvidence {
+        url: String,
+        #[serde(with = "serde_bytes")]
+        png: Vec<u8>,
+    },
     /// Quit was asked in the client: the server asks what it must and answers in `Summary`.
     RequestQuit,
     /// The answer to Quit's question: keep the sessions running.
@@ -562,6 +577,11 @@ pub enum ServerMsg {
     /// The answer to `Hello` when they can't talk. Frozen.
     Refused(Refused),
     Frame(Frame),
+    /// A page requested in this view. Only sent to a browser-capable client.
+    Browser {
+        url: String,
+        driver: Option<String>,
+    },
     /// A picture's header; its bytes follow in a frame of their own.
     Bitmap(BitmapHead),
     /// Pictures the client may let go of: no frame names them any more.

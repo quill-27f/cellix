@@ -6558,3 +6558,26 @@ path. A signed-in guest on a shared Vitrine console keeps its picker open
 until the replacement channel has a grid. The bridge uses armoured frames
 there. Shells, custom commands and guests without that channel keep the
 terminal widget.
+
+### A page in a Desktop workspace
+
+Desktop can offer a surface of its own where the terminal keeps a fallback.
+On macOS a direct local window advertises a browser in its greeting. A
+terminal, an older client and a remote window keep their existing browser
+path. An explicit browser setting still wins. The workspace sends a page
+request to one window. It never streams page pixels to the other views.
+
+View › Show Browser opens an address field beside the editor. A web link
+opens there too. WebKit draws the document and keeps its history and website
+data in a private session for that pane. Only web addresses and a blank
+page are accepted. When an agent uses `cellix open` the window identifies
+who is driving. Take over stops the load and blocks later agent requests
+until the person gives control back or closes the pane.
+
+Comment and Inspect element read one selection in WebKit’s isolated script
+world. The person sees the selector before sending. DevTools shows the
+element’s size, font and colours and enables Web Inspector on systems that
+support it. A comment goes to the workspace agent or waits with the other
+comments for a prompt. Screenshot takes the visible page as a PNG and keeps
+it with the workspace’s evidence. The page address in comments and evidence
+omits the query string and fragment.
