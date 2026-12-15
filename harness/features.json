@@ -12815,5 +12815,19 @@
     "title": "A pane printing a new line reuses its other tiles along straight sheet edges with identical pixels",
     "test": "a_printing_pane_reuses_the_straight_sides_of_its_sheet",
     "passes": true
+  },
+  {
+    "id": "server-restart-status-refit",
+    "milestone": 16,
+    "title": "A restart notice survives changes to the workspace bar until the next input",
+    "test": "a_restart_notice_survives_the_workspace_bar_refitting",
+    "passes": true
+  },
+  {
+    "id": "server-quit-summary-before-frame",
+    "milestone": 16,
+    "title": "The window receives the summary that sizes its workspace before showing quit buttons",
+    "test": "a_quit_question_follows_the_summary_that_sizes_its_window",
+    "passes": true
   }
 ]

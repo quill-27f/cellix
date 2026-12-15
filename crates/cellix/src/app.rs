@@ -6081,7 +6081,9 @@ impl App {
                     ..
                 })
         );
-        if !passive {
+        // The workspace bar can take or return a row as a client
+        // reconnects. A refit must leave its restart notice visible.
+        if !passive && !matches!(event, Event::Resize(..)) {
             self.message.borrow_mut().clear();
             self.note_comment_focus(&event);
         }

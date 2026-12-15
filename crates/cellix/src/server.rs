@@ -323,14 +323,17 @@ impl Core {
         self.relay();
         self.notify();
         self.rest(now);
+        // The workspace bar can give back a row when Resume disappears.
+        // Send its new state before the dialog, so a client waking after
+        // either message waits for the frame at the right height.
         let mut next = self.tick_at;
+        if let Some(at) = self.summarize(now) {
+            next = next.min(at);
+        }
         for index in 0..self.clients.len() {
             if let Some(at) = self.draw_for(index, now) {
                 next = next.min(at);
             }
-        }
-        if let Some(at) = self.summarize(now) {
-            next = next.min(at);
         }
         self.drop_gone(now);
         if self.app.soon() {

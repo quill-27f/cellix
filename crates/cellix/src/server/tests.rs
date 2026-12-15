@@ -387,6 +387,81 @@ fn ctrl(c: char, shift: bool) -> ClientMsg {
     })
 }
 
+/// When the window learns the status bar's width after a reconnect, the
+/// workspace bar can take and give back a row before the next frame.
+#[test]
+fn a_restart_notice_survives_the_workspace_bar_refitting() {
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (120, 33));
+    let now = Instant::now();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    let notice = "Restarted the workspace server";
+    client
+        .send(&ClientMsg::Command(WireCommand::Say(notice.into())))
+        .unwrap();
+    for rows in [34, 33] {
+        client
+            .send(&ClientMsg::Resize(Display {
+                cols: 120,
+                rows,
+                ..Display::default()
+            }))
+            .unwrap();
+    }
+    core.step(now + FRAME_GAP);
+    held.take(&mut client, true);
+    assert!(text_of(held.mirror.grid()).contains(notice));
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("x".into())))
+        .unwrap();
+    core.step(now + FRAME_GAP * 2);
+    held.take(&mut client, true);
+    assert!(!text_of(held.mirror.grid()).contains(notice));
+}
+
+/// A client can wake between any two messages. It must know whether
+/// Resume still needs a row before it can show the quit buttons.
+#[test]
+fn a_quit_question_follows_the_summary_that_sizes_its_window() {
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (172, 47));
+    let now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    client
+        .send(&ClientMsg::Command(WireCommand::RequestQuit))
+        .unwrap();
+    core.step(now + FRAME_GAP);
+    let mut pending = false;
+    while let Some(msg) = client.try_recv() {
+        match msg {
+            ServerMsg::Summary(summary) => pending = summary.quit.result == QuitResult::Pending,
+            ServerMsg::Frame(frame) => {
+                held.mirror.apply(frame, &held.bitmaps).unwrap();
+                assert!(text_of(held.mirror.grid()).contains("Save changes"));
+                assert!(
+                    pending,
+                    "the dialog arrived before the new workspace summary"
+                );
+                return;
+            }
+            _ => {}
+        }
+    }
+    panic!("no quit dialog");
+}
+
 #[test]
 fn a_new_window_after_a_lost_quit_keeps_the_edits_without_the_question() {
     for quit in [
