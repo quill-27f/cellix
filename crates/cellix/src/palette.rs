@@ -1662,6 +1662,8 @@ impl Palette {
         hover: Option<(u16, f32)>,
         (measure, theme): (&dyn Measure, &Theme),
     ) {
+        use cellix_render::{RegionKind, region};
+        let start = grid.painted_so_far();
         let area = self.shown(screen);
         raised(grid, area, theme);
         let fine = !measure.in_cells();
@@ -1690,12 +1692,39 @@ impl Palette {
         for (row, index) in rows.skip(self.top).take(ROWS as usize) {
             let y = area.y + HEADER_ROWS + (row - self.top) as u16;
             let lit = (row == self.selected, pointed == Some(row));
+            let first = grid.painted_so_far();
             self.draw_row(grid, (area, y), (row, *index), lit, measure, theme);
+            let mut state = 0;
+            if lit.0 {
+                state |= region::SELECTED;
+            }
+            if lit.1 {
+                state |= region::HOVER;
+            }
+            grid.tag(
+                first,
+                RegionKind::ListRow,
+                Bounds::cells(
+                    area.x as f32 + 1.,
+                    y as f32,
+                    area.w.saturating_sub(2) as f32,
+                    1.,
+                ),
+                region::key(("palette", index)),
+                state,
+                None,
+            );
         }
         self.draw_thumb(grid, area, theme);
         if fine {
             grid.lift_since(from, LIST_LIFT);
         }
+        grid.tag_since(
+            start,
+            RegionKind::Menu,
+            Bounds::inset(area, 0., 0.),
+            region::key("palette"),
+        );
     }
 
     /// A thumb at the list's edge when there's more than is in view, in the gutter between
@@ -1727,6 +1756,15 @@ impl Palette {
         let left = f32::from(area.right()) - 0.5 - THUMB_WIDE / 2.0;
         let thumb = Bounds::cells(left, top + 0.1, THUMB_WIDE, tall - 0.2);
         grid.panel(thumb, 12, Some(theme.popup_thumb()), None);
+        grid.tag_since(
+            grid.painted_so_far() - 1,
+            cellix_render::RegionKind::ScrollArea {
+                content_rows: self.matches.len().min(u32::MAX as usize) as u32,
+                top: self.top.min(u32::MAX as usize) as u32,
+            },
+            Bounds::cells(f32::from(x), f32::from(area.y + HEADER_ROWS), 1., shown),
+            cellix_render::region::key("palette scroll"),
+        );
     }
 
     /// What the list's one row says when there's nothing in it.

@@ -9737,6 +9737,7 @@ impl App {
     }
 
     fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
+        let start = grid.painted_so_far();
         let theme = &self.view.theme;
         let area = self.confirm_area(confirm);
         popup(grid, area, theme);
@@ -9807,6 +9808,12 @@ impl App {
             grid.large_button(*x, y, cells, confirm.buttons[i].0, fill, style);
         }
         grid.lift_since(buttons, raise);
+        grid.tag_since(
+            start,
+            cellix_render::RegionKind::Dialog,
+            Bounds::inset(area, 0., 0.),
+            cellix_render::region::key("confirmation"),
+        );
     }
 
     fn overlay_key(&mut self, key: KeyEvent) {
@@ -16043,6 +16050,49 @@ impl App {
     fn draw_sheet_edges(&self, grid: &mut Grid) {
         if self.view.measure.in_cells() {
             return;
+        }
+        use cellix_render::{RegionKind, region};
+        // The hit areas belong to the same edges the drag handlers test.
+        // No extra ink over a sheet that is already bordered.
+        if let Some(frame) = self.sidebar_frame()
+            && self.on_sidebar_edge(frame.right(), frame.y)
+        {
+            let bounds = Bounds::cells(
+                f32::from(frame.right()) - 1.,
+                frame.y as f32,
+                2.,
+                f32::from(frame.h),
+            );
+            grid.tag_since(
+                grid.painted_so_far(),
+                RegionKind::Sash { across: false },
+                bounds,
+                region::key("sidebar"),
+            );
+        }
+        if let Some(area) = self.dock_area() {
+            let across = self.dock_under();
+            let edge = if self.pane_on_left() {
+                area.right()
+            } else {
+                area.x
+            };
+            let bounds = if across {
+                Bounds::cells(area.x as f32, area.y as f32 - 1., area.w as f32, 1.)
+            } else {
+                Bounds::cells(
+                    f32::from(edge) - 1.,
+                    area.y as f32 + 1.,
+                    2.,
+                    area.h.saturating_sub(1) as f32,
+                )
+            };
+            grid.tag_since(
+                grid.painted_so_far(),
+                RegionKind::Sash { across },
+                bounds,
+                region::key("side pane"),
+            );
         }
         let frame = self.view.theme.activity;
         let main = self.main_area();
@@ -24330,6 +24380,12 @@ impl App {
             let text_top = top + (TOOLTIP_HEIGHT - 1.0) / 2.0 + line * at as f32;
             self.tip_words(grid, (left, text_top), (name, tip_wide), font);
         }
+        grid.tag_since(
+            painted,
+            cellix_render::RegionKind::Tooltip,
+            bounds,
+            cellix_render::region::key(("tooltip", bounds)),
+        );
     }
 
     /// Where a tip's box stands, `top` being its row's and `more` the lines it has past its
@@ -25046,6 +25102,7 @@ impl App {
             grid.caret = None;
             grid.cursor = None;
         }
+        let overlay_start = grid.painted_so_far();
         match &self.view.overlay {
             Overlay::Palette(palette) => {
                 let hover = self.view.hover.map(|(x, _)| (x, self.view.pointer.1));
@@ -25078,6 +25135,27 @@ impl App {
             Overlay::AgentForm(form) => self.draw_agent_form(grid, form),
             Overlay::TodoForm(form) => self.draw_todo_form(grid, form),
             Overlay::None => {}
+        }
+        if matches!(
+            self.view.overlay,
+            Overlay::Prompt(_)
+                | Overlay::NewWorktree(_)
+                | Overlay::AgentForm(_)
+                | Overlay::TodoForm(_)
+        ) && let Some(bounds) = grid.paint.iter().skip(overlay_start).find_map(|p| match p {
+            cellix_render::Paint::Panel {
+                shadow: true,
+                bounds,
+                ..
+            } => Some(*bounds),
+            _ => None,
+        }) {
+            grid.tag_since(
+                overlay_start,
+                cellix_render::RegionKind::Dialog,
+                bounds,
+                cellix_render::region::key(std::mem::discriminant(&self.view.overlay)),
+            );
         }
         // A question about the workspace, over whatever this window has open.
         if let Some(confirm) = &self.asking {
@@ -25635,6 +25713,7 @@ impl App {
     }
 
     fn draw_tabs(&self, grid: &mut Grid) {
+        use cellix_render::{RegionKind, region};
         let main = self.main_area();
         let theme = &self.view.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
@@ -25651,6 +25730,7 @@ impl App {
         // side pane's have.
         let mut before: Option<(u16, bool, Option<f32>)> = None;
         for (i, x, width) in self.visible_tabs() {
+            let start = grid.painted_so_far();
             let active = self.tab_in_front(i);
             let task = self.task_tab() == Some(i);
             let hovered = self
@@ -25789,6 +25869,24 @@ impl App {
                     grid.put_str(close_x, area.y, shown, quiet, area.right());
                 }
             }
+            let mut state = 0;
+            if hovered {
+                state |= region::HOVER;
+            }
+            if active {
+                state |= region::SELECTED;
+            }
+            if dirty {
+                state |= region::DIRTY;
+            }
+            grid.tag(
+                start,
+                RegionKind::Tab { closable: true },
+                Bounds::inset(tab, 0., 0.),
+                region::key(("editor", i, &name)),
+                state,
+                Some(&name),
+            );
         }
         let (_, before, after) = self.tab_strip();
         for (chip, side) in [(before, true), (after, false)] {
@@ -28196,7 +28294,23 @@ impl App {
             right.clear();
             right_x = end.saturating_sub(1);
         }
+        let item = |grid: &mut Grid, first: usize, (at, end): (u16, u16), label: &str| {
+            use cellix_render::{RegionKind, region};
+            let hovered = self
+                .view
+                .hover
+                .is_some_and(|(x, row)| row == y && (at..end).contains(&x));
+            grid.tag(
+                first,
+                RegionKind::StatusItem,
+                Bounds::cells(at as f32, y as f32, end.saturating_sub(at) as f32, 1.),
+                region::key(label),
+                if hovered { region::HOVER } else { 0 },
+                Some(label),
+            );
+        };
         if let (Some((at, end)), Some(branch)) = (self.status_branch(), &self.branch) {
+            let first = grid.painted_so_far();
             let hovered = self
                 .view
                 .hover
@@ -28222,6 +28336,7 @@ impl App {
             let shown = Style { fg: color, ..bar };
             grid.glyph(at as f32, y, Icon::Git, color, "⎇", bar);
             grid.label_at(at as f32 + 1.95, at + 2, y, branch, shown, end, 90);
+            item(grid, first, (at, end), branch);
         }
         let mut x = start;
         let problem_font = Font {
@@ -28229,6 +28344,7 @@ impl App {
             ..Font::default()
         };
         if let Some(problems) = &problems {
+            let first = grid.painted_so_far();
             if let Some((at, end)) = self.status_problems()
                 && self
                     .view
@@ -28270,6 +28386,9 @@ impl App {
             );
             let after = format!("{count}  ");
             x = grid.label_at(x as f32 + mark + 0.4, x + 2, y, &after, bar, right_x, 90);
+            if let Some(spot) = self.status_problems() {
+                item(grid, first, spot, "Problems");
+            }
         }
         // What Cellix itself is waiting on, with a spinner: a band of the bar to itself, so a
         // step sends that and not the bar, and the cursor moving sends the bar and not it.
@@ -28338,32 +28457,46 @@ impl App {
                 status_font,
             );
         }
+        let first = grid.painted_so_far();
         self.draw_status_details(
             grid,
             (right_end, y),
             (&shown, &right),
             zoom_words.as_deref(),
         );
+        if let Some(spot) = self.status_zoom() {
+            item(grid, first, spot, "Zoom");
+        }
         if let Some(spot) = self.status_workspaces() {
+            let first = grid.painted_so_far();
             self.draw_status_workspaces(grid, spot, y);
+            item(grid, first, spot, "Workspaces");
         }
         if let Some(spot) = self.status_compass() {
+            let first = grid.painted_so_far();
             self.draw_status_compass(grid, spot, y);
+            item(grid, first, spot, "Compass");
         }
         if let Some(spot) = bell {
+            let first = grid.painted_so_far();
             self.draw_status_bell(grid, spot, y);
+            item(grid, first, spot, "Notifications");
         }
         if let Some(spot) = self.status_settings() {
+            let first = grid.painted_so_far();
             self.draw_status_settings(grid, spot, y);
+            item(grid, first, spot, "Settings");
         }
         if let Some(cell) = quit {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            let start = grid.painted_so_far();
             draw_quit(
                 grid,
                 cell,
                 hovered,
                 (&self.view.theme, self.view.measure.as_ref()),
             );
+            item(grid, start, (cell.x, cell.right()), "Quit");
         }
     }
 

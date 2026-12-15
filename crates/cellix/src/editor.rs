@@ -1669,6 +1669,14 @@ impl Editor {
                 bitmap: figure.bitmap.clone(),
                 color: theme.text.fg,
             });
+            if let Some(Paint::Image { bounds, bitmap, .. }) = grid.paint.last() {
+                grid.tag_since(
+                    grid.painted_so_far() - 1,
+                    cellix_render::RegionKind::Image { bitmap: bitmap.id },
+                    *bounds,
+                    cellix_render::region::key((bitmap.id, bounds.x, bounds.y)),
+                );
+            }
             if let Some(shown) = shown.filter(|_| !ink) {
                 grid.wash(shown, 6, (theme.selection, 110), None);
             }
@@ -5530,7 +5538,17 @@ impl Editor {
         let top = track.y as f32 + clear + top as f32 * scale;
         let bounds =
             cellix_render::Bounds::cells(cells.x as f32 + 0.3, top, 0.5, height as f32 * scale);
+        use cellix_render::{RegionKind, region};
         grid.panel(bounds, 20, Some(theme.scrollbar), None);
+        grid.tag_since(
+            grid.painted_so_far() - 1,
+            RegionKind::ScrollArea {
+                content_rows: lines.min(u32::MAX as usize) as u32,
+                top: self.top.min(u32::MAX as usize) as u32,
+            },
+            cellix_render::Bounds::inset(track, 0., 0.),
+            region::key(("editor scrollbar", track.x, track.y)),
+        );
     }
 
     /// Backgrounds of code blocks and tables, drawn before the text on top of them.
@@ -5836,6 +5854,14 @@ impl Editor {
             bitmap: figure.bitmap.clone(),
             color: theme.text.fg,
         });
+        if let Some(Paint::Image { bounds, bitmap, .. }) = grid.paint.last() {
+            grid.tag_since(
+                grid.painted_so_far() - 1,
+                cellix_render::RegionKind::Image { bitmap: bitmap.id },
+                *bounds,
+                cellix_render::region::key((bitmap.id, bounds.x, bounds.y)),
+            );
+        }
     }
 
     /// The small `#` beside a heading, sitting on the heading's baseline.
@@ -6210,6 +6236,14 @@ impl Editor {
                             bitmap: figure.bitmap.clone(),
                             color: theme.text.fg,
                         });
+                        if let Some(Paint::Image { bounds, bitmap, .. }) = grid.paint.last() {
+                            grid.tag_since(
+                                grid.painted_so_far() - 1,
+                                cellix_render::RegionKind::Image { bitmap: bitmap.id },
+                                *bounds,
+                                cellix_render::region::key((bitmap.id, bounds.x, bounds.y)),
+                            );
+                        }
                     }
                 }
                 Tone::Check(checked) => {

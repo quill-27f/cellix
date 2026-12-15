@@ -724,11 +724,23 @@ impl App {
                         Bounds::cells(r.x as f32 - 0.5, r.y as f32, 0., r.h as f32),
                         theme.border,
                     );
+                    grid.tag_since(
+                        grid.painted_so_far() - 1,
+                        cellix_render::RegionKind::Sash { across: false },
+                        Bounds::cells(r.x as f32 - 1., r.y as f32, 1., r.h as f32),
+                        cellix_render::region::key((r.x, r.y, false)),
+                    );
                 }
                 if r.y > area.y {
                     grid.hairline(
                         Bounds::cells(r.x as f32, r.y as f32 - 0.5, r.w as f32, 0.),
                         theme.border,
+                    );
+                    grid.tag_since(
+                        grid.painted_so_far() - 1,
+                        cellix_render::RegionKind::Sash { across: true },
+                        Bounds::cells(r.x as f32, r.y as f32 - 1., r.w as f32, 1.),
+                        cellix_render::region::key((r.x, r.y, true)),
                     );
                 }
                 if focused {

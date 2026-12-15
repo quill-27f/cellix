@@ -1138,6 +1138,8 @@ impl Agents {
                     grid.label_at(after, cell, y, &count, dim, area.right(), SECTION_SIZE);
                 }
                 Line::Agent(at) => {
+                    use cellix_render::{RegionKind, region};
+                    let start = grid.painted_so_far();
                     let (row, depth) = order[at];
                     if hovered {
                         let wash = band(Rect::new(area.x, y, area.w, 1));
@@ -1149,6 +1151,14 @@ impl Agents {
                     let from = parent_of(row, agents).filter(|_| depth == 0);
                     let from = from.map(|parent| parent.name.as_str());
                     draw_row(grid, (area, y, end), (row, depth, from), (measure, theme));
+                    grid.tag(
+                        start,
+                        RegionKind::ListRow,
+                        band(Rect::new(area.x, y, area.w, 1)),
+                        region::key(("agents", &row.session, &row.name)),
+                        if hovered { region::HOVER } else { 0 },
+                        Some(&row.name),
+                    );
                     if rows > 1 {
                         let x = side + 2 + 2 * u16::from(depth);
                         let at = x as f32;

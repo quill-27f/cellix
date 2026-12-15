@@ -12566,5 +12566,19 @@
     "title": "Only windows that ask for controls receive their descriptions",
     "test": "only_a_client_asking_for_regions_gets_them",
     "passes": true
+  },
+  {
+    "id": "view-menu-regions",
+    "milestone": 16,
+    "title": "A menu belongs to its own window and its items keep their identity on hover",
+    "test": "the_menu_and_its_rows_follow_the_pointer_in_just_the_window_that_opened_it",
+    "passes": true
+  },
+  {
+    "id": "view-dialog-regions",
+    "milestone": 16,
+    "title": "A shared save question describes the dialog and its buttons in both windows",
+    "test": "a_shared_save_question_marks_its_dialog_and_buttons_on_both_grids",
+    "passes": true
   }
 ]

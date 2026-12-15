@@ -662,6 +662,8 @@ impl Source {
                     let Some(entry) = self.entries.get(*index) else {
                         continue;
                     };
+                    use cellix_render::{RegionKind, region};
+                    let start = grid.painted_so_far();
                     let showing = self.shown.as_ref() == Some(&entry.path);
                     if hovered || showing {
                         let tone = if showing {
@@ -674,6 +676,21 @@ impl Source {
                     }
                     let look = (measure, theme);
                     self.draw_change(grid, area, y, (entry, *group), hovered, look);
+                    let state = if showing {
+                        region::SELECTED
+                    } else if hovered {
+                        region::HOVER
+                    } else {
+                        0
+                    };
+                    grid.tag(
+                        start,
+                        RegionKind::ListRow,
+                        crate::measures::band(whole, 0., 0.06, measure),
+                        region::key(("source", &entry.path, *group as u8)),
+                        state,
+                        entry.path.to_str(),
+                    );
                 }
             }
         }

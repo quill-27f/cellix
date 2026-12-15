@@ -4433,6 +4433,8 @@ impl Dock {
             if tab.w == 0 {
                 continue;
             }
+            use cellix_render::{RegionKind, region};
+            let start = grid.painted_so_far();
             let session = index
                 .checked_sub(views.len())
                 .and_then(|at| self.sessions.get(at));
@@ -4456,6 +4458,25 @@ impl Dock {
                 },
                 bg: if on { theme.sidebar.bg } else { theme.tab.bg },
                 ..theme.tab
+            };
+            let describe = |grid: &mut Grid| {
+                let mut state = 0;
+                if hovered {
+                    state |= region::HOVER;
+                }
+                if on {
+                    state |= region::SELECTED;
+                }
+                grid.tag(
+                    start,
+                    RegionKind::Tab {
+                        closable: session.is_some(),
+                    },
+                    cellix_render::Bounds::inset(tab, 0., 0.),
+                    region::key(("side", session.map(|s| s.serial()), &face.text)),
+                    state,
+                    Some(&face.text),
+                );
             };
             let marked = |icon: Icon| {
                 let colour = match session {
@@ -4506,6 +4527,7 @@ impl Dock {
                 }
                 before = Some((tab.right(), ink.filter(|_| quiet).map(|ink| ink.1)));
                 last_ink = ink.map(|ink| ink.1);
+                describe(grid);
                 continue;
             }
             // Where the views are icons, the one showing has a column and no tab to draw.
@@ -4584,6 +4606,7 @@ impl Dock {
                 let at = (parts.close.0, parts.close_cell);
                 grid.glyph_in(at, area.y, (Icon::Close, quiet.fg), "×", quiet);
             }
+            describe(grid);
         }
         let plus = self.tabs(area).last().map_or(self.first_tab(area), |t| t.1);
         let button = Rect::new(plus, area.y, NEW_WIDTH, 1);

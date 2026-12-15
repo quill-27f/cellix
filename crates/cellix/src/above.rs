@@ -1489,6 +1489,8 @@ fn notification(
     (index, row): (usize, &Listed),
     now: Instant,
 ) {
+    use cellix_render::{RegionKind, region};
+    let start = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
     let theme = ink.theme;
     let item = &row.item;
     let on = ink.spot((x, r), (right - x, 2), Hit::Attend(index));
@@ -1599,6 +1601,24 @@ fn notification(
         }
     }
     ink.ground = saved;
+    if let Some((from, to)) = ink.rows(f32::from(r) - 0.12, f32::from(r) + 1.92)
+        && let Some(grid) = ink.grid.as_deref_mut()
+    {
+        let bounds = Bounds::cells(
+            f32::from(x) - 1.,
+            from,
+            f32::from(right - x) + 2.,
+            to - from,
+        );
+        grid.tag(
+            start,
+            RegionKind::ListRow,
+            bounds,
+            region::key(("inbox", index, &item.title)),
+            if on { region::HOVER } else { 0 },
+            Some(&item.title),
+        );
+    }
 }
 
 /// The list of workspaces to show notifications from, under its chip, over the rows.

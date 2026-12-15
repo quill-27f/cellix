@@ -319,3 +319,98 @@ fn two_windows_reuse_their_pages_and_minimaps_until_an_edit() {
     assert!(!Rc::ptr_eq(&large, &render(&mut app, wide)));
     assert!(app.editors[0].minimap_builds.get() >= builds + 2);
 }
+
+#[test]
+fn the_menu_and_its_rows_follow_the_pointer_in_just_the_window_that_opened_it() {
+    use cellix_render::{RegionKind, region};
+    let (dir, mut app) = project(75);
+    app.open(&dir.path().join("notes.txt")).unwrap();
+    let view = attach(&mut app, (130, 42));
+    let before = draw(&mut app, view);
+    let at = find(&before, "notes.txt").unwrap();
+    assert!(
+        before
+            .regions()
+            .iter()
+            .any(|r| matches!(r.kind, RegionKind::Tab { .. }) && r.state & region::SELECTED != 0)
+    );
+    assert!(
+        before
+            .regions()
+            .iter()
+            .any(|r| matches!(r.kind, RegionKind::ListRow)
+                && r.label.as_deref() == Some("notes.txt"))
+    );
+    press(&mut app, view, MouseKind::Right, at);
+    let menu = draw(&mut app, view);
+    let item = |grid: &Grid| {
+        grid.regions()
+            .iter()
+            .find(|r| {
+                matches!(r.kind, RegionKind::MenuItem { .. })
+                    && r.label.as_deref() == Some("Copy Relative Path")
+            })
+            .cloned()
+            .unwrap()
+    };
+    let first = item(&menu);
+    let panel = menu
+        .regions()
+        .iter()
+        .find(|r| matches!(r.kind, RegionKind::Menu))
+        .unwrap();
+    assert!(panel.paint.0 <= first.paint.0 && first.paint.1 <= panel.paint.1);
+    assert!(
+        menu.regions()
+            .iter()
+            .all(|r| r.paint.0 <= r.paint.1 && r.paint.1 as usize <= menu.paint.len())
+    );
+    press(
+        &mut app,
+        view,
+        MouseKind::Move,
+        find(&menu, "Copy Relative Path").unwrap(),
+    );
+    let pointed = item(&draw(&mut app, view));
+    assert_eq!(pointed.id, first.id);
+    assert_ne!(pointed.state & region::HOVER, 0);
+    assert!(
+        !draw(&mut app, 0)
+            .regions()
+            .iter()
+            .any(|r| matches!(r.kind, RegionKind::Menu))
+    );
+    key(&mut app, view, Key::Esc);
+    assert!(
+        !draw(&mut app, view)
+            .regions()
+            .iter()
+            .any(|r| matches!(r.kind, RegionKind::Menu))
+    );
+}
+
+#[test]
+fn a_shared_save_question_marks_its_dialog_and_buttons_on_both_grids() {
+    use cellix_render::RegionKind;
+    let (dir, mut app) = project(5);
+    app.open(&dir.path().join("notes.txt")).unwrap();
+    let other = attach(&mut app, (120, 40));
+    typed(&mut app, 0, "z");
+    app.run(Command::CloseTab);
+    for v in [0, other] {
+        let grid = draw(&mut app, v);
+        let dialog = grid
+            .regions()
+            .iter()
+            .find(|r| matches!(r.kind, RegionKind::Dialog))
+            .expect("save question");
+        assert!(
+            grid.regions()
+                .iter()
+                .any(|r| matches!(r.kind, RegionKind::Button(_))
+                    && r.label.as_deref() == Some("Save")
+                    && r.paint.0 >= dialog.paint.0
+                    && r.paint.1 <= dialog.paint.1)
+        );
+    }
+}

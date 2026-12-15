@@ -4458,3 +4458,8 @@ given out, which Doing then lists one after the other.
 - Buttons, chips, fields, panels, popups and washes now record the bounds and the paint they own. Desktop requests the list. Terminal views still share the same cells and tiles. Insertions, scrolling and covering paint remap the ranges.
 - The scroll test originally placed centred text where its conservative left edge fell outside the scroll area. Moved the button inside that edge and kept the expected paint sequence. Stopped the redundant workspace run built with the old fixture.
 - All 152 focused render, terminal and protocol tests passed, including a newer control beside a known one and the unchanged 1.1 fixture. All 19 server and in-process checks passed. Next are explicit tags on tabs, menus and other view controls. Desktop still paints the original ink.
+
+## 2026-12-15 · Mark the controls owned by each view
+
+- The grid describes editor and side pane tabs, menus and their rows, the palette, dialogs, tooltips, list rows, scrollbars, dividers, images and status items. A divider with no ink of its own still has a hit area.
+- Verified that a menu item keeps its identity on hover and its menu stays in one window, while a shared save question includes its buttons on both grids. All 32 focused tests passed. These tags leave the drawing unchanged. Next is Desktop’s native drawing and the Motion setting on the wire.
