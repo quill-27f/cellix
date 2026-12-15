@@ -12918,5 +12918,33 @@
     "test": "a_pinned_comment_sends_its_text_and_selector_only_on_click",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "browser-toolbar-local",
+    "milestone": 16,
+    "title": "Clicking the browser globe opens its own terminal and retries a failed launch locally",
+    "test": "pty_browser_button_owns_its_terminal_and_retries_locally",
+    "passes": true
+  },
+  {
+    "id": "browser-toolbar-server",
+    "milestone": 16,
+    "title": "The server keeps a browser startup error visible and retries from the globe",
+    "test": "pty_browser_button_owns_its_terminal_and_retries_on_the_server",
+    "passes": true
+  },
+  {
+    "id": "browser-cancel",
+    "milestone": 16,
+    "title": "The browser install card can stop an installer and keeps the reason visible",
+    "test": "the_browser_card_cancels_a_stalled_installer_and_keeps_the_reason",
+    "passes": true
+  },
+  {
+    "id": "browser-settings-cancel",
+    "milestone": 16,
+    "title": "A browser install started in Settings can be cancelled and tried again",
+    "test": "cancelling_the_browser_in_settings_leaves_install_available_again",
+    "passes": true
   }
 ]

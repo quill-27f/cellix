@@ -323,6 +323,18 @@ impl Machine {
         find_in(&self.dirs(), program)
     }
 
+    pub fn executable(&self, program: &str) -> Option<PathBuf> {
+        let path = self.find(program)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if path.metadata().ok()?.permissions().mode() & 0o111 == 0 {
+                return None;
+            }
+        }
+        Some(path)
+    }
+
     fn has(&self, program: &str) -> bool {
         self.find(program).is_some()
     }
@@ -589,6 +601,21 @@ fn writable(path: &Path) -> bool {
 /// Runs an install's command, in a session of its own with no terminal and with the folders
 /// installs use on its PATH, and says why it failed if it did.
 pub fn run(shell: &str, program: &str, machine: &Machine) -> Result<(), String> {
+    match detached(shell, machine).output() {
+        Ok(done) if done.status.success() => Ok(()),
+        Ok(done) => {
+            let said = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&done.stdout),
+                String::from_utf8_lossy(&done.stderr)
+            );
+            Err(explain(program, shell, done.status.code(), &said))
+        }
+        Err(e) => Err(format!("Couldn't install {program}: {e}")),
+    }
+}
+
+fn detached(shell: &str, machine: &Machine) -> std::process::Command {
     // Not a login shell, whose profile would swap the PATH Cellix was started with. By its
     // path: a PATH given to a command is where its own program is looked for too.
     let mut command = std::process::Command::new(if cfg!(unix) { "/bin/sh" } else { "sh" });
@@ -616,17 +643,69 @@ pub fn run(shell: &str, program: &str, machine: &Machine) -> Result<(), String> 
             });
         }
     }
-    match command.output() {
-        Ok(done) if done.status.success() => Ok(()),
-        Ok(done) => {
-            let said = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&done.stdout),
-                String::from_utf8_lossy(&done.stderr)
-            );
-            Err(explain(program, shell, done.status.code(), &said))
+    command
+}
+
+/// Detached as for a language server, but cancellable even when a downloader
+/// or one of its children is still writing. Files keep pipes from filling or
+/// a descendant holding one open and keeping the worker alive.
+pub fn run_cancellable(
+    shell: &str,
+    program: &str,
+    machine: &Machine,
+    cancel: &std::sync::mpsc::Receiver<()>,
+    limit: std::time::Duration,
+) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+
+    let failed = |e: std::io::Error| format!("Couldn't install {program}: {e}");
+    let mut log = tempfile::tempfile().map_err(failed)?;
+    let mut child = detached(shell, machine)
+        .stdout(log.try_clone().map_err(failed)?)
+        .stderr(log.try_clone().map_err(failed)?)
+        .spawn()
+        .map_err(failed)?;
+    let start = Instant::now();
+    loop {
+        let why = match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                let size = log.seek(SeekFrom::End(0)).map_err(failed)?;
+                log.seek(SeekFrom::Start(size.saturating_sub(16384)))
+                    .map_err(failed)?;
+                let mut tail = Vec::new();
+                log.take(16384).read_to_end(&mut tail).map_err(failed)?;
+                return Err(explain(
+                    program,
+                    shell,
+                    status.code(),
+                    &String::from_utf8_lossy(&tail),
+                ));
+            }
+            Err(e) => failed(e),
+            Ok(None) if start.elapsed() >= limit => {
+                format!(
+                    "Couldn't install {program}: timed out. Check your connection and try again."
+                )
+            }
+            Ok(None) => match cancel.recv_timeout(Duration::from_millis(50)) {
+                Err(RecvTimeoutError::Timeout) => continue,
+                _ => "Installation cancelled".to_owned(),
+            },
+        };
+        // SAFETY: setsid in detached made this unreaped child the leader
+        // of a new process group. Only the installer and its children belong to it.
+        #[cfg(unix)]
+        unsafe {
+            libc::killpg(child.id() as i32, libc::SIGKILL);
         }
-        Err(e) => Err(format!("Couldn't install {program}: {e}")),
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(why);
     }
 }
 

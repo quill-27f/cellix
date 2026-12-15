@@ -10553,3 +10553,77 @@ fn pty_all_projects_finishes_reading_the_windows_own_tracking_file() {
     screen.send(b"\x11");
     screen.wait_exit();
 }
+
+/// A terminal inside another terminal can inherit the outer pane's address. Reproduce
+/// terminal-browser's embedded launcher (0.16.3 rejects --no-merge there), and a
+/// failed runtime. Click the actual globe in the side pane for both attempts.
+#[cfg(unix)]
+fn click_browser_in_terminal(mode: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let base = scratch.path();
+    let launcher = base.join("terminal-browser");
+    std::fs::write(
+        &launcher,
+        r#"#!/bin/sh
+echo "$@" >> "$HOME/launches"
+if [ "$2" = "--no-merge" ]; then echo "unknown option --no-merge" >&2; exit 1; fi
+if [ "$1 $2" != "open about:blank" ] || [ "$TERMINAL_BROWSER_NO_MERGE" != 1 ] ||
+   [ -n "$PIXEL_TTY$PIXEL_EMBED" ] || ! [ -t 0 ]; then echo "wrong pane"; exit 1; fi
+if ! [ -e "$HOME/retry" ]; then
+    touch "$HOME/retry"
+    echo "Missing browser runtime" >&2
+    exit 1
+fi
+printf 'BROWSER CONTENT'
+exec sleep 30
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", base.display());
+    let text = base.join("screen");
+    let steps = [
+        r#"["until", "hello from a file"]"#.into(),
+        r#"["click", 155, 0]"#.into(),
+        r#"["wait", 0.6]"#.into(),
+        r#"["until", "Missing browser runtime", 4]"#.into(),
+        r#"["until", "Browser stopped", 4]"#.into(),
+        r#"["click", 155, 0]"#.into(),
+        r#"["until", "BROWSER CONTENT", 4]"#.into(),
+    ];
+    headless(
+        dir.path(),
+        &steps,
+        &[
+            ("TERM_SIZE", Path::new("170x44")),
+            ("CELLIX_SCREEN_TEXT", &text),
+            ("CELLIX_SERVER", Path::new(mode)),
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SHELL_PATH", Path::new("read")),
+            ("PIXEL_EMBED", Path::new("1")),
+            ("PIXEL_TTY", Path::new("/dev/outer-pty")),
+            ("PATH", Path::new(&path)),
+            ("HOME", base),
+            ("TMPDIR", base),
+            ("XDG_CACHE_HOME", base),
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join("launches")).unwrap(),
+        "open about:blank\nopen about:blank\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_browser_button_owns_its_terminal_and_retries_locally() {
+    click_browser_in_terminal("local");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_browser_button_owns_its_terminal_and_retries_on_the_server() {
+    click_browser_in_terminal("process");
+}

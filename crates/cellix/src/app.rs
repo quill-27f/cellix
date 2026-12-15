@@ -970,7 +970,40 @@ const DISCARD_ASK: &str = "Why discard it? Enter discards, Esc keeps it";
 /// The browser Cellix runs in the pane, and its own installer, from its releases page, for
 /// macOS and Linux alike.
 const BROWSER_TOOL: &str = "terminal-browser";
-const BROWSER_INSTALL: &str = "curl -fsSL https://terminal-browser.sh/install | bash";
+const BROWSER_INSTALL: &str =
+    "bash -o pipefail -c 'curl -fsSL https://terminal-browser.sh/install | bash'";
+
+struct BrowserInstall {
+    cancel: std::sync::mpsc::Sender<()>,
+    result: std::sync::mpsc::Receiver<String>,
+}
+
+impl BrowserInstall {
+    fn start(machine: Machine) -> Self {
+        let (cancel, stop) = std::sync::mpsc::channel();
+        let (done, result) = crate::wake::channel();
+        std::thread::spawn(move || {
+            let status = crate::install::run_cancellable(
+                BROWSER_INSTALL,
+                BROWSER_TOOL,
+                &machine,
+                &stop,
+                std::time::Duration::from_secs(180),
+            );
+            let note = match status {
+                Ok(()) if machine.executable(BROWSER_TOOL).is_some() => {
+                    format!("Installed {BROWSER_TOOL}")
+                }
+                Ok(()) => format!(
+                    "Couldn't install {BROWSER_TOOL}: installer finished without a runnable browser."
+                ),
+                Err(why) => why,
+            };
+            let _ = done.send(note);
+        });
+        Self { cancel, result }
+    }
+}
 
 /// Whether what `cellix open` was given is a web page's address rather than a file's path.
 fn is_web_address(path: &Path) -> bool {
@@ -981,9 +1014,8 @@ fn is_web_address(path: &Path) -> bool {
 }
 
 /// Whether terminal-browser is on the path. Tests never offer it, whatever this machine has.
-fn browser_installed() -> bool {
-    let var = |name: &str| std::env::var(name).ok();
-    cfg!(test) || crate::integrations::on_path(BROWSER_TOOL, var)
+fn browser_installed(machine: &Machine) -> bool {
+    cfg!(test) || machine.executable(BROWSER_TOOL).is_some()
 }
 
 /// What Ask Agent puts in Claude Code's prompt: the file, and all of what was selected, a
@@ -1313,12 +1345,6 @@ fn install_server(index: usize, plan: Option<Plan>, machine: &Machine) -> String
         }
         Err(why) => why,
     }
-}
-
-/// Runs an install's command as this machine is, and says how it went.
-fn install_with(command: &str, tool: &str) -> String {
-    let done = crate::install::run(command, tool, &Machine::here());
-    done.map_or_else(|why| why, |()| format!("Installed {tool}"))
 }
 
 /// Runs text through a formatter on stdin, and returns what comes out.
@@ -2150,7 +2176,8 @@ pub struct App {
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
     browser_offer: bool,
     /// terminal-browser's installer, running, and what it said.
-    browser_install: Option<std::sync::mpsc::Receiver<String>>,
+    browser_install: Option<BrowserInstall>,
+    browser_failure: Option<String>,
     /// Saving on its own, and saving after formatting.
     workflow: workflow::State,
     /// Set when the user asks to leave.
@@ -2296,6 +2323,7 @@ impl App {
             browser_socket: None,
             browser_offer: false,
             browser_install: None,
+            browser_failure: None,
             missing_servers: HashMap::new(),
             not_now: Vec::new(),
             offer_install: None,
@@ -2858,6 +2886,9 @@ impl App {
 
     /// The card's buttons: Install, or Copy Command where Install could only fail or has.
     fn offer_labels(&self) -> Vec<&'static str> {
+        if self.offering_browser() && self.browser_install.is_some() {
+            return vec!["Cancel"];
+        }
         let Some((_, server)) = self.offer().filter(|_| !self.offering_browser()) else {
             return OFFER_BUTTONS.to_vec();
         };
@@ -2894,13 +2925,27 @@ impl App {
     fn offer_words(&self) -> Option<(String, String, String, String, bool)> {
         // terminal-browser's card is a language's card with its own words.
         if self.offering_browser() {
-            return Some((
-                format!("Install {BROWSER_TOOL}?"),
-                "It runs a real browser in the side pane.".to_string(),
-                format!("Installing {BROWSER_TOOL}…"),
-                "You can keep working while it installs.".to_string(),
-                self.browser_install.is_some(),
-            ));
+            let (title, detail) = if self.browser_install.is_some() {
+                (
+                    format!("Installing {BROWSER_TOOL}…"),
+                    "You can keep working while it installs.".into(),
+                )
+            } else if let Some(why) = &self.browser_failure {
+                let detail = why
+                    .split_once(": ")
+                    .map_or(why.as_str(), |(_, cause)| cause);
+                (
+                    "Browser installation stopped".into(),
+                    crate::install::capitalized(detail),
+                )
+            } else {
+                (
+                    format!("Install {BROWSER_TOOL}?"),
+                    "It runs a real browser in the side pane.".into(),
+                )
+            };
+            // The browser always has a button, even while the installer runs.
+            return Some((title, detail, String::new(), String::new(), false));
         }
         self.offer().map(|(language, server)| {
             let tool = SERVERS[server].command[0];
@@ -3224,10 +3269,8 @@ impl App {
         if !area.contains(mouse.x, mouse.y) {
             return false;
         }
-        if self.browser_install.is_some() {
-            return true;
-        }
         match self.offer_hit(mouse.at()) {
+            Some("Cancel") => self.cancel_browser_install(),
             Some("Install") => self.install_browser(),
             Some("Not Now") => self.browser_offer = false,
             Some("Never") => {
@@ -3259,11 +3302,14 @@ impl App {
         if self.browser_install.is_some() {
             return;
         }
-        let (done, result) = crate::wake::channel();
-        std::thread::spawn(move || {
-            let _ = done.send(install_with(BROWSER_INSTALL, BROWSER_TOOL));
-        });
-        self.browser_install = Some(result);
+        self.browser_failure = None;
+        self.browser_install = Some(BrowserInstall::start(self.machine.clone()));
+    }
+
+    fn cancel_browser_install(&self) {
+        if let Some(install) = &self.browser_install {
+            let _ = install.cancel.send(());
+        }
     }
 
     /// Takes in a finished install, and connects the files it can now help.
@@ -5947,7 +5993,9 @@ impl App {
             }
             // On Desktop a chip crowds either the 16 pt mark or the
             // surrounding rules and its neighbours. Colour the mark itself.
-            let accent = self.view.direct_desktop && grid.roomy;
+            // The globe almost fills its chip in a terminal too.
+            let accent =
+                (self.view.direct_desktop && grid.roomy) || (command == Command::ShowBrowser && on);
             if (on || hovered) && !accent {
                 let fill = if on { theme.tint } else { theme.row_hover };
                 let wide = ACTION_PILL.0;
@@ -6015,7 +6063,11 @@ impl App {
             self.view.page_request = Some((target, None));
             return;
         }
-        let browser = self.dock.sessions.iter().position(|s| s.browser);
+        let browser = self
+            .dock
+            .sessions
+            .iter()
+            .position(|s| s.browser && !s.exited);
         let showing = self.dock.showing(Front::Session) && self.dock.active == browser;
         match browser {
             Some(_) if showing => self.run(Command::CloseDock),
@@ -6027,7 +6079,7 @@ impl App {
             }
             None if self.browser_target().is_some() => self.open_in_browser(),
             None if self.open_in_pane("about:blank") => {}
-            None if self.offer_browser(browser_installed()) => {}
+            None if self.offer_browser(browser_installed(&self.machine)) => {}
             None => self.say("There's no browser that can run in the pane here"),
         }
     }
@@ -8874,6 +8926,10 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        if key.key == Key::Esc && self.offering_browser() && self.browser_install.is_some() {
+            self.cancel_browser_install();
+            return;
+        }
         // The desktop settings link targets this workspace even when a session
         // has keyboard focus. Never send its shortcut to the running program.
         if self.view.desktop
@@ -12279,7 +12335,7 @@ impl App {
         let wanted = chosen.is_none_or(|program| program.ends_with("terminal-browser"));
         self.view.measure.cell_pixels().and(wanted.then(|| {
             let program = chosen.map_or("terminal-browser", String::as_str);
-            vec![program.to_string(), "open".into(), "--no-merge".into()]
+            vec![program.to_string(), "open".into()]
         }))
     }
 
@@ -12295,11 +12351,10 @@ impl App {
         let Some(mut argv) = self.pane_browser() else {
             return false;
         };
-        let var = |name: &str| std::env::var(name).ok();
-        let found = Path::new(&argv[0]).is_file() || crate::integrations::on_path(&argv[0], var);
-        if !found {
+        let Some(program) = self.machine.executable(&argv[0]) else {
             return false;
-        }
+        };
+        argv[0] = program.to_string_lossy().into_owned();
         argv.push(target.to_string());
         let old = self.dock.sessions.iter().position(|s| s.browser);
         if let Some(index) = old {
@@ -12424,14 +12479,19 @@ impl App {
 
     /// Says how a page's opening went, once it's known.
     fn poll_browser(&mut self) -> bool {
-        if let Some(note) = self
-            .browser_install
-            .as_ref()
-            .and_then(|r| r.try_recv().ok())
-        {
+        if let Some(install) = &self.browser_install {
+            use std::sync::mpsc::TryRecvError;
+            let note = match install.result.try_recv() {
+                Ok(note) => note,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    "The installer stopped unexpectedly.".to_string()
+                }
+            };
             self.browser_install = None;
-            self.browser_offer = false;
             let installed = note.starts_with("Installed");
+            self.browser_offer = !installed;
+            self.browser_failure = (!installed).then(|| note.clone());
             self.say(note);
             if installed {
                 self.show_browser();
@@ -12448,7 +12508,7 @@ impl App {
         self.browser_result = None;
         let mut parts = target.rsplit(['/', std::path::MAIN_SEPARATOR]);
         let name = parts.next().unwrap_or(&target).to_string();
-        if !opened && self.offer_browser(browser_installed()) {
+        if !opened && self.offer_browser(browser_installed(&self.machine)) {
             return true;
         }
         self.say(if opened {
@@ -22786,8 +22846,22 @@ impl App {
         let Some(page) = &mut self.settings_page else {
             return;
         };
+        if control == Control::InstallBrowser
+            && let Some(stop) = &page.cancel_browser
+        {
+            let _ = stop.send(());
+            return;
+        }
         if page.installing.is_some() {
             page.note = "Another install is still running".to_string();
+            return;
+        }
+        if control == Control::InstallBrowser {
+            let BrowserInstall { cancel, result } = BrowserInstall::start(self.machine.clone());
+            page.cancel_browser = Some(cancel);
+            page.installing = Some(result);
+            page.installing_what = Some(control);
+            page.note = "Installing terminal-browser…".into();
             return;
         }
         let found = (
@@ -22843,7 +22917,6 @@ impl App {
                     said(done, &format!("Installed. {note}"))
                 }
                 Control::InstallServer(index) => install_server(index, plan, &machine),
-                Control::InstallBrowser => install_with(BROWSER_INSTALL, BROWSER_TOOL),
                 _ => String::new(),
             };
             let _ = sender.send(note);
@@ -22855,11 +22928,18 @@ impl App {
         let Some(page) = &mut self.settings_page else {
             return false;
         };
-        let done = page.installing.as_ref().and_then(|r| r.try_recv().ok());
+        let done = page.installing.as_ref().and_then(|r| match r.try_recv() {
+            Ok(note) => Some(note),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some("The installer stopped unexpectedly.".to_owned())
+            }
+            Err(_) => None,
+        });
         let Some(note) = done else {
             return false;
         };
         page.installing = None;
+        page.cancel_browser = None;
         // A server that didn't install says why on its own row, where it was asked for: the
         // bar's message goes with the next click.
         if let Some(Control::InstallServer(index)) = page.installing_what.take()
@@ -30166,7 +30246,18 @@ mod tests {
     #[test]
     #[ignore = "run by an_installer_that_asks_on_the_terminal_still_finishes"]
     fn install_inside_a_terminal() {
-        println!("said: {}", install_with(ASKS_ON_THE_TERMINAL, "the tool"));
+        let (_keep, cancel) = std::sync::mpsc::channel();
+        let done = crate::install::run_cancellable(
+            ASKS_ON_THE_TERMINAL,
+            "the tool",
+            &Machine::here(),
+            &cancel,
+            BACKGROUND,
+        );
+        println!(
+            "said: {}",
+            done.map_or_else(|why| why, |()| "Installed the tool".into())
+        );
     }
 
     /// Cellix runs in a terminal, so its installs did too, and terminal-browser's setup asked
@@ -33553,7 +33644,7 @@ mod tests {
         let program = dir.path().join("terminal-browser");
         fs::write(
             &program,
-            "#!/bin/sh\nprintf 'showing %s' \"$(basename \"$3\")\"\n\
+            "#!/bin/sh\nprintf 'showing %s' \"$(basename \"$2\")\"\n\
              printf '\\033_Ga=T,f=24,s=1,v=1,i=1,p=1,C=1,q=2;AQID\\033\\\\'\nsleep 30\n",
         )
         .unwrap();
@@ -33817,6 +33908,80 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(screen(&app).text().contains("Opened page.html"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_browser_card_cancels_a_stalled_installer_and_keeps_the_reason() {
+        let (dir, machine) = stand_in_linux(&[("bash", "exec /bin/sleep 30")]);
+        let base = dir.path();
+        let mut app = App::new(base.to_owned(), (100, 30));
+        app.machine = machine;
+        let press = |app: &mut App, label: &str| {
+            let (_, _, x) = app
+                .offer_buttons()
+                .into_iter()
+                .find(|(text, ..)| *text == label)
+                .unwrap_or_else(|| panic!("missing {label} in {}", screen(app).text()));
+            app.handle(mouse(MouseKind::Left, x + 1, app.offer_button_row()));
+        };
+        assert!(app.offer_browser(false));
+        press(&mut app, "Install");
+        assert!(
+            screen(&app).text().contains("Cancel"),
+            "{}",
+            screen(&app).text()
+        );
+        assert!(wait_for_file(&base.join("asked.log")).starts_with("bash "));
+        press(&mut app, "Cancel");
+        shows(&mut app, "Installation cancelled");
+        press(&mut app, "Not Now");
+        assert!(!app.offering_browser());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_the_browser_in_settings_leaves_install_available_again() {
+        let (dir, machine) = stand_in_linux(&[("bash", "exec /bin/sleep 30")]);
+        let mut app = App::new(dir.path().to_owned(), (170, 70));
+        app.machine = machine;
+        app.run(Command::OpenSettings);
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
+        let press = |app: &mut App| {
+            let at = settings_spot(app, Control::InstallBrowser).expect("browser button");
+            app.handle(mouse(MouseKind::Left, at.x + 1, at.y));
+        };
+        press(&mut app);
+        assert!(screen(&app).text().contains("Cancel"));
+        press(&mut app);
+        wait_for_install(&mut app);
+        assert!(
+            app.settings_page
+                .as_ref()
+                .unwrap()
+                .note
+                .contains("Installation cancelled")
+        );
+        assert!(settings_spot(&app, Control::InstallBrowser).is_some());
+        assert!(!screen(&app).text().contains("Installing terminal-browser"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browser_installation_times_out_and_checks_for_a_runnable_browser() {
+        let (_dir, machine) = stand_in_linux(&[("bash", "exit 0")]);
+        let (_keep, cancel) = std::sync::mpsc::channel();
+        let stopped = crate::install::run_cancellable(
+            "exec /bin/sleep 30",
+            BROWSER_TOOL,
+            &machine,
+            &cancel,
+            std::time::Duration::from_millis(100),
+        );
+        assert!(stopped.unwrap_err().contains("timed out"));
+        let install = BrowserInstall::start(machine);
+        let note = install.result.recv_timeout(BACKGROUND).unwrap();
+        assert!(note.contains("without a runnable browser"), "{note}");
     }
 
     #[test]

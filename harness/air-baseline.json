@@ -353,9 +353,6 @@
     "'Delete' right of a line": 0,
     "'▾' left of a line": 0
   },
-  "17-settings-integrations": {
-    "'Integrations' above a line": 5
-  },
   "170-todo-dialog-narrow-light": {
     "'Delete' right of a line": 0,
     "'▾' left of a line": 0
@@ -1104,9 +1101,6 @@
   "51-agent-list-more": {
     "ink at 1248x800 below a line": 6,
     "ink at 576x224 right of a line": 0
-  },
-  "51-settings-kiro": {
-    "'Integrations' above a line": 5
   },
   "51-start-menu-more": {
     "'1 Pick a' left of a line": 0,

@@ -3993,6 +3993,13 @@ pictures. That is how `terminal-browser` shows a real browser inside Cellix, and
 training run shows in a shell. Frames become bitmaps on the `Grid`'s paint list like any other
 image, so a terminal without pictures falls back to the system browser.
 
+The browser button starts a fresh terminal. It drops a parent pane’s Pixel address
+and requests a separate page through the environment. If the launcher exits before
+the first picture, the tab keeps its output and the globe tries again. Closing a
+page after it has painted still closes the tab. The terminal-browser installer
+can be cancelled from its card or from Settings and stops after three minutes.
+The card keeps the reason if it fails.
+
 terminal-browser opens its own panes by asking the terminal it runs in, and a terminal can
 answer it on a socket named in `TERMINAL_BROWSER_TERMINAL_SOCKET` (one line of JSON each way:
 hello, getCurrentPane, split, listPanes, focusPane). Each window answers one for its folder, set

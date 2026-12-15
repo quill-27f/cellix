@@ -559,7 +559,7 @@ impl Found {
             opencode: integrations::on_path("opencode", var),
             copilot: integrations::on_path("copilot", var),
             cursor: integrations::on_path("cursor-agent", var),
-            browser: integrations::on_path("terminal-browser", var),
+            browser: machine.executable("terminal-browser").is_some(),
             ghostty_keeps_cmd_d: integrations::ghostty_keeps_cmd_d(var),
             // Where installs put them too, which the PATH may lack.
             servers: SERVERS
@@ -663,6 +663,7 @@ pub struct SettingsPage {
     pub installing: Option<Receiver<String>>,
     /// What that install is of, whose button turns while it runs.
     pub installing_what: Option<Control>,
+    pub cancel_browser: Option<std::sync::mpsc::Sender<()>>,
     /// A server whose install failed, and why, which its row says until it's tried again.
     pub failed: Option<(usize, String)>,
     /// Every command and its keys, as the Keyboard section lists them.
@@ -708,6 +709,7 @@ impl SettingsPage {
             top: 0,
             installing: None,
             installing_what: None,
+            cancel_browser: None,
             failed: None,
             shortcuts: Vec::new(),
             layouts: vec![],
@@ -1411,7 +1413,15 @@ impl SettingsPage {
         if found.kiro || found.kiro_installed {
             blocks.push(Self::kiro_block(found));
         }
-        blocks.push(if found.browser {
+        blocks.push(if self.cancel_browser.is_some() {
+            Block {
+                name: "Browser",
+                state: "Installing terminal-browser…",
+                tone: Tone::Quiet,
+                detail: "You can keep working while it installs.",
+                action: Some(("Cancel", false, Control::InstallBrowser)),
+            }
+        } else if found.browser {
             Block {
                 name: "Browser",
                 state: "terminal-browser installed",
@@ -2551,7 +2561,10 @@ impl SettingsPage {
             hovered.then_some(theme.page_hover)
         };
         if let Some(fill) = wash {
-            grid.panel(Bounds::inset(rect, 0.0, ROW_WASH), 18, Some(fill), None);
+            // The selected row needs its full height under descenders such as
+            // the g in Integrations. Keep the hover inset between neighbours.
+            let inset = if on { 0.0 } else { ROW_WASH };
+            grid.panel(Bounds::inset(rect, 0.0, inset), 18, Some(fill), None);
         }
         // Picked, its words keep the bright text colour on its wash, as every other picked
         // row's do; they were the accent. On cells, where there's no wash, the accent says it.

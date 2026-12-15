@@ -368,6 +368,8 @@ pub struct Session {
     pub shell: bool,
     /// A browser, which is neither something to send comments to nor work to lose.
     pub browser: bool,
+    /// Once a page has painted, quitting the browser should remove its tab.
+    browser_painted: bool,
     pub local_id: usize,
     term: Term<Events>,
     parser: Processor,
@@ -769,6 +771,14 @@ impl Session {
                 command.env(key, value);
             }
         }
+        if name == BROWSER {
+            // This is a new terminal. An outer Pixel pane can both steal
+            // the browser's output and select a different argument parser.
+            command.env_remove("PIXEL_TTY");
+            command.env_remove("PIXEL_EMBED");
+            command.env_remove("TERMINAL_BROWSER_INTEROP_TARGET");
+            command.env("TERMINAL_BROWSER_NO_MERGE", "1");
+        }
         let mut child = pair.slave.spawn_command(command).map_err(failed)?;
         drop(pair.slave);
         let killer = child.clone_killer();
@@ -865,6 +875,7 @@ impl Session {
         Self {
             shell: name == crate::agents::SHELL.0,
             browser: name == BROWSER,
+            browser_painted: false,
             name: name.to_string(),
             local_id: {
                 static NEXT: std::sync::atomic::AtomicUsize =
@@ -1528,6 +1539,7 @@ impl Session {
 
     /// Puts a picture at the cursor, in place of the one it updates.
     fn place(&mut self, shown: Shown) {
+        self.browser_painted |= self.browser;
         let (width, height) = (self.cell.0.max(1) as f32, self.cell.1.max(1) as f32);
         let columns = shown
             .columns
@@ -2609,6 +2621,15 @@ impl Session {
             ..theme.tab
         };
         grid.fill(row, theme.tab);
+        if self.browser {
+            let text = if row.w >= 44 {
+                "Browser stopped. Click the globe to retry."
+            } else {
+                "Browser stopped. Try the globe."
+            };
+            grid.label(row.x + 1, row.y, text, note, row.right());
+            return;
+        }
         let whole = format!("{} has ended. Close this tab, or {another}.", self.name);
         // In a pane too narrow for all of it, what to do next is the part that stays.
         let room = f32::from(row.w.saturating_sub(2));
@@ -3124,7 +3145,8 @@ impl Dock {
         // from, and it's what the user looks at to see how the build went.
         let done = |s: &Session| {
             let agent = !s.shell && !s.browser && !s.task();
-            let failed = agent && s.born.elapsed() < FAILED_START;
+            let failed =
+                (agent && s.born.elapsed() < FAILED_START) || (s.browser && !s.browser_painted);
             s.exited && s.stopped.is_none() && !failed && (agent || s.shell || s.browser)
         };
         while let Some(index) = self.sessions.iter().position(done) {
