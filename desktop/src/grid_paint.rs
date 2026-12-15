@@ -455,6 +455,20 @@ mod tests {
         under: usize,
         side: Option<usize>,
     ) -> (usize, usize, Vec<u8>, [usize; 4]) {
+        render_screen(scale, |ui| {
+            // A 500 px limit for the bands alone. egui needs at least 1024
+            // for its own font atlas, even though no native text is drawn.
+            match side {
+                Some(side) => paint.paint_with_limit(ui.painter(), origin, grid, under, side),
+                None => paint.paint(ui.painter(), origin, grid, under),
+            }
+        })
+    }
+
+    fn render_screen(
+        scale: f32,
+        mut draw: impl FnMut(&mut egui::Ui) -> Rect,
+    ) -> (usize, usize, Vec<u8>, [usize; 4]) {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(scale);
         let mut textures: HashMap<TextureId, Arc<ColorImage>> = HashMap::new();
@@ -467,18 +481,15 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                // A 500 px limit for the bands alone. egui needs at least 1024
-                // for its own font atlas, even though no native text is drawn.
-                drawn = match side {
-                    Some(side) => paint.paint_with_limit(ui.painter(), origin, grid, under, side),
-                    None => paint.paint(ui.painter(), origin, grid, under),
-                };
+                drawn = draw(ui);
             });
             for (id, deltas) in &output.textures_delta.set {
                 for delta in deltas {
                     // Bands are set whole; egui's own font atlas may be patched, and no
                     // text is drawn here.
-                    if let (ImageData::Color(image), None) = (&delta.image, delta.pos) {
+                    if *id != TextureId::default()
+                        && let (ImageData::Color(image), None) = (&delta.image, delta.pos)
+                    {
                         textures.insert(*id, image.clone());
                     }
                 }
@@ -578,6 +589,86 @@ mod tests {
         assert_eq!(drawn.len(), want.len(), "{what}: the pictures' sizes");
         if let Some((x, y)) = first_difference(width, drawn, want) {
             panic!("{what}: Desktop's pixels differ from the snapshot's first at ({x}, {y})");
+        }
+    }
+
+    /// A real child, a real file and the actual meshes of the directly drawn
+    /// pane. Compare every pixel of the editor row including its text.
+    #[test]
+    #[cfg(unix)]
+    #[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+    fn desktop_draws_the_grid_the_server_sent() {
+        #[cfg(feature = "cli-smoke")]
+        {
+            use crate::{cellix_view::CellixView, wire_link::Link};
+            use cellix_wire::{ClientMsg, WireCommand};
+            use std::time::{Duration, Instant};
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("orchard");
+            std::fs::create_dir(&folder).unwrap();
+            let words = "Gather 27 baskets by noon";
+            std::fs::write(folder.join("shipment.txt"), words).unwrap();
+            let mut command = std::process::Command::new(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
+            );
+            command
+                .args(["attach", "--stdio", "--theme", "dark"])
+                .arg(&folder)
+                .env("HOME", dir.path())
+                .env("XDG_CACHE_HOME", dir.path());
+            let mut view = CellixView::new(Some("dark".into()), false);
+            let ctx = egui::Context::default();
+            let outer = Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.));
+            let base = vec2(8., 18.);
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                view.arrange(ui, outer, base);
+            });
+            out.textures_delta.clear();
+            let link = Link::spawn(command, 1, view.options(false), view.waker()).unwrap();
+            view.connect(link, None);
+            let until = Instant::now() + Duration::from_secs(20);
+            let mut opened = false;
+            let row = loop {
+                let heard = view.poll(&ctx);
+                assert!(
+                    Instant::now() < until,
+                    "missing editor row, last events {heard:?}"
+                );
+                if !view.stale() && !opened {
+                    view.focus(false);
+                    assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(
+                        "shipment.txt".into()
+                    ))));
+                    opened = true;
+                }
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    view.arrange(ui, outer, base);
+                });
+                out.textures_delta.clear();
+                let layout = view.layout().unwrap();
+                if let Some(grid) = view.grid()
+                    && (grid.width(), grid.height()) == (layout.cols, layout.rows)
+                    && let Some(y) = (0..grid.height()).find(|y| grid.row_text(*y).contains(words))
+                {
+                    break y;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let layout = view.layout().unwrap();
+            let cell = layout.cell;
+            let (width, _, want) = snapshot(view.grid().unwrap(), cell);
+            let (stride, _, drawn, rect) = render_screen(1., |ui| {
+                view.show(ui, outer, base);
+                Rect::from_min_size(
+                    layout.origin,
+                    vec2(width as f32, (cell.row * layout.rows as usize) as f32),
+                )
+            });
+            let top = row as usize * cell.row;
+            let got = crop((stride, &drawn), [rect[0], rect[1] + top, width, cell.row]);
+            let expected = &want[top * width * 3..(top + cell.row) * width * 3];
+            assert!(expected.chunks_exact(3).any(|p| p != &expected[..3]));
+            assert_same_pixels(words, width, &got, expected);
         }
     }
 

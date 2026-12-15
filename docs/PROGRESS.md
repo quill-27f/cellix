@@ -4447,3 +4447,8 @@ given out, which Doing then lists one after the other.
 - A narrow scene inherited the wide scene’s four sessions. Each explicit tour cache now supplies its own server socket directory unless the scene names another. Two controls in the tour still aimed at the table icon. They now follow the Layouts icon. The header scene explicitly opens queue.rs and checks its name.
 - Shortened the menu thumbnails and cleared the branch label’s second background. Centred the file label and selected agent name and gave Start session a taller chip. The menu regression and three layout tests passed. The agent label has 9 px above and 8 below in the final wide capture.
 - Reviewed eleven scenes and the retakes. The six new air exceptions mark a blank part of the approval banner’s edge over 410 px from its words. Removed old exceptions for the corrected controls. The existing Settings search, keycaps and Right segment still have tight spacing to address in the release review. Next is D step 6.
+
+## 2026-12-15 · Compare the Desktop pane with a live server
+
+- The new Desktop smoke test starts the built CLI through the stdio bridge, opens shipment.txt and waits for its words on a grid of the requested size. It compares every pixel of that row from the pane’s egui meshes with a fresh raster of the received grid.
+- All six grid painting tests passed, including repeated frames and the four offline scales. The check runs without a window. Live SSH and Vitrine remain unverified. Next are optional control regions on the grid.

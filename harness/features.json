@@ -12537,5 +12537,13 @@
     "title": "Layout thumbnails clear the edges of the selected menu row",
     "test": "layout_thumbnails_leave_room_inside_the_selected_menu_row",
     "passes": true
+  },
+  {
+    "id": "desktop-wire-pixels",
+    "milestone": 16,
+    "title": "Desktop draws the editor row from the real server pixel for pixel",
+    "test": "desktop_draws_the_grid_the_server_sent",
+    "passes": true,
+    "where": "desktop"
   }
 ]
