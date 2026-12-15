@@ -1538,6 +1538,39 @@ mod tests {
     }
 
     #[test]
+    fn a_printing_pane_reuses_the_straight_sides_of_its_sheet() {
+        use cellix_render::{ALL_CORNERS, Bounds, SoftwareRasterizer};
+        let pane = |offset: u16| {
+            let mut grid = Grid::new(20, 16, Style::default());
+            for y in 1..15 {
+                grid.put_str(2, y, &format!("line {}", offset + y), Style::default(), 20);
+            }
+            let sheet = Bounds::cells(0.5, 0., 19.5, 16.);
+            grid.corners(sheet, 28, Rgb(28, 27, 38), ALL_CORNERS);
+            grid.panel(sheet, 28, None, Some(Rgb(44, 43, 58)));
+            grid
+        };
+        let (before, after) = (pane(0), pane(1));
+        let raster = SoftwareRasterizer::new(17, 50).unwrap().with_type_row(36);
+        let mut backend = PixelBackend::new(raster, Placement::Direct, DEFAULT_QUOTA);
+        backend.present(&before, &mut Vec::new()).unwrap();
+        let mut bytes = Vec::new();
+        backend.present(&after, &mut bytes).unwrap();
+        let sent = String::from_utf8(bytes).unwrap();
+        assert_eq!(count(&sent, "a=t,"), 1, "only the new line");
+        let raster = &mut backend.rasterizer;
+        for y in 1..14 {
+            assert_eq!(row_key(&before, y + 1), row_key(&after, y));
+            assert_eq!(raster.row(&before, y + 1).rgb, raster.row(&after, y).rgb);
+        }
+        let mut grid = Grid::new(20, 16, Style::default());
+        let sheet = Bounds::cells(0., 0., 20., 16.);
+        grid.panel(sheet, 255, Some(Rgb(10, 20, 30)), None);
+        assert_ne!(row_key(&grid, 1), row_key(&grid, 5));
+        assert_ne!(row_key(&grid, 14), row_key(&grid, 5));
+    }
+
+    #[test]
     fn typeset_rows_keep_their_tiles_as_they_move() {
         let text = |row: u16| Paint::Text {
             x: 0,

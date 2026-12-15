@@ -67,6 +67,7 @@ class Terminal:
         self.first_frame = 0
         self.frame_tail = b""
         self.alive = True
+        self.changes = None
 
     def answer(self, data):
         seen = self.tail + data
@@ -92,7 +93,11 @@ class Terminal:
             if left <= 0:
                 return
             wait = 0.001 if until else 0.05
-            ready, _, _ = select.select([self.master], [], [], min(left, wait))
+            if until and self.changes is not None:
+                events = self.changes.control(None, 2, min(left, wait))
+                ready = any(event.ident == self.master for event in events)
+            else:
+                ready, _, _ = select.select([self.master], [], [], min(left, wait))
             if not ready:
                 if until and until():
                     return
@@ -208,6 +213,18 @@ class Terminal:
         return self.mouse(button, place) + self.mouse(button, place, False)
 
     def response(self, event, check):
+        # The screen files are replaced after the frame ends. On macOS
+        # a 1 ms select timeout can take 10 ms. Wake on the directory
+        # change too, so both versions are measured as soon as both the
+        # completed frame and the requested words have arrived.
+        if self.changes is None and hasattr(select, "kqueue"):
+            self.directory = os.open(os.path.dirname(self.text), os.O_RDONLY)
+            self.changes = select.kqueue()
+            self.changes.control([
+                select.kevent(self.master, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD),
+                select.kevent(self.directory, filter=select.KQ_FILTER_VNODE,
+                              flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=select.KQ_NOTE_WRITE),
+            ], 0)
         if check(self.said()):
             raise RuntimeError("response already visible before input")
         began = time.monotonic_ns()
@@ -239,6 +256,9 @@ class Terminal:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
         finally:
+            if self.changes is not None:
+                self.changes.close()
+                os.close(self.directory)
             os.close(self.master)
 
 

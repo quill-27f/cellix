@@ -238,8 +238,8 @@ const ROW_REACH: i32 = 4 * UNIT;
 
 /// `bounds` cut to within reach of the row starting at `top`, which leaves what the row shows
 /// of a plain shape as it was.
-fn beyond_the_row(bounds: Bounds, top: i32) -> Bounds {
-    let (low, high) = (top - ROW_REACH, top + UNIT + ROW_REACH);
+fn beyond_the_row(bounds: Bounds, top: i32, reach: i32) -> Bounds {
+    let (low, high) = (top - reach, top + UNIT + reach);
     let y = bounds.y.clamp(low, high);
     let bottom = (bounds.y + bounds.h).clamp(low, high);
     Bounds {
@@ -333,6 +333,25 @@ impl Paint {
             // A shape reaching well past the row on a side looks the same in it however far
             // it goes, so that far is left out: a page's sheet runs the height of the view,
             // and seen whole, every row under it looked new after each scroll.
+            // With a corner at most half a line high and no shadow,
+            // a whole row clears both the curve and the border. A pane
+            // printing one line can reuse every tile along its sides.
+            Self::Panel {
+                bounds,
+                radius: 0..=50,
+                shadow: false,
+                dashed: false,
+                inset: false,
+                ..
+            }
+            | Self::Corners {
+                bounds,
+                radius: 0..=50,
+                ..
+            } => {
+                *bounds = beyond_the_row(*bounds, top, UNIT);
+                bounds.y -= top;
+            }
             Self::Panel {
                 bounds,
                 dashed: false,
@@ -341,7 +360,7 @@ impl Paint {
             | Self::Wash { bounds, .. }
             | Self::Hairline { bounds, .. }
             | Self::Corners { bounds, .. } => {
-                *bounds = beyond_the_row(*bounds, top);
+                *bounds = beyond_the_row(*bounds, top, ROW_REACH);
                 bounds.y -= top;
             }
             Self::Panel { bounds, .. }

@@ -12808,5 +12808,12 @@
     "title": "A port conflict keeps the port number on the status bar while the language server is busy",
     "test": "a_port_clash_on_the_bar_keeps_the_port_beside_a_language_server_wait",
     "passes": true
+  },
+  {
+    "id": "reuse-printing-pane-tiles",
+    "milestone": 16,
+    "title": "A pane printing a new line reuses its other tiles along straight sheet edges with identical pixels",
+    "test": "a_printing_pane_reuses_the_straight_sides_of_its_sheet",
+    "passes": true
   }
 ]
