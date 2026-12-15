@@ -12845,5 +12845,19 @@
     "test": "command_v_takes_a_picture_only_in_the_focused_ssh_pane",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-agents-after-prompt",
+    "milestone": 16,
+    "title": "Start finds agents from the login profile and fnm even when interactive startup exits",
+    "test": "desktop_finds_agents_after_interactive_shell_startup_exits",
+    "passes": true
+  },
+  {
+    "id": "shell-expand-home",
+    "milestone": 16,
+    "title": "Agent discovery expands a quoted home prefix in both inherited and login paths",
+    "test": "paths_from_the_shell_and_launch_environment_expand_home_but_never_relative_tools",
+    "passes": true
   }
 ]

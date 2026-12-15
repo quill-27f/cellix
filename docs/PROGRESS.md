@@ -4563,3 +4563,9 @@ given out, which Doing then lists one after the other.
 - Cmd+V now reaches the focused pane even when the window library finds neither text nor TIFF. The Mac pasteboard reader takes PNG and JPEG directly and converts TIFF with AppKit. A Finder file takes priority over its name and icon.
 - On a live Linux arm64 OpenSSH machine, the old shortcut lost the app picture on both connections. The direct workspace and the terminal fallback now keep the screenshot, app picture and Finder picture byte for byte. Tests used a stand-in clipboard for the connection and private AppKit pasteboards for PNG and TIFF. Three tour and three Desktop scenes passed air. The person's Mac and physical clipboard remain unverified.
 - Next is finding agents when Desktop starts with a short PATH (#89).
+
+## 2026-12-15 · Find agents when shell startup asks a question (#89)
+
+- With stdin closed, interactive startup in both zsh and bash exited at a prompt before printing PATH. Try the login profile alone in the time left. Desktop no longer blocks its window waiting for that probe. Expand quoted home prefixes on the right machine and look in fnm, asdf and additional nvm installs. The Agents row already abbreviates home for display and still copies the search details.
+- A PTY regression and local Desktop launch failed first and passed after. The live Linux arm64 SSH workspace found Claude under nvm but missed Codex under fnm before the fix. Both now appear under Start, also with Codex in a folder added only by an interactive fish startup file. Both Linux PTY path tests and all seven focused library tests passed. Six terminal and two Desktop scenes passed air.
+- The other Mac's startup files are unknown. Next is Cmd+number in the order shown (#90).

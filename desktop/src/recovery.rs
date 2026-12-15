@@ -213,40 +213,34 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The login shell's PATH for this run of Desktop, asked the first time it's wanted; a caller
-/// meanwhile waits for that one answer, at most `shell_path::WAIT`.
-#[cfg(target_os = "macos")]
-fn shell_path() -> ShellPath {
-    #[cfg(test)]
-    {
-        TEST_SHELL_PATH
-            .with(|said| said.borrow().clone())
-            .unwrap_or(ShellPath {
-                path: None,
-                said: "failed: a test asks no login shell".into(),
-            })
-    }
-    #[cfg(not(test))]
-    SHELL_PATH
-        .get_or_init(|| {
+/// Ask once without making the first window wait on a slow startup file.
+pub fn warm_shell_path() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    std::thread::spawn(|| {
+        SHELL_PATH.get_or_init(|| {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let shell = crate::shell_path::login_shell();
             ShellPath::ask(&shell, home.as_deref(), crate::shell_path::WAIT)
-        })
-        .clone()
-}
-
-/// Asks the login shell for its PATH off the window's thread as Desktop starts, so the first
-/// local workspace needn't wait for it.
-pub fn warm_shell_path() {
-    #[cfg(all(target_os = "macos", not(test)))]
-    std::thread::spawn(shell_path);
+        });
+    });
 }
 
 fn local_command(executable: &std::path::Path) -> Command {
     #[cfg(target_os = "macos")]
     {
-        let shell = shell_path();
+        #[cfg(test)]
+        let shell = TEST_SHELL_PATH
+            .with(|said| said.borrow().clone())
+            .unwrap_or(ShellPath {
+                path: None,
+                said: "failed: a test asks no login shell".into(),
+            });
+        // While Desktop's probe is still running, the CLI can resolve a
+        // thin PATH in its own process just as it does over SSH.
+        #[cfg(not(test))]
+        let Some(shell) = SHELL_PATH.get() else {
+            return Command::new(executable);
+        };
         let mut command = Command::new(executable);
         command.env(
             "PATH",
@@ -256,7 +250,7 @@ fn local_command(executable: &std::path::Path) -> Command {
                 std::env::var_os("HOME").map(PathBuf::from).as_deref(),
             ),
         );
-        command.env(crate::shell_path::VAR, shell.said);
+        command.env(crate::shell_path::VAR, &shell.said);
         command
     }
     #[cfg(not(target_os = "macos"))]
@@ -1334,6 +1328,20 @@ mod tests {
         assert!(status.success());
         assert_eq!(found.trim(), agents.join("claude").display().to_string());
         assert_eq!(said, "read");
+
+        // A failed probe must still let the client start a tool installed by fnm.
+        let fnm =
+            home.join("Library/Application Support/fnm/node-versions/v22.5.0/installation/bin");
+        std::fs::create_dir_all(&fnm).unwrap();
+        write(&fnm.join("cellix-test-agent"), "#!/bin/sh\necho fnm\n");
+        let output = Command::new("cellix-test-agent")
+            .env(
+                "PATH",
+                local_path(Some("/usr/bin:/bin".as_ref()), None, Some(&home)),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, b"fnm\n");
 
         // A shell that never answers: the client still starts, with the guesses, told so.
         let hung = dir.join("hung-shell");

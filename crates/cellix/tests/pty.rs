@@ -10247,6 +10247,69 @@ fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
     let _ = desktop.wait_end();
 }
 
+/// An interactive startup can ask a question or exit when there's no terminal.
+/// The login profile alone may still name an agent, and fnm keeps the other
+/// under Application Support even when no shell mentions it.
+#[cfg(unix)]
+#[test]
+fn desktop_finds_agents_after_interactive_shell_startup_exits() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("Local User");
+    let write = |path: &Path, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(
+        &home.join("tools/bin/claude"),
+        "#!/bin/sh\necho claude-ready\n",
+    );
+    write(
+        &home.join("Library/Application Support/fnm/node-versions/v22.3.0/installation/bin/codex"),
+        "#!/bin/sh\necho codex-ready\n",
+    );
+    let shell = home.join("login-shell");
+    write(
+        &shell,
+        r#"#!/bin/sh
+echo "Welcome!"
+if [ "$2" = -i ]; then read answer || exit 1; fi
+export PATH='~/tools/bin:/usr/bin:/bin'
+for last; do :; done
+exec /bin/sh -c "$last"
+"#,
+    );
+    let env = [
+        ("HOME", home.as_path()),
+        ("PATH", Path::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+        ("SHELL", shell.as_path()),
+        ("CELLIX_SHELL_PATH", Path::new("")),
+        ("CELLIX_DESKTOP_PIXELS", Path::new("")),
+    ];
+    let mut desktop = Screen::start_with(dir.path(), &["--desktop", "dark", "."], &env);
+    wait_written(&mut desktop, b"777;cellix;1;ready;");
+    desktop.send(b"\x1b[112;6u");
+    desktop.wait_for("Type to search");
+    desktop.send(b"List Agents");
+    desktop.wait_for("Agent: List Agents");
+    desktop.send(b"\r");
+    desktop.wait_for("ROLES");
+    let contents = desktop.contents();
+    for (name, command) in [("Claude Code", "claude"), ("Codex", "codex")] {
+        assert!(
+            contents
+                .lines()
+                .any(|line| line.contains(name) && line.contains(command)),
+            "Missing {name} under Start in {contents}"
+        );
+    }
+    assert!(!contents.contains("Couldn't read"), "{contents}");
+    desktop.close();
+    let _ = desktop.wait_end();
+}
+
 #[cfg(unix)]
 fn server_window(dir: &Path, size: (u16, u16)) -> Screen {
     Screen::start_at(
