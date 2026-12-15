@@ -2310,7 +2310,14 @@ impl App {
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.view.above.get() == Some(crate::above::Tab::Projects);
         let (name, needs) = self.compass_words();
-        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        // A count ending in “you” needs the height of a control to
+        // clear the foot of the chip on a roomy graphical row.
+        let (top, bottom) = if needs.is_some() && crate::measures::roomy(self.view.measure.as_ref())
+        {
+            (0.09, 0.91)
+        } else {
+            status_chip(self.view.measure.as_ref())
+        };
         if hovered || showing {
             let fill = if showing { theme.tint } else { theme.row_hover };
             let left = at as f32 + 0.4;

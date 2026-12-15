@@ -10444,3 +10444,49 @@ fn the_broker_counts_each_view_and_never_its_own_workspace_as_a_window() {
     count(0);
     assert!(cellix_agent::request(&root, "open other.txt").is_err());
 }
+
+#[test]
+#[cfg(unix)]
+fn pty_all_projects_finishes_reading_the_windows_own_tracking_file() {
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/cellix");
+    let orchard = home.path().join("orchard");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::create_dir(&orchard).unwrap();
+    let orchard = orchard.canonicalize().unwrap();
+    let settings = config.join("settings.json");
+    let tracking = serde_json::json!({"compass": {
+        "tracked":[{"folder":orchard,"kind":"product"}],
+        "seen":{(orchard.to_str().unwrap()): 1}
+    }});
+    std::fs::write(&settings, serde_json::to_vec(&tracking).unwrap()).unwrap();
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("HOME", home.path()),
+            ("CELLIX_APART", Path::new("session")),
+        ],
+        (Colour::default(), Answers::default()),
+        (140, 38),
+    );
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Show All Projects\r");
+    screen.wait_for("WHERE EACH ONE IS");
+    screen.wait_for("orchard");
+    let after: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    assert!(
+        after["compass"]["seen"][orchard.to_str().unwrap()]
+            .as_u64()
+            .unwrap()
+            > 1
+    );
+    screen.send(b"\x1b");
+    screen.wait_for("hello from a file");
+    screen.send(b"\x11");
+    screen.wait_exit();
+}

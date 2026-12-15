@@ -21,8 +21,13 @@ it would take, and takes none.
 """
 import hashlib, json, os, shutil, struct, subprocess, sys, tempfile, time, zlib
 
+from pathlib import Path
+
 binary, out = sys.argv[1], os.path.abspath(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import scene_home
+
 os.makedirs(out, exist_ok=True)
 CTRL = lambda c: chr(ord(c) - 96)
 # A dark terminal's background: herdr's frame, #101114, which the dark theme stands on.
@@ -276,9 +281,6 @@ SCENES_IN_ALL = 504
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
 LAST = [None, None]
-# Which commit the binary is, as far as git can say: the pictures are of that.
-COMMIT = subprocess.run(["git", "-C", here, "describe", "--always", "--dirty"], capture_output=True,
-                        text=True).stdout.strip()
 MANIFEST = f"{out}/manifest.json"
 try:
     with open(MANIFEST) as f:
@@ -753,6 +755,8 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     if os.environ.get("TOUR_LIST"):
         print(name, flush=True)
         return
+    if name in ("54-paper-pdf", "109-problem-ask"):
+        scene_home.seed_tex(package_cache, HOME)
     expect = expect or EXPECT.get(name)
     waited = [["until", expect]] if expect else []
     # A scene run only for what it leaves has its picture taken where nobody looks.
@@ -771,7 +775,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     extra = env or {}
     # Each scene gets a cache of its own, so tabs, carets and staged files one scene leaves
     # aren't restored into the next. Sessions need a host, whose socket needs a short path.
-    own_cache = None if "XDG_CACHE_HOME" in extra else tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    own_cache = None if "XDG_CACHE_HOME" in extra else tempfile.mkdtemp(prefix="cx")
     if own_cache:
         # A previous window's server can still be listening on this project's
         # socket. Independent scenes need independent socket folders as well.
@@ -861,7 +865,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             subprocess.run(["pkill", "-9", "-f", own_cache])
             shutil.rmtree(own_cache, ignore_errors=True)
             previous = own_cache
-            own_cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+            own_cache = tempfile.mkdtemp(prefix="cx")
             if env.get("TMPDIR") == previous:
                 env["TMPDIR"] = own_cache
             env["XDG_CACHE_HOME"] = own_cache
@@ -928,7 +932,7 @@ def server_notices(scratch):
 def workspaces(scratch):
     """Work left running in other projects, as the bar along the bottom shows it, and what
     stopped with the machine. Sessions need a host, whose socket needs a short path."""
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     # Claude Code is a stand-in on PATH that says so and waits. Its news below comes through
     # Cellix's real hook to its tab: an agent with no tab here isn't listed, counted or shown.
     tools = f"{scratch}/space-bin"
@@ -1367,7 +1371,7 @@ def transcripts(scratch):
     ]
     # Each scene has sessions of its own, so none finds the last one's, running or stopped.
     for name, steps, files, extra in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         if "TRANSCRIPT" in extra:
             env["TRANSCRIPT"] = extra.pop("TRANSCRIPT")
@@ -1380,7 +1384,7 @@ def stop_and_resume(scratch):
     them go on working, and Stop and Quit ends them but keeps their conversations. The next
     Cellix in the folder shows each as stopped by quitting, to resume. The agents are stand-ins
     that leave their session's id through Cellix's real hook, as Claude Code and Codex do."""
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     tools = f"{scratch}/quit-bin"
     os.makedirs(tools)
     for program, agent, session in (("claude", "Claude Code", "cl-1"), ("codex", "Codex", "cx-1")):
@@ -1439,7 +1443,7 @@ def handoff_machines(scratch):
         git(relay, "init", "-q", "-b", "main")
         git(relay, "add", "-A")
         git(relay, "commit", "-qm", "First")
-    other = tempfile.mkdtemp(prefix="cxr", dir="/tmp")
+    other = tempfile.mkdtemp(prefix="cxr")
     os.makedirs(f"{other}/dev")
     subprocess.run(["git", "clone", "-q", relay, f"{other}/dev/relay"], check=True)
     os.makedirs(f"{other}/bin")
@@ -1475,7 +1479,7 @@ def handoff_scenes(scratch):
     if only and not any(n in only.split(",") for n in names):
         return
     relay, path, other = handoff_machines(scratch)
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     space = {"env": {"XDG_CACHE_HOME": cache, "PATH": path}}
     waiting = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
                ["until", "Approve on…"], ["wait", 0.6]]
@@ -1523,7 +1527,7 @@ def moves_scenes(scratch):
         f.write("#!/bin/sh\nprintf 'Gemini CLI (stand-in), no hooks\\n'\nexec sleep 600\n")
     for name in ("claude", "gemini"):
         os.chmod(f"{tools}/{name}", 0o755)
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{path}"}}
     opened = [*command("Open Claude Code"), ["until", "Working on the retry queue"], ["wait", 4.0]]  # until Cellix has read which conversation it holds
     shoot("305-move-to-machine",
@@ -1532,7 +1536,7 @@ def moves_scenes(scratch):
           "src/relay.rs", cwd=relay, size="150x44", **space)
     subprocess.run(["pkill", "-9", "-f", cache])
     shutil.rmtree(cache, ignore_errors=True)
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{path}"}}
     shoot("306-cant-resume-setup",
           [*command("Open Gemini CLI"), ["until", "no hooks"], ["wait", 0.6]],
@@ -1600,7 +1604,7 @@ def agent_tabs(scratch):
                                   hook("stop", "Gemini"), ["wait", 0.8]], {"background": "eff1f5"}),
     ]
     for name, steps, extra in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         size = extra.pop("size", "150x44")
         background = extra.pop("background", DARK)
@@ -1687,7 +1691,7 @@ def side_pane_left(scratch):
                                          ["until", "Changes apply"], ["wait", 0.4]], "Side pane", {}),
     ]
     for name, steps, expect, extra in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         size = extra.pop("size", "150x44")
         background = extra.pop("background", DARK)
@@ -1755,7 +1759,7 @@ def agent_names(scratch):
     for name, steps, extra in scenes:
         if os.path.exists(f"{tools}/count"):
             os.unlink(f"{tools}/count")
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         background = extra.pop("background", DARK)
         shoot(name, steps, CODE_FILE, size="150x44", env=env, background=background)
@@ -1803,7 +1807,7 @@ def agent_in_terminal(scratch):
     ]
     folder = "".join(c if c.isascii() and c.isalnum() else "-" for c in ROOT)
     for name, extra in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         background = extra.pop("background", DARK)
         env.update(extra)
@@ -1878,7 +1882,7 @@ def agents_in_terminals(scratch):
     ]
     folder = "".join(c if c.isascii() and c.isalnum() else "-" for c in ROOT)
     for name, steps in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         own = os.path.dirname(os.path.abspath(binary))
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{own}:{os.environ['PATH']}"}
         shoot(name, steps, CODE_FILE, size="150x44", env=env)
@@ -1958,7 +1962,7 @@ def hero_scene(scratch):
     with open(f"{tools}/claude", "w") as f:
         f.write(f"#!/bin/sh\nexec python3 -I '{tools}/hero.py'\n")
     os.chmod(f"{tools}/claude", 0o755)
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
     steps = [*command("Open Claude Code", F1), ["until", "in order."], ["wait", 1.0]]
     shoot("00-hero", steps, CODE_FILE, size="170x46", env=env, expect="in order.")
@@ -1985,7 +1989,7 @@ def prompt_keys(scratch):
              ["until", "fix the queue"], ["wait", 0.6]]
     # The window goes behind another: the terminal says so (focus reporting's CSI O).
     behind = [*opened, ["keys", "\\e[O"], ["wait", 0.8]]
-    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cx")
     env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
     shoot("m1-prompt-keys-in-file", in_file, CODE_FILE, size="150x44", env=env,
           setup_for=("m1-prompt-keys-reopened",))
@@ -1997,7 +2001,7 @@ def prompt_keys(scratch):
     subprocess.run(["pkill", "-9", "-f", cache])
     shutil.rmtree(cache, ignore_errors=True)
     for name, steps in (("m1-prompt-keys-typed", typed), ("m1-prompt-keys-window-behind", behind)):
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         shoot(name, steps, CODE_FILE, size="150x44", env=env)
         subprocess.run(["pkill", "-9", "-f", cache])
@@ -2065,7 +2069,7 @@ def team_scenes(scratch):
         env = {"PATH": f"{tools}:{os.environ['PATH']}"}
         if "CELLIX_TIER" in extra:
             env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
-        with tempfile.TemporaryDirectory(prefix="cxt", dir="/tmp") as sockets:
+        with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
             env["TMPDIR"] = sockets
             shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
 
@@ -2099,7 +2103,7 @@ def reviewer_scenes(scratch):
         # "Suggested by Codex" at once and was pictured before its Codex had started.
         if os.path.exists(threads):
             os.unlink(threads)
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
         subprocess.run(["pkill", "-9", "-f", cache])
@@ -2205,7 +2209,7 @@ def usage_scene(scratch):
     os.chmod(f"{tools}/claude", 0o755)
     steps = [*command("Open Claude Code", F1), ["until", "stand-in"], ["wait", 2.0],
              *LIST_AGENTS, ["until", "USAGE"], ["wait", 0.6]]
-    with tempfile.TemporaryDirectory(prefix="cxt", dir="/tmp") as sockets:
+    with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
         env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
         shoot("274-agents-usage", steps, CODE_FILE, size="150x44", env=env, expect="USAGE")
 
@@ -2286,7 +2290,7 @@ def ask_scenes(scratch):
                                      ["until", "Check My"], ["wait", 0.8]], marked, {}),
     ]
     for name, steps, folder, extra in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         path = f"{folder}:{system}" if folder else system
         env = {"XDG_CACHE_HOME": cache, "PATH": path}
         tier = extra.pop("tier", None)
@@ -2492,7 +2496,7 @@ def remote_scenes(scratch):
         shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)
         if state is not None:
             seed(state, extras.get(name), mores.get(name, ()), replied.get(name, ()))
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools[kind]}:{system}"}
         extra = {"background": "eff1f5"} if name.endswith("-light") else {}
         # A fresh cache has no restored tabs. Open the seeded doc explicitly.
@@ -2597,7 +2601,7 @@ def agents_by_urgency(scratch):
     ]
     # Each scene has sessions of its own, so none finds the last one's.
     for name, steps, extra in scenes:
-        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         background = extra.pop("background", DARK)
         size = extra.pop("size", "150x44")
@@ -2675,7 +2679,7 @@ def task_scenes(scratch):
         f.write("mod queue;\n")
     show = [["wait", 1.0], *command("show agent task", F1), ["until", "Bound the queue"], ["wait", 0.5]]
     up = ["keys", "\x1b[A"]
-    cache = {"env": {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cxt", dir="/tmp")}}
+    cache = {"env": {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cxt")}}
     shoot("150-task-page", show, cwd=root, size="150x44", **cache)
     shoot("151-task-plan", [*show, up, up, ["wait", 0.4]], cwd=root, size="150x44", **cache)
     shoot("152-task-turn", [*show, up, up, up, ["wait", 0.6]], cwd=root, size="150x44", **cache)
@@ -3853,7 +3857,7 @@ def catch_up_scenes(scratch, tracked, side):
     with open(f"{tools}/claude", "w") as f:
         f.write("#!/bin/sh\nprintf 'Claude Code (stand-in)\\n'\nexec sleep 600\n")
     os.chmod(f"{tools}/claude", 0o755)
-    cache = tempfile.mkdtemp(prefix="cxc", dir="/tmp")
+    cache = tempfile.mkdtemp(prefix="cxc")
     env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
     log = f"{atlas}/.cellix/compass.jsonl"
     with open(log) as f:
@@ -3907,10 +3911,14 @@ def catch_up_scenes(scratch, tracked, side):
     os.remove(hlog)
 
 
-with tempfile.TemporaryDirectory() as made:
+with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as made:
+    package_cache = Path.home() / "Library/Caches"
+    HOME = scene_home.private_home(made)
+    # Which commit the binary is, as far as git can say: the pictures are of that.
+    COMMIT = subprocess.run(["git", "-C", here, "describe", "--always", "--dirty"], capture_output=True,
+                            text=True).stdout.strip()
     # The projects are in a stand-in home's dev folder, so a path on screen is ~/dev/queue and
     # never the machine's own temporary folders: the resolved path, as Cellix resolves it.
-    HOME = f"{os.path.realpath(made)}/home"
     scratch = f"{HOME}/dev"
     ROOT = f"{scratch}/queue"
     os.makedirs(scratch)
@@ -3925,13 +3933,6 @@ with tempfile.TemporaryDirectory() as made:
             f.write(text)
     with open(f"{ROOT}/docs/refs.bib", "w") as f:
         f.write("@book{knuth84,\n  title={The TeXbook},\n}\n")
-    # Building needs TeX's packages, which only the real home folder has fetched. Tectonic
-    # 0.17 keeps them under a bundle-named folder; older ones under "Tectonic".
-    for name in ("Tectonic", "TectonicProject.Tectonic"):
-        real = os.path.expanduser(f"~/Library/Caches/{name}")
-        if os.path.isdir(real):
-            os.makedirs(f"{HOME}/Library/Caches", exist_ok=True)
-            os.symlink(real, f"{HOME}/Library/Caches/{name}")
     # Where the terminal's output and the Problems tab are, at 150x44 and 170x44.
     OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (98, 7), (126, 10), (144, 6)
     PROBLEM_COUNT, PROBLEM_ROW = FOOT("⊗", 0), (150, 3)
@@ -4205,7 +4206,7 @@ with tempfile.TemporaryDirectory() as made:
             if sheet == "settings":
                 steps.extend(command("Preferences: Open Settings"))
                 steps.append(["until", "200%"])
-            with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+            with tempfile.TemporaryDirectory(prefix="cx") as cache:
                 env = {"XDG_CACHE_HOME": cache, "PATH": f"{scale_bin}:{os.environ['PATH']}"}
                 try:
                     shoot(f"scale-three-{sheet}-{percent}", steps, CODE_FILE, size=window,
@@ -4303,7 +4304,7 @@ with tempfile.TemporaryDirectory() as made:
     # so the list the scenes above left isn't there: this one is written for it.
     fresh = f"{scratch}/fresh"
     os.makedirs(fresh)
-    recent_cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    recent_cache = tempfile.mkdtemp(prefix="cx")
     os.makedirs(f"{recent_cache}/cellix")
     with open(f"{recent_cache}/cellix/recent.json", "w") as f:
         json.dump({"folders": [tasks, ROOT], "files": [f"{tasks}/src/main.c", f"{ROOT}/{CODE_FILE}"]}, f)
@@ -5123,9 +5124,9 @@ with tempfile.TemporaryDirectory() as made:
     # the agent about it, as by a selection in a file.
     # Each scene has a cache of its own, or the second rejoins the first one's shell.
     in_shell = lambda cache: {"XDG_CACHE_HOME": cache, "SHELL": "/bin/sh", "PS1": "$ ", "ENV": ""}
-    caches = [tempfile.mkdtemp(prefix="cx", dir="/tmp") for _ in range(3)]
+    caches = [tempfile.mkdtemp(prefix="cx") for _ in range(3)]
     def layout_scene(name, steps, **kwargs):
-        with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
             env=in_shell(cache)
             if name in ("247-layout-menu","252-layout-settings"):
                 env["HOME"]=cache
@@ -5139,13 +5140,13 @@ with tempfile.TemporaryDirectory() as made:
     layout_scene("247-layout-menu", [*pair, ["click", ["▦", 0]], ["until","LAYOUTS"]], size="160x44")
     layout_scene("248-layout-light", pair, size="180x48",background="eff1f5")
     layout_scene("249-layout-narrow", pair, size="88x34")
-    with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("250-layout-header", [*two_shells, *command("Layout: Agents"),
                                     ["until", "WORKSPACES"], ["until", "Changes"],
                                     ["move", ["▦", 0]], ["wait", 0.4]],
               size="190x44", env=in_shell(cache))
     for name, light in (("255-layout-empty-pane", {}), ("255-layout-empty-pane-light", {"background": "eff1f5"})):
-        with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
             shoot(name, [*two_shells, *command("Layout: Agents"),
                          ["until", "WORKSPACES"], ["until", "Changes"], ["wait", 0.4]],
                   size="190x44", env=in_shell(cache), **light)
@@ -5164,7 +5165,7 @@ with tempfile.TemporaryDirectory() as made:
     shoot("108-terminal-find", found, CODE_FILE, size="150x44", env=in_shell(caches[2]))
     # A script in a terminal says it's waiting for the person through OSC 7501, as any program
     # can: the Agents list and Notifications say so as they would an agent's.
-    caches += [tempfile.mkdtemp(prefix="cx", dir="/tmp") for _ in range(2)]
+    caches += [tempfile.mkdtemp(prefix="cx") for _ in range(2)]
     asks = ("printf 'deploying\\n\\033]7501;state=blocked:app=deploy:kind=question:"
             "msg=RGVwbG95IHRvIHByb2Q/\\033\\\\'\r")
     program = [["keys", CTRL("j")], ["wait", 1.5], ["keys", asks], ["wait", 1.0]]
@@ -5174,12 +5175,12 @@ with tempfile.TemporaryDirectory() as made:
           size="150x44", env=in_shell(caches[4]), expect="Deploy to prod?")
     # A command that runs on in a terminal: its tab is named after it, with a shell's mark, and
     # turns. The host looks every half second, and the tab waits a second before it says so.
-    caches += [tempfile.mkdtemp(prefix="cx", dir="/tmp")]
+    caches += [tempfile.mkdtemp(prefix="cx")]
     running = [["keys", CTRL("j")], ["wait", 1.5], ["keys", "sleep 60\r"], ["wait", 2.5]]
     shoot("108-terminal-running", running, CODE_FILE, size="150x44", env=in_shell(caches[5]),
           expect="sleep 60")
     # A right click on a web address a terminal printed: Open Link and Copy Link.
-    caches += [tempfile.mkdtemp(prefix="cx", dir="/tmp")]
+    caches += [tempfile.mkdtemp(prefix="cx")]
     # Worked out by the shell, so only what it prints says the whole address.
     printed = "printf 'Docs: https://example.com/queue/v%s\\n' $((1+1))\r"
     link = [["keys", CTRL("j")], ["wait", 1.5], ["keys", printed], ["until", "queue/v2"],

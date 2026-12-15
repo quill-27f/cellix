@@ -69,6 +69,7 @@ case $task in
     # Together they run what `cargo test --workspace` does.
     own_cache
     python3 -IB harness/test_gpu.py || exit $?
+    python3 -IB harness/live/test_scene_home.py || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&
       cargo clippy --workspace --all-targets -- -D warnings &&
@@ -153,9 +154,8 @@ case $task in
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"
       # Compass reads and updates the user's tracking file as soon as its page opens.
-      home=$(mktemp -d "$root/target/desktop-home.XXXXXXXX") || exit 1
       EFRAME_SCREENSHOT_TO="$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
-        env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" \
+        python3 -I harness/live/scene_home.py \
         desktop/target/debug/cellix-desktop --visual="$scene" > "$out/desktop-$scene.log" 2>&1
       code=$?
       if [ "$code" != 0 ]; then

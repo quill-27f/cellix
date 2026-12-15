@@ -2,6 +2,19 @@
 use super::*;
 
 pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
+    // All scenes can start helpers that read or update account settings.
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let root = std::env::temp_dir().canonicalize()?;
+    if root.parent() != Some(std::path::Path::new("/tmp").canonicalize()?.as_path())
+        || !root
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().starts_with("cx-visual-"))
+        || home != root.join("home")
+        || home.canonicalize()? != home
+        || home.join(".config").exists()
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     let dir = tempfile::Builder::new()
         .prefix("visual-")
         .tempdir()?
@@ -10,15 +23,6 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .join("orchard");
     std::fs::create_dir(&dir)?;
     if scene == "compass" {
-        // Only write sample settings in a private home the harness created.
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        if !home.starts_with(std::env::current_dir()?.join("target"))
-            || !home
-                .file_name()
-                .is_some_and(|s| s.to_string_lossy().starts_with("desktop-home."))
-        {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
         let config = home.join(".config/cellix");
         std::fs::create_dir_all(&config)?;
         std::fs::write(

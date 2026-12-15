@@ -828,7 +828,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
                 + room * 2.0
         }
     };
-    // A count: plain words for how many workspaces, a chip for what needs the person.
+    // Leave a gap after a count that calls for attention.
     let count_wide = |tab: Tab, count: &str| {
         let words = measure.width(count, note);
         match tab {
@@ -863,8 +863,6 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         ("Back".to_string(), false)
     };
     let y = area.y;
-    // Chips in the row: half a row tall, in its middle.
-    let (chip_top, chip_tall) = (0.24, 0.52);
     let mut at = f32::from(area.x) + if cells { 1.0 } else { 0.5 };
     for &tab in tabs {
         let named = named_all || tab == layer.tab;
@@ -921,32 +919,10 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         if let Some((count, tint)) = tab_count(tab, shown, theme) {
             let start = x + count_gap;
             let cell = start.ceil() as u16;
-            // The desktop row can pack the note’s descenders below a short pill.
-            // Keep the count in its attention colour with the full row for its ink.
-            if tab == Tab::Workspaces || cells || shown.desktop {
-                let shade = if tab == Tab::Workspaces { quiet } else { tint };
-                ink.words_at((start, cell, 0), &count, (shade, false, NOTE), last);
-            } else {
-                let wide = measure.width(&count, note);
-                if let Some(grid) = ink.grid.as_deref_mut() {
-                    let chip = Bounds::cells(start, f32::from(y) + chip_top, wide + 1.2, chip_tall);
-                    grid.panel(chip, 30, Some(mix(ground, tint, 0.16)), None);
-                    let style = Style {
-                        fg: tint,
-                        bg: ground,
-                        painted: true,
-                        ..theme.text
-                    };
-                    grid.put_str(cell, y, &count, style, last);
-                    grid.text_run(
-                        (start + 0.6, f32::from(y)),
-                        start + wide + 1.2,
-                        &count,
-                        (tint, false),
-                        note,
-                    );
-                }
-            }
+            // A short pill clipped the descender of “you”. Let the count
+            // use the whole row, keeping its attention colour.
+            let shade = if tab == Tab::Workspaces { quiet } else { tint };
+            ink.words_at((start, cell, 0), &count, (shade, false, NOTE), last);
         }
         ink.ground = saved;
         at += wide;

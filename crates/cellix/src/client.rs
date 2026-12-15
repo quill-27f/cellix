@@ -1610,6 +1610,12 @@ impl Remote {
 
     /// Takes everything that has come. Says whether anything changed.
     fn poll(&mut self) -> bool {
+        // All Projects and the shared inbox belong to this window. The
+        // server's reader only wakes its own App. Collect the local reader's
+        // answers even when the server has sent no new frame.
+        if self.chrome.front {
+            self.changed |= self.compass.poll();
+        }
         #[cfg(unix)]
         if self.connecting.is_some() {
             self.take_connection();

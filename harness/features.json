@@ -12523,5 +12523,12 @@
     "title": "The graphical guest picker leaves room for the search field and the selected folder icon",
     "test": "guest_folder_picker_has_room_for_the_search_field_and_selected_icon",
     "passes": true
+  },
+  {
+    "id": "server-compass-home",
+    "milestone": 16,
+    "title": "All Projects reads and updates the tracking file in the terminal window’s home",
+    "test": "pty_all_projects_finishes_reading_the_windows_own_tracking_file",
+    "passes": true
   }
 ]
