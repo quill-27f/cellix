@@ -12397,5 +12397,29 @@
     "test": "desktop_draws_a_grid_as_the_snapshot_does_at_every_scale",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-reconnect",
+    "milestone": 16,
+    "title": "Desktop keeps the last frame dim and takes no input until its new connection has received a whole frame",
+    "test": "desktop_keeps_the_last_frame_while_reconnecting",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-base",
+    "milestone": 16,
+    "title": "A delta from a new connection cannot change the old view even if the previous frame number matches",
+    "test": "a_delta_cannot_replace_the_last_frame_on_reconnect",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-ssh",
+    "milestone": 16,
+    "title": "Desktop requests an SSH stream without a terminal and verifies the requested runtime before enabling input",
+    "test": "ssh_carries_frames_without_a_pty_and_only_welcome_enables_input",
+    "passes": true,
+    "where": "desktop"
   }
 ]

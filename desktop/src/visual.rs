@@ -275,7 +275,16 @@ if __name__ == "__main__":
                 client.tick(ctx);
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            if scene == "local-agents" {
+            if let Some(view) = client.visual_view() {
+                use cellix_wire::{ClientMsg, WireCommand};
+                let action = if scene == "local-agents" {
+                    WireCommand::Run("Agent: List Agents".into())
+                } else {
+                    WireCommand::OpenFile("harvest.py".into())
+                };
+                assert!(view.send(&ClientMsg::Command(action)));
+                settle(ctx, &mut client);
+            } else if scene == "local-agents" {
                 client.send(b"\x1b[112;6u".to_vec());
                 settle(ctx, &mut client);
                 client.send(b"List Agents\r".to_vec());
@@ -293,7 +302,20 @@ if __name__ == "__main__":
             }
             if matches!(scene, "agents" | "pair") {
                 for _ in 0..if scene == "agents" { 2 } else { 1 } {
-                    client.send(b"\x1b[108;7u".to_vec());
+                    if let Some(view) = client.visual_view() {
+                        use cellix_wire::{ClientMsg, Input, Key, Mods};
+                        view.send(&ClientMsg::Input(Input::Key {
+                            key: Key::Char('l'),
+                            mods: Mods {
+                                ctrl: true,
+                                alt: true,
+                                ..Default::default()
+                            },
+                            repeat: false,
+                        }));
+                    } else {
+                        client.send(b"\x1b[108;7u".to_vec());
+                    }
                 }
             }
             if scene == "shell" {

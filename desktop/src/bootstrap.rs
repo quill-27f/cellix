@@ -34,6 +34,12 @@ pub enum Purpose {
         keepalive: Option<u8>,
     },
     Folders,
+    /// A workspace spoken to over the protocol (`cellix attach --stdio`): an exec channel
+    /// with no terminal, so the stream is clean binary.
+    Stream {
+        keepalive: u8,
+        automatic: bool,
+    },
 }
 
 // All dynamic values are positional parameters. Detect the installed Vitrine's
@@ -169,6 +175,10 @@ fn transport_via(
         ),
         Purpose::Shell { keepalive } => ("shell", keepalive, false),
         Purpose::Folders => ("folders", None, true),
+        Purpose::Stream {
+            keepalive,
+            automatic,
+        } => ("attach", Some(keepalive), automatic),
     };
     let login = crate::credentials::SshLogin::saved(alias, guest);
     let destination = login.as_ref().map(|login| login.destination(alias));
@@ -195,7 +205,11 @@ fn transport_via(
     if matches!(purpose, Purpose::Folders) {
         cmd.args(["-T", "-o", "ConnectTimeout=8"]);
     } else {
-        cmd.arg("-tt");
+        cmd.arg(if matches!(purpose, Purpose::Stream { .. }) {
+            "-T"
+        } else {
+            "-tt"
+        });
         if let Some(seconds) = keepalive {
             cmd.args([
                 "-o",
@@ -323,10 +337,19 @@ fail() {
 version=$1
 shift
 mode=$1
+# Over the protocol stdout carries nothing but its frames: everything said on the way, an
+# install's progress and a failure's report included, goes to stderr, and the CLI is given
+# stdout back as it starts.
+if [ "$mode" = attach ]; then
+    exec 3>&1 1>&2
+fi
 matches() {
     [ "$("$1" --version 2>/dev/null)" = "cellix $version" ] || return 1
     help=$("$1" --help 2>/dev/null) || return 1
     printf '%s\n' "$help" | grep -F -- '--desktop-attach ' >/dev/null || return 1
+    if [ "$mode" = attach ]; then
+        printf '%s\n' "$help" | grep -F -- 'attach --stdio' >/dev/null || return 1
+    fi
     # An old CLI treats an unknown flag as a path and opens the editor.
     if [ "$mode" = --desktop-sessions ] || [ "$mode" = --desktop-pick ]; then
         printf '%s\n' "$help" | grep -F -- "$mode" >/dev/null || return 1
@@ -337,6 +360,9 @@ launch() {
         printf '\000cellix-sessions-v1\000'
     fi
     # console launch
+    if [ "$mode" = attach ]; then
+        exec "$@" 1>&3 3>&-
+    fi
     exec "$@"
 }
 if command -v cellix >/dev/null 2>&1 && matches cellix; then

@@ -6500,3 +6500,12 @@ rows. Scrolling reuses each unchanged band. Changing cell size discards the old
 textures. Oversized bands split at the texture limit and all corners land on
 whole device pixels, including at fractional scales. A 96 MiB cache evicts the
 least recently drawn bands first and always keeps the current frame.
+
+A directly drawn Desktop tab owns one `CellixView`. Its child runs `cellix attach
+--stdio` locally or through SSH without a pseudo-terminal. When installing the
+CLI over SSH, the installer keeps diagnostics on stderr and gives only the bridge
+the original stdout. Each connection owns its reader, queued writer and generation.
+A new connection must welcome the requested runtime and supply a whole frame
+before Desktop accepts input. Desktop keeps the last good grid dimmed meanwhile.
+The window reports its actual cell dimensions and draws the caret and spinners
+on its own clock.

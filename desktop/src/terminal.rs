@@ -1,4 +1,5 @@
-//! Each view owns a PTY and a VT state machine. Bytes and replies never cross generations.
+//! A workspace owns a server link or, like a shell, a PTY. Neither accepts
+//! messages or input from a previous connection generation.
 mod console;
 mod pictures;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
@@ -382,6 +383,16 @@ pub struct Terminal {
     /// Reopened as Desktop started, from a Keep Running quit, and not settled yet: if its
     /// session ended meanwhile, Desktop opens the folder again rather than ask.
     pub(super) reopened: bool,
+    /// The workspace drawn by Desktop itself, over the protocol, where the connection speaks
+    /// it (`Recovery::wire`).
+    view: Option<crate::cellix_view::CellixView>,
+}
+
+/// Whether Desktop draws a workspace on `profile` itself, over the protocol. Until
+/// Settings › Desktop › Draw Cellix directly and the probe for `attach` land, only where
+/// `CELLIX_DESKTOP_WIRE=1` asks: the CLI's `attach --stdio` is being built beside this.
+fn draws_directly(profile: &Profile) -> bool {
+    profile.speaks_wire() && std::env::var("CELLIX_DESKTOP_WIRE").as_deref() == Ok("1")
 }
 
 impl Terminal {
@@ -393,6 +404,22 @@ impl Terminal {
         let mut this = Self::pending(profile, identity, cfg!(unix));
         this.link = self.link.clone();
         this.recovery.sharing = this.link.active();
+        let action = this.recovery.connect();
+        this.act(action);
+        this
+    }
+
+    /// A workspace drawn by Desktop itself, whatever `CELLIX_DESKTOP_WIRE` says.
+    #[cfg(test)]
+    pub(super) fn drawn(profile: Profile, identity: Option<String>) -> Self {
+        let theme = match &profile {
+            Profile::Local { theme, .. } | Profile::Ssh { theme, .. } => Some(theme.clone()),
+            _ => None,
+        };
+        let remote = !matches!(profile, Profile::Local { .. });
+        let mut this = Self::pending(profile, identity, true);
+        this.view = Some(crate::cellix_view::CellixView::new(theme, remote));
+        this.recovery.wire = true;
         let action = this.recovery.connect();
         this.act(action);
         this
@@ -425,7 +452,15 @@ impl Terminal {
                 | Profile::RemoteCommand { .. }
         );
         let local = matches!(profile, Profile::Local { .. });
-        let recovery = Recovery::new(profile, identity);
+        let view = draws_directly(&profile).then(|| {
+            let theme = match &profile {
+                Profile::Local { theme, .. } | Profile::Ssh { theme, .. } => Some(theme.clone()),
+                _ => None,
+            };
+            crate::cellix_view::CellixView::new(theme, !local)
+        });
+        let mut recovery = Recovery::new(profile, identity);
+        recovery.wire = view.is_some();
         Self {
             pixels: client && use_pixels,
             graphics: Default::default(),
@@ -458,12 +493,101 @@ impl Terminal {
             heard: false,
             exited_cleanly: false,
             reopened: false,
+            view,
         }
+    }
+
+    /// Starts a connection drawn over the protocol: the command's stdin and stdout are the
+    /// link, and its first words are `Hello`.
+    fn launch_view(&mut self, generation: u64, command: std::process::Command) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        self.session = None;
+        self.exited_cleanly = false;
+        self.fresh = false;
+        self.warning = None;
+        self.offered = None;
+        self.requested_copy = None;
+        let link =
+            crate::wire_link::Link::spawn(command, generation, view.options(false), view.waker());
+        match link {
+            Ok(link) => view.connect(link, self.recovery.identity()),
+            Err(e) => {
+                self.warning = Some(format!("Could not start Cellix · {e}"));
+                let a = self.recovery.exited(generation, Failure::Ended);
+                self.act(a);
+            }
+        }
+    }
+
+    /// Acts on what the server of a connection drawn over the protocol said.
+    fn hear(&mut self, ctx: &Context, generation: u64, heard: crate::cellix_view::Heard) {
+        use crate::cellix_view::Heard;
+        let action = match heard {
+            Heard::Welcomed(welcome) if welcome.major != cellix_wire::MAJOR => {
+                self.recovery.refused(generation, false)
+            }
+            Heard::Welcomed(welcome) => {
+                let a = self.recovery.welcomed(generation, &welcome.runtime);
+                self.fresh = self.recovery.input_enabled();
+                a
+            }
+            Heard::Refused(refused) => self.recovery.refused(
+                generation,
+                refused.reason == cellix_wire::RefuseReason::WrongRuntime,
+            ),
+            Heard::Ended { status, stderr } => {
+                // What the bridge or the install script said on the way is read as a
+                // terminal's handshake would be: a failure's word, an SSH diagnostic.
+                let said = self.recovery.received(generation, stderr.as_bytes());
+                self.act(said);
+                self.exited_cleanly = status == 0;
+                self.recovery.terminated(generation, status)
+            }
+            Heard::Bye(_) => None,
+            Heard::Clipboard(text) => {
+                // The server sends a copy only for a press in this view.
+                if self.recovery.input_enabled() && text.len() <= 1024 * 1024 {
+                    ctx.copy_text(text);
+                }
+                None
+            }
+            Heard::ReadClipboard(id) => {
+                // Answered with nothing until pictures are read for it (step 3).
+                if let Some(view) = &mut self.view {
+                    view.send(&cellix_wire::ClientMsg::ClipboardAnswer { id, picture: None });
+                }
+                None
+            }
+            Heard::Notify { .. } => None,
+            Heard::Said(said) => {
+                self.warning = Some(said);
+                None
+            }
+        };
+        self.act(action);
     }
 
     fn act(&mut self, action: Option<Action>) {
         let Some(action) = action else {
             return;
+        };
+        let action = match action {
+            Action::Launch {
+                generation,
+                command,
+            } if self.view.is_some() => {
+                self.launch_view(generation, command);
+                return;
+            }
+            Action::Cancel { generation } if self.view.is_some() => {
+                if let Some(view) = &mut self.view {
+                    view.disconnect(generation);
+                }
+                Action::Cancel { generation }
+            }
+            action => action,
         };
         let (generation, result) = match action {
             Action::Launch {
@@ -583,7 +707,9 @@ impl Terminal {
         false
     }
     pub fn live(&self) -> bool {
-        self.fresh && self.recovery.input_enabled()
+        self.fresh
+            && self.recovery.input_enabled()
+            && self.view.as_ref().is_none_or(|view| !view.stale())
     }
     pub(super) fn picker(&self) -> bool {
         self.recovery.picker()
@@ -672,6 +798,11 @@ impl Terminal {
         self.recovery.diagnostics()
     }
 
+    #[cfg(feature = "visual")]
+    pub(super) fn visual_view(&mut self) -> Option<&mut crate::cellix_view::CellixView> {
+        self.view.as_mut()
+    }
+
     pub(super) fn send(&mut self, data: Vec<u8>) {
         if let Some(p) = &self.session
             && !p.send(Zeroizing::new(data))
@@ -681,6 +812,9 @@ impl Terminal {
     }
 
     pub(super) fn writable(&self) -> bool {
+        if let Some(view) = &self.view {
+            return self.recovery.input_enabled() && !view.stale();
+        }
         self.recovery.input_enabled() || self.recovery.allows_authentication()
     }
 
@@ -832,6 +966,23 @@ impl Terminal {
         }
         let action = self.recovery.tick();
         self.act(action);
+        if let Some(view) = &mut self.view {
+            // Only what the current generation's link brought: a stale one is gone already.
+            let generation = view.generation();
+            let heard = view.poll(ctx);
+            for heard in heard {
+                if let Some(generation) = generation {
+                    self.hear(ctx, generation, heard);
+                }
+            }
+            if matches!(
+                self.recovery.state(),
+                State::Retrying | State::Connecting | State::Reattaching
+            ) {
+                ctx.request_repaint_after(Duration::from_millis(300));
+            }
+            return;
+        }
         let mut drained = false;
         let started = std::time::Instant::now();
         let mut pumped = false;
@@ -1295,6 +1446,34 @@ impl Terminal {
         let size = ui.available_size();
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         ui.spacing_mut().item_spacing.y = row_gap;
+        #[cfg(feature = "visual")]
+        if self.view.is_some() && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
+            // A one-frame native capture must show the server's actual layout.
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while let Some(view) = self.view.as_mut() {
+                let wanted = view.arrange(ui, outer, cell);
+                if view
+                    .grid()
+                    .is_some_and(|g| (g.width(), g.height()) == (wanted.cols, wanted.rows))
+                {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "no frame at the window's size"
+                );
+                thread::sleep(Duration::from_millis(10));
+                self.tick(ui.ctx());
+            }
+        }
+        if let Some(view) = &mut self.view {
+            view.show(ui, outer, cell_size(font_size));
+            let active = self.focus && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx());
+            if active && !response.has_focus() && ui.input(|i| i.focused) {
+                response.request_focus();
+            }
+            return;
+        }
         let area = if client {
             // A real terminal's window padding keeps Cellix off the window's
             // edges, so Desktop keeps it CLIENT_GAP off every edge, in
@@ -3519,5 +3698,209 @@ done"#,
     }
     // Shown, it isn't asked for again.
     assert!(term.opening_compass.is_none());
+}
+
+/// A workspace Desktop draws itself, over a child that plays its server: the frame shows
+/// once the server welcomes it; when the link drops the last frame stays, marked stale and
+/// taking no input, through Retry's reattaching (which asks for the same server by its
+/// identity), until the new link's first frame, a whole one, replaces it.
+#[cfg(all(test, unix))]
+#[test]
+fn desktop_keeps_the_last_frame_while_reconnecting() {
+    use crate::cellix_view::fake;
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
+    let (first, second) = (fake::grid("code"), fake::grid("page"));
+    let said =
+        |grid: &cellix_render::Grid| fake::bytes(&[fake::welcome(TOKEN), fake::frame(grid, 1)]);
+    std::fs::write(dir.path().join("first"), said(&first)).unwrap();
+    std::fs::write(
+        dir.path().join("hello"),
+        fake::bytes(&[fake::welcome(TOKEN)]),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("second"),
+        fake::bytes(&[fake::frame(&second, 1)]),
+    )
+    .unwrap();
+    // Hand off each phase explicitly. A slow test runner can spend longer than
+    // the bridge's entire reconnect delay in a single tick.
+    crate::bootstrap::tests::executable(
+        dir.path(),
+        "cellix",
+        &format!(
+            r#"d='{}'
+printf '%s\n' "$*" >> "$d/runs"
+if [ ! -e "$d/once" ]; then
+  touch "$d/once"
+  cat "$d/first"
+  exit 1
+fi
+touch "$d/retrying"
+while [ ! -e "$d/welcome" ]; do sleep 0.02; done
+cat "$d/hello"
+while [ ! -e "$d/redraw" ]; do sleep 0.02; done
+cat "$d/second"
+exec sleep 30"#,
+            dir.path().display()
+        ),
+    );
+    let profile = Profile::Local {
+        executable: dir.path().join("cellix"),
+        directory: folder.clone(),
+        theme: "dark".into(),
+    };
+    let ctx = Context::default();
+    let mut term = Terminal::drawn(profile, None);
+    let until = |term: &mut Terminal, what: &str, done: &dyn Fn(&Terminal) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done(term) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "never {what}: {:?}",
+                term.connection_state()
+            );
+            term.tick(&ctx);
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    fn view(term: &Terminal) -> &crate::cellix_view::CellixView {
+        term.view.as_ref().unwrap()
+    }
+    until(&mut term, "connected", &|t| {
+        view(t).grid().is_some() && t.connection_state() != State::Connecting
+    });
+    assert_eq!(view(&term).grid(), Some(&first));
+    // The link dropped: the last frame stays, stale, and nothing can be typed.
+    until(&mut term, "dropped", &|t| {
+        matches!(t.connection_state(), State::Blocked(_))
+    });
+    assert_eq!(term.identity(), Some(TOKEN));
+    assert!(view(&term).stale());
+    assert_eq!(view(&term).grid(), Some(&first));
+    assert!(!term.writable());
+    term.retry();
+    assert_eq!(term.connection_state(), State::Reattaching);
+    until(&mut term, "second child", &|_| {
+        dir.path().join("retrying").exists()
+    });
+    assert_eq!(term.connection_state(), State::Reattaching);
+    assert!(view(&term).stale(), "still the old frame while reattaching");
+    assert_eq!(view(&term).grid(), Some(&first));
+    assert!(!term.writable());
+    std::fs::write(dir.path().join("welcome"), []).unwrap();
+    until(&mut term, "welcome", &|t| {
+        t.connection_state() == State::Restored
+    });
+    assert!(view(&term).stale());
+    assert_eq!(view(&term).grid(), Some(&first));
+    assert!(!term.writable());
+    std::fs::write(dir.path().join("redraw"), []).unwrap();
+    until(&mut term, "restored", &|t| {
+        t.connection_state() == State::Restored && !view(t).stale()
+    });
+    assert_eq!(
+        view(&term).grid(),
+        Some(&second),
+        "the new link's whole frame"
+    );
+    assert!(term.writable());
+    let runs = std::fs::read_to_string(dir.path().join("runs")).unwrap();
+    let runs: Vec<&str> = runs.lines().collect();
+    let folder = folder.display();
+    assert_eq!(
+        runs,
+        [
+            format!("attach --stdio --theme dark {folder}"),
+            format!("attach --stdio --runtime {TOKEN} --theme dark {folder}"),
+        ]
+    );
+    term.disconnect();
+}
+
+/// A real bridge, a real workspace and egui's offscreen frames. A resize must
+/// reach the server and come back as the right number of rows and columns.
+#[cfg(all(test, unix, feature = "cli-smoke"))]
+#[test]
+fn desktop_resizes_a_workspace_over_the_stdio_bridge() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("from-bridge.txt"), "a real workspace").unwrap();
+    let executable = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    let profile = Profile::Local {
+        executable,
+        directory: folder.clone(),
+        theme: "dark".into(),
+    };
+    let mut term = Terminal::pending(profile, None, true);
+    term.view = Some(crate::cellix_view::CellixView::new(
+        Some("dark".into()),
+        false,
+    ));
+    term.recovery.wire = true;
+    let Some(Action::Launch {
+        generation,
+        mut command,
+    }) = term.recovery.connect()
+    else {
+        panic!("no command")
+    };
+    command
+        .env("HOME", dir.path())
+        .env("XDG_CACHE_HOME", dir.path())
+        .env("CELLIX_APART", "session");
+    term.act(Some(Action::Launch {
+        generation,
+        command,
+    }));
+    let ctx = Context::default();
+    let mut previous = None;
+    for size in [vec2(1230., 720.), vec2(850., 524.)] {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            term.tick(&ctx);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| term.show(ui, 14.),
+            );
+            out.textures_delta.clear();
+            let view = term.view.as_ref().unwrap();
+            let layout = view.layout().unwrap();
+            let expected = (layout.cols, layout.rows);
+            if term.live()
+                && let Some(grid) = view.grid()
+                && (grid.width(), grid.height()) == expected
+                && grid.text().contains("from-bridge.txt")
+            {
+                assert_ne!(previous, Some(expected));
+                previous = Some(expected);
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+                );
+                assert_eq!(view.welcome().unwrap().runtime, term.identity().unwrap());
+                assert!(term.session.is_none());
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "never drew at {expected:?}: {:?} {}",
+                term.connection_state(),
+                term.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     term.disconnect();
 }

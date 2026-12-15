@@ -4403,3 +4403,9 @@ given out, which Doing then lists one after the other.
 - The draft test applied its 500 px limit to egui's font atlas, which requires 1024 px. It now applies the same limit to Cellix's bands and consumes the texture updates. All four renderer tests passed, including scroll reuse, scale changes, splitting a wide band and filling the space under the last row.
 - Desktop now locks two workspace dependencies. Updated the release helper to carry their versions with the workspace and checked both lock transformations in memory. The two references use dark 90×26 grids at the original 37 px row height. Review found tight spacing above a globe and under a table heading to recheck at live row heights.
 - Offline only. Live server frames are next. No physical display or GPU checked.
+
+## 2026-12-15 · Receive Desktop frames over a child’s stdio (#79, D step 2)
+
+- `CELLIX_DESKTOP_WIRE=1` draws a local or SSH workspace from the bridge. Added per-connection frame and bitmap handling, SSH stdout separation, runtime checks, resizing and reconnect with the last grid held still. Shells and console channels keep their terminal.
+- Eight focused checks passed, including a real CLI drawing the folder at two sizes. A reconnect test raced its one-second sleep under load. It now signals each phase and also verifies that a welcome alone cannot enable typing. A second test rejects a delta based on the previous connection.
+- Captured the editor and List Agents from the real Desktop. Both passed air. Desktop clippy reports nine existing warnings. No live SSH connection checked. Next is direct input and the clipboard.

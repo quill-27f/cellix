@@ -268,12 +268,31 @@ impl Profile {
         matches!(self, Self::Ssh { .. } | Self::Vitrine { .. })
     }
 
-    fn mode<'a>(&self, identity: Option<&'a str>, automatic: bool) -> Option<Vec<&'a str>> {
+    /// Whether a workspace on this profile can be drawn by Desktop itself, over the protocol
+    /// (`cellix attach --stdio`): here, and over SSH. Vitrine's console is a terminal, and a
+    /// custom command may be anything, so those keep the terminal widget.
+    pub(crate) fn speaks_wire(&self) -> bool {
+        matches!(self, Self::Local { .. } | Self::Ssh { .. })
+    }
+
+    /// The CLI's mode and its flags, before the theme and the folder. Over the protocol it's
+    /// `attach --stdio [--runtime TOKEN] --theme`, the theme and folder following.
+    fn mode<'a>(
+        &self,
+        identity: Option<&'a str>,
+        automatic: bool,
+        wire: bool,
+    ) -> Option<Vec<&'a str>> {
+        let wire = wire && self.speaks_wire();
         Some(match identity {
+            Some(token) if valid(token) && token != NO_BROKER && wire => {
+                vec!["attach", "--stdio", "--runtime", token, "--theme"]
+            }
             Some(token) if valid(token) && token != NO_BROKER => vec!["--desktop-attach", token],
             Some(_) => return None,
             None if automatic => return None,
             None if matches!(self, Self::Vitrine { picker: true, .. }) => vec!["--desktop-pick"],
+            None if wire => vec!["attach", "--stdio", "--theme"],
             None => vec!["--desktop"],
         })
     }
@@ -284,7 +303,7 @@ impl Profile {
                 theme, directory, ..
             } if matches!(theme.as_str(), "dark" | "light" | "auto") => {
                 let mut args: Vec<String> = self
-                    .mode(identity, automatic)?
+                    .mode(identity, automatic, false)?
                     .into_iter()
                     .map(str::to_owned)
                     .collect();
@@ -306,8 +325,15 @@ impl Profile {
         Some(args)
     }
 
+    #[cfg(test)]
     fn command(&self, identity: Option<&str>, automatic: bool) -> Option<Command> {
-        let mode = self.mode(identity, automatic)?;
+        self.command_for(identity, automatic, false)
+    }
+
+    /// The command for a connection, speaking the protocol where `wire` and the profile can.
+    fn command_for(&self, identity: Option<&str>, automatic: bool, wire: bool) -> Option<Command> {
+        let mode = self.mode(identity, automatic, wire)?;
+        let wire = mode.first() == Some(&"attach");
         let theme_ok = |theme: &str| matches!(theme, "dark" | "light" | "auto");
         match self {
             Self::Shell {
@@ -369,14 +395,22 @@ impl Profile {
                 ..
             } if theme_ok(theme) => {
                 let remote = bootstrap::command(&mode, theme, directory)?;
-                bootstrap::transport(
-                    alias,
-                    matches!(self, Self::Vitrine { .. }),
+                let purpose = if wire {
+                    bootstrap::Purpose::Stream {
+                        keepalive: *keepalive,
+                        automatic,
+                    }
+                } else {
                     bootstrap::Purpose::Workspace {
                         keepalive: *keepalive,
                         automatic,
                         attach: identity.is_some(),
-                    },
+                    }
+                };
+                bootstrap::transport(
+                    alias,
+                    matches!(self, Self::Vitrine { .. }),
+                    purpose,
                     &remote,
                 )
             }
@@ -530,6 +564,9 @@ pub struct Recovery {
     pub(super) cancelled_picker: bool,
     batch_error: Option<Vec<u8>>,
     brokerless: bool,
+    /// Connections speak the protocol (`cellix attach --stdio`), for Desktop to draw the
+    /// grid itself, where the profile can.
+    pub(super) wire: bool,
     online: bool,
     slot: Option<Slot>,
     deadline: Option<Instant>,
@@ -592,6 +629,7 @@ impl Recovery {
             cancelled_picker: false,
             batch_error: None,
             brokerless: false,
+            wire: false,
             online: true,
             slot: None,
             deadline: None,
@@ -777,7 +815,7 @@ impl Recovery {
                 .map(|args| Action::Share { generation, args })
         } else {
             self.profile
-                .command(self.identity(), automatic)
+                .command_for(self.identity(), automatic, self.wire)
                 .map(|command| Action::Launch {
                     generation,
                     command,
@@ -933,7 +971,7 @@ impl Recovery {
                 self.cancelled_picker = true;
                 return self.disconnect();
             }
-            Ok(Greeting::Ready(token)) if !self.picker() => token,
+            Ok(Greeting::Ready(token)) if !self.picker() && !self.wire => token,
             Ok(Greeting::Console)
                 if matches!(self.profile, Profile::Vitrine { .. })
                     && self.state == State::Connecting
@@ -946,6 +984,39 @@ impl Recovery {
             Ok(_) => return self.fail(Failure::Unverified, true),
             Err(reason) => return self.fail(reason, true),
         };
+        self.accept(token)
+    }
+
+    /// The server of a link drawn over the protocol said who it is (`Welcome`): as a
+    /// terminal's ready handshake, for this generation only.
+    pub fn welcomed(&mut self, generation: u64, runtime: &str) -> Option<Action> {
+        if generation != self.generation
+            || !matches!(self.state, State::Connecting | State::Reattaching)
+        {
+            return None;
+        }
+        if !valid(runtime) {
+            return self.fail(Failure::Unverified, true);
+        }
+        self.accept(runtime.to_owned())
+    }
+
+    /// The server of a link drawn over the protocol wouldn't talk: another server's identity
+    /// was asked for, or it speaks another major of the protocol.
+    pub fn refused(&mut self, generation: u64, wrong_runtime: bool) -> Option<Action> {
+        if generation != self.generation || !self.running() {
+            return None;
+        }
+        let reason = if wrong_runtime {
+            Failure::Mismatch
+        } else {
+            Failure::Unsupported
+        };
+        self.fail(reason, true)
+    }
+
+    /// Takes the identity a connection's server gave and lets input through.
+    fn accept(&mut self, token: String) -> Option<Action> {
         if self.identity().is_some_and(|expected| expected != token) {
             return self.fail(Failure::Mismatch, true);
         }
@@ -975,10 +1046,15 @@ impl Recovery {
             if (self.busy_match == BUSY.len() && status != 0) || (self.occupied && status == 69) {
                 Failure::ConsoleBusy
             } else if status == 78
-                && self.input_enabled()
+                && (self.input_enabled() || self.wire)
                 && matches!(self.profile, Profile::Local { .. })
             {
+                // Over the protocol the bridge says so before any Welcome as well: the
+                // folder's server or the identity asked for is gone.
                 Failure::Missing
+            } else if status == 75 && self.wire {
+                // The bridge was refused for the protocol's version.
+                Failure::Unsupported
             } else if status == 0 {
                 Failure::Ended
             } else if status == 255 && self.profile.ssh() {
@@ -1227,6 +1303,34 @@ mod tests {
             panic!("expected launch")
         };
         (generation, command)
+    }
+
+    #[test]
+    fn ssh_carries_frames_without_a_pty_and_only_welcome_enables_input() {
+        let mut r = Recovery::new(ssh(), Some(TOKEN.into()));
+        r.wire = true;
+        let (generation, cmd) = launch(r.connect());
+        let args: Vec<_> = cmd.get_args().map(|arg| arg.to_string_lossy()).collect();
+        assert!(args.iter().any(|a| a == "-T"));
+        assert!(!args.iter().any(|a| a == "-tt"));
+        let script = args.last().unwrap();
+        assert!(
+            script.contains("--stdio") && script.contains("--runtime") && script.contains(TOKEN)
+        );
+        r.welcomed(generation + 1, TOKEN);
+        assert!(!r.input_enabled());
+        r.received(generation, &ready());
+        assert!(
+            !r.input_enabled(),
+            "a message on stderr cannot establish a link"
+        );
+
+        let mut r = Recovery::new(ssh(), Some(TOKEN.into()));
+        r.wire = true;
+        let (generation, _) = launch(r.connect());
+        r.welcomed(generation, &"a".repeat(32));
+        assert_eq!(r.state(), State::Blocked(Failure::Mismatch));
+        assert!(!r.input_enabled());
     }
 
     #[test]

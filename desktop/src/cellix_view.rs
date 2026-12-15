@@ -1,0 +1,727 @@
+//! A Cellix workspace drawn by Desktop itself (#79): the grid its server sends as frames,
+//! applied and drawn with `grid_paint`, with no terminal emulator between. The connection's
+//! states (connecting, reattaching, retrying, Retry, Reopen Folder) stay `recovery.rs`'s, as
+//! they are for the terminal widget; this owns the link of the current generation, the grid
+//! it built, and what the server last said of the workspace.
+//!
+//! While a link is down the last frame stays, marked stale and taking no input; the first
+//! frame of the next link is a whole one, from a blank grid.
+
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use cellix_render::Grid;
+use cellix_wire::{
+    ByeReason, Caps, ClientKind, ClientMsg, Display, DisplayChange, Hello, Link as Reach, Pointer,
+    Refused, ServerMsg, StreamOptions, Summary, Tier, Welcome, grid, ledger,
+};
+use egui::{Context, Pos2, Rect, Ui, pos2};
+
+use crate::grid_paint::{CellPixels, GridPaint};
+use crate::wire_link::Link;
+
+/// Each half of the caret's blink, as Cellix's own (`app/blink.rs`).
+const BLINK: Duration = Duration::from_millis(500);
+/// Points kept clear round the grid, as the terminal widget keeps a client's.
+const GAP: f32 = 8.;
+/// Points under the pane's foot the grid's last row doesn't reach.
+const FOOT: f32 = 4.;
+
+/// What the server said, for the terminal widget that holds this view to act on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Heard {
+    Welcomed(Welcome),
+    Refused(Refused),
+    /// The link ended, with the child's exit status and the last of what it said on stderr.
+    Ended {
+        status: i32,
+        stderr: String,
+    },
+    Bye(ByeReason),
+    Clipboard(String),
+    ReadClipboard(u32),
+    Notify {
+        title: String,
+        body: String,
+    },
+    Said(String),
+}
+
+/// Settings of the workspace's that change how Desktop lays its grid out, as the server last
+/// said them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settings {
+    /// Settings' Row height, in lines.
+    rows_tall: f32,
+    /// Settings' Interface size, in percent.
+    interface_size: u16,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            rows_tall: 1.0,
+            interface_size: 100,
+        }
+    }
+}
+
+/// Where the grid stands in the pane and how big its cells are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    /// The grid's top left, in points, on a whole device pixel.
+    pub origin: Pos2,
+    pub cell: CellPixels,
+    pub cols: u16,
+    pub rows: u16,
+    /// Device pixels under the last row that the foot stands in.
+    pub under: usize,
+    pub scale: f32,
+}
+
+/// The height of a row, near `nominal` pixels and no shorter than `least`, that leaves the
+/// least of `tall` pixels over under the last row: as Cellix's terminal client fits its rows
+/// (`fitted_in` in `terminal.rs`), so a pane rarely ends with most of a row empty.
+fn fitted(nominal: usize, least: usize, tall: usize) -> usize {
+    let reach = ((nominal as f32 * 0.05).round() as usize).max(1);
+    let from = nominal.saturating_sub(reach).max(least.max(1));
+    (from..=nominal + reach)
+        .min_by_key(|row| (tall % row, row.abs_diff(nominal)))
+        .unwrap_or(nominal)
+}
+
+/// Lays a grid out in `outer` (points) at `scale` device pixels a point, with cells of
+/// `base` points before the workspace's own Interface size and Row height.
+fn lay_out(outer: Rect, scale: f32, base: egui::Vec2, settings: Settings) -> Layout {
+    let size = f32::from(settings.interface_size.clamp(50, 200)) / 100.;
+    let pixels = |points: f32| ((points * scale * size).round() as usize).max(2);
+    let (col, line) = (pixels(base.x), pixels(base.y));
+    // Rows may reach down to FOOT over the pane's foot; columns stand GAP off each side.
+    let left = (outer.min.x + GAP) * scale;
+    let top = ((outer.min.y + GAP) * scale).ceil();
+    let wide = ((outer.max.x - GAP) * scale - left).max(0.) as usize;
+    let tall = ((outer.max.y - GAP) * scale - top).max(0.) as usize;
+    let reach = ((outer.max.y - FOOT) * scale - top).max(0.) as usize;
+    let times = settings.rows_tall;
+    let row = if (1.05..=2.0).contains(&times) {
+        fitted((line as f32 * times).round() as usize, line + 1, tall)
+    } else {
+        line
+    };
+    let cols = (wide / col).clamp(2, 1000) as u16;
+    let rows = (tall / row).clamp(1, 500) as u16;
+    let under = reach.saturating_sub(rows as usize * row).min(2 * line - 1);
+    // What whole columns leave over, shared either side, on a whole pixel.
+    let side = (wide.saturating_sub(cols as usize * col) / 2) as f32;
+    let origin = pos2((left.round() + side) / scale, top / scale);
+    Layout {
+        origin,
+        cell: CellPixels::new(col, row, line),
+        cols,
+        rows,
+        under,
+        scale,
+    }
+}
+
+pub struct CellixView {
+    link: Option<Link>,
+    /// The grid as the server last sent it, and the frame it's at.
+    mirror: grid::Mirror,
+    held: ledger::Held,
+    paint: GridPaint,
+    layout: Option<Layout>,
+    /// The display last sent.
+    sent: Option<Display>,
+    settings: Settings,
+    welcome: Option<Welcome>,
+    summary: Option<Summary>,
+    title: Option<String>,
+    pointer: Pointer,
+    /// The link went: what's shown is the last frame, and takes no input.
+    stale: bool,
+    light: bool,
+    focused: bool,
+    blink_since: Instant,
+    heard: Vec<Heard>,
+    wake: Arc<OnceLock<Context>>,
+    /// Desktop's theme setting, said in each Hello.
+    theme: Option<String>,
+    remote: bool,
+}
+
+impl CellixView {
+    pub fn new(theme: Option<String>, remote: bool) -> Self {
+        Self {
+            link: None,
+            mirror: grid::Mirror::new(),
+            held: ledger::Held::new(),
+            paint: GridPaint::new(CellPixels::new(16, 36, 36)),
+            layout: None,
+            sent: None,
+            settings: Settings::default(),
+            welcome: None,
+            summary: None,
+            title: None,
+            pointer: Pointer::Default,
+            stale: true,
+            light: false,
+            focused: true,
+            blink_since: Instant::now(),
+            heard: Vec::new(),
+            wake: Arc::new(OnceLock::new()),
+            theme,
+            remote,
+        }
+    }
+
+    /// The display a server lays this view out for.
+    fn display(&self) -> Display {
+        let layout = self.layout.unwrap_or(Layout {
+            origin: Pos2::ZERO,
+            cell: CellPixels::new(16, 36, 36),
+            cols: 100,
+            rows: 32,
+            under: 0,
+            scale: 2.,
+        });
+        Display {
+            cols: layout.cols,
+            rows: layout.rows,
+            cell: Some((layout.cell.width as u16, layout.cell.row as u16)),
+            scale: layout.scale,
+            interface_size: self.settings.interface_size,
+            rows_tall: layout.cell.row as f32 / layout.cell.line as f32,
+            tier: Tier::Desktop,
+            light: Some(self.light),
+            background: None,
+            theme: self.theme.clone(),
+            link: if self.remote {
+                Reach::Remote
+            } else {
+                Reach::Local
+            },
+            wheel_lines: 3,
+        }
+    }
+
+    /// Takes on a new link for `generation`, letting the old one go, and says hello on it:
+    /// to `identity`'s server only, where one is named.
+    pub fn connect(&mut self, link: Link, identity: Option<&str>) {
+        self.restart_blink();
+        self.link = Some(link);
+        self.welcome = None;
+        self.stale = true;
+        self.summary = None;
+        self.pointer = Pointer::Default;
+        self.held.clear();
+        let hello = ClientMsg::Hello(Hello {
+            major: cellix_wire::MAJOR,
+            minor: cellix_wire::MINOR,
+            version: env!("CARGO_PKG_VERSION").into(),
+            client: ClientKind::Desktop,
+            runtime: identity.map(str::to_owned),
+            display: self.display(),
+            caps: Caps {
+                regions: false,
+                bitmaps: true,
+                clipboard_read: true,
+                files: true,
+            },
+        });
+        self.sent = Some(self.display());
+        self.send(&hello);
+    }
+
+    /// Lets the link go, keeping the last frame, stale.
+    pub fn disconnect(&mut self, generation: u64) {
+        if self
+            .link
+            .as_ref()
+            .is_some_and(|l| l.generation() == generation)
+        {
+            self.link = None;
+            self.stale = true;
+        }
+    }
+
+    pub fn generation(&self) -> Option<u64> {
+        self.link.as_ref().map(Link::generation)
+    }
+
+    /// The wake a link's reader thread calls.
+    pub fn waker(&self) -> impl Fn() + Send + 'static {
+        let wake = self.wake.clone();
+        move || {
+            if let Some(ctx) = wake.get() {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    pub fn options(&self, armor: bool) -> StreamOptions {
+        StreamOptions {
+            deflate: self.remote,
+            armor,
+        }
+    }
+
+    pub(crate) fn send(&mut self, msg: &ClientMsg) -> bool {
+        self.link.as_mut().is_some_and(|link| link.send(msg))
+    }
+
+    pub fn welcome(&self) -> Option<&Welcome> {
+        self.welcome.as_ref()
+    }
+
+    pub fn grid(&self) -> Option<&Grid> {
+        (self.mirror.seq() != 0).then(|| self.mirror.grid())
+    }
+
+    pub fn stale(&self) -> bool {
+        self.stale || self.grid().is_none()
+    }
+
+    /// Takes in what the link brought, and says what the holder must act on.
+    pub fn poll(&mut self, ctx: &Context) -> Vec<Heard> {
+        self.wake.get_or_init(|| ctx.clone());
+        let mut ack = None;
+        while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
+            match msg {
+                ServerMsg::Welcome(welcome) => {
+                    self.welcome = Some(welcome.clone());
+                    self.heard.push(Heard::Welcomed(welcome));
+                }
+                ServerMsg::Refused(refused) => self.heard.push(Heard::Refused(refused)),
+                ServerMsg::Frame(frame) => {
+                    // Never apply a delta from a new connection to the last one's
+                    // grid, even if their sequence numbers happen to match.
+                    if self.welcome().is_none() {
+                        continue;
+                    }
+                    if self.stale && frame.base != 0 {
+                        self.send(&ClientMsg::Redraw);
+                        continue;
+                    }
+                    match self.mirror.apply(frame, &self.held) {
+                        Ok(seq) => {
+                            self.stale = false;
+                            ack = Some(seq);
+                        }
+                        Err(_) => {
+                            self.stale = true;
+                            self.send(&ClientMsg::Redraw);
+                        }
+                    }
+                }
+                ServerMsg::Bitmap(head) => {
+                    let _ = self.held.take(head);
+                }
+                ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
+                ServerMsg::Pointer(pointer) => self.pointer = pointer,
+                ServerMsg::Title(title) => self.title = Some(title),
+                ServerMsg::Clipboard(text) => self.heard.push(Heard::Clipboard(text)),
+                ServerMsg::ReadClipboard { id } => self.heard.push(Heard::ReadClipboard(id)),
+                ServerMsg::Notify { title, body, .. } => {
+                    self.heard.push(Heard::Notify { title, body })
+                }
+                ServerMsg::Summary(summary) => self.summary = Some(summary),
+                ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),
+                ServerMsg::Display(change) => self.settle(change),
+                ServerMsg::Bye { reason } => self.heard.push(Heard::Bye(reason)),
+                ServerMsg::View(_)
+                | ServerMsg::Transfer(_)
+                | ServerMsg::Workspace(_)
+                | ServerMsg::Unknown => {}
+            }
+        }
+        // The last frame taken is acknowledged: the server sends the next as it is then.
+        if let Some(seq) = ack {
+            self.send(&ClientMsg::Ack { seq });
+        }
+        if let Some(status) = self.link.as_mut().and_then(Link::ended) {
+            let stderr = self
+                .link
+                .take()
+                .map(|link| link.stderr())
+                .unwrap_or_default();
+            self.stale = true;
+            self.heard.push(Heard::Ended { status, stderr });
+        } else if self.link.as_ref().is_some_and(Link::closed) {
+            self.stale = true;
+            ctx.request_repaint_after(Duration::from_millis(20));
+        }
+        std::mem::take(&mut self.heard)
+    }
+
+    /// The workspace's Row height or Interface size changed: laid out again at the next show.
+    fn settle(&mut self, change: DisplayChange) {
+        if let Some(rows_tall) = change.rows_tall {
+            self.settings.rows_tall = rows_tall;
+        }
+        if let Some(size) = change.interface_size {
+            self.settings.interface_size = size;
+        }
+    }
+
+    /// Tell the server which display to draw for whenever its size or look changes.
+    pub fn arrange(&mut self, ui: &Ui, outer: Rect, base: egui::Vec2) -> Layout {
+        self.light = !ui.visuals().dark_mode;
+        self.focused = ui.input(|i| i.focused);
+        let scale = ui.ctx().pixels_per_point();
+        let layout = lay_out(outer, scale, base, self.settings);
+        self.layout = Some(layout);
+        self.paint.set_cell(layout.cell);
+        let display = self.display();
+        if self.welcome().is_some() && self.sent.as_ref() != Some(&display) {
+            self.sent = Some(display.clone());
+            self.send(&ClientMsg::Resize(display));
+        }
+        layout
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, outer: Rect, base: egui::Vec2) {
+        let layout = self.arrange(ui, outer, base);
+        let painter = ui.painter_at(outer);
+        painter.rect_filled(outer, 0., ui.visuals().panel_fill);
+        let Some(grid) = (self.mirror.seq() != 0).then(|| self.mirror.grid()) else {
+            return;
+        };
+        let shown = self.shown(grid);
+        let drawn = self.paint.paint(
+            &painter,
+            layout.origin,
+            shown.as_ref().unwrap_or(grid),
+            layout.under,
+        );
+        if self.stale {
+            // The last frame, while the link is made again: dimmed, taking nothing.
+            let wash = ui.visuals().panel_fill.gamma_multiply(0.45);
+            painter.rect_filled(drawn, 0., wash);
+        } else if let Some(next) = self.next_change(grid) {
+            ui.ctx().request_repaint_after(next);
+        }
+    }
+
+    /// The grid as it stands now on the client's own clock: the caret in its half of the
+    /// blink and spinners at their step. None where it's the grid as sent.
+    fn shown(&self, grid: &Grid) -> Option<Grid> {
+        let blink = grid.blinks() && self.focused && !self.stale;
+        let hidden = blink && !self.blink_shown();
+        let step = grid
+            .spinning
+            .then(|| cellix_render::spinner::step_at(cellix_render::spinner::clock()));
+        if !hidden && step.is_none_or(|s| s == 0) {
+            return None;
+        }
+        let mut shown = grid.clone();
+        if let Some(step) = step {
+            shown.turn_to(step);
+        }
+        if hidden {
+            shown.blink_to(false);
+        }
+        Some(shown)
+    }
+
+    fn blink_shown(&self) -> bool {
+        (self.blink_since.elapsed().as_millis() / BLINK.as_millis()).is_multiple_of(2)
+    }
+
+    /// How long until what's shown changes on its own: the blink's next half or a spinner's
+    /// next step.
+    fn next_change(&self, grid: &Grid) -> Option<Duration> {
+        let spin = grid
+            .spinning
+            .then(|| cellix_render::spinner::until_next(cellix_render::spinner::clock()));
+        let blink = (grid.blinks() && self.focused).then(|| {
+            let into = self.blink_since.elapsed().as_millis() % BLINK.as_millis();
+            BLINK - Duration::from_millis(into as u64)
+        });
+        match (spin, blink) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The caret shows at once after the person does something, as in Cellix itself.
+    pub fn restart_blink(&mut self) {
+        self.blink_since = Instant::now();
+    }
+
+    #[cfg(all(test, unix, feature = "cli-smoke"))]
+    pub fn layout(&self) -> Option<Layout> {
+        self.layout
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::vec2;
+
+    #[test]
+    fn a_pane_is_laid_out_in_whole_device_pixels_at_any_scale() {
+        let outer = Rect::from_min_size(pos2(200.5, 40.25), vec2(900., 600.));
+        for scale in [1.0, 1.5, 2.0, 2.25] {
+            let layout = lay_out(outer, scale, vec2(8., 18.), Settings::default());
+            let x = layout.origin.x * scale;
+            let y = layout.origin.y * scale;
+            assert!((x - x.round()).abs() < 0.01 && (y - y.round()).abs() < 0.01);
+            assert_eq!(
+                layout.cell.width,
+                (8. * scale).round() as usize,
+                "a column at {scale}x"
+            );
+            let right = x + (layout.cols as usize * layout.cell.width) as f32;
+            assert!(right <= (outer.max.x - GAP) * scale + 0.5);
+            let foot = y + (layout.rows as usize * layout.cell.row + layout.under) as f32;
+            assert!(foot <= (outer.max.y - FOOT) * scale + 0.5);
+        }
+    }
+
+    #[test]
+    fn taller_rows_fit_the_pane() {
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(900., 600.));
+        let settings = Settings {
+            rows_tall: 1.3,
+            interface_size: 100,
+        };
+        let layout = lay_out(outer, 2.0, vec2(8., 18.), settings);
+        assert_eq!(layout.cell.line, 36);
+        assert!(layout.cell.row > 36);
+        let nominal = (36. * 1.3f32).round() as usize;
+        assert!(layout.cell.row.abs_diff(nominal) <= 3, "{layout:?}");
+    }
+
+    /// A child playing a server: Desktop says hello first, as a Desktop with its display,
+    /// takes the welcome and the workspace's settings, applies a whole frame into the grid
+    /// the server drew, and acknowledges it.
+    #[cfg(unix)]
+    #[test]
+    fn a_view_says_hello_and_shows_the_frame_its_child_sends() {
+        let dir = tempfile::tempdir().unwrap();
+        let grid = fake::grid("code");
+        let settings = ServerMsg::Display(DisplayChange {
+            smooth: Some(true),
+            rows_tall: Some(1.3),
+            interface_size: Some(100),
+        });
+        let said = fake::bytes(&[
+            fake::welcome(&"a".repeat(32)),
+            settings,
+            fake::frame(&grid, 1),
+        ]);
+        std::fs::write(dir.path().join("said"), said).unwrap();
+        crate::bootstrap::tests::executable(
+            dir.path(),
+            "server",
+            "exec 3<&0\ncat <&3 > \"$1/heard\" 3<&- &\ncat \"$1/said\"\nexec sleep 30",
+        );
+        let mut command = std::process::Command::new(dir.path().join("server"));
+        command.arg(dir.path());
+        let ctx = Context::default();
+        let mut view = CellixView::new(Some("dark".into()), false);
+        let link = Link::spawn(command, 1, view.options(false), view.waker()).unwrap();
+        view.connect(link, None);
+        let heard = fake::until(&mut view, &ctx, |view, _| view.grid().is_some());
+        assert!(
+            matches!(&heard[..], [Heard::Welcomed(w)] if w.runtime == "a".repeat(32)),
+            "{heard:?}"
+        );
+        assert_eq!(view.grid(), Some(&grid));
+        assert!(!view.stale());
+        assert_eq!(view.settings.rows_tall, 1.3);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let words = loop {
+            let heard = std::fs::read(dir.path().join("heard")).unwrap_or_default();
+            let words = fake::heard(&heard);
+            if words.len() >= 2 || Instant::now() > deadline {
+                break words;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let ClientMsg::Hello(hello) = &words[0] else {
+            panic!("the first word is Hello: {words:?}");
+        };
+        assert_eq!(hello.client, ClientKind::Desktop);
+        assert_eq!(hello.runtime, None);
+        assert_eq!(hello.display.tier, Tier::Desktop);
+        assert_eq!(hello.display.theme.as_deref(), Some("dark"));
+        assert_eq!(words[1], ClientMsg::Ack { seq: 1 });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_delta_cannot_replace_the_last_frame_on_reconnect() {
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        let ctx = Context::default();
+        let mut view = CellixView::new(None, false);
+        let token = "b".repeat(32);
+        let connect = |view: &mut CellixView, generation| {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            let link = Link::over(
+                client.try_clone().unwrap(),
+                client,
+                generation,
+                view.options(false),
+                view.waker(),
+            );
+            view.connect(link, None);
+            server
+                .write_all(&fake::bytes(&[fake::welcome(&token)]))
+                .unwrap();
+            server
+        };
+        let code = fake::grid("code");
+        let page = fake::grid("page");
+        let mut first = connect(&mut view, 1);
+        first
+            .write_all(&fake::bytes(&[fake::frame(&code, 1)]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |v, _| !v.stale());
+        let mut next = connect(&mut view, 2);
+        view.disconnect(1);
+        assert_eq!(view.generation(), Some(2));
+
+        let mut delta = fake::frame(&page, 2);
+        let ServerMsg::Frame(frame) = &mut delta else {
+            unreachable!()
+        };
+        frame.base = 1;
+        next.write_all(&fake::bytes(&[delta, ServerMsg::Said("after".into())]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |_, heard| {
+            heard.contains(&Heard::Said("after".into()))
+        });
+        assert!(view.stale());
+        assert_eq!(view.grid(), Some(&code));
+        next.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let read = || {
+            let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut &next).unwrap() else {
+                panic!("expected message")
+            };
+            cellix_wire::decode::<ClientMsg>(&bytes).unwrap()
+        };
+        assert!(matches!(read(), ClientMsg::Hello(_)));
+        assert_eq!(read(), ClientMsg::Redraw);
+        next.write_all(&fake::bytes(&[fake::frame(&page, 3)]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |v, _| !v.stale());
+        assert_eq!(view.grid(), Some(&page));
+    }
+
+    /// A link that ends says how, with what its child said on stderr, and the last frame
+    /// stays, stale.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_ends_keeps_the_last_frame_and_says_how_it_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let grid = fake::grid("page");
+        let said = fake::bytes(&[fake::welcome(&"b".repeat(32)), fake::frame(&grid, 1)]);
+        std::fs::write(dir.path().join("said"), said).unwrap();
+        crate::bootstrap::tests::executable(
+            dir.path(),
+            "server",
+            "cat \"$1/said\"\necho 'cellix: the folder is gone' >&2\nexit 78",
+        );
+        let mut command = std::process::Command::new(dir.path().join("server"));
+        command.arg(dir.path());
+        let ctx = Context::default();
+        let mut view = CellixView::new(None, false);
+        let link = Link::spawn(command, 7, view.options(false), view.waker()).unwrap();
+        view.connect(link, None);
+        let heard = fake::until(&mut view, &ctx, |_, heard| {
+            heard.iter().any(|h| matches!(h, Heard::Ended { .. }))
+        });
+        let Some(Heard::Ended { status, stderr }) = heard.last() else {
+            panic!("{heard:?}");
+        };
+        assert_eq!(*status, 78);
+        assert!(stderr.contains("the folder is gone"), "{stderr}");
+        assert_eq!(view.grid(), Some(&grid));
+        assert!(view.stale());
+        assert_eq!(view.generation(), None);
+    }
+}
+
+/// What tests drive a view with: a child that plays a server's words.
+#[cfg(all(test, unix))]
+pub(crate) mod fake {
+    use super::*;
+    use cellix_wire::{Incoming, ledger};
+    use std::path::Path;
+
+    /// A fixture grid of `grid_paint`'s.
+    pub fn grid(name: &str) -> Grid {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/grid_paint")
+            .join(format!("{name}.grid"));
+        let bytes = std::fs::read(path).unwrap();
+        let parts = cellix_wire::decode(&cellix_wire::inflate(&bytes).unwrap()).unwrap();
+        Grid::from_parts(parts)
+    }
+
+    /// The server's yes, as `runtime`.
+    pub fn welcome(runtime: &str) -> ServerMsg {
+        ServerMsg::Welcome(Welcome {
+            major: cellix_wire::MAJOR,
+            minor: cellix_wire::MINOR,
+            version: "0.38.0".into(),
+            runtime: runtime.into(),
+            view: 1,
+            folder: "/work".into(),
+        })
+    }
+
+    /// A whole frame of `grid`, from a blank one.
+    pub fn frame(grid: &Grid, seq: u64) -> ServerMsg {
+        let blank = cellix_wire::grid::blank((grid.width(), grid.height()));
+        let mut sent = ledger::Sent::new(Reach::Local);
+        let (mut frame, _) = cellix_wire::grid::encode(&blank, grid, None, &mut sent);
+        frame.seq = seq;
+        frame.base = 0;
+        ServerMsg::Frame(frame)
+    }
+
+    /// Messages as a server writes them.
+    pub fn bytes(msgs: &[ServerMsg]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for msg in msgs {
+            cellix_wire::write(&mut out, msg, false).unwrap();
+        }
+        out
+    }
+
+    /// What a client wrote, as messages.
+    pub fn heard(bytes: &[u8]) -> Vec<ClientMsg> {
+        let mut rest = bytes;
+        let mut out = Vec::new();
+        while let Ok(Incoming::Msg(payload)) = cellix_wire::read(&mut rest) {
+            out.push(cellix_wire::decode(&payload).unwrap());
+        }
+        out
+    }
+
+    /// Polls `view` until `done` says so, for ten seconds at most.
+    pub fn until(
+        view: &mut CellixView,
+        ctx: &Context,
+        mut done: impl FnMut(&CellixView, &[Heard]) -> bool,
+    ) -> Vec<Heard> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        loop {
+            all.extend(view.poll(ctx));
+            if done(view, &all) {
+                return all;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the view never got there: {all:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}

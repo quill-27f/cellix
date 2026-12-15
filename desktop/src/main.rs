@@ -1,13 +1,12 @@
 mod alerts;
 mod bootstrap;
+mod cellix_view;
 mod chrome;
 mod closing;
 mod credentials;
 mod discovery;
 mod folders;
 mod graphics;
-// Cellix's grid drawn by Desktop itself; the workspace view that uses it comes next.
-#[cfg_attr(not(test), allow(dead_code))]
 mod grid_paint;
 mod launcher;
 mod machines;
@@ -25,6 +24,7 @@ mod terminal;
 mod update;
 mod views;
 mod window;
+mod wire_link;
 mod workspace;
 
 use cellix_desktop::{Bookmark, Kind, Library, Machine, Theme, cli};

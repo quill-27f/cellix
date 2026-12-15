@@ -176,6 +176,7 @@ impl GridPaint {
         }
     }
 
+    #[cfg(test)]
     pub fn cell(&self) -> CellPixels {
         self.cell
     }
@@ -188,11 +189,13 @@ impl GridPaint {
     }
 
     /// Rows rasterized since this was made.
+    #[cfg(test)]
     pub fn rasterized(&self) -> usize {
         self.rasterized
     }
 
     /// Tiles held.
+    #[cfg(test)]
     pub fn tile_count(&self) -> usize {
         self.tiles.len()
     }
