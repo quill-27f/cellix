@@ -11,6 +11,19 @@ import scene_home
 
 
 class SceneHome(unittest.TestCase):
+    def test_cleanup_targets_only_servers_in_this_tour(self):
+        binary = Path("/tmp/build folder/cellix").resolve()
+        root = Path("/tmp/cx123").resolve()
+        processes = f"""
+            40 {binary} serve {root}/home/dev/a project
+            41 {binary} serve {root}4/home/dev/other
+            42 {binary} serve /Users/person/dev/project
+            43 /usr/local/bin/cellix serve {root}/home/dev/queue
+            44 sh -c {binary} serve {root}/home/dev/queue
+            45 {binary} attach {root}/home/dev/queue
+        """
+        self.assertEqual(list(scene_home.server_pids(processes, binary, root)), [40])
+
     def test_helpers_and_scenes_cannot_follow_the_account_settings(self):
         with tempfile.TemporaryDirectory() as account, tempfile.TemporaryDirectory() as root:
             settings = Path(".config/cellix/settings.json")

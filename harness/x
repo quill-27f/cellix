@@ -105,7 +105,7 @@ case $task in
   tour)
     out=${1:-target/tour}
     guard build cargo build -q -p cellix || exit 1
-    # The whole tour takes longer than one guarded job may run, so it goes in four parts.
+    # The whole tour takes longer than one guarded job may run, so split it into smaller jobs.
     # TOUR_ONLY=a,b retakes just those scenes, in one.
     if [ -n "${TOUR_ONLY:-}" ]; then
       guard tour python3 -I harness/live/tour.py "$root/target/debug/cellix" "$out"
@@ -113,13 +113,33 @@ case $task in
       taken=$(printf '%s\n' "${TOUR_ONLY//,/ }" | tr ' ' '\n' | sed "s|^|$out/|; s|\$|.png|" |
         while read -r f; do [ -f "$f" ] && echo "$f"; done)
     else
+      # Each part has its own sample home and its own guard. A second
+      # worker is opt-in and still needs admission to the second slot.
+      workers=1
+      if [ "${TOUR_JOBS:-1}" = 2 ] && [ "${CELLIX_GUARD_SLOTS:-1}" = 2 ]; then
+        workers=2
+      fi
+      tour_parts() {
+        local part code=0
+        for ((part=$1; part<=12; part+=workers)); do
+          TOUR_PART=$part/12 harness/guard.sh --label tour -- \
+            python3 -I harness/live/tour.py "$root/target/debug/cellix" "$out" || code=$?
+        done
+        return "$code"
+      }
       status=0
-      for part in 1 2 3 4; do
-        TOUR_PART=$part/4 harness/guard.sh --label tour -- \
-          python3 -I harness/live/tour.py "$root/target/debug/cellix" "$out" || status=$?
-      done
+      if [ "$workers" = 2 ]; then
+        tour_parts 2 &
+        second=$!
+      fi
+      tour_parts 1 || status=$?
+      if [ "$workers" = 2 ]; then
+        wait "$second" || status=$?
+      fi
       taken=$out
     fi
+    # A list run emits names only. It never writes pictures to measure.
+    if [ -n "${TOUR_LIST:-}" ]; then exit "$status"; fi
     # The person's most repeated complaint is spacing, which tests passed: what the scenes show
     # closer than 8 px to a line, new against the baseline, fails the tour too.
     if [ -n "$taken" ]; then

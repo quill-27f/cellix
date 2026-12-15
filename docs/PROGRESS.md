@@ -4502,3 +4502,9 @@ given out, which Doing then lists one after the other.
 - The raster test reproduced 5 px above Ctrl+Shift+P and 7 below. It now checks capitals and descenders in three shortcuts. The search field and standalone project objective have the height of their row. The count, selected option, keycaps and recorder now fit their controls. All 38 Settings and setup tests passed.
 - Reviewed 34 scenes and retakes including New Worktree and plan approval. At 80–110% size the search hint has at least 9 px of air. Dropped 37 old exceptions. The one addition, from the toolbar review, is 177-code-comment-mark’s three green minimap ticks. Its code text ends over 200 px away.
 - The segments runs finished their pictures but failed removing the temporary folder. Both left a new sessions state.json under a deleted cache. Stop the detached scene servers before cleanup next. The complete tour and release measurements remain.
+
+## 2026-12-15 · Let scene servers finish writing before removing their home
+
+- The final detached server could recreate its session cache as a tour removed its temporary home. The process list showed serve naming its project, while the old cleanup looked for a cache argument. The tour now waits for those servers to stop. A regression excludes other tours, workspaces, commands and binaries.
+- Both sets of scenes finished cleanly together, including the 15 that failed cleanup twice. All 19 images have matching manifest records. Each worker locks the manifest and replaces it atomically. With two approved guard slots, TOUR_JOBS=2 allows a second worker. One remains the default.
+- Listed all 635 scenes exactly once across twelve parts. The former estimate of 504 put too much in the last job. A list-only run no longer tries to measure nonexistent pictures. Next come startup, performance and the complete visual pass.

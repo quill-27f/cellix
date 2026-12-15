@@ -19,7 +19,7 @@ TOUR_ONLY=a,b takes just those scenes. TOUR_PART=2/3 takes the second third of t
 order: the whole tour is longer than one guarded job may run. TOUR_LIST=1 names the scenes
 it would take, and takes none.
 """
-import hashlib, json, os, shutil, struct, subprocess, sys, tempfile, time, zlib
+import fcntl, hashlib, json, os, shutil, struct, subprocess, sys, tempfile, time, zlib
 
 from pathlib import Path
 
@@ -276,17 +276,12 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 504
+SCENES_IN_ALL = 635
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
 LAST = [None, None]
 MANIFEST = f"{out}/manifest.json"
-try:
-    with open(MANIFEST) as f:
-        SCENES = json.load(f)["scenes"]
-except (OSError, ValueError, KeyError):
-    SCENES = {}
 
 
 def wrong(name, steps, cells):
@@ -326,9 +321,22 @@ def wrong(name, steps, cells):
 
 def note(name, why):
     """Writes down how a scene went, at once, so a tour cut short still says what it took."""
-    SCENES[name] = {"commit": COMMIT, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"failed": why} if why else {})}
-    with open(MANIFEST, "w") as f:
-        json.dump({"scenes": SCENES}, f, indent=1, sort_keys=True)
+    # Two explicitly requested tour workers can finish different scenes at
+    # once. Lock across the read and replace so neither loses the other's
+    # result, and a stopped worker leaves the previous manifest intact.
+    with open(MANIFEST + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(MANIFEST) as f:
+                scenes = json.load(f)["scenes"]
+        except FileNotFoundError:
+            scenes = {}
+        scenes[name] = {"commit": COMMIT, "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        **({"failed": why} if why else {})}
+        with open(MANIFEST + ".new", "w") as f:
+            json.dump({"scenes": scenes}, f, indent=1, sort_keys=True)
+        os.replace(MANIFEST + ".new", MANIFEST)
+
 
 CODE = """//! A bounded queue.
 use std::collections::VecDeque;
@@ -3923,7 +3931,7 @@ def catch_up_scenes(scratch, tracked, side):
     os.remove(hlog)
 
 
-with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as made:
+with scene_home.tour_root(binary) as made:
     package_cache = Path.home() / "Library/Caches"
     HOME = scene_home.private_home(made)
     # Which commit the binary is, as far as git can say: the pictures are of that.

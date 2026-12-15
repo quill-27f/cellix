@@ -1,11 +1,14 @@
 """Private scene environments for the terminal tour and Desktop captures."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import pwd
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def private_home(root):
@@ -45,6 +48,43 @@ def private_home(root):
 
     sys.addaudithook(check)
     return str(home)
+
+
+def server_pids(processes, binary, root):
+    """Match only this binary serving a project under this tour's private root."""
+    prefix = f"{Path(binary).resolve()} serve {Path(root).resolve()}/"
+    for line in processes.splitlines():
+        fields = line.strip().split(None, 1)
+        if len(fields) == 2 and fields[1].startswith(prefix):
+            yield int(fields[0])
+
+
+@contextmanager
+def tour_root(binary):
+    with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as root:
+        try:
+            yield root
+        finally:
+            # A detached server names its project on the command line, not
+            # its cache. Killing the session hosts alone left it writing
+            # sessions/*/state.json while TemporaryDirectory removed the tree.
+            sent = set()
+            deadline = time.monotonic() + 10
+            while True:
+                processes = subprocess.check_output(["ps", "-Aww", "-o", "pid=,command="],
+                                                    text=True, errors="replace")
+                pids = set(server_pids(processes, binary, root))
+                if not pids:
+                    break
+                for pid in pids - sent:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        continue
+                    sent.add(pid)
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"scene servers still writing to {root}: {sorted(pids)}")
+                time.sleep(0.1)
 
 
 def seed_tex(cache, home):
