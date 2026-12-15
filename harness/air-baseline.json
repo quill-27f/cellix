@@ -1849,16 +1849,6 @@
     "ink at 1248x384 right of a line": 3,
     "ink at 1248x448 right of a line": 3
   },
-  "desktop-pair": {
-    "ink at 1280x224 left of a line": 3,
-    "ink at 1600x352 below a line": 6,
-    "ink at 1600x384 above a line": 7,
-    "ink at 1600x960 above a line": 7,
-    "ink at 1600x960 below a line": 6,
-    "ink at 1696x384 above a line": 7,
-    "ink at 1696x960 above a line": 7,
-    "ink at 480x64 right of a line": 2
-  },
   "desktop-quit-machine-nokeep-dark": {
     "ink at 480x96 right of a line": 3
   },

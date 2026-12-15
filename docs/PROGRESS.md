@@ -4469,3 +4469,8 @@ given out, which Doing then lists one after the other.
 - Desktop now interleaves native shapes and shadows with cached runs of the server’s text. A press or hover responds before the server replies. Menus fade in over 100 ms. Turning Motion off in one window reaches both clients in the new test. Protocol 1.2 replays the original 1.1 fixture too.
 - The first palette image had square patches behind its rounded corners and only 4 px under the search hint. A regression failed on the changed corner colours. Keeping the sheet’s original ground fixed it. The field now has 11 px above and 10 below, and the selected row has 12 and 9.
 - The raster comparison and 17 focused Desktop tests passed. Reviewed seven scenes and four retakes. Air passed after accepting four marks on code behind a menu and one within the letters of GET STARTED. The review found an empty strip where the terminal draws the Agents list. Address that next, then the native browser. The full tour and performance comparison remain.
+
+## 2026-12-15 · Use the width beside Desktop’s project list
+
+- The new test reproduced a 38-column blank strip in a 130-column Agents layout. Direct Desktop windows have their own list, so the four panes now use all 130 columns. A terminal still reserves the same space for Workspaces.
+- Seven layout tests passed. The Agents and Pair scenes passed air with no marks, removing eight obsolete Pair exceptions. Next is the browser pane. The release tour and comparison are still ahead.

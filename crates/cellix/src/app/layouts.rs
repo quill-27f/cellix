@@ -205,6 +205,11 @@ impl App {
     /// The agents layout's list, narrower in a narrow window: under a third of it, never
     /// under `RAIL_LEAST`, and `RAIL` where there's room.
     pub(crate) fn agents_rail(&self) -> u16 {
+        // A terminal draws the list in Workspaces. Desktop has its own
+        // sidebar outside this grid and no Workspaces layer to fill a rail.
+        if self.view.direct_desktop {
+            return 0;
+        }
         RAIL.min((self.view.size.0 * 3 / 10).max(RAIL_LEAST))
     }
     /// Whether the panes stand one above another: the agents layout's area is too narrow
@@ -1215,7 +1220,8 @@ impl App {
         let width = 11 + count.len() as u16;
         let changes = Rect::new(end - width, 0, width, 1);
         let files = Rect::new(changes.x - 8, 0, 7, 1);
-        if files.x >= RAIL + 14 {
+        let reserved = if self.view.direct_desktop { 0 } else { RAIL };
+        if files.x >= reserved + 14 {
             items.push((changes, HeaderAction::Changes(count)));
             items.push((files, HeaderAction::Files));
         }
@@ -1765,5 +1771,27 @@ fn layout_thumbnails_leave_room_inside_the_selected_menu_row() {
                 "{index}: {bounds:?}"
             );
         }
+    }
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the test session needs a Unix shell")]
+fn desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout() {
+    #[cfg(unix)]
+    {
+        let mut app = agents_at(130, 44);
+        let width = app.view.size.0;
+        let terminal = app.dock_area().unwrap();
+        assert_eq!(terminal.x, RAIL);
+        app.view.desktop = true;
+        app.view.direct_desktop = true;
+        let desktop = app.dock_area().unwrap();
+        assert_eq!((desktop.x, desktop.w), (0, width));
+        let groups = app.group_rects();
+        assert_eq!(groups.len(), 4);
+        assert!(groups.iter().any(|(_, r)| r.x == 0));
+        assert!(groups.iter().any(|(_, r)| r.right() == width));
+        app.view.direct_desktop = false;
+        assert_eq!(app.dock_area(), Some(terminal));
     }
 }

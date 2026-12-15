@@ -12625,5 +12625,12 @@
     "title": "Changing Motion in Settings reaches all windows on a workspace",
     "test": "switching_motion_off_in_one_view_reaches_both_clients",
     "passes": true
+  },
+  {
+    "id": "agents-desktop-width",
+    "milestone": 16,
+    "title": "Desktop’s Agents layout uses the full width beside its own workspace list",
+    "test": "desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout",
+    "passes": true
   }
 ]
