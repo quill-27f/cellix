@@ -34,9 +34,6 @@ if old == new:
 
 edit("Cargo.toml", lambda t: t.replace(f'version = "{old}"', f'version = "{new}"', 1))
 edit("desktop/Cargo.toml", lambda t: t.replace(f'version = "{old}"', f'version = "{new}"', 1))
-edit("desktop/Cargo.lock", lambda t: t.replace(
-    f'name = "cellix-desktop"\nversion = "{old}"',
-    f'name = "cellix-desktop"\nversion = "{new}"', 1))
 crates = sorted(os.listdir(os.path.join(root, "crates")))
 for crate in crates:
     manifest = f"crates/{crate}/Cargo.toml"
@@ -47,9 +44,18 @@ for crate in crates:
     edit(manifest, lambda t: "\n".join(
         line.replace(f'version = "{old}"', f'version = "{new}"') if "path =" in line else line
         for line in t.split("\n")))
-edit("Cargo.lock", lambda t: re.sub(
-    r'(name = "(?:%s)"\nversion = )"%s"' % ("|".join(map(re.escape, crates)), re.escape(old)),
-    rf'\1"{new}"', t))
+
+
+def lock_versions(text):
+    # Desktop also depends on the workspace's renderer and wire crates by path.
+    local = "|".join(map(re.escape, [*crates, "cellix-desktop"]))
+    return re.sub(
+        r'(name = "(?:%s)"\nversion = )"%s"' % (local, re.escape(old)),
+        rf'\1"{new}"', text)
+
+
+edit("Cargo.lock", lock_versions)
+edit("desktop/Cargo.lock", lock_versions)
 for plugin in ["claude-code/.claude-plugin/plugin.json", "codex/plugin.json", "gemini/gemini-extension.json"]:
     edit(f"crates/cellix/integrations/{plugin}",
          lambda t: t.replace(f'"version": "{old}"', f'"version": "{new}"', 1))

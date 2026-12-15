@@ -12389,5 +12389,13 @@
     "title": "Two terminals share one answering browser socket and closing the newer window leaves it in place",
     "test": "pty_two_clients_share_the_same_browser_socket_until_both_leave",
     "passes": true
+  },
+  {
+    "id": "desktop-grid-paint",
+    "milestone": 16,
+    "title": "Desktop draws the same pixels as a Cellix snapshot at Retina, 1× and fractional scales",
+    "test": "desktop_draws_a_grid_as_the_snapshot_does_at_every_scale",
+    "passes": true,
+    "where": "desktop"
   }
 ]

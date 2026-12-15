@@ -6,6 +6,9 @@ mod credentials;
 mod discovery;
 mod folders;
 mod graphics;
+// Cellix's grid drawn by Desktop itself; the workspace view that uses it comes next.
+#[cfg_attr(not(test), allow(dead_code))]
+mod grid_paint;
 mod launcher;
 mod machines;
 mod preferences;

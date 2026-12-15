@@ -31,6 +31,10 @@ portable-pty = "0.9"
 alacritty_terminal = "0.26"
 arboard = { version = "3", features = ["wayland-data-control"] }
 png = "0.18"
+# Cellix's grid and the protocol it comes over: Desktop draws a workspace's grid itself, with
+# the rasterizer and fonts the server measured with.
+cellix-render = { path = "../crates/cellix-render", features = ["serde"] }
+cellix-wire = { path = "../crates/cellix-wire" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

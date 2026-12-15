@@ -6490,3 +6490,13 @@ the person asked for it back. A Vitrine workspace comes back through the guest's
 console, as a Vitrine workspace opens, not by its identity, which would take SSH or a
 command connection a guest may not have; the Cellix the console starts joins the
 session still running in the folder.
+
+### Desktop draws the workspace grid (#79)
+
+Desktop uses the server's grid and the same software rasterizer as the terminal's
+pixel backend. A texture holds one horizontal band of a row at the window's
+device scale. Its key includes the paint, cells and extra space under the last
+rows. Scrolling reuses each unchanged band. Changing cell size discards the old
+textures. Oversized bands split at the texture limit and all corners land on
+whole device pixels, including at fractional scales. A 96 MiB cache evicts the
+least recently drawn bands first and always keeps the current frame.

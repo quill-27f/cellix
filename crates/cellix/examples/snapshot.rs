@@ -16,7 +16,9 @@
 //! `emoji:<file>:<name>` then opens the list of every emoji and types a name to look for.
 //! `quick:<typed>` is Quick Open and `palette:<typed>` the command palette with that typed,
 //! and `CELLIX_DOWN=<n>` then presses Down that many times. `CELLIX_OPEN=<file>,<file>` opens
-//! those files before the view is set up, the last in front.
+//! those files before the view is set up, the last in front. `CELLIX_GRID_OUT=<file>` also
+//! writes the grid drawn, its parts as the wire carries them, deflated: Desktop's own drawing
+//! is held against the picture made from it (`desktop/src/grid_paint.rs`).
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -307,6 +309,10 @@ fn main() {
     app.handle(Event::Tick);
     let mut grid = Grid::new(size.0, size.1, app.background());
     app.draw(&mut grid);
+    if let Some(path) = std::env::var_os("CELLIX_GRID_OUT") {
+        let parts = cellix_wire::encode(&grid.to_parts()).expect("the grid's parts encode");
+        std::fs::write(path, cellix_wire::deflate(&parts).unwrap()).unwrap();
+    }
 
     let mut rasterizer = SoftwareRasterizer::new(CELL.0, row())
         .expect("no fonts on this host")

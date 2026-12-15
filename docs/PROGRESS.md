@@ -4396,3 +4396,10 @@ given out, which Doing then lists one after the other.
 - Kept the two original routing tests on the local path. Their assertions require independent windows. Added paired PTY tests for the Unix default sharing an agent's open and for two views keeping one answering browser socket. All five tmux checks passed.
 - The full PTY run found a missing comment notice and a resize test that read the person's Compass settings. Fixed the notice and gave the raw resize and tile PTYs the same isolated home as Screen. All twelve focused PTY checks passed with the original assertions.
 - Two synchronized terminals show the edit in both sizes, the context menu only in the wide window and the save question in both. Independent scenes get separate socket directories so a lingering server cannot carry state over. Reviewed the three air marks in 322 and 324, two on the minimap and one on code underneath the menu. The whole tour and performance comparison remain for release review. Next is Desktop's grid renderer.
+
+## 2026-12-15 · Draw a grid directly into Desktop textures (#79, D step 1)
+
+- Added Desktop's row and band cache and `CELLIX_GRID_OUT` to the snapshot example. Captured a Rust editor and a typeset Markdown page with a table and code block. The test read egui's meshes and textures, drew them into memory and matched both snapshot PNGs pixel for pixel at 1×, 1.5×, 2× and 2.25×.
+- The draft test applied its 500 px limit to egui's font atlas, which requires 1024 px. It now applies the same limit to Cellix's bands and consumes the texture updates. All four renderer tests passed, including scroll reuse, scale changes, splitting a wide band and filling the space under the last row.
+- Desktop now locks two workspace dependencies. Updated the release helper to carry their versions with the workspace and checked both lock transformations in memory. The two references use dark 90×26 grids at the original 37 px row height. Review found tight spacing above a globe and under a table heading to recheck at live row heights.
+- Offline only. Live server frames are next. No physical display or GPU checked.
