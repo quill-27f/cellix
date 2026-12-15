@@ -4569,3 +4569,8 @@ given out, which Doing then lists one after the other.
 - With stdin closed, interactive startup in both zsh and bash exited at a prompt before printing PATH. Try the login profile alone in the time left. Desktop no longer blocks its window waiting for that probe. Expand quoted home prefixes on the right machine and look in fnm, asdf and additional nvm installs. The Agents row already abbreviates home for display and still copies the search details.
 - A PTY regression and local Desktop launch failed first and passed after. The live Linux arm64 SSH workspace found Claude under nvm but missed Codex under fnm before the fix. Both now appear under Start, also with Codex in a folder added only by an interactive fish startup file. Both Linux PTY path tests and all seven focused library tests passed. Six terminal and two Desktop scenes passed air.
 - The other Mac's startup files are unknown. Next is Cmd+number in the order shown (#90).
+
+## 2026-12-15 · Fit the missing-agent explanation on cells (#89)
+
+- Visual review found the line ending at “or similar m” in a narrow pane. Choose a shorter sentence when the measured line would be cut. The wide version, search path and copy action stay the same.
+- Reproduced through the rendered grid at 120 columns, then passed both narrow and wide tests. The four targeted tour scenes cover the diagnostic. The other Mac remains unverified. Next is Cmd+number (#90).

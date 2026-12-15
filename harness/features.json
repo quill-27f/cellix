@@ -12859,5 +12859,12 @@
     "title": "Agent discovery expands a quoted home prefix in both inherited and login paths",
     "test": "paths_from_the_shell_and_launch_environment_expand_home_but_never_relative_tools",
     "passes": true
+  },
+  {
+    "id": "agent-shell-note-fit",
+    "milestone": 16,
+    "title": "The warning about missing agents fits below the failed shell PATH in a narrow pane",
+    "test": "the_shell_warning_explains_missing_agents_in_a_narrow_pane",
+    "passes": true
   }
 ]
