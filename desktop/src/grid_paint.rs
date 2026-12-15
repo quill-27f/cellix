@@ -97,6 +97,46 @@ impl Tile {
     }
 }
 
+/// The row, with its fraction, drawn `y` device pixels down a grid of `rows` rows `row`
+/// pixels tall, `foot` at its foot standing in `under` pixels under the last: the rows at
+/// the foot stand below their own places, so the row drawn at a height isn't always the one
+/// that begins there. Between two pictures a press is on the nearer. As Cellix's terminal
+/// client counts a press in Desktop's pixels (`on_the_foot`).
+pub fn row_at(rows: u16, foot: u16, under: usize, row: usize, y: f32) -> f32 {
+    let row = row.max(1);
+    let last = f32::from(rows.max(1)) - 0.01;
+    let plain = (y / row as f32).clamp(0., last);
+    if under == 0 || rows == 0 {
+        return plain;
+    }
+    let drops = stood_apart(under, foot.clamp(1, rows));
+    let first = rows - drops.len() as u16;
+    if y < (first as usize * row) as f32 {
+        return plain;
+    }
+    // Each foot row's picture: where it starts and ends.
+    let pictures: Vec<(f32, f32)> = drops
+        .iter()
+        .enumerate()
+        .map(|(at, drop)| {
+            let top = ((first as usize + at) * row + drop) as f32;
+            (top, top + row as f32)
+        })
+        .collect();
+    let on = pictures
+        .iter()
+        .enumerate()
+        .position(|(at, (_, end))| {
+            let half = pictures
+                .get(at + 1)
+                .map_or(f32::INFINITY, |(next, _)| (next - end) / 2.);
+            y < end + half
+        })
+        .unwrap_or(pictures.len() - 1);
+    let (top, _) = pictures[on];
+    f32::from(first + on as u16) + ((y - top) / row as f32).clamp(0., 0.99)
+}
+
 /// Where a tile goes, in device pixels from the grid's top left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placed {
@@ -666,6 +706,18 @@ mod tests {
         for y in 80..150 {
             assert_eq!(colour(y), bar, "line {y}");
         }
+    }
+
+    #[test]
+    fn clicks_follow_the_drawn_rows_at_the_foot_of_the_grid() {
+        // With 18 spare pixels the two bottom rows begin at 166 and 192.
+        let at = |y| row_at(10, 2, 18, 20, y);
+        assert_eq!(at(150.), 7.5);
+        assert_eq!(at(176.), 8.5);
+        assert!(at(188.) < 9.);
+        assert_eq!(at(189.), 9.);
+        assert_eq!(at(202.), 9.5);
+        assert!(at(217.) < 10.);
     }
 
     /// A row wider than the GPU's largest texture is cut into textures it takes, side by

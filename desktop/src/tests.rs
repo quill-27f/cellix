@@ -362,7 +362,7 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
         assert!(!text.contains("OpenFolder"));
         assert!(!text.contains("Ctrl+Qquit"));
     }
-    term.send(b"\x1b[44;5u".to_vec());
+    term.open_settings();
     let mut settings = String::new();
     for _ in 0..150 {
         term.tick(&ctx);

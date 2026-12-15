@@ -6509,3 +6509,11 @@ A new connection must welcome the requested runtime and supply a whole frame
 before Desktop accepts input. Desktop keeps the last good grid dimmed meanwhile.
 The window reports its actual cell dimensions and draws the caret and spinners
 on its own clock.
+
+Desktop handles its window shortcuts first. Workspace keys retain their modifiers
+through the bridge, including Ctrl+J. Committed text, pointer positions and wheel
+steps go to the server in order. Pointer positions follow the painted rows even
+when spare pixels separate the rows at the foot of the grid. Desktop sends local
+paths or, for a remote machine, file contents up to 20 MB per file. A server may
+request a clipboard picture once within five seconds of a press in the focused
+tab. Leaving that tab or reconnecting cancels permission.

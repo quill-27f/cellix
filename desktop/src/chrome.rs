@@ -689,7 +689,7 @@ impl Desktop {
                 shell.focus_on_entry(false);
             }
             self.select(i);
-            self.tabs[i].client.send(b"\x1b[44;5u".to_vec());
+            self.tabs[i].client.open_settings();
             return;
         }
         if let Some(i) = self.library.machine_index(machine) {

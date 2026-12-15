@@ -7,6 +7,8 @@
 //! While a link is down the last frame stays, marked stale and taking no input; the first
 //! frame of the next link is a whole one, from a blank grid.
 
+mod input;
+pub use input::Asked;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -142,6 +144,9 @@ pub struct CellixView {
     stale: bool,
     light: bool,
     focused: bool,
+    held_button: bool,
+    last_pointer: Option<(f32, f32)>,
+    wheel: (f32, f32),
     blink_since: Instant,
     heard: Vec<Heard>,
     wake: Arc<OnceLock<Context>>,
@@ -167,6 +172,9 @@ impl CellixView {
             stale: true,
             light: false,
             focused: true,
+            held_button: false,
+            last_pointer: None,
+            wheel: (0., 0.),
             blink_since: Instant::now(),
             heard: Vec::new(),
             wake: Arc::new(OnceLock::new()),
@@ -215,6 +223,10 @@ impl CellixView {
         self.summary = None;
         self.pointer = Pointer::Default;
         self.held.clear();
+        self.focused = true;
+        self.held_button = false;
+        self.last_pointer = None;
+        self.wheel = (0., 0.);
         let hello = ClientMsg::Hello(Hello {
             major: cellix_wire::MAJOR,
             minor: cellix_wire::MINOR,
@@ -367,7 +379,7 @@ impl CellixView {
     /// Tell the server which display to draw for whenever its size or look changes.
     pub fn arrange(&mut self, ui: &Ui, outer: Rect, base: egui::Vec2) -> Layout {
         self.light = !ui.visuals().dark_mode;
-        self.focused = ui.input(|i| i.focused);
+
         let scale = ui.ctx().pixels_per_point();
         let layout = lay_out(outer, scale, base, self.settings);
         self.layout = Some(layout);

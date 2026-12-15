@@ -2,6 +2,7 @@
 //! messages or input from a previous connection generation.
 mod console;
 mod pictures;
+mod wire;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
 use alacritty_terminal::{
     event::{Event as Signal, EventListener, WindowSize},
@@ -509,6 +510,7 @@ impl Terminal {
         self.warning = None;
         self.offered = None;
         self.requested_copy = None;
+        self.paste_events.pressed = None;
         let link =
             crate::wire_link::Link::spawn(command, generation, view.options(false), view.waker());
         match link {
@@ -554,10 +556,10 @@ impl Terminal {
                 None
             }
             Heard::ReadClipboard(id) => {
-                // Answered with nothing until pictures are read for it (step 3).
-                if let Some(view) = &mut self.view {
-                    view.send(&cellix_wire::ClientMsg::ClipboardAnswer { id, picture: None });
+                if !ctx.input(|i| i.focused) {
+                    self.paste_events.pressed = None;
                 }
+                self.answer_clipboard(id);
                 None
             }
             Heard::Notify { .. } => None,
@@ -678,6 +680,16 @@ impl Terminal {
     pub(super) fn compass_state(&self) -> Option<bool> {
         self.client_state().filter(|_| self.live())?.compass
     }
+    pub(super) fn open_settings(&mut self) {
+        if let Some(view) = &mut self.view {
+            if !view.stale() {
+                view.shortcut(',');
+            }
+        } else {
+            self.send(b"\x1b[44;5u".to_vec());
+        }
+    }
+
     pub(super) fn set_compass(&mut self, open: bool) {
         self.closing_compass = None;
         self.opening_compass = None;
@@ -857,6 +869,14 @@ impl Terminal {
     }
 
     pub fn copy(&mut self, ctx: &Context) {
+        if self.view.is_some() {
+            if self.writable()
+                && let Some(view) = self.view.as_mut()
+            {
+                view.shortcut('c');
+            }
+            return;
+        }
         if !self.graphics.visible()
             && let Some(s) = self.screen.selection_to_string()
             && !s.is_empty()
@@ -887,6 +907,10 @@ impl Terminal {
     /// where Cellix is on this computer; elsewhere those paths are nothing, so the pictures
     /// among them are read here and sent as pictures, and the banner says what stayed.
     fn paste_copied(&mut self, copied: pictures::Copied) {
+        if self.view.is_some() {
+            self.paste_direct(copied);
+            return;
+        }
         use pictures::Copied;
         match copied {
             Copied::Text(text) => self.paste_text(&text),
@@ -1253,6 +1277,12 @@ impl Terminal {
 
     pub(super) fn focus_on_entry(&mut self, active: bool) {
         self.focus = active;
+        if !active {
+            self.paste_events.pressed = None;
+            if let Some(view) = &mut self.view {
+                view.focus(false);
+            }
+        }
     }
     fn login_line(&self) -> Option<String> {
         let grid = self.screen.grid();
@@ -1467,11 +1497,24 @@ impl Terminal {
             }
         }
         if let Some(view) = &mut self.view {
-            view.show(ui, outer, cell_size(font_size));
-            let active = self.focus && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx());
+            view.show(ui, outer, cell);
+            let enabled = ui.is_enabled() && !finding && !egui::Popup::is_any_open(ui.ctx());
+            let active = self.focus && enabled;
             if active && !response.has_focus() && ui.input(|i| i.focused) {
                 response.request_focus();
             }
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    response.id,
+                    egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                )
+            });
+            self.direct_input(ui, &response, active && response.has_focus(), enabled);
             return;
         }
         let area = if client {
@@ -2388,12 +2431,26 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
 /// A picture copied on this computer and pasted into Cellix on another machine, over SSH,
 /// arrives there as a picture, as Ghostty and kitty send one: kept in that project's pasted
 /// folder byte for byte. A Finder copy of a picture file goes the same way, read here, since
-/// its path there is nothing; a copied file that isn't a picture stays, and the banner says so.
+/// its path there is nothing. The direct link also sends the PDF. On the fallback the PDF
+/// stays and the banner says so.
 /// The far machine is the real CLI with an SSH server's variable set, so it reads the clipboard
 /// only from the terminal, and the clipboard is a stand-in, never this machine's own.
 #[test]
-#[cfg(all(unix, feature = "cli-smoke"))]
+#[cfg(unix)]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
 fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
+    #[cfg(feature = "cli-smoke")]
+    paste_over_ssh(true);
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn a_picture_still_pastes_over_the_terminal_fallback() {
+    paste_over_ssh(false);
+}
+
+#[cfg(all(test, unix, feature = "cli-smoke"))]
+fn paste_over_ssh(direct: bool) {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("far project");
     std::fs::create_dir(&project).unwrap();
@@ -2411,12 +2468,18 @@ fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
         None,
         false,
     );
+    term.recovery.wire = direct;
+    term.view = direct.then(|| crate::cellix_view::CellixView::new(Some("dark".into()), true));
     let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
         panic!("no transport")
     };
     let mut command = Command::new(&cli);
+    if direct {
+        command.args(["attach", "--stdio", "--theme", "dark"]);
+    } else {
+        command.args(["--desktop", "dark"]);
+    }
     command
-        .args(["--desktop", "dark"])
         .arg(&project)
         .current_dir(dir.path())
         .env("SSH_CONNECTION", "192.0.2.10 50000 192.0.2.20 22");
@@ -2432,7 +2495,7 @@ fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
         thread::sleep(Duration::from_millis(10));
     };
     let end = std::time::Instant::now() + Duration::from_secs(30);
-    while !(term.live() && term.paste_events.on) {
+    while !(term.live() && (direct || term.paste_events.on)) {
         tick(&mut term);
         assert!(
             std::time::Instant::now() < end,
@@ -2440,6 +2503,13 @@ fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
             term.diagnostics()
         );
     }
+    let paste = |term: &mut Terminal, event| {
+        if direct {
+            term.direct_event(event, true, true, false, egui::Modifiers::NONE);
+        } else {
+            term.event(&ctx, event, area, cell, true, true);
+        }
+    };
     let pasted = project.join(".cellix/pasted");
     let kept = |want: &[u8]| {
         std::fs::read_dir(&pasted)
@@ -2487,7 +2557,7 @@ fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
     });
     let image = egui::ColorImage::filled([5, 2], Color32::GRAY);
     let paste_image = Event::PasteImage(std::sync::Arc::new(image));
-    term.event(&ctx, paste_image, area, cell, true, true);
+    paste(&mut term, paste_image);
     wait_for(&mut term, &shot, "the copied screenshot");
     // A picture file and a PDF copied in Finder: egui hands over only their names.
     let local = tempfile::tempdir().unwrap();
@@ -2499,25 +2569,24 @@ fn a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture() {
         local.path().join("notes.pdf"),
     ];
     pictures::CLIPBOARD.with(|c| *c.borrow_mut() = (copied, None));
-    term.event(
-        &ctx,
-        Event::Paste("my shot.png\nnotes.pdf".into()),
-        area,
-        cell,
-        true,
-        true,
-    );
+    paste(&mut term, Event::Paste("my shot.png\nnotes.pdf".into()));
     wait_for(&mut term, &file, "the copied picture file");
-    assert_eq!(
-        term.warning.as_deref(),
-        Some("notes.pdf isn't a picture: only pictures paste onto that machine")
-    );
-    let names: Vec<String> = std::fs::read_dir(&pasted)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert!(!names.iter().any(|n| n.contains("notes")), "{names:?}");
+    if direct {
+        let pdf = pasted.join("notes.pdf");
+        assert_eq!(std::fs::read(pdf).unwrap(), b"%PDF-1.7\n");
+        assert!(term.warning.is_none(), "{:?}", term.warning);
+    } else {
+        assert_eq!(
+            term.warning.as_deref(),
+            Some("notes.pdf isn't a picture: only pictures paste onto that machine")
+        );
+        let names: Vec<String> = std::fs::read_dir(&pasted)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n.contains("notes")), "{names:?}");
+    }
     term.disconnect();
 }
 

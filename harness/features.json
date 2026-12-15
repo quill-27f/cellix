@@ -12421,5 +12421,53 @@
     "test": "ssh_carries_frames_without_a_pty_and_only_welcome_enables_input",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-ctrl-j",
+    "milestone": 16,
+    "title": "Desktop keeps Ctrl+J distinct from Enter",
+    "test": "ctrl_j_reaches_cellix_from_desktop_as_ctrl_j",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-events",
+    "milestone": 16,
+    "title": "Desktop sends key presses, committed text, pointer and wheel input in order",
+    "test": "desktop_forwards_keys_ime_and_the_wheel_in_grid_coordinates",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-foot",
+    "milestone": 16,
+    "title": "A click on a status row follows its drawn position in the window",
+    "test": "clicks_follow_the_drawn_rows_at_the_foot_of_the_grid",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-clipboard",
+    "milestone": 16,
+    "title": "A clipboard picture needs a recent press in the active tab and can be requested only once",
+    "test": "only_a_recent_press_in_this_desktop_tab_can_supply_a_picture_once",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-drop",
+    "milestone": 16,
+    "title": "Desktop sends paths locally and checks each file before sending its contents to another machine",
+    "test": "a_desktop_drop_names_local_files_and_carries_only_bounded_files_elsewhere",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-picture",
+    "milestone": 16,
+    "title": "A screenshot and Finder files reach the remote workspace with their contents intact",
+    "test": "a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture",
+    "passes": true,
+    "where": "desktop"
   }
 ]

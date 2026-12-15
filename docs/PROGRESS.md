@@ -4409,3 +4409,9 @@ given out, which Doing then lists one after the other.
 - `CELLIX_DESKTOP_WIRE=1` draws a local or SSH workspace from the bridge. Added per-connection frame and bitmap handling, SSH stdout separation, runtime checks, resizing and reconnect with the last grid held still. Shells and console channels keep their terminal.
 - Eight focused checks passed, including a real CLI drawing the folder at two sizes. A reconnect test raced its one-second sleep under load. It now signals each phase and also verifies that a welcome alone cannot enable typing. A second test rejects a delta based on the previous connection.
 - Captured the editor and List Agents from the real Desktop. Both passed air. Desktop clippy reports nine existing warnings. No live SSH connection checked. Next is direct input and the clipboard.
+
+## 2026-12-15 · Send Desktop input directly (#79, D step 3)
+
+- Forwarded shortcuts, text and IME commits, pointer events, wheel steps, drops and clipboard messages. A click follows the status rows through the spare pixels at the bottom of the window. An inactive tab cannot supply clipboard pictures.
+- Moved the picture paste test to the bridge and kept the terminal path in a companion test. Both run the real CLI with SSH_CONNECTION and a test clipboard. The direct link also delivered a PDF. No live SSH connection checked.
+- All 15 focused tests passed. The editor and List Agents passed air. Next are sidebar alerts, quitting and Compass from the server summary.
