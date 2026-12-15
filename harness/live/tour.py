@@ -776,10 +776,12 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     # Each scene gets a cache of its own, so tabs, carets and staged files one scene leaves
     # aren't restored into the next. Sessions need a host, whose socket needs a short path.
     own_cache = None if "XDG_CACHE_HOME" in extra else tempfile.mkdtemp(prefix="cx")
+    # A previous window's server may still be listening on this project's
+    # socket. Only the scenes sharing a cache should share a server. An
+    # explicit socket root (for instance a helper's) still takes precedence.
     if own_cache:
-        # A previous window's server can still be listening on this project's
-        # socket. Independent scenes need independent socket folders as well.
-        extra = {"TMPDIR": own_cache, **extra, "XDG_CACHE_HOME": own_cache}
+        extra = {**extra, "XDG_CACHE_HOME": own_cache}
+    extra = {"TMPDIR": extra["XDG_CACHE_HOME"], **extra}
     ours = os.path.realpath(cwd or ROOT) == os.path.realpath(ROOT) and not cellix
     said = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
     said.close()
@@ -5137,14 +5139,14 @@ with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as made:
     layout_scene("245-layout-drop", [*two_shells, ["press", ["Terminal"]], ["hold", 130, 35], ["until","Split Down"], ["wait", 0.4]], size="160x44")
     pair = [*two_shells, *command("Layout: Code and agents"), ["wait", 0.4]]
     layout_scene("246-layout-code", pair, size="180x48")
-    layout_scene("247-layout-menu", [*pair, ["click", ["▦", 0]], ["until","LAYOUTS"]], size="160x44")
+    layout_scene("247-layout-menu", [*pair, ["click", ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
     layout_scene("248-layout-light", pair, size="180x48",background="eff1f5")
     layout_scene("249-layout-narrow", pair, size="88x34")
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("250-layout-header", [*two_shells, *command("Layout: Agents"),
                                     ["until", "WORKSPACES"], ["until", "Changes"],
-                                    ["move", ["▦", 0]], ["wait", 0.4]],
-              size="190x44", env=in_shell(cache))
+                                    ["move", ["▥", 0]], ["wait", 0.4]],
+              CODE_FILE, size="190x44", env=in_shell(cache), expect="queue.")
     for name, light in (("255-layout-empty-pane", {}), ("255-layout-empty-pane-light", {"background": "eff1f5"})):
         with tempfile.TemporaryDirectory(prefix="cx") as cache:
             shoot(name, [*two_shells, *command("Layout: Agents"),

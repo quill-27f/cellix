@@ -546,10 +546,6 @@
   "24-light-page": {
     "'•' right of a line": 0
   },
-  "247-layout-menu": {
-    "'▉▏' below a line": 4,
-    "'✓ ▉▤' above a line": 5
-  },
   "25-light-menu": {
     "'.' right of a line": 2,
     "'Guardalsiven ode,nevrinpom' left of a line": 0,
@@ -564,14 +560,7 @@
     "'▪ queue.rs src' above a line": 7
   },
   "250-layout-agents": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6,
-    "'og tags' above a line": 5,
-    "'queue.' above a line": 7
-  },
-  "250-layout-header": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6
+    "'● Codex is asking to run cargo publish' below a line": 2
   },
   "251-layout-save": {
     "'/// Refuses work once' left of a line": 4,
@@ -603,47 +592,24 @@
     "'○ ⬡' below a line": 7
   },
   "253-layout-agents-narrow": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6,
-    "'og t<1m needs you ●' above a line": 5,
-    "'queue.' above a line": 7
+    "'● Codex is asking to run cargo publish' below a line": 2
   },
   "253-layout-agents-narrow-light": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6,
-    "'og t<1m needs you ●' above a line": 5
+    "'● Codex is asking to run cargo publish' below a line": 2
   },
   "254-layout-agents-150": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6,
-    "'og tags' above a line": 5,
-    "'queue.' above a line": 7
+    "'● Codex is asking to run cargo publish' below a line": 2
   },
   "254-layout-agents-150-light": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6,
-    "'og tags' above a line": 5
+    "'● Codex is asking to run cargo publish' below a line": 2
   },
   "254-layout-agents-long-name": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6,
-    "'og tags' above a line": 5,
-    "'queue.' above a line": 7
+    "'● Codex is asking to run cargo publish' below a line": 2
   },
   "254-project-harness-management": {
     "'Not started' above a line": 5,
     "'Not started' below a line": 5,
     "'› HARNESS SETTINGS' below a line": 0
-  },
-  "255-layout-empty-pane": {
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6
-  },
-  "255-layout-empty-pane-light": {
-    "'+ Start session' above a line": 6,
-    "'+ Start session' below a line": 6,
-    "'main ●' above a line": 5,
-    "'main ●' below a line": 6
   },
   "255-project-harness-management-narrow": {
     "'Not started' above a line": 5,

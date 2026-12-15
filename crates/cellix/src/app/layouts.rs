@@ -691,7 +691,7 @@ impl App {
                 let width = self.view.measure.width(label, Font::default());
                 let x = r.x as f32 + (r.w as f32 - width) * 0.5;
                 let y = r.y + r.h / 2;
-                grid.row_chip((x - 1., x + width + 1.), y, theme.row_hover);
+                grid.chip(x - 1., y, width + 2., theme.row_hover);
                 grid.label_at(
                     x,
                     x.round() as u16,
@@ -966,9 +966,9 @@ impl Miniature {
         let mut tile = |r: &Rect, color| {
             let b = Bounds::cells(
                 x + r.x as f32 * 0.034,
-                y + 0.15 + r.y as f32 * 0.0076,
+                y + 0.25 + r.y as f32 * 0.0056,
                 (r.w as f32 * 0.034 - 0.18).max(0.10),
-                (r.h as f32 * 0.0076 - 0.06).max(0.04),
+                (r.h as f32 * 0.0056 - 0.06).max(0.04),
             );
             grid.panel(b, 5, Some(color), None);
         };
@@ -1289,10 +1289,11 @@ impl App {
                 HeaderAction::File { name, dirty } => {
                     let x = cell.x + 1;
                     let at = x + if dirty { 2 } else { 0 };
-                    grid.row_chip((cell.x as f32, cell.right() as f32), 0, theme.row_active);
+                    grid.chip(cell.x as f32, 0, cell.w as f32, theme.row_active);
                     if dirty {
                         grid.dot(x as f32, 0, 0.65, theme.git_modified, dim);
                     }
+                    let from = grid.painted_so_far();
                     grid.label_at(
                         at as f32,
                         at,
@@ -1305,6 +1306,10 @@ impl App {
                         cell.right() - 1,
                         91,
                     );
+                    if grid.roomy {
+                        // Centre the ink, including the tail of a q, in the file chip.
+                        grid.lift_since(from, 0.0625);
+                    }
                 }
                 HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Layout, dim),
             }
@@ -1728,4 +1733,25 @@ fn stacked_panes_keep_one_gap_down_as_across() {
     );
     let (_, last) = groups.iter().max_by_key(|(_, r)| r.y).copied().unwrap();
     assert_eq!(app.gap_below(last, &groups), 0.);
+}
+
+#[test]
+fn layout_thumbnails_leave_room_inside_the_selected_menu_row() {
+    // The selection wash stands 39 px tall in the tour's 50 px row.
+    for index in 0..3 {
+        let mut grid = Grid::new(8, 1, Style::default());
+        let miniature = Miniature::new(builtin_cuts(index), index == 2);
+        miniature.draw(&mut grid, 1., 0., Style::default());
+        assert!(!grid.paint.is_empty());
+        for piece in &grid.paint {
+            let cellix_render::Paint::Panel { bounds, .. } = piece else {
+                panic!()
+            };
+            let (top, height) = cellix_render::stood(bounds.y, bounds.h, 50., 36.);
+            assert!(
+                top.round() >= 13. && (top + height).round() <= 37.,
+                "{index}: {bounds:?}"
+            );
+        }
+    }
 }

@@ -1303,32 +1303,9 @@ impl Workspaces {
                 let title = crate::context::elide(&title, (stop - 6) as f32, measure.as_ref());
                 grid.label_at(6., 6, y, &title, name, stop, 100);
                 if !branch.is_empty() {
-                    let chip = if active {
-                        theme.activity.bg
-                    } else {
-                        theme.row_hover
-                    };
-                    grid.panel(
-                        Bounds::cells(
-                            end as f32 - width - 0.65,
-                            y as f32 + 0.18,
-                            width + 1.3,
-                            0.64,
-                        ),
-                        19,
-                        Some(chip),
-                        None,
-                    );
-                    grid.label_right(
-                        end,
-                        y,
-                        &branch,
-                        Style {
-                            bg: if cells { chip } else { base.bg },
-                            ..dim
-                        },
-                        87,
-                    );
+                    // The selected row already supplies a background. A
+                    // second chip inside it crowded the branch's letters.
+                    grid.label_right(end, y, &branch, dim, 87);
                 }
                 if dirty {
                     grid.dot((right - 4) as f32, y, 0.54, theme.git_modified, base);
@@ -1376,6 +1353,7 @@ impl Workspaces {
                 let end = if words { right - 12 } else { right - 2 };
                 let stop = end.saturating_sub(time.len() as u16 + 1);
                 let title = crate::context::elide(&a.name, (stop - 6) as f32, measure.as_ref());
+                let from = grid.painted_so_far();
                 grid.label_at(
                     6.,
                     6,
@@ -1386,8 +1364,13 @@ impl Workspaces {
                         ..name
                     },
                     stop,
-                    100,
+                    if grid.roomy { 92 } else { 100 },
                 );
+                // Leave room under descenders inside the selected row.
+                // Keep the baseline stable as the selection changes.
+                if grid.roomy {
+                    grid.lift_since(from, 0.05);
+                }
                 let time_cell = if cells && !words {
                     right - 2
                 } else {

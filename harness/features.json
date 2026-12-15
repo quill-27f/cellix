@@ -12530,5 +12530,12 @@
     "title": "All Projects reads and updates the tracking file in the terminal window’s home",
     "test": "pty_all_projects_finishes_reading_the_windows_own_tracking_file",
     "passes": true
+  },
+  {
+    "id": "layout-menu-thumbnail-air",
+    "milestone": 16,
+    "title": "Layout thumbnails clear the edges of the selected menu row",
+    "test": "layout_thumbnails_leave_room_inside_the_selected_menu_row",
+    "passes": true
   }
 ]
