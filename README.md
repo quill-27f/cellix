@@ -82,6 +82,10 @@ approved plan to another of your machines to carry out, and moving an agent betw
 Desktop or another machine keeps its conversation. Any agent that speaks the
 [Agent Client Protocol](GUIDE.md#any-agent-that-speaks-acp) runs in a tab Cellix draws.
 
+Cellix runs each folder as a server that every window attaches to: two terminal windows on one
+folder share unsaved edits and agents, and closing or losing a window leaves the workspace
+running for the next one.
+
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
 
@@ -116,6 +120,10 @@ A Vitrine machine signs in once: every workspace and terminal you open on it sha
 Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Quit** or **Keep Running**.
 Kept workspaces reopen attached to their running agents at the next launch. Agents run apart from the
 app or terminal that started them, so quitting a terminal leaves them for Desktop to pick up, and the other way round.
+Desktop draws workspaces itself, on this Mac and over SSH, with native buttons, menus and
+dialogs. On a Mac, a browser pane opens a web page beside your file: comment on an element and send
+it to an agent, or attach a screenshot as evidence. An ACP agent's conversation can sit beside the
+file, with its edits shown inline to keep or discard.
 Desktop checks for updates on launch. Manage updates in **Settings**.
 
 [Desktop setup and shortcuts](desktop/README.md) · [Working over SSH](GUIDE.md#over-ssh)

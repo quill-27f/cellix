@@ -2,6 +2,22 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.38.0] - 2026-12-15
+
+### Added
+- **Cellix runs as a server, and every window attaches to it.** Each folder has one workspace server; the terminal and Desktop are its windows. Two terminal windows on one folder share unsaved edits, agents and questions, each with its own size, layout, menus and theme. A Save or Quit question shows in every window and the first answer closes it everywhere. A window that closes or crashes leaves the workspace, its unsaved edits and its agents running, and the next window picks them up; a server that crashes restarts once by itself, and an upgraded one asks to Restart Workspace and keeps your unsaved edits. This is the default on macOS and Linux; `cellix --wait` or `CELLIX_SERVER=local` keeps the workspace in its window as before. From a terminal: `cellix serve` (`workspace-broker` still works) and `cellix attach --stdio`.
+- **Cellix Desktop draws your workspaces itself,** on this Mac and over SSH, from the server's frames instead of a terminal's: sharp at any display scale, with buttons, tabs, menus, dialogs and tooltips drawn natively, soft shadows, hover and press shown at once, and menus that fade in (not with Motion off). A machine with an older Cellix keeps the terminal view; unticking **Draw Cellix directly** in Desktop's Settings brings the terminal view back for workspaces you open next.
+- **A browser pane in Desktop (macOS):** a web page in a tab beside your file, with back, forward, reload and an address field. Comment on an element of the page as you would on a line of code and send it to an agent, attach a screenshot as evidence, and when an agent drives the page it says so, with **Take over**. The terminal keeps `terminal-browser`.
+- **An agent's conversation beside the file in Desktop:** an ACP agent's messages, tool calls and their results, Allow/Deny cards and the input with context chips, in a tab of the side pane. An edit it made shows inline with **Keep** and **Discard**, which act on what Cellix wrote for it. The conversation lives in the workspace, so it is still there when a window closes and opens again.
+
+### Changed
+- **Faster.** A warm start draws its first frame in about 210 ms, against 480 ms in 0.37.1. With an agent writing into an open paper, Cellix uses about 16% less CPU and sends a quarter of the screen updates; typing and scrolling respond as fast or faster than in 0.37.1, and sessions printing in hidden tabs no longer wake every view.
+
+### Fixed
+- The zoom control stays on the bar beside a long message, and a port conflict notice keeps the port's number while a language server starts.
+- The first words typed after reopening go to the agent in front, not into the editor.
+- Spacing in Settings (shortcut keys, filters), the project objective, Compass and conflict choices, the toolbar's alert and Git's Incoming row.
+
 ## [0.37.1] - 2026-12-14
 
 ### Fixed
