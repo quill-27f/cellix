@@ -1131,6 +1131,7 @@ impl Pen<'_> {
     /// A text box from `x`, `w` wide, on row `r`.
     fn field(&mut self, (x, r): (u16, u16), w: u16, (text, hint): (&TextBox, &str), hit: Hit) {
         let focused = self.focused(&hit);
+        let objective = hit == Hit::Field(Field::Objective);
         self.spot((x, r), w, hit);
         let Some(y) = self.y(r) else {
             return;
@@ -1138,7 +1139,21 @@ impl Pen<'_> {
         let (ground, theme, measure) = (self.ground, self.theme, self.measure);
         if let Some(grid) = self.grid.as_deref_mut() {
             let input = Input::of(text, hint, focused, ground);
-            crate::palette::input(grid, Rect::new(x, y, w, 1), &input, measure, theme);
+            // The one-sentence objective has a row to itself. Use its height
+            // so a descender clears the field's border.
+            let air = if objective && grid.roomy {
+                0.0
+            } else {
+                cellix_render::FIELD_AIR
+            };
+            crate::palette::input_with_air(
+                grid,
+                Rect::new(x, y, w, 1),
+                &input,
+                measure,
+                theme,
+                air,
+            );
         }
     }
 

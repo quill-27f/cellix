@@ -911,17 +911,16 @@ impl Grid {
 
     /// A rounded box inside `rect`, with square corners cleaned up behind it.
     pub fn field(&mut self, rect: Rect, behind: Rgb, fill: Rgb, border: Rgb) {
+        self.field_with_air(rect, behind, fill, border, FIELD_AIR);
+    }
+
+    /// A standalone field may use its entire row. Stacked fields leave
+    /// space between their outlines.
+    pub fn field_with_air(&mut self, rect: Rect, behind: Rgb, fill: Rgb, border: Rgb, air: f32) {
         let from = self.paint.len();
         self.paint_panel(Bounds::inset(rect, 0.0, 0.0), 0, Some(behind), None);
-        // Inset a little from its row, so fields stacked in rows next to each other keep
-        // their air.
-        self.paint_panel(
-            Bounds::inset(rect, 0.15, FIELD_AIR),
-            22,
-            Some(fill),
-            Some(border),
-        );
-        let bounds = Bounds::inset(rect, 0.15, FIELD_AIR);
+        self.paint_panel(Bounds::inset(rect, 0.15, air), 22, Some(fill), Some(border));
+        let bounds = Bounds::inset(rect, 0.15, air);
         self.tag_since(from, RegionKind::Field, bounds, key(bounds));
     }
 

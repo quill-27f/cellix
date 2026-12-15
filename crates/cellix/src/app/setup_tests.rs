@@ -1883,3 +1883,25 @@ fn to_assigns_give_offers_the_harness_and_anyone_else() {
     );
     assert!(text.contains("[Give]"), "{text}");
 }
+
+#[test]
+fn the_project_objective_has_room_below_descenders() {
+    use cellix_render::{FontMeasure, RegionKind, UNIT};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let mut app = App::new(root, (90, 50));
+    app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+    app.run(Command::SetupProjectHarness);
+    typed(&mut app, "Reconcile the ledger");
+    let grid = screen(&app);
+    let (_, row) = place(&grid, "Reconcile the ledger");
+    let bounds = grid
+        .regions()
+        .iter()
+        .find(|r| r.kind == RegionKind::Field && r.bounds.y / UNIT == i32::from(row))
+        .expect("project objective")
+        .bounds;
+    // In a 50 px row a field shared with adjacent controls is only
+    // 39 px tall. The g in ledger then has 5 px left under it.
+    assert_eq!(bounds.h, UNIT);
+}

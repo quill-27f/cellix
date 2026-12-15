@@ -191,11 +191,10 @@ const CARD_HEIGHT: u16 = 8;
 const PREVIEW_ROWS: u16 = 6;
 const SEGMENT_WIDTH: u16 = 11;
 /// A row of choices' track is a button's height, and the chosen one stands inside its line,
-/// this far in from its sides, its top and its foot, in columns and rows: 2 px each way. The
-/// line is set on whole pixels and the fill isn't, which at the same top and foot left the
-/// fill on the line at its top and 2 px off it at its foot.
+/// this far in from its sides, its top and its foot, in columns and rows. Keep the fill
+/// clear of the line even after the border is snapped to whole pixels.
 const SEGMENT_HEIGHT: f32 = 0.88;
-const SEGMENT_INSET: (f32, f32, f32) = (0.18, 0.1, 0.07);
+const SEGMENT_INSET: (f32, f32, f32) = (0.18, 0.09, 0.07);
 /// How far inside its row the wash behind a pointed row starts and ends, in rows: 4 of a
 /// row's 64 paint units, so its middle is the row's. At 0.055 it rounded to 4 over and 3
 /// under, 0.4 px low, which a button standing inside the wash showed as 3 px of it over the
@@ -2105,7 +2104,11 @@ impl SettingsPage {
     ) {
         let field = Self::filter_field(area);
         let y = field.y;
-        let air = cellix_render::FIELD_AIR;
+        let air = if grid.roomy {
+            0.0
+        } else {
+            cellix_render::FIELD_AIR
+        };
         let bounds = Bounds::cells(
             field.x as f32,
             y as f32 + air,
@@ -2135,7 +2138,7 @@ impl SettingsPage {
                 theme.text,
             );
             let right = clear.x.saturating_sub(1);
-            grid.label_right(right, y, count, quiet, NOTE_SIZE);
+            grid.label_right(right, y, count, quiet, 82);
         }
         let FilterShown { x, cell, end, .. } = shown;
         if self.filter.is_empty() {
@@ -2696,15 +2699,21 @@ impl SettingsPage {
                 // One outline, inside the row, the keys on their column with air before.
                 let box_ = Bounds::cells(
                     keys_x as f32 - 1.0,
-                    y as f32 + 0.1,
+                    y as f32 + 0.08,
                     (keys_end - keys_x) as f32 + 1.0,
-                    0.8,
+                    0.84,
                 );
                 grid.panel(box_, 18, Some(theme.input), Some(theme.focus));
-                match pressed {
-                    Some(keys) => grid.label(keys_x, y, keys, theme.text, keys_end),
-                    None => grid.label(keys_x, y, "Press the keys", quiet, keys_end),
+                let label = grid.painted_so_far();
+                let (text, ink) = match pressed {
+                    Some(keys) => (keys.as_str(), theme.text),
+                    None => ("Press the keys", quiet),
                 };
+                grid.label_at(f32::from(keys_x), keys_x, y, text, ink, keys_end, 80);
+                grid.centre_span_since(label);
+                if grid.roomy {
+                    grid.lift_since(label, 0.02);
+                }
                 // What Enter and Escape do, in as many words as there's room for after the
                 // keys, and in none where the keys fill the box: it was written over them.
                 let shown = pressed.as_deref().unwrap_or("Press the keys");
@@ -2730,9 +2739,17 @@ impl SettingsPage {
                 }
                 for key in &shortcut.keys {
                     let width = measure.width(key, Font::default());
-                    let cap = Bounds::cells(x as f32 - 0.6, y as f32 + 0.12, width + 1.2, 0.76);
+                    let cap = Bounds::cells(x as f32 - 0.6, y as f32 + 0.08, width + 1.2, 0.84);
                     grid.panel(cap, 24, Some(theme.activity.bg), Some(theme.popup_border));
-                    x = grid.label(x, y, key, theme.text, keys_end) + 2;
+                    // The cells still fit the full key name. Centre its smaller
+                    // lettering in the cap with space for a descender in “Page”.
+                    let key_start = grid.painted_so_far();
+                    x = grid.label_at(x as f32 + 0.10 * width, x, y, key, theme.text, keys_end, 80)
+                        + 2;
+                    grid.centre_span_since(key_start);
+                    if grid.roomy {
+                        grid.lift_since(key_start, 0.02);
+                    }
                     if x >= keys_end {
                         break;
                     }
@@ -3492,6 +3509,7 @@ fn draw_segments_as(
         }
         let middle = f32::from(rect.x) + f32::from(rect.w) / 2.0;
         let size = (u32::from(rect.w) * 90 / label.chars().count().max(1) as u32).min(90);
+        let size = if grid.roomy { size.min(80) } else { size };
         grid.button_label(middle, f32::from(row), label, fg, size as u8);
     }
 }
@@ -3883,6 +3901,56 @@ mod tests {
             };
             let caption = row(Control::LayoutDefault(2)) + 1;
             assert_eq!(row(Control::SmoothScroll), caption + 2);
+        }
+    }
+
+    #[test]
+    fn shortcut_keycaps_leave_eight_pixels_above_and_below_the_keys() {
+        use cellix_render::{FontMeasure, Rasterizer, Rgb, SoftwareRasterizer};
+        let theme = Theme::default();
+        let measure = FontMeasure::new(17, 50).with_type_row(36);
+        let mut raster = SoftwareRasterizer::new(17, 50).unwrap().with_type_row(36);
+        let mut settings = page(Section::Keyboard);
+        let area = Rect::new(1, 0, 120, 1);
+        for key in ["Ctrl+Shift+P", "Page Down", "Esc"] {
+            settings.shortcuts = vec![Shortcut {
+                name: "File: Save",
+                command: cellix_input::Command::Save,
+                keys: vec![key.to_owned()],
+                user: false,
+            }];
+            let mut grid = Grid::new(123, 1, theme.text);
+            grid.roomy = true;
+            let shared = keys::sharing(&settings.shortcuts);
+            settings.draw_shortcut(
+                &mut grid,
+                area,
+                (0, 0, false),
+                (None, &measure, &shared),
+                &theme,
+            );
+            let image = raster.row(&grid, 0);
+            let at = |x: usize, y: usize| {
+                let i = (y * image.width + x) * 3;
+                Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+            };
+            let (start, end) = SettingsPage::key_columns(area);
+            let side = 17 * start as usize..17 * (end - 1) as usize;
+            let inside: Vec<_> = (0..image.height)
+                .filter(|y| side.clone().any(|x| at(x, *y) == theme.activity.bg))
+                .collect();
+            let ink: Vec<_> = (0..image.height)
+                .filter(|y| {
+                    side.clone()
+                        .any(|x| at(x, *y).0 > theme.activity.bg.0.saturating_add(75))
+                })
+                .collect();
+            let over = ink[0] as i32 - inside[0] as i32;
+            let under = *inside.last().unwrap() as i32 - *ink.last().unwrap() as i32;
+            assert!(
+                over >= 8 && under >= 8,
+                "{key} has {over} above, {under} below"
+            );
         }
     }
 

@@ -4496,3 +4496,9 @@ given out, which Doing then lists one after the other.
 
 - The alert sat 4 px under the header and touched the robot’s antenna. Agents and Comments now show the alert colour on the icon. The status words, tab mark and count remain. Removed the overlapping dot’s 22 exceptions from the air baseline.
 - A real ACP question failed the new test before the change. The icon now lights and clears when the person answers. Desktop’s question scene passed air. The full tour, Settings and performance checks remain.
+
+## 2026-12-15 · Space Settings controls and the project objective
+
+- The raster test reproduced 5 px above Ctrl+Shift+P and 7 below. It now checks capitals and descenders in three shortcuts. The search field and standalone project objective have the height of their row. The count, selected option, keycaps and recorder now fit their controls. All 38 Settings and setup tests passed.
+- Reviewed 34 scenes and retakes including New Worktree and plan approval. At 80–110% size the search hint has at least 9 px of air. Dropped 37 old exceptions. The one addition, from the toolbar review, is 177-code-comment-mark’s three green minimap ticks. Its code text ends over 200 px away.
+- The segments runs finished their pictures but failed removing the temporary folder. Both left a new sessions state.json under a deleted cache. Stop the detached scene servers before cleanup next. The complete tour and release measurements remain.

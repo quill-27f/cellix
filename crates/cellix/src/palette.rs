@@ -2532,6 +2532,17 @@ pub fn input_press(line: Rect, field: &Input, x: f32, measure: &dyn Measure) -> 
 /// from measuring the text before it, so it can't drift out of the box or onto the words. A
 /// text longer than the box shows the part the caret is in.
 pub fn input(grid: &mut Grid, line: Rect, field: &Input, measure: &dyn Measure, theme: &Theme) {
+    input_with_air(grid, line, field, measure, theme, cellix_render::FIELD_AIR);
+}
+
+pub(crate) fn input_with_air(
+    grid: &mut Grid,
+    line: Rect,
+    field: &Input,
+    measure: &dyn Measure,
+    theme: &Theme,
+    air: f32,
+) {
     let style = Style {
         fg: theme.text.fg,
         bg: theme.input,
@@ -2544,7 +2555,7 @@ pub fn input(grid: &mut Grid, line: Rect, field: &Input, measure: &dyn Measure, 
     } else {
         theme.field_line()
     };
-    grid.field(line, field.behind, theme.input, border);
+    grid.field_with_air(line, field.behind, theme.input, border, air);
     let shown = input_shown(line, field, measure);
     let (x, y) = (shown.x, line.y);
     let first = line.x + 1;

@@ -12710,5 +12710,19 @@
     "title": "The Agents icon shows a waiting question until the person answers",
     "test": "the_agents_icon_signals_a_waiting_question_without_covering_its_antenna",
     "passes": true
+  },
+  {
+    "id": "settings-keycap-air",
+    "milestone": 16,
+    "title": "Shortcut keycaps leave room for capitals and descenders",
+    "test": "shortcut_keycaps_leave_eight_pixels_above_and_below_the_keys",
+    "passes": true
+  },
+  {
+    "id": "setup-objective-descenders",
+    "milestone": 16,
+    "title": "The project objective leaves room for descenders on a taller row",
+    "test": "the_project_objective_has_room_below_descenders",
+    "passes": true
   }
 ]

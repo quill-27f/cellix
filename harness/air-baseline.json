@@ -223,24 +223,7 @@
     "'Search settings' above a line": 4
   },
   "135-settings-keyboard": {
-    "'Alt+A' above a line": 7,
-    "'Alt+A' below a line": 6,
-    "'Alt+C' above a line": 7,
-    "'Alt+C' below a line": 6,
     "'Search settings' above a line": 4
-  },
-  "136-settings-filter-select": {
-    "'Ctrl+Shift+B' above a line": 7,
-    "'Ctrl+Shift+B' below a line": 5
-  },
-  "136-settings-keys-search": {
-    "'Ctrl+Shift+B' above a line": 7,
-    "'Ctrl+Shift+B' below a line": 5
-  },
-  "137-settings-keys-record": {
-    "'1 setting ×' above a line": 5,
-    "'Ctrl+AltEnter saves' above a line": 6,
-    "'Ctrl+AltEnter saves' below a line": 7
   },
   "14-agents-harness": {
     "'Manage' above a line": 2,
@@ -269,11 +252,9 @@
     "ink at 736x768 below a line": 6
   },
   "14-new-worktree": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
-    "'Beside the project, in queue.worktrees/fix-pop-order' above a line": 4
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
   },
   "14-new-worktree-long": {
-    "'../queue.worktrees/fix-the-pop-order-of-the-…and-the-buffe' above a line": 4,
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
   },
   "14-worktree-menu": {
@@ -293,10 +274,6 @@
   },
   "147-settings-foot-workspaces": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
-  },
-  "15-settings-appearance": {
-    "'Right' above a line": 4,
-    "'Search settings' above a line": 4
   },
   "16-settings-editor": {
     "'Search settings' above a line": 4
@@ -446,6 +423,9 @@
     "'Keep as Tab' above a line": 7,
     "'Keep as Tab' below a line": 7
   },
+  "177-code-comment-mark": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+  },
   "17b-agents-switches": {
     "'Integrations' above a line": 5,
     "'Search settings' above a line": 4
@@ -493,13 +473,6 @@
     "'○ O' below a line": 7,
     "'○ ↖' below a line": 7,
     "'○ ✦' below a line": 7
-  },
-  "18-settings-keyboard": {
-    "'Alt+A' above a line": 7,
-    "'Alt+A' below a line": 6,
-    "'Alt+C' above a line": 7,
-    "'Alt+C' below a line": 6,
-    "'Search settings' above a line": 4
   },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
@@ -554,14 +527,6 @@
   "252-compass-schedule-work": {
     "'Catch up with an agent' above a line": 5
   },
-  "252-layout-settings": {
-    "'13 settings ×' above a line": 5,
-    "'Ctrl+Alt+L' above a line": 7,
-    "'Ctrl+Alt+L' below a line": 6,
-    "'Ctrl+Alt+Shift+L' above a line": 7,
-    "'Ctrl+Alt+Shift+L' below a line": 5,
-    "'Right' above a line": 4
-  },
   "253-acp-edit-agent": {
     "'Command' above a line": 5,
     "'Cursor CLI cursor-agent' above a line": 4,
@@ -599,7 +564,6 @@
     "'› HARNESS SETTINGS' below a line": 0
   },
   "26-light-settings": {
-    "'Right' above a line": 4,
     "'Search settings' above a line": 4
   },
   "263-manage-harness-pause-ask": {
@@ -664,9 +628,6 @@
     "'•' right of a line": 0
   },
   "284-interface-size-settings-90": {
-    "'Right' above a line": 4,
-    "'Search settings' above a line": 3,
-    "'Search settings' below a line": 6,
     "'⌄ TIMELINE · queue.rs' above a line": 0
   },
   "286-tree-select-ctrl": {
@@ -2083,30 +2044,17 @@
     "'Appearance' left of a line": 7,
     "'▉▤' right of a line": 7
   },
-  "scale-narrow-80": {
-    "'80%' below a line": 7,
-    "'Right' below a line": 7,
-    "'Search settings' above a line": 4,
-    "'Search settings' below a line": 7
-  },
   "scale-narrow-90": {
     "'Right' above a line": 4,
     "'Search settings' above a line": 3,
     "'Search settings' below a line": 6,
     "'⌄ TIMELINE · queue.rs' above a line": 0
   },
-  "scale-three-settings-150": {
-    "'▉▤' right of a line": 5
-  },
   "scale-three-settings-200": {
-    "'Appearance' left of a line": 7,
-    "'▉▤' right of a line": 7
+    "'Appearance' left of a line": 7
   },
   "scale-wide-100": {
     "'Right' above a line": 4,
-    "'Search settings' above a line": 4
-  },
-  "scale-wide-110": {
     "'Search settings' above a line": 4
   },
   "scale-wide-150": {
