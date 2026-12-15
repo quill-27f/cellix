@@ -223,6 +223,7 @@ pub fn encode(
         styles,
         runs,
         paint,
+        regions: (from.regions() != next.regions()).then(|| next.regions().to_vec()),
         meta,
     };
     (frame, heads)
@@ -273,6 +274,23 @@ pub fn apply(grid: &mut Grid, frame: Frame, held: &ledger::Held) -> Result<(), A
     if front.saturating_add(back) > kept {
         return Err(ApplyError::Range);
     }
+    let base_regions = if whole {
+        &[][..]
+    } else {
+        shifted.as_ref().unwrap_or(grid).regions()
+    };
+    let regions = frame.regions.as_deref().unwrap_or(base_regions);
+    let len = front + back + frame.paint.put.len();
+    if regions.iter().any(|r| {
+        r.paint.0 > r.paint.1
+            || r.paint.1 as usize > len
+            || r.bounds.w <= 0
+            || r.bounds.h <= 0
+            || r.bounds.x.checked_add(r.bounds.w).is_none()
+            || r.bounds.y.checked_add(r.bounds.h).is_none()
+    }) {
+        return Err(ApplyError::Range);
+    }
     let mut put: Vec<Paint> = frame.paint.put.iter().map(paint_from).collect();
     for paint in &mut put {
         if let Paint::Image { bitmap, .. } = paint {
@@ -300,6 +318,9 @@ pub fn apply(grid: &mut Grid, frame: Frame, held: &ledger::Held) -> Result<(), A
     parts.paint.truncate(front);
     parts.paint.extend(put);
     parts.paint.extend(tail);
+    if let Some(regions) = frame.regions {
+        parts.regions = regions;
+    }
     if let Some(meta) = frame.meta {
         parts.cursor = meta.cursor;
         parts.caret = meta.caret;
@@ -356,6 +377,7 @@ impl Sender {
             && frame.scroll.is_none()
             && frame.runs.is_empty()
             && frame.meta.is_none()
+            && frame.regions.is_none()
             && frame.paint.put.is_empty()
             && (frame.paint.keep_front + frame.paint.keep_back) as usize == base.paint.len();
         if !from_blank && unchanged {

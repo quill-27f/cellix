@@ -12545,5 +12545,26 @@
     "test": "desktop_draws_the_grid_the_server_sent",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "terminal-regions",
+    "milestone": 16,
+    "title": "Describing the controls on a grid changes neither the terminal’s cells nor its tiles",
+    "test": "regions_change_nothing_the_terminal_draws",
+    "passes": true
+  },
+  {
+    "id": "region-frames",
+    "milestone": 16,
+    "title": "A change to controls alone travels in a frame and an invalid paint range leaves the held grid intact",
+    "test": "a_change_only_to_regions_crosses_the_wire_and_bad_ranges_leave_the_grid_alone",
+    "passes": true
+  },
+  {
+    "id": "region-clients",
+    "milestone": 16,
+    "title": "Only windows that ask for controls receive their descriptions",
+    "test": "only_a_client_asking_for_regions_gets_them",
+    "passes": true
   }
 ]

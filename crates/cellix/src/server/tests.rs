@@ -15,7 +15,10 @@ fn hello(major: u16, runtime: Option<&str>, size: (u16, u16)) -> ClientMsg {
             rows: size.1,
             ..Display::default()
         },
-        caps: Caps::default(),
+        caps: Caps {
+            regions: true,
+            ..Caps::default()
+        },
     })
 }
 
@@ -102,6 +105,29 @@ fn a_client_is_welcomed_and_holds_the_grid_drawn_for_it() {
     core.app_mut().draw_view(view, &mut drawn);
     assert_eq!(held.mirror.grid(), &drawn);
     assert_eq!((drawn.width(), drawn.height()), (90, 30));
+}
+
+#[test]
+fn only_a_client_asking_for_regions_gets_them() {
+    let (_dir, mut core) = core();
+    let mut rich = attach(&mut core, (100, 35));
+    let (server, mut terminal) = Pipe::pair();
+    let mut plain = hello(cellix_wire::MAJOR, None, (100, 35));
+    let ClientMsg::Hello(h) = &mut plain else {
+        unreachable!()
+    };
+    h.caps.regions = false;
+    terminal.send(&plain).unwrap();
+    core.connect(server).unwrap();
+    core.step(Instant::now());
+    let mut a = Held::default();
+    let mut b = Held::default();
+    a.take(&mut rich, true);
+    b.take(&mut terminal, true);
+    assert!(a.frames > 0 && b.frames > 0);
+    assert!(!a.mirror.grid().regions().is_empty());
+    assert!(b.mirror.grid().regions().is_empty());
+    assert_eq!(text_of(a.mirror.grid()), text_of(b.mirror.grid()));
 }
 
 /// A key a client sends reaches the workspace, and its echo comes back as a frame at once.

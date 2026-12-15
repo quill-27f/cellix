@@ -235,7 +235,7 @@ impl CellixView {
             runtime: identity.map(str::to_owned),
             display: self.display(),
             caps: Caps {
-                regions: false,
+                regions: true,
                 bitmaps: true,
                 clipboard_read: true,
                 files: true,

@@ -7,6 +7,8 @@ mod key;
 mod measure;
 mod paint;
 mod raster;
+pub mod region;
+pub use region::{ButtonStyle, Region, RegionKind};
 pub mod spinner;
 
 pub use grid::{

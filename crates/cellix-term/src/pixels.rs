@@ -1471,6 +1471,45 @@ mod tests {
     }
 
     #[test]
+    fn regions_change_nothing_the_terminal_draws() {
+        let mut tagged = pane(0);
+        tagged.button(
+            9,
+            3,
+            " Send ",
+            "Send",
+            Style::default().bg,
+            Style::default(),
+        );
+        assert!(
+            tagged
+                .regions()
+                .iter()
+                .any(|r| r.label.as_deref() == Some("Send"))
+        );
+        let mut plain = tagged.clone();
+        plain.clear_regions();
+        assert_ne!(plain, tagged);
+        assert!(tagged.diff(&plain).is_empty());
+        for y in 0..tagged.height() {
+            assert_eq!(tagged.row(y), plain.row(y));
+            assert_eq!(
+                cellix_render::row_key(&tagged, y),
+                cellix_render::row_key(&plain, y)
+            );
+            for band in [(0, 8), (8, 20)] {
+                assert_eq!(
+                    cellix_render::band_key(&tagged, y, band),
+                    cellix_render::band_key(&plain, y, band)
+                );
+            }
+        }
+        let mut backend = smooth();
+        assert!(count(&present_sized(&mut backend, &plain), "a=t,") > 0);
+        assert_eq!(count(&present_sized(&mut backend, &tagged), "a=t,"), 0);
+    }
+
+    #[test]
     fn a_scrolled_page_keeps_its_tiles_whatever_stands_beside_it() {
         let mut b = smooth();
         let (from, to) = (pane(0), pane(3));

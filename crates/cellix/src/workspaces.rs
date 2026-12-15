@@ -1394,6 +1394,12 @@ impl Workspaces {
         }
     }
     pub fn draw(&self, grid: &mut Grid) {
+        self.draw_terminal(grid);
+        // Keep local and server-backed terminal windows on the same grid.
+        grid.clear_regions();
+    }
+
+    fn draw_terminal(&self, grid: &mut Grid) {
         if self.choosing {
             self.draw_choice(grid);
             return;

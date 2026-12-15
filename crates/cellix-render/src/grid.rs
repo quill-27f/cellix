@@ -5,6 +5,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::icon::{Icon, Piece};
 use crate::measure::Font;
 use crate::paint::{Bounds, Paint, UNIT, units};
+use crate::region::{ButtonStyle, Region, RegionKind, key};
 
 /// Heights of a button, in rows.
 /// Every button is one chip centred inside its row, so none stands past it and what's
@@ -133,6 +134,11 @@ pub struct GridParts {
     pub cursor: Option<(u16, u16)>,
     pub caret: Option<Bounds>,
     pub paint: Vec<Paint>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub regions: Vec<Region>,
     pub bands: Vec<u16>,
     pub edge: Option<Rgb>,
     pub roomy: bool,
@@ -207,6 +213,8 @@ pub struct Grid {
     pub cursor: Option<(u16, u16)>,
     /// The caret's exact place on the pixel tiers, when text isn't on whole cells.
     pub caret: Option<Bounds>,
+    /// Optional descriptions of controls, in the same coordinates as the paint.
+    pub(crate) regions: Vec<Region>,
     /// Drawn over the cells on the pixel tiers, in order.
     pub paint: Vec<Paint>,
     /// Columns where a new band starts, in order. Each band of a row is its own tile, so text
@@ -310,6 +318,7 @@ impl Grid {
             cursor: self.cursor,
             caret: self.caret,
             paint: self.paint,
+            regions: self.regions,
             bands: self.bands,
             edge: self.edge,
             roomy: self.roomy,
@@ -338,6 +347,7 @@ impl Grid {
             cursor: self.cursor,
             caret: self.caret,
             paint: Vec::new(),
+            regions: Vec::new(),
             bands: self.bands.clone(),
             edge: self.edge,
             roomy: self.roomy,
@@ -386,6 +396,14 @@ impl Grid {
         }
         before.push(paint.len());
         self.paint = paint;
+        self.regions.retain_mut(|r| {
+            if inside(r.bounds.y) && (left..right).contains(&r.bounds.x) {
+                r.bounds.y = r.bounds.y.saturating_sub(by);
+                return inside(r.bounds.y);
+            }
+            true
+        });
+        self.remap_regions(&before);
         for ((from, to), _) in &mut self.kept {
             *from = before[(*from).min(before.len() - 1)];
             *to = before[(*to).min(before.len() - 1)];
@@ -409,6 +427,7 @@ impl Grid {
             cursor: parts.cursor,
             caret: parts.caret,
             paint: parts.paint,
+            regions: parts.regions,
             bands: parts.bands,
             edge: parts.edge,
             roomy: parts.roomy,
@@ -439,6 +458,7 @@ impl Grid {
             cursor: None,
             caret: None,
             paint: Vec::new(),
+            regions: Vec::new(),
             bands: Vec::new(),
             edge: None,
             roomy: false,
@@ -617,11 +637,21 @@ impl Grid {
     pub fn clear_paint_in(&mut self, area: Rect) {
         let (left, right) = (i32::from(area.x) * UNIT, i32::from(area.right()) * UNIT);
         let (top, bottom) = (i32::from(area.y) * UNIT, i32::from(area.bottom()) * UNIT);
+        let inside = |x, y| (top..bottom).contains(&y) && (left..right).contains(&x);
+        let mut before = Vec::new();
+        if !self.regions.is_empty() {
+            before.reserve(self.paint.len() + 1);
+            before.push(0usize);
+        }
         self.paint.retain(|paint| {
-            let (from, _) = paint.reach();
-            let start = paint.top();
-            !(start >= top && start < bottom && from >= left && from < right)
+            let keep = !inside(paint.reach().0, paint.top());
+            if let Some(&count) = before.last() {
+                before.push(count + usize::from(keep));
+            }
+            keep
         });
+        self.regions.retain(|r| !inside(r.bounds.x, r.bounds.y));
+        self.remap_regions(&before);
     }
 
     /// Paints again, clipped to `area`, the pictures painted before `before` that reach into
@@ -698,6 +728,14 @@ impl Grid {
     pub fn insert_paint(&mut self, index: usize, paint: Paint) {
         let index = index.min(self.paint.len());
         self.paint.insert(index, paint);
+        for region in &mut self.regions {
+            if index <= region.paint.0 as usize {
+                region.paint.0 += 1;
+                region.paint.1 += 1;
+            } else if index < region.paint.1 as usize {
+                region.paint.1 += 1;
+            }
+        }
         // What was kept to its rows still is, and what's put inside a kept run is kept too.
         for ((from, to), _) in &mut self.kept {
             if index < *from {
@@ -713,6 +751,11 @@ impl Grid {
     /// the cells under it stay in their rows, and so does where a click lands.
     pub fn lift_since(&mut self, from: usize, rows: f32) {
         let by = units(rows);
+        for region in &mut self.regions {
+            if region.paint.0 as usize >= from {
+                region.bounds.y = region.bounds.y.saturating_sub(by);
+            }
+        }
         for paint in self.paint.iter_mut().skip(from) {
             paint.lift(by);
         }
@@ -722,6 +765,11 @@ impl Grid {
     /// show: the cells under it stay in their columns, and so does where a click lands.
     pub fn nudge_since(&mut self, from: usize, columns: f32) {
         let by = units(columns);
+        for region in &mut self.regions {
+            if region.paint.0 as usize >= from {
+                region.bounds.x = region.bounds.x.saturating_add(by);
+            }
+        }
         for paint in self.paint.iter_mut().skip(from) {
             match paint {
                 Paint::Text { x, .. } => *x += by,
@@ -863,15 +911,18 @@ impl Grid {
 
     /// A rounded box inside `rect`, with square corners cleaned up behind it.
     pub fn field(&mut self, rect: Rect, behind: Rgb, fill: Rgb, border: Rgb) {
-        self.panel(Bounds::inset(rect, 0.0, 0.0), 0, Some(behind), None);
+        let from = self.paint.len();
+        self.paint_panel(Bounds::inset(rect, 0.0, 0.0), 0, Some(behind), None);
         // Inset a little from its row, so fields stacked in rows next to each other keep
         // their air.
-        self.panel(
+        self.paint_panel(
             Bounds::inset(rect, 0.15, FIELD_AIR),
             22,
             Some(fill),
             Some(border),
         );
+        let bounds = Bounds::inset(rect, 0.15, FIELD_AIR);
+        self.tag_since(from, RegionKind::Field, bounds, key(bounds));
     }
 
     /// A rounded button in a row of its own. The cell tier shows `cells`, which may be
@@ -924,8 +975,9 @@ impl Grid {
         } else {
             (22, false)
         };
+        let bounds = Bounds::cells(left, top, right - left, bottom - top);
         self.paint.push(Paint::Panel {
-            bounds: Bounds::cells(left, top, right - left, bottom - top),
+            bounds,
             radius,
             fill: Some(fill),
             border: None,
@@ -933,6 +985,7 @@ impl Grid {
             dashed: false,
             inset,
         });
+        self.tag_since(self.paint.len() - 1, RegionKind::Chip, bounds, key(bounds));
     }
 
     /// Moves a button painted since `from` down onto the baseline of the words beside it in
@@ -978,7 +1031,9 @@ impl Grid {
     pub fn chip(&mut self, x: f32, y: u16, wide: f32, fill: Rgb) {
         let top = y as f32 + (1.0 - BUTTON_HEIGHT) / 2.0;
         let bounds = Bounds::cells(x, top, wide, BUTTON_HEIGHT);
-        self.panel(bounds, 22, Some(fill), None);
+        let from = self.paint.len();
+        self.paint_panel(bounds, 22, Some(fill), None);
+        self.tag_since(from, RegionKind::Chip, bounds, key(bounds));
     }
 
     /// A button that stands past its row, for where there's air around it.
@@ -1043,9 +1098,18 @@ impl Grid {
             self.width,
         );
         let bounds = Bounds::cells(left, top, right - left, bottom - top);
-        self.panel(bounds, 22, Some(fill), None);
+        let from = self.paint.len();
+        self.paint_panel(bounds, 22, Some(fill), None);
         let middle = x as f32 + width as f32 / 2.0;
         self.button_label(middle, y as f32 + drop, label, style.fg, BUTTON_TEXT);
+        self.tag(
+            from,
+            RegionKind::Button(ButtonStyle::Secondary),
+            bounds,
+            key((x, y, label)),
+            0,
+            Some(label),
+        );
     }
 
     /// A button's words by themselves, centred on `middle` in row `y` and standing in it as a
@@ -1103,6 +1167,12 @@ impl Grid {
     }
 
     pub fn panel(&mut self, bounds: Bounds, radius: u8, fill: Option<Rgb>, border: Option<Rgb>) {
+        let from = self.paint.len();
+        self.paint_panel(bounds, radius, fill, border);
+        self.tag_since(from, RegionKind::Panel, bounds, key(bounds));
+    }
+
+    fn paint_panel(&mut self, bounds: Bounds, radius: u8, fill: Option<Rgb>, border: Option<Rgb>) {
         self.paint.push(Paint::Panel {
             bounds,
             radius,
@@ -1138,6 +1208,7 @@ impl Grid {
             dashed: false,
             inset: false,
         });
+        self.tag_since(self.paint.len() - 1, RegionKind::Card, bounds, key(bounds));
     }
 
     /// A panel floating above the page drawn exactly over `bounds`, however much shorter than
@@ -1153,6 +1224,12 @@ impl Grid {
             dashed: false,
             inset: true,
         });
+        self.tag_since(
+            self.paint.len() - 1,
+            RegionKind::Tooltip,
+            bounds,
+            key(bounds),
+        );
     }
 
     /// A see-through wash of `color` over `bounds`, `alpha` out of 255, with a border.
@@ -1170,6 +1247,7 @@ impl Grid {
             alpha,
             border,
         });
+        self.tag_since(self.paint.len() - 1, RegionKind::Panel, bounds, key(bounds));
     }
 
     pub fn hairline(&mut self, bounds: Bounds, color: Rgb) {

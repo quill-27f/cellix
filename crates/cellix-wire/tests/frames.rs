@@ -697,3 +697,51 @@ fn an_idle_view_sends_no_frame_until_it_changes_or_restarts() {
         assert_eq!(client.mirror.grid(), &changed);
     }
 }
+
+#[test]
+fn a_change_only_to_regions_crosses_the_wire_and_bad_ranges_leave_the_grid_alone() {
+    let (mut server, mut client) = pair(true, 1 << 20);
+    let mut grid = editor(0);
+    grid.clear_regions();
+    assert!(server.send(&grid, None));
+    client.take();
+    let bounds = Bounds::cells(1., 1., 6., 1.);
+    grid.tag_since(0, cellix_render::RegionKind::Card, bounds, 37);
+    assert!(server.send(&grid, None));
+    client.take();
+    assert_eq!(client.mirror.grid(), &grid);
+    assert!(!server.send(&grid, None));
+    let before = grid.clone();
+    grid.clear_regions();
+    let (frame, _) = server.sender.frame(&grid, None, &mut server.sent).unwrap();
+    assert_eq!(frame.regions, Some(Vec::new()));
+    let mut bad = frame.clone();
+    let mut item = before.regions()[0].clone();
+    item.paint.1 = u32::MAX;
+    bad.regions = Some(vec![item]);
+    assert_eq!(
+        client.mirror.apply(bad, &client.held),
+        Err(cellix_wire::grid::ApplyError::Range)
+    );
+    assert_eq!(client.mirror.grid(), &before);
+    client.mirror.apply(frame, &client.held).unwrap();
+    assert_eq!(client.mirror.grid(), &grid);
+}
+
+#[test]
+fn a_new_control_does_not_hide_the_known_one_beside_it() {
+    let mut grid = editor(0);
+    grid.clear_regions();
+    let b = Bounds::cells(1., 1., 6., 1.);
+    grid.tag_since(0, cellix_render::RegionKind::Card, b, 7);
+    grid.tag_since(0, cellix_render::RegionKind::Tab { closable: true }, b, 8);
+    let mut server = Sender::new();
+    let (frame, _) = server
+        .frame(&grid, None, &mut Sent::with_budget(1 << 20, false))
+        .unwrap();
+    let mut bytes = rmp_serde::to_vec_named(&frame).unwrap();
+    let pos = bytes.windows(3).position(|w| w == b"Tab").unwrap();
+    bytes[pos..pos + 3].copy_from_slice(b"New");
+    let received: Frame = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(received.regions.as_deref(), Some(&grid.regions()[..1]));
+}

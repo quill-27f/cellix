@@ -4041,6 +4041,13 @@ so the client checks retained ranges against the paint left after the scroll. Th
 learns the link type from the greeting and can then compress large messages on remote links.
 The terminal reads kitty file transfer replies only while its view has a transfer in progress.
 
+Desktop asks for control regions in its greeting. A region identifies a control,
+its bounds, its state and the range of paint that draws it. The server sends the
+list when it changes, including an empty list when the last control goes away.
+The ranges follow insertions, scrolling and covering paint. A client can draw
+the original ink for an unfamiliar control. Terminal clients receive no list,
+and the cells and tile keys are independent of regions.
+
 The server sends a transfer's state before its first packet. Pointer changes, clipboard
 copies and transfer packets can reach the terminal on their own, even when the grid
 stays still. A clipboard read needs a recent press in the active view. Only a picture

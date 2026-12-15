@@ -70,6 +70,13 @@ pub struct Frame {
     pub styles: Vec<Style>,
     pub runs: Vec<CellRun>,
     pub paint: PaintEdit,
+    /// Omitted for an unchanged list, including every terminal-only grid.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_regions"
+    )]
+    pub regions: Option<Vec<cellix_render::Region>>,
     /// None means unchanged.
     pub meta: Option<GridMeta>,
 }
@@ -85,4 +92,26 @@ pub struct BitmapHead {
     pub deflated: bool,
     #[serde(skip)]
     pub bytes: Arc<Vec<u8>>,
+}
+
+/// Future controls can carry new payloads. An older client can still paint
+/// their cells and ink, and understands the other regions on the same grid.
+fn read_regions<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<cellix_render::Region>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Known(cellix_render::Region),
+        Other(serde::de::IgnoredAny),
+    }
+    let items = Option::<Vec<Item>>::deserialize(input)?;
+    Ok(items.map(|all| {
+        all.into_iter()
+            .filter_map(|item| match item {
+                Item::Known(r) => Some(r),
+                Item::Other(_) => None,
+            })
+            .collect()
+    }))
 }

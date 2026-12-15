@@ -4452,3 +4452,9 @@ given out, which Doing then lists one after the other.
 
 - The new Desktop smoke test starts the built CLI through the stdio bridge, opens shipment.txt and waits for its words on a grid of the requested size. It compares every pixel of that row from the pane’s egui meshes with a fresh raster of the received grid.
 - All six grid painting tests passed, including repeated frames and the four offline scales. The check runs without a window. Live SSH and Vitrine remain unverified. Next are optional control regions on the grid.
+
+## 2026-12-15 · Describe the controls on a grid
+
+- Buttons, chips, fields, panels, popups and washes now record the bounds and the paint they own. Desktop requests the list. Terminal views still share the same cells and tiles. Insertions, scrolling and covering paint remap the ranges.
+- The scroll test originally placed centred text where its conservative left edge fell outside the scroll area. Moved the button inside that edge and kept the expected paint sequence. Stopped the redundant workspace run built with the old fixture.
+- All 152 focused render, terminal and protocol tests passed, including a newer control beside a known one and the unchanged 1.1 fixture. All 19 server and in-process checks passed. Next are explicit tags on tabs, menus and other view controls. Desktop still paints the original ink.

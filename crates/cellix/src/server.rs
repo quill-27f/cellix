@@ -941,6 +941,9 @@ impl Core {
         let view = client.view;
         let mut next = Grid::new(1, 1, cellix_render::Style::default());
         self.app.draw_view(view, &mut next);
+        if !client.caps.regions {
+            next.clear_regions();
+        }
         let scroll = self
             .app
             .with_view(view, App::take_scroll)
