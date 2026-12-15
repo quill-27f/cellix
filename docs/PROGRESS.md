@@ -4574,3 +4574,8 @@ given out, which Doing then lists one after the other.
 
 - Visual review found the line ending at “or similar m” in a narrow pane. Choose a shorter sentence when the measured line would be cut. The wide version, search path and copy action stay the same.
 - Reproduced through the rendered grid at 120 columns, then passed both narrow and wide tests. The four targeted tour scenes cover the diagnostic. The other Mac remains unverified. Next is Cmd+number (#90).
+
+## 2026-12-15 · Number open workspaces in sidebar order (#90)
+
+- Cmd+1 used to pick the first workspace opened, even when another machine's workspaces appeared above it. Use the sidebar's order for Cmd+1 through Cmd+9 and Ctrl+Shift+number, counting only open rows.
+- A Desktop test reads the painted names across two machines and a saved folder before pressing the keys. It failed at Cmd+1 and now passes on both modifier layouts. Physical keyboard input on the other Mac remains unverified. Next is large-file responsiveness (#91).

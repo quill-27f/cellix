@@ -12866,5 +12866,13 @@
     "title": "The warning about missing agents fits below the failed shell PATH in a narrow pane",
     "test": "the_shell_warning_explains_missing_agents_in_a_narrow_pane",
     "passes": true
+  },
+  {
+    "id": "desktop-workspace-numbers",
+    "milestone": 16,
+    "title": "Number shortcuts follow the open workspaces down the sidebar across machines",
+    "test": "command_numbers_follow_open_workspaces_down_the_sidebar",
+    "passes": true,
+    "where": "desktop"
   }
 ]

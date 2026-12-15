@@ -6432,7 +6432,9 @@ original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 ### Desktop navigation
 
 The launcher groups session recovery, three primary ways to connect and saved
-bookmarks. The workspace sidebar groups projects by machine.
+bookmarks. The workspace sidebar groups projects by machine. Cmd+1 through Cmd+9
+(Ctrl+Shift on Windows and Linux) select open workspaces in that same order, top to
+bottom, skipping folders that are only saved or running elsewhere.
 Desktop checks the matching remote CLI and lists running workspaces in the
 background when a machine is added or selected. Discovery never takes focus.
 It names the machine's home folder too, and a Cellix running there is listed

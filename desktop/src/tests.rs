@@ -80,6 +80,56 @@ fn desktop_shortcuts_drive_launcher_settings_and_workspaces() {
 }
 
 #[test]
+fn command_numbers_follow_open_workspaces_down_the_sidebar() {
+    use egui::os::OperatingSystem::{Mac, Nix};
+    for (os, shortcut) in [
+        (Mac, Modifiers::COMMAND),
+        (Nix, Modifiers::CTRL | Modifiers::SHIFT),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        ctx.set_os(os);
+        let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+        let folder = |host: &str, name: &str| Bookmark {
+            name: name.into(),
+            space: "Personal".into(),
+            kind: Kind::Ssh,
+            host: host.into(),
+            directory: format!("~/{name}"),
+            ..Default::default()
+        };
+        // Open out of order. A saved folder isn't a tab and takes no number.
+        app.library.bookmarks.push(folder("alpha", "Saved"));
+        for (host, name) in [("beta", "Queue"), ("alpha", "Orchard"), ("alpha", "River")] {
+            app.open(folder(host, name), Some("invalid".into()));
+        }
+        let sidebar = frame(&mut app, &ctx, None);
+        let sidebar = sidebar.split_once("Quick search").unwrap().1;
+        let row = |name| {
+            sidebar
+                .lines()
+                .position(|line| line == name)
+                .unwrap_or_else(|| panic!("Missing {name} in {sidebar}"))
+        };
+        assert!(
+            row("Orchard") < row("River")
+                && row("River") < row("Saved")
+                && row("Saved") < row("Queue"),
+            "{sidebar}"
+        );
+        for (key, name) in [
+            (Key::Num1, "Orchard"),
+            (Key::Num2, "River"),
+            (Key::Num3, "Queue"),
+            (Key::Num4, "Queue"),
+        ] {
+            frame(&mut app, &ctx, Some((shortcut, key)));
+            assert_eq!(app.tabs[app.current].entry.name, name, "{os:?} {key:?}");
+        }
+    }
+}
+
+#[test]
 fn remote_shell_never_interpolates_folder_as_code() {
     let mut b = Bookmark {
         kind: Kind::Ssh,

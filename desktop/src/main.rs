@@ -798,8 +798,17 @@ impl Desktop {
         .into_iter()
         .enumerate()
         {
-            if key(desktop, k) && index < self.tabs.len() {
-                self.select(index);
+            // The sidebar groups workspaces by machine. Only open rows
+            // have tab indices, so a saved folder doesn't take a number.
+            if key(desktop, k)
+                && let Some(tab) = self
+                    .sidebar_groups()
+                    .into_values()
+                    .flatten()
+                    .filter_map(|(_, tab)| tab)
+                    .nth(index)
+            {
+                self.select(tab);
             }
         }
         if self.page == Page::Session {
