@@ -6594,9 +6594,9 @@ terminal widget.
 ### A page in a Desktop workspace
 
 Desktop can offer a surface of its own where the terminal keeps a fallback.
-On macOS a direct local window advertises a browser in its greeting. A
-terminal, an older client and a remote window keep their existing browser
-path. An explicit browser setting still wins. The workspace sends a page
+On macOS a direct local or SSH window advertises its WebKit browser in the
+greeting. A terminal, an older client or a console transport keeps its
+existing browser path. An explicit browser setting still wins. The workspace sends a page
 request to one window. It never streams page pixels to the other views.
 
 View › Show Browser opens an address field beside the editor. A web link
@@ -6606,10 +6606,22 @@ page are accepted. When an agent uses `cellix open` the window identifies
 who is driving. Take over stops the load and blocks later agent requests
 until the person gives control back or closes the pane.
 
+In an SSH workspace a localhost page lives on the other machine. The SSH
+process carrying the workspace owns a private control socket. Desktop asks
+it for a loopback-only forward for each requested port and waits for an
+answer before opening the page. A failed forward leaves the address and a
+reason in the pane. Closing the pane releases the ports. A new connection
+gets new forwards. The address, comments and evidence keep the original
+URL. Relative links use the same tunnel. An absolute URL in a page script
+that names a different port needs its own forward.
+
 Comment and Inspect element read one selection in WebKit’s isolated script
-world. The person sees the selector before sending. DevTools shows the
-element’s size, font and colours and enables Web Inspector on systems that
-support it. A comment goes to the workspace agent or waits with the other
+world. A numbered pin and an editable card sit over a private snapshot of
+the page until Send or Discard. Only the screenshot button saves evidence.
+The dock below the page shows Console messages, Network timings from the
+page and the selected element’s selector, size, font and colours. These
+diagnostics stay in the window. Opening the dock also enables Web Inspector
+on systems that support it. A comment goes to the workspace agent or waits with the other
 comments for a prompt. Screenshot takes the visible page as a PNG and keeps
 it with the workspace’s evidence. The page address in comments and evidence
 omits the query string and fragment.

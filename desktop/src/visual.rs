@@ -294,10 +294,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "browser" | "browser-inspect" | "conversation" | "conversation-ask" | "native-dialog"
-        | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair" | "cellix"
-        | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close" | "machine"
-        | "exit" | "remove" => {
+        "browser" | "browser-inspect" | "browser-elements" | "browser-network" | "conversation"
+        | "conversation-ask" | "native-dialog" | "native-menu" | "native-palette"
+        | "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split"
+        | "focus" | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -360,13 +360,16 @@ if __name__ == "__main__":
                 );
             }
             #[cfg(target_os = "macos")]
-            if matches!(scene, "browser" | "browser-inspect") {
+            if matches!(
+                scene,
+                "browser" | "browser-inspect" | "browser-elements" | "browser-network"
+            ) {
                 let view = client.visual_view().expect("direct connection");
                 view.browser.request(
                     "https://orchard.example/harvest".into(),
-                    Some("Codex".into()),
+                    Some("Claude Code".into()),
                 );
-                view.browser.sample(scene == "browser-inspect");
+                view.browser.sample(scene);
             }
             if conversation {
                 show_conversation(ctx, &mut client, adapter, scene == "conversation");

@@ -2024,3 +2024,17 @@ fn the_person_can_take_over_a_page_between_two_agent_opens() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_takeover();
 }
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn an_ssh_view_opens_pages_here_and_keeps_takeover_after_reconnect() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_request(true);
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn a_pinned_comment_sends_its_text_and_selector_only_on_click() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_card();
+}

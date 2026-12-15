@@ -563,6 +563,16 @@ impl Terminal {
         self.requested_copy = None;
         self.paste_events.pressed = None;
         self.inbox.state = None;
+        #[cfg(target_os = "macos")]
+        let command = if matches!(self.recovery.profile, Profile::Ssh { .. })
+            && command.get_program() == "ssh"
+        {
+            let mut command = command;
+            view.browser.attach_ssh(&mut command);
+            command
+        } else {
+            command
+        };
         let link =
             crate::wire_link::Link::spawn(command, generation, view.options(false), view.waker());
         match link {

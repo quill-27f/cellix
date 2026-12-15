@@ -12902,5 +12902,21 @@
     "title": "Reopening a large file remembers a deletion and can undo it",
     "test": "restoring_a_large_file_keeps_an_unsaved_deletion_and_can_undo_it",
     "passes": true
+  },
+  {
+    "id": "desktop-ssh-browser",
+    "milestone": 16,
+    "title": "The SSH workspace opens pages in Desktop and keeps Take over on reconnect",
+    "test": "an_ssh_view_opens_pages_here_and_keeps_takeover_after_reconnect",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-pinned-browser-comment",
+    "milestone": 16,
+    "title": "A browser comment stays on its pin until Send passes the text and selector to the workspace",
+    "test": "a_pinned_comment_sends_its_text_and_selector_only_on_click",
+    "passes": true,
+    "where": "desktop"
   }
 ]
