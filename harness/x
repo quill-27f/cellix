@@ -68,6 +68,7 @@ case $task in
     # Each part still has the guard's limit, which stops a hang and says what it was doing.
     # Together they run what `cargo test --workspace` does.
     own_cache
+    python3 -IB harness/test_gpu.py || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&
       cargo clippy --workspace --all-targets -- -D warnings &&
