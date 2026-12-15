@@ -5929,15 +5929,19 @@ impl App {
                 grid.label_at(at, start, cell.y, &label, style, cell.right(), 100);
                 continue;
             }
-            if on || hovered {
-                // The rail's chip, so the two bars of icons read as one set.
+            // On Desktop a chip crowds either the 16 pt mark or the
+            // surrounding rules and its neighbours. Colour the mark itself.
+            let accent = self.view.direct_desktop && grid.roomy;
+            if (on || hovered) && !accent {
                 let fill = if on { theme.tint } else { theme.row_hover };
                 let wide = ACTION_PILL.0;
                 let left = cell.x as f32 + (cell.w as f32 - wide) / 2.0;
                 let at = (left, cell.y, wide);
                 measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.view.measure.as_ref());
             }
-            let color = if on || hovered {
+            let color = if on && accent {
+                theme.accent
+            } else if on || hovered {
                 theme.text.fg
             } else {
                 theme.activity.fg
@@ -46627,6 +46631,66 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         });
         let tall = tall.unwrap_or_else(|| panic!("no {which:?} is painted"));
         tall as f32 / cellix_render::UNIT as f32 * 18.5
+    }
+
+    #[test]
+    fn desktop_gives_the_browser_toolbar_and_the_agents_file_chip_room_for_their_ink() {
+        use cellix_render::{Rasterizer, SoftwareRasterizer};
+        let (dir, mut app) = project();
+        let file = dir.path().join("harvest.py");
+        fs::write(&file, "# ripe\n").unwrap();
+        app.open(&file).unwrap();
+        app.view.direct_desktop = true;
+        app.use_desktop("dark".into());
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(16, 50).with_type_row(36),
+        ));
+        let mut raster = SoftwareRasterizer::new(16, 50).unwrap().with_type_row(36);
+        let mut inspect = |grid: Grid, y: u16, x: u16, width: u16, fill: Rgb| {
+            let image = raster.row(&grid, y);
+            let at = |x: usize, y: usize| {
+                let i = (y * image.width + x) * 3;
+                Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+            };
+            let left = x as usize * 16;
+            let right = left + width as usize * 16;
+            let inside: Vec<_> = (0..image.height)
+                .filter(|&y| (left..right).any(|x| at(x, y) == fill))
+                .collect();
+            let ink: Vec<_> = (0..image.height)
+                .filter(|&y| (left..right).any(|x| at(x, y).0 > fill.0.saturating_add(65)))
+                .collect();
+            let above = ink[0] as i32 - inside[0] as i32;
+            let below = *inside.last().unwrap() as i32 - *ink.last().unwrap() as i32;
+            assert!(
+                above >= 8 && below >= 8,
+                "{above} above, {below} below at column {x}"
+            );
+        };
+        app.run(Command::ListAgents);
+        let (rect, ..) = app
+            .pane_actions()
+            .into_iter()
+            .find(|a| a.2 == Command::ListAgents)
+            .unwrap();
+        let actions = screen(&app);
+        assert!(actions.paint_on_row(rect.y).any(
+            |p| matches!(p,Paint::Icon{icon:Icon::Agents,color,..} if *color==app.view.theme.accent)
+        ));
+        let ground = actions.cell(rect.x, rect.y).style.bg;
+        inspect(actions, rect.y, rect.x, rect.w, ground);
+        app.run(Command::Layout(2));
+        let grid = screen(&app);
+        let x = grid
+            .paint_on_row(0)
+            .find_map(|paint| match paint {
+                Paint::Text { x, text, .. } if text == "harvest.py" => {
+                    Some((*x / cellix_render::UNIT) as u16)
+                }
+                _ => None,
+            })
+            .expect("the painted file name");
+        inspect(grid, 0, x, 8, app.view.theme.row_active);
     }
 
     #[test]

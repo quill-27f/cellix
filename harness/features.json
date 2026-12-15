@@ -12632,5 +12632,12 @@
     "title": "Desktop’s Agents layout uses the full width beside its own workspace list",
     "test": "desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout",
     "passes": true
+  },
+  {
+    "id": "desktop-pane-icon-clearance",
+    "milestone": 16,
+    "title": "Desktop leaves room around the selected side pane icon and the Agents file name",
+    "test": "desktop_gives_the_browser_toolbar_and_the_agents_file_chip_room_for_their_ink",
+    "passes": true
   }
 ]

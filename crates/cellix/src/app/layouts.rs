@@ -1326,7 +1326,12 @@ impl App {
                     );
                     if grid.roomy {
                         // Centre the ink, including the tail of a q, in the file chip.
-                        grid.lift_since(from, 0.0625);
+                        let lift = if self.view.direct_desktop {
+                            0.04
+                        } else {
+                            0.0625
+                        };
+                        grid.lift_since(from, lift);
                     }
                 }
                 HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Layout, dim),

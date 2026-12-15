@@ -4474,3 +4474,8 @@ given out, which Doing then lists one after the other.
 
 - The new test reproduced a 38-column blank strip in a 130-column Agents layout. Direct Desktop windows have their own list, so the four panes now use all 130 columns. A terminal still reserves the same space for Workspaces.
 - Seven layout tests passed. The Agents and Pair scenes passed air with no marks, removing eight obsolete Pair exceptions. Next is the browser pane. The release tour and comparison are still ahead.
+
+## 2026-12-15 · Space the selected pane icon and the Agents file name
+
+- The pixel test measured 3 px over the selected agent icon and 4 below. Making the chip taller crowded the toolbar rules instead. A full-height highlight left 2 px beside the globe. Desktop now shows selection in the icon’s accent colour. The test checks that colour and the distance from the toolbar edges. The Agents file chip has 8 px above the name and 9 below.
+- Ten layout tests passed. The test locates the actual painted name since proportional letters can occupy fewer terminal cells than the string has characters. Next is the browser pane and then the ACP conversation.
