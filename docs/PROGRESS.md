@@ -4485,3 +4485,9 @@ given out, which Doing then lists one after the other.
 - Direct local macOS windows can open a private WebKit pane with history, an address, element inspection, comments, screenshot evidence and Take over. Other clients keep their existing browser path. Protocol 1.3 replays 1.1 and 1.2. A recorded older greeting leaves the browser off.
 - The first visual check reentered the window loop. Asynchronous snapshots exposed a number where Desktop expected a boolean, which lost all page state. Both issues are fixed. The scenes load offline HTML, select the real shipment button, and include the native snapshot in the capture. The two accepted air marks are the gap between c and h in Orchard. Review confirmed the corrected selector hint.
 - Three protocol, 14 app and three Desktop tests passed, including a real ACP turn with a separate unsent draft and takeover across a reconnect. Live websites and Safari’s external inspector were not exercised. Next is inline file review and context in the ACP conversation.
+
+## 2026-12-15 · Review a file change beside an ACP conversation
+
+- The workspace keeps the conversation, file references and inline reviews when a window leaves. Desktop draws the tool cards, input and buttons alongside the editor. Keep and Discard use the writes Cellix made. Discard refuses later edits, dirty buffers and replaced links, and saves a recoverable copy of a newly created file.
+- The chip test initially matched a tab with the same name. It now checks the actual chip row and the pending prompt. All 21 ACP tests passed against the stand-in. Real adapters remain untested.
+- The ten terminal scenes include adding a file and allowing a real edit. The tour restores its sample after the edit. Review of the Desktop scenes led to clearer checkmarks, button baselines and a one-line explanation. The shared toolbar still crowds the robot’s antenna with its red dot. Fix that next, then check Settings and the release measurements.

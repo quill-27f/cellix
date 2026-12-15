@@ -12675,5 +12675,33 @@
     "test": "the_person_can_take_over_a_page_between_two_agent_opens",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "acp-edit-review",
+    "milestone": 16,
+    "title": "The conversation sends file references and reviews writes with Keep and Discard",
+    "test": "the_acp_tab_sends_attached_files_and_lets_the_person_review_the_actual_edit",
+    "passes": true
+  },
+  {
+    "id": "acp-shared-review",
+    "milestone": 16,
+    "title": "The conversation survives a view leaving and protects unsaved work in the next view",
+    "test": "the_acp_conversation_and_its_review_survive_a_view_leaving",
+    "passes": true
+  },
+  {
+    "id": "acp-recover-discard",
+    "milestone": 16,
+    "title": "Discard protects later changes and backs up a file the agent created",
+    "test": "discarding_an_acp_edit_preserves_a_later_edit_and_keeps_new_files_recoverable",
+    "passes": true
+  },
+  {
+    "id": "acp-discard-symlinks",
+    "milestone": 16,
+    "title": "Discard refuses a file or parent replaced by a symlink",
+    "test": "discard_does_not_follow_a_replaced_file_or_folder",
+    "passes": true
   }
 ]

@@ -3183,11 +3183,21 @@ what the turn changes falls in its own span and Review puts it down to this agen
 Cellix is also logged as its change. A message sent while a turn runs waits and goes when it
 ends.
 
+The workspace server owns the conversation, including its draft, pending ask and file review.
+Desktop draws cards, controls and the field in the side pane beside the file. The terminal
+keeps the same conversation on the Grid. **+ File** adds the active workspace file to the next
+prompt as a relative `@path`. Up to two references appear as removable chips.
+
+The tab remembers the last 16 reviewable text writes Cellix made for this agent (up to 128 KiB
+per version). Tool descriptions alone give no authority to undo anything. Keep accepts the write.
+Discard checks the path, the exact contents on disk and any unsaved buffers before restoring the
+previous text. For a new file it moves the file into a private directory under `.cellix` for
+recovery. The preview shows up to twelve changed rows. Larger edits still have the file and Review.
+
 Not yet: an ACP agent isn't held by a session host, so it stops when Cellix does and isn't
 offered Keep Running or Resume (`session/load` isn't asked for); the registry isn't browsed from
 Cellix (its command lines are copied into Add Agent); MCP servers aren't passed on; modes, models
-and slash commands the agent offers aren't shown; pictures and files can't be attached to a
-prompt; and a terminal the agent makes isn't a tab of its own. Tried against a stand-in agent
+and slash commands the agent offers aren't shown; pictures can't be attached to a prompt; and a terminal the agent makes isn't a tab of its own. Tried against a stand-in agent
 (`crates/cellix/tests/fixtures/fake_acp.py`) only: no real ACP agent is installed on this machine.
 
 ### Agent context

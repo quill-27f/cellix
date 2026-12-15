@@ -37,6 +37,20 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             "title":"Group the harvest by orchard block.","why":"Pickers work one block at a time."});
         std::fs::write(dir.join(".cellix/compass.jsonl"), format!("{note}\n"))?;
     }
+    let conversation = matches!(scene, "conversation" | "conversation-ask");
+    let fake = std::env::current_dir()?.join("crates/cellix/tests/fixtures/fake_acp.py");
+    let adapter = format!("python3 -I {}", fake.display());
+    if conversation {
+        let config = home.join(".config/cellix");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(
+                &serde_json::json!({"agents":[{"name":"Orchard","command":adapter,"like":"acp"}]}),
+            )?,
+        )?;
+        std::fs::write(dir.join("notes.txt"), "Pick the Gala apples first.\n")?;
+    }
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
     app.library.theme = if scene.ends_with("-light")
         || matches!(
@@ -268,9 +282,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "browser" | "browser-inspect" | "native-dialog" | "native-menu" | "native-palette"
-        | "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split"
-        | "focus" | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
+        "browser" | "browser-inspect" | "conversation" | "conversation-ask" | "native-dialog"
+        | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair" | "cellix"
+        | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close" | "machine"
+        | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -340,6 +355,9 @@ if __name__ == "__main__":
                     Some("Codex".into()),
                 );
                 view.browser.sample(scene == "browser-inspect");
+            }
+            if conversation {
+                show_conversation(ctx, &mut client, adapter, scene == "conversation");
             }
             if scene.starts_with("native-") {
                 use cellix_render::RegionKind;
@@ -691,4 +709,66 @@ pub(crate) fn browser_capture(ctx: &Context) {
         // the Keep Running dialog and waits for a person.
         std::process::exit(0);
     });
+}
+
+fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allow: bool) {
+    use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, WireCommand};
+    let send = |client: &mut Terminal, msg| assert!(client.visual_view().unwrap().send(&msg));
+    let wait = |client: &mut Terminal, words: &str| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        loop {
+            client.tick(ctx);
+            let grid = client.visual_view().unwrap().grid().unwrap();
+            for y in (0..grid.height()).rev() {
+                let line = grid.row_text(y);
+                if let Some(at) = line.rfind(words) {
+                    return (line[..at].chars().count() as f32 + 1., y as f32 + 0.5);
+                }
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "missing {words} in {}",
+                grid.text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    };
+    let click = |client: &mut Terminal, words: &str| {
+        let (x, y) = wait(client, words);
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            send(
+                client,
+                ClientMsg::Input(Input::Mouse {
+                    kind,
+                    x,
+                    y,
+                    mods: Mods::default(),
+                }),
+            );
+        }
+    };
+    send(client, ClientMsg::Command(WireCommand::StartAgent(adapter)));
+    wait(client, "Enter to send");
+    click(client, "+ File");
+    wait(client, "harvest.py ×");
+    send(
+        client,
+        ClientMsg::Input(Input::Text("Please edit the harvest notes.".into())),
+    );
+    send(
+        client,
+        ClientMsg::Input(Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        }),
+    );
+    wait(client, "Always Allow");
+    if allow {
+        click(client, "Allow");
+        wait(client, "Discard");
+        wait(client, "Done.");
+        click(client, "+ File");
+        wait(client, "harvest.py ×");
+    }
 }

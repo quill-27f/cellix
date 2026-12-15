@@ -1646,12 +1646,22 @@ def acp_scenes(scratch):
                              ["wait", 0.4]], {}),
         ("253-acp-asking", [*start, ["keys", "please edit it\r"], ["until", "wants to"],
                             ["wait", 0.4]], {}),
+        ("253-acp-context", [*start, ["click", ["+ File"]], ["until", "queue.rs ×"], ["wait", 0.4]], {}),
+        ("253-acp-review", [*start, ["keys", "please edit it\r"], ["until", "Always Allow"],
+                            ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"], ["until", "Done."]], {}),
         ("253-acp-ended", [*start, ["keys", "die\r"], ["until", "Start Again"], ["wait", 0.4]], {}),
         ("253-acp-narrow", asked, {"size": "96x40"}),
     ]
     for name, steps, extra in scenes:
-        shoot(name, steps, CODE_FILE, size=extra.get("size", "150x44"),
-              env=extra.get("env", env), background=extra.get("background", DARK))
+        # Allow really edits the file. Other scenes expect the original sample.
+        page = Path(ROOT, PAGE_FILE)
+        original = page.read_bytes() if name == "253-acp-review" else None
+        try:
+            shoot(name, steps, CODE_FILE, size=extra.get("size", "150x44"),
+                  env=extra.get("env", env), background=extra.get("background", DARK))
+        finally:
+            if original is not None and page.read_bytes() != original:
+                page.write_bytes(original)
     # Its Edit in Settings › Integrations: the dialog with ACP agent picked, and what that means.
     edit = [*command("Open Settings", F1), ["until", "Changes apply"], ["click", ["Integrations"]],
             ["wheel", 40, 20, 40], ["wait", 0.8], ["until", "Fake ACP"],

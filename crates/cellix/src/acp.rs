@@ -31,6 +31,8 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+pub(crate) mod edit;
+
 /// The protocol version Cellix speaks. An agent answering with another is told so and closed.
 pub const PROTOCOL_VERSION: u64 = 1;
 
@@ -1460,6 +1462,10 @@ impl Acp {
 pub struct Tab {
     pub acp: Acp,
     pub input: crate::field::TextBox,
+    /// Workspace-relative file references for the next prompt.
+    pub(crate) context: Vec<PathBuf>,
+    /// Changes actually written by Cellix, shared between clients.
+    pub(crate) edits: Vec<edit::Edit>,
     /// Rows the conversation is scrolled back from its end: 0 follows what comes.
     pub back: usize,
     /// Messages waiting for the turn under way to end.
@@ -1477,6 +1483,8 @@ impl Tab {
         Self {
             acp,
             input: crate::field::TextBox::new(""),
+            context: Vec::new(),
+            edits: Vec::new(),
             back: 0,
             queued: Vec::new(),
             asked: None,
@@ -1519,9 +1527,16 @@ impl Tab {
 
     /// Sends what's in the box: now if the agent is ready, else once the turn under way ends.
     pub fn submit(&mut self) {
-        let text = self.input.text().trim_end().to_string();
+        let mut text = self.input.text().trim_end().to_string();
         if text.trim().is_empty() {
             return;
+        }
+        if !self.context.is_empty() {
+            text.push_str("\n\nWorkspace files");
+            for path in self.context.drain(..) {
+                text.push_str("\n@");
+                text.push_str(&path.to_string_lossy());
+            }
         }
         self.input.clear();
         self.back = 0;

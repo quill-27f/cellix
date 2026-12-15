@@ -191,6 +191,7 @@ impl Space {
         let z = level(&r.kind);
         let radius = match r.kind {
             Kind::Button(_) | Kind::Chip => 7.,
+            Kind::Card if offset == 0 && !shadow => 12.,
             Kind::Field if r.paint.1 - r.paint.0 == 1 => 7.,
             Kind::Card | Kind::Dialog | Kind::Menu | Kind::Tooltip if shadow => {
                 if z == 1 && matches!(r.kind, Kind::Tooltip) {

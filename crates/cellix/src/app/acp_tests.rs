@@ -371,3 +371,116 @@ fn a_browser_comment_reaches_the_agent_without_submitting_the_persons_draft() {
         assert!(!log.contains("private draft") && !log.contains("token=sample"));
     }
 }
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
+fn the_acp_tab_sends_attached_files_and_lets_the_person_review_the_actual_edit() {
+    #[cfg(unix)]
+    for keep in [false, true] {
+        let (dir, mut app) = project();
+        let path = dir.path().join("notes.txt");
+        app.open(&path).unwrap();
+        let index = start(&mut app);
+        let hit = |app: &mut App, word: &str| {
+            let (x, y) = place_of(&screen(app), word);
+            press(app, x, y);
+        };
+        hit(&mut app, "+ File");
+        let (_, row) = place_of(&screen(&app), "+ File");
+        assert!(screen(&app).row_text(row).contains("notes.txt ×"));
+        hit(&mut app, "notes.txt ×");
+        assert!(!screen(&app).row_text(row).contains("notes.txt ×"));
+        assert!(
+            app.dock.sessions[index]
+                .acp
+                .as_ref()
+                .unwrap()
+                .context
+                .is_empty(),
+            "{}",
+            screen(&app).text()
+        );
+        hit(&mut app, "+ File");
+        send(&mut app, "edit notes");
+        until_shown(&mut app, "Always Allow");
+        let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+        assert!(tab.asked.as_deref().unwrap().ends_with("@notes.txt"));
+        assert!(tab.context.is_empty());
+        hit(&mut app, "Allow");
+        let grid = until_shown(&mut app, "Done.");
+        assert!(
+            grid.text().contains("+ edited by the fake agent"),
+            "{}",
+            grid.text()
+        );
+        hit(&mut app, if keep { "Keep" } else { "Discard" });
+        assert!(
+            screen(&app)
+                .text()
+                .contains(if keep { "Kept" } else { "Discarded" })
+        );
+        let wanted = if keep {
+            "remember the milk\nedited by the fake agent\n"
+        } else {
+            "remember the milk\n"
+        };
+        assert_eq!(fs::read_to_string(&path).unwrap(), wanted);
+    }
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
+fn the_acp_conversation_and_its_review_survive_a_view_leaving() {
+    #[cfg(unix)]
+    {
+        let (dir, mut app) = project();
+        let path = dir.path().join("notes.txt");
+        app.open(&path).unwrap();
+        start(&mut app);
+        send(&mut app, "edit notes");
+        let question = until_shown(&mut app, "Always Allow");
+        let (x, y) = place_of(&question, "Allow");
+        press(&mut app, x, y);
+        until_shown(&mut app, "Done.");
+        let other = app.add_view_sized((155, 42));
+        app.with_view(other, |app| app.view.direct_desktop = true);
+        app.remove_view(0);
+        let mut grid = Grid::new(1, 1, cellix_render::Style::default());
+        app.draw_view(other, &mut grid);
+        assert!(
+            grid.text().contains("edited by the fake agent"),
+            "{}",
+            grid.text()
+        );
+        for kind in [
+            cellix_render::RegionKind::Card,
+            cellix_render::RegionKind::Field,
+        ] {
+            assert!(
+                grid.regions().iter().any(|r| r.kind == kind),
+                "missing {kind:?}"
+            );
+        }
+        let (x, y) = place_of(&grid, "Discard");
+        assert_eq!(grid.cell(x, y).style.bg, app.view.theme.sidebar.bg);
+        let editor = app
+            .editors
+            .iter_mut()
+            .find(|e| e.buffer.path().is_some_and(|p| p.ends_with("notes.txt")))
+            .unwrap();
+        editor.set_all_text("unsaved work");
+        app.with_view(other, |app| press(app, x, y));
+        assert!(
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("edited by the fake agent")
+        );
+        assert!(
+            app.editors
+                .iter()
+                .any(|e| e.buffer.text() == "unsaved work")
+        );
+        app.draw_view(other, &mut grid);
+        assert!(grid.text().contains("Discard"), "{}", grid.text());
+    }
+}
