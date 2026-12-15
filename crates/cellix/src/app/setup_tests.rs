@@ -139,7 +139,7 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
     let (_dir, root) = project();
     let mut app = App::new(root.clone(), (150, 60));
     assert!(
-        app.measure.in_cells(),
+        app.view.measure.in_cells(),
         "the cell tier, where every row is text"
     );
     app.run(Command::SetupProjectHarness);
@@ -406,7 +406,7 @@ fn an_offered_proposal_opens_on_the_review_with_its_reasons() {
             _ => None,
         })
     };
-    let guess = crate::setup_page::guess_colour(&app.theme);
+    let guess = crate::setup_page::guess_colour(&app.view.theme);
     assert_eq!(
         colour_of("A guess: most recent"),
         Some(guess),
@@ -1727,12 +1727,12 @@ fn manage_harness_says_what_goes_on_now_and_the_one_press_next() {
     assert!(lead_row > now && lead_row < team, "{text}");
     // Start the lead is the page's one filled button.
     let (x, y) = place(&grid, "Start the lead]");
-    assert_eq!(grid.cell(x, y).style.fg, app.theme.button_text);
+    assert_eq!(grid.cell(x, y).style.fg, app.view.theme.button_text);
     for quiet in ["[Close]", "[Give to"] {
         let (x, y) = place(&grid, quiet);
         assert_ne!(
             grid.cell(x + 1, y).style.fg,
-            app.theme.button_text,
+            app.view.theme.button_text,
             "{quiet}"
         );
     }
@@ -1760,7 +1760,11 @@ fn manage_harness_says_what_goes_on_now_and_the_one_press_next() {
     }
     assert!(!text.contains("[Start the lead]"), "{text}");
     let (x, y) = place(&grid, "Give #1 to the lead]");
-    assert_eq!(grid.cell(x, y).style.fg, app.theme.button_text, "filled");
+    assert_eq!(
+        grid.cell(x, y).style.fg,
+        app.view.theme.button_text,
+        "filled"
+    );
     // Go to its tab brings the lead's tab to the front.
     app.dock.active = None;
     press(&mut app, "Go to its tab");
@@ -1855,7 +1859,7 @@ fn to_assigns_give_offers_the_harness_and_anyone_else() {
     // Its ▾: the harness's lead, new agents, the open tab.
     let (x, y) = on_row_after(&grid, "TO ASSIGN", "#1 Calibrate", "▾]");
     click(&mut app, (x, y));
-    let crate::app::Overlay::Menu(menu) = &app.overlay else {
+    let crate::app::Overlay::Menu(menu) = &app.view.overlay else {
         panic!("no menu:\n{}", screen(&app).text());
     };
     let labels = menu.labels();
@@ -1878,4 +1882,26 @@ fn to_assigns_give_offers_the_harness_and_anyone_else() {
         "{text}"
     );
     assert!(text.contains("[Give]"), "{text}");
+}
+
+#[test]
+fn the_project_objective_has_room_below_descenders() {
+    use cellix_render::{FontMeasure, RegionKind, UNIT};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let mut app = App::new(root, (90, 50));
+    app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+    app.run(Command::SetupProjectHarness);
+    typed(&mut app, "Reconcile the ledger");
+    let grid = screen(&app);
+    let (_, row) = place(&grid, "Reconcile the ledger");
+    let bounds = grid
+        .regions()
+        .iter()
+        .find(|r| r.kind == RegionKind::Field && r.bounds.y / UNIT == i32::from(row))
+        .expect("project objective")
+        .bounds;
+    // In a 50 px row a field shared with adjacent controls is only
+    // 39 px tall. The g in ledger then has 5 px left under it.
+    assert_eq!(bounds.h, UNIT);
 }

@@ -195,7 +195,118 @@ pub struct Card {
     pub resume: bool,
 }
 
+/// What a card for a workspace open in this window is made from: the `App`'s own, or what
+/// a workspace's server said of it in its `Summary`.
+pub struct Open<'a> {
+    pub root: &'a Path,
+    pub rows: Vec<crate::agents::Row>,
+    pub tile: crate::app::TileState,
+    pub branch: Option<&'a str>,
+    pub compass: &'a Compass,
+    /// How many of its sessions stopped with the machine.
+    pub stopped: usize,
+}
+
 impl Card {
+    /// A workspace open in this window: its name, folder and branch, its agents and what
+    /// each is doing as the Agents list says it, how Compass has it, and what it last did.
+    /// `index` is its place among the window's workspaces, and `here` whether the layer was
+    /// opened from it.
+    pub fn open(from: Open, index: usize, here: bool) -> Self {
+        use crate::app::TileState;
+        let since_words = |at: Instant| crate::inbox::age(at, Instant::now());
+        let root = from.root.to_path_buf();
+        let tops: Vec<&crate::agents::Row> =
+            from.rows.iter().filter(|r| r.parent.is_none()).collect();
+        let agents = tops
+            .iter()
+            .map(|row| {
+                // Hooks' words often start with the agent's own name, which the line says first.
+                let detail = (row.detail.strip_prefix(row.name.as_str()))
+                    .map_or(row.detail.as_str(), str::trim_start)
+                    .to_string();
+                let row = crate::agents::Row {
+                    detail,
+                    ..(*row).clone()
+                };
+                let words = match row.urgency {
+                    Urgency::NeedsYou if row.tells() && !row.detail.is_empty() => {
+                        row.detail.clone()
+                    }
+                    Urgency::NeedsYou => "needs you".to_string(),
+                    Urgency::Working if row.tells() => row.detail.clone(),
+                    Urgency::Working => "working".to_string(),
+                    Urgency::Done => match row.since {
+                        Some(at) if since_words(at) == "now" => "done just now".to_string(),
+                        Some(at) => format!("done {} ago", since_words(at)),
+                        None => "done".to_string(),
+                    },
+                    Urgency::Idle => "idle".to_string(),
+                };
+                AgentLine {
+                    name: row.name,
+                    urgency: row.urgency,
+                    words,
+                }
+            })
+            .collect();
+        let since = |urgency: Urgency| {
+            (tops.iter())
+                .filter(|r| r.urgency == urgency)
+                .filter_map(|r| r.since)
+                .min()
+        };
+        let tile = from.tile;
+        let state = match tile {
+            TileState::NeedsYou => State::Asking,
+            TileState::Working => State::Working,
+            TileState::Done(_) => State::Done,
+            TileState::Stopped(_) => State::Stopped,
+            TileState::Idle | TileState::Nothing => State::Idle,
+        };
+        let last = match tile {
+            TileState::NeedsYou => match since(Urgency::NeedsYou).map(since_words) {
+                Some(words) if words != "now" => format!("Waiting {words}"),
+                _ => "Waiting for you".to_string(),
+            },
+            TileState::Working => match since(Urgency::Working) {
+                Some(at) => format!("Working for {}", since_words(at)),
+                None => "Working".to_string(),
+            },
+            TileState::Done(at) => match since_words(at).as_str() {
+                "now" => "Finished just now".to_string(),
+                words => format!("Finished {words} ago"),
+            },
+            TileState::Stopped(n) => {
+                let what = if n == 1 { "session" } else { "sessions" };
+                format!("{n} {what} stopped with the machine")
+            }
+            TileState::Idle | TileState::Nothing => {
+                let commit = from.compass.project_of(&root).and_then(|p| p.last_commit);
+                match commit {
+                    Some(at) => format!(
+                        "Last commit {}",
+                        compass_view::when_words(at, crate::compass::now_ms())
+                    ),
+                    None if !tops.is_empty() => "Its agents are idle".to_string(),
+                    None => "Open, nothing running".to_string(),
+                }
+            }
+        };
+        Self {
+            name: compass_view::folder_name(&root),
+            place: tilde(&root, from.branch),
+            index: Some(index),
+            here,
+            state,
+            agents,
+            tracked: tracked(from.compass, &root),
+            last,
+            resume: from.stopped > 0,
+            root,
+        }
+    }
+
     /// A folder Cellix keeps on this machine that isn't open in this window: stopped with the
     /// machine, open in another Cellix, or open when the last one ended.
     pub fn away(root: &Path, activity: &Activity, compass: &Compass) -> Self {
@@ -717,7 +828,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
                 + room * 2.0
         }
     };
-    // A count: plain words for how many workspaces, a chip for what needs the person.
+    // Leave a gap after a count that calls for attention.
     let count_wide = |tab: Tab, count: &str| {
         let words = measure.width(count, note);
         match tab {
@@ -752,8 +863,6 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         ("Back".to_string(), false)
     };
     let y = area.y;
-    // Chips in the row: half a row tall, in its middle.
-    let (chip_top, chip_tall) = (0.24, 0.52);
     let mut at = f32::from(area.x) + if cells { 1.0 } else { 0.5 };
     for &tab in tabs {
         let named = named_all || tab == layer.tab;
@@ -810,30 +919,10 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         if let Some((count, tint)) = tab_count(tab, shown, theme) {
             let start = x + count_gap;
             let cell = start.ceil() as u16;
-            if tab == Tab::Workspaces || cells {
-                let shade = if tab == Tab::Workspaces { quiet } else { tint };
-                ink.words_at((start, cell, 0), &count, (shade, false, NOTE), last);
-            } else {
-                let wide = measure.width(&count, note);
-                if let Some(grid) = ink.grid.as_deref_mut() {
-                    let chip = Bounds::cells(start, f32::from(y) + chip_top, wide + 1.2, chip_tall);
-                    grid.panel(chip, 30, Some(mix(ground, tint, 0.16)), None);
-                    let style = Style {
-                        fg: tint,
-                        bg: ground,
-                        painted: true,
-                        ..theme.text
-                    };
-                    grid.put_str(cell, y, &count, style, last);
-                    grid.text_run(
-                        (start + 0.6, f32::from(y)),
-                        start + wide + 1.2,
-                        &count,
-                        (tint, false),
-                        note,
-                    );
-                }
-            }
+            // A short pill clipped the descender of “you”. Let the count
+            // use the whole row, keeping its attention colour.
+            let shade = if tab == Tab::Workspaces { quiet } else { tint };
+            ink.words_at((start, cell, 0), &count, (shade, false, NOTE), last);
         }
         ink.ground = saved;
         at += wide;
@@ -865,7 +954,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
             // It ends a column short of the sheet's edge, wherever its columns start, so its
             // words have the same air on both sides.
             let left = f32::from(area.right()) - 1.0 - wide;
-            back_chip(grid, (left, y, wide), fill, measure);
+            back_chip(grid, (left, y, wide), fill, measure, shown.desktop);
             let words_at = left + crate::measures::BUTTON_ROOM;
             let words_wide = measure.width(&back, button_font);
             let key_at = words_at + words_wide + BACK_KEY_GAP;
@@ -893,7 +982,13 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
 /// the middle of what's left of the row under that line, and no taller than keeps `LINE_AIR`
 /// from it and from the line under the row. Centred on the whole row it stood 7 px under the
 /// sheet's edge and 8 over the line.
-fn back_chip(grid: &mut Grid, (left, y, wide): (f32, u16, f32), fill: Rgb, measure: &dyn Measure) {
+fn back_chip(
+    grid: &mut Grid,
+    (left, y, wide): (f32, u16, f32),
+    fill: Rgb,
+    measure: &dyn Measure,
+    desktop: bool,
+) {
     let Some((_, row_px)) = measure.cell_pixels() else {
         crate::measures::bar_chip(grid, (left, y, wide), (22, fill), measure);
         return;
@@ -903,7 +998,10 @@ fn back_chip(grid: &mut Grid, (left, y, wide): (f32, u16, f32), fill: Rgb, measu
     let edge = crate::measures::line_pixels(measure);
     let clear = row - edge;
     let (share, _) = crate::measures::bar_chip_height(measure);
-    let high = (share * line).min(clear - 2.0 * crate::measures::LINE_AIR);
+    // At Desktop's 54 px row the Esc capital starts 7 px below the fill.
+    // Use the two spare pixels in a tall row while preserving both outer gaps.
+    let extra = if desktop { 2.0 } else { 0.0 };
+    let high = (share * line + extra).min(clear - 2.0 * crate::measures::LINE_AIR);
     let top = edge + (clear - high) / 2.0;
     // It's kept at its height in pixels (`inset`), standing in the middle of its bounds.
     let rows = high / line;
@@ -1391,6 +1489,8 @@ fn notification(
     (index, row): (usize, &Listed),
     now: Instant,
 ) {
+    use cellix_render::{RegionKind, region};
+    let start = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
     let theme = ink.theme;
     let item = &row.item;
     let on = ink.spot((x, r), (right - x, 2), Hit::Attend(index));
@@ -1501,6 +1601,24 @@ fn notification(
         }
     }
     ink.ground = saved;
+    if let Some((from, to)) = ink.rows(f32::from(r) - 0.12, f32::from(r) + 1.92)
+        && let Some(grid) = ink.grid.as_deref_mut()
+    {
+        let bounds = Bounds::cells(
+            f32::from(x) - 1.,
+            from,
+            f32::from(right - x) + 2.,
+            to - from,
+        );
+        grid.tag(
+            start,
+            RegionKind::ListRow,
+            bounds,
+            region::key(("inbox", index, &item.title)),
+            if on { region::HOVER } else { 0 },
+            Some(&item.title),
+        );
+    }
 }
 
 /// The list of workspaces to show notifications from, under its chip, over the rows.
@@ -1529,9 +1647,12 @@ fn chooser(ink: &mut Ink, (x, r): (f32, u16), layer: &Layer, rows: &[Listed]) {
     let h = items.len() as u16;
     let ground = theme.popup;
     if !ink.cells() {
+        // Match the top offset at the bottom so a long notification on the
+        // next row still clears the menu's edge.
+        let top = f32::from(r) + 0.08;
         ink.panel(
             (f32::from(left), f32::from(w)),
-            (f32::from(r) + 0.08, f32::from(r + h) + 0.3),
+            (top, top + f32::from(h)),
             (18, Some(ground), Some(theme.popup_border)),
         );
     }

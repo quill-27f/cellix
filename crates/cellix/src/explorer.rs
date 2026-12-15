@@ -283,6 +283,8 @@ impl Explorer {
             if y >= area.bottom() {
                 break;
             }
+            use cellix_render::{RegionKind, region};
+            let start = grid.painted_so_far();
             let selected = self.is_chosen(self.top + row);
             let hovered = hover.is_some_and(|h| h.1 == y && area.contains(h.0, h.1));
             let line = Rect::new(area.x, y, area.w, 1);
@@ -384,6 +386,21 @@ impl Explorer {
                     ..cell
                 });
             }
+            let state = if selected {
+                region::SELECTED
+            } else if hovered {
+                region::HOVER
+            } else {
+                0
+            };
+            grid.tag(
+                start,
+                RegionKind::ListRow,
+                Bounds::inset(line, 0.4, 0.055),
+                region::key(("explorer", &entry.path)),
+                state,
+                Some(&entry.name),
+            );
         }
     }
 }

@@ -1,0 +1,357 @@
+//! Connections: a `Pipe` in memory, for the server and a client in one process and for
+//! tests, and a `Stream` over a socket or a child's stdio. Both go through the real codec.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::marker::PhantomData;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::{ClientConn, Conn, Incoming, Message, ServerConn, read, write, write_bytes};
+
+/// Reads the message a frame holds, and the bytes after it if it wants them. A message this
+/// side can't read stands as `Unknown`.
+fn next_message<In: Message>(r: &mut impl Read) -> io::Result<In> {
+    loop {
+        let payload = match read(r)? {
+            Incoming::Msg(payload) => payload,
+            // Bytes no header asked for: passed over.
+            Incoming::Bytes(_) => continue,
+        };
+        let mut msg: In = crate::decode(&payload).unwrap_or_else(|_| In::unknown());
+        if msg.wants_bytes() {
+            match read(r)? {
+                Incoming::Bytes(bytes) => msg.attach(bytes),
+                Incoming::Msg(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "a header's bytes didn't follow it",
+                    ));
+                }
+            }
+        }
+        return Ok(msg);
+    }
+}
+
+/// Writes `msg` and the bytes that go after it.
+fn put<Out: Message>(w: &mut impl Write, msg: &Out, deflate: bool) -> io::Result<()> {
+    let mut out = Vec::new();
+    write(&mut out, msg, deflate)?;
+    if let Some(bytes) = msg.trailing() {
+        write_bytes(&mut out, bytes)?;
+    }
+    w.write_all(&out)?;
+    w.flush()
+}
+
+/// One direction of a pipe: what's been written and not yet read.
+#[derive(Default)]
+struct Half {
+    bytes: Vec<u8>,
+    /// How much of `bytes` has been read.
+    at: usize,
+    writer_gone: bool,
+    reader_gone: bool,
+}
+
+/// One end of a pipe.
+struct PipeEnd<Out, In> {
+    out: Arc<Mutex<Half>>,
+    inp: Arc<Mutex<Half>>,
+    deflate: bool,
+    kinds: PhantomData<fn(Out) -> In>,
+}
+
+impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
+    fn set_deflate(&mut self, deflate: bool) {
+        self.deflate = deflate;
+    }
+
+    fn send(&mut self, msg: &Out) -> io::Result<()> {
+        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        if out.reader_gone {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        put(&mut out.bytes, msg, self.deflate)
+    }
+
+    fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        if out.reader_gone {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        write_bytes(&mut out.bytes, bytes).map(|_| ())
+    }
+
+    fn try_recv(&mut self) -> Option<In> {
+        let mut inp = self.inp.lock().unwrap_or_else(|e| e.into_inner());
+        let at = inp.at;
+        let mut rest = &inp.bytes[at..];
+        let before = rest.len();
+        // Whole frames only are ever written, so what doesn't read is nothing yet.
+        let msg = next_message::<In>(&mut rest).ok()?;
+        inp.at += before - rest.len();
+        if inp.at == inp.bytes.len() {
+            inp.bytes.clear();
+            inp.at = 0;
+        }
+        Some(msg)
+    }
+
+    fn closed(&self) -> bool {
+        let inp = self.inp.lock().unwrap_or_else(|e| e.into_inner());
+        inp.writer_gone && inp.at == inp.bytes.len()
+    }
+}
+
+impl<Out, In> Drop for PipeEnd<Out, In> {
+    fn drop(&mut self) {
+        self.out
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .writer_gone = true;
+        self.inp
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reader_gone = true;
+    }
+}
+
+/// A connection in memory: the server and a client in one process, every message encoded
+/// and decoded as on a socket.
+pub struct Pipe;
+
+impl Pipe {
+    /// The server's end and the client's, as on a local link.
+    pub fn pair() -> (ServerConn, ClientConn) {
+        Self::pair_deflating(false)
+    }
+
+    /// The same, deflating long messages as a remote link does.
+    pub fn pair_deflating(deflate: bool) -> (ServerConn, ClientConn) {
+        let down = Arc::new(Mutex::new(Half::default()));
+        let up = Arc::new(Mutex::new(Half::default()));
+        let server = PipeEnd {
+            out: down.clone(),
+            inp: up.clone(),
+            deflate,
+            kinds: PhantomData,
+        };
+        let client = PipeEnd {
+            out: up,
+            inp: down,
+            deflate,
+            kinds: PhantomData,
+        };
+        (Box::new(server), Box::new(client))
+    }
+}
+
+/// How a stream is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamOptions {
+    /// Deflate messages of `frame::DEFLATE_FROM` bytes or more: on a remote link.
+    pub deflate: bool,
+    /// Each frame as one line of base64 (`armor`), both ways: on a terminal's console.
+    pub armor: bool,
+}
+
+/// A connection over a byte stream: a socket's two halves, or a child's stdout and stdin.
+/// A thread reads and decodes; `try_recv` takes what it has read.
+pub struct Stream<Out, In> {
+    writer: Box<dyn Write + Send>,
+    messages: Receiver<Option<In>>,
+    ended: bool,
+    options: StreamOptions,
+    kinds: PhantomData<fn(Out)>,
+}
+
+impl<Out: Message, In: Message> Stream<Out, In> {
+    pub fn new(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+        options: StreamOptions,
+    ) -> Self {
+        Self::waking(reader, writer, options, || {})
+    }
+
+    /// The same, calling `wake` from the reading thread after each message comes and when
+    /// the stream ends, for a loop that sleeps until there's something to do.
+    pub fn waking(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+        options: StreamOptions,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
+        let (sender, messages) = mpsc::channel();
+        let armored = options.armor;
+        std::thread::spawn(move || {
+            let mut reader: Box<dyn Read> = if armored {
+                Box::new(armor::Reader::new(BufReader::new(reader)))
+            } else {
+                Box::new(BufReader::new(reader))
+            };
+            while let Ok(msg) = next_message::<In>(&mut reader) {
+                if sender.send(Some(msg)).is_err() {
+                    return;
+                }
+                wake();
+            }
+            let _ = sender.send(None);
+            wake();
+        });
+        let writer: Box<dyn Write + Send> = if armored {
+            Box::new(armor::Writer::new(writer))
+        } else {
+            Box::new(writer)
+        };
+        Self {
+            writer,
+            messages,
+            ended: false,
+            options,
+            kinds: PhantomData,
+        }
+    }
+
+    /// Deflates long messages from the next one on, or stops: a server learns a client's
+    /// link is remote only from its `Hello`.
+    pub fn set_deflate(&mut self, deflate: bool) {
+        self.options.deflate = deflate;
+    }
+
+    /// Waits up to `wait` for the next message: for the handshake.
+    pub fn recv_timeout(&mut self, wait: Duration) -> Option<In> {
+        if self.ended {
+            return None;
+        }
+        match self.messages.recv_timeout(wait) {
+            Ok(Some(msg)) => Some(msg),
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+                self.ended = true;
+                None
+            }
+            Err(RecvTimeoutError::Timeout) => None,
+        }
+    }
+}
+
+impl<Out: Message, In: Message> Conn<Out, In> for Stream<Out, In> {
+    fn set_deflate(&mut self, deflate: bool) {
+        Stream::set_deflate(self, deflate);
+    }
+
+    fn send(&mut self, msg: &Out) -> io::Result<()> {
+        put(&mut self.writer, msg, self.options.deflate)
+    }
+
+    fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        write_bytes(&mut self.writer, bytes)?;
+        self.writer.flush()
+    }
+
+    fn try_recv(&mut self) -> Option<In> {
+        if self.ended {
+            return None;
+        }
+        match self.messages.try_recv() {
+            Ok(Some(msg)) => Some(msg),
+            Ok(None) | Err(TryRecvError::Disconnected) => {
+                self.ended = true;
+                None
+            }
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+
+    fn closed(&self) -> bool {
+        self.ended
+    }
+}
+
+/// Frames as lines of text, for a terminal's console (Vitrine's): each frame is one line,
+/// `PREFIX` and its bytes in base64, a third larger and never mistaken for a control
+/// sequence. Lines without the prefix, such as a shell's own words before the stream starts,
+/// are passed over.
+pub mod armor {
+    use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    /// What every armored line starts with.
+    pub const PREFIX: &str = "cx1:";
+
+    /// One frame's bytes as a line.
+    pub fn wrap(frame: &[u8]) -> Vec<u8> {
+        let mut line = PREFIX.as_bytes().to_vec();
+        line.extend(STANDARD.encode(frame).as_bytes());
+        line.push(b'\n');
+        line
+    }
+
+    /// The frame's bytes a line holds, or none where it isn't an armored line.
+    pub fn unwrap(line: &[u8]) -> Option<Vec<u8>> {
+        let line = line.trim_ascii();
+        let body = line.strip_prefix(PREFIX.as_bytes())?;
+        STANDARD.decode(body).ok()
+    }
+
+    /// Writes each `write` it's given as one line: give it whole frames, as `write_frame` does.
+    pub struct Writer<W> {
+        inner: W,
+    }
+
+    impl<W: Write> Writer<W> {
+        pub fn new(inner: W) -> Self {
+            Self { inner }
+        }
+    }
+
+    impl<W: Write> Write for Writer<W> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.inner.write_all(&wrap(buf))?;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    /// Reads the frames' bytes armored lines hold, as if they had come plain.
+    pub struct Reader<R> {
+        inner: R,
+        held: Vec<u8>,
+        at: usize,
+    }
+
+    impl<R: BufRead> Reader<R> {
+        pub fn new(inner: R) -> Self {
+            Self {
+                inner,
+                held: Vec::new(),
+                at: 0,
+            }
+        }
+    }
+
+    impl<R: BufRead> Read for Reader<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            while self.at == self.held.len() {
+                let mut line = Vec::new();
+                if self.inner.read_until(b'\n', &mut line)? == 0 {
+                    return Ok(0);
+                }
+                if let Some(bytes) = unwrap(&line) {
+                    self.held = bytes;
+                    self.at = 0;
+                }
+            }
+            let n = buf.len().min(self.held.len() - self.at);
+            buf[..n].copy_from_slice(&self.held[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+}

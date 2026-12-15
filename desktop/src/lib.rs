@@ -196,6 +196,8 @@ pub struct Library {
     pub notify: bool,
     #[serde(default)]
     pub disable_updates: bool,
+    /// Older libraries and new profiles both draw workspaces directly.
+    pub terminal_workspaces: bool,
     pub spaces: Vec<String>,
     pub bookmarks: Vec<Bookmark>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

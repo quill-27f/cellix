@@ -65,7 +65,7 @@ impl App {
             return Some(GiveDefault {
                 to: GiveTo::Lead,
                 label: "Give to the lead".into(),
-                icon: Some((Icon::Harness, self.theme.text.fg)),
+                icon: Some((Icon::Harness, self.view.theme.text.fg)),
             });
         }
         let (program, name) = self.default_giver()?;
@@ -79,7 +79,7 @@ impl App {
         Some(GiveDefault {
             to,
             label: format!("Give to {name}"),
-            icon: Some(crate::agents::mark(&like, &self.theme)),
+            icon: Some(crate::agents::mark(&like, &self.view.theme)),
         })
     }
 
@@ -109,7 +109,7 @@ impl App {
     /// installed; and, with a harness approved, its lead, which picks the role, and each role
     /// of its own with whether its tab is free.
     pub(super) fn give_items(&self, giving: &Giving) -> Vec<MenuItem> {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let mut items = Vec::new();
         let tabs: Vec<usize> = (0..self.dock.sessions.len())
             .filter(|i| {
@@ -225,17 +225,13 @@ impl App {
     /// What Give came to, where it was pressed: under To assign on Manage harness, else on
     /// the status bar.
     fn say_given(&mut self, said: String, problem: bool) {
-        let quiet = self.overlay_is_none();
+        let quiet = self.nothing_over();
         match &mut self.setup_page {
             Some(page) if page.manage.is_some() && quiet => {
                 page.work_note = Some((said, problem));
             }
             _ => self.say(said),
         }
-    }
-
-    fn overlay_is_none(&self) -> bool {
-        matches!(self.overlay, Overlay::None)
     }
 
     /// The giving, without the saying: a to-do from a recommendation first where that's what's
@@ -329,7 +325,7 @@ impl App {
                 crate::harness_revisions::pin(&root, id, &summary.revision)
                     .map_err(|e| format!("Not given to the harness: {e}."))?;
             }
-            self.overlay = Overlay::None;
+            self.view.overlay = Overlay::None;
             let managing = self
                 .setup_page
                 .as_ref()

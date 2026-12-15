@@ -66,7 +66,7 @@ fn moves_on(event: &Event) -> bool {
 impl App {
     /// Whatever shows this app keeps the blink's time from now on: the terminal's loop.
     pub fn keep_blink_time(&mut self) {
-        self.blink.live = true;
+        self.view.blink.live = true;
     }
 
     /// The terminal said whether Cellix's window is in front. Behind another, the caret stays
@@ -74,7 +74,7 @@ impl App {
     /// the side pane with the keys is told it lost them, and has them again, as VS Code's
     /// terminal tells one.
     pub fn set_window_focused(&mut self, focused: bool) {
-        self.blink.focused = focused;
+        self.view.blink.focused = focused;
         if focused {
             self.restart_blink();
         }
@@ -83,31 +83,33 @@ impl App {
 
     /// Whether the terminal says Cellix's window is in front; without word from it, it is.
     pub(super) fn window_focused(&self) -> bool {
-        self.blink.focused
+        self.view.blink.focused
     }
 
     /// The time the blink goes by, where it's kept.
     fn blink_clock(&self) -> Option<Instant> {
         #[cfg(test)]
-        if let Some(now) = self.blink.now {
+        if let Some(now) = self.view.blink.now {
             return Some(now);
         }
-        self.blink.live.then(Instant::now)
+        self.view.blink.live.then(Instant::now)
     }
 
     /// Whether the caret blinks now: Settings' Cursor blinking, the window in front, and not
     /// inside Claude Code's pane.
     fn caret_blinks(&self) -> bool {
         self.settings.cursor_blink != Some(false)
-            && self.blink.focused
-            && !self.in_pane
-            && self.blink_clock().is_some()
+            && self.view.blink.focused
+            && !self.view.in_pane
+            // The server leaves the caret visible and tells the client
+            // whether its own clock should blink this cursor.
+            && (self.view.steady || self.blink_clock().is_some())
     }
 
     /// Shows the caret and starts its blink over.
     pub(crate) fn restart_blink(&self) {
         if let Some(now) = self.blink_clock() {
-            self.blink.since.set(now);
+            self.view.blink.since.set(now);
         }
     }
 
@@ -123,7 +125,7 @@ impl App {
         let Some(now) = self.blink_clock() else {
             return true;
         };
-        let into = now.saturating_duration_since(self.blink.since.get());
+        let into = now.saturating_duration_since(self.view.blink.since.get());
         (into.as_millis() / BLINK.as_millis()).is_multiple_of(2)
     }
 
@@ -131,11 +133,11 @@ impl App {
     /// nothing on it blinks, on the cell tier, whose terminal blinks its own cursor, and
     /// while the caret doesn't blink.
     pub fn next_blink(&self, grid: &Grid) -> Option<Instant> {
-        if !grid.blinks() || self.measure.in_cells() || !self.caret_blinks() {
+        if !grid.blinks() || self.view.measure.in_cells() || !self.caret_blinks() {
             return None;
         }
         let now = self.blink_clock()?;
-        let since = self.blink.since.get();
+        let since = self.view.blink.since.get();
         let halves = now.saturating_duration_since(since).as_millis() / BLINK.as_millis();
         let next = u32::try_from(halves + 1).unwrap_or(u32::MAX);
         Some(since + BLINK * next)
@@ -158,7 +160,7 @@ impl App {
             .collect();
         let caret = grid.cursor.is_some() || grid.caret.is_some();
         grid.cursor_blinks = on;
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             if let Some(cursor) = cursors.last().filter(|_| !caret) {
                 let (x, y) = cursor.at;
                 grid.put_str(x, y, &cursor.off.symbol, cursor.off.style, x + 1);
@@ -177,11 +179,11 @@ impl App {
             cursor.at.hash(&mut hasher);
         }
         let place = hasher.finish();
-        if place != self.blink.place.get() {
-            self.blink.place.set(place);
+        if place != self.view.blink.place.get() {
+            self.view.blink.place.set(place);
             self.restart_blink();
         }
-        if on && !self.measure.in_cells() && !self.blink_shown() {
+        if on && !self.view.measure.in_cells() && !self.blink_shown() {
             grid.blink_to(false);
         }
     }

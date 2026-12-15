@@ -330,9 +330,9 @@ fn a_reviewers_notes_tint_keeps_its_air_at_its_ends_and_wraps_flush() {
                 } if cells(*y).floor() == row && cells(*x) > left - 0.05 && cells(*x) < right => {
                     let start = text.chars().take_while(|c| c.is_whitespace()).count();
                     let lead: String = text.chars().take(start).collect();
-                    let x = cells(*x) + app.measure.width(&lead, *font);
+                    let x = cells(*x) + app.view.measure.width(&lead, *font);
                     let shown = text.trim();
-                    Some((x, x + app.measure.width(shown, *font)))
+                    Some((x, x + app.view.measure.width(shown, *font)))
                 }
                 _ => None,
             })

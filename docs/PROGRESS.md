@@ -4171,6 +4171,71 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 - `the_mod_passes_its_own_tests_in_claude_code`: not reproduced (load 26, six at once); a run that fails with test failures still fails at once, only a `claude` that never ran the tests is asked again, up to three times.
 - Unverified: none of these four reproduced a failure, so the causes for the Desktop and mod tests are not confirmed; full verify not run on this tree.
 
+## 2026-12-14 · cellix-wire's types: the server and its clients' protocol (to-do #79, chunk A step 1)
+
+- New crate `crates/cellix-wire` with every type the plan pins (`docs/plans/server-client.md`, Appendix A, now committed): `Hello`/`Welcome`/`Refused`, `ClientMsg`, `ServerMsg`, `Display`, `Input`, `Paste`, `Chrome`, `WireCommand`, `Summary` and its parts, `Frame`, `ScrollHint`, `CellRun`, `PaintEdit`, `GridMeta`, `BitmapHead`; framing (`[kind][u32 BE length][payload]`, `m`/`z`/`b`, unknown kinds passed over, 64 MiB cap, deflate from 1 KiB); `Conn`, `Pipe` (in memory, through the real codec), `Stream` (a reading thread over a socket or a child's stdio, optionally `armor`ed as one base64 line a frame for a console); `ledger::Sent`/`Held` for pictures. `grid::encode`/`apply` are declared and come in step 2.
+- Added beyond the plan's lists, for the other chunks: `ClientMsg::Hello` and `Redraw`, `ServerMsg::Welcome`, `Refused`, `Workspace(WorkspaceAsk)` (what the App asks of the terminal client's workspaces) and `Display(DisplayChange)` (smooth scrolling, row height, interface size changed); more `WireCommand`s (`Say`, `ShowAgent`, `Attend`, `Dismiss`, `Answer`, `ReviveAll`…); `StatusRoom::tail` is an `Option`; `Frame::regions` is left for chunk E to add.
+- A message a newer peer added, with data, reads as `Unknown` (MessagePack keeps a variant as a map of its name, which serde can't pass over, so `decode` reads it again by its bare name); a connection takes a message it can't read at all as `Unknown` and carries on.
+- `cellix-render` gains a `serde` feature (a bitmap goes by id, without its pixels), `GridParts`, `Grid::to_parts`/`into_parts`/`from_parts`, and `band_key`/`row_key`, moved from `cellix-term`, which re-exports them.
+- Tests: `crates/cellix-wire/tests/codec.rs` (every message through a pipe and a stream, plain, deflated and armored; a newer peer's message, shape and reason; a grid's parts crossing the wire equal field for field). The plan's ledger tests come with steps 2–4.
+- Next: encode/apply with scroll hints and paint edits, the bitmap ledger's test, the golden encoding, `wire_sizes`.
+
+## 2026-12-14 · Views in the App, step 1: each window's state moved into `View` (to-do #78, B1)
+
+- The server plan's state split (docs/plans/server-client.md §3.2): the 66 fields that describe one window rather than the workspace (its size, measure and theme, the pointer and hover, gestures under way, the overlay and completions it opened, the sidebar's arrangement, the wheel and blink, what the client's chrome asks of the status bar, the hand-offs back to its terminal, and where its last press landed) moved from `App` into `app/view.rs::View`, reached as `app.view.<field>`. Everything else stays on `App` and is shared.
+- Mechanical: `self.<field>` inside `impl App` and `app.<field>` everywhere became `self.view.<field>` / `app.view.<field>`, by a script that skipped comments and literals; the compiler found the rest (chains split over lines, `spaces.app()`, the snapshot example). No behaviour changes; there is still one view.
+- Tests: none new; every existing test passes unchanged except for the field paths. Next: the pinned view methods (`add_view`, `with_view`, `draw_view`…) once `cellix-wire`'s types land, `Overlay::Confirm` to a shared `App::asking`, the sizing gate, two-entry width caches and the four two-view tests.
+
+## 2026-12-14 · cellix-wire's frames: encode, apply, scroll hints and the picture ledger (to-do #79, chunk A steps 2–3)
+
+- `grid::encode` takes the change from the last grid sent to the next: runs of changed cells with a style table, the paint list as kept front and back with the middle put (each item decoded alone, an unknown kind standing as an empty `Strips` so places still count), and the grid's other parts only when they changed. `grid::apply` makes the client's grid equal, field for field, and refuses a frame that doesn't fit before changing anything. `grid::Sender` (per client, on the server) numbers frames and sends nothing when nothing changed; `grid::Mirror` (the client) checks each frame's base.
+- A scroll hint moves the base's cells in the area first, its columns only (`grid::shift`, so a sidebar isn't sent again, where the plan said `Grid::scroll_rows`, which moves the whole width; the plan is corrected), and its paint that starts in the area (`Grid::scroll_paint`, new in cellix-render, keeping runs kept to rows on what's left of them). Three lines of a file scrolled beside a sidebar send only the three new rows.
+- Pictures: `ledger::Sent::name` gives the headers and bytes of pictures a frame names that the client lacks (deflated over a remote link) and, past the budget, the oldest it doesn't name to forget; `Held` keeps them and gives the frames' images their pixels. Steps 2 and 3 are one commit, since the ledger's types and code came with step 1.
+- `Display::cell` and `rows_tall` say what the lead pinned: the grid's own cell after Interface size and Row height, and the exact ratio used, from which the server's type row is worked out.
+- Tests (`crates/cellix-wire/tests/frames.rs`): `a_client_grid_equals_the_server_grid_after_every_frame` (60 seeded runs of 80 random edits: text with wide and combining letters, every paint kind, pictures under a small budget, every meta field, scrolls true and false, resizes, the client asking for a whole frame; it counts that scrolls, whole frames and paint were all tried), `a_scroll_sends_only_the_rows_that_came_into_view`, `a_picture_crosses_once_per_client`, and a refused frame and a missing picture.
+- Asked for by the terminal client (chunk C) and approved, `MINOR` 1: `ServerMsg::View(ViewFacts)` (the status bar's paint range and items, the Agents layout's rail and session, whether an overlay is open, what's settling), sent before the frame it goes with when it changed; `Summary::context` and `changes`; `WireCommand::Run` (a command by name), `Quit`, `OpenWorkspace`, the three project-harness commands, `StartAgent`, `ClearFinished`, `CloseWorkspace`, `KeepKeysInFile`. Every new field has `#[serde(default)]`. `Summary::status` stays.
+- Next: the golden encoding and `wire_sizes`.
+
+## 2026-12-14 · Several windows on one workspace (#78, B1 steps 0 and 2)
+
+- Added the view API in `app/view.rs` from §7.2 of the server plan. Each window has its own layout, measure, theme, menus and clipboard. The client animates a steady frame. The workspace summary reports the same context usage and Git changes as the local bar and Agents column.
+- The last window to type, paste or press sizes the side pane's programs. The other windows draw the same sessions clipped to their panes.
+- Moved workspace confirmations to `App::asking`. All windows see the question, and the first answer closes it everywhere. The dialog tests now check the shared question and answer through input events. Checking the old overlay alone would have missed a dialog that stayed open.
+- The four tests in §6.2 cover two sizes sharing edits, separate menus, a shared Save question and the size of a real shell. A fifth tests that pasting while Save is open leaves the other window's palette intact.
+- Reviewed six tour scenes covering the Explorer menu and Save, Quit, Delete and Discard questions. Two identical captures of `06-menu-explorer` showed that the air checker mistook the tops of the letters in GET STARTED for a line. Accepted that finding for this scene alone.
+- Still to verify with the server and client are the Agents column, quit result and a gesture aimed at a tab that another window closed. Next are two-entry caches for pages, comment rows and the minimap.
+
+## 2026-12-14 · Reuse two window widths (#78, B1 step 3)
+
+- Pages, comment lists and minimaps keep two layouts. Minimap keys also include the sheet colour. Page refreshes and newly available syntax colours invalidate both affected entries.
+- Two App tests alternate widths on the cell and pixel tiers. The comment test counts layouts. The Markdown test checks that each view reuses its rows and minimap until an edit, then rebuilds both.
+- The tour measured 6 px above the capitals inside the Comments filters in both the dock and side pane. Raised the top of those outlines by 0.06 rows while keeping the foot in place.
+- Different font measurements and changes of page appearance can still trigger layout. Live client coverage waits for the server. Next are the golden wire encoding, scroll validation and frame measurements.
+
+## 2026-12-14 · Check the protocol encoding and validate scroll frames (#79, A step 4)
+
+- Recorded a new protocol 1.1 fixture with a greeting, key, summary, view facts, bitmap and two frames. The tests compare the encoded bytes and reconstruct the grid. They also read a newer message and the next known one on the same stream, and keep the position of an unknown paint item.
+- The scroll regression reproduced a client accepting a frame that retained paint lost in the scroll. The client now checks the shifted grid before committing it. Invalid front, back and combined ranges leave the grid and sequence intact and a valid retry succeeds. This adds a temporary grid copy on scrolled frames.
+- Added `Stream::set_deflate` and `ViewFacts::transfer`. The latter defaults to false for an older peer. Tests cover changing compression and both forms of the transfer field.
+- Server integration remains to be tested. Next is measuring the wire against terminal tiles on the same grids.
+
+## 2026-12-14 · Measure grid frames against terminal tiles (#79, A step 5)
+
+- `crates/cellix/examples/wire_sizes.rs` drives the App and compares the same grids over the local wire, the deflated remote wire and the pixel backend with Unicode placeholders. Both wire streams must reconstruct every grid. `CELLIX_WIRE_FIXTURES` writes a session and a whole frame per step for client tests. B1 already added the wire dependency.
+- This worktree at 113 × 29 cells of 17 × 37 px produced the following byte counts.
+
+  | Step | Local | Remote | Tiles |
+  |---|---:|---:|---:|
+  | First frame | 25,229 | 3,310 | 285,793 |
+  | Caret right | 648 | 648 | 35,874 |
+  | Type a letter of `let` | 3,563–6,434 | 1,182–1,482 | 54,462–125,311 |
+  | Wheel in code | 938–1,292 | 460–992 | 49,597–66,608 |
+  | Open README with a picture | 4,073,751 | 125,833 | 331,009 |
+  | Wheel on the page | 642–5,762 | 642–1,489 | 56,802–76,510 |
+  | Idle after Review | 0 | 0 | 0 |
+
+- The first redraw after opening code changed one paint item (246 bytes). A steady grid sends nothing, tested on both links. The picture went once. A typed letter still misses the 1 KB remote target, with 13–33 changed cell runs and 14–37 replacement paint items.
+- Unmeasured are direct placement, live SSH latency, terminal-browser and LaTeX. Next is B2, starting with the workspace server core.
 ## 2026-12-14 · Fan-out's plan and Run as fitted to Now and Give
 
 Merging release/0.37.0 (harness-fanout, acp, setup-words, parallel agents) into the Now and
@@ -4226,6 +4291,30 @@ given out, which Doing then lists one after the other.
 - macOS CI failed in `the_folder_finder_creates_a_folder_a_typed_path_names`: its temporary folder is long, and New Workspace's note "Makes <path>" was cut from the left as a whole, so "Makes" went first. A note that names a path after its words now keeps the words and cuts only the path; the test accepts the whole path or a left-cut one, as long as "Makes" stays.
 - Desktop's `askpass_ignores_wrong_token_then_redeems_only_once` failed there on its last line, which connected to the closed listener's port expecting a refusal: another test's listener had been given that port. `serve` owns the listener and its thread has returned (`t.join()`), which is what proves the secret is redeemed once; the connect is gone, with a comment saying why.
 
+## 2026-12-14 · Merge the 0.37.0 release into the server branch
+
+- Integrated `main` at `8445daa3`. The new Give, handoff, plan and to-do controls use the active window's view. A pending assignment stays with the workspace. The wire crate now follows the released workspace version.
+- Preserved every release ledger entry, including six Desktop entries, and appended the 16 server and view entries. Kept the New Workspace path note and the PTY suite's per-test home directories.
+- Live multi-client rendering still awaits B2 and C. Next is the workspace server core.
+
+## 2026-12-14 · Give the selected to-do priority room and keep the caret in the dialog
+
+- The merge tour showed the ring touching the tail of “High”. On a 50 px row the ring was 25.4 px tall for a 37 px line. The selected segment now reaches the normal control height. Clear the editor's caret before drawing the form so only a focused field can place one.
+- Extended the priority and keyboard deletion tests. Both failed on the old form. Reviewed the dark, light, narrow, scrolling, heading and deletion scenes. The air baseline records only reviewed overlaps from the minimap, background content behind menus and dialogs, and the narrow dialog corners. Removed the old priority findings.
+- Real terminal windows remain unchecked. Next is the workspace server core.
+
+## 2026-12-14 · One workspace core for multiple clients (#78, B2 step 1)
+
+- Connected the server core to the real views, frame sender and bitmap ledger. It drains route requests, polls and ticks the workspace, relays per-window messages and limits each client's outstanding frames independently. The greeting sets compression and sends all display settings before drawing.
+- OpenFile resolves relative names in the workspace. Ctrl+Q, palette Quit and a quit request let just that client go when another remains. A last client sees the save question and receives its quit result before goodbye.
+- All 13 focused tests passed through the server and its input adapter. The idle inbox test first caught summaries sent just because an item got older. Comparing at the previous send time stopped those updates.
+- The tests use in-process connections. Next is the headless loop and signal handling, followed by the socket route, stdio bridge and process tests.
+
+## 2026-12-14 · Run the workspace without a terminal (#78, B2 step 2)
+
+- Added the headless wake pipe and loop. It creates the workspace on demand and writes state on SIGTERM, SIGINT, shutdown or route loss. The signal handler only sets a flag and wakes the loop.
+- The 15 focused server tests passed. An isolated child edited a file over a socket pair and received SIGTERM. Its client saw Bye, its state held the edit and the file stayed unchanged. A stand-in language server survived until the ten-minute threshold, exited and restarted on reattachment.
+- The real folder socket and process launch come next. This step has no new CLI entry point.
 ## 2026-12-14 · Desktop: a kept local workspace whose session ended reopens without asking
 
 - The person's report on 0.37.0: after Keep Running, adpilot came back asking to Reopen folder. Cause: Keep Running saves every open workspace with its session identity, and the next launch rejoins each by it. adpilot had nothing running (no session hosts), so after the quit its broker had nothing to keep and stopped on its own two seconds later (`route::serve`'s `IDLE`); at the next launch `--desktop-attach` found no broker, the CLI answered `missing`, and the pane stopped at "Original session ended · Reopen folder". The cellix tab came back because an agent was running in it. The processes here agree: Desktop started 20:48:36 and rejoined cellix at 20:48:37, while adpilot's broker started 20:50:04 with a `--desktop` client, the person's press of Reopen folder. Not new in 0.37.0: 0.36.0's restore was the same.
@@ -4243,3 +4332,217 @@ given out, which Doing then lists one after the other.
 ## 2026-12-14 · Cellix 0.37.1
 
 - Released with the two Keep Running reopen fixes the person hit on 0.37.0 (both older than 0.37.0): a kept Vitrine workspace reopens through its console, and a kept local workspace whose broker ended opens its folder again by itself. Built and released from the Mac as 0.37.0 was; no Windows archives.
+
+## 2026-12-14 · Merge the 0.37.1 Keep Running fixes into the server branch
+
+- Merged `main` at `9a17c8ae` after B2 step 2. Desktop retains both reopening paths and their tests. The ledger keeps all 1,717 release entries and the 29 server and view entries. The wire crate follows the workspace version.
+- The previous step's first full run timed out waiting for exit in `agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations` under load. It passed unchanged in isolation and on the full rerun.
+- A real Vitrine guest and packaged Desktop remain unchecked. Next is the workspace socket and `cellix serve`.
+
+## 2026-12-14 · Serve workspace views on the folder socket (#78, B2 step 3)
+
+- Added `cellix serve` and retained `workspace-broker` as an alias. The first client loads the workspace and attaches its App to its own route. The route checks the peer user and passes on any buffered bytes after `view 1`. Its protocol 2 permits protocol 1 discovery. Replacing an old broker requires confirming its protocol. An upgraded server gets a chance to write state before SIGTERM.
+- Two socket tests passed in debug and release. A separate `cellix open` changed the view, passive discovery returned its identity and an old editing window was refused. The existing macOS launchd test now finds the process by its new invocation. Its checks of the job and cleanup are unchanged and passed.
+- Time to Welcome on this Mac in release was 952 ms on the first process, 69 ms on the next and 117 ms for the alias. Only the warm starts met the 150 ms goal. The first debug launch took 2.29 s, with 2.21 s before main in a temporary trace. Linux peer credentials and replacement of a deleted executable await CI.
+- The Keep Running smoke test failed in verify and alone. It launched the built CLI first and reopened with the installed CLI on PATH, whose protocol 1 editing attach the new server refuses. Both launches now use the same local profile and the built CLI through `TEST_CLI`, like the idle reopen test. The original identity and recovery assertions passed unchanged.
+- Next is the stdio bridge for Desktop.
+
+## 2026-12-14 · Reach a workspace over stdio (#78, B2 step 4)
+
+- Added `cellix attach --stdio` with console armor, theme and runtime selection. The bridge checks both sources of the identity before connecting. A version refusal leaves the connection open briefly for a requested restart. A wrong identity ends the relay.
+- The first discovery check returned an empty list. The server now marks the folder before Welcome. All four process tests passed, including a binary edit, discovery, an armored reconnect and a further edit in the same unsaved buffer. The missing identity and folder cases exited 78 with empty stdout.
+- Windows runs an in-process workspace. Windows, actual SSH and the Vitrine console remain untested. Next are the process lifetime, upgrade and agent continuity tests.
+
+## 2026-12-14 · Prove server lifetime and recovery (#78, B2 step 5)
+
+- Seven server process tests passed. An idle server freed its socket and left unsaved edits for the next one. A server claiming major 0 refused the newer client with exit 75, then on request told the original client it was upgrading. Its successor had a new identity and the edits, with the file on disk unchanged.
+- The agent test starts a helper through the CLI, clicks Allow through the rendered grid and kills the bridge. After the idle timeout a new client found the same runtime and unsaved edits with no question. The helper answered a new message with its original process ID.
+- These tests use stdio and the real session host. The terminal client and its own PTY crash and two-window checks are next.
+
+## 2026-12-14 · Give the terminal one interface to each workspace (#78, C step 1)
+
+- The workspace list, layer and terminal loop use `Space`. The current launch paths still create local Apps. Moved the workspace card layout to the layer so it can also draw from a server summary. Tests retain direct access to local Apps.
+- The remote path reads the current wire view data, status positions and transfer flag. A pipe test passed for those fields, a palette command and a single Close Workspace from a tile. The remote connection is exercised only by tests in this step.
+- Next is the opt-in in-process server, including PTY and tour comparisons.
+
+## 2026-12-14 · Keep the notification filter clear of the next row
+
+- The workspace tour for C step 1 found a one-pixel gap between the menu edge and the end of a longer permission request in 142. The popup extended 0.30 rows below its items and started 0.08 rows below the top. It now takes exactly one row per item, with the original top offset. Click targets are unchanged.
+- The regression test failed at the original bounds and passed after the change. Scenes 140–142 passed air and visual review with about 12 px below the popup. Removed the stale exception for the shorter message. The other 11 workspace scenes had no new findings.
+- The tour did not hover an individual workspace in the popup. Next is the in-process terminal client.
+
+## 2026-12-14 · Run a terminal workspace through the wire in process (#78, C step 2)
+
+- `CELLIX_SERVER=inproc` holds each regular terminal workspace in a Core over a Pipe. The window owns animation and shares its tick with the server. Added a comparison of the complete grid with a local App and a Linux CI run of the PTY suite in this mode.
+- The PTY runs exposed an initial zoom hint hiding restore messages, extra wakes, missing blink information and the wrong notification text. The split-session test also caught a click on row 22 after the server had moved Stop and Quit to row 23. The window now waits for a frame at the new size. All 107 in-process PTY tests passed.
+- Tour scenes 142 and 143 showed the editor through the workspace layer. The server now draws only the foot there, covered by the grid comparison. Both scenes match their earlier local captures apart from the spinner. All 14 scenes passed air. No real terminal or SSH check. Next is the socket client and reconnect.
+
+## 2026-12-15 · Connect terminal windows to a workspace server (#78, C step 3)
+
+- On Unix `CELLIX_SERVER=process` connects over the folder socket, launching a server if needed. A version refusal waits for Restart Workspace. An unexpected loss gets one automatic restart. The client waits for a new frame before accepting input and keeps explicit file requests through a version refusal. Local is still the default.
+- Three PTY tests passed for two terminal sizes sharing unsaved edits, restarting after a forced panic without replaying the key, and replacing an older server only on a click. A pipe test covers a compatible version difference, typing during recovery and closing a stopped workspace.
+- Scenes 320 and 321 caught a truncated recovery message and a stale success message on a second stop. Both dialogs and status bars passed visual review after the fixes. Accepted the minimap stripe in 321. Real upgrades, SSH and Windows remain untested. Next are the terminal relays.
+
+## 2026-12-15 · Relay terminal events and count attached windows (#78, C step 4)
+
+- Pointer changes, clipboard copies and transfer packets now flush even on a still screen. A focus event reaches the server once. A view's transfer state comes before its first packet. Tested picture reads after a press, refusal in the background, and a real comment card accepting only its own reply once.
+- A process-mode run passed 97 of 110 PTY tests. The broker counted the server itself as a window, hiding other workspaces from the next terminal. It now counts attached views and refuses a file open when no window can show it. All 14 targeted process PTY tests passed with the usual launcher, including the launchd check that my first run forced into session mode. The five process tour scenes passed air after this fix.
+- Comparing scene 143 with the in-process capture found two rows for one question. The rejoined tab's generic mark now gives way to its agent's hook. The test reproduced both rows before the fix. Unchanged inbox ages no longer cause traffic on the wire. All 20 focused tests passed.
+- The default remains local. Step 5 still needs the return notices for a live server, stopped-session recovery and coverage of shared agent and browser routing alongside the original local behaviour. No real SSH or Desktop clipboard checked.
+
+## 2026-12-15 · Terminal windows join the folder server by default (#78, C step 5)
+
+- Unix terminals share the server unless running with `--wait`, a disabled broker or an explicit mode. On reconnect the first window reports unsaved files, waiting comments or running programs. It offers conversations whose hosts died without reconnecting live terminals or replaying old questions.
+- Kept the two original routing tests on the local path. Their assertions require independent windows. Added paired PTY tests for the Unix default sharing an agent's open and for two views keeping one answering browser socket. All five tmux checks passed.
+- The full PTY run found a missing comment notice and a resize test that read the person's Compass settings. Fixed the notice and gave the raw resize and tile PTYs the same isolated home as Screen. All twelve focused PTY checks passed with the original assertions.
+- Two synchronized terminals show the edit in both sizes, the context menu only in the wide window and the save question in both. Independent scenes get separate socket directories so a lingering server cannot carry state over. Reviewed the three air marks in 322 and 324, two on the minimap and one on code underneath the menu. The whole tour and performance comparison remain for release review. Next is Desktop's grid renderer.
+
+## 2026-12-15 · Draw a grid directly into Desktop textures (#79, D step 1)
+
+- Added Desktop's row and band cache and `CELLIX_GRID_OUT` to the snapshot example. Captured a Rust editor and a typeset Markdown page with a table and code block. The test read egui's meshes and textures, drew them into memory and matched both snapshot PNGs pixel for pixel at 1×, 1.5×, 2× and 2.25×.
+- The draft test applied its 500 px limit to egui's font atlas, which requires 1024 px. It now applies the same limit to Cellix's bands and consumes the texture updates. All four renderer tests passed, including scroll reuse, scale changes, splitting a wide band and filling the space under the last row.
+- Desktop now locks two workspace dependencies. Updated the release helper to carry their versions with the workspace and checked both lock transformations in memory. The two references use dark 90×26 grids at the original 37 px row height. Review found tight spacing above a globe and under a table heading to recheck at live row heights.
+- Offline only. Live server frames are next. No physical display or GPU checked.
+
+## 2026-12-15 · Receive Desktop frames over a child’s stdio (#79, D step 2)
+
+- `CELLIX_DESKTOP_WIRE=1` draws a local or SSH workspace from the bridge. Added per-connection frame and bitmap handling, SSH stdout separation, runtime checks, resizing and reconnect with the last grid held still. Shells and console channels keep their terminal.
+- Eight focused checks passed, including a real CLI drawing the folder at two sizes. A reconnect test raced its one-second sleep under load. It now signals each phase and also verifies that a welcome alone cannot enable typing. A second test rejects a delta based on the previous connection.
+- Captured the editor and List Agents from the real Desktop. Both passed air. Desktop clippy reports nine existing warnings. No live SSH connection checked. Next is direct input and the clipboard.
+
+## 2026-12-15 · Send Desktop input directly (#79, D step 3)
+
+- Forwarded shortcuts, text and IME commits, pointer events, wheel steps, drops and clipboard messages. A click follows the status rows through the spare pixels at the bottom of the window. An inactive tab cannot supply clipboard pictures.
+- Moved the picture paste test to the bridge and kept the terminal path in a companion test. Both run the real CLI with SSH_CONNECTION and a test clipboard. The direct link also delivered a PDF. No live SSH connection checked.
+- All 15 focused tests passed. The editor and List Agents passed air. Next are sidebar alerts, quitting and Compass from the server summary.
+
+## 2026-12-15 · Follow the server’s alerts, Compass and quit state (#79, D step 4)
+
+- Mapped summaries to Desktop and sent explicit commands for Keep Running, Stop and Compass. A two-client regression showed ShowCompass opened the sidebar. It now draws All Projects in the requesting view and leaves the other window alone. The bridge test opens and closes the page and checks the reported state.
+- Both Keep Running scenarios and the machine quit passed on the direct connection. The old CLI stand-in understands only the terminal handshake. It passed in its usual mode. The terminal Compass test explicitly asks for cells and once again stays on the terminal with the opt-in flag set.
+- The sidebar no longer adds a fourth dot at a hostname separator. The first Compass capture used the account’s tracking list and may have advanced its last-viewed times. Each Desktop scene now has a private home, and Compass has a sample project with an agent note.
+- Fixed the count’s clipped descender and the Back button’s 7 px gap. One capture hit the machine-wide 1024 MB GPU limit after 26 s. The harness now retains logs and propagates the kill. The direct scene waits for the real frame, summary and sample note, completing in 5 s under the same limit. The source of that GPU spike is unconfirmed.
+- All four scenes passed air. Updated one existing exception for the dimmed login prompt behind Quit. The mark moved one bucket and is still 21 px from the divider. Next are the CLI probe and setting.
+
+## 2026-12-15 · Draw supported Desktop workspaces directly by default (#79, D step 5)
+
+- Added local and SSH capability probes, terminal fallback for older clients and a saved setting. A shared guest console now carries the selected workspace over a separate channel. The picker test waits for a real grid. Two emulator tests now request the terminal explicitly so they still exercise pixel transfers and scrolling.
+- All 172 Desktop binary tests and three library tests passed. The 23 focused tests passed again after sharing argument validation. Live SSH and Vitrine machines remain unchecked.
+- Reviewed Settings, Cellix, Compass and the guest scenes. Enlarged the guest picker rows after the review found 4 px by the search caret and 7 px above the icon. The three retakes passed air and visual review. Next are scene isolation checks and a comparison with the server’s actual grid.
+
+## 2026-12-15 · Charge GPU memory to the guarded processes
+
+- The two Compass jobs killed at 29 s and 26 s had Desktop windows (PIDs 88122 and 98166). WindowServer recorded their exits at 01:25:02 and 01:26:02. The old guard logged only the limit for 137 and saved snapshots only for timeouts. Its check subtracted two machine-wide readings. A separate scene held about 42 MiB of IOSurface mappings as that counter jumped by over 1 GiB.
+- With no scene running the locked machine went from 304 to 1610 MiB at successive minute ticks. At 01:45:00 loginwindow and Vitrine began GPU work alongside the already running installed Desktop. The old logs cannot assign the extra bytes to one of them. A guarded shell spanning 01:47:00 now completed with zero GPU bytes while the machine exceeded 1.4 GiB.
+- The guard samples the same descendant PIDs as its memory check using macOS footprint, logs per-process charges on a kill and keeps the 1024 MiB limit, GPU reset check and window lock. Tests cover a large outside client, a large child, a shared surface and one byte over budget. Compass and the guest editors passed air. Next is protecting the account’s home across scene helpers.
+
+## 2026-12-15 · Read All Projects in the window’s own home
+
+- The private-home tour exposed a terminal window stuck on “Reading each project…”. The server read its projects, but the window never collected answers from the reader that owns All Projects and the shared inbox. The new PTY failed there before the fix. With the front window polling its reader, the project appeared and its last-viewed time advanced in the test home in both process and in-process mode.
+- Both tour runners now give helpers and scenes a private home, configuration, cache and socket directory. The harness tests an inherited environment, explicit overrides and a symlink back to a stand-in account’s settings. The two TeX builds use disposable copies of cached package files and skip links.
+- Reviewed the two-client menu, editor, project pages, Compass and notifications, plus Desktop Compass and guest captures. No account data was visible. Replaced shallow count pills in the terminal with the plain coloured counts Desktop uses and gave the Compass status icon more height. All seven Compass and notification retakes passed air and review. The pilot also found two layout scenes aiming at the table icon and crowding in the layout controls. Address those next, then D step 6.
+
+## 2026-12-15 · Keep the layout tour independent and give controls room
+
+- A narrow scene inherited the wide scene’s four sessions. Each explicit tour cache now supplies its own server socket directory unless the scene names another. Two controls in the tour still aimed at the table icon. They now follow the Layouts icon. The header scene explicitly opens queue.rs and checks its name.
+- Shortened the menu thumbnails and cleared the branch label’s second background. Centred the file label and selected agent name and gave Start session a taller chip. The menu regression and three layout tests passed. The agent label has 9 px above and 8 below in the final wide capture.
+- Reviewed eleven scenes and the retakes. The six new air exceptions mark a blank part of the approval banner’s edge over 410 px from its words. Removed old exceptions for the corrected controls. The existing Settings search, keycaps and Right segment still have tight spacing to address in the release review. Next is D step 6.
+
+## 2026-12-15 · Compare the Desktop pane with a live server
+
+- The new Desktop smoke test starts the built CLI through the stdio bridge, opens shipment.txt and waits for its words on a grid of the requested size. It compares every pixel of that row from the pane’s egui meshes with a fresh raster of the received grid.
+- All six grid painting tests passed, including repeated frames and the four offline scales. The check runs without a window. Live SSH and Vitrine remain unverified. Next are optional control regions on the grid.
+
+## 2026-12-15 · Describe the controls on a grid
+
+- Buttons, chips, fields, panels, popups and washes now record the bounds and the paint they own. Desktop requests the list. Terminal views still share the same cells and tiles. Insertions, scrolling and covering paint remap the ranges.
+- The scroll test originally placed centred text where its conservative left edge fell outside the scroll area. Moved the button inside that edge and kept the expected paint sequence. Stopped the redundant workspace run built with the old fixture.
+- All 152 focused render, terminal and protocol tests passed, including a newer control beside a known one and the unchanged 1.1 fixture. All 19 server and in-process checks passed. Next are explicit tags on tabs, menus and other view controls. Desktop still paints the original ink.
+
+## 2026-12-15 · Mark the controls owned by each view
+
+- The grid describes editor and side pane tabs, menus and their rows, the palette, dialogs, tooltips, list rows, scrollbars, dividers, images and status items. A divider with no ink of its own still has a hit area.
+- Verified that a menu item keeps its identity on hover and its menu stays in one window, while a shared save question includes its buttons on both grids. All 32 focused tests passed. These tags leave the drawing unchanged. Next is Desktop’s native drawing and the Motion setting on the wire.
+
+## 2026-12-15 · Draw controls and their feedback in Desktop
+
+- Desktop now interleaves native shapes and shadows with cached runs of the server’s text. A press or hover responds before the server replies. Menus fade in over 100 ms. Turning Motion off in one window reaches both clients in the new test. Protocol 1.2 replays the original 1.1 fixture too.
+- The first palette image had square patches behind its rounded corners and only 4 px under the search hint. A regression failed on the changed corner colours. Keeping the sheet’s original ground fixed it. The field now has 11 px above and 10 below, and the selected row has 12 and 9.
+- The raster comparison and 17 focused Desktop tests passed. Reviewed seven scenes and four retakes. Air passed after accepting four marks on code behind a menu and one within the letters of GET STARTED. The review found an empty strip where the terminal draws the Agents list. Address that next, then the native browser. The full tour and performance comparison remain.
+
+## 2026-12-15 · Use the width beside Desktop’s project list
+
+- The new test reproduced a 38-column blank strip in a 130-column Agents layout. Direct Desktop windows have their own list, so the four panes now use all 130 columns. A terminal still reserves the same space for Workspaces.
+- Seven layout tests passed. The Agents and Pair scenes passed air with no marks, removing eight obsolete Pair exceptions. Next is the browser pane. The release tour and comparison are still ahead.
+
+## 2026-12-15 · Space the selected pane icon and the Agents file name
+
+- The pixel test measured 3 px over the selected agent icon and 4 below. Making the chip taller crowded the toolbar rules instead. A full-height highlight left 2 px beside the globe. Desktop now shows selection in the icon’s accent colour. The test checks that colour and the distance from the toolbar edges. The Agents file chip has 8 px above the name and 9 below.
+- Ten layout tests passed. The test locates the actual painted name since proportional letters can occupy fewer terminal cells than the string has characters. Next is the browser pane and then the ACP conversation.
+
+## 2026-12-15 · Browse and comment on a page beside the file
+
+- Direct local macOS windows can open a private WebKit pane with history, an address, element inspection, comments, screenshot evidence and Take over. Other clients keep their existing browser path. Protocol 1.3 replays 1.1 and 1.2. A recorded older greeting leaves the browser off.
+- The first visual check reentered the window loop. Asynchronous snapshots exposed a number where Desktop expected a boolean, which lost all page state. Both issues are fixed. The scenes load offline HTML, select the real shipment button, and include the native snapshot in the capture. The two accepted air marks are the gap between c and h in Orchard. Review confirmed the corrected selector hint.
+- Three protocol, 14 app and three Desktop tests passed, including a real ACP turn with a separate unsent draft and takeover across a reconnect. Live websites and Safari’s external inspector were not exercised. Next is inline file review and context in the ACP conversation.
+
+## 2026-12-15 · Review a file change beside an ACP conversation
+
+- The workspace keeps the conversation, file references and inline reviews when a window leaves. Desktop draws the tool cards, input and buttons alongside the editor. Keep and Discard use the writes Cellix made. Discard refuses later edits, dirty buffers and replaced links, and saves a recoverable copy of a newly created file.
+- The chip test initially matched a tab with the same name. It now checks the actual chip row and the pending prompt. All 21 ACP tests passed against the stand-in. Real adapters remain untested.
+- The ten terminal scenes include adding a file and allowing a real edit. The tour restores its sample after the edit. Review of the Desktop scenes led to clearer checkmarks, button baselines and a one-line explanation. The shared toolbar still crowds the robot’s antenna with its red dot. Fix that next, then check Settings and the release measurements.
+
+## 2026-12-15 · Give the toolbar alert room
+
+- The alert sat 4 px under the header and touched the robot’s antenna. Agents and Comments now show the alert colour on the icon. The status words, tab mark and count remain. Removed the overlapping dot’s 22 exceptions from the air baseline.
+- A real ACP question failed the new test before the change. The icon now lights and clears when the person answers. Desktop’s question scene passed air. The full tour, Settings and performance checks remain.
+
+## 2026-12-15 · Space Settings controls and the project objective
+
+- The raster test reproduced 5 px above Ctrl+Shift+P and 7 below. It now checks capitals and descenders in three shortcuts. The search field and standalone project objective have the height of their row. The count, selected option, keycaps and recorder now fit their controls. All 38 Settings and setup tests passed.
+- Reviewed 34 scenes and retakes including New Worktree and plan approval. At 80–110% size the search hint has at least 9 px of air. Dropped 37 old exceptions. The one addition, from the toolbar review, is 177-code-comment-mark’s three green minimap ticks. Its code text ends over 200 px away.
+- The segments runs finished their pictures but failed removing the temporary folder. Both left a new sessions state.json under a deleted cache. Stop the detached scene servers before cleanup next. The complete tour and release measurements remain.
+
+## 2026-12-15 · Let scene servers finish writing before removing their home
+
+- The final detached server could recreate its session cache as a tour removed its temporary home. The process list showed serve naming its project, while the old cleanup looked for a cache argument. The tour now waits for those servers to stop. A regression excludes other tours, workspaces, commands and binaries.
+- Both sets of scenes finished cleanly together, including the 15 that failed cleanup twice. All 19 images have matching manifest records. Each worker locks the manifest and replaces it atomically. With two approved guard slots, TOUR_JOBS=2 allows a second worker. One remains the default.
+- Listed all 635 scenes exactly once across twelve parts. The former estimate of 504 put too much in the last job. A list-only run no longer tries to measure nonexistent pictures. Next come startup, performance and the complete visual pass.
+
+## 2026-12-15 · Count both processes and measure launch to the first frame
+
+- Perf now reports client and server CPU separately and combined, including the older broker in comparisons. It times the first complete terminal frame. Hashing the binaries works on the Mac’s Python 3.9.
+- The release socket test now also times entry into main. Freshly linked, serve spawned in 2.35 ms, reached main at 1,021 ms, bound at 1,029 ms and sent Welcome at 1,131 ms. The Mac recorded Gatekeeper XProtect scanning that exact target/release/cellix, waking waiters at 04:31:01.351 and allowing execution at .354. The two warm starts reached Welcome in 94 and 100 ms.
+- The short paper comparison with 0.37.1 showed a regression. With one writer visible and three hidden, median key echo was 28 ms against 16, scrolling 37 against 25, and combined CPU 68% against 47%. The old paper case claimed four hidden writers. Ctrl+J actually selects the first shell from the fifth tab. Keep that case, add paper-hidden with checks on which shell is in front, and investigate the regression. With all writers hidden, the server alone took 44% CPU and key p95 reached 67 ms. Samples repeatedly show the server drawing the dock while the client waits. Measure full rounds against both releases before the release tour.
+
+## 2026-12-15 · Start the server during terminal setup and draw only the frames that matter
+
+- Open the route while probing the terminal, then greet at the measured size. Wait for the first real frame. A timestamped run showed two old grids presented before the response to a key. Forwarded input and the incoming frame’s hit targets can now wait for the frame. Clicks and wheel input can draw inside the 16 ms output gap.
+- Hidden printing was redrawing the entire workspace. The broker’s watcher also woke the App for every chunk. Let the broker drain its copy on its own thread, and draw hidden activity on the tick. A two-window regression failed when the sizing window had the session hidden. Poll for sessions visible in any view, including splits.
+- Reuse the server grid, tab measurements, repeated cells, panel interiors, icon coverage and compression workspace. Profiling on a busy side pane found the same icons being sampled on every changed row. The pixel tests cover clipping, colours and edge coverage. Perf checks screen text on complete frames and quiet intervals, avoiding a file read for every fragment of a tile.
+- Before separating the watcher, the full comparison with 0.36.0 failed hidden CPU at 4.27% vs 3.38%. Afterward the short run had 2.68% combined CPU, 8.18% editing with four hidden writers, and 47.69% with one visible. Warm starts took 217–218 ms. Next are the complete tour and Desktop review, full comparisons against both releases and two final verifies.
+- The PTY counter test caught a real regression. A key’s later reply was counted only as a poll. Carry its input cause to the next draw, keeping the test unchanged.
+
+## 2026-12-15 · Keep the keyboard and quit choices with the right window
+
+- The full tour found the first words for a reopened agent typed into queue.rs. The server now places the keys when the terminal first shows the workspace, or when Desktop attaches. Store pane focus per view. A second window opened on a named file can edit it while the first types at the prompt.
+- Losing the last window mid-quit left a stale confirmation and could leave permission to stop jobs behind. Cancel only the abandoned quit when a window returns. Three new regressions failed before the fixes and passed afterward.
+- The quit tour now presses Stop and Quit, checks a clean exit and waits for both conversations on reopening. Previously it killed the hosts and manufactured the recovery files. The prompt scene checks the agent and the original editor line. Eleven terminal retakes passed air.
+- Desktop's recovery scene asked for an absent server and then waited for that server's grid. Wait for Reopen Folder instead. Clear the mock login and use consistent sample bookmarks. Six Desktop retakes passed air. Next are the remaining seven tour misses, spacing review, both performance comparisons and the final verifies.
+
+## 2026-12-15 · Review every surface with the server on
+
+- The status bar lost the port number in a conflict notice beside a language server wait. The new test failed first and now covers widths from 90 to 130. The bar also keeps the instructions for restoring a maximized view and dropping a tab.
+- Give wrapped Ask input and the selected agent radio room. Use the accent for stacked toolbar labels and round the folder picker over its actual background. Compass and conflict choices have room for descenders. In four Git scenes Incoming went from 1 px to 11 px under the g.
+- All 635 terminal scenes and 41 Desktop states went through visual review, with retakes after fixes. The tour now respects a scene's complete PATH, so the no-agent, Java and missing-LaTeX samples work on a configured machine. Corrected the near-full transcript, stand-in output, selection and scrolling to the stashes and architecture link. A concurrent rebuild briefly removed the CLI during the Compass retakes. All 14 remaining scenes passed when run after the build.
+- Air passed on both complete sets. The terminal baseline removed 233 marks and added 164. The two tighter marks were the minimap in 60 and text under the menu in 51. The other reviewed marks include plot strokes, selection edges, content behind popups, and existing measurements under changed labels. Desktop removed 11 and added 17 marks behind opaque Details, Close and Remove dialogs. The editor status remains under the All Projects layer as designed.
+- Both full performance comparisons passed. Median warm first frame was 217 ms against 381 on 0.37.1 and 432 on 0.36.0. Across 100 trials per action the candidate’s key p95 was 24.9 and 21.2 ms against 23.8 and 22.7. Scroll p95 was 24.8 and 25.5 against 23.4 and 24.3. A printing pane still sends about 440 tiles per second at 60 lines per second. Next check which of those tiles it could reuse, then repeat measurements and verify twice. External adapters, live remote hosts and the lead's packaged hand checks remain unverified here.
+- Verification caught the zoom control missing beside a long zoom limit message at 120 columns. Reserve room for the control before showing the wait. The original zoom regression and 41 other targeted App tests passed unchanged.
+
+## 2026-12-15 · Reuse the straight sides of a printing pane
+
+- One new line sent seven tiles. The tile key counted the ends of the sheet four rows away. For plain panels and corners of at most half a line, one row clears the curve and the stroke. The new test sees one transmission and compares all reused rows pixel for pixel. Large radii keep their separate keys.
+- Both full comparisons passed on the same release binary. Median warm first frame in ms was 212 against 479 on 0.37.1 and 217 against 492 on 0.36.0. First launches took 1,346 and 1,306 ms including macOS startup. With a visible writer the terminal sent 1.17 MB/s at 121 tiles/s against 4.25 MB/s at 443 tiles/s on both releases.
+- Perf's 1 ms wait for the screen files sometimes added 10 ms after the frame. One selection reached the server at 2.4 ms, the client at 5.0, the terminal at 14.8 and the observer at 24.5. Wake the observer on file replacement where kqueue is available. Both versions must still show the right text and finish a frame. In two rounds with 100 trials per action, all gates passed. Pooled typing, scrolling and selection p95 in ms were 15.8, 14.1, 15.5 against 15.8, 16.7, 14.9 on 0.37.1 and 15.1, 14.1, 16.1 against 15.7, 17.6, 15.1 on 0.36.0. Selection p95 varied by round, with overlap against both releases.
+- Follow up the four-hidden-writer scroll tail. Medians were 6.6 and 7.1 ms against 6.1 and 6.3, p95 was 12.7 and 13.2 against 7.8 and 8.0. Check whether a wheel burst split between server draws adds a second frame. The cause is unconfirmed. Packaged hand checks and live external hosts remain with the lead.
+- Reviewed 11 scrolling, terminal and editor retakes. The two s1 page selections stopped one and two rows away from the earlier captures. With the 50 and 100 px offsets aligned, both page crops matched pixel for pixel. Kept the measured marks for both positions, adding six on selection highlights and five on minimap graphics. No existing minimum changed.

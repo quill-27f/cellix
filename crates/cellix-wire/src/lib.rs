@@ -1,0 +1,228 @@
+//! The protocol between a Cellix workspace's server and the clients attached to it: a
+//! terminal window or a Desktop tab. The server holds the workspace's `App` and draws a grid
+//! for each client at its own size; a client sends input and applies frames, each the change
+//! from the last grid it was sent, so its grid equals the server's field for field.
+//!
+//! Messages are MessagePack with named fields, framed as the session hosts frame:
+//! `[kind: u8][length: u32 big-endian][payload]`. See `docs/plans/server-client.md` §4.
+
+use std::io::{self, Read, Write};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+mod conn;
+mod frames;
+pub mod grid;
+pub mod ledger;
+mod msg;
+mod summary;
+
+pub use conn::{Pipe, Stream, StreamOptions, armor};
+pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
+pub use msg::{
+    BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
+    FileItem, Hello, Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pointer,
+    RefuseReason, Refused, ServerMsg, StatusItems, Tier, ViewFacts, Welcome, WireCommand,
+    WorkspaceAsk,
+};
+pub use summary::{
+    AboveTab, AgentRow, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState, StatusRoom,
+    Summary, TileState, Urgency,
+};
+
+/// The protocol's major version: a change or removal in anything sent bumps it, and peers of
+/// different majors don't talk past the handshake.
+pub const MAJOR: u16 = 1;
+/// The protocol's minor version: an addition bumps it.
+pub const MINOR: u16 = 3;
+/// The first line a client writes on the folder's socket, before the binary protocol.
+pub const GREETING: &str = "view 1";
+/// The longest payload a frame may carry.
+pub const MAX_FRAME: u32 = 64 << 20;
+
+/// A frame's kind byte.
+pub mod frame {
+    /// A MessagePack message.
+    pub const MSG: u8 = b'm';
+    /// The same, deflated (zlib).
+    pub const DEFLATED: u8 = b'z';
+    /// Raw bytes: a bitmap's, after its `ServerMsg::Bitmap` header.
+    pub const BYTES: u8 = b'b';
+    /// Messages at least this long are deflated where the link is remote.
+    pub const DEFLATE_FROM: usize = 1024;
+}
+
+/// A frame as read: a message's payload, inflated, or raw bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Incoming {
+    Msg(Vec<u8>),
+    Bytes(Vec<u8>),
+}
+
+fn invalid(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+/// `msg` as MessagePack with named fields.
+pub fn encode<T: Serialize>(msg: &T) -> io::Result<Vec<u8>> {
+    rmp_serde::to_vec_named(msg).map_err(invalid)
+}
+
+/// A message read from `payload`. One a newer peer added, with data this side doesn't know,
+/// reads as the enum's `Unknown` arm, which has `#[serde(other)]`: MessagePack carries such a
+/// variant as a map of its name to its data, which serde can't pass over, so it's read again
+/// as its bare name.
+pub fn decode<T: DeserializeOwned>(payload: &[u8]) -> io::Result<T> {
+    let error = match rmp_serde::from_slice(payload) {
+        Ok(msg) => return Ok(msg),
+        Err(error) => error,
+    };
+    let name = match rmpv::decode::read_value(&mut &payload[..]) {
+        Ok(rmpv::Value::Map(entries)) if entries.len() == 1 => match &entries[0].0 {
+            rmpv::Value::String(name) => name.as_str().map(str::to_string),
+            _ => None,
+        },
+        _ => None,
+    };
+    let bare = name.and_then(|name| rmp_serde::to_vec(&name).ok());
+    bare.and_then(|bare| rmp_serde::from_slice(&bare).ok())
+        .ok_or_else(|| invalid(error))
+}
+
+/// Deflates `bytes` (zlib).
+pub fn deflate(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder =
+        flate2::write::ZlibEncoder::new(Vec::with_capacity(bytes.len() / 2), Default::default());
+    encoder.write_all(bytes)?;
+    encoder.finish()
+}
+
+/// Inflates `bytes`, refusing more than `MAX_FRAME` of what they hold.
+pub fn inflate(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(bytes)
+        .take(u64::from(MAX_FRAME) + 1)
+        .read_to_end(&mut out)?;
+    if out.len() > MAX_FRAME as usize {
+        return Err(invalid("a deflated frame holds more than a frame may"));
+    }
+    Ok(out)
+}
+
+/// Writes one frame of `kind`, and returns the bytes it took.
+pub fn write_frame<W: Write>(w: &mut W, kind: u8, payload: &[u8]) -> io::Result<usize> {
+    if payload.len() > MAX_FRAME as usize {
+        return Err(invalid("a frame longer than a frame may be"));
+    }
+    let mut out = Vec::with_capacity(payload.len() + 5);
+    out.push(kind);
+    out.extend((payload.len() as u32).to_be_bytes());
+    out.extend(payload);
+    w.write_all(&out)?;
+    Ok(out.len())
+}
+
+/// Writes `msg` as one frame, deflated if `deflate` and it's long enough to gain, and returns
+/// the bytes it took.
+pub fn write<W: Write, T: Serialize>(w: &mut W, msg: &T, deflate: bool) -> io::Result<usize> {
+    let payload = encode(msg)?;
+    if deflate && payload.len() >= frame::DEFLATE_FROM {
+        return write_frame(w, frame::DEFLATED, &crate::deflate(&payload)?);
+    }
+    write_frame(w, frame::MSG, &payload)
+}
+
+/// Writes raw bytes as one frame: a bitmap's, after its header.
+pub fn write_bytes<W: Write>(w: &mut W, bytes: &[u8]) -> io::Result<usize> {
+    write_frame(w, frame::BYTES, bytes)
+}
+
+/// Reads the next frame a reader knows, passing over kinds it doesn't by their length.
+pub fn read<R: Read>(r: &mut R) -> io::Result<Incoming> {
+    loop {
+        let mut head = [0; 5];
+        r.read_exact(&mut head)?;
+        let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
+        if length > MAX_FRAME {
+            return Err(invalid("a frame longer than a frame may be"));
+        }
+        let mut payload = vec![0; length as usize];
+        r.read_exact(&mut payload)?;
+        match head[0] {
+            frame::MSG => return Ok(Incoming::Msg(payload)),
+            frame::DEFLATED => return Ok(Incoming::Msg(inflate(&payload)?)),
+            frame::BYTES => return Ok(Incoming::Bytes(payload)),
+            _ => continue,
+        }
+    }
+}
+
+/// What travels on a connection: a message, and with some the bytes that follow it in a
+/// frame of their own (a bitmap's).
+pub trait Message: Serialize + DeserializeOwned + Send + 'static {
+    /// The enum's `Unknown` arm: what a message this side can't read stands as.
+    fn unknown() -> Self;
+
+    /// Bytes that go after this message, in a frame of their own.
+    fn trailing(&self) -> Option<&[u8]> {
+        None
+    }
+
+    /// Whether the bytes frame after this message belongs to it.
+    fn wants_bytes(&self) -> bool {
+        false
+    }
+
+    /// Gives it the bytes that came after it.
+    fn attach(&mut self, _bytes: Vec<u8>) {}
+}
+
+impl Message for ClientMsg {
+    fn unknown() -> Self {
+        Self::Unknown
+    }
+}
+
+impl Message for ServerMsg {
+    fn unknown() -> Self {
+        Self::Unknown
+    }
+
+    fn trailing(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bitmap(head) => Some(&head.bytes),
+            _ => None,
+        }
+    }
+
+    fn wants_bytes(&self) -> bool {
+        matches!(self, Self::Bitmap(_))
+    }
+
+    fn attach(&mut self, bytes: Vec<u8>) {
+        if let Self::Bitmap(head) = self {
+            head.bytes = std::sync::Arc::new(bytes);
+        }
+    }
+}
+
+/// One end of a connection: a socket, a child's stdio, or a `Pipe`'s end.
+pub trait Conn<Out, In> {
+    /// Select compression for outgoing messages once the greeting identifies the link.
+    fn set_deflate(&mut self, deflate: bool);
+    /// Sends a message, and the bytes that go after it if it has any (a bitmap's).
+    fn send(&mut self, msg: &Out) -> io::Result<()>;
+    /// Sends raw bytes as a frame of their own.
+    fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// The next message that has come, if one has; never waits. A message this side can't
+    /// read comes as the enum's `Unknown`.
+    fn try_recv(&mut self) -> Option<In>;
+    /// Whether the other end has gone and everything it sent has been taken.
+    fn closed(&self) -> bool;
+}
+
+/// The server's end of a client's connection.
+pub type ServerConn = Box<dyn Conn<ServerMsg, ClientMsg>>;
+/// A client's end of its connection to the server.
+pub type ClientConn = Box<dyn Conn<ClientMsg, ServerMsg>>;

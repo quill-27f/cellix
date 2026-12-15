@@ -360,6 +360,51 @@ fn divider(ui: &mut Ui) {
     );
 }
 
+/// Keep the hostname separator from becoming a fourth dot beside the ellipsis.
+fn machine_heading(
+    ui: &Ui,
+    title: &str,
+    color: egui::Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let layout = |label: String| {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(label, FontId::proportional(10.5), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        ui.painter().layout_job(job)
+    };
+    let galley = layout(title.to_owned());
+    if galley.elided
+        && let Some(row) = galley.rows.first()
+    {
+        let text = row.text();
+        if let Some(prefix) = text.strip_suffix('…')
+            && prefix.ends_with('.')
+        {
+            return layout(format!("{}…", prefix.trim_end_matches('.')));
+        }
+    }
+    galley
+}
+
+#[test]
+fn a_truncated_machine_heading_never_ends_in_four_dots() {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        let name = "STAGING.EXAMPLE.ORG";
+        let mut trimmed = false;
+        for width in 55..170 {
+            let galley = machine_heading(ui, name, egui::Color32::WHITE, width as f32);
+            let text = galley.rows[0].text();
+            assert!(!text.ends_with(".…"), "{text}");
+            assert!(text == name || text.ends_with('…'), "{text}");
+            trimmed |= text == "STAGING.EXAMPLE…";
+        }
+        assert!(trimmed);
+    });
+    output.textures_delta.clear();
+}
+
 // Center on the window, not the uneven gap between the traffic lights
 // and the actions. On smaller screens the title moves clear of the buttons.
 fn workspace_title(ui: &Ui, r: Rect, host: &str, name: &str) {
@@ -689,7 +734,7 @@ impl Desktop {
                 shell.focus_on_entry(false);
             }
             self.select(i);
-            self.tabs[i].client.send(b"\x1b[44;5u".to_vec());
+            self.tabs[i].client.open_settings();
             return;
         }
         if let Some(i) = self.library.machine_index(machine) {
@@ -983,14 +1028,8 @@ impl Desktop {
                     } else {
                         &title
                     };
-                    let mut label = egui::text::LayoutJob::simple_singleline(
-                        title.to_owned(),
-                        FontId::proportional(10.5),
-                        heading,
-                    );
-                    label.wrap =
-                        egui::text::TextWrapping::truncate_at_width((header.width() - 32.).max(1.));
-                    let galley = ui.painter().layout_job(label);
+                    let galley =
+                        machine_heading(ui, title, heading, (header.width() - 32.).max(1.));
                     ui.painter().galley(
                         header.left_center() + vec2(30., -galley.size().y / 2.),
                         galley,

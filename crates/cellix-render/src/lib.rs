@@ -3,17 +3,21 @@
 
 mod grid;
 mod icon;
+mod key;
 mod measure;
 mod paint;
 mod raster;
+pub mod region;
+pub use region::{ButtonStyle, Region, RegionKind};
 pub mod spinner;
 
 pub use grid::{
-    BUTTON_TEXT, Cell, CursorShape, FIELD_AIR, GLYPH, GLYPH_LEAD, Grid, Rect, Rgb, Run,
-    SMALL_GLYPH, Style, TermCursor, WORDS_BASELINE, air_under_button, button_in_row,
+    BUTTON_TEXT, Blinked, Cell, CursorShape, FIELD_AIR, GLYPH, GLYPH_LEAD, Grid, GridParts, Rect,
+    Rgb, Run, SMALL_GLYPH, Style, TermCursor, WORDS_BASELINE, air_under_button, button_in_row,
     on_large_button, row_button_in_row,
 };
 pub use icon::{Icon, Piece, inked};
+pub use key::{band_key, band_key_before, row_key};
 pub use measure::{CellMeasure, EMOJI_AIR, Font, FontMeasure, Measure};
 pub use paint::{
     ALL_CORNERS, BOTTOM_LEFT, BOTTOM_RIGHT, Bitmap, Bounds, Paint, Pixels, Strip, TOP_LEFT,

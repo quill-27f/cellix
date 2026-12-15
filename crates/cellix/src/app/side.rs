@@ -316,7 +316,7 @@ impl App {
         {
             return Some(id);
         }
-        if self.in_pane {
+        if self.view.in_pane {
             return (self.agents.running.iter().rev())
                 .find(|e| e.agent == "Claude Code" && !e.session.is_empty())
                 .map(|e| e.session.clone());
@@ -487,7 +487,7 @@ impl App {
             fresh: None,
             version: 0,
         });
-        self.glance = None;
+        self.view.glance = None;
     }
 
     /// Asks the card's question: what was typed, or a quick one by its label.
@@ -890,21 +890,21 @@ impl App {
         let row = mouse.y.clamp(top, bottom);
         let (_, text, line_start) = *lines.iter().find(|(y, _, _)| *y == row)?;
         let lead = self.card_lead(area);
-        let inset = measures::columns(Self::card_room(), &*self.measure);
+        let inset = measures::columns(Self::card_room(), &*self.view.measure);
         let start = match inset {
             Some(inset) => {
                 let left = f32::from(area.x) + lead + inset;
-                let pad = measures::columns(COMMAND_PADDING, &*self.measure);
+                let pad = measures::columns(COMMAND_PADDING, &*self.view.measure);
                 left + pad.unwrap_or(0.0)
             }
             None => f32::from(x),
         };
-        let mut edge = if self.measure.in_cells() {
+        let mut edge = if self.view.measure.in_cells() {
             start.floor()
         } else {
             start
         };
-        let advances = self.measure.advances(text, Font::default());
+        let advances = self.view.measure.advances(text, Font::default());
         let mut letters = 0;
         for advance in advances.iter() {
             if mouse.fine_x < edge + advance / 2.0 {
@@ -1310,7 +1310,7 @@ impl App {
     /// Where the card stands and what it holds, while its words are on screen.
     pub(super) fn side_card(&self) -> Option<Card> {
         let side = self.side.as_ref()?;
-        if !matches!(self.overlay, Overlay::None) || self.settings_page.is_some() {
+        if !self.nothing_over() || self.settings_page.is_some() {
             return None;
         }
         // The rows its words are on, the column they start at, and the area it stands in.
@@ -1354,7 +1354,7 @@ impl App {
         let mut lines: Vec<Vec<&'static str>> = vec![Vec::new()];
         let mut used = 0;
         for label in buttons {
-            let cells = measures::button_cells(label, &*self.measure)
+            let cells = measures::button_cells(label, &*self.view.measure)
                 .chars()
                 .count() as u16;
             // Showing what'll be sent and sending it stand clear of the quick questions by
@@ -1476,7 +1476,7 @@ impl App {
                 for (page, why) in pages {
                     let label = evidence_label(page, why);
                     // Its letters' room at the least, so no reference loses its number.
-                    let wide = (self.measure.width(&label, Font::default()).ceil() as u16)
+                    let wide = (self.view.measure.width(&label, Font::default()).ceil() as u16)
                         .max(label.chars().count() as u16)
                         .max(1);
                     if x + wide > card_area.right().saturating_sub(INSET) {
@@ -1534,7 +1534,7 @@ impl App {
     /// the prompt carries, read from the same `About` the prompt is built from. Shown before
     /// anything is sent; the arrows scroll it.
     fn preview_rows(&self, side: &Side, width: f32) -> Vec<Row> {
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         let mut rows = vec![Row::Head("What Ask will send".to_string(), String::new())];
         match &side.about {
             About::Pdf {
@@ -1629,12 +1629,12 @@ impl App {
         let text = field.text();
         // Inside the box: its padding each side where there are pictures, and room at the
         // right for the caret and Vim's mode.
-        let pad = measures::columns(COMMAND_PADDING, &*self.measure).unwrap_or(0.0);
-        let mode = field
-            .mode_word()
-            .map_or(0.0, |word| self.measure.width(word, Font::default()) + 1.0);
+        let pad = measures::columns(COMMAND_PADDING, &*self.view.measure).unwrap_or(0.0);
+        let mode = field.mode_word().map_or(0.0, |word| {
+            self.view.measure.width(word, Font::default()) + 1.0
+        });
         let inside = (width - pad * 2.0 - mode - 1.0).max(4.0);
-        let spans = crate::threads::wrap_spans(text, inside, &*self.measure);
+        let spans = crate::threads::wrap_spans(text, inside, &*self.view.measure);
         let (caret, selected) = (field.caret(), field.selection());
         // At one line's end and the next one's start, it's at the start of the next.
         let on = spans
@@ -1661,7 +1661,7 @@ impl App {
 
     /// What the card says, row by row, its words set to `width` columns.
     fn side_rows(&self, side: &Side, width: f32) -> Vec<Row> {
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         let local = side.cli.is_none()
             && matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
         let who = if local && matches!(side.phase, Phase::Answered) {
@@ -1796,7 +1796,7 @@ impl App {
         let Some(side) = self.side.as_ref() else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = card.area;
         // Words last, whatever's over its buttons: its panel and words stand the same as the
         // field gives way to the answer, where a field's card stood 7 px higher.
@@ -1807,7 +1807,7 @@ impl App {
         self.draw_card_led(grid, area, (lead, last, 0.0));
         // What stands inside it, its field and a chip, `card_room` from its line, where there
         // are pictures: a column into its cells, its field stood 20 px from it (q1-ask-field).
-        let inset = measures::columns(Self::card_room(), &*self.measure);
+        let inset = measures::columns(Self::card_room(), &*self.view.measure);
         let inside = inset.map(|inset| {
             let left = f32::from(area.x) + lead + inset;
             (left, f32::from(area.right()) - inset - left)
@@ -1833,7 +1833,7 @@ impl App {
                 _ => None,
             })
             .collect();
-        let look = (&*self.measure, theme);
+        let look = (&*self.view.measure, theme);
         let place = (f32::from(x), f32::from(right), theme.popup);
         crate::card_page::draw_blocks(grid, &paged, place, look);
         let words = answer_words(side);
@@ -1864,7 +1864,7 @@ impl App {
                         0
                     } else {
                         let font = Font::default();
-                        let wide = self.measure.width(who, font).ceil() as u16;
+                        let wide = self.view.measure.width(who, font).ceil() as u16;
                         wide + if running { 3 } else { 1 }
                     };
                     let end = right.saturating_sub(who_wide);
@@ -1877,7 +1877,7 @@ impl App {
                         grid.label_right_at(ends, right, y, who, dim, 100);
                         if running {
                             let font = Font::default();
-                            let at = ends - self.measure.width(who, font) - 2.0;
+                            let at = ends - self.view.measure.width(who, font) - 2.0;
                             grid.spinner(at, y, measures::WAIT_SPIN, theme.accent, base);
                         }
                     }
@@ -1907,29 +1907,15 @@ impl App {
                                 let all = Rect::new(x - 1, y, wide_box, lines);
                                 let ground = Bounds::inset(all, 0.0, 0.0);
                                 grid.panel(ground, 0, Some(theme.popup), None);
-                                // One line's box is shorter than its row, so it's drawn on the
-                                // words' line's scale in the middle of the row; a taller one
-                                // on the row's. Its edges stand where one line's would: at the
-                                // row's scale they stood 2 px higher and 4 px nearer the last
-                                // line's letters, and 4 px nearer the buttons (ui-expert).
-                                let edge = match self.measure.cell_pixels() {
-                                    Some((_, row)) if lines > 1 => {
-                                        let row = row.max(1) as f32;
-                                        let line = row / self.measure.row_air().max(1.0);
-                                        let one = (
-                                            cellix_render::units(air),
-                                            cellix_render::units(1.0 - air * 2.0),
-                                        );
-                                        cellix_render::stood(one.0, one.1, row, line).0 / row
-                                    }
-                                    _ => air,
-                                };
+                                // A wrapped line uses the full row. Match that
+                                // height so the last descender clears the edge.
+                                let edge = if lines > 1 { 0.0 } else { air };
                                 let tall = f32::from(lines) - edge * 2.0;
                                 let bounds = Bounds::cells(left, f32::from(y) + edge, wide, tall);
                                 let (fill, line) = (theme.popup_input(), theme.focus);
                                 grid.panel(bounds, 22, Some(fill), Some(line));
                             }
-                            let pad = measures::columns(COMMAND_PADDING, &*self.measure);
+                            let pad = measures::columns(COMMAND_PADDING, &*self.view.measure);
                             left + pad.unwrap_or(0.0)
                         }
                         None => {
@@ -1952,7 +1938,7 @@ impl App {
                     // What's selected, as the file shows its selection.
                     let mark = |grid: &mut Grid, drawn| {
                         if let Some(range) = *selected {
-                            let pair = (&*self.measure, theme);
+                            let pair = (&*self.view.measure, theme);
                             let place = (start, cell, y);
                             let ground = theme.popup_input();
                             crate::palette::box_selection(
@@ -1991,7 +1977,7 @@ impl App {
                         } else {
                             &text[..(*at).min(text.len())]
                         };
-                        let wide = self.measure.width(before, Font::default());
+                        let wide = self.view.measure.width(before, Font::default());
                         // Just before the hint, which starts where what's typed will, and just
                         // after the letter it follows, as the palette's field has it.
                         let past = if before.is_empty() { -0.15 } else { 0.05 };
@@ -2002,7 +1988,7 @@ impl App {
                     // A chip, as a kind's is: outlined and quiet, in the accent's colours
                     // once chosen.
                     let font = Font::default();
-                    let wide = self.measure.width(WITH_AGENT, font);
+                    let wide = self.view.measure.width(WITH_AGENT, font);
                     // On the field's edge, where there are pictures.
                     let start = inside.map_or(f32::from(x) - 0.2, |(left, _)| left);
                     let bounds = Bounds::cells(start, f32::from(y) + 0.12, wide + 1.4, 0.76);
@@ -2066,7 +2052,7 @@ impl App {
             grid.set_caret(cx, cy, 0.62);
             // The caret takes the colour of the cell it's in, which before a hint is the hint's:
             // it's the words' colour, as in every box (the ui-expert's review of q1-ask-field).
-            if !self.measure.in_cells() {
+            if !self.view.measure.in_cells() {
                 let cell = Rect::new(cx.max(0.0) as u16, cy, 1, 1);
                 grid.set_style(cell, |style| Style {
                     fg: theme.text.fg,

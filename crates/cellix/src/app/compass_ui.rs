@@ -194,9 +194,9 @@ impl App {
         self.search.focus = None;
         self.source.focused = false;
         self.review = None;
-        self.sidebar_view = SidebarView::Compass;
-        self.show_sidebar = true;
-        self.drawer = self.view_drawer();
+        self.view.sidebar_view = SidebarView::Compass;
+        self.view.show_sidebar = true;
+        self.view.drawer = self.view_drawer();
         if self.compass.tracked(self.workspace.root()).is_some() && !self.compass.fresh {
             self.compass.read();
         }
@@ -204,7 +204,12 @@ impl App {
 
     pub(super) fn draw_compass_side(&self, grid: &mut Grid, area: Rect, theme: &Theme) {
         let state = (&self.compass, self.workspace.root(), &self.compass_side);
-        view::side(Some(grid), area, state, (self.hover, theme, &*self.measure));
+        view::side(
+            Some(grid),
+            area,
+            state,
+            (self.view.hover, theme, &*self.view.measure),
+        );
     }
 
     /// What's where in the sidebar's view, as it was drawn.
@@ -212,9 +217,9 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return Vec::new();
         };
-        let theme = self.theme.on_frame();
+        let theme = self.view.theme.on_frame();
         let state = (&self.compass, self.workspace.root(), &self.compass_side);
-        view::side(None, area, state, (None, &theme, &*self.measure))
+        view::side(None, area, state, (None, &theme, &*self.view.measure))
     }
 
     pub(super) fn click_compass_side(&mut self, x: u16, y: u16) {
@@ -234,12 +239,12 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        let theme = self.theme.on_frame();
+        let theme = self.view.theme.on_frame();
         let rows = view::side_rows(
             area,
             &self.compass,
             self.workspace.root(),
-            &*self.measure,
+            &*self.view.measure,
             &theme,
         );
         let most = rows.saturating_sub(area.h.saturating_sub(1));
@@ -300,7 +305,7 @@ impl App {
     /// had last looked at each tracked project. Opening it is looking, so each is marked as
     /// looked at now, and the layer keeps the old times for as long as it stays up.
     pub(crate) fn compass_looked(&mut self) -> std::collections::HashMap<PathBuf, Option<u64>> {
-        if self.desktop {
+        if self.view.desktop {
             self.compass.refresh_tracking();
         }
         let seen = self
@@ -320,7 +325,7 @@ impl App {
         if let Err(e) = self.compass.look(&roots) {
             self.say(format!("Compass couldn't keep when you looked: {e}"));
         }
-        if self.desktop || (!self.compass.fresh && !self.compass.tracking.tracked.is_empty()) {
+        if self.view.desktop || (!self.compass.fresh && !self.compass.tracking.tracked.is_empty()) {
             self.compass.read();
         }
         seen
@@ -364,7 +369,7 @@ impl App {
         }
         self.settings_page = None;
         self.review = None;
-        self.drawer = false;
+        self.view.drawer = false;
         let picked = selected.or_else(|| self.compass.project(&root).and_then(view::default_event));
         if let Some(page) = &mut self.compass_page {
             page.project = Some(root.clone());
@@ -808,7 +813,7 @@ impl App {
                 }
             },
         };
-        if self.sidebar_view != SidebarView::Compass || !self.show_sidebar {
+        if self.view.sidebar_view != SidebarView::Compass || !self.view.show_sidebar {
             self.show_compass();
         }
         self.start_catch_up(root);
@@ -1906,9 +1911,10 @@ impl App {
     /// pixels to draw them with.
     fn want_pictures(&mut self, root: &Path) {
         let Some(cell) = self
+            .view
             .measure
             .cell_pixels()
-            .filter(|_| !self.measure.in_cells())
+            .filter(|_| !self.view.measure.in_cells())
         else {
             return;
         };
@@ -1961,8 +1967,8 @@ impl App {
     /// cards: what needs the person and the catch-up. The page then leaves out what would
     /// say those again.
     pub(super) fn compass_beside(&self, page: &crate::compass_view::Page) -> bool {
-        self.show_sidebar
-            && self.sidebar_view == SidebarView::Compass
+        self.view.show_sidebar
+            && self.view.sidebar_view == SidebarView::Compass
             && self.sidebar_area().is_some()
             && page.project.as_ref().is_some_and(|root| {
                 self.compass
@@ -1988,7 +1994,7 @@ impl App {
             Some(grid),
             area,
             state,
-            (self.hover, &self.theme, &*self.measure),
+            (self.view.hover, &self.view.theme, &*self.view.measure),
         );
         true
     }
@@ -1996,17 +2002,17 @@ impl App {
     /// The page's tab, as Settings' is: its mark, its name and its ×.
     fn draw_compass_tab(&self, grid: &mut Grid, name: &str) {
         let main = self.main_area();
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
         self.draw_tabs_button(grid, main);
         let area = self.tabs_area();
-        let wide = self.measure.width(name, Font::default());
+        let wide = self.view.measure.width(name, Font::default());
         let width = self.tab_columns(wide).min(area.w);
         let tab = Rect::new(area.x, area.y, width, 1);
         let style = self.front_tab();
         grid.fill(tab, style);
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             let close = tab.right().saturating_sub(2);
             let (x, y) = (area.x, area.y);
             grid.label_at(f32::from(x) + 1.5, x + 2, y, name, style, close, 100);
@@ -2046,7 +2052,7 @@ impl App {
     fn compass_tab_close(&self) -> Option<Rect> {
         let page = self.compass_page.as_ref()?;
         let area = self.tabs_area();
-        let wide = self.measure.width(&page.title(), Font::default());
+        let wide = self.view.measure.width(&page.title(), Font::default());
         let width = self.tab_columns(wide).min(area.w);
         let end = area.x + width;
         Some(Rect::new(end.saturating_sub(3), area.y, 3, 1))
@@ -2065,7 +2071,12 @@ impl App {
             self.compass_beside(page),
         );
         // The pointer puts a row's hover controls up, as the draw lays them out with it.
-        view::page(None, area, state, (self.hover, &self.theme, &*self.measure))
+        view::page(
+            None,
+            area,
+            state,
+            (self.view.hover, &self.view.theme, &*self.view.measure),
+        )
     }
 
     /// A press, the wheel or the pointer over the page or its tab. True when it was the
@@ -2105,9 +2116,9 @@ impl App {
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta = if mouse.kind == MouseKind::ScrollUp {
-                    -self.wheel_lines
+                    -self.view.wheel_lines
                 } else {
-                    self.wheel_lines
+                    self.view.wheel_lines
                 };
                 let list =
                     self.compass_page_spots()
@@ -2147,7 +2158,7 @@ impl App {
             self.workspace.root(),
             self.compass_beside(page),
         );
-        let Some(shown) = view::opened(area, state, (&self.theme, &*self.measure)) else {
+        let Some(shown) = view::opened(area, state, (&self.view.theme, &*self.view.measure)) else {
             return;
         };
         let top = view::reveal(page.top, area.h, shown);
@@ -2168,7 +2179,7 @@ impl App {
     /// scroll. True when the page took the key.
     pub(super) fn compass_key(&mut self, key: KeyEvent) -> bool {
         let page_rows = self.sheet_area().h.saturating_sub(2) as isize;
-        if !matches!(self.overlay, Overlay::None) || key.mods.ctrl || key.mods.alt {
+        if !self.nothing_over() || key.mods.ctrl || key.mods.alt {
             return false;
         }
         if self.compass_page.is_none() {
@@ -2242,7 +2253,7 @@ impl App {
     /// What the bar's item says: its name, where there's room for it, and what needs the
     /// person, if anything does.
     fn compass_words(&self) -> (Option<&'static str>, Option<String>) {
-        let wide = self.size.0 >= COMPASS_WORDS_FROM;
+        let wide = self.view.size.0 >= COMPASS_WORDS_FROM;
         let n = self.compass.needs_count();
         let needs = (n > 0).then(|| {
             if !wide {
@@ -2259,7 +2270,7 @@ impl App {
     /// Where the Compass item sits in the status bar, as (start, end) columns: before the
     /// bell, when anything is tracked.
     pub(crate) fn status_compass(&self) -> Option<(u16, u16)> {
-        if self.desktop || self.in_pane || self.compass.tracking.tracked.is_empty() {
+        if self.view.desktop || self.view.in_pane || self.compass.tracking.tracked.is_empty() {
             return None;
         }
         let (name, needs) = self.compass_words();
@@ -2291,14 +2302,22 @@ impl App {
     /// says so, with the needs-you dot the bar's other word of it has. Quiet when nothing
     /// does.
     pub(super) fn draw_status_compass(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let bar = theme.status;
         let hovered = self
+            .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-        let showing = self.above.get() == Some(crate::above::Tab::Projects);
+        let showing = self.view.above.get() == Some(crate::above::Tab::Projects);
         let (name, needs) = self.compass_words();
-        let (top, bottom) = status_chip(self.measure.as_ref());
+        // A count ending in “you” needs the height of a control to
+        // clear the foot of the chip on a roomy graphical row.
+        let (top, bottom) = if needs.is_some() && crate::measures::roomy(self.view.measure.as_ref())
+        {
+            (0.09, 0.91)
+        } else {
+            status_chip(self.view.measure.as_ref())
+        };
         if hovered || showing {
             let fill = if showing { theme.tint } else { theme.row_hover };
             let left = at as f32 + 0.4;
@@ -2312,7 +2331,7 @@ impl App {
             bar.fg
         };
         let style = Style { fg: color, ..bar };
-        let icon = status_icon(self.measure.as_ref());
+        let icon = status_icon(self.view.measure.as_ref());
         let middle = at as f32 + 1.0 + STATUS_PAD;
         let level = y as f32 + (top + bottom) / 2.0;
         grid.glyph(at as f32 + 1.0, y, Icon::Compass, color, "◈", bar);
@@ -2324,7 +2343,7 @@ impl App {
         let (mut x, mut cell) = (f32::from(at + 3), at + 3);
         if let Some(name) = name {
             cell = grid.label_at(x, cell, y, name, style, end, 90) + 1;
-            x += self.measure.width(name, STATUS_FONT) + 0.7;
+            x += self.view.measure.width(name, STATUS_FONT) + 0.7;
         }
         if let Some(needs) = needs {
             let spin = crate::measures::WAIT_SPIN;

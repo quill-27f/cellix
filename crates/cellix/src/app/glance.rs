@@ -91,7 +91,7 @@ impl App {
     /// shortest, where one's words are inside another's. Only with the pane shut and nothing
     /// over the file.
     fn commented_words_at(&self, x: u16, y: u16, fine_x: f32) -> Option<(u32, usize)> {
-        if self.dock.open || !matches!(self.overlay, Overlay::None) || self.review.is_some() {
+        if self.dock.open || !self.nothing_over() || self.review.is_some() {
             return None;
         }
         let pane = self.pane_at(x, y)?;
@@ -127,7 +127,7 @@ impl App {
             return;
         }
         let found = self.commented_words_at(x, y, fine_x);
-        self.glance = match (found, self.glance) {
+        self.view.glance = match (found, self.view.glance) {
             (Some((id, editor)), Some(glance)) if glance.id == id && glance.editor == editor => {
                 Some(glance)
             }
@@ -140,7 +140,7 @@ impl App {
     /// on its comment, and anything else takes the card away. True when it took the press.
     pub(super) fn glance_mouse(&mut self, mouse: MouseEvent) -> bool {
         let card = self.glance_card();
-        let id = self.glance.take().map(|glance| glance.id);
+        let id = self.view.glance.take().map(|glance| glance.id);
         let (Some(card), Some(id)) = (card, id) else {
             return false;
         };
@@ -167,8 +167,8 @@ impl App {
     /// Where the card stands and what it holds, while it's there to show: the pane shut, its
     /// comment still open and its words on screen.
     pub(super) fn glance_card(&self) -> Option<Card> {
-        let glance = self.glance?;
-        if self.dock.open || !matches!(self.overlay, Overlay::None) {
+        let glance = self.view.glance?;
+        if self.dock.open || !self.nothing_over() {
             return None;
         }
         let pane = self.panes.iter().position(|i| *i == glance.editor)?;
@@ -185,7 +185,7 @@ impl App {
         let last = editor
             .cell_of(area, end.saturating_sub(1).max(start))
             .map_or(area.bottom().saturating_sub(1), |(_, row)| row);
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         let fine = !measure.in_cells();
         let room = f32::from(area.w.saturating_sub(2)) - INSET * 2.0;
         let width = WIDE.min(room);
@@ -278,7 +278,7 @@ impl App {
 
     /// What the card says about a comment, its words set to `width`.
     fn glance_rows(&self, thread: &Thread, width: f32) -> Vec<Row> {
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         let by = if thread.suggested_by.is_empty() {
             cellix_review::threads::YOU.to_string()
         } else {
@@ -341,7 +341,7 @@ impl App {
         let Some(card) = self.glance_card() else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = card.area;
         if card.fine {
             ground(grid, &card, theme);
@@ -386,7 +386,7 @@ impl App {
                     let mut part = |grid: &mut Grid, said: &str, style: Style| {
                         from = words(grid, (at, from), said, style, place(top)) + 1;
                         at = if card.fine {
-                            at + self.measure.width(&format!("{said} "), bold)
+                            at + self.view.measure.width(&format!("{said} "), bold)
                         } else {
                             f32::from(from)
                         };
@@ -412,7 +412,7 @@ impl App {
                     let (count, open) = text.split_at(text.len() - OPEN.len());
                     let from = words(grid, (x, 0), count, quiet, place(top));
                     let after = if card.fine {
-                        x + self.measure.width(count, font)
+                        x + self.view.measure.width(count, font)
                     } else {
                         f32::from(from)
                     };

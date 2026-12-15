@@ -28,16 +28,16 @@ impl App {
         let roles = self.agents.roles.clone();
         let items = self.start_items(&roles);
         // A column clear of the window's edge, where the + near it pushes the menu.
-        let screen = Rect::new(0, 0, self.size.0.saturating_sub(1), self.size.1);
-        let mut menu = Menu::new(at, items, &*self.measure, screen);
+        let screen = Rect::new(0, 0, self.view.size.0.saturating_sub(1), self.view.size.1);
+        let mut menu = Menu::new(at, items, &*self.view.measure, screen);
         // Under the tab row it hangs 8 px clear of its line, as a tab's menu does: it stood
         // on the line.
         if menu.top() == at.1 {
-            menu.hang(&*self.measure, screen);
+            menu.hang(&*self.view.measure, screen);
         }
         // The + it drops from stands lit while it's open: at its row, a column into it.
         menu.from = Some((at.0 + 1, at.1.saturating_sub(1)));
-        self.overlay = Overlay::Menu(menu);
+        self.view.overlay = Overlay::Menu(menu);
     }
 
     /// The menu's rows: Terminal; every agent Cellix starts, those not installed dimmed, the
@@ -46,7 +46,7 @@ impl App {
     /// review them before starting more: generation outruns review, and a queue that grows
     /// unread is the reason people run fewer agents (to-do #16).
     fn start_items(&self, roles: &[Role]) -> Vec<MenuItem> {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let installed = self.agents.installed_agents();
         let has = |program: &str| installed.iter().any(|o| o.program == program);
         let (icon, color) = crate::agents::mark(SHELL.1, theme);
@@ -239,14 +239,14 @@ pub(super) mod tests {
         let title = app.title_of(app.dock_area().expect("the pane is open"));
         press(app, app.dock.plus_x(title) + 1, title.y);
         assert!(
-            matches!(app.overlay, Overlay::Menu(_)),
+            matches!(app.view.overlay, Overlay::Menu(_)),
             "a menu drops from the +"
         );
     }
 
     /// What a row of the open menu says, within its edges: the list under it shows past them.
     fn menu_row(app: &App, grid: &Grid, y: u16) -> String {
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("no menu open")
         };
         let area = menu.area();
@@ -282,7 +282,7 @@ pub(super) mod tests {
             .map(|words| place_of(&grid, words).1)
             .collect();
         assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{rows:?}");
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             unreachable!()
         };
         let area = menu.area();
@@ -317,17 +317,23 @@ pub(super) mod tests {
                 _ => None,
             })
             .collect();
-        let gemini = crate::agents::mark("gemini", &app.theme);
+        let gemini = crate::agents::mark("gemini", &app.view.theme);
         assert!(marks.contains(&gemini), "{marks:?}");
-        let claude = crate::agents::mark("claude", &app.theme).0;
-        assert!(marks.contains(&(claude, app.theme.disabled)), "{marks:?}");
+        let claude = crate::agents::mark("claude", &app.view.theme).0;
+        assert!(
+            marks.contains(&(claude, app.view.theme.disabled)),
+            "{marks:?}"
+        );
         // A press on the dimmed row leaves the menu open, and starts nothing.
         let (x, y) = place_of(&grid, "Claude Code");
         press(&mut app, x + 2, y);
-        assert!(matches!(app.overlay, Overlay::Menu(_)), "still open");
+        assert!(matches!(app.view.overlay, Overlay::Menu(_)), "still open");
         assert!(app.dock.sessions.is_empty(), "nothing started");
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
-        assert!(matches!(app.overlay, Overlay::None), "Escape leaves it");
+        assert!(
+            matches!(app.view.overlay, Overlay::None),
+            "Escape leaves it"
+        );
     }
 
     /// The Agents list's START says what the + menu says, in its order: Terminal first, a
@@ -365,7 +371,7 @@ pub(super) mod tests {
         let (_dir, mut app) = project();
         app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 37)));
         app.run(Command::ListAgents);
-        let hover = app.theme.row_hover;
+        let hover = app.view.theme.row_hover;
         // The washes on the list's rows, which stand a step under the pane's tabs.
         let top = (app.dock_area().unwrap().y + 2) as i32 * 64;
         let washes = |grid: &Grid| {
@@ -390,7 +396,7 @@ pub(super) mod tests {
         app.agents.pretend_installed(&others);
         let list = screen(&app);
         plus(&mut app);
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             unreachable!()
         };
         let x = menu.area().x + 2;
@@ -418,7 +424,7 @@ pub(super) mod tests {
         assert_eq!(washes(&screen(&app)), 1, "lit under the pointer");
         // With the menu open over it, the same place lights a row of the menu, not the list's.
         plus(&mut app);
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             unreachable!()
         };
         assert!(menu.area().contains(x, y), "the menu stands over that row");
@@ -426,7 +432,7 @@ pub(super) mod tests {
         let grid = screen(&app);
         assert_eq!(washes(&grid), 0, "nothing under the menu is lit");
         let lit = grid.paint.iter().any(|p| {
-            matches!(p, Paint::Panel { fill: Some(fill), .. } if *fill == app.theme.popup_hover)
+            matches!(p, Paint::Panel { fill: Some(fill), .. } if *fill == app.view.theme.popup_hover)
         });
         assert!(lit, "the menu's own row is");
     }
@@ -477,7 +483,7 @@ pub(super) mod tests {
         let file = stand_in(&mut app, dir.path(), "plain");
         open_menu(&mut app);
         app.handle(Event::Key(KeyEvent::plain(Key::Char('1'))));
-        assert!(matches!(app.overlay, Overlay::None), "the menu goes");
+        assert!(matches!(app.view.overlay, Overlay::None), "the menu goes");
         assert_eq!(app.dock.sessions.len(), 1);
         assert_eq!(
             app.dock.sessions[0].name, "Codex",
@@ -493,7 +499,7 @@ pub(super) mod tests {
     #[test]
     fn kiro_cli_is_offered_where_it_is_installed_and_starts_its_chat() {
         let (dir, mut app) = project();
-        let kiro = crate::agents::mark("kiro-cli", &app.theme);
+        let kiro = crate::agents::mark("kiro-cli", &app.view.theme);
         assert_eq!(kiro.0, Icon::AgentKiro);
         let marks = |grid: &Grid| -> Vec<(Icon, Rgb)> {
             let icons = grid.paint.iter().filter_map(|p| match p {
@@ -509,7 +515,7 @@ pub(super) mod tests {
         let grid = screen(&app);
         let row = menu_row(&app, &grid, place_of(&grid, "Kiro CLI").1);
         assert!(row.ends_with("not installed"), "{row}");
-        assert!(marks(&grid).contains(&(kiro.0, app.theme.disabled)));
+        assert!(marks(&grid).contains(&(kiro.0, app.view.theme.disabled)));
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
 
         // Installed: under START with what it runs, and in the menu with its key.

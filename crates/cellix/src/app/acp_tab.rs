@@ -52,6 +52,8 @@ enum Line {
     Tool(Mark, String, Option<String>),
     /// A row of a tool's output, quietly, under it.
     Output(String),
+    Diff(char, String),
+    Review(usize),
     PlanHead,
     /// A step of the plan: its mark, on its first row, and words.
     Step(Option<Mark>, String),
@@ -89,6 +91,7 @@ struct Places {
     card: Option<Rect>,
     /// The line saying what's going on.
     status: u16,
+    context: Option<u16>,
     /// The box to write in: its rows.
     field: Rect,
 }
@@ -233,12 +236,26 @@ impl App {
                 (id, read)
             }
             Want::Write { id, path, content } => {
+                let root = self.workspace.root();
+                let entry = self.dock.sessions[index]
+                    .acp
+                    .as_ref()
+                    .map_or(0, |t| t.acp.session.entries.len());
+                let edit = acp::edit::Edit::prepare(root, &path, &content, entry);
                 let written = path
                     .parent()
                     .map_or(Ok(()), std::fs::create_dir_all)
                     .and_then(|()| std::fs::write(&path, &content));
                 let written = match written {
                     Ok(()) => {
+                        if let (Some(edit), Some(tab)) =
+                            (edit, self.dock.sessions[index].acp.as_mut())
+                        {
+                            if tab.edits.len() >= acp::edit::MAX_EDITS {
+                                tab.edits.remove(0);
+                            }
+                            tab.edits.push(edit);
+                        }
                         self.acp_wrote(index, &path);
                         Ok(serde_json::json!({}))
                     }
@@ -317,7 +334,8 @@ impl App {
         let shown = rows.len().clamp(1, BOX_MOST) as u16;
         let field_y = screen.bottom().saturating_sub(shown + 1);
         let field = Rect::new(screen.x + SIDE, field_y, width, shown);
-        let status = field_y.saturating_sub(2);
+        let context = (screen.h >= 12 && width >= 12).then(|| field_y.saturating_sub(2));
+        let status = context.unwrap_or(field_y).saturating_sub(2);
         let card = self
             .acp_card_height(tab, screen.w.saturating_sub(2))
             .map(|height| {
@@ -340,6 +358,7 @@ impl App {
             talk,
             card,
             status,
+            context,
             field,
         }
     }
@@ -347,7 +366,7 @@ impl App {
     /// The box's rows as what's written wraps in it, as byte ranges.
     fn acp_box_rows(&self, tab: &acp::Tab, width: u16) -> Vec<(usize, usize)> {
         let inner = f32::from(width.saturating_sub(2).max(1));
-        crate::threads::wrap_spans(tab.input.text(), inner, &*self.measure)
+        crate::threads::wrap_spans(tab.input.text(), inner, &*self.view.measure)
     }
 
     /// What the card asking the person says under its title, at a card `width` wide.
@@ -357,7 +376,7 @@ impl App {
         if let Some(ask) = &tab.acp.session.ask {
             let title = wants_to(&name, &ask.title);
             let detail = match ask.kind.as_str() {
-                "edit" | "delete" | "move" => "It changes files here. Its changes show in Review.",
+                "edit" | "delete" | "move" => "File changes appear in Review.",
                 "execute" => "It runs a command here, as you.",
                 "fetch" => "It reads from the network.",
                 _ => "It goes on once you answer.",
@@ -435,7 +454,7 @@ impl App {
         let asked = session.ask.as_ref().and_then(|ask| ask.tool.clone());
         let working = session.phase == Phase::Working;
         let mut last_tool = false;
-        for entry in &tab.acp.session.entries {
+        for (nth, entry) in tab.acp.session.entries.iter().enumerate() {
             let tool = matches!(entry, Entry::Tool(_));
             // A gap between things, not inside a run of tool calls.
             if !lines.is_empty() && !(tool && last_tool) {
@@ -450,8 +469,12 @@ impl App {
                 }
                 Entry::Agent(text) => {
                     let size = 100;
-                    let laid =
-                        crate::card_page::lay_out(text.trim_start(), room, size, &*self.measure);
+                    let laid = crate::card_page::lay_out(
+                        text.trim_start(),
+                        room,
+                        size,
+                        &*self.view.measure,
+                    );
                     lines.extend(laid.into_iter().map(|row| Line::Page(Box::new(row))));
                 }
                 Entry::Thought(text) => {
@@ -499,7 +522,7 @@ impl App {
                     lines.push(Line::PlanHead);
                     for step in steps {
                         for (n, line) in self
-                            .wrap_lines(&step.content, room - 2.0)
+                            .wrap_lines(&step.content, room - 2.24)
                             .into_iter()
                             .enumerate()
                         {
@@ -513,6 +536,28 @@ impl App {
                             lines.push(Line::Step(mark, line));
                         }
                     }
+                }
+            }
+            for (i, edit) in tab
+                .edits
+                .iter()
+                .enumerate()
+                .filter(|(_, edit)| edit.entry.saturating_sub(1) == nth)
+            {
+                if self.view.direct_desktop && tool {
+                    lines.push(Line::Gap);
+                }
+                let name = file_name_of(&edit.path);
+                if let Some(decision) = edit.decision {
+                    lines.push(Line::Words(format!("{decision} · {name}"), Kind::Note));
+                } else {
+                    lines.push(Line::Words(name, Kind::Note));
+                    lines.extend(
+                        edit.preview
+                            .iter()
+                            .map(|(sign, line)| Line::Diff(*sign, line.clone())),
+                    );
+                    lines.push(Line::Review(i));
                 }
             }
         }
@@ -540,20 +585,45 @@ impl App {
         let Some(tab) = session.acp.as_deref() else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(screen, theme.sidebar);
         let places = self.acp_places(screen, tab);
+        let first = grid.painted_so_far();
         self.draw_acp_talk(grid, places.talk, tab);
         if let Some(card) = places.card {
             self.draw_acp_card(grid, card, tab);
         }
         self.draw_acp_status(grid, screen, places.status, tab);
+        if let Some(y) = places.context {
+            let labels = self.acp_context_labels(tab, places.field.w);
+            self.draw_acp_actions(grid, places.field, y, &labels);
+        }
         let keys = self.has_keys(Some(index));
         self.draw_acp_box(grid, places.field, tab, keys);
+        if self.view.direct_desktop {
+            // At a 50 px row the native controls left 11 px over their
+            // labels and 6 below descenders. Centre the ink in the button.
+            for paint in &mut grid.paint[first..] {
+                if matches!(
+                    paint,
+                    cellix_render::Paint::Text {
+                        span_centred: true,
+                        ..
+                    }
+                ) {
+                    paint.lift(cellix_render::units(0.04));
+                }
+            }
+            // The native controls supply their own fill, including the corners.
+            grid.set_style(screen, |style| Style {
+                bg: theme.sidebar.bg,
+                ..style
+            });
+        }
     }
 
     fn draw_acp_talk(&self, grid: &mut Grid, talk: Rect, tab: &acp::Tab) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let lines = self.acp_lines(tab, talk.w);
         let rows = talk.h as usize;
         let last_top = lines.len().saturating_sub(rows);
@@ -564,7 +634,7 @@ impl App {
             ..base
         };
         let right = talk.right();
-        let look = (&*self.measure, theme);
+        let look = (&*self.view.measure, theme);
         // What a reply's words stand on, as a page's: a table's box and lines, code's ground.
         let paged: Vec<(&crate::rendered::Row, f32)> = lines
             .iter()
@@ -583,24 +653,62 @@ impl App {
         let shown: Vec<&Line> = lines.iter().skip(top).take(rows).collect();
         let mut n = 0;
         while n < shown.len() {
-            if !matches!(shown[n], Line::You(_)) {
+            let tool = matches!(shown[n], Line::Tool(..) | Line::Output(_));
+            if !(matches!(shown[n], Line::You(_)) || self.view.direct_desktop && tool) {
                 n += 1;
                 continue;
             }
             let run = shown[n..]
                 .iter()
-                .take_while(|l| matches!(l, Line::You(_)))
+                .take_while(|l| {
+                    if tool {
+                        matches!(l, Line::Tool(..) | Line::Output(_))
+                    } else {
+                        matches!(l, Line::You(_))
+                    }
+                })
                 .count();
-            let (from, tall) = (f32::from(talk.y) + n as f32, run as f32);
-            let block = Bounds::cells(f32::from(talk.x), from - 0.2, f32::from(talk.w), tall + 0.4);
-            grid.panel(block, 12, Some(theme.popup), None);
-            let bar = Bounds::cells(f32::from(talk.x), from - 0.2, 0.14, tall + 0.4);
-            grid.panel(bar, 0, Some(theme.accent), None);
+            let from = f32::from(talk.y) + n as f32;
+            let inset = if tool { -0.75 } else { 0. };
+            let block = Bounds::cells(
+                f32::from(talk.x) + inset,
+                from - 0.18,
+                f32::from(talk.w) - 2. * inset,
+                run as f32 + 0.36,
+            );
+            let start = grid.painted_so_far();
+            let fill = if tool {
+                theme.quiet_button(theme.sidebar.bg)
+            } else {
+                theme.popup
+            };
+            grid.panel(block, 12, Some(fill), None);
+            grid.tag_since(
+                start,
+                cellix_render::RegionKind::Card,
+                block,
+                cellix_render::region::key(("acp", block, tool)),
+            );
+            if !tool {
+                let bar = Bounds::cells(f32::from(talk.x), from - 0.18, 0.14, run as f32 + 0.36);
+                grid.panel(bar, 0, Some(theme.accent), None);
+            }
             n += run;
         }
         let linked = |_: &crate::rendered::Glyph| false;
         for (n, line) in lines.iter().skip(top).take(rows).enumerate() {
             let y = talk.y + n as u16;
+            let words = |grid: &mut Grid, text: &str, style: Style| {
+                grid.label_at(
+                    f32::from(talk.x + 2) + 0.24,
+                    talk.x + 2,
+                    y,
+                    text,
+                    style,
+                    right,
+                    100,
+                );
+            };
             match line {
                 Line::Gap => {}
                 Line::You(text) => {
@@ -608,7 +716,9 @@ impl App {
                         bg: theme.popup,
                         ..base
                     };
-                    grid.fill(Rect::new(talk.x, y, talk.w, 1), raised);
+                    if !self.view.direct_desktop {
+                        grid.fill(Rect::new(talk.x, y, talk.w, 1), raised);
+                    }
                     let bar = Style {
                         fg: theme.accent,
                         painted: true,
@@ -647,10 +757,27 @@ impl App {
                 Line::Tool(mark, title, _) => {
                     self.draw_acp_mark(grid, (talk.x, y), *mark);
                     // The file it's about is a press away (`acp_mouse`).
-                    grid.label(talk.x + 2, y, title, base, right);
+                    words(grid, title, Style { bold: true, ..base });
                 }
                 Line::Output(text) => {
-                    grid.label(talk.x + 2, y, text, dim, right);
+                    words(grid, text, dim);
+                }
+                Line::Diff(sign, text) => {
+                    let fg = match sign {
+                        '-' => theme.error,
+                        '+' => theme.git_added,
+                        _ => dim.fg,
+                    };
+                    grid.label(
+                        talk.x,
+                        y,
+                        &format!("{sign} {text}"),
+                        Style { fg, ..base },
+                        right,
+                    );
+                }
+                Line::Review(_) => {
+                    self.draw_acp_actions(grid, talk, y, &["Keep".into(), "Discard".into()])
                 }
                 Line::PlanHead => {
                     let heading = Style { bold: true, ..dim };
@@ -661,7 +788,7 @@ impl App {
                         self.draw_acp_mark(grid, (talk.x, y), *mark);
                     }
                     let style = if *mark == Some(Mark::Done) { dim } else { base };
-                    grid.label(talk.x + 2, y, text, style, right);
+                    words(grid, text, style);
                 }
             }
         }
@@ -670,7 +797,7 @@ impl App {
     /// A tool call's or a step's mark in the column before its words, every kind centred on
     /// one line down the column (the ui-expert: the ✓ stood 6 px left of the dots).
     fn draw_acp_mark(&self, grid: &mut Grid, (x, y): (u16, u16), mark: Mark) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let base = theme.sidebar;
         let size = measures::WAIT_SPIN;
         let at = f32::from(x);
@@ -687,7 +814,7 @@ impl App {
     /// The line over the box: what's going on, and Stop while a turn runs, or Start Again
     /// once the agent has ended.
     fn draw_acp_status(&self, grid: &mut Grid, screen: Rect, y: u16, tab: &acp::Tab) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let base = theme.sidebar;
         let dim = Style {
             fg: theme.gutter.fg,
@@ -710,10 +837,11 @@ impl App {
         let at = left + 2;
         let end = match acp_status_button(tab) {
             Some(label) => {
-                let cells = measures::button_cells(label, &*self.measure);
+                let cells = measures::button_cells(label, &*self.view.measure);
                 let width = cells.chars().count() as u16;
                 let bx = right.saturating_sub(width);
                 let hovered = self
+                    .view
                     .hover
                     .is_some_and(|(hx, hy)| hy == y && hx >= bx && hx < bx + width);
                 // Start Again is the one way on once it has ended: filled, as Allow is.
@@ -748,6 +876,7 @@ impl App {
                 format!("{words} · {part}")
             };
             let wide = self
+                .view
                 .measure
                 .width(&longer, Font::default())
                 .max(longer.chars().count() as f32);
@@ -761,7 +890,7 @@ impl App {
         grid.label(at, y, state, base, end);
         if !hints.is_empty() {
             let hints = format!(" · {hints}");
-            let px = f32::from(at) + self.measure.width(state, Font::default());
+            let px = f32::from(at) + self.view.measure.width(state, Font::default());
             let cell = at + state.chars().count() as u16;
             grid.label_at(px, cell, y, &hints, dim, end, 100);
         }
@@ -770,8 +899,8 @@ impl App {
     /// The box to write in: an outlined well, as the commit message's, its words wrapped, the
     /// caret where they're written.
     fn draw_acp_box(&self, grid: &mut Grid, field: Rect, tab: &acp::Tab, keys: bool) {
-        let theme = &self.theme;
-        let measure = &*self.measure;
+        let theme = &self.view.theme;
+        let measure = &*self.view.measure;
         let ended = matches!(tab.acp.session.phase, Phase::Failed(_));
         let edge = if keys && !ended {
             theme.accent
@@ -790,7 +919,14 @@ impl App {
             ..theme.text
         };
         grid.fill(field, writing);
+        let from = grid.painted_so_far();
         grid.panel(outline, 22, Some(theme.text.bg), Some(edge));
+        grid.tag_since(
+            from,
+            cellix_render::RegionKind::Field,
+            outline,
+            cellix_render::region::key(("acp-input", field.x)),
+        );
         let text = tab.input.text();
         let words_end = field.right().saturating_sub(1);
         if text.is_empty() {
@@ -833,7 +969,7 @@ impl App {
         let Some((title, words)) = self.acp_card_words(tab, area.w) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let lead = self.card_lead(area);
         let last = measures::DialogLast::Words;
         self.draw_card_led(grid, area, (lead, last, 0.0));
@@ -860,6 +996,134 @@ impl App {
         let y = area.bottom().saturating_sub(2);
         let filled = Some(labels.len().saturating_sub(1));
         self.draw_card_buttons(grid, (y, 0.0), &placed, (&labels, filled));
+    }
+
+    fn review_acp_edit(&mut self, index: usize, edit: usize, keep: bool) {
+        let Some(tab) = self.dock.sessions[index].acp.as_mut() else {
+            return;
+        };
+        let Some(change) = tab.edits.get_mut(edit) else {
+            return;
+        };
+        if change.decision.is_some() {
+            return;
+        }
+        if keep {
+            change.decision = Some("Kept");
+            return;
+        }
+        let path = change.path.clone();
+        let open = |e: &crate::editor::Editor| e.buffer.path().is_some_and(|p| same_file(p, &path));
+        if self.editors.iter().any(|e| open(e) && e.buffer.is_dirty()) {
+            self.say("Save or undo your edits to this file first");
+            return;
+        }
+        if let Err(error) = change.discard(self.workspace.root()) {
+            self.say(format!("Could not discard this edit. {error}"));
+            return;
+        }
+        change.decision = Some("Discarded");
+        for editor in self.editors.iter_mut().filter(|e| open(e)) {
+            if path.exists() {
+                let _ = editor.reload();
+            }
+        }
+        if let Some(review) = &mut self.review {
+            review.refresh();
+        }
+        self.say("Discarded the agent’s edit");
+    }
+
+    /// The same measured cells position each button and receive its press.
+    fn acp_actions(&self, area: Rect, y: u16, labels: &[String]) -> Vec<(Rect, String)> {
+        let mut x = area.x;
+        let mut buttons = Vec::new();
+        for word in labels {
+            let cells = measures::button_cells(word, &*self.view.measure);
+            let wide = cells.chars().count() as u16;
+            if wide > area.right().saturating_sub(x) {
+                break;
+            }
+            buttons.push((Rect::new(x, y, wide, 1), cells));
+            x += wide + 1;
+        }
+        buttons
+    }
+
+    fn draw_acp_actions(&self, grid: &mut Grid, area: Rect, y: u16, labels: &[String]) {
+        let theme = &self.view.theme;
+        for ((cell, cells), word) in self.acp_actions(area, y, labels).into_iter().zip(labels) {
+            let hovered = self.view.hover.is_some_and(|(x, y)| cell.contains(x, y));
+            let (bg, fg) = if word == "Keep" {
+                (theme.button, theme.button_text)
+            } else {
+                let base = theme.quiet_button(theme.sidebar.bg);
+                (
+                    if hovered {
+                        theme.quiet_button(base)
+                    } else {
+                        base
+                    },
+                    theme.text.fg,
+                )
+            };
+            grid.button(
+                cell.x,
+                y,
+                &cells,
+                word,
+                bg,
+                Style {
+                    bg,
+                    fg,
+                    ..theme.sidebar
+                },
+            );
+        }
+    }
+
+    fn acp_context_labels(&self, tab: &acp::Tab, width: u16) -> Vec<String> {
+        let mut labels = Vec::new();
+        let budget = width.saturating_sub(12) / tab.context.len().max(1) as u16;
+        for path in &tab.context {
+            let name = crate::context::elide(
+                &file_name_of(path),
+                f32::from(budget.saturating_sub(6)),
+                &*self.view.measure,
+            );
+            labels.push(format!("{name} ×"));
+        }
+        if tab.context.len() < 2 {
+            labels.push("+ File".into());
+        }
+        labels
+    }
+
+    fn change_acp_context(&mut self, index: usize, n: usize) {
+        let file = self
+            .editors
+            .get(self.active())
+            .and_then(|e| e.buffer.path());
+        let Some(tab) = self.dock.sessions[index].acp.as_mut() else {
+            return;
+        };
+        if n < tab.context.len() {
+            tab.context.remove(n);
+            return;
+        }
+        let Some(file) = file.and_then(|path| path.strip_prefix(self.workspace.root()).ok()) else {
+            self.say("Open a workspace file to add it to this message");
+            return;
+        };
+        if file.to_string_lossy().chars().any(char::is_control) {
+            self.say("Choose a file without control characters in its name");
+            return;
+        }
+        if tab.context.iter().any(|path| path == file) {
+            self.say("This file is already attached");
+            return;
+        }
+        tab.context.push(file.to_owned());
     }
 
     /// A press in ACP tab `index`, whose body is `screen`. Says whether it took it.
@@ -924,11 +1188,22 @@ impl App {
                 return true;
             }
         }
+        if places.context == Some(mouse.y) {
+            let labels = self.acp_context_labels(tab, places.field.w);
+            if let Some(n) = self
+                .acp_actions(places.field, mouse.y, &labels)
+                .iter()
+                .position(|(r, _)| r.contains(mouse.x, mouse.y))
+            {
+                self.change_acp_context(index, n);
+            }
+            return true;
+        }
         // The status line's button.
         if mouse.y == places.status
             && let Some(label) = acp_status_button(tab)
         {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             let width = cells.chars().count() as u16;
             let right = screen.right().saturating_sub(SIDE);
             let bx = right.saturating_sub(width);
@@ -950,6 +1225,17 @@ impl App {
             let rows = places.talk.h as usize;
             let top = lines.len().saturating_sub(rows).saturating_sub(tab.back);
             let at = top + usize::from(mouse.y - places.talk.y);
+            if let Some(Line::Review(edit)) = lines.get(at) {
+                let labels = ["Keep".into(), "Discard".into()];
+                if let Some(n) = self
+                    .acp_actions(places.talk, mouse.y, &labels)
+                    .iter()
+                    .position(|(r, _)| r.contains(mouse.x, mouse.y))
+                {
+                    self.review_acp_edit(index, *edit, n == 0);
+                }
+                return true;
+            }
             if let Some(Line::Tool(_, _, Some(path))) = lines.get(at) {
                 let path = PathBuf::from(path);
                 let path = if path.is_absolute() {

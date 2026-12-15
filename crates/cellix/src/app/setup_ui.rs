@@ -918,9 +918,9 @@ impl App {
 
     fn setup_look(&self) -> Look<'_> {
         Look {
-            hover: self.hover,
-            theme: &self.theme,
-            measure: &*self.measure,
+            hover: self.view.hover,
+            theme: &self.view.theme,
+            measure: &*self.view.measure,
         }
     }
 
@@ -947,7 +947,10 @@ impl App {
     /// Where the page's tab's × is.
     fn setup_tab_close(&self) -> Rect {
         let area = self.tabs_area();
-        let wide = self.measure.width(self.setup_tab_name(), Font::default());
+        let wide = self
+            .view
+            .measure
+            .width(self.setup_tab_name(), Font::default());
         let width = self.tab_columns(wide).min(area.w);
         let end = area.x + width;
         Rect::new(end.saturating_sub(3), area.y, 3, 1)
@@ -993,9 +996,9 @@ impl App {
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta = if mouse.kind == MouseKind::ScrollUp {
-                    -self.wheel_lines
+                    -self.view.wheel_lines
                 } else {
-                    self.wheel_lines
+                    self.view.wheel_lines
                 };
                 self.scroll_setup(delta);
             }
@@ -1057,7 +1060,7 @@ impl App {
     /// Space press the one with the keyboard, typing goes to a box that has it, Escape closes
     /// a box opened to add or edit and otherwise the page. True when the page took the key.
     pub(super) fn setup_key(&mut self, key: KeyEvent) -> bool {
-        if !matches!(self.overlay, Overlay::None) || self.setup_page.is_none() {
+        if !self.nothing_over() || self.setup_page.is_none() {
             return false;
         }
         let in_field = self
@@ -1336,9 +1339,10 @@ impl App {
                 let at = self
                     .setup_laid()
                     .and_then(|laid| laid.rect(&SetupHit::GiveMenu(task.clone())))
-                    .map_or((self.pointer.0 as u16, self.pointer.1 as u16 + 1), |rect| {
-                        (rect.x, rect.y + 1)
-                    });
+                    .map_or(
+                        (self.view.pointer.0 as u16, self.view.pointer.1 as u16 + 1),
+                        |rect| (rect.x, rect.y + 1),
+                    );
                 self.show_give_menu(at, crate::give::Giving::Todo(task));
             }
             SetupHit::GoToLead => self.show_lead_tab(),

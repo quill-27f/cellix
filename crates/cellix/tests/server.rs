@@ -1,0 +1,711 @@
+//! A workspace server in its own process, driven through the public protocol.
+
+#![cfg(unix)]
+
+use std::io::{BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use cellix_wire::{
+    Caps, ClientKind, ClientMsg, Display, Hello, Input, Key, Mods, ServerMsg, WireCommand, grid,
+    ledger,
+};
+
+/// How long a test waits for what it expects, as the PTY tests do: a loaded machine is slow.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// A project and a home of its own, with sockets and sessions of its own: nothing reaches
+/// the person's, or another test's.
+struct Place {
+    _dir: tempfile::TempDir,
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    home: PathBuf,
+    tmp: PathBuf,
+}
+
+impl Place {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("work");
+        let home = base.join("home");
+        // Short: a socket's path has to fit in about a hundred bytes.
+        let sockets = tempfile::Builder::new()
+            .prefix("cxs-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let tmp = sockets.path().to_path_buf();
+        for folder in [&root, &home, &tmp] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        Self {
+            _dir: dir,
+            _tmp: sockets,
+            root,
+            home,
+            tmp,
+        }
+    }
+
+    fn cellix(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .current_dir(&self.root)
+            .env("HOME", &self.home)
+            .env("TMPDIR", &self.tmp)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_CACHE_HOME", self.home.join(".cache"))
+            .env("XDG_DATA_HOME", self.home.join(".local/share"))
+            .env("SHELL", "/bin/sh")
+            // Never launchd's: a test's server is its own session's.
+            .env("CELLIX_APART", "session")
+            .env_remove("CELLIX_WIRE_MAJOR_FOR_TEST")
+            .env_remove("CELLIX_AGENT")
+            .env_remove("CELLIX_WORKSPACE")
+            .env_remove("CELLIX_HELD")
+            .env_remove("CELLIX_NAME");
+        command
+    }
+
+    /// The folder's socket, as the server's process sees it.
+    fn socket(&self) -> PathBuf {
+        let root = dunce::simplified(&self.root).to_string_lossy().into_owned();
+        let hash = root.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        self.tmp
+            .join(format!("cellix-{uid}"))
+            .join(format!("{hash:016x}.sock"))
+    }
+
+    /// Where the server keeps the workspace's state: its sessions folder, as `hold` names it.
+    fn state(&self) -> PathBuf {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        self.root.hash(&mut hasher);
+        (self.home.join(".cache/cellix/sessions"))
+            .join(format!("{:016x}", hasher.finish()))
+            .join("state.json")
+    }
+}
+
+/// A client attached through the bridge, keeping its grid as Desktop does.
+struct Client {
+    child: Child,
+    input: Box<dyn Write + Send>,
+    said: Receiver<ServerMsg>,
+    grid: grid::Mirror,
+    bitmaps: ledger::Held,
+    /// What came besides frames, in order.
+    heard: Vec<ServerMsg>,
+}
+
+fn hello(size: (u16, u16), major: u16) -> ClientMsg {
+    ClientMsg::Hello(Hello {
+        major,
+        minor: cellix_wire::MINOR,
+        version: "test".into(),
+        client: ClientKind::Test,
+        runtime: None,
+        display: Display {
+            cols: size.0,
+            rows: size.1,
+            ..Display::default()
+        },
+        caps: Caps {
+            bitmaps: true,
+            ..Caps::default()
+        },
+    })
+}
+
+impl Client {
+    fn attach(place: &Place, args: &[&str], env: &[(&str, &str)], major: u16) -> Self {
+        let mut command = place.cellix();
+        command
+            .args(["attach", "--stdio"])
+            .args(args)
+            .arg(&place.root)
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let armored = args.contains(&"--armor");
+        let mut input: Box<dyn Write + Send> = if armored {
+            Box::new(cellix_wire::armor::Writer::new(stdin))
+        } else {
+            Box::new(stdin)
+        };
+        let (sender, said) = channel();
+        std::thread::spawn(move || {
+            let mut reader: Box<dyn Read> = if armored {
+                Box::new(cellix_wire::armor::Reader::new(stdout))
+            } else {
+                Box::new(stdout)
+            };
+            while let Ok(msg) = next(&mut reader) {
+                if sender.send(msg).is_err() {
+                    break;
+                }
+            }
+        });
+        cellix_wire::write(&mut input, &hello((100, 30), major), false).unwrap();
+        input.flush().unwrap();
+        Self {
+            child,
+            input,
+            said,
+            grid: grid::Mirror::new(),
+            bitmaps: ledger::Held::new(),
+            heard: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, msg: &ClientMsg) {
+        cellix_wire::write(&mut self.input, msg, false).unwrap();
+        self.input.flush().unwrap();
+    }
+
+    fn key(&mut self, c: char) {
+        self.send(&ClientMsg::Input(Input::Key {
+            key: Key::Char(c),
+            mods: Mods::default(),
+            repeat: false,
+        }));
+    }
+
+    /// Takes what came, applying frames and acknowledging them.
+    fn take(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::Frame(frame) => {
+                let seq = self.grid.apply(frame, &self.bitmaps).unwrap();
+                self.send(&ClientMsg::Ack { seq });
+            }
+            ServerMsg::Bitmap(head) => self.bitmaps.take(head).unwrap(),
+            ServerMsg::ForgetBitmaps(ids) => self.bitmaps.forget(&ids),
+            other => self.heard.push(other),
+        }
+    }
+
+    fn text(&self) -> String {
+        self.grid.grid().text()
+    }
+
+    fn receive(&mut self, left: Duration) {
+        let msg = self.said.recv_timeout(left).unwrap_or_else(|e| {
+            panic!(
+                "bridge {e}, status {:?}, heard {:?}, screen {:#?}",
+                self.child.try_wait(),
+                self.heard,
+                self.text()
+            )
+        });
+        self.take(msg);
+    }
+
+    /// Waits for the screen to show `words`.
+    fn wait_for(&mut self, words: &str) {
+        let deadline = Instant::now() + WAIT;
+        while !self.text().contains(words) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "never showed {words:?}:\n{}", self.text());
+            self.receive(left);
+        }
+    }
+
+    /// Waits for a message other than a frame that `matches`.
+    fn wait_heard(&mut self, matches: impl Fn(&ServerMsg) -> bool) -> ServerMsg {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(at) = self.heard.iter().position(&matches) {
+                return self.heard.remove(at);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "never heard it: {:?}", self.heard);
+            self.receive(left);
+        }
+    }
+
+    /// Lets go, as a closed Desktop tab does, and gives the bridge's exit code.
+    fn detach(mut self) -> i32 {
+        drop(std::mem::replace(
+            &mut self.input,
+            Box::new(std::io::sink()),
+        ));
+        wait_exit(&mut self.child)
+    }
+}
+
+fn next(reader: &mut impl Read) -> std::io::Result<ServerMsg> {
+    loop {
+        let incoming = cellix_wire::read(reader)?;
+        let cellix_wire::Incoming::Msg(payload) = incoming else {
+            continue;
+        };
+        let mut msg: ServerMsg = cellix_wire::decode(&payload).unwrap_or(ServerMsg::Unknown);
+        if let ServerMsg::Bitmap(head) = &mut msg {
+            let cellix_wire::Incoming::Bytes(bytes) = cellix_wire::read(reader)? else {
+                return Err(std::io::Error::other("missing bitmap data"));
+            };
+            head.bytes = std::sync::Arc::new(bytes);
+        }
+        return Ok(msg);
+    }
+}
+
+fn wait_exit(child: &mut Child) -> i32 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code().unwrap_or(-1);
+        }
+        assert!(Instant::now() < deadline, "never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Opens the project's file with the keyboard in it, and types `text` at its start.
+fn type_into_notes(client: &mut Client, place: &Place, text: &str) {
+    let path = place.root.join("notes.txt").display().to_string();
+    client.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    client.wait_for("one");
+    for c in text.chars() {
+        client.key(c);
+    }
+    client.wait_for(&format!("{text}one"));
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The bridge relays a whole session both ways: a hello answered with the server's welcome,
+/// frames that make the client's grid the server's, keys that come back typed, and a clean
+/// exit once the client goes. With `--armor` the same goes as lines of base64.
+#[test]
+fn the_bridge_relays_a_whole_session_over_stdio() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let welcome = client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let ServerMsg::Welcome(welcome) = welcome else {
+        unreachable!()
+    };
+    assert_eq!(welcome.runtime.len(), 32);
+    assert_eq!(Path::new(&welcome.folder), place.root);
+    let list = place.cellix().arg("--desktop-sessions").output().unwrap();
+    assert!(list.status.success(), "{list:?}");
+    let sessions: Vec<(PathBuf, String)> = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(sessions, [(place.root.clone(), welcome.runtime.clone())]);
+    type_into_notes(&mut client, &place, "ab");
+    assert_eq!(client.detach(), 0, "detached");
+
+    // Armored, as on a Vitrine console, to the same server by its identity.
+    let mut again = Client::attach(
+        &place,
+        &["--armor", "--runtime", &welcome.runtime],
+        &[],
+        cellix_wire::MAJOR,
+    );
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(w) if w.runtime == welcome.runtime));
+    again.wait_for("abone");
+    again.key('c');
+    again.wait_for("abcone");
+    assert_eq!(again.detach(), 0);
+
+    // Another identity, or one whose server is gone, is never this server or a replacement.
+    let mut other = Client::attach(
+        &place,
+        &["--runtime", &"f".repeat(32)],
+        &[],
+        cellix_wire::MAJOR,
+    );
+    let refused = other.wait_heard(|m| matches!(m, ServerMsg::Refused(_)));
+    assert!(
+        matches!(refused, ServerMsg::Refused(r) if r.reason == cellix_wire::RefuseReason::WrongRuntime)
+    );
+    assert_eq!(other.detach(), 78, "that identity is gone");
+}
+
+/// A greeting pinned to an identity cannot launch a fresh workspace, even
+/// when the runtime was specified only in the wire greeting.
+#[test]
+fn the_bridge_never_starts_a_server_for_a_missing_identity() {
+    let place = Place::new();
+    let mut child = place
+        .cellix()
+        .args(["attach", "--stdio"])
+        .arg(&place.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ClientMsg::Hello(mut asked) = hello((86, 27), cellix_wire::MAJOR) else {
+        unreachable!()
+    };
+    asked.runtime = Some("1".repeat(32));
+    let mut input = child.stdin.take().unwrap();
+    cellix_wire::write(&mut input, &ClientMsg::Hello(asked), false).unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(78));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("mismatch"));
+    assert!(!place.socket().exists());
+
+    let gone = place
+        .cellix()
+        .args(["attach", "--stdio"])
+        .arg(place.root.join("missing"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(gone.status.code(), Some(78));
+    assert!(gone.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&gone.stderr).contains("missing"));
+    let help = place.cellix().arg("--help").output().unwrap();
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        text.contains("attach --stdio") && text.contains("--desktop-attach "),
+        "{text}"
+    );
+}
+
+/// A server with no client attached and nothing running ends by itself, keeping the
+/// workspace's unsaved edits for the next.
+#[test]
+fn pty_a_server_with_no_client_and_nothing_running_ends() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    type_into_notes(&mut client, &place, "zz");
+    let socket = place.socket();
+    assert!(socket.exists(), "{}", socket.display());
+    assert_eq!(client.detach(), 0);
+    wait_until("the server never ended", || !socket.exists());
+    let kept = std::fs::read_to_string(place.state()).unwrap();
+    assert!(kept.contains("zzone"), "{kept}");
+    // And the next finds them.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let path = place.root.join("notes.txt").display().to_string();
+    again.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    again.wait_for("zzone");
+    again.send(&ClientMsg::Shutdown {
+        keep_sessions: true,
+    });
+    again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(again.detach(), 0);
+}
+
+/// A server of another major refuses a client, which says the server's version and exits
+/// 75; asked to step down, it writes the workspace's state and goes, and the server started
+/// next has the unsaved edits.
+#[test]
+fn pty_an_outdated_server_is_restarted_without_losing_edits() {
+    let place = Place::new();
+    // A server that claims an older major, and a client of its own major.
+    let old = [("CELLIX_WIRE_MAJOR_FOR_TEST", "0")];
+    let mut first = Client::attach(&place, &[], &old, 0);
+    type_into_notes(&mut first, &place, "kept");
+    let ServerMsg::Welcome(old) = first.wait_heard(|m| matches!(m, ServerMsg::Welcome(_))) else {
+        unreachable!()
+    };
+    assert_eq!(old.major, 0);
+
+    // This one's major is newer: refused, and it asks the old one to step down.
+    let mut newer = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let refused = newer.wait_heard(|m| matches!(m, ServerMsg::Refused(_)));
+    let ServerMsg::Refused(refused) = refused else {
+        unreachable!()
+    };
+    assert_eq!(refused.major, 0);
+    newer.send(&ClientMsg::Shutdown {
+        keep_sessions: true,
+    });
+    first.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    let mut stderr = newer.child.stderr.take().unwrap();
+    assert_eq!(newer.detach(), 75, "refused for its version");
+    let mut said = String::new();
+    stderr.read_to_string(&mut said).unwrap();
+    assert!(said.contains("cellix: server "), "{said}");
+    assert!(said.contains(" major 0"), "{said}");
+    assert_eq!(first.detach(), 0);
+    wait_until("the old server never let go", || !place.socket().exists());
+
+    // A new server, of this major, reads the state the old one wrote.
+    let mut next = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let path = place.root.join("notes.txt").display().to_string();
+    next.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    next.wait_for("keptone");
+    next.wait_heard(|m| matches!(m, ServerMsg::Welcome(w) if w.runtime != old.runtime && w.major == cellix_wire::MAJOR));
+    assert_eq!(
+        std::fs::read_to_string(place.root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(next.detach(), 0);
+}
+
+/// A client that goes and comes back finds the workspace as it left it: the same unsaved
+/// text, and the agent it left running still running, with nothing asked.
+#[test]
+fn pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    type_into_notes(&mut client, &place, "mine");
+    // An agent of the folder's team, held by a host of its own, as `cellix agent run` starts.
+    let starting = place
+        .cellix()
+        .args([
+            "agent",
+            "run",
+            "--name",
+            "helper",
+            "sh",
+            "-c",
+            r#"echo "helper-ready-$$"
+while IFS= read -r line; do echo "answered-$$-$line"; done"#,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A non-interactive CLI asks before starting an agent. Give permission for this run.
+    client.wait_for("[Allow]");
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once("[Allow]")?;
+            Some((before.chars().count() as f32 + 3.5, y as f32 + 0.5))
+        })
+        .unwrap();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+    let started = starting.wait_with_output().unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let read = || {
+        place
+            .cellix()
+            .args(["agent", "read", "helper"])
+            .output()
+            .unwrap()
+    };
+    wait_until("the helper never started", || {
+        String::from_utf8_lossy(&read().stdout).contains("helper-ready")
+    });
+    let before = String::from_utf8(read().stdout).unwrap();
+    let pid: u32 = before
+        .split_once("helper-ready-")
+        .unwrap()
+        .1
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let runtime = client
+        .heard
+        .iter()
+        .find_map(|m| match m {
+            ServerMsg::Welcome(w) => Some(w.runtime.clone()),
+            _ => None,
+        })
+        .unwrap();
+    client.child.kill().unwrap();
+    client.child.wait().unwrap();
+    drop(client);
+    // Past the idle timeout a server without a running session would have gone.
+    std::thread::sleep(Duration::from_secs(3));
+    // Gone and back, to the same server.
+    let mut again = Client::attach(&place, &["--runtime", &runtime], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(w) if w.runtime == runtime));
+    again.wait_for("mineone");
+    again.wait_heard(|m| match m {
+        ServerMsg::Summary(summary) => !summary.asking,
+        _ => false,
+    });
+    let listed = place.cellix().args(["agent", "ls"]).output().unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    assert!(listed.contains("helper"), "the agent runs on: {listed}");
+    // A replay of the host's old output cannot answer a new message.
+    let sent = place
+        .cellix()
+        .args(["agent", "send", "helper", "ping"])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    let expected = format!("answered-{pid}-ping");
+    wait_until("the original agent never answered", || {
+        String::from_utf8_lossy(&read().stdout).contains(&expected)
+    });
+    again.send(&ClientMsg::Shutdown {
+        keep_sessions: false,
+    });
+    again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(again.detach(), 0);
+}
+
+/// A legacy passive window can still discover the workspace. An old editing
+/// window cannot take it over. Check that the view greeting and the first frame
+/// can arrive together in the same socket write.
+#[test]
+fn the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds() {
+    use std::io::BufRead;
+    use std::os::unix::net::UnixStream;
+    for name in ["serve", "serve", "workspace-broker"] {
+        let place = Place::new();
+        std::fs::write(place.root.join("notes.txt"), "message from the route\n").unwrap();
+        let mut command = place.cellix();
+        let launch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let start = Instant::now();
+        let mut child = command
+            .env("CELLIX_LAUNCH_NS_FOR_TEST", launch.as_nanos().to_string())
+            .arg(name)
+            .arg(&place.root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let spawned = start.elapsed();
+        let open = || {
+            let stream = UnixStream::connect(place.socket()).unwrap();
+            stream.set_read_timeout(Some(WAIT)).unwrap();
+            stream
+        };
+        let deadline = Instant::now() + WAIT;
+        while !place.socket().exists() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{name} exited before binding"
+            );
+            assert!(Instant::now() < deadline, "the route didn't start");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let bound = start.elapsed();
+        let mut client = open();
+        let mut greeting = format!("{}\n", cellix_wire::GREETING).into_bytes();
+        cellix_wire::write(&mut greeting, &hello((92, 29), cellix_wire::MAJOR), false).unwrap();
+        client.write_all(&greeting).unwrap();
+        let ServerMsg::Welcome(welcome) = next(&mut client).unwrap() else {
+            panic!("welcome")
+        };
+        eprintln!(
+            "{name} to spawn {spawned:?}, to bind {bound:?}, to welcome {:?}",
+            start.elapsed()
+        );
+        assert_eq!(Path::new(&welcome.folder), place.root);
+        assert!(matches!(next(&mut client).unwrap(), ServerMsg::Display(_)));
+        let mut mirror = cellix_wire::grid::Mirror::new();
+        let mut pictures = cellix_wire::ledger::Held::new();
+        let mut opened = false;
+        loop {
+            match next(&mut client).unwrap() {
+                ServerMsg::Bitmap(head) => pictures.take(head).unwrap(),
+                ServerMsg::ForgetBitmaps(ids) => pictures.forget(&ids),
+                ServerMsg::Frame(frame) => {
+                    assert_eq!(frame.size, (92, 29));
+                    let seq = mirror.apply(frame, &pictures).unwrap();
+                    cellix_wire::write(&mut client, &ClientMsg::Ack { seq }, false).unwrap();
+                    if !opened {
+                        let cli = place.cellix().args(["open", "notes.txt"]).output().unwrap();
+                        assert!(cli.status.success(), "{cli:?}");
+                        opened = true;
+                    } else if mirror.grid().text().contains("message from the route") {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for passive in [true, false] {
+            let mut probe = open();
+            let ask = serde_json::json!({"protocol":1, "version":"0.37.0", "passive":passive});
+            writeln!(probe, "attach {ask}").unwrap();
+            let mut line = String::new();
+            BufReader::new(probe).read_line(&mut line).unwrap();
+            let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(answer["attached"], passive);
+            if passive {
+                assert_eq!(answer["runtime"], welcome.runtime);
+                assert_eq!(answer["protocol"], 1);
+            } else {
+                assert_eq!(answer["protocol"], cellix_agent::route::PROTOCOL);
+            }
+        }
+        cellix_wire::write(
+            &mut client,
+            &ClientMsg::Shutdown {
+                keep_sessions: true,
+            },
+            false,
+        )
+        .unwrap();
+        loop {
+            if let ServerMsg::Bye { reason } = next(&mut client).unwrap() {
+                assert_eq!(reason, cellix_wire::ByeReason::Upgrading);
+                break;
+            }
+        }
+        assert_eq!(wait_exit(&mut child), 0);
+        assert!(!place.socket().exists());
+    }
+}
+
+/// A listener that gives no view response might already have been replaced
+/// by the time the client looks again. Only retire an identified older broker.
+#[test]
+fn a_failed_view_handshake_alone_never_identifies_an_old_broker() {
+    use std::io::BufRead;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let place = Place::new();
+    let path = place.tmp.join("probe.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    for (reply, old) in [
+        ("unrelated", false),
+        (r#"{"attached":true,"protocol":2}"#, false),
+        (r#"{"attached":false,"protocol":1}"#, true),
+    ] {
+        let client = UnixStream::connect(&path).unwrap();
+        let (mut socket, _) = listener.accept().unwrap();
+        let answer = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(&socket).read_line(&mut line).unwrap();
+            assert!(line.starts_with("attach "));
+            writeln!(socket, "{reply}").unwrap();
+        });
+        let pid = cellix_agent::route::legacy_broker_pid(&client);
+        drop(client);
+        answer.join().unwrap();
+        assert_eq!(pid, old.then_some(std::process::id() as i32));
+    }
+}

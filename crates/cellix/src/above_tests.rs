@@ -32,7 +32,7 @@ fn projects() -> (tempfile::TempDir, Vec<PathBuf>) {
 /// A window with the first two projects open, the first in front, 170 by 40.
 fn window(roots: &[PathBuf]) -> Workspaces {
     let start: Starter = Box::new(|root, size| Workspace {
-        app: App::new(root, size),
+        space: App::new(root, size).into(),
         server: None,
     });
     let mut spaces = Workspaces::new((170, 40), "dev-box".to_string(), start);
@@ -249,18 +249,20 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
 
     // An agent asks in the workspace behind, from its tab there; tests fail in this one, and
     // an agent finished in it.
-    spaces.list[1].app.tab_for("Claude Code", "s1");
-    spaces.list[1].app.serve(asking("Allow sqlx migrate run?"));
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    spaces.list[1]
+        .space
+        .serve(asking("Allow sqlx migrate run?"));
     std::thread::sleep(Duration::from_millis(5));
     spaces.list[0]
-        .app
+        .space
         .serve(Request::Test(cellix_agent::TestRun {
             command: "cargo test".to_string(),
             passed: false,
             output: "test refunds ... FAILED".to_string(),
         }));
     spaces.list[0]
-        .app
+        .space
         .inbox
         .note(finished("done:a", "Claude Code finished: refunds"));
     spaces.poll();
@@ -307,7 +309,7 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
     assert_eq!(spaces.active, 1);
     assert_eq!(spaces.app().front_tab_for_test(), Some(0));
     assert!(
-        spaces.list[1].app.inbox.has("ask:s1"),
+        spaces.list[1].space.inbox.has("ask:s1"),
         "it waits until answered"
     );
 
@@ -323,7 +325,7 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
     let close = grid.row_text(failed)[..close].chars().count() as u16;
     press(&mut spaces, (close, failed));
     assert!(
-        (spaces.list[0].app.inbox.items.iter()).all(|i| i.kind != Kind::TestFailed),
+        (spaces.list[0].space.inbox.items.iter()).all(|i| i.kind != Kind::TestFailed),
         "let go"
     );
     assert!(!screen(&spaces).text().contains("cargo test failed"));
@@ -337,15 +339,15 @@ fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
     let (_dir, roots) = projects();
     let mut spaces = window(&roots);
     spaces.list[0]
-        .app
+        .space
         .inbox
         .note(finished("done:a", "Codex finished: long links"));
     spaces.list[1]
-        .app
+        .space
         .inbox
         .note(finished("done:b", "Gemini finished: page images"));
-    spaces.list[1].app.tab_for("Claude Code", "s1");
-    spaces.list[1].app.serve(asking("Allow npm run migrate?"));
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    spaces.list[1].space.serve(asking("Allow npm run migrate?"));
     spaces.poll();
     spaces.app_mut().run(Command::ShowInbox);
     spaces.poll();
@@ -386,10 +388,10 @@ fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
         spaces
             .list
             .iter()
-            .all(|w| w.app.inbox.items.iter().all(|i| i.kind != Kind::Finished))
+            .all(|w| w.space.inbox.items.iter().all(|i| i.kind != Kind::Finished))
     );
     assert!(
-        spaces.list[1].app.inbox.has("ask:s1"),
+        spaces.list[1].space.inbox.has("ask:s1"),
         "what needs you stays"
     );
     assert!(!has(&spaces, "Codex finished"));
@@ -404,8 +406,8 @@ fn a_workspace_card_opens_its_workspace_and_stop_closes_it() {
     let (_dir, roots) = projects();
     let mut spaces = window(&roots);
     spaces.switch(0);
-    spaces.list[1].app.tab_for("Claude Code", "s1");
-    spaces.list[1].app.serve(asking("Allow npm run migrate?"));
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    spaces.list[1].space.serve(asking("Allow npm run migrate?"));
     spaces.poll();
     spaces.app_mut().run(Command::ShowWorkspaces);
     spaces.poll();
@@ -477,7 +479,7 @@ fn a_workspace_card_opens_its_workspace_and_stop_closes_it() {
         spaces
             .list
             .iter()
-            .all(|w| w.app.workspace.root() != roots[2])
+            .all(|w| w.space.workspace.root() != roots[2])
     );
     assert_eq!(tab(&spaces), Some(Tab::Workspaces));
     assert_eq!(spaces.app().workspace.root(), roots[0].as_path());
@@ -509,7 +511,7 @@ fn button_on_card(grid: &Grid, name: &str, button: &str) -> (u16, u16) {
 fn inside_claude_codes_pane_there_is_no_layer() {
     let (_dir, roots) = projects();
     let mut app = App::new(roots[0].clone(), (150, 40));
-    app.in_pane = true;
+    app.view.in_pane = true;
     assert!(app.status_workspaces().is_none() && app.status_bell().is_none());
     for command in [
         Command::ShowWorkspaces,
@@ -520,4 +522,50 @@ fn inside_claude_codes_pane_there_is_no_layer() {
         app.run(command);
         assert!(app.workspace_request.is_none(), "{command:?}");
     }
+}
+
+#[test]
+fn the_notification_filter_menu_fits_its_rows_above_the_next_message() {
+    use cellix_render::{FontMeasure, UNIT};
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces
+        .space_mut()
+        .set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+    spaces.list[0]
+        .space
+        .inbox
+        .note(finished("done:a", "Codex finished"));
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    spaces.list[1]
+        .space
+        .serve(asking("Claude Code asks to run cargo publish"));
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    press_on(&mut spaces, "Needs you");
+    let before = screen(&spaces);
+    let (_, message) = find(&before, "cargo publish");
+    press_on(&mut spaces, "Every");
+    let grid = screen(&spaces);
+    let menu = grid
+        .paint
+        .iter()
+        .rev()
+        .find_map(|paint| match paint {
+            Paint::Panel {
+                bounds,
+                border: Some(_),
+                fill: Some(_),
+                ..
+            } if bounds.h > 2 * UNIT => Some(*bounds),
+            _ => None,
+        })
+        .expect("workspace menu");
+    // Three items take three rows. Keep the menu clear of the permission
+    // message even when its text reaches under the menu's right half.
+    assert!(
+        menu.h <= 3 * UNIT && menu.y + menu.h <= i32::from(message) * UNIT + UNIT / 10,
+        "{menu:?} above row {message}"
+    );
 }

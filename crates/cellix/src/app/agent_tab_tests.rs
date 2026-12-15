@@ -645,7 +645,7 @@ fn how_it_works_points_to_start_where_it_stands_and_reads_as_captions() {
             .find(|y| grid.row_text(*y).contains(words))
             .unwrap_or_else(|| panic!("{words}: {}", grid.text()))
     };
-    let quiet = app.theme.gutter.fg;
+    let quiet = app.view.theme.gutter.fg;
     let colour_of = |grid: &Grid, words: &str| {
         (0..grid.height())
             .flat_map(|y| grid.paint_on_row(y))

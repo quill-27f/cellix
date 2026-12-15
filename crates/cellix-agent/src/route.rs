@@ -34,8 +34,17 @@ use crate::team;
 
 /// What a window sends first to attach to a broker, rather than ask it one thing.
 pub const ATTACH: &str = "attach";
-/// The attach protocol's version: a window and a broker that differ don't attach.
-pub const PROTOCOL: u32 = 1;
+/// The attach protocol's version: a window and a broker that differ don't attach. 2 since the
+/// folder's broker became its workspace's server, which holds the workspace's own `App`: a
+/// window of before then, holding an `App` of its own, is refused and says so.
+pub const PROTOCOL: u32 = 2;
+/// The protocol of brokers before servers, which a passive look is still answered in: it's
+/// never in front and is passed no requests, so it only learns the identity, as Desktop's
+/// discovery of before asks it.
+const PASSIVE_PROTOCOL: u32 = 1;
+/// The first line of a client attaching to the workspace's server, after which the
+/// connection speaks the server's own protocol (`cellix_wire::GREETING`).
+pub const VIEW: &str = "view 1";
 /// How long a window waits for a broker to say it's attached.
 const WELCOME_TIME: Duration = Duration::from_secs(2);
 /// How long a window waits for a broker it started to answer.
@@ -94,10 +103,22 @@ pub enum Own {
 /// What a broker does with a request, or None to pass it on.
 pub type Owns = Box<dyn Fn(&str, Option<u32>) -> Option<Own> + Send + Sync>;
 
+/// What a server does with a client that attached to it with `VIEW`: the connection's reading
+/// half, with what was read past the first line still in it, and its writing half.
+pub type Views = Box<dyn Fn(Box<dyn io::Read + Send>, Box<dyn Write + Send>) + Send + Sync>;
+
 /// What a broker answers or takes in itself, and where it hears from windows.
 pub struct Desk {
     pub own: Owns,
     pub heard: Sender<Heard>,
+    /// Where clients of the workspace's server go, if it takes them.
+    pub views: Option<Views>,
+    /// Windows attached over the view protocol. The server's own App
+    /// stays attached to the broker even when no window is showing it.
+    pub showing: Arc<Mutex<Showing>>,
+    /// Set by the server when it ends of its own accord, as on `Shutdown`: the route ends with
+    /// it, whoever is attached.
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What the broker's desk hears from its windows.
@@ -212,6 +233,8 @@ enum FromWindow {
 
 struct Window {
     id: u64,
+    /// The server's own `App`, attached from the same process: it doesn't keep the route.
+    own: bool,
     passive: bool,
     desktop: bool,
     always: bool,
@@ -321,11 +344,16 @@ pub fn serve(
                 if ended.load(Ordering::Relaxed) {
                     return;
                 }
+                // Only this user's own programs: the sockets folder is closed to everyone else
+                // already, and this holds even if it weren't.
+                if !same_user(&stream) {
+                    continue;
+                }
                 let (state, desk) = (state.clone(), desk.clone());
                 thread::spawn(move || {
                     let reader = BufReader::new(stream.try_clone()?);
                     let peer = peer_pid(&stream).and_then(|pid| u32::try_from(pid).ok());
-                    connection(reader, Box::new(stream), &state, &desk, peer)
+                    connection(reader, stream, &state, &desk, peer)
                 });
             }
         });
@@ -338,9 +366,22 @@ pub fn serve(
             ended.store(true, Ordering::Relaxed);
             return Ok(());
         }
+        // The server ended of its own accord: the folder is free for the next.
+        let stopped = desk
+            .as_ref()
+            .as_ref()
+            .is_some_and(|d| d.stop.load(Ordering::Relaxed));
+        if stopped {
+            ended.store(true, Ordering::Relaxed);
+            let _ = std::fs::remove_file(&path);
+            return Ok(());
+        }
         let quiet = match state.lock() {
             Ok(mut state) => {
-                if !state.windows.is_empty() || state.busy > 0 || busy() {
+                // The server's own App is attached for as long as the server runs, so what
+                // keeps the route then is the server's say, in `busy`.
+                let windows = state.windows.iter().any(|w| !w.own);
+                if windows || state.busy > 0 || busy() {
                     state.idle_since = None;
                     false
                 } else {
@@ -358,10 +399,34 @@ pub fn serve(
     }
 }
 
-/// One connection: a window attaching, or one request.
+/// A view is read on a worker and written from the workspace loop. Closing
+/// the writer must also wake a read blocked on its duplicate descriptor.
+#[cfg(unix)]
+struct ViewWriter(std::os::unix::net::UnixStream);
+
+#[cfg(unix)]
+impl Write for ViewWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ViewWriter {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// One connection: a window attaching, a client of the server, or one request.
+#[cfg(unix)]
 fn connection(
-    mut reader: impl BufRead,
-    out: Box<dyn Write + Send>,
+    mut reader: impl BufRead + Send + 'static,
+    out: std::os::unix::net::UnixStream,
     state: &Arc<Mutex<State>>,
     desk: &Option<Desk>,
     peer: Option<u32>,
@@ -397,13 +462,24 @@ fn connection(
     let line =
         String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let line = line.trim_end().to_string();
+    if line == VIEW {
+        // Handed to the server's own listener, with what was read past this line, and the
+        // binary protocol begins. A broker with no server closes it unanswered.
+        if let Some(views) = desk.as_ref().and_then(|desk| desk.views.as_ref()) {
+            out.set_write_timeout(Some(START_TIME))?;
+            views(Box::new(reader), Box::new(ViewWriter(out)));
+        }
+        return Ok(());
+    }
+    let out = Box::new(out);
+    let own = desk.as_ref().is_some_and(|d| d.views.is_some()) && peer == Some(std::process::id());
     match line.split_once(' ') {
-        Some((ATTACH, said)) => attached(reader, out, state, desk, said, None),
+        Some((ATTACH, said)) => attached(reader, out, state, desk, said, None, own),
         Some(("attach-runtime", body)) => {
             let (expected, said) = body
                 .split_once(' ')
                 .ok_or_else(|| io::Error::other("missing runtime"))?;
-            attached(reader, out, state, desk, said, Some(expected))
+            attached(reader, out, state, desk, said, Some(expected), own)
         }
         _ => request(out, state, desk, &line, peer),
     }
@@ -418,13 +494,19 @@ fn request(
     line: &str,
     peer: Option<u32>,
 ) -> io::Result<()> {
+    let views = || {
+        desk.as_ref()
+            .and_then(|desk| desk.showing.lock().ok().map(|s| *s))
+            .unwrap_or_default()
+    };
     if line == WINDOWS {
         let showing = state.lock().map(|state| {
-            let shown = state.windows.iter().filter(|w| !w.passive);
+            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
             let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+            let views = views();
             Showing {
-                desktop: desktop.len(),
-                terminal: terminal.len(),
+                desktop: desktop.len() + views.desktop,
+                terminal: terminal.len() + views.terminal,
             }
         });
         let showing = showing.map_err(|_| io::Error::other("poisoned"))?;
@@ -458,6 +540,14 @@ fn request(
         let Some(front) = pane.or_else(|| state.front_id()) else {
             return Ok(());
         };
+        // With no visible client an open would go nowhere. The comments
+        // probe is also how older windows decide whether to reopen a folder.
+        if (line == "comments" || line.starts_with("open "))
+            && state.windows.iter().any(|w| w.id == front && w.own)
+            && views() == Showing::default()
+        {
+            return Ok(());
+        }
         state.next += 1;
         let id = state.next;
         state.busy += 1;
@@ -493,6 +583,7 @@ fn attached(
     desk: &Option<Desk>,
     said: &str,
     expected: Option<&str>,
+    own: bool,
 ) -> io::Result<()> {
     let count = |state: &State| Heard::Windows {
         count: state.windows.len(),
@@ -517,7 +608,9 @@ fn attached(
             });
         }
     };
-    if attach.protocol != PROTOCOL {
+    // A passive look from before servers learns the identity in its own protocol's words.
+    let looking = attach.passive && attach.protocol == PASSIVE_PROTOCOL;
+    if attach.protocol != PROTOCOL && !looking {
         return welcome(Welcome {
             runtime: String::new(),
             attached: false,
@@ -549,12 +642,13 @@ fn attached(
         welcome(Welcome {
             runtime: state.runtime.clone(),
             attached: true,
-            protocol: PROTOCOL,
+            protocol: attach.protocol,
             took,
             error: String::new(),
         })?;
         state.windows.push(Window {
             id,
+            own,
             passive: attach.passive,
             desktop: attach.desktop,
             always: attach.always,
@@ -665,7 +759,7 @@ impl Link {
 
 /// The process at the other end of a Unix socket, where the system says.
 #[cfg(target_os = "linux")]
-fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
+fn peer_credentials(stream: &std::os::unix::net::UnixStream) -> Option<libc::ucred> {
     use std::os::fd::AsRawFd;
     // SAFETY: an all-zero ucred is a valid value of it, and getsockopt writes at most the
     // length it's given into it, saying how much it did.
@@ -680,7 +774,13 @@ fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
             &mut length,
         )
     };
-    (done == 0 && cred.pid > 0).then_some(cred.pid)
+    (done == 0 && length as usize == std::mem::size_of::<libc::ucred>()).then_some(cred)
+}
+
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
+    let pid = peer_credentials(stream)?.pid;
+    (pid > 0).then_some(pid)
 }
 
 #[cfg(target_os = "macos")]
@@ -707,6 +807,71 @@ fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<i32> {
     None
 }
 
+/// The user at the other end of a Unix socket, where the system says.
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    Some(peer_credentials(stream)?.uid)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let (mut uid, mut gid): (libc::uid_t, libc::gid_t) = (0, 0);
+    // SAFETY: getpeereid writes the two ids of a live socket into locals that outlive it.
+    let done = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+    (done == 0).then_some(uid)
+}
+
+/// Check the socket peer before accepting any requests.
+#[cfg(unix)]
+fn same_user(stream: &std::os::unix::net::UnixStream) -> bool {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let own = unsafe { libc::getuid() };
+    peer_uid(stream) == Some(own)
+}
+
+/// A failed view greeting alone does not identify a broker. Ask the same peer
+/// about the current attach protocol and only retire a confirmed older broker.
+#[cfg(unix)]
+pub fn legacy_broker_pid(mut stream: &std::os::unix::net::UnixStream) -> Option<i32> {
+    use std::io::Read;
+    if !same_user(stream) {
+        return None;
+    }
+    let pid = peer_pid(stream)?;
+    let timeout = Some(WELCOME_TIME);
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    let message = serde_json::to_string(&Attach {
+        protocol: PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").into(),
+        passive: true,
+        always: false,
+        pane: false,
+        desktop: false,
+    })
+    .ok()?;
+    writeln!(stream, "{ATTACH} {message}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream.take(4096))
+        .read_line(&mut line)
+        .ok()?;
+    let answer: Welcome = serde_json::from_str(&line).ok()?;
+    (!answer.attached && answer.protocol == PASSIVE_PROTOCOL).then_some(pid)
+}
+
+/// How a server is asked to step down before it's ended with a signal: set by Cellix, which
+/// speaks its protocol, so a server whose program an upgrade took away writes its workspace's
+/// state and tells its clients before it goes. Says whether the server took the request.
+#[cfg(unix)]
+static STEP_DOWN: std::sync::OnceLock<fn(&Path) -> bool> = std::sync::OnceLock::new();
+
+/// Has `retire` ask a server to step down with `step_down` before it signals it.
+#[cfg(unix)]
+pub fn step_down_with(step_down: fn(&Path) -> bool) {
+    let _ = STEP_DOWN.set(step_down);
+}
+
 /// Whether process `pid` runs from a program file an upgrade has since taken away: Linux names
 /// it with " (deleted)" after its path. A broker started before `cargo install` or
 /// `brew upgrade` runs on for as long as anything it watches does, and one from before 0.25.4
@@ -720,15 +885,22 @@ fn outdated(pid: i32) -> bool {
 
 /// Ends an outdated broker, so one from the program installed now takes the folder: the
 /// sessions it watched run on in their hosts, and the new one watches them. Says whether it
-/// ended one.
+/// ended one. A server is asked to step down first, so it writes its workspace's state and
+/// tells its clients; one that doesn't take that, as a broker from before servers, is signalled,
+/// and a server's signal writes the state too.
 #[cfg(unix)]
-fn retire(pid: Option<i32>) -> bool {
-    let Some(pid) = pid.filter(|pid| outdated(*pid)) else {
+fn retire(pid: Option<i32>, root: &Path) -> bool {
+    // Never this process: a server's own App attaches to the route it holds.
+    let own = |pid: &i32| u32::try_from(*pid).is_ok_and(|pid| pid == std::process::id());
+    let Some(pid) = pid.filter(|pid| *pid > 1 && !own(pid) && outdated(*pid)) else {
         return false;
     };
-    // SAFETY: kill only sends a signal.
-    unsafe {
-        libc::kill(pid, libc::SIGTERM);
+    let asked = STEP_DOWN.get().is_some_and(|step_down| step_down(root));
+    if !asked {
+        // SAFETY: kill only sends a signal.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
     }
     // Gone once it has ended: a zombie waiting to be reaped, or no process at all. Linux stops
     // naming its program part-way through its exit, before it's a zombie its parent can reap,
@@ -736,6 +908,17 @@ fn retire(pid: Option<i32>) -> bool {
     let deadline = Instant::now() + START_TIME;
     while !ended(pid) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
+    }
+    // Asked, and still there: it's ended as a broker is.
+    if asked && !ended(pid) {
+        // SAFETY: kill only sends a signal.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + START_TIME;
+        while !ended(pid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
     true
 }
@@ -803,7 +986,7 @@ pub(crate) fn attach(
     // again from the program installed now.
     let greeted = match greet(&path, &attach, expected) {
         result if expected.is_some() => Some(result?),
-        Ok(greeted) if retire(peer_pid(&greeted.0)) => None,
+        Ok(greeted) if retire(peer_pid(&greeted.0), root) => None,
         Ok(greeted) => Some(greeted),
         Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
         Err(_) => None,

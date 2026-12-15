@@ -190,8 +190,7 @@ jobs=0
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
 trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"}' EXIT
-# One job with windows at a time, whatever the slots: GPU memory is the machine's, so a second
-# one's windows counted against the first's budget and stopped it (137), and both take focus.
+# One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
   until mkdir "$state/gpu.lock" 2>/dev/null; do
     holder=$(cat "$state/gpu.lock/pid" 2>/dev/null)
@@ -220,7 +219,9 @@ spawn=$(perl -MTime::HiRes=time -e '$t = time; system("/usr/bin/true") for 1..20
 if [ "${spawn:-0}" -ge 25 ] 2>/dev/null; then
   echo "guard: starting a program takes ${spawn} ms here now, where a few is usual: tests that start many will be slow" >&2
 fi
-gpu_base=$(gpu_stat 'In use system memory'); recov_base=$(gpu_stat recoveryCount)
+gpu_meter=$(dirname "$0")/gpu.py
+gpu_peak=0
+recov_base=$(gpu_stat recoveryCount)
 SECONDS=0
 
 set -m # the child gets its own process group, so ^C reaches the guard first
@@ -242,12 +243,20 @@ while kill -0 "$child" 2>/dev/null; do
     free=$(free_pct); level=$(pressure)
     if [ "${level:-1}" -ge 4 ] || [ "${free:-100}" -lt 10 ]; then
       killed="system low on memory: free ${free:-?}%, pressure ${level:-?}"
-    elif [ "$gpu" = 1 ]; then
-      now=$(gpu_stat 'In use system memory'); recov=$(gpu_stat recoveryCount)
-      if [ "${recov:-0}" -gt "${recov_base:-0}" ]; then killed="GPU reset detected"
-      elif [ $(( (${now:-0} - ${gpu_base:-0}) / 1048576 )) -gt "$gpu_mb" ]; then
-        killed="over GPU budget: ${gpu_mb} MB"
-      fi
+    fi
+  fi
+  if [ -z "$killed" ] && [ "$gpu" = 1 ] && [ $((tick % 2)) = 0 ]; then
+    recov=$(gpu_stat recoveryCount)
+    # Use the same descendant snapshot as the RSS check. A locked Mac can
+    # add over a GiB of GPU allocations at the minute tick with no job at all.
+    # shellcheck disable=SC2086
+    reading=$(python3 -I "$gpu_meter" "$gpu_mb" $(printf '%s\n' "$sample" | cut -s -d' ' -f2-))
+    measured=$?
+    if [ "${recov:-0}" -gt "${recov_base:-0}" ]; then killed="GPU reset detected: $reading"
+    elif [ "$measured" -eq 1 ]; then killed="over GPU budget: $reading"
+    elif [ "$measured" -ne 0 ]; then killed="GPU measurement failed: $reading"
+    elif [ -n "$reading" ] && [ "${reading%% *}" -gt "$gpu_peak" ]; then
+      gpu_peak=${reading%% *}
     fi
   fi
   if [ -n "$killed" ]; then
@@ -270,5 +279,9 @@ done
 wait "$child"
 code=$?
 child=""
-record "$1" "$code" ok
+if [ "$gpu" = 1 ]; then
+  record "$1" "$code" "peak GPU: $gpu_peak bytes"
+else
+  record "$1" "$code" ok
+fi
 exit "$code"

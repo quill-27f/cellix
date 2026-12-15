@@ -35,6 +35,7 @@ cellix-lang = { path = "../cellix-lang", version = "0.37.1" }
 cellix-render = { path = "../cellix-render", version = "0.37.1" }
 cellix-review = { path = "../cellix-review", version = "0.37.1" }
 cellix-term = { path = "../cellix-term", version = "0.37.1" }
+cellix-wire = { path = "../cellix-wire", version = "0.37.1" }
 base64 = "0.22"
 dunce = "1"
 emojis = "0.9"

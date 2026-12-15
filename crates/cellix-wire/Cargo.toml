@@ -1,0 +1,20 @@
+[package]
+name = "cellix-wire"
+description = "The protocol between a Cellix workspace's server and the windows attached to it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.22"
+cellix-render = { path = "../cellix-render", version = "0.37.1", features = ["serde"] }
+compact_str = { version = "0.9", features = ["serde"] }
+flate2 = "1"
+rmp-serde = "1.3.1"
+rmpv = { version = "1.3.1", features = ["with-serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_bytes = "0.11.19"
+
+[lints]
+workspace = true

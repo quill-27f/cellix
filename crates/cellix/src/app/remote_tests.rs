@@ -783,7 +783,7 @@ fn a_remote_cards_names_menu_and_marks_stand_as_the_board_has_them() {
     app.run(Command::ReviewRemoteDoc);
     typed(&mut app, LINK);
     key(&mut app, Key::Enter);
-    let lit = match &app.overlay {
+    let lit = match &app.view.overlay {
         super::Overlay::Menu(menu) => menu.selected,
         _ => None,
     };
@@ -1028,7 +1028,7 @@ fn validate_on_a_draft_is_kept_through_sync_and_reopening_till_dismissed() {
     // Its chip in green, the colour a comment that holds up has.
     app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 37)));
     let grid = screen(&app);
-    let green = app.theme.git_added;
+    let green = app.view.theme.git_added;
     let chip = grid.paint.iter().any(
         |p| matches!(p, Paint::Text { text, color, .. } if text == "Holds up" && *color == green),
     );
@@ -1719,7 +1719,7 @@ fn the_add_agent_dialogs_add_answers_a_press_on_the_button() {
     // The middle of the button, as a person presses it.
     click(&mut app, x + 1, y);
     assert!(
-        matches!(app.overlay, Overlay::None),
+        matches!(app.view.overlay, Overlay::None),
         "the dialog stayed:\n{}",
         screen(&app).text()
     );
@@ -1767,7 +1767,7 @@ fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
     };
     press(&mut app, buttons as f32 + 0.5 - raise);
     assert!(
-        matches!(app.overlay, Overlay::None),
+        matches!(app.view.overlay, Overlay::None),
         "{}",
         screen(&app).text()
     );
@@ -1855,7 +1855,7 @@ fn the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press() {
     let (bx, _) = find_from(&grid, "Save", buttons).expect("Save");
     click(&mut app, bx + 1, buttons);
     assert!(
-        matches!(app.overlay, Overlay::None),
+        matches!(app.view.overlay, Overlay::None),
         "{}",
         screen(&app).text()
     );
@@ -1972,7 +1972,7 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     app.run(Command::CloseTab);
     // Offered nowhere new: not the + menu, Review with…, nor New Worktree's choice. (The
     // running Codex tab says "Codex" on the tab row; the menus' own rows are what's read.)
-    let labels = |app: &App| match &app.overlay {
+    let labels = |app: &App| match &app.view.overlay {
         super::Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu"),
     };

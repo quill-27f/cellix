@@ -344,7 +344,7 @@ impl App {
 
     /// Whether the consent card shows.
     pub(super) fn asking_consent(&self) -> bool {
-        !self.team.asking.is_empty() && matches!(self.overlay, Overlay::None)
+        !self.team.asking.is_empty() && self.nothing_over()
     }
 
     /// The consent card's place: in the side pane a row under its tabs, a column in from
@@ -358,12 +358,12 @@ impl App {
             // pane's left with its right side open.
             Some(pane) => (pane.x + 1, pane.w.saturating_sub(2), Some(pane.y + 2)),
             None => {
-                let width = CONSENT_WIDTH.min(self.size.0.saturating_sub(4));
-                (self.size.0.saturating_sub(width + 2), width, None)
+                let width = CONSENT_WIDTH.min(self.view.size.0.saturating_sub(4));
+                (self.view.size.0.saturating_sub(width + 2), width, None)
             }
         };
         let height = self.consent_lines(start, width).len() as u16 + 4 + self.card_gap();
-        let y = top.unwrap_or_else(|| self.size.1.saturating_sub(height + 2));
+        let y = top.unwrap_or_else(|| self.view.size.1.saturating_sub(height + 2));
         Some(Rect::new(x, y, width, height))
     }
 
@@ -378,7 +378,7 @@ impl App {
                 cut_to(
                     &format!("as {}: \"{task}\"", start.name),
                     room,
-                    &*self.measure,
+                    &*self.view.measure,
                 )
             }
             None => format!("as {}", start.name),
@@ -414,7 +414,7 @@ impl App {
         ) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         // Its words 24 px in from its edge, as every card's (`card_lead`).
         let lead = self.card_lead(area);
         let last = measures::DialogLast::Words;
@@ -458,9 +458,9 @@ impl App {
                 bold: true,
                 ..Font::default()
             };
-            let x = f32::from(area.x + 4) + self.measure.width(&title, bold);
+            let x = f32::from(area.x + 4) + self.view.measure.width(&title, bold);
             let cell = area.x + 4 + title.chars().count() as u16;
-            let width = |words: &str| self.measure.width(words, Font::default());
+            let width = |words: &str| self.view.measure.width(words, Font::default());
             let which = start.which();
             let tail = crate::agent_task::fit(&which, f32::from(right) - x, width);
             if tail.chars().count() > " · …".chars().count() + 2 {
@@ -469,7 +469,7 @@ impl App {
         }
         // The agent's mark stands taller than the title's capitals: down 4 px, so the mark is
         // as far under the card's top as the buttons are over its foot. It stood 20 px under it.
-        let down = measures::rows(4.0, &*self.measure).unwrap_or(0.0);
+        let down = measures::rows(4.0, &*self.view.measure).unwrap_or(0.0);
         grid.lift_since(title_from, -down);
         for (i, (line, quoted)) in self.consent_lines(start, area.w).iter().enumerate() {
             let y = area.y + 2 + i as u16;
@@ -495,11 +495,12 @@ impl App {
         // (`card_button_nudge`). They ended 33 px from the edge where the words start 24 in.
         let buttons = grid.painted_so_far();
         let nudge = self.card_button_nudge();
-        let (px, py) = self.pointer;
+        let (px, py) = self.view.pointer;
         for (i, (cells, x)) in self.consent_buttons(area).iter().enumerate() {
             let label = CONSENT_BUTTONS[i];
             let width = cells.chars().count() as u16;
-            let hovered = self.hover.is_some() && on_large_button((*x, y), width, (px - nudge, py));
+            let hovered =
+                self.view.hover.is_some() && on_large_button((*x, y), width, (px - nudge, py));
             // Allow is the answer; Always Allow Here and Deny are the one quiet kind every
             // other action is. Deny was only its words, a third kind beside them.
             let fill = if label == "Allow" {
@@ -763,9 +764,9 @@ mod tests {
         assert!(!text.contains("queue wants"), "{text}");
         // The sentence in the words' colour, which one quietly after it.
         let (x, y) = find(&grid, said);
-        assert_eq!(grid.cell(x, y).style.fg, app.theme.text.fg);
+        assert_eq!(grid.cell(x, y).style.fg, app.view.theme.text.fg);
         let (x, y) = find(&grid, "· Review the queue");
-        assert_eq!(grid.cell(x + 2, y).style.fg, app.theme.popup_dim);
+        assert_eq!(grid.cell(x + 2, y).style.fg, app.view.theme.popup_dim);
         let asked = app.inbox.items.iter().find(|w| w.key == "start:reviewer");
         let asked = asked.expect("it waits in the inbox");
         assert_eq!(asked.title, "Claude Code wants to start Codex");
@@ -1071,12 +1072,15 @@ mod tests {
         // At regular weight under its agent's bold name: as bold, it read as its equal
         // (0.11.0's review of `next`, 172).
         assert!(!name.bold, "regular, under its agent");
-        assert_eq!(name.fg, app.theme.sidebar.fg, "in the words' own colour");
+        assert_eq!(
+            name.fg, app.view.theme.sidebar.fg,
+            "in the words' own colour"
+        );
         // Ready, it has the done dot peek's header shows for it: with nothing at its end it
         // stood under a heading that counted it as working.
         let dot = grid.row_text(helper).chars().position(|c| c == '●');
         let dot = dot.expect("its own mark") as u16;
-        assert_eq!(grid.cell(dot, helper).style.fg, app.theme.git_added);
+        assert_eq!(grid.cell(dot, helper).style.fg, app.view.theme.git_added);
         // And peek's header says "● done" in that colour, where it said "done" in grey.
         let x = grid.row_text(helper).find("reviewer").unwrap() as u16;
         click(&mut app, (x, helper));
@@ -1086,8 +1090,8 @@ mod tests {
         let word = header[..header.find("done").unwrap()].chars().count() as u16;
         let dot = (0..word).rev().find(|x| grid.cell(*x, head).symbol == "●");
         let dot = dot.unwrap_or_else(|| panic!("a dot before done: {header}"));
-        assert_eq!(grid.cell(dot, head).style.fg, app.theme.git_added);
-        assert_eq!(grid.cell(word, head).style.fg, app.theme.git_added);
+        assert_eq!(grid.cell(dot, head).style.fg, app.view.theme.git_added);
+        assert_eq!(grid.cell(word, head).style.fg, app.view.theme.git_added);
         // Closed, and the list in front again: peek opened over its agent's tab.
         click(&mut app, (2, 20));
         app.run(Command::ListAgents);
@@ -1122,7 +1126,7 @@ mod tests {
             .collect();
         let (down, color) = lines.first().copied().expect("the line down to it");
         assert_ne!(
-            color, app.theme.border,
+            color, app.view.theme.border,
             "stronger than the sheet's hairline"
         );
         assert!(
@@ -1153,7 +1157,7 @@ mod tests {
         let y = app.dock_area().unwrap().y;
         let dot = (0..grid.width()).find(|x| grid.cell(*x, y).symbol == "●");
         let dot = dot.unwrap_or_else(|| panic!("a dot: {}", grid.row_text(y)));
-        assert_eq!(grid.cell(dot, y).style.fg, app.theme.attention);
+        assert_eq!(grid.cell(dot, y).style.fg, app.view.theme.attention);
         // And its row in the Agents list.
         let rows = app.agent_rows();
         let row = rows.iter().find(|r| r.name == "Claude Code");
@@ -1341,7 +1345,7 @@ mod tests {
         let lead = lead(&mut app, &fake);
         says(&mut app, "claude-1", AgentState::Working, "Working");
         app.toggle_maximized(super::super::Maximized::Pane);
-        assert_eq!(app.maximized, Some(super::super::Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(super::super::Maximized::Pane));
         let started = call(&mut app, &lead, run(dir.path(), "reviewer", "codex", None));
         let grid = screen(&app);
         assert!(grid.text().contains("wants to start"), "{}", grid.text());
@@ -1349,7 +1353,7 @@ mod tests {
         click(&mut app, at);
         let after = screen(&app).text();
         assert!(!after.contains("wants to start"), "{after}");
-        assert_eq!(app.maximized, Some(super::super::Maximized::Pane));
+        assert_eq!(app.view.maximized, Some(super::super::Maximized::Pane));
         drop(started);
     }
 
@@ -1387,7 +1391,7 @@ mod tests {
         // The sheet starts half way into the pane's first column, and ends with its last.
         let (sheet, end) = (unit(f32::from(pane.x) + 0.5), unit(f32::from(pane.right())));
         let grid = screen(&app);
-        let theme = &app.theme;
+        let theme = &app.view.theme;
         let card = panels(&grid)
             .into_iter()
             .find(|(_, fill, border)| *fill == Some(theme.popup) && border.is_some())
@@ -1435,7 +1439,7 @@ mod tests {
         // The title follows the mark, a column and a half after the text's edge.
         let text_edge = words - unit(2.0);
         let room = crate::measures::CARD_INSET + crate::app::CARD_LINE_INK;
-        let inset = unit(crate::measures::columns(room, &*app.measure).unwrap());
+        let inset = unit(crate::measures::columns(room, &*app.view.measure).unwrap());
         assert!(
             ((card.x + card.w) - (allow.x + allow.w) - inset).abs() <= 2,
             "{} in at the right, {} at the left",
@@ -1449,7 +1453,7 @@ mod tests {
         assert_eq!(answered(&mut app, &started).code, code::OK);
         app.open_peek("reviewer");
         let grid = screen(&app);
-        let theme = &app.theme;
+        let theme = &app.view.theme;
         let edge = panels(&grid)
             .into_iter()
             .find(|(_, fill, border)| fill.is_none() && *border == Some(theme.popup_border))

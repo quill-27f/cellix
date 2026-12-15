@@ -116,7 +116,8 @@ impl App {
             self.say("Nothing opened lately: folders and files appear here once opened");
             return;
         }
-        self.overlay = Overlay::Palette(Palette::asking(items, "Open a recent folder or file"));
+        self.view.overlay =
+            Overlay::Palette(Palette::asking(items, "Open a recent folder or file"));
     }
 
     /// Columns the welcome page's right-hand column takes beside Start, gap included, or none
@@ -183,7 +184,7 @@ impl App {
         let Some((top, _)) = rows.first() else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let quiet = Style {
             fg: theme.gutter.fg,
             ..theme.text
@@ -200,7 +201,7 @@ impl App {
         };
         let home = self.home.as_deref();
         for (row, entry) in &rows {
-            if self.hover.is_some_and(|h| row.contains(h.0, h.1)) {
+            if self.view.hover.is_some_and(|h| row.contains(h.0, h.1)) {
                 let wash = Bounds::cells(
                     row.x as f32 - 0.6,
                     row.y as f32 + 0.04,
@@ -223,11 +224,11 @@ impl App {
                 size: 95,
                 ..Default::default()
             };
-            let from = x as f32 + self.measure.width(&name, font) + 1.0;
+            let from = x as f32 + self.view.measure.width(&name, font) + 1.0;
             if let Some(parent) = path.parent() {
                 let folder = crate::recent::written(parent, home);
                 let folder =
-                    crate::palette::path_cut(&folder, f32::from(right) - from, &*self.measure);
+                    crate::palette::path_cut(&folder, f32::from(right) - from, &*self.view.measure);
                 grid.label_at(from, from as u16, row.y, &folder, quiet, right, 85);
             }
         }
@@ -759,7 +760,7 @@ mod tests {
     #[test]
     fn typing_in_settings_narrows_the_rows_of_every_page_to_those_that_fit() {
         let (_dir, mut app) = project("{}");
-        app.size = (140, 40);
+        app.view.size = (140, 40);
         app.run(Command::OpenSettings);
         assert!(screen(&app).text().contains("Search settings"));
         typed(&mut app, "reading");
@@ -832,7 +833,7 @@ mod tests {
         // The commands' names as the page shows them, and how many end in an ellipsis.
         let names = |width: u16| -> (Vec<String>, usize) {
             let (_dir, mut app) = project("{}");
-            app.size = (width, 40);
+            app.view.size = (width, 40);
             app.run(Command::OpenSettings);
             let (x, y) = find(&screen(&app), "Keyboard");
             click(&mut app, x + 1, y);
@@ -880,7 +881,7 @@ mod tests {
         // The keys being pressed for a command are never written over by what Enter and
         // Escape do: the hint is as long as the room after them, or isn't there.
         let (_dir, mut app) = project("{}");
-        app.size = (100, 40);
+        app.view.size = (100, 40);
         app.run(Command::OpenSettings);
         let (x, y) = find(&screen(&app), "Keyboard");
         click(&mut app, x + 1, y);
@@ -912,7 +913,7 @@ mod tests {
     #[test]
     fn the_keyboard_page_lists_commands_under_their_categories() {
         let (_dir, mut app) = project("{}");
-        app.size = (140, 44);
+        app.view.size = (140, 44);
         app.run(Command::OpenSettings);
         let (x, y) = find(&screen(&app), "Keyboard");
         click(&mut app, x + 1, y);
@@ -999,7 +1000,7 @@ mod tests {
     #[test]
     fn a_command_gets_new_keys_on_the_shortcuts_page_and_they_work() {
         let (_dir, mut app) = project("{}");
-        app.size = (140, 40);
+        app.view.size = (140, 40);
         app.run(Command::OpenSettings);
         let (x, y) = find(&screen(&app), "Keyboard");
         click(&mut app, x + 1, y);

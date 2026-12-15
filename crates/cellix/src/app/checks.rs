@@ -497,7 +497,7 @@ impl App {
             1 => "Post 1 comment to the doc?".to_string(),
             n => format!("Post {n} comments to the doc?"),
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title,
             detail: "Each is posted on its own, one at a time, as its Post to Doc posts it. A \
                      comment the doc tool refuses says why on its card, and the rest still go."

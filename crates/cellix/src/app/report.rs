@@ -248,7 +248,7 @@ impl App {
             .find(|name| !root.join(name).exists())
             .unwrap_or_default();
         let action = PromptAction::SaveReview;
-        self.overlay = Overlay::Prompt(Prompt::new("Save review as", free, action));
+        self.view.overlay = Overlay::Prompt(Prompt::new("Save review as", free, action));
     }
 
     /// The name typed: a Markdown file in the project, asked about first when it's there.
@@ -269,7 +269,7 @@ impl App {
         };
         let path = self.workspace.root().join(&name);
         if path.exists() {
-            self.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: format!("Replace {name}?"),
                 detail: "It's already in the project. The review takes its place.".to_string(),
                 buttons: vec![

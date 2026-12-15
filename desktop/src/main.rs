@@ -1,13 +1,18 @@
 mod alerts;
 mod bootstrap;
+#[cfg(target_os = "macos")]
+mod browser;
+mod cellix_view;
 mod chrome;
 mod closing;
 mod credentials;
 mod discovery;
 mod folders;
 mod graphics;
+mod grid_paint;
 mod launcher;
 mod machines;
+mod native;
 mod preferences;
 mod quit;
 pub mod recovery;
@@ -22,6 +27,7 @@ mod terminal;
 mod update;
 mod views;
 mod window;
+mod wire_link;
 mod workspace;
 
 use cellix_desktop::{Bookmark, Kind, Library, Machine, Theme, cli};
@@ -508,9 +514,13 @@ impl Desktop {
                 .iter()
                 .find(|t| t.entry.machine_key() == entry.machine_key())
         {
-            return tab.client.alongside(profile, id);
+            return tab.client.alongside_with_setting(
+                profile,
+                id,
+                !self.library.terminal_workspaces,
+            );
         }
-        Terminal::new(profile, id)
+        Terminal::workspace(profile, id, !self.library.terminal_workspaces)
     }
 
     fn open(&mut self, mut b: Bookmark, id: Option<String>) {
@@ -1019,7 +1029,10 @@ impl eframe::App for Desktop {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
     }
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        browser::in_window(_frame, || self.draw(ui));
+        #[cfg(not(target_os = "macos"))]
         self.draw(ui);
         window::edges(ui);
     }

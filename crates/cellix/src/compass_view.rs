@@ -568,7 +568,9 @@ impl Pen<'_> {
         if to <= from {
             return;
         }
-        let inset = 0.06;
+        // The wash gets the full row on a roomy grid. A shorter band
+        // shrinks to control height and meets the tails of run names.
+        let inset = if grid.roomy && rows == 1 { 0.0 } else { 0.06 };
         let bounds = Bounds::cells(
             f32::from(x) - 0.4,
             from + inset,
@@ -704,6 +706,9 @@ impl Pen<'_> {
     fn button(&mut self, (x, r): (u16, u16), label: &str, primary: bool, hit: Hit) -> u16 {
         let cells = crate::measures::button_cells(label, self.measure);
         let width = cells.chars().count() as u16;
+        // Keep the tab shortcut at its usual height so stacked buttons
+        // stay separate. Both catch-up actions need room below the p.
+        let catch_up = matches!(hit, Hit::CatchUp(_) | Hit::CatchUpStop);
         let on = self.spot((x, r), (width, 1), hit);
         let theme = self.theme;
         let (fill, fg) = if primary {
@@ -714,7 +719,11 @@ impl Pen<'_> {
         let fill = if on { theme.quiet_button(fill) } else { fill };
         let style = self.style(fg, false);
         if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
-            grid.button(x, y, &cells, label, fill, style);
+            if catch_up {
+                grid.full_row_button(x, y, &cells, label, fill, style);
+            } else {
+                grid.button(x, y, &cells, label, fill, style);
+            }
         }
         x + width
     }
@@ -808,7 +817,8 @@ impl Pen<'_> {
         let ground = self.ground;
         let cell = x.ceil() as u16;
         if let Some(grid) = self.grid.as_deref_mut() {
-            let chip = Bounds::cells(x, f32::from(y) + 0.05, wide + pad * 2.0, 0.9);
+            let inset = if grid.roomy { 0.0 } else { 0.05 };
+            let chip = Bounds::cells(x, f32::from(y) + inset, wide + pad * 2.0, 1.0 - 2.0 * inset);
             grid.panel(chip, 30, Some(mix(ground, color, 0.16)), None);
             let first = cell + if pad >= 1.0 { 1 } else { 0 };
             grid.put_str(

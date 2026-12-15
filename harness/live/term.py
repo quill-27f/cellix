@@ -20,6 +20,8 @@ The script is a list of steps:
     ["tip", col, row, notches]   The wheel tipped sideways: to the right, or left when negative.
     ["paste", "text"]            ["resize", cols, rows]
     ["shot", "out.png"]          ["log", "label"]
+    ["exit"]                     Waits for the program to quit of its own accord.
+    ["sync", "stage"]            Keeps drawing until the other terminal reaches the same stage.
     ["until", "text"]            Waits until the screen says it, and fails the script if it never does.
     ["gone", "text"]             Waits until the screen no longer says it.
     ["until", "text", seconds]   Either, giving up after that long rather than 20 seconds.
@@ -426,6 +428,22 @@ def main():
         kind = step[0]
         if kind == "wait":
             pump(step[1])
+        elif kind == "exit":
+            deadline = time.time() + 20
+            while alive[0] and time.time() < deadline:
+                pump(0.05)
+            if alive[0]:
+                missed.append("the program never exited")
+        elif kind == "sync":
+            # Both terminals must keep taking frames while their partner catches up.
+            with open(f"{TEXT}.{step[1]}", "w"):
+                pass
+            deadline = time.time() + 20
+            while not os.path.exists(f"{os.environ['TERM_PEER']}.{step[1]}"):
+                if not alive[0] or time.time() >= deadline:
+                    missed.append("other terminal missed " + step[1])
+                    return
+                pump(0.05)
         elif kind in ("until", "gone"):
             deadline = time.time() + (step[2] if len(step) > 2 else 20)
             while (step[1] in said()) == (kind == "gone") and alive[0]:
@@ -586,7 +604,7 @@ def main():
     while TEXT and not said().strip() and alive[0] and time.time() < deadline:
         pump(0.05)
     for step in script:
-        if not alive[0]:
+        if not alive[0] and step[0] != "exit":
             print("the program exited early", flush=True)
             break
         run(step)
@@ -594,20 +612,27 @@ def main():
             shown = " / ".join(line.strip() for line in said().splitlines() if line.strip())
             print(f"{missed[0]}; the screen says: {shown[:400]}", flush=True)
             break
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    expect_exit = script and script[-1][0] == "exit" and not missed
+    if not expect_exit:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
     # The next scene may need what this one holds, such as a workspace's socket.
     deadline = time.time() + 5
     while time.time() < deadline:
         try:
-            done, _ = os.waitpid(pid, os.WNOHANG)
+            done, status = os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
             break
         if done:
+            if expect_exit and status:
+                sys.exit(f"program exited with status {os.waitstatus_to_exitcode(status)}")
             break
         time.sleep(0.05)
+    else:
+        if expect_exit:
+            sys.exit("program closed its PTY but did not exit")
     if missed:
         sys.exit(3)
 

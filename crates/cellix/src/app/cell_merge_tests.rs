@@ -430,7 +430,7 @@ fn right_click(app: &mut App, words: &str, columns: u16) {
 
 /// Whether the open menu has `item` to press, rather than greyed out.
 fn offers(app: &App, item: &str) -> bool {
-    matches!(&app.overlay, super::Overlay::Menu(menu) if menu.offers(item))
+    matches!(&app.view.overlay, super::Overlay::Menu(menu) if menu.offers(item))
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges() {
 
 /// The row of the open menu the keys are on.
 fn picked(app: &App) -> Option<String> {
-    match &app.overlay {
+    match &app.view.overlay {
         super::Overlay::Menu(menu) => menu.selected_label().map(str::to_string),
         _ => None,
     }

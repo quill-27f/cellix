@@ -153,7 +153,7 @@ impl App {
     /// as far from the pane's as its right side is from the pane's: a column, less the line
     /// down the pane's side, from that line. Nothing on cells.
     fn peek_reach(&self) -> f32 {
-        let Some((wide, row)) = self.measure.cell_pixels() else {
+        let Some((wide, row)) = self.view.measure.cell_pixels() else {
             return 0.0;
         };
         let row = row as f32;
@@ -162,6 +162,9 @@ impl App {
 
     /// Sizes the helper's terminal to the card, as it changes.
     pub(super) fn fit_peek(&mut self) {
+        if !self.sizing_now() {
+            return;
+        }
         let (Some(index), Some(screen)) = (self.peeked(), self.peek_screen()) else {
             return;
         };
@@ -171,7 +174,7 @@ impl App {
 
     /// The header's Keep as Tab and ×, as (cells, x) and the ×'s column.
     fn peek_buttons(&self, card: Rect) -> ((String, u16), u16) {
-        let cells = measures::button_cells(KEEP, &*self.measure);
+        let cells = measures::button_cells(KEEP, &*self.view.measure);
         let close = self.peek_close(card).floor() as u16;
         let keep = close.saturating_sub(cells.chars().count() as u16 + BUTTON_GAP);
         ((cells, keep), close)
@@ -181,7 +184,7 @@ impl App {
     /// helper's mark is from its left. Four columns in, it stood 46 px from the edge against
     /// the mark's 24 (0.11.0's release check, 173-peek). On cells, four columns in.
     fn peek_close(&self, card: Rect) -> f32 {
-        let measure = &*self.measure;
+        let measure = &*self.view.measure;
         if measure.in_cells() {
             return f32::from(card.right().saturating_sub(4));
         }
@@ -198,8 +201,8 @@ impl App {
     /// and a word in that state's colour, and who started it, quieter. Laid out by what each
     /// measures, 8 px apart, so nothing is cut while there's room for it.
     fn draw_peek_header(&self, grid: &mut Grid, (index, card): (usize, Rect), base: Style) {
-        let theme = &self.theme;
-        let measure = &*self.measure;
+        let theme = &self.view.theme;
+        let measure = &*self.view.measure;
         let session = &self.dock.sessions[index];
         let pictures = !measure.in_cells();
         let y = card.y;
@@ -322,7 +325,7 @@ impl App {
         ) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let session = &self.dock.sessions[index];
         // What's around it is dimmed, so the card is what's looked at. Not under it: paint
         // can't go under text, so the card is cells, its terminal's too, and only its corners
@@ -367,9 +370,9 @@ impl App {
         grid.row_button((keep_x, y), &keep, KEEP, fill, base);
         // It goes down onto the name's baseline only as far as keeps `LINE_AIR` from the line
         // under the header, which is its row's foot. A taller header would cost the pane a row.
-        grid.lift_since(from, measures::row_button_foot_lift(&*self.measure));
+        grid.lift_since(from, measures::row_button_foot_lift(&*self.view.measure));
         let shut = Style {
-            fg: if self.hover == Some((close, y)) || self.hover == Some((close + 1, y)) {
+            fg: if self.view.hover == Some((close, y)) || self.view.hover == Some((close + 1, y)) {
                 theme.text.fg
             } else {
                 theme.popup_dim

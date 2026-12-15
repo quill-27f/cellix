@@ -176,15 +176,7 @@ impl Screen {
         // once Compass loaded before the test looked. Git keeps their identity, for the tests
         // that commit. A test that names a home keeps its own.
         if !env.iter().any(|(name, _)| *name == "HOME") {
-            let home = format!("{}/home", test_cache(dir));
-            let _ = std::fs::create_dir_all(&home);
-            if let Some(real) = std::env::var_os("HOME") {
-                let config = Path::new(&real).join(".gitconfig");
-                if config.is_file() {
-                    command.env("GIT_CONFIG_GLOBAL", config);
-                }
-            }
-            command.env("HOME", home);
+            test_home(&mut command, dir);
         }
         let child = pty.slave.spawn_command(command).unwrap();
         let reader = pty.master.try_clone_reader().unwrap();
@@ -713,6 +705,18 @@ fn test_cache(dir: &Path) -> String {
     format!("{base}/cxt-{:x}", hasher.finish())
 }
 
+fn test_home(command: &mut CommandBuilder, dir: &Path) {
+    let home = format!("{}/home", test_cache(dir));
+    let _ = std::fs::create_dir_all(&home);
+    if let Some(real) = std::env::var_os("HOME") {
+        let config = Path::new(&real).join(".gitconfig");
+        if config.is_file() {
+            command.env("GIT_CONFIG_GLOBAL", config);
+        }
+    }
+    command.env("HOME", home);
+}
+
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hello.txt"), "hello from a file\n").unwrap();
@@ -995,6 +999,7 @@ fn expect_tiles(pixels: (u16, u16), reply: &[u8], tile_marker: &[u8]) {
     // size marker is for the plain path: give the binary a plain terminal.
     command.env("TERM", "xterm-256color");
     command.env("XDG_CACHE_HOME", test_cache(dir.path()));
+    test_home(&mut command, dir.path());
     command.cwd(dir.path());
     command.arg("hello.txt");
     let mut child = pty.slave.spawn_command(command).unwrap();
@@ -1216,6 +1221,7 @@ fn pty_follows_a_resize() {
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
     command.env("SHELL", "/bin/sh");
     command.env("XDG_CACHE_HOME", test_cache(dir.path()));
+    test_home(&mut command, dir.path());
     command.cwd(dir.path());
     let mut child = pty.slave.spawn_command(command).unwrap();
     let reader = pty.master.try_clone_reader().unwrap();
@@ -2317,6 +2323,18 @@ fn cli_reads_comments_over_socket() {
 #[test]
 #[cfg(unix)]
 fn an_agent_reaches_the_cellix_opened_last_on_its_folder() {
+    agent_opens_file(false);
+}
+
+/// With two views of the same workspace the agent's open reaches both.
+#[test]
+#[cfg(unix)]
+fn an_agent_opens_a_file_in_both_views_of_one_server() {
+    agent_opens_file(true);
+}
+
+#[cfg(unix)]
+fn agent_opens_file(shared: bool) {
     let dir = project();
     let open = || {
         std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
@@ -2325,17 +2343,24 @@ fn an_agent_reaches_the_cellix_opened_last_on_its_folder() {
             .output()
             .unwrap()
     };
-    let mut older = Screen::start(dir.path(), &["hello.txt"]);
+    // Clear the override so the shared case also proves the Unix default.
+    let mode = if shared { "" } else { "local" };
+    let env = [("CELLIX_SERVER", Path::new(mode))];
+    let mut older = Screen::start_with(dir.path(), &["hello.txt"], &env);
     older.wait_for("hello from a file");
-    let mut newer = Screen::start(dir.path(), &["hello.txt"]);
+    let mut newer = Screen::start_with(dir.path(), &["hello.txt"], &env);
     newer.wait_for("hello from a file");
     let opened = open();
     assert!(opened.status.success(), "{opened:?}");
     newer.wait_for("other contents");
-    assert!(
-        !older.contents().contains("other contents"),
-        "the older stayed as it was"
-    );
+    if shared {
+        older.wait_for("other contents");
+    } else {
+        assert!(
+            !older.contents().contains("other contents"),
+            "the older stayed as it was"
+        );
+    }
     newer.send(b"\x11");
     newer.wait_exit();
     // The older takes the folder back within a few seconds of the newer closing.
@@ -2444,7 +2469,7 @@ fn the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_e
         assert!(Instant::now() < deadline, "no broker answered");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let wanted = format!("workspace-broker {}", root.display());
+    let wanted = format!("cellix serve {}", root.display());
     let found = std::process::Command::new("pgrep")
         .args(["-f", &wanted])
         .output()
@@ -9810,6 +9835,17 @@ fn desktop_quit_flushes_the_result_before_the_pty_closes() {
 #[test]
 #[cfg(unix)]
 fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes() {
+    browser_in_two_windows("local");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_two_clients_share_the_same_browser_socket_until_both_leave() {
+    browser_in_two_windows("process");
+}
+
+#[cfg(unix)]
+fn browser_in_two_windows(mode: &str) {
     use std::io::{BufRead, BufReader};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::UnixStream;
@@ -9821,7 +9857,11 @@ fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes()
     let own = temp.path().join("tmp");
     std::fs::create_dir(&own).unwrap();
     std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let env = [("TMPDIR", own.as_path())];
+    let env = [
+        ("TMPDIR", own.as_path()),
+        ("CELLIX_APART", Path::new("session")),
+        ("CELLIX_SERVER", Path::new(mode)),
+    ];
     // The socket's file, once there: the only `*.browser.sock` in this run's temp folder.
     let socket = || -> Option<std::path::PathBuf> {
         let folder = std::fs::read_dir(&own)
@@ -9867,14 +9907,21 @@ fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes()
 
     let mut second = Screen::start_with(dir.path(), &["hello.txt"], &env);
     second.wait_for("hello from a file");
-    wait("the second window to take the socket", &|| {
-        inode(&path).is_some_and(|ino| ino != firsts)
-    });
+    if mode == "process" {
+        assert_eq!(inode(&path), Some(firsts));
+    } else {
+        wait("the second window to take the socket", &|| {
+            inode(&path).is_some_and(|ino| ino != firsts)
+        });
+    }
     assert!(hello(&path), "the second window answers");
 
     second.send(b"\x11"); // Ctrl+Q
     second.wait_exit();
-    // The newer window's closing took the file away; the older one gives it back.
+    if mode == "process" {
+        assert_eq!(inode(&path), Some(firsts));
+    }
+    // A local window takes its socket back. A server keeps answering throughout.
     let started = Instant::now();
     wait("the first window to take its socket back", &|| hello(&path));
     eprintln!("socket back after {:?}", started.elapsed());
@@ -10198,4 +10245,248 @@ fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
     assert!(!contents.contains("Couldn't read"), "{contents}");
     desktop.close();
     let _ = desktop.wait_end();
+}
+
+#[cfg(unix)]
+fn server_window(dir: &Path, size: (u16, u16)) -> Screen {
+    Screen::start_at(
+        dir,
+        &["hello.txt"],
+        &[
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new("process")),
+        ],
+        (Colour::default(), Answers::default()),
+        size,
+    )
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {
+    let dir = project();
+    let mut small = server_window(dir.path(), (100, 30));
+    small.wait_for("hello from a file");
+    let mut large = server_window(dir.path(), (152, 44));
+    large.wait_for("hello from a file");
+    small.send(b"shared ");
+    for screen in [&mut small, &mut large] {
+        screen.wait_for("shared hello from a file");
+    }
+    // Both show the bar on their own last row. No save or disk watcher
+    // carries the edit between the two views.
+    assert!(
+        small
+            .contents()
+            .lines()
+            .nth(29)
+            .is_some_and(|s| !s.trim().is_empty())
+    );
+    assert!(
+        large
+            .contents()
+            .lines()
+            .nth(43)
+            .is_some_and(|s| !s.trim().is_empty())
+    );
+    let file = dir.path().join("hello.txt");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "hello from a file\n"
+    );
+    small.send(b"\x11");
+    small.wait_exit();
+    large.send(b"still ");
+    large.wait_for("shared still hello from a file");
+    large.send(b"\x13");
+    large.wait_for("Saved hello.txt");
+    large.send(b"\x11");
+    large.wait_exit();
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        "shared still hello from a file\n"
+    );
+}
+
+/// Start the first server separately. The terminal starts its successor from
+/// its own environment, without the crash or version override.
+#[cfg(unix)]
+fn first_server(dir: &Path, name: &str, value: &str) -> std::process::Child {
+    use std::process::{Command, Stdio};
+    let home = Path::new(&test_cache(dir)).join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .current_dir(dir)
+        .arg("serve")
+        .arg(dir)
+        .env("XDG_CACHE_HOME", test_cache(dir))
+        .env("HOME", home)
+        .env("CELLIX_APART", "session")
+        .env("SHELL", "/bin/sh")
+        .env(name, value)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let socket = cellix_agent::socket_path(&dir.canonicalize().unwrap());
+    let deadline = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "server ended before binding"
+        );
+        assert!(Instant::now() < deadline, "server never bound {socket:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_a_crashed_server_is_restarted_by_its_client() {
+    let dir = project();
+    let first = first_server(dir.path(), "CELLIX_SERVER_PANIC_FOR_TEST", "1");
+    let mut screen = server_window(dir.path(), (120, 34));
+    screen.wait_for("hello from a file");
+    // Give the server its first checkpoint. The key that triggers
+    // the crash must not be replayed against the replacement.
+    let sessions = Path::new(&test_cache(dir.path())).join("cellix/sessions");
+    let deadline = Instant::now() + WAIT;
+    while !std::fs::read_dir(&sessions)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            std::fs::read_to_string(entry.path().join("state.json"))
+                .is_ok_and(|state| state.contains("hello.txt"))
+        })
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no checkpoint under {sessions:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screen.send(b"x");
+    screen.wait_for("Restarted the workspace server");
+    let result = first.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("CELLIX_SERVER_PANIC_FOR_TEST"));
+    screen.wait_for("hello from a file");
+    screen.send(b"ready ");
+    screen.wait_for("ready hello from a file");
+    screen.send(b"\x13");
+    screen.wait_for("Saved hello.txt");
+    screen.send(b"\x11");
+    screen.wait_exit();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
+        "ready hello from a file\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_terminal_waits_for_restart_workspace_before_replacing_an_older_server() {
+    let dir = project();
+    let mut first = first_server(dir.path(), "CELLIX_WIRE_MAJOR_FOR_TEST", "0");
+    let mut screen = server_window(dir.path(), (120, 34));
+    screen.wait_for("older than this one");
+    screen.wait_for("Restart Workspace");
+    assert!(first.try_wait().unwrap().is_none());
+    let (x, y) = cell_of(&screen, "Restart Workspace").unwrap();
+    let x = x + 1;
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    screen.wait_for("hello from a file");
+    assert!(first.wait().unwrap().success());
+    screen.send(b"\x11");
+    screen.wait_exit();
+}
+
+/// A workspace server stays for a short time after the last window goes.
+/// Its own connection must not keep the folder out of another window's bar.
+#[test]
+#[cfg(unix)]
+fn the_broker_counts_each_view_and_never_its_own_workspace_as_a_window() {
+    use cellix_agent::route::{Showing, showing};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let count = |terminal| {
+        let deadline = Instant::now() + WAIT;
+        let expected = Showing {
+            desktop: 0,
+            terminal,
+        };
+        loop {
+            let actual = showing(&root);
+            if actual == Some(expected) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "wanted {expected:?}, saw {actual:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let mut first = server_window(&root, (100, 30));
+    first.wait_for("hello from a file");
+    count(1);
+    let mut second = server_window(&root, (120, 32));
+    second.wait_for("hello from a file");
+    count(2);
+    first.send(b"\x11");
+    first.wait_exit();
+    count(1);
+    second.close();
+    second.wait_exit();
+    count(0);
+    assert!(cellix_agent::request(&root, "open other.txt").is_err());
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_all_projects_finishes_reading_the_windows_own_tracking_file() {
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/cellix");
+    let orchard = home.path().join("orchard");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::create_dir(&orchard).unwrap();
+    let orchard = orchard.canonicalize().unwrap();
+    let settings = config.join("settings.json");
+    let tracking = serde_json::json!({"compass": {
+        "tracked":[{"folder":orchard,"kind":"product"}],
+        "seen":{(orchard.to_str().unwrap()): 1}
+    }});
+    std::fs::write(&settings, serde_json::to_vec(&tracking).unwrap()).unwrap();
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("HOME", home.path()),
+            ("CELLIX_APART", Path::new("session")),
+        ],
+        (Colour::default(), Answers::default()),
+        (140, 38),
+    );
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Show All Projects\r");
+    screen.wait_for("WHERE EACH ONE IS");
+    screen.wait_for("orchard");
+    let after: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    assert!(
+        after["compass"]["seen"][orchard.to_str().unwrap()]
+            .as_u64()
+            .unwrap()
+            > 1
+    );
+    screen.send(b"\x1b");
+    screen.wait_for("hello from a file");
+    screen.send(b"\x11");
+    screen.wait_exit();
 }

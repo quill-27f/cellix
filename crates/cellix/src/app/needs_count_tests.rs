@@ -1,6 +1,6 @@
 //! What needs the person is counted once, from one list, and every place that says how many
 //! reads it: the status bar's "An agent needs you", the bell, the Notifications tab, the
-//! workspace's tile and the Agents icon's dot (to-do 65). The bell said 2 beside a bar that
+//! workspace's tile and the Agents icon's alert (to-do 65). The bell said 2 beside a bar that
 //! said 1, and Notifications 3, each having worked its own count out.
 
 use cellix_agent::{AgentEvent, AgentState, Request};
@@ -153,4 +153,29 @@ fn needs_you_counts_agree_everywhere() {
     app.poll();
     assert!(app.inbox.has("ask:s2"));
     assert_eq!(app.needing_you(), 1);
+}
+
+/// A reattached tab can show its waiting mark before the agent's hook
+/// supplies the details. That is still just one question.
+#[test]
+#[cfg(unix)]
+fn the_agents_question_replaces_the_waiting_mark_from_its_rejoined_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    let tab = app.tab_for("Claude Code", "s1");
+    app.dock.sessions[tab].doing = crate::dock::Doing::NeedsYou;
+    app.poll();
+    assert_eq!(bell_says(&app), "1");
+    let key = format!("ask:tab:{}", app.dock.sessions[tab].tab_key());
+    assert!(app.inbox.has(&key));
+    app.serve(Request::Agent(news(
+        "s1",
+        "Claude Code",
+        AgentState::NeedsYou,
+        "Claude Code asks to run cargo publish",
+    )));
+    app.poll();
+    assert_eq!(bell_says(&app), "1", "{:?}", app.inbox.items);
+    assert!(!app.inbox.has(&key));
+    assert!(app.inbox.has("ask:s1"));
 }

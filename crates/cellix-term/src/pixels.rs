@@ -1,12 +1,10 @@
 use std::collections::btree_map::Entry;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use cellix_render::{Grid, Image, Paint, Rasterizer, Rect, Rgb, UNIT};
+use cellix_render::{Grid, Image, Rasterizer, Rect, Rgb, band_key};
 use flate2::{Compression, write::ZlibEncoder};
 
 use crate::Backend;
@@ -156,6 +154,8 @@ pub enum Placement {
 /// by reference, so only new content crosses the wire.
 pub struct PixelBackend<R> {
     rasterizer: R,
+    // Each tile is a separate zlib stream, with the same scratch space.
+    compressor: Option<ZlibEncoder<Vec<u8>>>,
     placement: Placement,
     tiles: HashMap<u64, Tile>,
     /// What's showing in each row, band by band.
@@ -187,43 +187,6 @@ pub struct PixelBackend<R> {
     files: Option<TileFiles>,
 }
 
-/// What a row looks like, as a key: rows with the same key draw the same pixels.
-pub fn row_key(grid: &Grid, y: u16) -> u64 {
-    band_key(grid, y, (0, grid.width()))
-}
-
-/// What one band of a row looks like, as a key. It says nothing of where the row stands, so
-/// a row keeps its tile as it scrolls.
-fn band_key(grid: &Grid, y: u16, (from, to): (u16, u16)) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (from, to).hash(&mut hasher);
-    grid.row(y)[from as usize..to as usize].hash(&mut hasher);
-    // The band at the row's end runs on past it in this colour.
-    if to == grid.width() {
-        grid.edge.hash(&mut hasher);
-    }
-    let inside = |x: u16| x >= from && x < to;
-    let cursor = grid.cursor.filter(|c| c.1 == y && inside(c.0));
-    cursor.map(|c| c.0).hash(&mut hasher);
-    // Only on its own row: hashed everywhere, moving the caret resent the whole screen.
-    let (top, bottom) = (y as i32 * UNIT, (y as i32 + 1) * UNIT);
-    let (left, right) = (from as i32 * UNIT, to as i32 * UNIT);
-    let caret = grid
-        .caret
-        .filter(|c| c.y < bottom && c.y + c.h > top && c.x >= left && c.x < right);
-    caret.map(|c| (c.x, c.y - top, c.w, c.h)).hash(&mut hasher);
-    let meets = |paint: &&Paint| {
-        let (start, end) = paint.reach();
-        start < right && end > left
-    };
-    // Paint can stand in several rows, and each shows its own slice, which `on_row` keeps
-    // apart: the rows above and below a tall heading aren't the same tile.
-    for paint in grid.paint_on_row(y).filter(meets) {
-        paint.on_row(top).hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
 /// Part of a row's image, between two pixel columns.
 fn crop(image: &Image, left: usize, right: usize) -> Image {
     let mut rgb = Vec::with_capacity((right - left) * image.height * 3);
@@ -241,16 +204,11 @@ fn place_number(y: u16, band: usize) -> usize {
     y as usize + 1 + band * BAND_PLACEMENTS
 }
 
-fn zlib(data: &[u8]) -> Vec<u8> {
-    let mut z = ZlibEncoder::new(Vec::with_capacity(data.len() / 8), Compression::fast());
-    z.write_all(data).expect("writing to a Vec");
-    z.finish().expect("writing to a Vec")
-}
-
 impl<R: Rasterizer> PixelBackend<R> {
     pub fn new(rasterizer: R, placement: Placement, quota: usize) -> Self {
         Self {
             rasterizer,
+            compressor: None,
             placement,
             tiles: HashMap::new(),
             shown: Vec::new(),
@@ -372,7 +330,7 @@ impl<R: Rasterizer> PixelBackend<R> {
         out.extend_from_slice(if wrap { b"\x1b\x1b\\\x1b\\" } else { b"\x1b\\" });
     }
 
-    fn transmit(&self, out: &mut Vec<u8>, id: u32, image: &Image) {
+    fn transmit(&mut self, out: &mut Vec<u8>, id: u32, image: &Image) {
         // A terminal on this machine reads the pixels from a file and deletes it, so only the
         // file's name is written, and nothing is compressed: it reads them from memory.
         if let Some(path) = self
@@ -387,7 +345,13 @@ impl<R: Rasterizer> PixelBackend<R> {
             self.apc(out, &control, payload(&path).as_bytes());
             return;
         }
-        let b64 = base64::engine::general_purpose::STANDARD.encode(zlib(&image.rgb));
+        let buffer = || Vec::with_capacity(image.rgb.len() / 8);
+        let z = self
+            .compressor
+            .get_or_insert_with(|| ZlibEncoder::new(buffer(), Compression::fast()));
+        z.write_all(&image.rgb).expect("writing to a Vec");
+        let tile = z.reset(buffer()).expect("writing to a Vec");
+        let b64 = base64::engine::general_purpose::STANDARD.encode(tile);
         let chunks: Vec<&[u8]> = b64.as_bytes().chunks(CHUNK).collect();
         for (i, chunk) in chunks.iter().enumerate() {
             let more = u8::from(i + 1 < chunks.len());
@@ -481,7 +445,7 @@ impl<R: Rasterizer> PixelBackend<R> {
                 line.extend_from_slice(&[color.0, color.1, color.2]);
             }
         };
-        let mut rgb = Vec::new();
+        let mut rgb = Vec::with_capacity(width * image.height * 3);
         // Past the row's end: the frame's colour where the grid says what that is, so a sheet
         // that ends at the grid's edge ends there and the window's padding stays the frame's.
         let beyond = grid.edge.unwrap_or(last.style.bg);
@@ -857,7 +821,7 @@ impl<R: Rasterizer> Backend for PixelBackend<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cellix_render::Style;
+    use cellix_render::{Paint, Style, UNIT, row_key};
 
     /// A row under a tall shape, like a page's sheet, is the same row wherever it stands, so it
     /// keeps its picture as the page scrolls. Near the shape's rounded ends it isn't.
@@ -1510,6 +1474,45 @@ mod tests {
     }
 
     #[test]
+    fn regions_change_nothing_the_terminal_draws() {
+        let mut tagged = pane(0);
+        tagged.button(
+            9,
+            3,
+            " Send ",
+            "Send",
+            Style::default().bg,
+            Style::default(),
+        );
+        assert!(
+            tagged
+                .regions()
+                .iter()
+                .any(|r| r.label.as_deref() == Some("Send"))
+        );
+        let mut plain = tagged.clone();
+        plain.clear_regions();
+        assert_ne!(plain, tagged);
+        assert!(tagged.diff(&plain).is_empty());
+        for y in 0..tagged.height() {
+            assert_eq!(tagged.row(y), plain.row(y));
+            assert_eq!(
+                cellix_render::row_key(&tagged, y),
+                cellix_render::row_key(&plain, y)
+            );
+            for band in [(0, 8), (8, 20)] {
+                assert_eq!(
+                    cellix_render::band_key(&tagged, y, band),
+                    cellix_render::band_key(&plain, y, band)
+                );
+            }
+        }
+        let mut backend = smooth();
+        assert!(count(&present_sized(&mut backend, &plain), "a=t,") > 0);
+        assert_eq!(count(&present_sized(&mut backend, &tagged), "a=t,"), 0);
+    }
+
+    #[test]
     fn a_scrolled_page_keeps_its_tiles_whatever_stands_beside_it() {
         let mut b = smooth();
         let (from, to) = (pane(0), pane(3));
@@ -1532,6 +1535,39 @@ mod tests {
         grid.put_str(10, 3, "x", Style::default(), 20);
         let sent = present_sized(&mut b, &grid);
         assert_eq!(count(&sent, "a=t,"), 1, "{sent:?}");
+    }
+
+    #[test]
+    fn a_printing_pane_reuses_the_straight_sides_of_its_sheet() {
+        use cellix_render::{ALL_CORNERS, Bounds, SoftwareRasterizer};
+        let pane = |offset: u16| {
+            let mut grid = Grid::new(20, 16, Style::default());
+            for y in 1..15 {
+                grid.put_str(2, y, &format!("line {}", offset + y), Style::default(), 20);
+            }
+            let sheet = Bounds::cells(0.5, 0., 19.5, 16.);
+            grid.corners(sheet, 28, Rgb(28, 27, 38), ALL_CORNERS);
+            grid.panel(sheet, 28, None, Some(Rgb(44, 43, 58)));
+            grid
+        };
+        let (before, after) = (pane(0), pane(1));
+        let raster = SoftwareRasterizer::new(17, 50).unwrap().with_type_row(36);
+        let mut backend = PixelBackend::new(raster, Placement::Direct, DEFAULT_QUOTA);
+        backend.present(&before, &mut Vec::new()).unwrap();
+        let mut bytes = Vec::new();
+        backend.present(&after, &mut bytes).unwrap();
+        let sent = String::from_utf8(bytes).unwrap();
+        assert_eq!(count(&sent, "a=t,"), 1, "only the new line");
+        let raster = &mut backend.rasterizer;
+        for y in 1..14 {
+            assert_eq!(row_key(&before, y + 1), row_key(&after, y));
+            assert_eq!(raster.row(&before, y + 1).rgb, raster.row(&after, y).rgb);
+        }
+        let mut grid = Grid::new(20, 16, Style::default());
+        let sheet = Bounds::cells(0., 0., 20., 16.);
+        grid.panel(sheet, 255, Some(Rgb(10, 20, 30)), None);
+        assert_ne!(row_key(&grid, 1), row_key(&grid, 5));
+        assert_ne!(row_key(&grid, 14), row_key(&grid, 5));
     }
 
     #[test]

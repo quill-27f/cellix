@@ -188,7 +188,7 @@ impl App {
             items.push(item);
         }
         self.show_menu(at, items);
-        if let Overlay::Menu(menu) = &mut self.overlay {
+        if let Overlay::Menu(menu) = &mut self.view.overlay {
             menu.selected = Some(lit);
         }
     }
@@ -662,7 +662,7 @@ impl App {
         let mut end = main.right().saturating_sub(1);
         let mut placed = Vec::new();
         for label in [STRIP_MENU, OPEN_IN_BROWSER, SYNC] {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             let x = end.saturating_sub(cells.chars().count() as u16);
             placed.push((label, cells, x));
             end = x.saturating_sub(BUTTON_GAP);
@@ -678,7 +678,7 @@ impl App {
             return false;
         };
         let main = self.main_area();
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let style = theme.breadcrumb;
         let y = 1;
         grid.fill(Rect::new(main.x, y, main.w, 1), style);
@@ -688,7 +688,7 @@ impl App {
             .map_or(main.right(), |(_, _, x)| x.saturating_sub(2));
         // The cloud's left edge under the tab's.
         let mut x = main.x as f32 + 1.05;
-        if !self.measure.in_cells() {
+        if !self.view.measure.in_cells() {
             let size = 0.62;
             let across = size * 2.0;
             grid.paint.push(cellix_render::Paint::Icon {
@@ -729,7 +729,7 @@ impl App {
         };
         // Two columns after the words as they're painted, which are narrower than their
         // cells: placed by the cells, the rest had no room beside Sync.
-        let at = x + self.measure.width(&from, font) + 2.0;
+        let at = x + self.view.measure.width(&from, font) + 2.0;
         let cell = (after + 2).min(end);
         // As many of them as fit whole: the version goes first, then the count of others'
         // comments, which the Comments pane says too; when it was synced, beside Sync, stays.
@@ -745,7 +745,7 @@ impl App {
                 .join(" \u{b7} ")
         };
         for drop in [0, 2, 1] {
-            if self.measure.width(&joined(&parts), font) <= room {
+            if self.view.measure.width(&joined(&parts), font) <= room {
                 break;
             }
             parts[drop] = None;
@@ -757,6 +757,7 @@ impl App {
             let width = cells.chars().count() as u16;
             let behind = grid.cell(x, y).style.bg;
             let on_it = self
+                .view
                 .hover
                 .is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
             let fill = if on_it {
@@ -771,7 +772,7 @@ impl App {
             };
             let busy = label == SYNC && self.remote.reading.as_ref().is_some_and(|r| r.sync);
             let label = if busy { "Syncing" } else { label };
-            if label == STRIP_MENU && !self.measure.in_cells() {
+            if label == STRIP_MENU && !self.view.measure.in_cells() {
                 grid.button(x, y, &cells, "", fill, words);
                 let spot = Rect::new(x, y, width, 1);
                 crate::toolbar::draw_icon(grid, (Icon::More, 0.6), spot, theme.text.fg, words);
@@ -780,7 +781,7 @@ impl App {
             }
         }
         // A line under it, as under the tabs, where rows have room for one.
-        if !self.measure.in_cells() {
+        if !self.view.measure.in_cells() {
             let line = Bounds::cells(
                 f32::from(main.x),
                 f32::from(y) + 1.0,
@@ -834,7 +835,7 @@ impl App {
             1 => " Your 1 draft that isn't posted goes too.".to_string(),
             n => format!(" Your {n} drafts that aren't posted go too."),
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: "End this review?".to_string(),
             detail: format!(
                 "{title} and its comments are removed from this machine. The doc itself \

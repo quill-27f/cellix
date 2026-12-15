@@ -104,7 +104,7 @@ impl App {
         let branch = cellix_review::current_branch(&root).unwrap_or_else(|| "HEAD".into());
         let commit = cellix_review::head(&root).unwrap_or_default();
         let short = commit.chars().take(7).collect();
-        self.overlay = Overlay::NewWorktree(NewWorktree {
+        self.view.overlay = Overlay::NewWorktree(NewWorktree {
             branch: TextBox::default(),
             from: (branch, short),
             main,
@@ -140,7 +140,7 @@ impl App {
         };
         if let Err(why) = made {
             form.error = Some(why);
-            self.overlay = Overlay::NewWorktree(form);
+            self.view.overlay = Overlay::NewWorktree(form);
             return;
         }
         self.refresh_agents();
@@ -160,7 +160,7 @@ impl App {
             Key::Tab | Key::BackTab => {
                 let step = if key.key == Key::Tab { 1 } else { count - 1 };
                 form.picked = (form.picked + step) % count;
-                self.overlay = Overlay::NewWorktree(form);
+                self.view.overlay = Overlay::NewWorktree(form);
             }
             _ => {
                 let was = form.branch.text().to_string();
@@ -168,13 +168,13 @@ impl App {
                 if form.branch != was {
                     form.error = None;
                 }
-                self.overlay = Overlay::NewWorktree(form);
+                self.view.overlay = Overlay::NewWorktree(form);
             }
         }
     }
 
     pub(super) fn new_worktree_paste(&mut self, text: &str) {
-        if let Overlay::NewWorktree(form) = &mut self.overlay {
+        if let Overlay::NewWorktree(form) = &mut self.view.overlay {
             let line = text.lines().next().unwrap_or_default().trim();
             form.branch.insert(line);
             form.error = None;
@@ -182,7 +182,7 @@ impl App {
     }
 
     pub(super) fn new_worktree_area(&self) -> Rect {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let width = WIDTH.min(screen.w);
         let height = self.worktree_button_row() + self.dialog_foot();
         let y = (screen.h / 4).min(screen.h.saturating_sub(height));
@@ -202,7 +202,11 @@ impl App {
     fn worktree_segments(&self, form: &NewWorktree) -> Vec<(Rect, String)> {
         let area = self.new_worktree_area();
         let choices = form.choices();
-        let cells = |c: &String| measures::button_cells(c, &*self.measure).chars().count() as u16;
+        let cells = |c: &String| {
+            measures::button_cells(c, &*self.view.measure)
+                .chars()
+                .count() as u16
+        };
         let width = choices.iter().map(cells).max().unwrap_or(0);
         let count = choices.len() as u16;
         let start = area.right().saturating_sub(2 + width * count);
@@ -218,7 +222,7 @@ impl App {
         let mut x = area.right().saturating_sub(2);
         let mut placed = Vec::new();
         for label in BUTTONS.iter().rev() {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
             placed.push((cells, x));
             x = x.saturating_sub(BUTTON_GAP);
@@ -230,7 +234,7 @@ impl App {
     /// How far its parts and its buttons are raised in their rows (`measures::dialog_lifts`):
     /// its last control is the choice of agent.
     pub(super) fn worktree_lifts(&self) -> (f32, f32) {
-        measures::dialog_lifts(measures::DialogLast::Control, &*self.measure)
+        measures::dialog_lifts(measures::DialogLast::Control, &*self.view.measure)
     }
 
     pub(super) fn new_worktree_click(&mut self, mut form: NewWorktree, at: (f32, f32)) {
@@ -252,7 +256,7 @@ impl App {
         // A press in the box puts the caret at the letter pressed.
         let (line, field) = self.worktree_field(&form);
         if line.contains(at.0, at.1) {
-            let at = input_press(line, &field, fine.0, &*self.measure);
+            let at = input_press(line, &field, fine.0, &*self.view.measure);
             form.branch.set_caret(at);
         }
         match (pressed, segment) {
@@ -260,11 +264,11 @@ impl App {
             (Some(_), _) => self.create_worktree(form),
             (None, Some(index)) => {
                 form.picked = index;
-                self.overlay = Overlay::NewWorktree(form);
+                self.view.overlay = Overlay::NewWorktree(form);
             }
             // A press elsewhere in it leaves it be, and one outside it leaves, as Escape does.
             (None, None) if area.contains(at.0, at.1) => {
-                self.overlay = Overlay::NewWorktree(form);
+                self.view.overlay = Overlay::NewWorktree(form);
             }
             (None, None) => {}
         }
@@ -275,12 +279,12 @@ impl App {
         let area = self.new_worktree_area();
         let (left, right) = (area.x + 2, area.right().saturating_sub(2));
         let line = Rect::new(left, area.y + FIELD_ROW, right - left, 1);
-        let field = Input::of(&form.branch, "Branch name", true, self.theme.popup);
+        let field = Input::of(&form.branch, "Branch name", true, self.view.theme.popup);
         (line, field)
     }
 
     pub(super) fn draw_new_worktree(&self, grid: &mut Grid, form: &NewWorktree) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.new_worktree_area();
         popup(grid, area, theme);
         let (lift, raise) = self.worktree_lifts();
@@ -310,10 +314,10 @@ impl App {
             bold: true,
             ..Font::default()
         };
-        let after = f32::from(left) + self.measure.width(title, bold) + 1.0;
+        let after = f32::from(left) + self.view.measure.width(title, bold) + 1.0;
         grid.label_at(after, end + 1, area.y + TITLE_ROW, &from, dim, right, 90);
         let (line, field) = self.worktree_field(form);
-        input(grid, line, &field, &*self.measure, theme);
+        input(grid, line, &field, &*self.view.measure, theme);
         let room = f32::from(right.saturating_sub(left));
         let note_font = Font {
             size: 90,
@@ -334,7 +338,7 @@ impl App {
             None => {
                 let place = form.place();
                 let full = format!("Beside the project, in {place}");
-                if self.measure.width(&full, note_font) > room {
+                if self.view.measure.width(&full, note_font) > room {
                     (format!("..{}{place}", std::path::MAIN_SEPARATOR), dim)
                 } else {
                     (full, dim)
@@ -342,7 +346,7 @@ impl App {
             }
         };
         let preview =
-            crate::source::clip_middle_as(&note.0, room, note_font, self.measure.as_ref());
+            crate::source::clip_middle_as(&note.0, room, note_font, self.view.measure.as_ref());
         grid.label_at(
             left as f32,
             left,
@@ -360,9 +364,9 @@ impl App {
             .map(|(index, (rect, name))| (rect, name, index == form.picked))
             .collect();
         // The pointer as it stands on what's raised.
-        let (px, py) = self.pointer;
-        let hover = self.hover.map(|_| (px as u16, (py + lift) as u16));
-        let pointed = (hover, theme.popup, self.measure.in_cells());
+        let (px, py) = self.view.pointer;
+        let hover = self.view.hover.map(|_| (px as u16, (py + lift) as u16));
+        let pointed = (hover, theme.popup, self.view.measure.in_cells());
         crate::settings_page::draw_segments(grid, &segments, pointed, theme);
         grid.lift_since(words, lift);
         // The field's caret, which it set, goes up with its words.
@@ -413,7 +417,7 @@ impl App {
     /// Asks before taking a worktree away. Its branch stays whatever's answered.
     pub(super) fn ask_remove_worktree(&mut self, path: PathBuf) {
         let name = worktree_name(&path);
-        self.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Remove the worktree {name}?"),
             detail: "Its folder goes. Its branch stays, with every commit on it.".to_string(),
             buttons: vec![
@@ -442,7 +446,7 @@ impl App {
         let name = worktree_name(&path);
         // Changes not committed there would go with it: asked again, and only then forced.
         if !force && !cellix_review::changed_files(&path).is_empty() {
-            self.overlay = Overlay::Confirm(Confirm {
+            self.put_question(Confirm {
                 title: format!("{name} has changes that aren't committed"),
                 detail: "Removing it loses them. Its branch stays.".to_string(),
                 buttons: vec![
@@ -541,7 +545,7 @@ mod tests {
             preview.contains('…') && preview.contains("outruns-it"),
             "{preview}"
         );
-        let line = match &app.overlay {
+        let line = match &app.view.overlay {
             Overlay::NewWorktree(form) => app.worktree_field(form).0,
             _ => panic!("the dialog"),
         };
@@ -574,7 +578,7 @@ mod tests {
         assert_eq!(kept + 1, shown.chars().count(), "{shown:?}");
         assert_eq!(cursor, Some((line.x + 1 + 7, line.y)), "after \"fix/the\"");
         typed(&mut app, "-whole");
-        let branch = |app: &App| match &app.overlay {
+        let branch = |app: &App| match &app.view.overlay {
             Overlay::NewWorktree(form) => form.branch.clone(),
             _ => panic!("the dialog"),
         };
@@ -615,7 +619,7 @@ mod tests {
             app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
             screen(&app);
             assert!(
-                matches!(app.overlay, Overlay::NewWorktree(_)),
+                matches!(app.view.overlay, Overlay::NewWorktree(_)),
                 "closed at {c}"
             );
         }
@@ -663,7 +667,7 @@ mod tests {
                 assert!((air.0 - 34.0).abs() <= 6.0, "about its sides' 34: {air:?}");
                 assert!((air.2 - measures::DIALOG_GAP).abs() <= 2.0, "{air:?}");
                 // A press on the raised choice lands on it.
-                let segments = app.worktree_segments(match &app.overlay {
+                let segments = app.worktree_segments(match &app.view.overlay {
                     Overlay::NewWorktree(form) => form,
                     _ => panic!("the dialog"),
                 });
@@ -678,7 +682,7 @@ mod tests {
                     fine_y: painted,
                     mods: Mods::default(),
                 }));
-                let Overlay::NewWorktree(form) = &app.overlay else {
+                let Overlay::NewWorktree(form) = &app.view.overlay else {
                     panic!("still open");
                 };
                 assert_eq!(&form.choices()[form.picked], name);
@@ -693,7 +697,7 @@ mod tests {
             let (words, buttons) = (row_of(&grid, "lost if you"), row_of(&grid, "Cancel"));
             assert_eq!(buttons, words + 1 + gap, "airy: {airy}\n{}", grid.text());
             if airy {
-                let Overlay::Confirm(confirm) = &app.overlay else {
+                let Some(confirm) = &app.asking else {
                     panic!("the dialog");
                 };
                 let area = app.confirm_area(confirm);
@@ -704,7 +708,8 @@ mod tests {
                 assert!((air.0 - 34.0).abs() <= 6.0, "about its sides' 34: {air:?}");
                 assert!((air.2 - measures::DIALOG_GAP).abs() <= 2.0, "{air:?}");
                 // A press on the raised button lands on it.
-                let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*app.measure);
+                let (_, raise) =
+                    measures::dialog_lifts(measures::DialogLast::Words, &*app.view.measure);
                 let (x, _) = (0..grid.width())
                     .map(|x| (x, grid.cell(x, buttons).symbol.clone()))
                     .find(|(_, s)| s == "C")
@@ -718,7 +723,10 @@ mod tests {
                     fine_y: painted,
                     mods: Mods::default(),
                 }));
-                assert!(matches!(app.overlay, Overlay::None), "Cancel closed it");
+                assert!(
+                    matches!(app.view.overlay, Overlay::None),
+                    "Cancel closed it"
+                );
             }
         }
     }
@@ -777,7 +785,7 @@ mod tests {
         let over = match last {
             Some(words) => text_y(words).expect("its last line") + lead + 0.86 * line,
             None => {
-                let form = match &app.overlay {
+                let form = match &app.view.overlay {
                     Overlay::NewWorktree(form) => form,
                     _ => panic!("the dialog"),
                 };
@@ -817,7 +825,7 @@ mod tests {
                 mods: Mods::default(),
             }));
         }
-        let Overlay::Menu(menu) = &mut app.overlay else {
+        let Overlay::Menu(menu) = &mut app.view.overlay else {
             panic!("no menu from the +");
         };
         menu.step(-1);
@@ -844,7 +852,7 @@ mod tests {
         app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
         enter(&mut app);
         assert!(
-            matches!(app.overlay, Overlay::None),
+            matches!(app.view.overlay, Overlay::None),
             "{}",
             screen(&app).text()
         );
@@ -870,7 +878,10 @@ mod tests {
         app.run(Command::NewWorktree);
         typed(&mut app, "fix/pop-order");
         enter(&mut app);
-        assert!(matches!(app.overlay, Overlay::NewWorktree(_)), "it stays");
+        assert!(
+            matches!(app.view.overlay, Overlay::NewWorktree(_)),
+            "it stays"
+        );
         assert!(screen(&app).text().contains("is already there"));
         // Nothing picked, it opens with nothing started; a branch that's there is checked out.
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
@@ -938,7 +949,7 @@ mod tests {
             }));
         };
         let choose = |app: &mut App, label: &str| {
-            let Overlay::Menu(menu) = &mut app.overlay else {
+            let Overlay::Menu(menu) = &mut app.view.overlay else {
                 panic!("no menu");
             };
             while menu.selected_label() != Some(label) {
@@ -974,7 +985,7 @@ mod tests {
         );
         // The project's own checkout can't be taken away from under it.
         right(&mut app, "main");
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("no menu on the project's row");
         };
         assert_eq!(menu.action(1), None, "greyed");

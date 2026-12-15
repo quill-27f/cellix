@@ -1619,7 +1619,7 @@ tab's mark is once it stopped (it had none beside chips that each had one), and 
 a tab would have none, idle or empty, where it had a dark dot and a ring no tab has; with no
 mark its name has the chip's padding before it. The status bar's "An agent needs you" has the
 same dot at the same size, where a dot half that size stood. What it says is the most urgent
-thing any of its tabs says, and the badge on the Agents icon and the status bar count the same
+thing any of its tabs says, and the Agents icon's alert and the status bar count the same
 way: a tab asking stood beside a tile that said "done just now" once another agent's news from
 the same process had taken the asking one's place among the agents (`App::needing_you`). What
 waits in a workspace's Inbox and no tab's mark shows, an agent's answer to a comment, gives its
@@ -3183,11 +3183,21 @@ what the turn changes falls in its own span and Review puts it down to this agen
 Cellix is also logged as its change. A message sent while a turn runs waits and goes when it
 ends.
 
+The workspace server owns the conversation, including its draft, pending ask and file review.
+Desktop draws cards, controls and the field in the side pane beside the file. The terminal
+keeps the same conversation on the Grid. **+ File** adds the active workspace file to the next
+prompt as a relative `@path`. Up to two references appear as removable chips.
+
+The tab remembers the last 16 reviewable text writes Cellix made for this agent (up to 128 KiB
+per version). Tool descriptions alone give no authority to undo anything. Keep accepts the write.
+Discard checks the path, the exact contents on disk and any unsaved buffers before restoring the
+previous text. For a new file it moves the file into a private directory under `.cellix` for
+recovery. The preview shows up to twelve changed rows. Larger edits still have the file and Review.
+
 Not yet: an ACP agent isn't held by a session host, so it stops when Cellix does and isn't
 offered Keep Running or Resume (`session/load` isn't asked for); the registry isn't browsed from
 Cellix (its command lines are copied into Add Agent); MCP servers aren't passed on; modes, models
-and slash commands the agent offers aren't shown; pictures and files can't be attached to a
-prompt; and a terminal the agent makes isn't a tab of its own. Tried against a stand-in agent
+and slash commands the agent offers aren't shown; pictures can't be attached to a prompt; and a terminal the agent makes isn't a tab of its own. Tried against a stand-in agent
 (`crates/cellix/tests/fixtures/fake_acp.py`) only: no real ACP agent is installed on this machine.
 
 ### Agent context
@@ -3875,8 +3885,12 @@ name, in one shape, naming the other ("Wants port 3000, which Claude Code holds"
 3000, which Codex wants"; an ask outranks it there). It leaves the inbox once the look no longer
 finds it. Elsewhere than macOS and Linux nothing is looked at.
 
+The Agents and Comments toolbar icons use the alert colour themselves when attention is due.
+A separate dot above the icon crowded the header rule and covered the robot's antenna. The tab
+mark, the status bar's words and the count remain visible cues.
+
 **One count of what needs the person** (to-do 65). Each workspace's inbox is the one list every
-count reads: the status bar's "An agent needs you (n)", the Agents icon's dot, the workspace's
+count reads: the status bar's "An agent needs you (n)", the Agents icon's alert, the workspace's
 tile, the bell and the Notifications tab. The bell said 2 beside a bar that said 1 and a tab that
 said 3, each having worked out its own. An agent's ask is in the inbox for as long as its news
 says it asks and it has a tab here: `App::square_asks`, on every poll, notes one for each agent or
@@ -3894,7 +3908,7 @@ Notifications tab count and list both, Compass's from `Compass::listed`, read on
 workspace in front, since each window's Compass reads every project; Compass's rows aren't put
 in any workspace's own list, so nothing tells them twice or lets them go but answering them.
 The bar's two items each count a part and say whose it is: "An agent needs you (1)" and
-"Compass · 3 need you", the bell their sum. The workspace's tile and the Agents icon's dot stay
+"Compass · 3 need you", the bell their sum. The workspace's tile and the Agents icon's alert stay
 the agents' and tabs' there, as they say what a workspace is doing rather than count. Beside the
 bar's "3 need you" the bell had said nothing while Notifications claimed "what needs you first"
 (the release review of 0.36.0); having the bar count only the agents' would have taken "needs
@@ -3977,6 +3991,111 @@ for every program in the side pane, so `terminal-browser open --split` from an a
 the page in the browser tab, as `cellix open <url>` does, rather than in a pane of the terminal
 outside Cellix. Every pane is in one tab, the side pane. It runs only terminal-browser opening a
 page, and offers nothing that types into a pane.
+
+### One workspace, several windows (0.38, to-do #78)
+
+An `App` owns the workspace. Its windows share files, tabs, carets, scroll positions, comments,
+Review and the tabs of the side pane. Each window has its own `View` in `app/view.rs`. It keeps
+the window's size, text measurements, theme, pointer, gestures, overlays, sidebar arrangement,
+keyboard focus and clipboard requests. A newly shown workspace puts the keys in its front
+agent when the pane is open, unless the window opened a named file. Each window then
+keeps the keys where the person put them. Two windows can show the same file at the same
+line and lay it out at different widths.
+
+The terminal window owns the workspace bar and the layer across all workspaces. It
+holds each workspace as a `Space`. A local space calls its `App` directly. A remote
+space draws the grid it receives, uses the server's view data to position the bar and
+reads the workspace summary for cards and notifications. Both paths use the same
+layout for the cards.
+
+With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window's
+process. The two sides exchange encoded messages through a pipe and share the wake
+for each half-second tick. When the workspace bar takes or gives a row, the window
+waits for a frame at the new size before showing the new layout. When a layer covers
+the workspace, the server draws just the status bar on a clear background.
+
+On Unix a terminal joins the folder's server or starts one by default. Windows,
+`--wait` and `CELLIX_NO_BROKER=1` keep a local workspace. `CELLIX_SERVER=local`
+selects the previous terminal path for this release. If a server can't be
+reached, the window opens locally and says why.
+
+One server answers terminal-browser for both windows. An agent opening a file
+changes the shared tab in both. The first window back after a disconnect sees
+what stayed running, what edits or comments are waiting and which lost hosts
+left conversations to resume. Live terminals keep their connections.
+
+The window reports a compatible version difference once in the status bar.
+An incompatible major waits for Restart Workspace. Only that choice asks the server
+to write its state and step down with hosted sessions running. Files requested at
+launch open when the replacement accepts the window.
+
+If the connection drops unexpectedly, the window tries once to reconnect, then
+offers Restart on another failure. It keeps the last view still, replaces its
+status with the connection state and discards typing until a whole frame arrives.
+A separate thread handles the connection attempt so other workspaces stay usable.
+
+`App::with_view` puts the chosen view in `App::view` for the duration of a call. That lets one
+window and several windows use the same code for input and drawing.
+
+- `App::asking` holds a question that affects the workspace, such as whether to save changes
+  or stop a running job. Every window shows it and the first answer closes it everywhere.
+  The window that raised the question closes its overlay. Other windows keep theirs underneath
+  the question and resume taking input when it closes.
+- A terminal has one size. The window that last typed, pasted or pressed a mouse button
+  determines the size of the programs in the side pane. Other windows clip the output or
+  fill the extra space with the sheet colour.
+- A client gets a steady frame with the caret visible and spinners at their first step.
+  Its own clock animates them so an idle workspace can stay silent.
+- Pages, comment lists and minimaps keep their two most recent layouts. Two windows with
+  different widths can take turns drawing without laying out the same content again. Changes
+  to page measurements or appearance still invalidate the affected layouts.
+
+The workspace and its clients exchange versioned messages through `cellix-wire`. A checked-in
+sample records the bytes of a session for each protocol version. A client keeps its current
+grid and sequence number until it can apply a complete frame. A scroll can discard paint,
+so the client checks retained ranges against the paint left after the scroll. The server
+learns the link type from the greeting and can then compress large messages on remote links.
+The terminal reads kitty file transfer replies only while its view has a transfer in progress.
+
+Desktop asks for control regions in its greeting. A region identifies a control,
+its bounds, its state and the range of paint that draws it. The server sends the
+list when it changes, including an empty list when the last control goes away.
+The ranges follow insertions, scrolling and covering paint. A client can draw
+the original ink for an unfamiliar control. Terminal clients receive no list,
+and the cells and tile keys are independent of regions.
+
+The server sends a transfer's state before its first packet. Pointer changes, clipboard
+copies and transfer packets can reach the terminal on their own, even when the grid
+stays still. A clipboard read needs a recent press in the active view. Only a picture
+can answer it, and the server matches that answer to a single request in that view.
+
+The broker counts the server's attached views alongside legacy windows. The server's
+own connection stays out of that count. This lets a terminal reopen the workspaces
+left running when the last window went away. A request to open a file needs a window.
+
+`server::Core` polls the workspace once and draws each attached view separately. Each client
+has its own acknowledgement count and picture cache. At three outstanding frames the server
+waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
+wheel input can echo inside the usual 16 ms interval. A program visible in any window wakes
+the server when it prints. Output hidden from every window waits for the half-second tick
+to draw. The broker drains its own copy independently. Changes to the window's layout and
+transfer state go ahead of the frame.
+Ordinary summaries go at most twice a second. Elapsed time alone sends no update.
+
+For a named workspace the terminal can connect to the folder while it learns its cell size.
+The route greeting lets the server start loading files. The client sends Hello once it knows
+the display and presents only a received frame that fits. Forwarded input waits for its
+answer to draw. The window still draws its own controls immediately.
+
+Quit in one of several windows lets that window go and keeps the sessions and unsaved edits
+for the others. The last window still asks about saving and stopping work. A lost connection
+leaves the workspace available for the next window.
+
+On Unix the headless loop waits on a pipe. Input, agent requests, language server replies
+and termination signals wake it. SIGTERM and SIGINT let the loop write the workspace state,
+keep hosted sessions alive and tell each client why it is leaving. The loop ignores a hang-up.
+After ten minutes with no client the workspace releases its language servers. The next
+connection starts them again for open files.
 
 ### Above the workspaces
 
@@ -4244,16 +4363,32 @@ run of moves and takes everything waiting before it draws again. An idle pane se
 A process per batch costs a few milliseconds. If it shows, the next step is a long-lived
 input channel.
 
-Cellix runs one local socket per workspace, and each integration is a thin adapter. On Unix
-the socket is held by the folder's broker, `cellix workspace-broker <folder>`, which the first
-window on the folder starts apart, as a host is started (a launchd job of its own on macOS), so
-a hang-up, a dropped SSH connection or the terminal's quit that ends the window doesn't reach it (herdr's core is the model: the
-user lost an agents' conversation to a dropped connection). Windows attach to it with one
-connection each kept open (`cellix_agent::route`), and it passes what it's asked to the window
-attached last, which answers as it would on a socket of its own, and tells each window when it
-is or isn't in front. With no window attached it answers nothing, as no Cellix on the folder
-didn't; it ends once no window is attached, nothing it was asked is under way, and nothing the
-folder left running runs. A pane inside Claude Code attaches as a window does (`pane`
+Cellix runs one local socket per workspace. On Unix the first window starts
+`cellix serve <folder>` apart from the terminal, in a launchd job of its own on macOS.
+The old command `workspace-broker` remains an alias. The server owns the folder's broker
+and accepts connections from the same user. A connection beginning with `view 1` goes
+to the workspace server with any bytes already read after that line.
+
+The first view starts the workspace's `App`. It attaches to its own route like a window,
+so agent hooks, plans and `cellix open` reach that workspace. This internal connection
+doesn't count towards keeping the server alive. The server ends once all clients and
+external windows are gone, no request is underway and nothing in the folder is running.
+When an upgrade replaces the program, Cellix asks the old server to save and step down
+before falling back to SIGTERM.
+
+Desktop can reach the same workspace through a child running `cellix attach --stdio`.
+The bridge reads the client's Hello before starting a server. A runtime in the greeting
+or on the command line pins the connection to that identity. If both are given they
+must agree. A missing folder or identity exits with 78. A refused version exits with
+75 and reports the server version on stderr. Only frames go to stdout. On a console
+`--armor` carries a frame per base64 line. A new workspace marks its folder for
+`--desktop-sessions` before answering the first client, even when opened only through
+the bridge. On Windows the bridge runs the workspace itself for the life of the client.
+
+An editing window must speak attach protocol 2. A passive protocol 1 probe can still
+learn the workspace identity for Desktop discovery. Windows attached through the broker
+keep one connection each. The most recent active window answers requests.
+A pane inside Claude Code attaches as a window does (`pane`
 in `Attach`), and `pane` requests, its input from the mod, go to it whichever window is in front.
 An editor for another program (`--wait`), a folder a Cellix from before brokers has open,
 Windows and `CELLIX_NO_BROKER=1` hold the socket in the window as before. The broker runs the folder's agents' team (`team_core.rs`, which works on whatever
@@ -4435,7 +4570,7 @@ running outside Cellix, in another terminal, isn't listed, whether its hooks rep
 the folder (`lsof`) found it, idle, working or asking alike (the user's choice, 19 November 2026,
 after "There are idle agents session list in the agents tab but they are not actionable. Seeing
 that list is not useful"). Nor is it counted where the list's agents are: the status bar's "An
-agent needs you", the Agents icon's dot, the workspace's tile, and the bell and the
+agent needs you", the Agents icon's alert, the workspace's tile, and the bell and the
 notifications it gives, which its news doesn't reach. It still hears about comments, as the agent
 working on this project outside the pane (`Agents::outside`).
 
@@ -5035,6 +5170,7 @@ up with an agent.
 | `cellix-input` | Simple, Vim and Neovim modes |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
+| `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; see `docs/plans/server-client.md` §4 |
 | `cellix-lang` | Tree-sitter, LSP, language registry |
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
@@ -6385,3 +6521,87 @@ the person asked for it back. A Vitrine workspace comes back through the guest's
 console, as a Vitrine workspace opens, not by its identity, which would take SSH or a
 command connection a guest may not have; the Cellix the console starts joins the
 session still running in the folder.
+
+### Desktop draws the workspace grid (#79)
+
+Desktop uses the server's grid and the same software rasterizer as the terminal's
+pixel backend. A texture holds one horizontal band of a row at the window's
+device scale. Its key includes the paint, cells and extra space under the last
+rows. Scrolling reuses each unchanged band. Changing cell size discards the old
+textures. Oversized bands split at the texture limit and all corners land on
+whole device pixels, including at fractional scales. A 96 MiB cache evicts the
+least recently drawn bands first and always keeps the current frame.
+
+### Controls drawn by Desktop (#80)
+
+The grid sets the geometry, wording, type, colours and input targets. For
+a control it recognises, Desktop paints the shape with egui in its original
+place among the layers of ink. Cards, menus and dialogs have progressively
+deeper shadows. Buttons have a radius of about seven points and menus and
+cards twelve. The server’s text rasterizer draws the label into a transparent
+texture. The area below the first such control on each row stays in the band
+cache. Rows of code, terminal output, pages and minimaps keep their ink.
+
+Desktop can highlight controls under its pointer and show a press on the
+current frame. Scrolling stays immediate. Each menu takes 100 ms to appear
+unless Motion is off. Protocol 1.2 carries Motion with the workspace’s display
+settings. Changing it reaches every attached window. An older client can
+still present the original drawing of every control.
+
+### Desktop connections
+
+A directly drawn Desktop tab owns one `CellixView`. Its child runs `cellix attach
+--stdio` locally or through SSH without a pseudo-terminal. When installing the
+CLI over SSH, the installer keeps diagnostics on stderr and gives only the bridge
+the original stdout. Each connection owns its reader, queued writer and generation.
+A new connection must welcome the requested runtime and supply a whole frame
+before Desktop accepts input. Desktop keeps the last good grid dimmed meanwhile.
+The window reports its actual cell dimensions and draws the caret and spinners
+on its own clock.
+
+Desktop handles its window shortcuts first. Workspace keys retain their modifiers
+through the bridge, including Ctrl+J. Committed text, pointer positions and wheel
+steps go to the server in order. Pointer positions follow the painted rows even
+when spare pixels separate the rows at the foot of the grid. Desktop sends local
+paths or, for a remote machine, file contents up to 20 MB per file. A server may
+request a clipboard picture once within five seconds of a press in the focused
+tab. Leaving that tab or reconnecting cancels permission.
+
+For a directly connected Desktop window, the server holds All Projects and the
+workspace notification list in that window's view. It draws them with the same
+layout as the terminal. The Desktop sidebar, machine switcher and quit dialog
+read the server's summary. Keeping or stopping a session still gives the editor
+the last word on unsaved files. Alerts use bounded titles and stable opaque ids.
+
+On Unix, Desktop draws local and SSH workspaces directly by default. Draw
+Cellix directly in Settings applies to the next workspace opened. Desktop
+checks for the attach command with stdin closed to the probe. An older CLI
+that supports the Desktop terminal handshake can keep using it. Once the
+server welcomes the window, connection failures follow the usual reconnect
+path. A signed-in guest on a shared Vitrine console keeps its picker open
+until the replacement channel has a grid. The bridge uses armoured frames
+there. Shells, custom commands and guests without that channel keep the
+terminal widget.
+
+### A page in a Desktop workspace
+
+Desktop can offer a surface of its own where the terminal keeps a fallback.
+On macOS a direct local window advertises a browser in its greeting. A
+terminal, an older client and a remote window keep their existing browser
+path. An explicit browser setting still wins. The workspace sends a page
+request to one window. It never streams page pixels to the other views.
+
+View › Show Browser opens an address field beside the editor. A web link
+opens there too. WebKit draws the document and keeps its history and website
+data in a private session for that pane. Only web addresses and a blank
+page are accepted. When an agent uses `cellix open` the window identifies
+who is driving. Take over stops the load and blocks later agent requests
+until the person gives control back or closes the pane.
+
+Comment and Inspect element read one selection in WebKit’s isolated script
+world. The person sees the selector before sending. DevTools shows the
+element’s size, font and colours and enables Web Inspector on systems that
+support it. A comment goes to the workspace agent or waits with the other
+comments for a prompt. Screenshot takes the visible page as a PNG and keeps
+it with the workspace’s evidence. The page address in comments and evidence
+omits the query string and fragment.

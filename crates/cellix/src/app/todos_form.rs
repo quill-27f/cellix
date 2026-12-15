@@ -51,7 +51,7 @@ const DESCRIPTION_TOP: u16 = 5;
 const TOOLBAR_DROP: f32 = 0.12;
 /// How far the priority's track stands inside its row, top and foot, in rows: as tall as the
 /// fields and buttons round it, its words centred in it.
-const SEGMENT_TOP: f32 = 0.12;
+const SEGMENT_TOP: f32 = 0.05;
 
 /// The to-do dialog: a new one, or the one `id` names, which `parent` ties to a to-do when
 /// the new one is its child. The words as they were opened are kept, so a save writes only
@@ -168,7 +168,7 @@ impl App {
         // Read from its start: its end is what a box scrolled to the caret would show, and
         // the start is what a long name is read from.
         title.set_caret(0);
-        self.overlay = Overlay::TodoForm(TodoForm {
+        self.view.overlay = Overlay::TodoForm(TodoForm {
             id: Some(item.id.clone()),
             number: Some(item.number),
             parent: None,
@@ -225,7 +225,7 @@ impl App {
                 Item::Todo(label, item.id.clone(), owner)
             })
             .collect();
-        self.overlay = Overlay::Palette(Palette::asking(items, "Open a to-do"));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Open a to-do"));
     }
 
     /// Opens the to-do `id` names in its dialog, as the palette's row for it does; one
@@ -260,7 +260,7 @@ impl App {
             format!("> {quote}")
         };
         self.open_todo_form_new(None);
-        if let Overlay::TodoForm(form) = &mut self.overlay {
+        if let Overlay::TodoForm(form) = &mut self.view.overlay {
             let end = title.chars().count();
             form.title = TextBox::new(&title);
             form.title.set_caret(end);
@@ -277,14 +277,14 @@ impl App {
         if let Some(parent) = &parent {
             self.todos.unfold(parent);
         }
-        self.overlay = Overlay::TodoForm(TodoForm {
+        self.view.overlay = Overlay::TodoForm(TodoForm {
             parent,
             ..TodoForm::default()
         });
     }
 
     pub(super) fn todo_form_area(&self, form: &TodoForm) -> Rect {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let width = FORM_WIDTH.min(screen.w);
         let height = self.todo_form_button_row(form) + self.dialog_foot();
         let y = (screen.h / 5).min(screen.h.saturating_sub(height));
@@ -336,7 +336,7 @@ impl App {
             }
             let name = self.dock.session_label(index);
             let icon = session.icon();
-            let colour = crate::dock::icon_colour(icon, &self.theme);
+            let colour = crate::dock::icon_colour(icon, &self.view.theme);
             items.push(MenuItem::new(name.clone(), MenuAction::TodoOwner(name)).icon(icon, colour));
         }
         items
@@ -432,16 +432,16 @@ impl App {
         form.field = DESCRIPTION;
         match tool {
             Tool::Format(Format::Link) => {
-                self.todo_under = Some(form);
+                self.view.todo_under = Some(form);
                 self.ask("Link address", PromptAction::Link);
             }
             Tool::Format(Format::Rule) => {
                 form.description.insert_block("---", 3);
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
             }
             Tool::Format(format) => {
                 form.description.format(format);
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
             }
             Tool::Styles => {
                 let level =
@@ -453,16 +453,17 @@ impl App {
                     level("Heading 3", 3),
                     MenuItem::run("Code Block", Command::Format(Format::CodeBlock)).after_rule(),
                 ];
-                self.todo_under = Some(form);
+                self.view.todo_under = Some(form);
                 self.show_menu(below, items);
             }
             Tool::Table => {
-                self.todo_under = Some(form);
-                self.overlay = Overlay::TablePicker(TablePicker::new(below, &*self.measure));
+                self.view.todo_under = Some(form);
+                self.view.overlay =
+                    Overlay::TablePicker(TablePicker::new(below, &*self.view.measure));
             }
             Tool::Math => {
-                self.todo_under = Some(form);
-                self.overlay = Overlay::Math(MathPanel::new(below, &*self.measure));
+                self.view.todo_under = Some(form);
+                self.view.overlay = Overlay::Math(MathPanel::new(below, &*self.view.measure));
             }
             // A picture from the project, or a path typed: pasting one would need a document
             // folder to put its file in, which a to-do hasn't.
@@ -471,7 +472,7 @@ impl App {
                     MenuItem::new("From This Project…", MenuAction::ChooseImage),
                     MenuItem::new("Type a Path…", MenuAction::TypeImagePath),
                 ];
-                self.todo_under = Some(form);
+                self.view.todo_under = Some(form);
                 self.show_menu(below, items);
             }
             Tool::Diagram => {
@@ -479,7 +480,7 @@ impl App {
                 let items = templates
                     .map(|(index, (name, ..))| MenuItem::new(*name, MenuAction::Diagram(index)))
                     .collect();
-                self.todo_under = Some(form);
+                self.view.todo_under = Some(form);
                 self.show_menu(below, items);
             }
             Tool::More => {
@@ -487,10 +488,10 @@ impl App {
                     .into_iter()
                     .map(|(name, tool)| MenuItem::new(name, MenuAction::Tool(tool)))
                     .collect();
-                self.todo_under = Some(form);
+                self.view.todo_under = Some(form);
                 self.show_menu(below, items);
             }
-            _ => self.overlay = Overlay::TodoForm(form),
+            _ => self.view.overlay = Overlay::TodoForm(form),
         }
     }
 
@@ -525,7 +526,11 @@ impl App {
             let (label, icon) = self.form_give();
             let pair_room: u16 = pair
                 .iter()
-                .map(|(_, l)| measures::button_cells(l, &*self.measure).chars().count() as u16)
+                .map(|(_, l)| {
+                    measures::button_cells(l, &*self.view.measure)
+                        .chars()
+                        .count() as u16
+                })
                 .sum::<u16>()
                 + 2 * BUTTON_GAP
                 + 10;
@@ -533,12 +538,13 @@ impl App {
             // Narrower than its own width, the dialog says Give alone, its mark saying who.
             let full = (area.w >= FORM_WIDTH).then_some(label.as_str());
             let label = full.into_iter().chain(["Give"]).find(|label| {
-                let (main, arrow) = crate::give::widths(label, icon.is_some(), &*self.measure);
+                let (main, arrow) = crate::give::widths(label, icon.is_some(), &*self.view.measure);
                 x.saturating_sub(main + arrow) >= left + pair_room
             });
             if let Some(label) = label {
                 let label = label.to_string();
-                let (main, arrow) = crate::give::widths(&label, icon.is_some(), &*self.measure);
+                let (main, arrow) =
+                    crate::give::widths(&label, icon.is_some(), &*self.view.measure);
                 x = x.saturating_sub(arrow);
                 placed.push(FootButton {
                     foot: Foot::GiveMenu,
@@ -559,7 +565,7 @@ impl App {
             }
         }
         for (foot, label) in pair.into_iter().rev() {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
             let mark = false;
             placed.push(FootButton {
@@ -596,16 +602,16 @@ impl App {
 
     /// The trash mark's width, in columns: square, as tall as `TRASH_MARK` of a row.
     fn trash_columns(&self) -> f32 {
-        let (wide, tall) = self.measure.cell_pixels().unwrap_or((1, 2));
+        let (wide, tall) = self.view.measure.cell_pixels().unwrap_or((1, 2));
         TRASH_MARK * tall as f32 / wide.max(1) as f32
     }
 
     /// The quiet Delete's ink: its mark, the air after it and its words, in columns.
     fn delete_ink(&self, label: &str, mark: bool) -> f32 {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             return label.chars().count() as f32;
         }
-        let words = self.measure.width(label, button_font());
+        let words = self.view.measure.width(label, button_font());
         if mark {
             self.trash_columns() + TRASH_AIR + words
         } else {
@@ -649,10 +655,10 @@ impl App {
             ]
         };
         let wide = |text: &str| {
-            if self.measure.in_cells() {
+            if self.view.measure.in_cells() {
                 text.chars().count() as f32
             } else {
-                self.measure.width(text, button_font())
+                self.view.measure.width(text, button_font())
             }
         };
         let last = choices.last().cloned().unwrap_or_default();
@@ -665,7 +671,7 @@ impl App {
     /// A press on one of the foot's buttons, or Enter on the one with the keyboard.
     fn todo_form_press(&mut self, mut form: TodoForm, foot: Foot) {
         match foot {
-            Foot::Cancel => self.overlay = Overlay::None,
+            Foot::Cancel => self.view.overlay = Overlay::None,
             Foot::Save => self.save_todo_form(form),
             Foot::Give => match self.give_default() {
                 Some(default) => self.give_from_form(form, default.to),
@@ -679,7 +685,7 @@ impl App {
                 let items = cellix_review::todos::list(&root);
                 let id = form.id.clone().unwrap_or_default();
                 if !items.iter().any(|item| item.id == id) {
-                    self.overlay = Overlay::None;
+                    self.view.overlay = Overlay::None;
                     self.todos.reload(&root);
                     self.say("That to-do was removed meanwhile; nothing was deleted");
                     return;
@@ -692,13 +698,13 @@ impl App {
                 form.field = FOOT;
                 // Keep it, the safe answer, has the keyboard.
                 form.button = 1;
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
             }
             Foot::Keep => {
                 form.asking = None;
                 form.field = FOOT;
                 form.button = 0;
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
             }
             Foot::Remove => self.delete_todo_form(form),
         }
@@ -723,7 +729,7 @@ impl App {
             .find(|b| b.foot == Foot::GiveMenu)
             .map_or(area.x, |b| b.x);
         let giving = crate::give::Giving::Todo(form.id.clone().unwrap_or_default());
-        self.todo_under = Some(form);
+        self.view.todo_under = Some(form);
         self.show_give_menu((x, y + 1), giving);
     }
 
@@ -732,7 +738,7 @@ impl App {
         let id = form.id.clone().unwrap_or_default();
         match self.remove_todo(&id) {
             Removed::Done { number, children } => {
-                self.overlay = Overlay::None;
+                self.view.overlay = Overlay::None;
                 let number = crate::todos::number_label(number);
                 if children == 0 {
                     self.say(format!("Deleted {number}"));
@@ -741,13 +747,13 @@ impl App {
                 }
             }
             Removed::Gone => {
-                self.overlay = Overlay::None;
+                self.view.overlay = Overlay::None;
                 self.say("That to-do was removed meanwhile; nothing was deleted");
             }
             Removed::Failed(e) => {
                 form.asking = None;
                 form.error = Some(format!("Could not delete the to-do: {e}"));
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
             }
         }
     }
@@ -778,7 +784,7 @@ impl App {
     /// How far its parts and its buttons are raised in their rows: the priority's segments
     /// are the last control over its buttons, as a card's are.
     pub(super) fn todo_form_lifts(&self) -> (f32, f32) {
-        measures::dialog_lifts(measures::DialogLast::Control, &*self.measure)
+        measures::dialog_lifts(measures::DialogLast::Control, &*self.view.measure)
     }
 
     /// Writes what the dialog holds: a new to-do, or the words and the description of the one
@@ -798,7 +804,7 @@ impl App {
         let description = form.description.text().trim_end().to_string();
         if title.is_empty() {
             form.error = Some("Name the to-do".to_string());
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
         let root = self.workspace.root().to_path_buf();
@@ -825,13 +831,13 @@ impl App {
             );
             return match result {
                 Ok(id) => {
-                    self.overlay = Overlay::None;
+                    self.view.overlay = Overlay::None;
                     self.todos.reload(&root);
                     Some(id)
                 }
                 Err(e) => {
                     form.error = Some(format!("Could not save the to-do: {e}"));
-                    self.overlay = Overlay::TodoForm(form);
+                    self.view.overlay = Overlay::TodoForm(form);
                     None
                 }
             };
@@ -843,7 +849,7 @@ impl App {
         let Some(item) = items.iter().find(|item| item.id == id).cloned() else {
             form.error =
                 Some("That to-do was removed meanwhile. Its words are kept here to copy.".into());
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return None;
         };
         let edited_title = title != form.opened_title;
@@ -860,14 +866,14 @@ impl App {
                 item.text
             ));
             form.confirmed[0] = Some(item.text.clone());
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
         if description_changed && form.confirmed[1].as_deref() != Some(item.description.as_str()) {
             form.error =
                 Some("Its description changed meanwhile. Save again to keep yours.".to_string());
             form.confirmed[1] = Some(item.description.clone());
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
         let mut result = Ok(());
@@ -893,10 +899,10 @@ impl App {
         }
         if let Err(e) = result {
             form.error = Some(format!("Could not save the to-do: {e}"));
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
-        self.overlay = Overlay::None;
+        self.view.overlay = Overlay::None;
         self.todos.reload(&root);
         Some(id)
     }
@@ -931,11 +937,11 @@ impl App {
                 }
                 _ => {}
             }
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         if key.key == Key::Esc && !key.mods.ctrl {
-            self.overlay = Overlay::None;
+            self.view.overlay = Overlay::None;
             return;
         }
         if matches!(key.key, Key::Tab | Key::BackTab) {
@@ -953,7 +959,7 @@ impl App {
             let next = if back { at + stops.len() - 1 } else { at + 1 };
             let (field, button) = stops[next % stops.len()];
             (form.field, form.button) = (field, button as u8);
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         if form.field == FOOT && !key.mods.ctrl && !key.mods.alt {
@@ -975,7 +981,7 @@ impl App {
                 }
                 _ => {}
             }
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         if form.field == PRIORITY {
@@ -997,7 +1003,7 @@ impl App {
                 form.priority = Priority::ALL[to];
             }
             if key.key == Key::Enter && !key.mods.ctrl && !key.mods.alt {
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
                 return;
             }
         }
@@ -1026,12 +1032,12 @@ impl App {
                 }
                 _ => {}
             }
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         if key.key == Key::Enter && form.field == 0 {
             form.field = 1;
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         if key.mods.ctrl && form.field == 1 {
@@ -1043,13 +1049,13 @@ impl App {
             };
             if let Some(format) = format {
                 form.description.format(format);
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
                 return;
             }
         }
         if form.field == 0 && matches!(key.key, Key::Up | Key::Down) {
             form.field = 1;
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         let command = self.workflow.keys.command(key);
@@ -1057,12 +1063,12 @@ impl App {
             TITLE => &mut form.title,
             DESCRIPTION => &mut form.description,
             _ => {
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
                 return;
             }
         };
         field.key_as(key, command);
-        self.overlay = Overlay::TodoForm(form);
+        self.view.overlay = Overlay::TodoForm(form);
     }
 
     /// A press in the dialog: a box takes the caret where it lands, a mark writes its mark,
@@ -1085,7 +1091,7 @@ impl App {
         // dialog puts the foot back, as Keep it does, and does what it does.
         if form.asking.is_some() {
             if (fine_y + raise) as u16 == buttons_y {
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
                 return;
             }
             form.asking = None;
@@ -1096,10 +1102,10 @@ impl App {
         let title = self.todo_form_title(&form);
         if title.contains(x, y) {
             form.field = 0;
-            let shown = Input::of(&form.title, "", true, self.theme.popup);
-            let at = crate::palette::input_press(title, &shown, fine_x, &*self.measure);
+            let shown = Input::of(&form.title, "", true, self.view.theme.popup);
+            let at = crate::palette::input_press(title, &shown, fine_x, &*self.view.measure);
             form.title.set_caret(at);
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         // The toolbar along the box's top: a press on a tool uses it, and one between them
@@ -1110,7 +1116,7 @@ impl App {
                 Some(button) => self.todo_form_tool(form, button.tool),
                 None => {
                     form.field = DESCRIPTION;
-                    self.overlay = Overlay::TodoForm(form);
+                    self.view.overlay = Overlay::TodoForm(form);
                 }
             }
             return;
@@ -1123,13 +1129,13 @@ impl App {
             {
                 form.description.set_caret(at);
             }
-            self.overlay = Overlay::TodoForm(form);
+            self.view.overlay = Overlay::TodoForm(form);
             return;
         }
         let owner = self.todo_form_owner(&form);
         if owner.contains(x, y) {
             let items = self.owner_items();
-            self.todo_under = Some(form);
+            self.view.todo_under = Some(form);
             self.show_menu((owner.x, owner.y + 1), items);
             return;
         }
@@ -1137,11 +1143,11 @@ impl App {
             if rect.contains(x, y) {
                 form.field = PRIORITY;
                 form.priority = priority;
-                self.overlay = Overlay::TodoForm(form);
+                self.view.overlay = Overlay::TodoForm(form);
                 return;
             }
         }
-        self.overlay = Overlay::TodoForm(form);
+        self.view.overlay = Overlay::TodoForm(form);
     }
 
     /// The byte of the description a press at `(x, y)` on its box stands at: measured along
@@ -1152,13 +1158,13 @@ impl App {
         box_rect: Rect,
         (x, y): (f32, u16),
     ) -> Option<usize> {
-        let (rows, _, top) = self.description_rows(form, box_rect, &*self.measure);
+        let (rows, _, top) = self.description_rows(form, box_rect, &*self.view.measure);
         let y = y.max(box_rect.y);
         let (start, end) = *rows.get((y - box_rect.y) as usize + top)?;
         let slice = &form.description.text()[start..end];
         let mut edge = f32::from(box_rect.x + 1);
         let mut letters = 0;
-        for advance in self.measure.advances(slice, Font::default()).iter() {
+        for advance in self.view.measure.advances(slice, Font::default()).iter() {
             if x < edge + advance / 2.0 {
                 break;
             }
@@ -1201,7 +1207,7 @@ impl App {
         }
         form.description_seen = now;
         let text = self.todo_form_text(form);
-        let (_, on, top) = self.description_rows(form, text, &*self.measure);
+        let (_, on, top) = self.description_rows(form, text, &*self.view.measure);
         let shown = DESCRIPTION_ROWS as usize;
         form.description_top = if on < top {
             on
@@ -1215,7 +1221,7 @@ impl App {
     /// The wheel over the description's box scrolls its rows as far as it moves a page, and
     /// leaves the caret where it is. True when the pointer was over the box.
     pub(super) fn todo_form_wheel(&mut self, mouse: MouseEvent) -> bool {
-        let Overlay::TodoForm(form) = &self.overlay else {
+        let Overlay::TodoForm(form) = &self.view.overlay else {
             return false;
         };
         let (fine_x, fine_y) = mouse.at();
@@ -1225,7 +1231,7 @@ impl App {
             return false;
         }
         let text = self.todo_form_text(form);
-        let (rows, _, top) = self.description_rows(form, text, &*self.measure);
+        let (rows, _, top) = self.description_rows(form, text, &*self.view.measure);
         let most = rows.len().saturating_sub(DESCRIPTION_ROWS as usize);
         let down = match mouse.kind {
             MouseKind::ScrollUp => false,
@@ -1242,15 +1248,18 @@ impl App {
         } else {
             top.saturating_sub(step)
         };
-        if let Overlay::TodoForm(form) = &mut self.overlay {
+        if let Overlay::TodoForm(form) = &mut self.view.overlay {
             form.description_top = top;
         }
         true
     }
 
     pub(super) fn draw_todo_form(&self, grid: &mut Grid, form: &TodoForm) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.todo_form_area(form);
+        // Only a focused field in the dialog may put a caret on this grid.
+        grid.cursor = None;
+        grid.caret = None;
         popup(grid, area, theme);
         let (lift, raise) = self.todo_form_lifts();
         let words = grid.painted_so_far();
@@ -1313,10 +1322,10 @@ impl App {
             form.field == 0,
             theme.popup,
         );
-        crate::palette::input(grid, title_box, &field, &*self.measure, theme);
+        crate::palette::input(grid, title_box, &field, &*self.view.measure, theme);
         grid.label(left, area.y + 4, "Description", dim, right);
-        let (px, py) = self.pointer;
-        let hover = self.hover.map(|_| (px as u16, (py + lift) as u16));
+        let (px, py) = self.view.pointer;
+        let hover = self.view.hover.map(|_| (px as u16, (py + lift) as u16));
         self.draw_description(grid, form, hover);
         self.draw_priorities(grid, form, hover, base);
         self.draw_owner(grid, form, dim, base);
@@ -1349,7 +1358,7 @@ impl App {
     /// The Owner: its label over a box that says who, with a chevron for the menu it opens,
     /// and what it means beside it where there's room.
     fn draw_owner(&self, grid: &mut Grid, form: &TodoForm, dim: Style, base: Style) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.todo_form_area(form);
         let (left, right) = (area.x + 2, area.right().saturating_sub(2));
         let field = self.todo_form_owner(form);
@@ -1361,7 +1370,7 @@ impl App {
         };
         let text = crate::field::TextBox::new(owner);
         let shown = Input::of(&text, "", false, theme.popup);
-        crate::palette::input(grid, field, &shown, &*self.measure, theme);
+        crate::palette::input(grid, field, &shown, &*self.view.measure, theme);
         let chevron = field.right().saturating_sub(2);
         let style = Style {
             fg: theme.popup_dim,
@@ -1381,10 +1390,10 @@ impl App {
             size: 90,
             ..Font::default()
         };
-        let wide = if self.measure.in_cells() {
+        let wide = if self.view.measure.in_cells() {
             OWNER_HINT.chars().count() as f32
         } else {
-            self.measure.width(OWNER_HINT, font)
+            self.view.measure.width(OWNER_HINT, font)
         };
         if f32::from(hint_at) + wide <= f32::from(right) {
             let quiet = Style {
@@ -1415,8 +1424,8 @@ impl App {
         (focused, raise): (bool, f32),
         base: Style,
     ) {
-        let theme = &self.theme;
-        let cells_only = self.measure.in_cells();
+        let theme = &self.view.theme;
+        let cells_only = self.view.measure.in_cells();
         let x = button.x;
         let width = button.cells.chars().count() as u16;
         let hovered = self.over_raised_button((x, y), width, raise);
@@ -1455,7 +1464,7 @@ impl App {
                         self.trash_mark(grid, words, y, red);
                         words += self.trash_columns() + TRASH_AIR;
                     }
-                    let wide = self.measure.width(&button.label, button_font());
+                    let wide = self.view.measure.width(&button.label, button_font());
                     grid.button_words(words + wide / 2.0, y, &button.label, red);
                 }
                 if focused && !cells_only {
@@ -1489,7 +1498,8 @@ impl App {
             }
             Foot::Give => {
                 let (_, icon) = self.form_give();
-                let (_, arrow) = crate::give::widths(&button.label, icon.is_some(), &*self.measure);
+                let (_, arrow) =
+                    crate::give::widths(&button.label, icon.is_some(), &*self.view.measure);
                 let on_arrow = self.over_raised_button((x + width, y), arrow, raise);
                 crate::give::draw(
                     grid,
@@ -1502,7 +1512,7 @@ impl App {
                         large: true,
                     },
                     (hovered, on_arrow),
-                    (theme, &*self.measure),
+                    (theme, &*self.view.measure),
                 );
             }
             // Drawn with Give's words, as one button.
@@ -1544,10 +1554,10 @@ impl App {
         (left, end, y): (u16, u16, u16),
         base: Style,
     ) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let limit = end.saturating_sub(BUTTON_GAP);
         let mut x = f32::from(left);
-        if !self.measure.in_cells() {
+        if !self.view.measure.in_cells() {
             self.trash_mark(grid, x, y, theme.error);
             x += self.trash_columns() + TRASH_AIR;
         }
@@ -1583,8 +1593,8 @@ impl App {
         hover: Option<(u16, u16)>,
         base: Style,
     ) {
-        let theme = &self.theme;
-        let measure = &*self.measure;
+        let theme = &self.view.theme;
+        let measure = &*self.view.measure;
         let area = self.todo_form_area(form);
         let (left, right) = (area.x + 2, area.right().saturating_sub(2));
         let y = area.y + self.todo_form_priority_row();
@@ -1681,7 +1691,7 @@ impl App {
     /// The description's box: its outline, the page's toolbar along its top, the rows that
     /// show under it, what's selected on them, and the caret.
     fn draw_description(&self, grid: &mut Grid, form: &TodoForm, hover: Option<(u16, u16)>) {
-        let (theme, measure) = (&self.theme, &*self.measure);
+        let (theme, measure) = (&self.view.theme, &*self.view.measure);
         let frame = self.todo_form_description(form);
         let focused = matches!(form.field, DESCRIPTION | TOOLBAR);
         let edge = if focused {
@@ -1793,12 +1803,12 @@ impl App {
         if all <= shown {
             return;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let tall = (shown * shown / all).max(1.2);
         let down = (shown - tall) * top as f32 / (all - shown);
         let top = f32::from(frame.y) + down;
         let x = frame.right().saturating_sub(1);
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             let style = Style {
                 fg: theme.popup_thumb(),
                 bg: theme.text.bg,

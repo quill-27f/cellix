@@ -1,0 +1,2673 @@
+//! The terminal client's side of a workspace (docs/plans/server-client.md §5.1). The window
+//! keeps what belongs to the machine (the workspace bar, the layer above every workspace, the
+//! first screen's chooser) and holds each workspace as a `Space`: its `App` right here
+//! (`Local`), or a connection to the server that holds it (`Remote`), whose frames it shows.
+//!
+//! `Space` answers what `Workspaces`, `above.rs` and the terminal loop ask of a workspace.
+//! `Local` asks the `App`, exactly as before there was a server. `Remote` sends a message, or
+//! reads what the server last said: its `Summary`, the facts of its last frame, the grid.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
+use cellix_render::{Grid, Measure, Rect, Style};
+use cellix_wire as wire;
+use wire::{ClientConn, ClientMsg, ServerMsg, WireCommand};
+
+use crate::above::{Card, Tab};
+use crate::agents::Row;
+use crate::app::view::measure_for;
+use crate::app::{App, TileState, WorkspaceRequest};
+use crate::compass::Compass;
+use crate::inbox::{Listed, Waiting};
+use crate::theme::Theme;
+
+/// One workspace as the window holds it.
+pub enum Space {
+    /// The `App` itself, in this process: `cellix --wait`, `CELLIX_SERVER=local`, Windows,
+    /// and the tests that build `Workspaces` over real `App`s.
+    Local(Box<App>),
+    /// A workspace held by its server, shown from the frames it sends.
+    Remote(Box<Remote>),
+}
+
+/// The tests reach the `App` of a local workspace as before (`spaces.list[1].space.inbox`).
+/// Never outside tests: a remote workspace has no `App` here.
+#[cfg(test)]
+impl std::ops::Deref for Space {
+    type Target = App;
+
+    fn deref(&self) -> &App {
+        self.as_local().expect("a local workspace")
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for Space {
+    fn deref_mut(&mut self) -> &mut App {
+        self.as_local_mut().expect("a local workspace")
+    }
+}
+
+impl From<App> for Space {
+    fn from(app: App) -> Self {
+        Self::Local(Box::new(app))
+    }
+}
+
+impl Space {
+    pub fn local(app: App) -> Self {
+        app.into()
+    }
+
+    #[cfg(test)]
+    pub fn as_local(&self) -> Option<&App> {
+        match self {
+            Self::Local(app) => Some(app),
+            Self::Remote(_) => None,
+        }
+    }
+
+    pub fn as_local_mut(&mut self) -> Option<&mut App> {
+        match self {
+            Self::Local(app) => Some(app),
+            Self::Remote(_) => None,
+        }
+    }
+
+    /// The workspace's folder.
+    pub fn root(&self) -> &Path {
+        match self {
+            Self::Local(app) => app.workspace.root(),
+            Self::Remote(remote) => &remote.root,
+        }
+    }
+
+    /// What the workspace is called: its folder's name.
+    pub fn name(&self) -> String {
+        let root = self.root();
+        root.file_name().map_or_else(
+            || root.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// A reconnect notice is drawn and handled by the window itself.
+    pub(crate) fn waiting_for_echo(&self) -> bool {
+        matches!(self, Self::Remote(remote) if remote.notice.is_none())
+    }
+
+    pub fn handle(&mut self, event: Event) {
+        match self {
+            Self::Local(app) => app.handle(event),
+            Self::Remote(remote) => remote.handle(event),
+        }
+    }
+
+    pub fn run(&mut self, command: Command) {
+        match self {
+            Self::Local(app) => app.run(command),
+            Self::Remote(remote) => remote.run(command),
+        }
+    }
+
+    pub fn draw(&self, grid: &mut Grid) {
+        match self {
+            Self::Local(app) => app.draw(grid),
+            Self::Remote(remote) => remote.draw(grid),
+        }
+    }
+
+    /// Only the bar at the foot, under the layer above the workspaces. The server draws only
+    /// the foot while the client says the layer is up, so a remote frame is that already.
+    pub fn draw_foot(&self, grid: &mut Grid) {
+        match self {
+            Self::Local(app) => app.draw_foot(grid),
+            Self::Remote(remote) => remote.draw(grid),
+        }
+    }
+
+    /// Takes what came in. Says whether anything changed.
+    pub fn poll(&mut self) -> bool {
+        match self {
+            Self::Local(app) => app.poll(),
+            Self::Remote(remote) => remote.poll(),
+        }
+    }
+
+    /// Answers a request from the folder's socket. Only a local workspace has one: a remote
+    /// one's server answers its own.
+    pub fn serve(&mut self, request: cellix_agent::Request) {
+        if let Self::Local(app) = self {
+            app.serve(request);
+        }
+    }
+
+    pub fn tick_mark(&self) -> u64 {
+        match self {
+            Self::Local(app) => app.tick_mark(),
+            Self::Remote(remote) => remote.tick_mark(),
+        }
+    }
+
+    pub fn take_printed(&mut self) -> (bool, bool) {
+        match self {
+            Self::Local(app) => app.take_printed(),
+            Self::Remote(remote) => remote.take_printed(),
+        }
+    }
+
+    pub fn update_deadline(&self) -> Option<Instant> {
+        match self {
+            Self::Local(app) => app.update_deadline(),
+            Self::Remote(remote) => remote.next,
+        }
+    }
+
+    pub fn soon(&self) -> bool {
+        match self {
+            Self::Local(app) => app.soon(),
+            Self::Remote(remote) => remote.soon(),
+        }
+    }
+
+    /// How text is measured in the window now. A remote workspace measures by its display
+    /// (`set_display`), as its server does.
+    pub fn set_measure(&mut self, measure: Rc<dyn Measure>) {
+        if let Self::Local(app) = self {
+            app.set_measure(measure);
+        }
+    }
+
+    /// The window's display, for a remote workspace's server to lay its view out for: its
+    /// cell, row height, interface size and tier. A local `App` takes it as a measure.
+    pub fn set_display(&mut self, display: &wire::Display) {
+        if let Self::Remote(remote) = self {
+            remote.set_display(display);
+        }
+    }
+
+    pub fn set_window_focused(&mut self, focused: bool) {
+        match self {
+            Self::Local(app) => app.set_window_focused(focused),
+            Self::Remote(remote) => remote.set_focused(focused),
+        }
+    }
+
+    /// Whether this workspace is shown in Cellix Desktop's window.
+    pub fn desktop(&self) -> bool {
+        match self {
+            Self::Local(app) => app.view.desktop,
+            Self::Remote(remote) => remote.desktop,
+        }
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        match self {
+            Self::Local(app) => app.size(),
+            Self::Remote(remote) => remote.size(),
+        }
+    }
+
+    /// A word on the workspace's status bar.
+    pub fn say(&self, text: impl Into<String>) {
+        match self {
+            Self::Local(app) => app.say(text),
+            Self::Remote(remote) => remote.said.borrow_mut().push(text.into()),
+        }
+    }
+
+    pub fn open(&mut self, path: &Path) -> io::Result<()> {
+        match self {
+            Self::Local(app) => app.open(path),
+            Self::Remote(remote) => {
+                let path = path.display().to_string();
+                if remote.refused.is_some() {
+                    remote.pending_files.push(path);
+                } else {
+                    remote.command(WireCommand::OpenFile(path));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The file just opened by name keeps the keyboard, whatever the side pane has.
+    pub fn keep_keys_in_file(&mut self) {
+        match self {
+            Self::Local(app) => app.keep_keys_in_file(),
+            Self::Remote(remote) => remote.command(WireCommand::KeepKeysInFile),
+        }
+    }
+
+    /// As an editor for another program (`--wait`), the file it waits on. Only ever local.
+    pub fn set_wait_file(&mut self, path: PathBuf) {
+        if let Self::Local(app) = self {
+            app.wait_file = Some(path);
+        }
+    }
+
+    /// What waits in this workspace.
+    pub fn inbox_items(&self) -> &[Waiting] {
+        match self {
+            Self::Local(app) => &app.inbox.items,
+            Self::Remote(remote) => &remote.inbox,
+        }
+    }
+
+    /// What's new to tell the person since last asked, as its title and whether it waits on
+    /// them.
+    pub fn take_fresh(&mut self) -> Vec<(String, bool)> {
+        match self {
+            Self::Local(app) => (app.inbox.take_fresh().into_iter())
+                .map(|item| (item.title, item.kind.needs_you()))
+                .collect(),
+            Self::Remote(remote) => std::mem::take(&mut remote.fresh),
+        }
+    }
+
+    /// Whether the person has notifications on, as Settings has them.
+    pub fn notifies(&self) -> bool {
+        match self {
+            Self::Local(app) => app.settings.notify != Some(false),
+            Self::Remote(remote) => remote.settings.notify != Some(false),
+        }
+    }
+
+    pub fn dismiss(&mut self, key: &str) {
+        match self {
+            Self::Local(app) => app.inbox.dismiss(key),
+            Self::Remote(remote) => {
+                remote.inbox.retain(|item| item.key != key);
+                remote.command(WireCommand::Dismiss(key.to_string()));
+            }
+        }
+    }
+
+    pub fn clear_finished(&mut self) {
+        match self {
+            Self::Local(app) => app.inbox.clear_finished(),
+            Self::Remote(remote) => {
+                remote
+                    .inbox
+                    .retain(|item| item.kind != crate::inbox::Kind::Finished);
+                remote.command(WireCommand::ClearFinished);
+            }
+        }
+    }
+
+    pub fn attend(&mut self, key: &str) {
+        match self {
+            Self::Local(app) => app.attend(key),
+            Self::Remote(remote) => remote.command(WireCommand::Attend(key.to_string())),
+        }
+    }
+
+    pub fn answer_from_list(&mut self, key: &str, allow: bool) {
+        match self {
+            Self::Local(app) => app.answer_from_list(key, allow),
+            Self::Remote(remote) => remote.command(WireCommand::Answer {
+                key: key.to_string(),
+                allow,
+            }),
+        }
+    }
+
+    pub fn answerable(&self, key: &str) -> bool {
+        match self {
+            Self::Local(app) => app.answerable(key),
+            Self::Remote(remote) => remote.answerable.iter().any(|k| k == key),
+        }
+    }
+
+    /// Every workspace's waiting rows, for the bell, on the one in front; none elsewhere.
+    pub fn set_inbox_shared(&mut self, rows: Option<Vec<Listed>>) {
+        match self {
+            Self::Local(app) => app.view.inbox_shared = rows,
+            Self::Remote(remote) => remote.chrome.inbox_shared = rows,
+        }
+    }
+
+    /// Whether this is the workspace on screen.
+    pub fn set_in_front(&mut self, front: bool) {
+        match self {
+            Self::Local(app) => app.view.in_front = front,
+            Self::Remote(remote) => {
+                if !front {
+                    remote.last_press = None;
+                    remote.answer_clipboard(None);
+                }
+                remote.chrome.front = front;
+            }
+        }
+    }
+
+    pub fn in_front(&self) -> bool {
+        match self {
+            Self::Local(app) => app.view.in_front,
+            Self::Remote(remote) => remote.chrome.front,
+        }
+    }
+
+    /// How many workspaces the window has, for the commands that move between them.
+    pub fn set_workspaces(&mut self, count: usize) {
+        match self {
+            Self::Local(app) => app.view.workspaces = count,
+            Self::Remote(remote) => remote.chrome.workspaces = count,
+        }
+    }
+
+    /// The layer above the workspaces, up over this one on a tab, or not.
+    pub fn set_above(&self, tab: Option<Tab>) {
+        match self {
+            Self::Local(app) => app.view.above.set(tab),
+            Self::Remote(remote) => remote.chrome.above.set(tab),
+        }
+    }
+
+    /// The columns of the status bar's row the workspace bar has, at its start and before
+    /// the bell.
+    pub fn set_status_room(&self, room: (u16, u16)) {
+        match self {
+            Self::Local(app) => app.view.status_room.set(room),
+            Self::Remote(remote) => remote.chrome.room.set(room),
+        }
+    }
+
+    /// The status bar's paint, as a range of the grid's list, from the last draw.
+    pub fn status_paint(&self) -> (usize, usize) {
+        match self {
+            Self::Local(app) => app.view.status_paint.get(),
+            Self::Remote(remote) => {
+                let (from, to) = remote.facts.status_paint;
+                (from as usize, to as usize)
+            }
+        }
+    }
+
+    pub fn above_card(&self, index: usize, here: bool) -> Card {
+        match self {
+            Self::Local(app) => app.above_card(index, here),
+            Self::Remote(remote) => Card::open(
+                crate::above::Open {
+                    root: &remote.root,
+                    rows: remote.agent_rows(),
+                    tile: remote.tile_state(),
+                    branch: remote.summary.branch.as_deref(),
+                    compass: &remote.compass,
+                    stopped: remote.summary.stopped as usize,
+                },
+                index,
+                here,
+            ),
+        }
+    }
+
+    pub fn agent_rows(&self) -> Vec<Row> {
+        match self {
+            Self::Local(app) => app.agent_rows(),
+            Self::Remote(remote) => remote.agent_rows(),
+        }
+    }
+
+    pub fn agents_rail(&self) -> u16 {
+        match self {
+            Self::Local(app) => app.agents_rail(),
+            Self::Remote(remote) => remote.facts.agents_rail,
+        }
+    }
+
+    pub fn agents_layout(&self) -> bool {
+        match self {
+            Self::Local(app) => app.agents_layout(),
+            Self::Remote(remote) => remote.notice.is_none() && remote.facts.agents_layout,
+        }
+    }
+
+    pub fn rail_width(&self) -> u16 {
+        match self {
+            Self::Local(app) => app.rail_width(),
+            Self::Remote(remote) => remote.facts.rail_width,
+        }
+    }
+
+    pub fn layout_session_active(&self, id: &str) -> bool {
+        match self {
+            Self::Local(app) => app.layout_session_active(id),
+            Self::Remote(remote) => remote.facts.layout_session.as_deref() == Some(id),
+        }
+    }
+
+    /// The branch, and whether git has changes, for the Agents layout's column.
+    pub fn layout_branch(&self) -> (&str, bool) {
+        match self {
+            Self::Local(app) => app.layout_branch(),
+            Self::Remote(remote) => (
+                remote.summary.branch.as_deref().unwrap_or_default(),
+                remote.summary.changes,
+            ),
+        }
+    }
+
+    pub fn stopped_count(&self) -> usize {
+        match self {
+            Self::Local(app) => app.stopped_count(),
+            Self::Remote(remote) => remote.summary.stopped as usize,
+        }
+    }
+
+    /// Whether the workspace asks a question every window shows.
+    pub fn asking(&self) -> bool {
+        match self {
+            Self::Local(app) => app.asking(),
+            Self::Remote(remote) => remote.quitting || remote.summary.asking,
+        }
+    }
+
+    /// Starts again what stopped with the machine, and says how many.
+    pub fn revive_all(&mut self) -> usize {
+        match self {
+            Self::Local(app) => app.revive_all(),
+            Self::Remote(remote) => {
+                let count = remote.summary.stopped as usize;
+                remote.command(WireCommand::ReviveAll);
+                count
+            }
+        }
+    }
+
+    pub fn status_tail(&self) -> Option<u16> {
+        match self {
+            Self::Local(app) => app.status_tail(),
+            Self::Remote(remote) => remote.facts.status_items.tail,
+        }
+    }
+
+    pub fn status_full_room(&self) -> u16 {
+        match self {
+            Self::Local(app) => app.status_full_room(),
+            Self::Remote(remote) => remote.facts.status_items.full,
+        }
+    }
+
+    pub fn status_bell(&self) -> Option<(u16, u16)> {
+        match self {
+            Self::Local(app) => app.status_bell(),
+            Self::Remote(remote) => remote.facts.status_items.bell,
+        }
+    }
+
+    pub fn status_workspaces(&self) -> Option<(u16, u16)> {
+        match self {
+            Self::Local(app) => app.status_workspaces(),
+            Self::Remote(remote) => remote.facts.status_items.workspaces,
+        }
+    }
+
+    pub fn status_compass(&self) -> Option<(u16, u16)> {
+        match self {
+            Self::Local(app) => app.status_compass(),
+            Self::Remote(remote) => remote.facts.status_items.compass,
+        }
+    }
+
+    /// The command a key is bound to, for what the window does itself.
+    pub fn command_for(&self, key: KeyEvent) -> Option<Command> {
+        match self {
+            Self::Local(app) => app.command_for(key),
+            Self::Remote(remote) => remote.keys.command(key),
+        }
+    }
+
+    pub fn overlay_is_open(&self) -> bool {
+        match self {
+            Self::Local(app) => app.overlay_is_open(),
+            Self::Remote(remote) => remote.notice.is_some() || remote.facts.overlay_open,
+        }
+    }
+
+    /// What the workspace asked of the window: another folder, the layer, the next one.
+    pub fn take_workspace_request(&mut self) -> Option<WorkspaceRequest> {
+        match self {
+            Self::Local(app) => app.workspace_request.take(),
+            Self::Remote(remote) => remote.requests.pop_front(),
+        }
+    }
+
+    pub fn schedule_brief(&mut self, revision: String, ids: Vec<String>) {
+        match self {
+            Self::Local(app) => app.schedule_brief(revision, ids),
+            Self::Remote(remote) => {
+                remote.command(WireCommand::ScheduleBrief { revision, ids });
+            }
+        }
+    }
+
+    /// Starts an agent in the side pane, by its command.
+    pub fn open_agent(&mut self, program: &str) {
+        match self {
+            Self::Local(app) => app.open_agent(program),
+            Self::Remote(remote) => remote.command(WireCommand::StartAgent(program.to_string())),
+        }
+    }
+
+    pub fn look_at_agent(&mut self, id: &str) {
+        match self {
+            Self::Local(app) => app.look_at_agent(id),
+            Self::Remote(remote) => remote.command(WireCommand::LookAtAgent(id.to_string())),
+        }
+    }
+
+    pub fn open_project_compass(&mut self, root: PathBuf) {
+        match self {
+            Self::Local(app) => app.open_project_compass(root),
+            Self::Remote(remote) => {
+                remote.command(WireCommand::OpenProjectCompass(root.display().to_string()));
+            }
+        }
+    }
+
+    /// When the person last looked at each tracked project, with all of them marked as
+    /// looked at now (`App::compass_looked`).
+    pub fn compass_looked(&mut self) -> HashMap<PathBuf, Option<u64>> {
+        match self {
+            Self::Local(app) => app.compass_looked(),
+            Self::Remote(remote) => remote.compass_looked(),
+        }
+    }
+
+    /// A press on All projects that's Compass's, not the layer's.
+    pub fn use_compass_hit(&mut self, hit: crate::compass_view::Hit) {
+        match self {
+            Self::Local(app) => app.use_compass_hit(hit),
+            Self::Remote(remote) => remote.compass_hit(hit),
+        }
+    }
+
+    /// The pointer went where this workspace isn't drawn.
+    pub fn unpoint(&mut self) {
+        match self {
+            Self::Local(app) => app.unpoint(),
+            Self::Remote(remote) => remote.command(WireCommand::Unpoint),
+        }
+    }
+
+    pub fn request_desktop_quit(&mut self, keep: bool) -> bool {
+        match self {
+            Self::Local(app) => app.request_desktop_quit(keep),
+            Self::Remote(remote) => {
+                remote.command(if keep {
+                    WireCommand::KeepRunning
+                } else {
+                    WireCommand::RequestQuit
+                });
+                true
+            }
+        }
+    }
+
+    pub fn cancel_desktop_quit(&mut self) {
+        if let Self::Local(app) = self {
+            app.cancel_desktop_quit();
+        }
+    }
+
+    /// Desktop's quit: whether the sessions can be kept, whether anything runs, whether a
+    /// file is unsaved.
+    pub fn desktop_work(&self) -> (bool, bool, bool) {
+        match self {
+            Self::Local(app) => app.desktop_work(),
+            Self::Remote(remote) => {
+                let quit = remote.summary.quit;
+                (quit.can_keep, quit.has_jobs, quit.dirty)
+            }
+        }
+    }
+
+    /// Quitting this workspace closes it alone, from its tile.
+    pub fn set_closing_workspace(&mut self, closing: bool) {
+        match self {
+            Self::Local(app) => app.closing_workspace = closing,
+            Self::Remote(remote) => remote.closing = closing,
+        }
+    }
+
+    pub fn theme(&self) -> &Theme {
+        match self {
+            Self::Local(app) => app.theme(),
+            Self::Remote(remote) => &remote.theme,
+        }
+    }
+
+    pub fn background(&self) -> Style {
+        self.theme().text
+    }
+
+    pub fn measure(&self) -> Rc<dyn Measure> {
+        match self {
+            Self::Local(app) => app.measure(),
+            Self::Remote(remote) => remote.measure.clone(),
+        }
+    }
+
+    pub fn compass(&self) -> &Compass {
+        match self {
+            Self::Local(app) => app.compass(),
+            Self::Remote(remote) => &remote.compass,
+        }
+    }
+
+    /// Whether something in the side pane may write at any moment.
+    pub fn has_session(&self) -> bool {
+        match self {
+            Self::Local(app) => app.has_session(),
+            Self::Remote(remote) => remote.summary.quit.has_jobs,
+        }
+    }
+
+    /// Whether the workspace has quit, and goes from the window.
+    pub fn quit(&self) -> bool {
+        match self {
+            Self::Local(app) => app.quit,
+            Self::Remote(remote) => remote.quit,
+        }
+    }
+
+    /// Keeps what the workspace must for next time: comments, tabs and unsaved edits. A
+    /// remote workspace's server keeps its own, so leaving it only says this window went.
+    pub fn finish(&mut self) -> io::Result<()> {
+        match self {
+            Self::Local(app) => app.finish(),
+            Self::Remote(remote) => {
+                remote.detach();
+                Ok(())
+            }
+        }
+    }
+
+    /// Lets go of the IDE's lock, before the process ends.
+    pub fn close_ide(&mut self) {
+        if let Self::Local(app) = self {
+            drop(app.ide.take());
+        }
+    }
+
+    pub fn place_keys(&mut self) {
+        if let Self::Local(app) = self {
+            app.place_keys();
+        }
+    }
+
+    pub fn tell_keys(&mut self) {
+        match self {
+            Self::Local(app) => app.tell_keys(),
+            // The server places and tells the keys as the window says it's in front.
+            Self::Remote(remote) => remote.send_chrome(),
+        }
+    }
+
+    pub fn tile_state(&self) -> TileState {
+        match self {
+            Self::Local(app) => app.tile_state(),
+            Self::Remote(remote) => remote.tile_state(),
+        }
+    }
+
+    pub fn context_percent(&self) -> Option<u8> {
+        match self {
+            Self::Local(app) => app.context_percent(),
+            Self::Remote(remote) => remote.summary.context,
+        }
+    }
+
+    pub fn take_smooth_change(&mut self) -> Option<bool> {
+        match self {
+            Self::Local(app) => app.take_smooth_change(),
+            Self::Remote(remote) => remote.change.smooth.take(),
+        }
+    }
+
+    pub fn take_interface_size_change(&mut self) -> Option<u16> {
+        match self {
+            Self::Local(app) => app.take_interface_size_change(),
+            Self::Remote(remote) => remote.change.interface_size.take(),
+        }
+    }
+
+    pub fn take_row_height_change(&mut self) -> Option<f32> {
+        match self {
+            Self::Local(app) => app.take_row_height_change(),
+            Self::Remote(remote) => remote.change.rows_tall.take(),
+        }
+    }
+
+    /// What's still to come in for what's on screen (`App::settling`).
+    pub fn settling(&self) -> Vec<String> {
+        match self {
+            Self::Local(app) => app.settling().into_iter().map(String::from).collect(),
+            Self::Remote(remote) => remote.facts.settling.clone(),
+        }
+    }
+
+    pub fn blink_shown(&self) -> bool {
+        match self {
+            Self::Local(app) => app.blink_shown(),
+            Self::Remote(remote) => remote.blink.shown(),
+        }
+    }
+
+    pub fn next_blink(&self, grid: &Grid) -> Option<Instant> {
+        match self {
+            Self::Local(app) => app.next_blink(grid),
+            Self::Remote(remote) => remote.next_blink(grid),
+        }
+    }
+
+    /// The region the wheel just moved, and by how many rows.
+    pub fn take_scroll(&mut self) -> Option<(Rect, i32)> {
+        match self {
+            Self::Local(app) => app.take_scroll(),
+            Self::Remote(remote) => remote.scroll.take(),
+        }
+    }
+
+    /// Text for the person's clipboard, for the terminal to take (OSC 52).
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        match self {
+            Self::Local(app) => app.view.outgoing_clipboard.take(),
+            Self::Remote(remote) => remote.clipboard.take(),
+        }
+    }
+
+    /// What goes to the terminal as it is: kitty's file transfer, a clipboard read.
+    pub fn take_terminal(&mut self) -> Vec<String> {
+        match self {
+            Self::Local(app) => std::mem::take(&mut app.view.outgoing_terminal),
+            Self::Remote(remote) => std::mem::take(&mut remote.terminal),
+        }
+    }
+
+    /// The pointer's shape for what's under it.
+    pub fn pointer(&self) -> &'static str {
+        match self {
+            Self::Local(app) => app.pointer(),
+            Self::Remote(remote) => remote.pointer.css(),
+        }
+    }
+
+    /// Whether a kitty file transfer is under way, so the loop reads its answers.
+    pub fn transfer_waiting(&self) -> bool {
+        match self {
+            Self::Local(app) => app.transfer_waiting(),
+            Self::Remote(remote) => remote.transfer_waiting(),
+        }
+    }
+
+    /// A kitty OSC 5113 message from the terminal.
+    pub fn transfer_message(&mut self, body: &str) {
+        match self {
+            Self::Local(app) => app.transfer_message(body),
+            Self::Remote(remote) => remote.send(ClientMsg::Transfer(body.to_string())),
+        }
+    }
+
+    /// Whether the terminal hands over its clipboard's picture when asked.
+    pub fn set_terminal_clipboard(&mut self, on: bool) {
+        match self {
+            Self::Local(app) => app.view.terminal_clipboard = on,
+            Self::Remote(remote) => remote.terminal_clipboard = on,
+        }
+    }
+
+    /// Whether Paste from Clipboard asked the terminal for its picture.
+    pub fn asking_clipboard(&self) -> bool {
+        match self {
+            Self::Local(app) => app.asking_clipboard(),
+            Self::Remote(remote) => remote.asking_clipboard(),
+        }
+    }
+
+    /// The terminal said what its clipboard holds: the read of a picture to ask for, if any.
+    pub fn clipboard_answered(&mut self, types: &[String]) -> Option<String> {
+        match self {
+            Self::Local(app) => app.clipboard_answered(types),
+            Self::Remote(remote) => remote.clipboard_answered(types),
+        }
+    }
+
+    pub fn clipboard_refused(&mut self) {
+        match self {
+            Self::Local(app) => app.clipboard_refused(),
+            Self::Remote(remote) => remote.answer_clipboard(None),
+        }
+    }
+
+    /// Files copied on the terminal's machine, by their paths there.
+    pub fn paste_copied_files(&mut self, paths: Vec<String>) {
+        match self {
+            Self::Local(app) => app.paste_copied_files(paths),
+            Self::Remote(remote) => remote.send(ClientMsg::Paste(wire::Paste::Paths(paths))),
+        }
+    }
+
+    pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
+        match self {
+            Self::Local(app) => app.paste_picture(bytes, mime),
+            Self::Remote(remote) => remote.paste_picture(bytes, mime),
+        }
+    }
+
+    /// The window was left: saving on focus change saves now.
+    pub fn window_left(&mut self) {
+        // The server already took this action with set_window_focused.
+        if let Self::Local(app) = self {
+            app.window_left();
+        }
+    }
+
+    /// The window is back: what another Cellix may have changed is looked at.
+    pub fn window_returned(&mut self) {
+        if let Self::Local(app) = self {
+            app.window_returned();
+        }
+    }
+
+    /// The terminal's colours, as it said them: light or dark, and its background.
+    pub fn follow_look(&mut self, light: bool, background: (u8, u8, u8)) {
+        match self {
+            Self::Local(app) => {
+                if app.view.desktop {
+                    app.use_desktop("auto".into());
+                }
+                app.follow_terminal_theme(Some(light));
+                app.match_terminal_background(Some(background));
+            }
+            Self::Remote(remote) => remote.follow_look(light, background),
+        }
+    }
+}
+
+/// What a window shows over a workspace whose server it can't use (docs/plans/
+/// server-client.md §4.7, §3.4): one of another major, older or newer, or one that stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Version { version: String, older: bool },
+    Stopped(String),
+    Connecting,
+}
+
+impl Notice {
+    fn title(&self) -> String {
+        match self {
+            Self::Version { version, older } => format!(
+                "This workspace runs Cellix {version}, {} than this one",
+                if *older { "older" } else { "newer" }
+            ),
+            Self::Connecting => "Reconnecting to the workspace".into(),
+            Self::Stopped(_) => "The workspace's server stopped".to_string(),
+        }
+    }
+
+    fn detail(&self) -> String {
+        match self {
+            Self::Connecting => "Waiting for a fresh view. Typing is paused.".into(),
+            Self::Version { .. } => "Restart to update the workspace. Agents keep running.".into(),
+            Self::Stopped(why) => format!("{why}. Restart to recover. Agents keep running."),
+        }
+    }
+
+    fn button(&self) -> &'static str {
+        match self {
+            Self::Version { .. } => "Restart Workspace",
+            Self::Stopped(_) => "Restart",
+            Self::Connecting => "",
+        }
+    }
+}
+
+/// The widest a notice is, as a dialog.
+const NOTICE_WIDTH: u16 = 64;
+
+#[derive(Clone, Copy)]
+struct NoticeButton {
+    at: (u16, u16),
+    across: u16,
+    raise: f32,
+}
+
+/// What the window says of itself to a workspace's server: its bar and the layer.
+#[derive(Default)]
+struct Chrome {
+    room: Cell<(u16, u16)>,
+    above: Cell<Option<Tab>>,
+    workspaces: usize,
+    inbox_shared: Option<Vec<Listed>>,
+    front: bool,
+    /// What was last sent, so the same is never sent twice.
+    sent: Option<(Instant, wire::Chrome)>,
+}
+
+/// The caret's blink, kept by the window on its own clock: the server draws the caret
+/// shown, and the window turns it as the terminal loop always has between frames.
+struct Blink {
+    /// Whether the window keeps the blink's time at all: the tour holds it still.
+    live: bool,
+    focused: bool,
+    since: Cell<Instant>,
+}
+
+/// The blink's half, as `App`'s.
+const BLINK: Duration = Duration::from_millis(500);
+
+impl Blink {
+    fn shown(&self) -> bool {
+        if !self.live || !self.focused {
+            return true;
+        }
+        let into = Instant::now().saturating_duration_since(self.since.get());
+        (into.as_millis() / BLINK.as_millis()).is_multiple_of(2)
+    }
+
+    fn restart(&self) {
+        self.since.set(Instant::now());
+    }
+}
+
+/// A workspace held by its server: the connection, the grid its frames make, and what it
+/// last said of itself.
+pub struct Remote {
+    conn: ClientConn,
+    root: PathBuf,
+    /// The grid as the last frame left it, the server's for this window, field for field.
+    grid: Grid,
+    /// The number of the frame `grid` is, for the next frame's base.
+    seq: u64,
+    held: wire::ledger::Held,
+    summary: wire::Summary,
+    facts: wire::ViewFacts,
+    display: wire::Display,
+    welcome: Option<wire::Welcome>,
+    refused: Option<wire::Refused>,
+    bye: Option<wire::ByeReason>,
+    /// The window's own: what its bar and layer are drawn with.
+    measure: Rc<dyn Measure>,
+    theme: Theme,
+    settings: crate::settings::Settings,
+    keys: crate::keys::Bindings,
+    compass: Compass,
+    desktop: bool,
+    /// The summary's, as the window's own types.
+    inbox: Vec<Waiting>,
+    answerable: Vec<String>,
+    fresh: Vec<(String, bool)>,
+    requests: VecDeque<WorkspaceRequest>,
+    said: RefCell<Vec<String>>,
+    chrome: Chrome,
+    blink: Blink,
+    /// What came for the terminal.
+    clipboard: Option<String>,
+    terminal: Vec<String>,
+    pointer: wire::Pointer,
+    change: wire::DisplayChange,
+    scroll: Option<(Rect, i32)>,
+    /// When the person last pressed a key or button here. Clipboard reads
+    /// without a paste's password are for a picture just requested in this view.
+    last_press: Option<Instant>,
+    terminal_clipboard: bool,
+    /// A read of the clipboard the server asked for, and when.
+    reading: Option<(u32, Instant)>,
+    /// Something came that changes what's drawn, since the loop asked.
+    changed: bool,
+    closing: bool,
+    /// The server this window asked for by its identity, if it did.
+    runtime: Option<String>,
+    /// The one attempt in flight. A slow launch must leave the other workspaces usable.
+    #[cfg(unix)]
+    connecting: Option<std::sync::mpsc::Receiver<io::Result<crate::server::Reached>>>,
+    /// Files requested by the command line before a version refusal was resolved.
+    pending_files: Vec<String>,
+    /// What the window shows over the workspace while it can't reach its server.
+    notice: Option<Notice>,
+    /// Where the notice's button was drawn, and how far it was raised.
+    notice_button: Cell<Option<NoticeButton>>,
+    /// The server was started again once on its own after it stopped; a second stop asks.
+    restarted: bool,
+    /// The version the window said it differs from, said once.
+    told_version: bool,
+    /// Quit was asked here, and the summary's quit says how it went.
+    quitting: bool,
+    quit: bool,
+    /// The server's turn, where it runs in this process (`CELLIX_SERVER=inproc`): taken
+    /// before what it sent is read, so a key's frame is there in the same poll.
+    core: Option<Rc<RefCell<crate::server::Core>>>,
+    tick: bool,
+    /// When the server in this process wants its next turn at the latest.
+    next: Option<Instant>,
+}
+
+/// How long a read of the clipboard the server asked for may wait for the terminal.
+const READ_WAIT: Duration = Duration::from_secs(5);
+
+impl Remote {
+    /// A workspace held by `core` in this process, through the real encoder and decoder
+    /// (`CELLIX_SERVER=inproc`): what the terminal client does over the socket, without
+    /// one.
+    pub fn in_process(
+        core: Rc<RefCell<crate::server::Core>>,
+        display: &wire::Display,
+    ) -> io::Result<Remote> {
+        let (server, client) = wire::Pipe::pair();
+        let root = core.borrow().app().workspace.root().to_path_buf();
+        let mut remote = Remote::over(client, root, display.clone(), None);
+        // The server reads the hello as it takes the connection, and answers it.
+        core.borrow_mut().connect(server)?;
+        remote.core = Some(core);
+        remote.poll();
+        match (&remote.welcome, &remote.refused) {
+            (Some(_), _) => Ok(remote),
+            (None, Some(refused)) => Err(io::Error::other(format!(
+                "the workspace's server refused this window: {:?}",
+                refused.reason
+            ))),
+            (None, None) => Err(io::Error::other("the workspace's server didn't answer")),
+        }
+    }
+
+    /// A workspace over `conn`, which has said nothing yet: says hello, at the window's
+    /// display.
+    pub fn over(
+        conn: ClientConn,
+        root: PathBuf,
+        display: wire::Display,
+        runtime: Option<&str>,
+    ) -> Remote {
+        let mut remote = Remote::over_unsaid(conn, root, display.clone());
+        remote.runtime = runtime.map(str::to_string);
+        remote.send(hello(display, runtime));
+        remote
+    }
+
+    /// The same, where the hello has been said already.
+    fn over_unsaid(conn: ClientConn, root: PathBuf, display: wire::Display) -> Remote {
+        let measure = measure_for(&display);
+        let settings = crate::settings::Settings::load(&root);
+        let keys = crate::keys::Bindings::new(&settings.keybindings);
+        let desktop = display.theme.is_some();
+        let theme = look(
+            settings.theme.as_deref(),
+            display.light,
+            display.background.map(|c| (c.0, c.1, c.2)),
+            desktop,
+        );
+        Remote {
+            conn,
+            grid: Grid::new(display.cols, display.rows, theme.activity),
+            seq: 0,
+            held: wire::ledger::Held::new(),
+            summary: wire::Summary::default(),
+            facts: wire::ViewFacts::default(),
+            welcome: None,
+            refused: None,
+            bye: None,
+            measure,
+            theme,
+            keys,
+            compass: Compass::load(),
+            desktop,
+            inbox: Vec::new(),
+            answerable: Vec::new(),
+            fresh: Vec::new(),
+            requests: VecDeque::new(),
+            said: RefCell::default(),
+            chrome: Chrome::default(),
+            blink: Blink {
+                live: std::env::var("CELLIX_CURSOR_BLINK").as_deref() != Ok("0"),
+                focused: true,
+                since: Cell::new(Instant::now()),
+            },
+            settings,
+            clipboard: None,
+            terminal: Vec::new(),
+            pointer: wire::Pointer::Default,
+            change: wire::DisplayChange::default(),
+            scroll: None,
+            last_press: None,
+            terminal_clipboard: false,
+            reading: None,
+            changed: true,
+            closing: false,
+            quitting: false,
+            quit: false,
+            core: None,
+            tick: false,
+            next: None,
+            runtime: None,
+            #[cfg(unix)]
+            connecting: None,
+            pending_files: Vec::new(),
+            notice: None,
+            notice_button: Cell::new(None),
+            restarted: false,
+            told_version: false,
+            root,
+            display,
+        }
+    }
+
+    /// Use the socket opened during terminal setup when possible. A broker
+    /// from a previous version still goes through reach's upgrade path.
+    #[cfg(unix)]
+    pub(crate) fn opening(
+        root: &Path,
+        display: &wire::Display,
+        preparing: Option<crate::server::Preparing>,
+    ) -> io::Result<Remote> {
+        if let Some(preparing) = preparing {
+            let mut said = Vec::new();
+            wire::write(&mut said, &hello(display.clone(), None), false)?;
+            if let Some(reached) = preparing.finish(root, &said) {
+                return Self::from_answer(root, display, None, reached);
+            }
+        }
+        Self::connect(root, display, None)
+    }
+
+    /// The folder's server, over its socket: the one that runs, else one started apart from
+    /// this window (`server::reach`). With `runtime`, that server only, never another.
+    #[cfg(unix)]
+    pub fn connect(
+        root: &Path,
+        display: &wire::Display,
+        runtime: Option<&str>,
+    ) -> io::Result<Remote> {
+        let mut said = Vec::new();
+        wire::write(&mut said, &hello(display.clone(), runtime), false)?;
+        let reached = crate::server::reach(root, &said, runtime)?;
+        Self::from_answer(root, display, runtime, reached)
+    }
+
+    #[cfg(unix)]
+    fn from_answer(
+        root: &Path,
+        display: &wire::Display,
+        runtime: Option<&str>,
+        reached: crate::server::Reached,
+    ) -> io::Result<Remote> {
+        let reader = reached.socket.try_clone()?;
+        let conn: ClientConn = Box::new(wire::Stream::<ClientMsg, ServerMsg>::waking(
+            reader,
+            reached.socket,
+            wire::StreamOptions::default(),
+            crate::wake::poke,
+        ));
+        let mut remote = Remote::over_unsaid(conn, root.to_path_buf(), display.clone());
+        remote.runtime = runtime.map(str::to_string);
+        remote.take(reached.said);
+        Ok(remote)
+    }
+
+    pub fn send(&mut self, msg: ClientMsg) {
+        // A connection that's gone shows as closed at the next poll.
+        let _ = self.conn.send(&msg);
+    }
+
+    fn command(&mut self, command: WireCommand) {
+        self.send(ClientMsg::Command(command));
+    }
+
+    /// Whether the server has gone: it said goodbye, or the connection ended.
+    pub fn ended(&self) -> bool {
+        self.bye.is_some() || self.conn.closed()
+    }
+
+    fn size(&self) -> (u16, u16) {
+        (self.display.cols, self.display.rows)
+    }
+
+    /// A change to the workspace bar can take or give a row as a dialog opens.
+    /// A click on the previous frame would land a row away on the server.
+    pub(crate) fn frame_fits(&self) -> bool {
+        self.notice.is_some()
+            || (self.seq != 0 && self.size() == (self.grid.width(), self.grid.height()))
+    }
+
+    fn handle(&mut self, event: Event) {
+        self.flush_said();
+        if self.notice.is_some() && !matches!(event, Event::Resize(..) | Event::Tick) {
+            self.notice_input(&event);
+            return;
+        }
+        match event {
+            // Quit asked here is this window's: with other windows on the workspace it goes
+            // alone, and only the last asks what Quit asks of the workspace.
+            Event::Key(key) if self.keys.command(key) == Some(Command::Quit) => {
+                self.run(Command::Quit);
+            }
+            Event::Key(key) => {
+                self.last_press = Some(Instant::now());
+                self.blink.restart();
+                self.send(ClientMsg::Input(wire::Input::Key {
+                    key: key_out(key.key),
+                    mods: mods_out(key.mods),
+                    repeat: false,
+                }));
+            }
+            Event::Mouse(mouse) => {
+                if matches!(
+                    mouse.kind,
+                    MouseKind::Left | MouseKind::Middle | MouseKind::Right
+                ) {
+                    self.last_press = Some(Instant::now());
+                }
+                if matches!(
+                    mouse.kind,
+                    MouseKind::Left | MouseKind::Middle | MouseKind::Right | MouseKind::Drag
+                ) {
+                    self.blink.restart();
+                }
+                self.send(ClientMsg::Input(mouse_out(mouse)));
+            }
+            Event::Paste(text) => self.send(ClientMsg::Paste(wire::Paste::Text(text))),
+            Event::Resize(width, height) => {
+                if (self.display.cols, self.display.rows) != (width, height) {
+                    self.display.cols = width;
+                    self.display.rows = height;
+                    let display = self.display.clone();
+                    self.send(ClientMsg::Resize(display));
+                    // fit() may have sent this just after the server took its turn.
+                    if self.core.is_some() {
+                        self.next = Some(Instant::now());
+                    }
+                }
+            }
+            // The in-process server shares the window's half-second tick.
+            Event::Tick => self.tick = self.core.is_some(),
+        }
+        self.send_chrome();
+    }
+
+    fn run(&mut self, command: Command) {
+        if self.notice.is_some() {
+            // The workspace tile can still close this view while it waits.
+            self.quit |= command == Command::Quit;
+            return;
+        }
+        let wire = match command {
+            Command::Quit => {
+                self.quitting = true;
+                if self.closing {
+                    WireCommand::CloseWorkspace
+                } else {
+                    WireCommand::RequestQuit
+                }
+            }
+            Command::OpenWorkspace => WireCommand::OpenWorkspace,
+            Command::SetupProjectHarness => WireCommand::SetupProjectHarness,
+            Command::AdoptProjectHarness => WireCommand::AdoptProjectHarness,
+            Command::ManageProjectHarness => WireCommand::ManageProjectHarness,
+            command => {
+                let Some((name, _)) = crate::palette::COMMANDS
+                    .iter()
+                    .find(|(_, cmd)| *cmd == command)
+                else {
+                    self.said
+                        .borrow_mut()
+                        .push("This command is unavailable in this workspace".into());
+                    return;
+                };
+                WireCommand::Run((*name).to_owned())
+            }
+        };
+        self.command(wire);
+    }
+
+    /// Copies the last frame into `grid`, which is the window's size: rows under the
+    /// workspace's (the bar's) are the frame's colour, as `App::draw` fills them.
+    fn draw(&self, grid: &mut Grid) {
+        self.draw_frame(grid);
+        grid.cursor_blinks &= self.blink.live && self.blink.focused;
+        if let Some(notice) = &self.notice {
+            grid.edge = Some(self.theme.activity.bg);
+            grid.cursor = None;
+            grid.caret = None;
+            grid.cursor_blinks = false;
+            // Keep the last view still, but replace its status. A second
+            // crash could leave “Restarted” and a live spinner under Restart.
+            grid.spinning = false;
+            grid.turn = None;
+            grid.row_bands = None;
+            let y = self.display.rows.saturating_sub(1);
+            let area = Rect::new(0, y, grid.width(), 1);
+            grid.clear_paint_in(area);
+            grid.fill(area, self.theme.status);
+            let (left, right) = self.chrome.room.get();
+            let status = match notice {
+                Notice::Version { .. } => "Restart required",
+                Notice::Stopped(_) => "Server stopped",
+                Notice::Connecting => "Reconnecting…",
+            };
+            grid.label(
+                left.saturating_add(1),
+                y,
+                status,
+                self.theme.status,
+                grid.width().saturating_sub(right),
+            );
+            self.draw_notice(grid, notice);
+        }
+    }
+
+    fn draw_frame(&self, grid: &mut Grid) {
+        let (width, height) = (grid.width(), grid.height());
+        if (width, height) == (self.grid.width(), self.grid.height()) {
+            *grid = self.grid.clone();
+            return;
+        }
+        let mut parts = self.grid.to_parts();
+        let mut cells = Grid::new(width, height, self.theme.activity)
+            .to_parts()
+            .cells;
+        let from = usize::from(parts.width);
+        let wide = usize::from(width.min(parts.width));
+        for (y, row) in parts.cells.chunks(from.max(1)).enumerate() {
+            if y >= usize::from(height) {
+                break;
+            }
+            let at = y * usize::from(width);
+            cells[at..at + wide].clone_from_slice(&row[..wide]);
+        }
+        parts.width = width;
+        parts.height = height;
+        parts.cells = cells;
+        *grid = Grid::from_parts(parts);
+    }
+
+    /// The notice over the workspace, drawn as the workspace's own dialogs are: its title,
+    /// what it means, and the one button that does something about it.
+    fn draw_notice(&self, grid: &mut Grid, notice: &Notice) {
+        use crate::measures::{DialogLast, button_cells, dialog_lifts, roomy};
+        let theme = &self.theme;
+        let measure = self.measure.as_ref();
+        let (width, height) = self.size();
+        let wide = NOTICE_WIDTH.min(width);
+        let font = cellix_render::Font::default();
+        let lines = crate::app::wrap_words(
+            &notice.detail(),
+            f32::from(wide.saturating_sub(4)),
+            &|line: &str| measure.width(line, font),
+        );
+        let row = 2 + lines.len() as u16 + u16::from(!roomy(measure));
+        let foot = if roomy(measure) && !measure.in_cells() {
+            1
+        } else {
+            2
+        };
+        let tall = row + foot;
+        let area = Rect::new(
+            (width - wide) / 2,
+            (height / 3).min(height.saturating_sub(tall)),
+            wide,
+            tall,
+        );
+        crate::palette::popup(grid, area, theme);
+        let (lift, raise) = dialog_lifts(DialogLast::Words, measure);
+        let words = grid.painted_so_far();
+        let base = Style {
+            fg: theme.text.fg,
+            bg: theme.popup,
+            ..theme.bar
+        };
+        let strong = Style {
+            bold: true,
+            fg: theme.heading,
+            ..base
+        };
+        let dim = Style {
+            fg: theme.popup_dim,
+            ..base
+        };
+        let right = area.right().saturating_sub(1);
+        let title = if self.restarted && *notice == Notice::Connecting {
+            "The workspace's server stopped".into()
+        } else {
+            notice.title()
+        };
+        grid.label(area.x + 2, area.y + 1, &title, strong, right);
+        for (i, line) in lines.iter().enumerate() {
+            grid.label(area.x + 2, area.y + 2 + i as u16, line, dim, right);
+        }
+        grid.lift_since(words, lift);
+        let buttons = grid.painted_so_far();
+        let label = notice.button();
+        if label.is_empty() {
+            self.notice_button.set(None);
+            return;
+        }
+        let cells = button_cells(label, measure);
+        let across = cells.chars().count() as u16;
+        let at = (area.right().saturating_sub(2 + across), area.y + row);
+        let style = Style {
+            fg: theme.button_text,
+            bg: theme.button,
+            ..base
+        };
+        grid.large_button(at.0, at.1, &cells, label, theme.button, style);
+        grid.lift_since(buttons, raise);
+        self.notice_button
+            .set(Some(NoticeButton { at, across, raise }));
+    }
+
+    /// Input while the notice stands: its button, or Enter, does what it says; nothing
+    /// else reaches a workspace that isn't there.
+    fn notice_input(&mut self, event: &Event) {
+        if matches!(event, Event::Key(key) if self.keys.command(*key) == Some(Command::Quit)) {
+            self.quit = true;
+            return;
+        }
+        if self.notice == Some(Notice::Connecting) {
+            return;
+        }
+        let pressed = match event {
+            Event::Key(key) => key.key == Key::Enter,
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Left => self
+                .notice_button
+                .get()
+                .is_some_and(|NoticeButton { at, across, raise }| {
+                    cellix_render::on_large_button(at, across, (mouse.fine_x, mouse.fine_y + raise))
+                }),
+            _ => false,
+        };
+        if pressed {
+            self.restart();
+        }
+    }
+
+    /// Only a press on a version notice can replace a live server.
+    fn restart(&mut self) {
+        self.restarted = false;
+        self.reconnect(matches!(self.notice, Some(Notice::Version { .. })));
+    }
+
+    #[cfg(unix)]
+    fn reconnect(&mut self, replace: bool) {
+        let root = self.root.clone();
+        let runtime = self.runtime.clone();
+        let greeting = hello(self.display.clone(), runtime.as_deref());
+        let (send, receive) = std::sync::mpsc::channel();
+        self.connecting = Some(receive);
+        self.notice = Some(Notice::Connecting);
+        self.notice_button.set(None);
+        self.changed = true;
+        std::thread::spawn(move || {
+            let reach = || {
+                if replace {
+                    crate::server::step_down(&root);
+                }
+                let mut bytes = Vec::new();
+                wire::write(&mut bytes, &greeting, false)?;
+                crate::server::reach(&root, &bytes, runtime.as_deref())
+            };
+            let _ = send.send(reach());
+            crate::wake::poke();
+        });
+    }
+
+    #[cfg(not(unix))]
+    fn reconnect(&mut self, _: bool) {}
+
+    #[cfg(unix)]
+    fn take_connection(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(receive) = &self.connecting else {
+            return;
+        };
+        let answer = match receive.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(io::Error::other("connection interrupted")),
+            Ok(result) => result,
+        };
+        self.connecting = None;
+        let fresh = answer.and_then(|answer| {
+            Self::from_answer(&self.root, &self.display, self.runtime.as_deref(), answer)
+        });
+        match fresh {
+            Ok(mut fresh) => {
+                // Keep the last screen until a whole frame replaces it. No pending
+                // input, clipboard or transfer belongs to the new connection.
+                std::mem::swap(&mut fresh.grid, &mut self.grid);
+                fresh.chrome = std::mem::take(&mut self.chrome);
+                fresh.chrome.sent = None;
+                fresh.blink.focused = self.blink.focused;
+                fresh.terminal_clipboard = self.terminal_clipboard;
+                fresh.restarted = self.restarted;
+                fresh.pending_files = std::mem::take(&mut self.pending_files);
+                *self = fresh;
+                if self.welcome.is_some() {
+                    self.notice = Some(Notice::Connecting);
+                    self.send(ClientMsg::Resize(self.display.clone()));
+                    self.send_chrome();
+                    self.send(ClientMsg::Focus(self.blink.focused));
+                    if !self.pending_files.is_empty() {
+                        for path in std::mem::take(&mut self.pending_files) {
+                            self.command(WireCommand::OpenFile(path));
+                        }
+                        self.command(WireCommand::KeepKeysInFile);
+                    }
+                    if self.restarted {
+                        self.command(WireCommand::Say("Restarted the workspace server".into()));
+                    }
+                }
+            }
+            Err(e) => self.notice = Some(Notice::Stopped(e.to_string())),
+        }
+        self.changed = true;
+    }
+
+    /// What the server's answer says of its version: another major stops here with a notice;
+    /// the same major with another version is said once, quietly.
+    fn check_version(&mut self) {
+        if let Some(refused) = &self.refused {
+            let older = match refused.reason {
+                wire::RefuseReason::TooOld => false,
+                wire::RefuseReason::TooNew => true,
+                _ => {
+                    self.notice = Some(Notice::Stopped(format!(
+                        "Connection refused ({:?})",
+                        refused.reason
+                    )));
+                    return;
+                }
+            };
+            self.notice = Some(Notice::Version {
+                version: refused.version.clone(),
+                older,
+            });
+            return;
+        }
+        let mine = env!("CARGO_PKG_VERSION");
+        if let Some(welcome) = &self.welcome
+            && welcome.version != mine
+            && !self.told_version
+        {
+            self.told_version = true;
+            let words = format!(
+                "This workspace runs Cellix {}, this window {mine}",
+                welcome.version
+            );
+            self.said.borrow_mut().push(words);
+        }
+    }
+
+    /// A server over the socket that went without saying it ended for good: one stepping
+    /// down for a newer Cellix or taken over is reached again; one that stopped by itself is
+    /// started again once, and asked about the next time.
+    fn follow_server(&mut self) {
+        if self.core.is_some()
+            || self.quit
+            || matches!(
+                self.notice,
+                Some(Notice::Version { .. } | Notice::Stopped(_))
+            )
+        {
+            return;
+        }
+        let handed_on = matches!(
+            self.bye,
+            Some(wire::ByeReason::Upgrading | wire::ByeReason::Replaced)
+        );
+        let crashed = self.bye.is_none() && self.conn.closed();
+        if handed_on {
+            self.reconnect(false);
+        } else if crashed && !self.restarted {
+            self.restarted = true;
+            self.reconnect(false);
+        } else if crashed {
+            self.notice = Some(Notice::Stopped("It stopped again".to_string()));
+            self.changed = true;
+        }
+    }
+
+    /// Takes everything that has come. Says whether anything changed.
+    fn poll(&mut self) -> bool {
+        // All Projects and the shared inbox belong to this window. The
+        // server's reader only wakes its own App. Collect the local reader's
+        // answers even when the server has sent no new frame.
+        if self.chrome.front {
+            self.changed |= self.compass.poll();
+        }
+        #[cfg(unix)]
+        if self.connecting.is_some() {
+            self.take_connection();
+            if self.connecting.is_some() || matches!(self.notice, Some(Notice::Stopped(_))) {
+                return std::mem::take(&mut self.changed);
+            }
+        }
+        self.flush_said();
+        if self.reading.is_some_and(|(_, at)| at.elapsed() > READ_WAIT) {
+            self.answer_clipboard(None);
+        }
+        self.send_chrome();
+        if let Some(core) = &self.core {
+            self.next = core
+                .borrow_mut()
+                .step_in_window(Instant::now(), std::mem::take(&mut self.tick));
+        }
+        while let Some(msg) = self.conn.try_recv() {
+            self.take(msg);
+        }
+        if self.refused.is_some() && self.notice.is_none() {
+            self.check_version();
+            self.changed = true;
+        }
+        self.follow_server();
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The window's display changed: another cell, row height or interface size, another
+    /// look. The size stays what the window gave this workspace last.
+    fn set_display(&mut self, display: &wire::Display) {
+        let mut display = display.clone();
+        display.cols = self.display.cols;
+        display.rows = self.display.rows;
+        if display == self.display {
+            return;
+        }
+        self.measure = measure_for(&display);
+        self.display = display.clone();
+        self.send(ClientMsg::Resize(display));
+    }
+
+    fn take(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::Welcome(welcome) => {
+                self.welcome = Some(welcome);
+                self.check_version();
+            }
+            ServerMsg::Refused(refused) => self.refused = Some(refused),
+            ServerMsg::View(facts) => self.take_facts(facts),
+            ServerMsg::Frame(frame) => {
+                if frame.base != 0 && frame.base != self.seq {
+                    self.send(ClientMsg::Redraw);
+                    return;
+                }
+                let seq = frame.seq;
+                if let Some(hint) = &frame.scroll {
+                    let area = hint.area;
+                    self.scroll = Some((area, hint.rows));
+                }
+                let caret = (self.grid.cursor, self.grid.caret);
+                match wire::grid::apply(&mut self.grid, frame, &self.held) {
+                    Ok(()) => {
+                        self.seq = seq;
+                        if self.notice == Some(Notice::Connecting) {
+                            self.notice = None;
+                        }
+                        if (self.grid.cursor, self.grid.caret) != caret {
+                            self.blink.restart();
+                        }
+                        self.send(ClientMsg::Ack { seq });
+                    }
+                    Err(_) => {
+                        self.scroll = None;
+                        self.send(ClientMsg::Redraw);
+                    }
+                }
+                self.changed = true;
+            }
+            ServerMsg::Bitmap(head) => {
+                let _ = self.held.take(head);
+            }
+            ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
+            // The terminal flushes these after presenting. A copy, a pointer
+            // change or a transfer may arrive with no change to the grid.
+            ServerMsg::Pointer(pointer) => {
+                self.changed |= self.pointer != pointer;
+                self.pointer = pointer;
+            }
+            ServerMsg::Clipboard(text) => {
+                self.clipboard = Some(text);
+                self.changed = true;
+            }
+            ServerMsg::ReadClipboard { id } => self.read_clipboard(id),
+            ServerMsg::Notify { body, kind, .. } => {
+                self.fresh.push((body, kind == wire::NotifyKind::NeedsYou));
+            }
+            ServerMsg::Summary(summary) => self.take_summary(summary),
+            ServerMsg::Transfer(packet) => {
+                self.changed = true;
+                self.terminal.push(packet);
+            }
+            ServerMsg::Workspace(ask) => {
+                if let Some(request) = request_in(ask) {
+                    self.requests.push_back(request);
+                    self.changed = true;
+                }
+            }
+            ServerMsg::Display(change) => {
+                if change.smooth.is_some() {
+                    self.change.smooth = change.smooth;
+                }
+                if change.rows_tall.is_some() {
+                    self.change.rows_tall = change.rows_tall;
+                }
+                // The greeting reports the existing settings. Reapplying the
+                // same zoom would cover restore messages with a cell-tier hint.
+                if let Some(size) = change.interface_size
+                    && (self.seq != 0 || size != self.display.interface_size)
+                {
+                    self.change.interface_size = Some(size);
+                }
+            }
+            ServerMsg::Bye { reason } => {
+                self.bye = Some(reason);
+                // Quit's Stop, or asked to end: the workspace is gone from this window. One
+                // stepping down for a newer Cellix, or taken over, is reached again.
+                self.quit |= matches!(reason, wire::ByeReason::Stopped | wire::ByeReason::Shutdown);
+                self.changed = true;
+            }
+            ServerMsg::Browser { .. }
+            | ServerMsg::Title(_)
+            | ServerMsg::Said(_)
+            | ServerMsg::Unknown => {}
+        }
+    }
+
+    fn take_summary(&mut self, summary: wire::Summary) {
+        let now = Instant::now();
+        self.inbox = (summary.inbox.iter())
+            .filter_map(|item| waiting_in(item, now))
+            .collect();
+        self.answerable = (summary.inbox.iter())
+            .filter(|item| item.answerable)
+            .map(|item| item.key.clone())
+            .collect();
+        // The server can also receive Quit through a command inside its own palette.
+        match summary.quit.result {
+            wire::QuitResult::Kept | wire::QuitResult::Stopped => self.quit = true,
+            wire::QuitResult::Cancelled => self.quitting = false,
+            _ => {}
+        }
+        self.summary = summary;
+        self.changed = true;
+    }
+
+    fn take_facts(&mut self, facts: wire::ViewFacts) {
+        // The hit targets, pending work and status paint range describe the
+        // incoming frame. Presenting the old grid with them races that frame.
+        // Transfers still need a flush, as does the window's own rail.
+        self.changed |= self.facts.transfer != facts.transfer
+            || self.facts.agents_layout != facts.agents_layout
+            || self.facts.agents_rail != facts.agents_rail
+            || self.facts.layout_session != facts.layout_session;
+        self.facts = facts;
+    }
+
+    /// Says what the window shows around the workspace, when that changed.
+    fn send_chrome(&mut self) {
+        // Each side ages the same inbox items. Time alone must not trigger
+        // another Chrome, another draw, and another wake on an idle connection.
+        if let Some((at, previous)) = &self.chrome.sent
+            && *previous == self.chrome_at(*at)
+        {
+            return;
+        }
+        let now = Instant::now();
+        let chrome = self.chrome_at(now);
+        self.chrome.sent = Some((now, chrome.clone()));
+        self.send(ClientMsg::Chrome(chrome));
+    }
+
+    fn chrome_at(&self, at: Instant) -> wire::Chrome {
+        let room = self.chrome.room.get();
+        let bar = if room == (0, 0) {
+            wire::BarPlace::None
+        } else {
+            wire::BarPlace::SharedRow {
+                left: room.0,
+                right: room.1,
+            }
+        };
+        wire::Chrome {
+            bar,
+            above: self.chrome.above.get().map(tab_out),
+            workspaces: u16::try_from(self.chrome.workspaces).unwrap_or(u16::MAX),
+            inbox_shared: (self.chrome.inbox_shared.iter().flatten())
+                .map(|row| listed_out(row, at))
+                .collect(),
+            agents_column: None,
+            front: self.chrome.front,
+        }
+    }
+
+    fn flush_said(&mut self) {
+        let said = std::mem::take(&mut *self.said.borrow_mut());
+        for text in said {
+            self.command(WireCommand::Say(text));
+        }
+    }
+
+    fn tick_mark(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut mark = std::collections::hash_map::DefaultHasher::new();
+        self.seq.hash(&mut mark);
+        format!("{:?}", self.summary).hash(&mut mark);
+        mark.finish()
+    }
+
+    fn take_printed(&mut self) -> (bool, bool) {
+        (false, false)
+    }
+
+    fn soon(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.blink.focused = focused;
+        if focused {
+            self.blink.restart();
+        } else {
+            self.last_press = None;
+            self.answer_clipboard(None);
+        }
+        self.send(ClientMsg::Focus(focused));
+    }
+
+    fn next_blink(&self, grid: &Grid) -> Option<Instant> {
+        let blinks = self.blink.focused && self.blink.live;
+        if !grid.blinks() || self.measure.in_cells() || !blinks {
+            return None;
+        }
+        let since = self.blink.since.get();
+        let halves =
+            Instant::now().saturating_duration_since(since).as_millis() / BLINK.as_millis();
+        let next = u32::try_from(halves + 1).unwrap_or(u32::MAX);
+        Some(since + BLINK * next)
+    }
+
+    fn tile_state(&self) -> TileState {
+        let ago = |ms: u64| {
+            Instant::now()
+                .checked_sub(Duration::from_millis(ms))
+                .unwrap_or_else(Instant::now)
+        };
+        match self.summary.tile {
+            wire::TileState::NeedsYou => TileState::NeedsYou,
+            wire::TileState::Working => TileState::Working,
+            wire::TileState::Done { ago_ms } => TileState::Done(ago(ago_ms)),
+            wire::TileState::Stopped(n) => TileState::Stopped(n as usize),
+            wire::TileState::Idle => TileState::Idle,
+            wire::TileState::Nothing | wire::TileState::Unknown => TileState::Nothing,
+        }
+    }
+
+    fn agent_rows(&self) -> Vec<Row> {
+        let now = Instant::now();
+        (self.summary.agents.iter())
+            .map(|row| Row {
+                icon: row.icon,
+                name: row.name.clone(),
+                urgency: match row.urgency {
+                    wire::Urgency::NeedsYou => crate::agents::Urgency::NeedsYou,
+                    wire::Urgency::Done => crate::agents::Urgency::Done,
+                    wire::Urgency::Working => crate::agents::Urgency::Working,
+                    wire::Urgency::Idle | wire::Urgency::Unknown => crate::agents::Urgency::Idle,
+                },
+                since: row
+                    .ago_ms
+                    .and_then(|ms| now.checked_sub(Duration::from_millis(ms))),
+                detail: row.detail.clone(),
+                session: row.session.clone(),
+                parent: row.parent.clone(),
+                // Only the server draws agent detail in warning colours and
+                // shows transcript usage. The window needs a row for its bar.
+                usage: None,
+                warn: false,
+            })
+            .collect()
+    }
+
+    /// `App::compass_looked`, on the window's own Compass, which reads the same files.
+    fn compass_looked(&mut self) -> HashMap<PathBuf, Option<u64>> {
+        let compass = &mut self.compass;
+        compass.refresh_tracking();
+        let seen = (compass.tracking.tracked.iter())
+            .map(|t| (t.folder.clone(), compass.tracking.seen(&t.folder)))
+            .collect();
+        let roots: Vec<PathBuf> = (compass.tracking.tracked.iter())
+            .map(|t| t.folder.clone())
+            .collect();
+        if let Err(e) = compass.look(&roots) {
+            self.said
+                .borrow_mut()
+                .push(format!("Compass couldn't keep when you looked: {e}"));
+        }
+        self.compass.read();
+        seen
+    }
+
+    /// All projects belongs to this window. Its tracking file is on the
+    /// same machine as the window, like the Compass read by compass_looked.
+    fn compass_hit(&mut self, hit: crate::compass_view::Hit) {
+        use crate::compass_view::{Hit, folder_name};
+        use cellix_review::compass::Kind;
+        self.compass.refresh_tracking();
+        let change = match hit {
+            Hit::AdoptHarness(root) => {
+                self.requests
+                    .push_back(WorkspaceRequest::AdoptHarness(root));
+                return;
+            }
+            Hit::ManageHarness(root) => {
+                self.requests
+                    .push_back(WorkspaceRequest::ManageHarness(root));
+                return;
+            }
+            Hit::TrackFolder(root) => self
+                .compass
+                .track(&root, Kind::Product)
+                .map(|folder| Some(format!("Compass tracks {}", folder_name(&folder)))),
+            Hit::Track | Hit::TrackResearch => {
+                let (kind, what) = if matches!(hit, Hit::TrackResearch) {
+                    (Kind::Research, "research")
+                } else {
+                    (Kind::Product, "a product")
+                };
+                self.compass.track(&self.root, kind).map(|folder| {
+                    Some(format!("Compass tracks {} as {what}", folder_name(&folder)))
+                })
+            }
+            Hit::Untrack(root) => self.compass.untrack(&root).map(|removed| {
+                Some(if removed {
+                    format!("Compass no longer tracks {}", folder_name(&root))
+                } else {
+                    "Compass doesn't track this workspace".into()
+                })
+            }),
+            Hit::SwitchKind(root) => {
+                let kind = match self.compass.tracked(&root).map(|t| t.kind) {
+                    Some(Kind::Product) => Kind::Research,
+                    _ => Kind::Product,
+                };
+                self.compass.set_kind(&root, kind).map(|()| None)
+            }
+            // The layer handles Open and Manage before calling this method.
+            // Project pages receive their input directly in their own App.
+            _ => return,
+        };
+        match change {
+            Ok(Some(note)) => self.command(WireCommand::Say(note)),
+            Err(e) => self.command(WireCommand::Say(format!(
+                "Compass couldn't keep what it tracks: {e}"
+            ))),
+            Ok(None) => {}
+        }
+        self.compass.read();
+    }
+
+    fn transfer_waiting(&self) -> bool {
+        self.facts.transfer
+    }
+
+    fn asking_clipboard(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    /// The server asks for a picture on the clipboard, which a press just asked for: the
+    /// terminal is asked what its clipboard holds, if it hands it over.
+    fn read_clipboard(&mut self, id: u32) {
+        let pressed = self.last_press.filter(|at| at.elapsed() <= READ_WAIT);
+        if !self.terminal_clipboard
+            || !self.chrome.front
+            || !self.blink.focused
+            || self.notice.is_some()
+            || self.reading.is_some()
+            || pressed.is_none()
+        {
+            self.send(ClientMsg::ClipboardAnswer { id, picture: None });
+            return;
+        }
+        self.reading = pressed.map(|at| (id, at));
+        self.changed = true;
+        self.terminal
+            .push(cellix_term::clipboard::read_request(".", None));
+    }
+
+    fn clipboard_answered(&mut self, types: &[String]) -> Option<String> {
+        match cellix_term::clipboard::picture(types) {
+            Some(mime) => Some(cellix_term::clipboard::read_request(mime, None)),
+            None => {
+                self.answer_clipboard(None);
+                None
+            }
+        }
+    }
+
+    /// Answers the server's read of the clipboard: a picture, or none.
+    fn answer_clipboard(&mut self, picture: Option<wire::Picture>) {
+        if let Some((id, at)) = self.reading.take() {
+            let picture = picture.filter(|p| {
+                at.elapsed() <= READ_WAIT
+                    && p.mime.starts_with("image/")
+                    && p.bytes.len() <= 20 * 1024 * 1024
+            });
+            self.send(ClientMsg::ClipboardAnswer { id, picture });
+        }
+    }
+
+    fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
+        let picture = wire::Picture {
+            mime: mime.to_string(),
+            bytes: bytes.to_vec(),
+        };
+        if self.reading.is_some() {
+            self.answer_clipboard(Some(picture));
+        } else {
+            self.send(ClientMsg::Paste(wire::Paste::Picture(picture)));
+        }
+    }
+
+    fn follow_look(&mut self, light: bool, background: (u8, u8, u8)) {
+        self.display.light = Some(light);
+        let rgb = cellix_render::Rgb(background.0, background.1, background.2);
+        self.display.background = Some(rgb);
+        let chosen = if self.desktop {
+            Some("auto")
+        } else {
+            self.settings.theme.as_deref()
+        };
+        self.theme = look(chosen, Some(light), Some(background), self.desktop);
+        self.send(ClientMsg::Look {
+            light,
+            background: rgb,
+        });
+    }
+
+    /// This window goes; the workspace stays.
+    fn detach(&mut self) {
+        if self.ended() {
+            return;
+        }
+        // A server in this process ends with it: it writes what it keeps first, as a
+        // window hung up on does, and its sessions run on in their hosts.
+        if let Some(core) = self.core.take() {
+            self.send(ClientMsg::Shutdown {
+                keep_sessions: true,
+            });
+            core.borrow_mut().step(Instant::now());
+            return;
+        }
+        self.command(WireCommand::Detach);
+        // The server keeps the workspace; this end closes, which is what tells it.
+        let (_, closed) = wire::Pipe::pair();
+        self.conn = closed;
+    }
+}
+
+/// What a terminal client says first.
+fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
+    // Only the embedded Desktop terminal hands over its picture on request.
+    // Other terminals still offer pictures in response to a paste.
+    let clipboard_read = display.tier == wire::Tier::Desktop;
+    ClientMsg::Hello(wire::Hello {
+        major: wire::MAJOR,
+        minor: wire::MINOR,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        client: wire::ClientKind::Terminal,
+        runtime: runtime.map(str::to_string),
+        display,
+        caps: wire::Caps {
+            regions: false,
+            browser: false,
+            bitmaps: true,
+            clipboard_read,
+            files: false,
+        },
+    })
+}
+
+/// The theme a window draws its chrome in, as `App` works it out: the setting, then the
+/// terminal's light or dark where it's `auto`, then its background where they agree.
+fn look(
+    chosen: Option<&str>,
+    light: Option<bool>,
+    background: Option<(u8, u8, u8)>,
+    desktop: bool,
+) -> Theme {
+    let mut theme = Theme::named(chosen);
+    if chosen.is_none() || chosen == Some("auto") {
+        let name = if light == Some(true) { "light" } else { "dark" };
+        theme = Theme::named(Some(name));
+    }
+    if desktop {
+        return theme;
+    }
+    let lit = light == Some(true);
+    let agrees = chosen == Some(if lit { "light" } else { "dark" });
+    let follows = chosen.is_none() || chosen == Some("auto") || agrees;
+    if let Some((r, g, b)) = background.filter(|_| follows) {
+        theme = theme.on_background(cellix_render::Rgb(r, g, b));
+    }
+    theme
+}
+
+fn key_out(key: Key) -> wire::Key {
+    match key {
+        Key::Char(c) => wire::Key::Char(c),
+        Key::Enter => wire::Key::Enter,
+        Key::Tab => wire::Key::Tab,
+        Key::BackTab => wire::Key::BackTab,
+        Key::Backspace => wire::Key::Backspace,
+        Key::Delete => wire::Key::Delete,
+        Key::Esc => wire::Key::Esc,
+        Key::Left => wire::Key::Left,
+        Key::Right => wire::Key::Right,
+        Key::Up => wire::Key::Up,
+        Key::Down => wire::Key::Down,
+        Key::Home => wire::Key::Home,
+        Key::End => wire::Key::End,
+        Key::PageUp => wire::Key::PageUp,
+        Key::PageDown => wire::Key::PageDown,
+        Key::F(n) => wire::Key::F(n),
+    }
+}
+
+fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
+    wire::Mods {
+        ctrl: mods.ctrl,
+        alt: mods.alt,
+        shift: mods.shift,
+        cmd: false,
+    }
+}
+
+/// A mouse event as the wire has it: the place with its fractions, kept inside the cell
+/// the event names, so the server's `floor` finds the same cell.
+fn mouse_out(mouse: MouseEvent) -> wire::Input {
+    let inside = |cell: u16, fine: f32, otherwise: f32| {
+        if fine.is_finite() && fine.floor() == f32::from(cell) {
+            fine
+        } else {
+            f32::from(cell) + otherwise
+        }
+    };
+    wire::Input::Mouse {
+        kind: match mouse.kind {
+            MouseKind::Left => wire::MouseKind::Left,
+            MouseKind::Middle => wire::MouseKind::Middle,
+            MouseKind::Right => wire::MouseKind::Right,
+            MouseKind::Up => wire::MouseKind::Up,
+            MouseKind::Drag => wire::MouseKind::Drag,
+            MouseKind::Move => wire::MouseKind::Move,
+            MouseKind::ScrollUp => wire::MouseKind::ScrollUp,
+            MouseKind::ScrollDown => wire::MouseKind::ScrollDown,
+            MouseKind::ScrollLeft => wire::MouseKind::ScrollLeft,
+            MouseKind::ScrollRight => wire::MouseKind::ScrollRight,
+        },
+        x: inside(mouse.x, mouse.fine_x, 0.0),
+        y: inside(mouse.y, mouse.fine_y, 0.5),
+        mods: mods_out(mouse.mods),
+    }
+}
+
+fn tab_out(tab: Tab) -> wire::AboveTab {
+    match tab {
+        Tab::Workspaces => wire::AboveTab::Workspaces,
+        Tab::Projects => wire::AboveTab::Projects,
+        Tab::Notifications => wire::AboveTab::Notifications,
+    }
+}
+
+fn tab_in(tab: wire::AboveTab) -> Option<Tab> {
+    match tab {
+        wire::AboveTab::Workspaces => Some(Tab::Workspaces),
+        wire::AboveTab::Projects => Some(Tab::Projects),
+        wire::AboveTab::Notifications => Some(Tab::Notifications),
+        wire::AboveTab::Unknown => None,
+    }
+}
+
+/// What a server asks of the window, as the window's own request.
+fn request_in(ask: wire::WorkspaceAsk) -> Option<WorkspaceRequest> {
+    use wire::WorkspaceAsk as Ask;
+    Some(match ask {
+        Ask::Open(root) => WorkspaceRequest::Open(root.into()),
+        Ask::SetupHarness(root) => WorkspaceRequest::SetupHarness(root.into()),
+        Ask::AdoptHarness(root) => WorkspaceRequest::AdoptHarness(root.into()),
+        Ask::ManageHarness(root) => WorkspaceRequest::ManageHarness(root.into()),
+        Ask::ScheduleBrief(root, revision, ids) => {
+            WorkspaceRequest::ScheduleBrief(root.into(), revision, ids)
+        }
+        Ask::OpenAndStart(root, program) => WorkspaceRequest::OpenAndStart(root.into(), program),
+        Ask::Next => WorkspaceRequest::Next,
+        Ask::Previous => WorkspaceRequest::Previous,
+        Ask::Attend(root, key) => WorkspaceRequest::Attend(root.into(), key),
+        Ask::Dismiss(root, key) => WorkspaceRequest::Dismiss(root.into(), key),
+        Ask::ClearFinished => WorkspaceRequest::ClearFinished,
+        Ask::Above(tab) => WorkspaceRequest::Above(tab_in(tab)?),
+        Ask::Unknown => return None,
+    })
+}
+
+fn kind_in(kind: wire::InboxKind) -> Option<crate::inbox::Kind> {
+    use crate::inbox::Kind;
+    Some(match kind {
+        wire::InboxKind::Permission => Kind::Permission,
+        wire::InboxKind::Plan => Kind::Plan,
+        wire::InboxKind::Finished => Kind::Finished,
+        wire::InboxKind::Reply => Kind::Reply,
+        wire::InboxKind::TestFailed => Kind::TestFailed,
+        wire::InboxKind::Context => Kind::Context,
+        wire::InboxKind::Compass => Kind::Compass,
+        wire::InboxKind::Clash => Kind::Clash,
+        wire::InboxKind::Unknown => return None,
+    })
+}
+
+fn kind_out(kind: crate::inbox::Kind) -> wire::InboxKind {
+    use crate::inbox::Kind;
+    match kind {
+        Kind::Permission => wire::InboxKind::Permission,
+        Kind::Plan => wire::InboxKind::Plan,
+        Kind::Finished => wire::InboxKind::Finished,
+        Kind::Reply => wire::InboxKind::Reply,
+        Kind::TestFailed => wire::InboxKind::TestFailed,
+        Kind::Context => wire::InboxKind::Context,
+        Kind::Compass => wire::InboxKind::Compass,
+        Kind::Clash => wire::InboxKind::Clash,
+    }
+}
+
+fn target_in(target: &wire::InboxTarget) -> Option<crate::inbox::Target> {
+    use crate::inbox::Target;
+    Some(match target {
+        wire::InboxTarget::Session(name) => Target::Session(name.clone()),
+        wire::InboxTarget::Plan => Target::Plan,
+        wire::InboxTarget::Thread(n) => Target::Thread(*n),
+        wire::InboxTarget::Tests => Target::Tests,
+        wire::InboxTarget::Compass => Target::Compass,
+        wire::InboxTarget::Unknown => return None,
+    })
+}
+
+fn target_out(target: &crate::inbox::Target) -> wire::InboxTarget {
+    use crate::inbox::Target;
+    match target {
+        Target::Session(name) => wire::InboxTarget::Session(name.clone()),
+        Target::Plan => wire::InboxTarget::Plan,
+        Target::Thread(n) => wire::InboxTarget::Thread(*n),
+        Target::Tests => wire::InboxTarget::Tests,
+        Target::Compass => wire::InboxTarget::Compass,
+    }
+}
+
+fn waiting_in(item: &wire::InboxItem, now: Instant) -> Option<Waiting> {
+    Some(Waiting {
+        kind: kind_in(item.kind)?,
+        key: item.key.clone(),
+        title: item.title.clone(),
+        detail: item.detail.clone(),
+        since: now
+            .checked_sub(Duration::from_millis(item.ago_ms))
+            .unwrap_or(now),
+        target: target_in(&item.target)?,
+    })
+}
+
+fn listed_out(row: &Listed, at: Instant) -> wire::InboxItem {
+    let item = &row.item;
+    wire::InboxItem {
+        kind: kind_out(item.kind),
+        key: item.key.clone(),
+        title: item.title.clone(),
+        detail: item.detail.clone(),
+        ago_ms: u64::try_from(at.saturating_duration_since(item.since).as_millis())
+            .unwrap_or(u64::MAX),
+        target: target_out(&item.target),
+        answerable: row.answerable,
+        folder: row.root.display().to_string(),
+        place: row.place.clone(),
+        here: row.here,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, client) = wire::Pipe::pair();
+        let mut space = Space::Remote(Box::new(Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display::default(),
+            None,
+        )));
+        let Some(ClientMsg::Hello(hello)) = server.try_recv() else {
+            panic!("no greeting")
+        };
+        // A regular terminal offers pasted data, never an unsolicited clipboard read.
+        assert!(!hello.caps.clipboard_read);
+        space.set_in_front(true);
+        assert!(space.poll());
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
+        assert!(!space.poll());
+        (dir, server, space)
+    }
+
+    #[test]
+    fn the_terminal_waits_for_a_real_frame_at_its_size() {
+        let (_dir, mut server, window) = terminal_link();
+        let Space::Remote(mut window) = window else {
+            unreachable!()
+        };
+        assert!(
+            !window.frame_fits(),
+            "the initial blank grid is only storage"
+        );
+        let (cols, rows) = window.size();
+        let mut next = Grid::new(cols, rows, window.theme.activity);
+        next.label(0, 0, "Connected", window.theme.status, cols);
+        let mut sent = wire::ledger::Sent::new(window.display.link);
+        let (frame, _) = wire::grid::Sender::new()
+            .frame(&next, None, &mut sent)
+            .unwrap();
+        server.send(&ServerMsg::Frame(frame)).unwrap();
+        assert!(window.poll());
+        assert!(window.frame_fits());
+        assert_eq!(window.grid, next);
+        window.handle(Event::Resize(cols + 1, rows));
+        assert!(!window.frame_fits());
+    }
+
+    #[test]
+    fn terminal_effects_reach_the_window_without_a_new_frame() {
+        let (_dir, mut server, mut window) = terminal_link();
+        server
+            .send(&ServerMsg::Pointer(wire::Pointer::Grab))
+            .unwrap();
+        assert!(window.poll(), "a change of pointer must reach the terminal");
+        assert_eq!(window.pointer(), "grab");
+        server
+            .send(&ServerMsg::Clipboard("copied text".into()))
+            .unwrap();
+        assert!(window.poll(), "a copy needs a flush even on a still screen");
+        assert_eq!(window.take_clipboard().as_deref(), Some("copied text"));
+        assert_eq!(window.take_clipboard(), None);
+        let facts = wire::ViewFacts {
+            transfer: true,
+            ..Default::default()
+        };
+        server.send(&ServerMsg::View(facts)).unwrap();
+        assert!(window.poll());
+        assert!(window.transfer_waiting());
+        let packet = "\x1b]5113;id=1;file\x1b\\";
+        server.send(&ServerMsg::Transfer(packet.into())).unwrap();
+        assert!(window.poll(), "flush each transfer packet");
+        assert_eq!(window.take_terminal(), [packet]);
+        assert!(window.take_terminal().is_empty());
+        window.transfer_message("id=1;ok");
+        assert!(
+            matches!(server.try_recv(), Some(ClientMsg::Transfer(reply)) if reply == "id=1;ok")
+        );
+        server
+            .send(&ServerMsg::View(wire::ViewFacts::default()))
+            .unwrap();
+        assert!(window.poll());
+        assert!(!window.transfer_waiting(), "end the wait with the transfer");
+        server
+            .send(&ServerMsg::Notify {
+                title: "folder".into(),
+                body: "May I edit the project?".into(),
+                kind: wire::NotifyKind::NeedsYou,
+            })
+            .unwrap();
+        window.poll();
+        assert_eq!(
+            window.take_fresh(),
+            [("May I edit the project?".into(), true)]
+        );
+        assert!(window.take_fresh().is_empty());
+    }
+
+    #[test]
+    fn terminal_focus_colour_and_workspace_chrome_change_once_per_event() {
+        let (_dir, mut server, mut window) = terminal_link();
+        window.set_window_focused(false);
+        window.window_left();
+        window.set_window_focused(true);
+        window.window_returned();
+        window.follow_look(true, (244, 244, 240));
+        window.set_above(Some(Tab::Notifications));
+        window.set_workspaces(3);
+        window.set_status_room((17, 8));
+        window.poll();
+        window.poll();
+        for expected in [false, true] {
+            assert!(
+                matches!(server.try_recv(), Some(ClientMsg::Focus(value)) if value == expected)
+            );
+        }
+        assert!(matches!(
+            server.try_recv(),
+            Some(ClientMsg::Look {
+                light: true,
+                background: cellix_render::Rgb(244, 244, 240)
+            })
+        ));
+        let Some(ClientMsg::Chrome(chrome)) = server.try_recv() else {
+            panic!("missing chrome")
+        };
+        assert_eq!(chrome.workspaces, 3);
+        assert!(chrome.front);
+        assert_eq!(chrome.above, Some(wire::AboveTab::Notifications));
+        assert_eq!(chrome.bar, wire::BarPlace::SharedRow { left: 17, right: 8 });
+        assert!(server.try_recv().is_none());
+    }
+
+    #[test]
+    fn aging_a_notification_does_not_send_an_idle_window_back_to_the_server() {
+        let (dir, mut server, mut window) = terminal_link();
+        let item = Waiting {
+            kind: crate::inbox::Kind::TestFailed,
+            key: "test".into(),
+            title: "Test failed".into(),
+            detail: "a check".into(),
+            target: crate::inbox::Target::Tests,
+            since: Instant::now() - Duration::from_secs(2),
+        };
+        let row = Listed {
+            item,
+            place: "app".into(),
+            root: dir.path().to_owned(),
+            here: true,
+            answerable: false,
+        };
+        window.set_inbox_shared(Some(vec![row.clone()]));
+        window.poll();
+        let Some(ClientMsg::Chrome(first)) = server.try_recv() else {
+            panic!("no inbox")
+        };
+        assert!(first.inbox_shared[0].ago_ms >= 2000);
+        std::thread::sleep(Duration::from_millis(5));
+        window.set_inbox_shared(Some(vec![row]));
+        window.poll();
+        assert!(server.try_recv().is_none());
+        window.set_inbox_shared(None);
+        window.poll();
+        assert!(
+            matches!(server.try_recv(), Some(ClientMsg::Chrome(c)) if c.inbox_shared.is_empty())
+        );
+    }
+
+    #[test]
+    fn clipboard_reads_require_a_recent_press_in_the_active_view_and_only_return_a_picture() {
+        let (_dir, mut server, mut window) = terminal_link();
+        window.set_terminal_clipboard(true);
+        let ask = |server: &mut wire::ServerConn, window: &mut Space, id| {
+            server.send(&ServerMsg::ReadClipboard { id }).unwrap();
+            window.poll();
+        };
+        let refused = |server: &mut wire::ServerConn, id| {
+            assert!(
+                matches!(server.try_recv(), Some(ClientMsg::ClipboardAnswer {id: reply, picture: None}) if reply == id)
+            );
+        };
+        ask(&mut server, &mut window, 1);
+        refused(&mut server, 1);
+        let press = |server: &mut wire::ServerConn, window: &mut Space| {
+            window.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Left,
+                x: 5,
+                y: 1,
+                fine_x: 5.0,
+                fine_y: 1.5,
+                mods: Default::default(),
+            }));
+            assert!(matches!(server.try_recv(), Some(ClientMsg::Input(_))));
+        };
+        press(&mut server, &mut window);
+        if let Space::Remote(r) = &mut window {
+            r.last_press = Some(Instant::now() - READ_WAIT - Duration::from_secs(1));
+        }
+        ask(&mut server, &mut window, 2);
+        refused(&mut server, 2);
+        press(&mut server, &mut window);
+        ask(&mut server, &mut window, 3);
+        assert_eq!(
+            window.take_terminal(),
+            [cellix_term::clipboard::read_request(".", None)]
+        );
+        assert_eq!(window.clipboard_answered(&["text/plain".into()]), None);
+        refused(&mut server, 3);
+        press(&mut server, &mut window);
+        ask(&mut server, &mut window, 4);
+        assert!(window.asking_clipboard());
+        assert_eq!(
+            window.clipboard_answered(&["image/png".into()]),
+            Some(cellix_term::clipboard::read_request("image/png", None))
+        );
+        window.paste_picture(b"png", "image/png");
+        assert!(
+            matches!(server.try_recv(), Some(ClientMsg::ClipboardAnswer {id: 4, picture: Some(picture)}) if picture.bytes == b"png" && picture.mime == "image/png")
+        );
+        assert!(!window.asking_clipboard());
+        press(&mut server, &mut window);
+        window.set_in_front(false);
+        ask(&mut server, &mut window, 5);
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
+        refused(&mut server, 5);
+    }
+
+    #[test]
+    fn a_compatible_server_version_is_reported_once_and_reconnecting_drops_typing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, client) = wire::Pipe::pair();
+        let mut remote = Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display::default(),
+            None,
+        );
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Hello(_))));
+        let welcome = ServerMsg::Welcome(wire::Welcome {
+            major: wire::MAJOR,
+            minor: wire::MINOR,
+            version: "0.36.0".into(),
+            runtime: "a".repeat(32),
+            view: 1,
+            folder: dir.path().display().to_string(),
+        });
+        server.send(&welcome).unwrap();
+        remote.poll();
+        assert!(remote.notice.is_none());
+        remote.handle(Event::Paste("before".into()));
+        remote.notice = Some(Notice::Connecting);
+        remote.handle(Event::Paste("during".into()));
+        remote.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+        remote.notice = None;
+        remote.handle(Event::Paste("after".into()));
+        remote.poll();
+        let mut said = Vec::new();
+        let mut pastes = Vec::new();
+        while let Some(message) = server.try_recv() {
+            match message {
+                ClientMsg::Command(WireCommand::Say(words)) => said.push(words),
+                ClientMsg::Paste(wire::Paste::Text(text)) => pastes.push(text),
+                ClientMsg::Chrome(_) => {}
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("0.36.0"));
+        assert_eq!(pastes, ["before", "after"]);
+
+        remote.handle(Event::Resize(120, 32));
+        remote.grid = Grid::new(120, 32, remote.theme.activity);
+        remote
+            .grid
+            .label(2, 31, "Restarted", remote.theme.status, 120);
+        remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
+        let mut shown = remote.grid.clone();
+        remote.draw(&mut shown);
+        assert!(shown.row_text(31).contains("Server stopped"));
+        assert!(!shown.text().contains("Restarted"));
+        remote.run(Command::Quit);
+        assert!(remote.quit);
+    }
+
+    #[test]
+    fn the_window_reads_the_servers_status_items_and_sends_one_close_for_its_tile() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, client) = wire::Pipe::pair();
+        let remote = Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display::default(),
+            None,
+        );
+        let mut space = Space::Remote(Box::new(remote));
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Hello(_))));
+        server
+            .send(&ServerMsg::View(wire::ViewFacts {
+                status_paint: (12, 21),
+                status_items: wire::StatusItems {
+                    workspaces: Some((2, 8)),
+                    bell: Some((10, 12)),
+                    tail: Some(26),
+                    ..Default::default()
+                },
+                transfer: true,
+                ..Default::default()
+            }))
+            .unwrap();
+        assert!(space.poll());
+        assert_eq!(space.status_paint(), (12, 21));
+        assert_eq!(space.status_workspaces(), Some((2, 8)));
+        assert_eq!(space.status_bell(), Some((10, 12)));
+        assert_eq!(space.status_tail(), Some(26));
+        assert!(space.transfer_waiting());
+        space.run(Command::OpenSettings);
+        space.set_closing_workspace(true);
+        space.run(Command::Quit);
+        let commands = std::iter::from_fn(|| server.try_recv())
+            .filter_map(|m| match m {
+                ClientMsg::Command(command) => Some(command),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [
+                WireCommand::Run("Preferences: Open Settings".into()),
+                WireCommand::CloseWorkspace
+            ]
+        );
+    }
+}

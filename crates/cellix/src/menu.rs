@@ -875,6 +875,8 @@ impl Menu {
 
     /// `hover` is where the pointer is, its row with the fraction.
     pub fn draw(&self, grid: &mut Grid, hover: Option<(u16, f32)>, theme: &Theme) {
+        use cellix_render::{RegionKind, region};
+        let menu_start = grid.painted_so_far();
         let area = self.area;
         // Hung under a line, its first row's cells keep their ground, which shows over its
         // panel's top: the words its first row holds would have lit them in its colour. So do
@@ -935,6 +937,7 @@ impl Menu {
                 let rule = Bounds::cells(left + INSET, top - above, across, 0.0);
                 grid.hairline(rule, theme.popup_border);
             }
+            let item_start = grid.painted_so_far();
             let usable = item.action.is_some();
             let hovered = hover.is_some_and(|(x, y)| self.row_at(x, y) == Some(row));
             // The row whose submenu is open stays lit while the pointer is in the submenu.
@@ -1059,10 +1062,49 @@ impl Menu {
                 let shown = if usable { keys_style } else { greyed };
                 words(grid, (right as f32, top), "›", shown, (right, 100, true));
             }
+            let mut state = 0;
+            if !usable {
+                state |= region::DISABLED;
+            }
+            if hovered {
+                state |= region::HOVER;
+            }
+            if self.selected == Some(row) || opened || current {
+                state |= region::SELECTED;
+            }
+            grid.tag(
+                item_start,
+                RegionKind::MenuItem {
+                    shortcut: item.keys.map(str::to_owned),
+                    separator_before: item.rule,
+                    checked: item.layout_preview.as_ref().map(|(_, on)| *on),
+                },
+                Bounds::cells(
+                    left + BAND_INSET,
+                    top + (1. - BAND_HEIGHT) / 2.,
+                    width - 2. * BAND_INSET,
+                    BAND_HEIGHT,
+                ),
+                region::key((area.x, area.y, row, &item.label)),
+                state,
+                Some(&item.label),
+            );
         }
         for (x, y, bg) in behind {
             grid.set_style(Rect::new(x, y, 1, 1), |style| Style { bg, ..style });
         }
+        let bounds = Bounds::cells(
+            left,
+            area.y as f32 + self.drop,
+            width,
+            area.h as f32 - self.drop - self.foot,
+        );
+        grid.tag_since(
+            menu_start.min(grid.painted_so_far()),
+            RegionKind::Menu,
+            bounds,
+            region::key((area.x, area.y, self.items.first().map(|item| &item.label))),
+        );
         if let Some(child) = self.child() {
             child.draw(grid, hover, theme);
         }

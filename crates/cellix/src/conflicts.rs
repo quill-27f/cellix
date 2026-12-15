@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use cellix_render::{
-    BOTTOM_LEFT, BOTTOM_RIGHT, Bounds, Grid, Measure, Paint, Rect, Rgb, Style, TOP_LEFT, TOP_RIGHT,
+    BOTTOM_LEFT, BOTTOM_RIGHT, Bounds, Grid, Measure, Rect, Rgb, Style, TOP_LEFT, TOP_RIGHT,
 };
 use cellix_review::conflict::{Conflict, conflicts};
 
@@ -115,45 +115,6 @@ fn buttons(text: Rect, measure: &dyn Measure) -> Vec<(Choice, u16, String, &'sta
     placed
 }
 
-/// Share of a row a chip's height takes: a button's, as every button has.
-const CHIP_HEIGHT: f32 = 0.88;
-
-/// A chip centred in its row. The cell tier shows `cells`.
-fn chip(
-    grid: &mut Grid,
-    (x, y): (u16, u16),
-    (cells, label): (&str, &str),
-    fill: Option<Rgb>,
-    fg: Rgb,
-    behind: Rgb,
-) {
-    let width = cells.chars().count() as u16;
-    let style = Style {
-        fg,
-        // The row keeps its own colour; only the chip, in paint, is filled.
-        bg: behind,
-        painted: true,
-        ..Style::default()
-    };
-    grid.put_str(x, y, cells, style, x + width);
-    if let Some(fill) = fill {
-        let top = y as f32 + (1.0 - CHIP_HEIGHT) / 2.0;
-        // At the height it has on the terminal's line, where a row is taller: grown to a
-        // control's height it stood 5 px from the header's edges, which are the band's.
-        grid.paint.push(Paint::Panel {
-            bounds: Bounds::cells(x as f32, top, width as f32, CHIP_HEIGHT),
-            radius: 22,
-            fill: Some(fill),
-            border: None,
-            shadow: false,
-            dashed: false,
-            inset: true,
-        });
-    }
-    // Their ink in the chip's middle, as a button's words are.
-    grid.button_label(x as f32 + width as f32 / 2.0, y as f32, label, fg, 90);
-}
-
 /// The first screen row a line is drawn on, if it's in view.
 fn row_of(editor: &Editor, area: Rect, line: usize) -> Option<u16> {
     editor.line_rows_on_screen(area, line).first().copied()
@@ -253,21 +214,30 @@ pub fn draw(
                 // One primary, Incoming, as an agent's change usually is; the rest quiet chips
                 // that lighten on hover, Compare among them.
                 let (fill, fg) = match (choice, on) {
-                    (Choice::Incoming, false) => (Some(theme.button), theme.button_text),
+                    (Choice::Incoming, false) => (theme.button, theme.button_text),
                     (Choice::Incoming, true) => {
-                        (Some(theme.quiet_button(theme.button)), theme.button_text)
+                        (theme.quiet_button(theme.button), theme.button_text)
                     }
                     // Light, toward the sheet, which is lighter: a chip deeper than the band
                     // left its words at 3.8 to 1. Dark, the quiet buttons every other action
                     // is, raised off the band: toward graphite's sheet they were darker than
                     // the band and looked sunk into it.
-                    (_, on) if !theme.is_light() => {
-                        (Some(theme.secondary(behind, on)), theme.text.fg)
-                    }
-                    (_, false) => (Some(mix(behind, theme.text.bg, 45)), theme.text.fg),
-                    (_, true) => (Some(mix(behind, theme.text.bg, 70)), theme.text.fg),
+                    (_, on) if !theme.is_light() => (theme.secondary(behind, on), theme.text.fg),
+                    (_, false) => (mix(behind, theme.text.bg, 45), theme.text.fg),
+                    (_, true) => (mix(behind, theme.text.bg, 70), theme.text.fg),
                 };
-                chip(grid, (x, y), (&cells, label), fill, fg, behind);
+                grid.full_row_button(
+                    x,
+                    y,
+                    &cells,
+                    label,
+                    fill,
+                    Style {
+                        fg,
+                        bg: behind,
+                        ..Style::default()
+                    },
+                );
             }
             let card = Bounds::cells(text.x as f32, y as f32, text.w as f32, 1.0);
             grid.corners(card, CARD_RADIUS, theme.text.bg, TOP_LEFT | TOP_RIGHT);

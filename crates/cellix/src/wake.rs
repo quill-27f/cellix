@@ -59,7 +59,7 @@ pub const ROOM: usize = 64;
 /// A session's reader's end: where its output goes.
 pub struct Feed {
     sender: SyncSender<Vec<u8>>,
-    shown: Arc<AtomicBool>,
+    shown: Option<Arc<AtomicBool>>,
     waiting: Arc<AtomicUsize>,
 }
 
@@ -77,7 +77,7 @@ pub fn feed() -> (Feed, Fed) {
     let waiting = Arc::new(AtomicUsize::new(0));
     let feed = Feed {
         sender,
-        shown: shown.clone(),
+        shown: Some(shown.clone()),
         waiting: waiting.clone(),
     };
     let fed = Fed {
@@ -88,6 +88,15 @@ pub fn feed() -> (Feed, Fed) {
     (feed, fed)
 }
 
+/// The broker watches sessions on its own thread and drains this queue
+/// there. Waking the App for the broker's copy of each chunk makes even
+/// hidden sessions wake the workspace for every write.
+pub fn watched_feed() -> (Feed, Fed) {
+    let (mut reader, session) = feed();
+    reader.shown = None;
+    (reader, session)
+}
+
 /// Whether a chunk wakes the loop: one on screen always, one out of sight once its session
 /// has half its room taken, so it's taken in before its reader has to wait.
 fn wakes(shown: bool, waiting: usize) -> bool {
@@ -95,6 +104,12 @@ fn wakes(shown: bool, waiting: usize) -> bool {
 }
 
 impl Feed {
+    fn wakes_loop(&self, waiting: usize) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| wakes(shown.load(Ordering::Relaxed), waiting))
+    }
+
     /// Passes on a chunk of output, waiting while the session's queue is full. Says whether
     /// the session is still there to take it.
     pub fn send(&self, bytes: Vec<u8>) -> bool {
@@ -102,7 +117,7 @@ impl Feed {
         if self.sender.send(bytes).is_err() {
             return false;
         }
-        if wakes(self.shown.load(Ordering::Relaxed), waiting) {
+        if self.wakes_loop(waiting) {
             poke();
         }
         true
@@ -162,6 +177,26 @@ mod pipe {
             unsafe { signal_hook_registry::register(libc::SIGWINCH, poke) }?;
         }
         Ok(())
+    }
+
+    /// Makes the loop's pipe for a process with no terminal, a workspace's server: nothing
+    /// resizes it, so only what's handed to the loop pokes it.
+    pub fn start_headless() -> io::Result<()> {
+        if PIPE.get().is_none() {
+            let _ = PIPE.set(pipe()?);
+        }
+        Ok(())
+    }
+
+    /// Waits at most `timeout` for the loop's pipe alone to be poked, and empties it. Says
+    /// whether it was; a signal ends the wait early, unpoked.
+    pub fn wait_alone(timeout: Duration) -> io::Result<bool> {
+        let Some((read, _)) = PIPE.get() else {
+            std::thread::sleep(timeout.min(Duration::from_millis(50)));
+            return Ok(false);
+        };
+        // poll() passes over a negative descriptor, so the pipe is all that's waited on.
+        wait_on(-1, read.as_raw_fd(), timeout).map(|woke| woke.poked)
     }
 
     pub fn poke() {
@@ -228,7 +263,7 @@ mod pipe {
 }
 
 #[cfg(unix)]
-pub use pipe::{start, wait};
+pub use pipe::{start, start_headless, wait, wait_alone};
 
 /// Wakes the loop, where it waits on the pipe.
 pub fn poke() {
@@ -248,6 +283,22 @@ mod tests {
         assert!(!wakes(false, 1));
         assert!(!wakes(false, ROOM / 2 - 1));
         assert!(wakes(false, ROOM / 2));
+    }
+
+    #[test]
+    fn broker_output_reaches_its_watcher_without_waking_the_workspace() {
+        let (reader, session) = watched_feed();
+        let (window, visible) = feed();
+        assert!(window.wakes_loop(1));
+        visible.shown.store(false, Ordering::Relaxed);
+        assert!(window.wakes_loop(ROOM / 2));
+        for n in 1..=ROOM {
+            assert!(reader.send(vec![n as u8]));
+            assert!(!reader.wakes_loop(session.waiting()));
+        }
+        for n in 1..=ROOM {
+            assert_eq!(session.take(), Some(vec![n as u8]));
+        }
     }
 
     /// A reader's chunks queue in order, and its queue has a bound: a reader of a full one

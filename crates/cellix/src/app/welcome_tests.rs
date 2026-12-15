@@ -93,7 +93,7 @@ fn the_compass_step_opens_compass_and_the_agents_step_opens_the_pane() {
     let (x, y) = walk_row(&app, "Compass");
     press(&mut app, x, y);
     assert!(
-        app.compass_page.is_some() || app.sidebar_view == super::SidebarView::Compass,
+        app.compass_page.is_some() || app.view.sidebar_view == super::SidebarView::Compass,
         "the Compass step shows Compass"
     );
 }
@@ -166,12 +166,12 @@ fn the_walkthrough_repeats_no_start_row_and_greys_the_steps_done() {
     assert_ne!(done, to_do, "a done step is greyed");
     assert_eq!(still, to_do, "one still to do keeps the colour of a press");
     assert_eq!(
-        done, app.theme.gutter.fg,
+        done, app.view.theme.gutter.fg,
         "greyed as the page's quiet words are"
     );
     let (_, guide) = painted(&grid, "Read the Getting Started guide");
     assert_eq!(
-        guide, app.theme.gutter.fg,
+        guide, app.view.theme.gutter.fg,
         "closing it quietly, as More… closes Recent"
     );
 

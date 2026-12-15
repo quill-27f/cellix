@@ -111,7 +111,7 @@ impl App {
             StashAction::Pop => "Pop a stash: apply it and drop it",
             StashAction::Drop => "Drop a stash",
         };
-        self.overlay = Overlay::Palette(Palette::asking(items, hint));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, hint));
     }
 
     /// Applies, pops or drops a stash. Dropping asks first: nothing brings it back.
@@ -125,7 +125,7 @@ impl App {
                     .into_iter()
                     .find(|s| s.hash == hash)
                     .map_or_else(String::new, |s| s.title().to_string());
-                self.overlay = Overlay::Confirm(Confirm {
+                self.put_question(Confirm {
                     title: format!("Drop the stash \u{201c}{title}\u{201d}?"),
                     detail: "Its changes will be gone.".to_string(),
                     buttons: vec![
@@ -206,12 +206,13 @@ impl App {
                 Item::Git(label, note, GitPick::FileCommit(Box::new(commit), named))
             })
             .collect();
-        self.overlay = Overlay::Palette(Palette::asking(items, "Commits that changed this file"));
+        self.view.overlay =
+            Overlay::Palette(Palette::asking(items, "Commits that changed this file"));
     }
 
     /// Keeps the timeline on the file in view, while the Explorer shows.
     pub(super) fn poll_timeline(&mut self) -> bool {
-        let explorer = self.show_sidebar && self.sidebar_view == SidebarView::Explorer;
+        let explorer = self.view.show_sidebar && self.view.sidebar_view == SidebarView::Explorer;
         if explorer {
             let path = self.file_in_view().map(|(p, _)| p);
             let root = self.workspace.root().to_path_buf();
@@ -221,10 +222,11 @@ impl App {
     }
 
     pub(super) fn draw_timeline(&self, grid: &mut Grid, area: Rect) {
-        let look = (now(), &*self.measure);
+        let look = (now(), &*self.view.measure);
         // In the sidebar, so on the frame as the tree over it is.
-        let theme = self.theme.on_frame();
-        self.timeline.draw(grid, area, self.hover, look, &theme);
+        let theme = self.view.theme.on_frame();
+        self.timeline
+            .draw(grid, area, self.view.hover, look, &theme);
     }
 
     /// A click in the timeline. Returns true if it was in it.
@@ -309,7 +311,7 @@ impl App {
             items.push(Item::Git(label, note, pick));
         }
         let hint = "Compare the file with a branch, a commit or the clipboard";
-        self.overlay = Overlay::Palette(Palette::asking(items, hint));
+        self.view.overlay = Overlay::Palette(Palette::asking(items, hint));
     }
 
     /// Shows the file in view against a branch or commit, or the clipboard for None.
@@ -400,7 +402,7 @@ impl App {
         let Some(editor) = self.editors.get(self.active()) else {
             return false;
         };
-        let hit = crate::conflicts::hit(editor, area, (x, y), &*self.measure);
+        let hit = crate::conflicts::hit(editor, area, (x, y), &*self.view.measure);
         let Some((index, choice)) = hit else {
             return false;
         };
@@ -497,7 +499,7 @@ impl App {
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Abandon the {what} of {}?", underway.incoming),
             detail: "Files go back to how they were before it, conflicts you settled too."
                 .to_string(),
@@ -785,7 +787,7 @@ mod tests {
         // The current side is tinted green, the incoming side blue.
         let (_, mine) = find(&grid, "mine();");
         let (_, theirs) = find(&grid, "theirs();");
-        let ground = app.theme.text.bg;
+        let ground = app.view.theme.text.bg;
         let bg = |y: u16| grid.cell(app.pane_area(0).x + 8, y).style.bg;
         assert_ne!(bg(mine), ground);
         assert_ne!(bg(theirs), ground);
@@ -802,7 +804,9 @@ mod tests {
                     fill: Some(fill),
                     radius: 22,
                     ..
-                } if *fill != app.theme.button && *fill != app.theme.text.bg => Some(*fill),
+                } if *fill != app.view.theme.button && *fill != app.view.theme.text.bg => {
+                    Some(*fill)
+                }
                 _ => None,
             })
             .collect();
@@ -1043,9 +1047,8 @@ mod tests {
         enter(&mut app);
         assert!(screen(&app).text().contains("Drop the stash"));
         assert_eq!(cellix_review::stashes(path).len(), 1);
-        let hash = cellix_review::stashes(path)[0].hash.clone();
-        app.overlay = Overlay::None;
-        app.choose(Choice::Git(GitChoice::DropStash(hash)));
+        typed(&mut app, "d");
+        assert!(app.nothing_over());
         assert!(cellix_review::stashes(path).is_empty());
     }
 
@@ -1261,7 +1264,7 @@ mod tests {
         settle_reads(&mut app);
         app.source.show_graph();
         let grid = screen(&app);
-        let theme = app.theme;
+        let theme = app.view.theme;
         let px = |units: i32| units as f32 * 17.0 / UNIT as f32;
         // What's painted on the row whose message starts with `words`: its texts, by where
         // they start (or, centred, their middle), and its panels.

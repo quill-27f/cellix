@@ -171,11 +171,11 @@ fn a_to_do_is_given_to_an_open_tab_and_to_a_new_agent_from_its_row() {
     let (x, y) = place(&grid, "▾]");
     click(&mut app, (x, y));
     assert!(
-        matches!(app.overlay, Overlay::Menu(_)),
+        matches!(app.view.overlay, Overlay::Menu(_)),
         "{}",
         screen(&app).text()
     );
-    let Overlay::Menu(menu) = &app.overlay else {
+    let Overlay::Menu(menu) = &app.view.overlay else {
         panic!("no menu:\n{}", screen(&app).text());
     };
     let labels = menu.labels();
@@ -232,13 +232,13 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
     // Give is the one filled button; Save is quiet beside it.
     let (gx, gy) = place(&grid, "Give to Claude Code");
     let (sx, sy) = place(&grid, "Save]");
-    assert_eq!(grid.cell(gx, gy).style.fg, app.theme.button_text);
-    assert_ne!(grid.cell(sx, sy).style.fg, app.theme.button_text);
+    assert_eq!(grid.cell(gx, gy).style.fg, app.view.theme.button_text);
+    assert_ne!(grid.cell(sx, sy).style.fg, app.view.theme.button_text);
     // The Owner: you, or the open tab.
     let (_, owner_y) = place(&grid, "who answers for it");
     let owner_x = column(&grid, owner_y, "you");
     click(&mut app, (owner_x, owner_y));
-    let Overlay::Menu(menu) = &app.overlay else {
+    let Overlay::Menu(menu) = &app.view.overlay else {
         panic!("no menu:\n{}", screen(&app).text());
     };
     let tab = app.dock.session_label(0);
@@ -250,7 +250,7 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
     let x = column(&grid, y, &tab);
     click(&mut app, (x + 1, y));
     assert!(
-        matches!(app.overlay, Overlay::TodoForm(_)),
+        matches!(app.view.overlay, Overlay::TodoForm(_)),
         "the dialog comes back"
     );
     let (x, y) = place(&screen(&app), "[Save]");
@@ -268,7 +268,10 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
     click(&mut app, (x + 2, y));
     let (x, y) = place(&screen(&app), "[Give to Claude Code");
     click(&mut app, (x + 2, y));
-    assert!(matches!(app.overlay, Overlay::None), "the dialog closes");
+    assert!(
+        matches!(app.view.overlay, Overlay::None),
+        "the dialog closes"
+    );
     shows(&mut app, 0, "got: To-do #1: Export the ledger");
     let item = todos::list(&root)
         .into_iter()

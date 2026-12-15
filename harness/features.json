@@ -12025,5 +12025,795 @@
     "test": "a_kept_local_workspace_whose_session_ended_reopens_without_asking_for_its_folder",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "wire-frames-exact",
+    "milestone": 16,
+    "title": "A client's grid equals the server's, field for field, after every frame: random grids and edits, scrolls, resizes, pictures and whole frames, through the real codec",
+    "test": "a_client_grid_equals_the_server_grid_after_every_frame",
+    "passes": true
+  },
+  {
+    "id": "wire-scroll-hint",
+    "milestone": 16,
+    "title": "A scroll sends only the rows that came into view, not the sidebar beside them nor the rows that moved",
+    "test": "a_scroll_sends_only_the_rows_that_came_into_view",
+    "passes": true
+  },
+  {
+    "id": "wire-picture-once",
+    "milestone": 16,
+    "title": "A picture crosses once per client, however often frames name it, and past the budget the oldest the frame doesn't name is forgotten and sent again when named",
+    "test": "a_picture_crosses_once_per_client",
+    "passes": true
+  },
+  {
+    "id": "two-views-own-sizes",
+    "milestone": 15,
+    "title": "Two windows onto one workspace each get a frame laid out at their own size, showing the same file with the caret on the same line, whichever typed",
+    "test": "two_views_draw_the_same_file_at_their_own_sizes",
+    "passes": true
+  },
+  {
+    "id": "menu-in-one-view",
+    "milestone": 15,
+    "title": "A menu one window opened is drawn only in that window, and another window's keys don't reach it",
+    "test": "a_menu_opened_in_one_view_is_not_in_the_other",
+    "passes": true
+  },
+  {
+    "id": "save-question-every-view",
+    "milestone": 15,
+    "title": "A question about the workspace (Save or Don't Save) shows in every window, and one window's answer closes it in all",
+    "test": "a_save_question_shows_in_every_view_and_one_answer_closes_it",
+    "passes": true
+  },
+  {
+    "id": "side-pane-sizing-view",
+    "milestone": 15,
+    "title": "A side-pane program takes the size of the window that typed or pressed last, and another window draws it without resizing it",
+    "test": "the_side_pane_takes_the_size_of_the_view_that_typed_last",
+    "passes": true
+  },
+  {
+    "id": "shared-question-protects-palette",
+    "milestone": 15,
+    "title": "A Save question blocks input to another window's palette and cancelling it leaves the palette as it was",
+    "test": "a_shared_question_keeps_input_out_of_another_windows_palette",
+    "passes": true
+  },
+  {
+    "id": "two-views-comment-widths",
+    "milestone": 15,
+    "title": "Two windows can take turns drawing the Comments pane without laying out the list again at each width",
+    "test": "two_widths_of_the_comments_are_laid_out_once_each",
+    "passes": true
+  },
+  {
+    "id": "two-views-page-widths",
+    "milestone": 15,
+    "title": "Two pixel windows reuse their page layouts and minimaps at different sizes and rebuild both after an edit",
+    "test": "two_windows_reuse_their_pages_and_minimaps_until_an_edit",
+    "passes": true
+  },
+  {
+    "id": "wire-golden-encoding",
+    "milestone": 16,
+    "title": "The bytes of a fixed session match the sample for this protocol version and reproduce its grid",
+    "test": "the_encoding_of_the_golden_grid_is_unchanged",
+    "passes": true
+  },
+  {
+    "id": "wire-newer-peer",
+    "milestone": 16,
+    "title": "An unknown message leaves the next one readable and an unknown paint item keeps its place",
+    "test": "an_unknown_message_or_paint_from_a_newer_peer_is_skipped",
+    "passes": true
+  },
+  {
+    "id": "wire-scroll-paint-range",
+    "milestone": 16,
+    "title": "A client rejects scroll frames that retain more paint than survived the scroll and can still apply the valid frame",
+    "test": "a_scroll_cannot_keep_paint_that_left_the_grid",
+    "passes": true
+  },
+  {
+    "id": "wire-stream-deflate",
+    "milestone": 16,
+    "title": "A stream can enable compression after the client identifies its remote link",
+    "test": "a_stream_deflates_from_when_it_learns_the_link_is_remote",
+    "passes": true
+  },
+  {
+    "id": "wire-view-transfer",
+    "milestone": 16,
+    "title": "A view from an older peer defaults to no active file transfer",
+    "test": "older_view_facts_leave_transfer_replies_off",
+    "passes": true
+  },
+  {
+    "id": "wire-idle",
+    "milestone": 16,
+    "title": "An unchanged view sends no data and the next change uses the last sent frame until a whole redraw is requested",
+    "test": "an_idle_view_sends_no_frame_until_it_changes_or_restarts",
+    "passes": true
+  },
+  {
+    "id": "server-hello",
+    "milestone": 16,
+    "title": "A client receives the workspace identity, display settings and an exact copy of its own grid",
+    "test": "a_client_is_welcomed_and_holds_the_grid_drawn_for_it",
+    "passes": true
+  },
+  {
+    "id": "server-keys",
+    "milestone": 16,
+    "title": "A key echoes to its client immediately even within the frame interval",
+    "test": "a_key_from_a_client_comes_back_in_its_next_frame",
+    "passes": true
+  },
+  {
+    "id": "server-flow",
+    "milestone": 16,
+    "title": "A slow client holds at most three unacknowledged frames and catches up to the latest state",
+    "test": "no_more_than_three_frames_go_unacknowledged",
+    "passes": true
+  },
+  {
+    "id": "server-idle",
+    "milestone": 16,
+    "title": "An idle workspace sends no updates",
+    "test": "an_idle_workspace_sends_nothing",
+    "passes": true
+  },
+  {
+    "id": "server-inbox",
+    "milestone": 16,
+    "title": "An inbox item aging sends no summary and dismissing it sends the change",
+    "test": "the_age_of_an_inbox_item_alone_sends_no_summary",
+    "passes": true
+  },
+  {
+    "id": "server-redraw",
+    "milestone": 16,
+    "title": "A client can request a whole frame and resize independently of another client",
+    "test": "a_redraw_restarts_only_the_client_that_requested_it",
+    "passes": true
+  },
+  {
+    "id": "server-detach",
+    "milestone": 16,
+    "title": "Losing the connection releases a view and leaves the workspace running",
+    "test": "a_client_that_goes_leaves_the_workspace_as_it_was",
+    "passes": true
+  },
+  {
+    "id": "server-quit",
+    "milestone": 16,
+    "title": "Quitting one of two clients keeps shared edits and the last client still gets the save question",
+    "test": "quitting_one_of_two_clients_leaves_the_other_editing_the_same_file",
+    "passes": true
+  },
+  {
+    "id": "server-stop",
+    "milestone": 16,
+    "title": "The last client receives the quit result before the workspace says goodbye",
+    "test": "the_last_client_receives_the_quit_result_before_goodbye",
+    "passes": true
+  },
+  {
+    "id": "server-upgrade",
+    "milestone": 16,
+    "title": "A client refused for a version mismatch can ask the workspace to step down and save unsent edits",
+    "test": "a_refused_client_may_still_ask_the_server_to_step_down",
+    "passes": true
+  },
+  {
+    "id": "server-ctrl-j",
+    "milestone": 16,
+    "title": "Command+P and Ctrl+J from a client reach the workspace with the right modifiers",
+    "test": "cmd_counts_as_ctrl_and_ctrl_j_stays_ctrl_j",
+    "passes": true
+  },
+  {
+    "id": "server-sigterm",
+    "milestone": 16,
+    "title": "A headless workspace writes its unsaved edits and tells its clients before ending on SIGTERM",
+    "test": "a_headless_server_saves_edits_and_says_goodbye_on_sigterm",
+    "passes": true
+  },
+  {
+    "id": "server-rest",
+    "milestone": 16,
+    "title": "Language servers stop after ten minutes without a client and restart for open files when a client returns",
+    "test": "an_unattended_workspace_rests_language_servers_until_a_client_returns",
+    "passes": true
+  },
+  {
+    "id": "server-folder-socket",
+    "milestone": 16,
+    "title": "The folder socket hands off buffered client frames, routes CLI requests and accepts legacy passive discovery",
+    "test": "the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds",
+    "passes": true
+  },
+  {
+    "id": "server-broker-check",
+    "milestone": 16,
+    "title": "An old broker must confirm its protocol before it can be retired after a failed view greeting",
+    "test": "a_failed_view_handshake_alone_never_identifies_an_old_broker",
+    "passes": true
+  },
+  {
+    "id": "server-stdio-bridge",
+    "milestone": 16,
+    "title": "Desktop can discover a workspace opened over stdio and continue editing it through an armored connection",
+    "test": "the_bridge_relays_a_whole_session_over_stdio",
+    "passes": true
+  },
+  {
+    "id": "server-stdio-identity",
+    "milestone": 16,
+    "title": "A missing folder or runtime ends the bridge without opening a different workspace or writing diagnostics to stdout",
+    "test": "the_bridge_never_starts_a_server_for_a_missing_identity",
+    "passes": true
+  },
+  {
+    "id": "server-idle-shutdown",
+    "milestone": 16,
+    "title": "An idle workspace ends after its last client leaves and a new server recovers unsaved edits",
+    "test": "pty_a_server_with_no_client_and_nothing_running_ends",
+    "passes": true
+  },
+  {
+    "id": "server-major-upgrade",
+    "milestone": 16,
+    "title": "An incompatible server reports its version and preserves unsaved edits through a requested restart",
+    "test": "pty_an_outdated_server_is_restarted_without_losing_edits",
+    "passes": true
+  },
+  {
+    "id": "server-client-loss",
+    "milestone": 16,
+    "title": "After a client dies a reconnect finds the same unsaved buffer and the same agent still answering messages",
+    "test": "pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running",
+    "passes": true
+  },
+  {
+    "id": "terminal-space-commands",
+    "milestone": 16,
+    "title": "The terminal window reads the status bar and transfer state from the server and sends one close command from a workspace tile",
+    "test": "the_window_reads_the_servers_status_items_and_sends_one_close_for_its_tile",
+    "passes": true
+  },
+  {
+    "id": "notification-filter-clearance",
+    "milestone": 16,
+    "title": "The workspace filter in Notifications keeps its bottom edge clear of the next message",
+    "test": "the_notification_filter_menu_fits_its_rows_above_the_next_message",
+    "passes": true
+  },
+  {
+    "id": "terminal-in-process-frames",
+    "milestone": 16,
+    "title": "A workspace held in process matches the local grid through typing, clicking, scrolling, overlays and resizing",
+    "test": "a_workspace_held_in_process_shows_what_its_app_draws",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-two-clients",
+    "milestone": 16,
+    "title": "Two terminals share unsaved edits at their own sizes and closing one leaves the other working",
+    "test": "pty_two_terminal_clients_show_one_workspace_at_their_own_sizes",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-crash",
+    "milestone": 16,
+    "title": "The terminal recovers from a server crash and never replays the triggering keystroke",
+    "test": "pty_a_crashed_server_is_restarted_by_its_client",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-restart",
+    "milestone": 16,
+    "title": "The terminal waits for Restart Workspace before replacing an older server and opens the requested file",
+    "test": "a_terminal_waits_for_restart_workspace_before_replacing_an_older_server",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-reconnecting",
+    "milestone": 16,
+    "title": "The terminal reports a compatible version once, discards typing during recovery and replaces stale status after a second crash",
+    "test": "a_compatible_server_version_is_reported_once_and_reconnecting_drops_typing",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-effects",
+    "milestone": 16,
+    "title": "Pointer, copy, transfer and notification messages reach the terminal without a new grid frame",
+    "test": "terminal_effects_reach_the_window_without_a_new_frame",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-focus",
+    "milestone": 16,
+    "title": "Each focus, background and workspace bar change reaches the server once",
+    "test": "terminal_focus_colour_and_workspace_chrome_change_once_per_event",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-picture-read",
+    "milestone": 16,
+    "title": "Only a recent press in the active terminal view can answer a clipboard read with a picture",
+    "test": "clipboard_reads_require_a_recent_press_in_the_active_view_and_only_return_a_picture",
+    "passes": true
+  },
+  {
+    "id": "server-picture-answer",
+    "milestone": 16,
+    "title": "A picture requested in one window reaches its comment once and a different or expired request cannot supply it",
+    "test": "a_clipboard_picture_belongs_to_one_view_and_one_request",
+    "passes": true
+  },
+  {
+    "id": "server-window-count",
+    "milestone": 16,
+    "title": "The broker counts each client window and stops offering to open files once the last window leaves",
+    "test": "the_broker_counts_each_view_and_never_its_own_workspace_as_a_window",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-quiet-inbox",
+    "milestone": 16,
+    "title": "An unchanged notification does not make an idle terminal send new workspace layout messages",
+    "test": "aging_a_notification_does_not_send_an_idle_window_back_to_the_server",
+    "passes": true
+  },
+  {
+    "id": "terminal-server-rejoined-ask",
+    "milestone": 16,
+    "title": "An agent’s question replaces its rejoined tab’s generic waiting mark and the bell counts it once",
+    "test": "the_agents_question_replaces_the_waiting_mark_from_its_rejoined_tab",
+    "passes": true
+  },
+  {
+    "id": "server-default-agent-open",
+    "milestone": 16,
+    "title": "By default an agent opening a file on Unix shows it in both terminal windows on the folder",
+    "test": "an_agent_opens_a_file_in_both_views_of_one_server",
+    "passes": true
+  },
+  {
+    "id": "server-shared-browser",
+    "milestone": 16,
+    "title": "Two terminals share one answering browser socket and closing the newer window leaves it in place",
+    "test": "pty_two_clients_share_the_same_browser_socket_until_both_leave",
+    "passes": true
+  },
+  {
+    "id": "desktop-grid-paint",
+    "milestone": 16,
+    "title": "Desktop draws the same pixels as a Cellix snapshot at Retina, 1× and fractional scales",
+    "test": "desktop_draws_a_grid_as_the_snapshot_does_at_every_scale",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-reconnect",
+    "milestone": 16,
+    "title": "Desktop keeps the last frame dim and takes no input until its new connection has received a whole frame",
+    "test": "desktop_keeps_the_last_frame_while_reconnecting",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-base",
+    "milestone": 16,
+    "title": "A delta from a new connection cannot change the old view even if the previous frame number matches",
+    "test": "a_delta_cannot_replace_the_last_frame_on_reconnect",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-ssh",
+    "milestone": 16,
+    "title": "Desktop requests an SSH stream without a terminal and verifies the requested runtime before enabling input",
+    "test": "ssh_carries_frames_without_a_pty_and_only_welcome_enables_input",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-ctrl-j",
+    "milestone": 16,
+    "title": "Desktop keeps Ctrl+J distinct from Enter",
+    "test": "ctrl_j_reaches_cellix_from_desktop_as_ctrl_j",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-events",
+    "milestone": 16,
+    "title": "Desktop sends key presses, committed text, pointer and wheel input in order",
+    "test": "desktop_forwards_keys_ime_and_the_wheel_in_grid_coordinates",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-foot",
+    "milestone": 16,
+    "title": "A click on a status row follows its drawn position in the window",
+    "test": "clicks_follow_the_drawn_rows_at_the_foot_of_the_grid",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-clipboard",
+    "milestone": 16,
+    "title": "A clipboard picture needs a recent press in the active tab and can be requested only once",
+    "test": "only_a_recent_press_in_this_desktop_tab_can_supply_a_picture_once",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-drop",
+    "milestone": 16,
+    "title": "Desktop sends paths locally and checks each file before sending its contents to another machine",
+    "test": "a_desktop_drop_names_local_files_and_carries_only_bounded_files_elsewhere",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-picture",
+    "milestone": 16,
+    "title": "A screenshot and Finder files reach the remote workspace with their contents intact",
+    "test": "a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "server-desktop-compass",
+    "milestone": 16,
+    "title": "Desktop opens and closes All Projects while the terminal stays in its own workspace view",
+    "test": "desktop_compass_opens_all_projects_in_just_its_own_view",
+    "passes": true
+  },
+  {
+    "id": "desktop-wire-summary",
+    "milestone": 16,
+    "title": "The sidebar and quit dialog follow the server’s state and show at most 100 bounded alerts",
+    "test": "desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-heading-dots",
+    "milestone": 16,
+    "title": "An ellipsis replaces a trailing hostname separator in the sidebar",
+    "test": "a_truncated_machine_heading_never_ends_in_four_dots",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-fallback",
+    "milestone": 16,
+    "title": "Desktop opens an older local CLI on a terminal when attach is absent",
+    "test": "desktop_falls_back_to_the_terminal_for_a_cli_without_attach",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-ssh-probe",
+    "milestone": 16,
+    "title": "Desktop recognizes an older SSH CLI before writing protocol bytes",
+    "test": "ssh_probes_an_older_cli_before_starting_it_on_a_terminal",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-wire-setting",
+    "milestone": 16,
+    "title": "Draw Cellix directly defaults on and remembers the person’s choice",
+    "test": "drawing_cellix_directly_is_on_by_default_and_the_setting_survives_restart",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "guest-picker-air",
+    "milestone": 16,
+    "title": "The graphical guest picker leaves room for the search field and the selected folder icon",
+    "test": "guest_folder_picker_has_room_for_the_search_field_and_selected_icon",
+    "passes": true
+  },
+  {
+    "id": "server-compass-home",
+    "milestone": 16,
+    "title": "All Projects reads and updates the tracking file in the terminal window’s home",
+    "test": "pty_all_projects_finishes_reading_the_windows_own_tracking_file",
+    "passes": true
+  },
+  {
+    "id": "layout-menu-thumbnail-air",
+    "milestone": 16,
+    "title": "Layout thumbnails clear the edges of the selected menu row",
+    "test": "layout_thumbnails_leave_room_inside_the_selected_menu_row",
+    "passes": true
+  },
+  {
+    "id": "desktop-wire-pixels",
+    "milestone": 16,
+    "title": "Desktop draws the editor row from the real server pixel for pixel",
+    "test": "desktop_draws_the_grid_the_server_sent",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "terminal-regions",
+    "milestone": 16,
+    "title": "Describing the controls on a grid changes neither the terminal’s cells nor its tiles",
+    "test": "regions_change_nothing_the_terminal_draws",
+    "passes": true
+  },
+  {
+    "id": "region-frames",
+    "milestone": 16,
+    "title": "A change to controls alone travels in a frame and an invalid paint range leaves the held grid intact",
+    "test": "a_change_only_to_regions_crosses_the_wire_and_bad_ranges_leave_the_grid_alone",
+    "passes": true
+  },
+  {
+    "id": "region-clients",
+    "milestone": 16,
+    "title": "Only windows that ask for controls receive their descriptions",
+    "test": "only_a_client_asking_for_regions_gets_them",
+    "passes": true
+  },
+  {
+    "id": "view-menu-regions",
+    "milestone": 16,
+    "title": "A menu belongs to its own window and its items keep their identity on hover",
+    "test": "the_menu_and_its_rows_follow_the_pointer_in_just_the_window_that_opened_it",
+    "passes": true
+  },
+  {
+    "id": "view-dialog-regions",
+    "milestone": 16,
+    "title": "A shared save question describes the dialog and its buttons in both windows",
+    "test": "a_shared_save_question_marks_its_dialog_and_buttons_on_both_grids",
+    "passes": true
+  },
+  {
+    "id": "desktop-native-immediate",
+    "milestone": 16,
+    "title": "Desktop responds to hover and press before another frame arrives",
+    "test": "native_hover_and_press_change_before_another_frame_arrives",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-native-motion",
+    "milestone": 16,
+    "title": "Menus fade in once and open immediately with Motion off",
+    "test": "a_menu_fades_once_and_motion_off_is_immediate",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-native-depth",
+    "milestone": 16,
+    "title": "Controls respect row clips and the three shadow depths",
+    "test": "native_controls_respect_clipping_and_shadow_depth",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "native-text",
+    "milestone": 16,
+    "title": "The original label blends back over a separately drawn control",
+    "test": "text_over_a_native_control_composites_like_the_complete_row",
+    "passes": true
+  },
+  {
+    "id": "native-palette-background",
+    "milestone": 16,
+    "title": "The sheet behind a palette shows through its round corners in Desktop",
+    "test": "desktop_keeps_the_sheet_colours_under_a_palettes_round_corners",
+    "passes": true
+  },
+  {
+    "id": "motion-across-clients",
+    "milestone": 16,
+    "title": "Changing Motion in Settings reaches all windows on a workspace",
+    "test": "switching_motion_off_in_one_view_reaches_both_clients",
+    "passes": true
+  },
+  {
+    "id": "agents-desktop-width",
+    "milestone": 16,
+    "title": "Desktop’s Agents layout uses the full width beside its own workspace list",
+    "test": "desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout",
+    "passes": true
+  },
+  {
+    "id": "desktop-pane-icon-clearance",
+    "milestone": 16,
+    "title": "Desktop leaves room around the selected side pane icon and the Agents file name",
+    "test": "desktop_gives_the_browser_toolbar_and_the_agents_file_chip_room_for_their_ink",
+    "passes": true
+  },
+  {
+    "id": "browser-window",
+    "milestone": 16,
+    "title": "Browser requests stay in the Desktop window that asked",
+    "test": "only_the_desktop_requesting_a_browser_gets_its_page",
+    "passes": true
+  },
+  {
+    "id": "browser-privacy",
+    "milestone": 16,
+    "title": "Browser comments and screenshots omit URL queries and fragments from notes",
+    "test": "browser_comments_and_evidence_stay_in_the_workspace_without_url_secrets",
+    "passes": true
+  },
+  {
+    "id": "browser-acp-comment",
+    "milestone": 16,
+    "title": "An element comment reaches the agent and leaves the message being drafted alone",
+    "test": "a_browser_comment_reaches_the_agent_without_submitting_the_persons_draft",
+    "passes": true
+  },
+  {
+    "id": "browser-takeover",
+    "milestone": 16,
+    "title": "Taking control stops agent navigation in that view",
+    "test": "taking_over_the_browser_stops_another_request_in_that_view",
+    "passes": true
+  },
+  {
+    "id": "desktop-browser-page",
+    "milestone": 16,
+    "title": "Desktop lets the person take control of a WebKit page while an agent is driving",
+    "test": "the_person_can_take_over_a_page_between_two_agent_opens",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "acp-edit-review",
+    "milestone": 16,
+    "title": "The conversation sends file references and reviews writes with Keep and Discard",
+    "test": "the_acp_tab_sends_attached_files_and_lets_the_person_review_the_actual_edit",
+    "passes": true
+  },
+  {
+    "id": "acp-shared-review",
+    "milestone": 16,
+    "title": "The conversation survives a view leaving and protects unsaved work in the next view",
+    "test": "the_acp_conversation_and_its_review_survive_a_view_leaving",
+    "passes": true
+  },
+  {
+    "id": "acp-recover-discard",
+    "milestone": 16,
+    "title": "Discard protects later changes and backs up a file the agent created",
+    "test": "discarding_an_acp_edit_preserves_a_later_edit_and_keeps_new_files_recoverable",
+    "passes": true
+  },
+  {
+    "id": "acp-discard-symlinks",
+    "milestone": 16,
+    "title": "Discard refuses a file or parent replaced by a symlink",
+    "test": "discard_does_not_follow_a_replaced_file_or_folder",
+    "passes": true
+  },
+  {
+    "id": "pane-agent-alert",
+    "milestone": 16,
+    "title": "The Agents icon shows a waiting question until the person answers",
+    "test": "the_agents_icon_signals_a_waiting_question_without_covering_its_antenna",
+    "passes": true
+  },
+  {
+    "id": "settings-keycap-air",
+    "milestone": 16,
+    "title": "Shortcut keycaps leave room for capitals and descenders",
+    "test": "shortcut_keycaps_leave_eight_pixels_above_and_below_the_keys",
+    "passes": true
+  },
+  {
+    "id": "setup-objective-descenders",
+    "milestone": 16,
+    "title": "The project objective leaves room for descenders on a taller row",
+    "test": "the_project_objective_has_room_below_descenders",
+    "passes": true
+  },
+  {
+    "id": "server-hidden-output",
+    "title": "A single window's hidden terminal output waits for the next tick to draw",
+    "test": "a_server_waits_for_the_tick_to_draw_hidden_output",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "server-wheel-echo",
+    "title": "A wheel notch moves the page even inside the output frame interval",
+    "test": "the_wheel_moves_the_page_even_just_after_a_frame",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "terminal-first-frame",
+    "title": "The terminal presents a server frame only at the expected size",
+    "test": "the_terminal_waits_for_a_real_frame_at_its_size",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "grid-fill-wide-edges",
+    "title": "Filling rows clears both edges of split wide characters just as individual writes do",
+    "test": "filling_a_span_clears_both_wide_edges_like_individual_writes",
+    "milestone": 16,
+    "passes": true
+  },
+  {
+    "id": "icon-coverage-reuse",
+    "milestone": 16,
+    "title": "Reused icon coverage follows new colours, clipping and subpixel positions",
+    "test": "cached_icon_coverage_follows_colour_clipping_and_position",
+    "passes": true
+  },
+  {
+    "id": "panel-fill-coverage",
+    "milestone": 16,
+    "title": "Filling panel interiors in spans preserves individual rounded edge pixels",
+    "test": "solid_panel_interiors_match_the_rounded_edge_calculation",
+    "passes": true
+  },
+  {
+    "id": "broker-quiet-watch",
+    "milestone": 16,
+    "title": "The broker drains its copy of terminal output without waking the workspace",
+    "test": "broker_output_reaches_its_watcher_without_waking_the_workspace",
+    "passes": true
+  },
+  {
+    "id": "server-other-view-output",
+    "milestone": 16,
+    "title": "Output in a terminal visible in another window wakes the workspace immediately",
+    "test": "output_visible_in_only_the_other_window_is_foreground_output",
+    "passes": true
+  },
+  {
+    "id": "server-reattach-focus",
+    "milestone": 16,
+    "title": "Typing in a reopened workspace reaches its front agent while a window opened on a named file keeps editing that file",
+    "test": "a_reopened_agent_and_a_named_file_in_another_window_each_keep_their_keys",
+    "passes": true
+  },
+  {
+    "id": "server-reattach-quit",
+    "milestone": 16,
+    "title": "After the last window disconnects during quit, a new window keeps the edits and asks afresh on quit",
+    "test": "a_new_window_after_a_lost_quit_keeps_the_edits_without_the_question",
+    "passes": true
+  },
+  {
+    "id": "server-reattach-jobs",
+    "milestone": 16,
+    "title": "Losing the last window during quit never grants a later quit permission to stop jobs",
+    "test": "returning_after_a_lost_quit_asks_again_before_stopping_a_job",
+    "passes": true
+  },
+  {
+    "id": "status-wait-keeps-port",
+    "milestone": 16,
+    "title": "A port conflict keeps the port number on the status bar while the language server is busy",
+    "test": "a_port_clash_on_the_bar_keeps_the_port_beside_a_language_server_wait",
+    "passes": true
+  },
+  {
+    "id": "reuse-printing-pane-tiles",
+    "milestone": 16,
+    "title": "A pane printing a new line reuses its other tiles along straight sheet edges with identical pixels",
+    "test": "a_printing_pane_reuses_the_straight_sides_of_its_sheet",
+    "passes": true
   }
 ]

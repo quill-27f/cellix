@@ -181,12 +181,12 @@ fn the_plus_stays_after_an_agents_tab_and_another() {
     );
     // A click on it opens what starts things, dropping from it.
     mouse(&mut app, MouseKind::Left, plus + 1, row.y);
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "a menu");
+    assert!(matches!(app.view.overlay, Overlay::Menu(_)), "a menu");
     let text = screen(&app).text();
     for name in ["Terminal", "Claude Code", "New Worktree"] {
         assert!(text.contains(name), "{name} is offered: {text}");
     }
-    app.overlay = Overlay::None;
+    app.view.overlay = Overlay::None;
 
     // Only when the tabs, each cut to its mark, leave it no room does it give way, to the
     // tab in front alone with its chevron, whose list starts the same things.
@@ -252,8 +252,8 @@ fn names_are_cut_further_before_the_plus_gives_way() {
     }
     // A click on it opens what starts things.
     mouse(&mut app, MouseKind::Left, plus + 1, row.y);
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "a menu");
-    app.overlay = Overlay::None;
+    assert!(matches!(app.view.overlay, Overlay::Menu(_)), "a menu");
+    app.view.overlay = Overlay::None;
     // One that ends points at it.
     app.dock.sessions[2].exited = true;
     let text = screen(&app).text();
@@ -461,7 +461,7 @@ fn three_agents_in_the_tours_narrow_window() {
     assert!(!app.dock.maximize_shows(row), "the button gave way first");
     // A press on it opens what starts things.
     mouse(&mut app, MouseKind::Left, plus_x + 1, row.y);
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "a menu");
+    assert!(matches!(app.view.overlay, Overlay::Menu(_)), "a menu");
 }
 
 /// A tab is as wide as what it paints: its name whole, with no letter cut and no "…" while
@@ -1315,7 +1315,7 @@ fn a_tab_brought_forward_keeps_its_mark_name_and_dot_in_place() {
 fn a_tab_behind_reads_as_behind_in_the_light_theme() {
     use crate::theme::Theme;
     let (dir, mut app) = project((150, 44));
-    app.theme = Theme::named(Some("light"));
+    app.view.theme = Theme::named(Some("light"));
     fs::write(dir.path().join("beta.rs"), "fn main() {}\n").unwrap();
     app.open(&dir.path().join("alpha.txt")).unwrap();
     app.open(&dir.path().join("beta.rs")).unwrap();

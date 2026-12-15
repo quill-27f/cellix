@@ -10,7 +10,7 @@ use cellix_render::Grid;
 use cellix_review::threads::{ADDRESSED, Reply, YOU};
 use tempfile::TempDir;
 
-use super::{App, Choice, Overlay, ThreadHit};
+use super::{App, Choice, ThreadHit};
 
 fn project() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
@@ -147,10 +147,10 @@ fn a_reply_is_deleted_and_the_agent_is_told_what_it_hasnt_had() {
     );
     // Delete asks first, as deleting a comment does.
     app.thread_hit(ThreadHit::DeleteReply(id, 1));
-    assert!(matches!(app.overlay, Overlay::Confirm(_)));
+    assert!(app.asking.is_some());
     assert!(screen(&app).text().contains("Delete this reply?"));
-    app.overlay = Overlay::None;
-    app.choose(Choice::DeleteReply(id, 1));
+    key(&mut app, Key::Char('d'));
+    assert!(app.nothing_over());
     let thread = &saved(&dir)[0];
     assert_eq!(thread.replies.len(), 1);
     assert_eq!(

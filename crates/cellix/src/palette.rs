@@ -1662,9 +1662,17 @@ impl Palette {
         hover: Option<(u16, f32)>,
         (measure, theme): (&dyn Measure, &Theme),
     ) {
+        use cellix_render::{RegionKind, region};
+        let start = grid.painted_so_far();
         let area = self.shown(screen);
-        raised(grid, area, theme);
         let fine = !measure.in_cells();
+        if self.folders.is_some() && fine {
+            // The folder picker can float over several different surfaces.
+            // Let the rounded panel supply its own background at the corners.
+            grid.over_background(|grid| raised(grid, area, theme));
+        } else {
+            raised(grid, area, theme);
+        }
         let from = grid.painted_so_far();
         let caret = self.draw_field(grid, area, measure, theme);
         let drop = if fine { FIELD_DROP } else { 0.0 };
@@ -1690,12 +1698,39 @@ impl Palette {
         for (row, index) in rows.skip(self.top).take(ROWS as usize) {
             let y = area.y + HEADER_ROWS + (row - self.top) as u16;
             let lit = (row == self.selected, pointed == Some(row));
+            let first = grid.painted_so_far();
             self.draw_row(grid, (area, y), (row, *index), lit, measure, theme);
+            let mut state = 0;
+            if lit.0 {
+                state |= region::SELECTED;
+            }
+            if lit.1 {
+                state |= region::HOVER;
+            }
+            grid.tag(
+                first,
+                RegionKind::ListRow,
+                Bounds::cells(
+                    area.x as f32 + 1.,
+                    y as f32,
+                    area.w.saturating_sub(2) as f32,
+                    1.,
+                ),
+                region::key(("palette", index)),
+                state,
+                None,
+            );
         }
         self.draw_thumb(grid, area, theme);
         if fine {
             grid.lift_since(from, LIST_LIFT);
         }
+        grid.tag_since(
+            start,
+            RegionKind::Menu,
+            Bounds::inset(area, 0., 0.),
+            region::key("palette"),
+        );
     }
 
     /// A thumb at the list's edge when there's more than is in view, in the gutter between
@@ -1727,6 +1762,15 @@ impl Palette {
         let left = f32::from(area.right()) - 0.5 - THUMB_WIDE / 2.0;
         let thumb = Bounds::cells(left, top + 0.1, THUMB_WIDE, tall - 0.2);
         grid.panel(thumb, 12, Some(theme.popup_thumb()), None);
+        grid.tag_since(
+            grid.painted_so_far() - 1,
+            cellix_render::RegionKind::ScrollArea {
+                content_rows: self.matches.len().min(u32::MAX as usize) as u32,
+                top: self.top.min(u32::MAX as usize) as u32,
+            },
+            Bounds::cells(f32::from(x), f32::from(area.y + HEADER_ROWS), 1., shown),
+            cellix_render::region::key("palette scroll"),
+        );
     }
 
     /// What the list's one row says when there's nothing in it.
@@ -1779,6 +1823,12 @@ impl Palette {
         grid.fill(inside, base);
         let boxed = Bounds::inset(inside, 0.0, BOX_AIR);
         grid.panel(boxed, 22, Some(base.bg), Some(theme.focus));
+        grid.tag_since(
+            grid.painted_so_far() - 1,
+            cellix_render::RegionKind::Field,
+            boxed,
+            cellix_render::region::key("palette query"),
+        );
         if self.has_icons() {
             grid.small_glyph(
                 area.x as f32 + TEXT_INSET,
@@ -1981,7 +2031,12 @@ impl Palette {
         }
         let (mut x, mut cell) = (area.x as f32 + TEXT_INSET, area.x + 2);
         if let Some((icon, fallback, colour)) = parts.icon {
-            grid.glyph(x, y, icon, colour, fallback, Style { fg: colour, ..base });
+            let style = Style { fg: colour, ..base };
+            if self.folders.is_some() {
+                grid.small_glyph(x, y, icon, colour, fallback, style);
+            } else {
+                grid.glyph(x, y, icon, colour, fallback, style);
+            }
             x += AFTER_ICON;
             cell += 2;
         }
@@ -2488,6 +2543,17 @@ pub fn input_press(line: Rect, field: &Input, x: f32, measure: &dyn Measure) -> 
 /// from measuring the text before it, so it can't drift out of the box or onto the words. A
 /// text longer than the box shows the part the caret is in.
 pub fn input(grid: &mut Grid, line: Rect, field: &Input, measure: &dyn Measure, theme: &Theme) {
+    input_with_air(grid, line, field, measure, theme, cellix_render::FIELD_AIR);
+}
+
+pub(crate) fn input_with_air(
+    grid: &mut Grid,
+    line: Rect,
+    field: &Input,
+    measure: &dyn Measure,
+    theme: &Theme,
+    air: f32,
+) {
     let style = Style {
         fg: theme.text.fg,
         bg: theme.input,
@@ -2500,7 +2566,7 @@ pub fn input(grid: &mut Grid, line: Rect, field: &Input, measure: &dyn Measure, 
     } else {
         theme.field_line()
     };
-    grid.field(line, field.behind, theme.input, border);
+    grid.field_with_air(line, field.behind, theme.input, border, air);
     let shown = input_shown(line, field, measure);
     let (x, y) = (shown.x, line.y);
     let first = line.x + 1;

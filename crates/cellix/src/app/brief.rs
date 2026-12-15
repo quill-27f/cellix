@@ -165,7 +165,7 @@ impl App {
                 match (matches!(hit, Hit::BriefGive(_)), self.give_default()) {
                     (true, Some(default)) => self.give(giving, default.to),
                     _ => {
-                        let (x, y) = self.pointer;
+                        let (x, y) = self.view.pointer;
                         self.show_give_menu((x as u16, y as u16 + 1), giving);
                     }
                 }

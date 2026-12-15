@@ -480,6 +480,14 @@ impl Desktop {
                 );
             });
             ui.separator();
+            #[cfg(unix)]
+            {
+                let mut direct = !self.library.terminal_workspaces;
+                if ui.checkbox(&mut direct, "Draw Cellix directly").changed() {
+                    self.library.terminal_workspaces = !direct;
+                }
+                caption(ui, "Applies when you next open a workspace.");
+            }
             ui.checkbox(
                 &mut self.library.restore,
                 "Restore verified workspaces on launch",

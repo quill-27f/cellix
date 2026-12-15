@@ -86,14 +86,14 @@ impl App {
         // Over the bar, its foot clear of the bar's edge as a menu over the foot's bar is, so
         // the buttons it came from stay in view: dropped under its button it stood over
         // Approve, and a whole row over the bar it floated away from it.
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        let height = Menu::new((x, 0), items.clone(), &*self.measure, screen)
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+        let height = Menu::new((x, 0), items.clone(), &*self.view.measure, screen)
             .area()
             .h;
         let y = top.saturating_sub(height).max(1);
-        let mut menu = Menu::new((x, y), items, &*self.measure, screen);
-        menu.over(f32::from(x), &*self.measure, screen);
-        self.overlay = Overlay::Menu(menu);
+        let mut menu = Menu::new((x, y), items, &*self.view.measure, screen);
+        menu.over(f32::from(x), &*self.view.measure, screen);
+        self.view.overlay = Overlay::Menu(menu);
     }
 
     /// A row for each machine, doing `action` with its name.

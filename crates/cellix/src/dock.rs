@@ -803,8 +803,17 @@ impl Session {
 
     /// Joins a program running under a host of its own.
     pub fn join(name: &str, held: Held, size: (u16, u16), cell: CellPixels) -> io::Result<Self> {
+        Self::join_with(name, held, size, cell, crate::wake::feed())
+    }
+
+    fn join_with(
+        name: &str,
+        held: Held,
+        size: (u16, u16),
+        cell: CellPixels,
+        (feed, output): (crate::wake::Feed, crate::wake::Fed),
+    ) -> io::Result<Self> {
         let writer = Box::new(held.keys()?);
-        let (feed, output) = crate::wake::feed();
         let (done, finished) = crate::wake::channel();
         held.listen(feed, move || {
             let _ = done.send(());
@@ -829,7 +838,13 @@ impl Session {
     /// the host never takes this one's size, and this one follows the program's.
     pub fn watch(name: &str, held: Held) -> io::Result<Self> {
         held.watch()?;
-        let mut session = Self::join(name, held, (80, 24), CellPixels::default())?;
+        let mut session = Self::join_with(
+            name,
+            held,
+            (80, 24),
+            CellPixels::default(),
+            crate::wake::watched_feed(),
+        )?;
         session.watching = true;
         session.replaying = true;
         Ok(session)
@@ -1779,6 +1794,12 @@ impl Session {
             columns: columns as usize,
             lines: rows as usize,
         });
+    }
+
+    /// The columns and rows the program was last given.
+    #[cfg(test)]
+    pub(crate) fn size(&self) -> (u16, u16) {
+        self.size
     }
 
     pub fn resize(&mut self, size: (u16, u16), cell: CellPixels) {
@@ -3965,10 +3986,14 @@ impl Dock {
     /// m2-agents-urgency, 71-sample-changes-row-narrow). With only the tab in front and its
     /// chevron, at the row's end.
     pub fn maximize_button(&self, area: Rect) -> u16 {
+        let (widths, fit) = self.fitted(area);
+        self.maximize_at(self.tabs_start(area) + widths.iter().sum::<u16>(), fit)
+    }
+
+    fn maximize_at(&self, plus: u16, fit: Fit) -> u16 {
         let end = self.tabs_end.get();
-        let plus = self.tabs(area).last().map_or(self.first_tab(area), |t| t.1);
         let after = plus + NEW_WIDTH + MAXIMIZE_GAP;
-        match self.fit(area) {
+        match fit {
             _ if end == 0 => after,
             Fit::Whole => after,
             Fit::Cut => after.min(end.saturating_sub(MAXIMIZE_SHORT)),
@@ -3982,11 +4007,15 @@ impl Dock {
     /// chevron's list. There a double click on a tab still maximizes the pane, and dragging
     /// the pane a little wider brings the button back.
     pub fn maximize_shows(&self, area: Rect) -> bool {
+        self.shows_maximize(area, self.fit(area))
+    }
+
+    fn shows_maximize(&self, area: Rect, fit: Fit) -> bool {
         let end = self.tabs_end.get();
         if end == 0 {
             return true;
         }
-        match self.fit(area) {
+        match fit {
             Fit::Whole => true,
             Fit::Cut => self.cut_keeps_the_button(area),
             // One tab and its chevron: the rest of the row is free.
@@ -4106,8 +4135,11 @@ impl Dock {
 
     /// Every tab where it stands, views and then sessions.
     fn tab_rects(&self, area: Rect) -> Vec<Rect> {
+        self.rects_for(area, self.tab_widths(area))
+    }
+
+    fn rects_for(&self, area: Rect, widths: Vec<u16>) -> Vec<Rect> {
         let mut x = self.tabs_start(area);
-        let widths = self.tab_widths(area);
         let tabs = widths.into_iter().map(|width| {
             let tab = Rect::new(x, area.y, width, 1);
             x += width;
@@ -4329,7 +4361,7 @@ impl Dock {
     /// (`least_at`). None on cells, or for a tab that isn't at its marks.
     fn even_marks(
         &self,
-        area: Rect,
+        rects: &[Rect],
         (faces, cuts, letters): (&[Face], &[bool], Option<usize>),
         measure: &dyn cellix_render::Measure,
     ) -> Vec<Option<f32>> {
@@ -4337,7 +4369,6 @@ impl Dock {
         if measure.in_cells() {
             return slots;
         }
-        let rects = self.tab_rects(area);
         let first = self.first_index();
         let at_marks = |index: usize| {
             let (tab, face) = (rects[index], &faces[index]);
@@ -4391,15 +4422,17 @@ impl Dock {
     ) {
         let row = Rect::new(area.x, area.y, area.w, 1);
         grid.fill(row, theme.tab);
-        let fit = self.fit(area);
+        // Fitting measures every tab. Use the same layout for their marks,
+        // the names, the + and the maximize button throughout this frame.
+        let (widths, fit) = self.fitted(area);
         let hugs = fit == Fit::Cut;
-        let cuts = self.cut_short(area);
+        let front = self.front_index().unwrap_or(0);
+        let cuts: Vec<bool> = (0..widths.len()).map(|i| hugs && i != front).collect();
         let faces = self.faces();
         let views = self.views();
         // As many letters as the name cut shortest shows, which every name cut short shows,
         // so the tabs behind show the same number: what a column's rounding gives one more
         // than another stands as air (the user's choice after 0.11.0's release check, R3).
-        let widths = self.tab_widths(area);
         let letters = (0..faces.len())
             .filter(|index| cuts[*index] && widths[*index] > 0)
             .filter_map(|index| {
@@ -4408,7 +4441,11 @@ impl Dock {
             })
             .min()
             .filter(|letters| *letters >= CUT_LETTERS);
-        let slots = self.even_marks(area, (&faces, &cuts, letters), measure);
+        let rects = self.rects_for(area, widths);
+        let plus = rects
+            .last()
+            .map_or(self.tabs_start(area), |tab| tab.right());
+        let slots = self.even_marks(&rects, (&faces, &cuts, letters), measure);
         let chevron = |grid: &mut Grid, at: (f32, u16), style: Style| {
             let quiet = Style {
                 bold: false,
@@ -4422,11 +4459,13 @@ impl Dock {
         // Where the last tab's ink ends, its × where it keeps room for one, for the +.
         let mut last_ink: Option<f32> = None;
         let run_on = crate::measures::words_run_on(measure);
-        for (index, (face, tab)) in faces.iter().zip(self.tab_rects(area)).enumerate() {
+        for (index, (face, tab)) in faces.iter().zip(rects).enumerate() {
             // Out of room, only the tab in front has columns; the rest are in its list.
             if tab.w == 0 {
                 continue;
             }
+            use cellix_render::{RegionKind, region};
+            let start = grid.painted_so_far();
             let session = index
                 .checked_sub(views.len())
                 .and_then(|at| self.sessions.get(at));
@@ -4450,6 +4489,25 @@ impl Dock {
                 },
                 bg: if on { theme.sidebar.bg } else { theme.tab.bg },
                 ..theme.tab
+            };
+            let describe = |grid: &mut Grid| {
+                let mut state = 0;
+                if hovered {
+                    state |= region::HOVER;
+                }
+                if on {
+                    state |= region::SELECTED;
+                }
+                grid.tag(
+                    start,
+                    RegionKind::Tab {
+                        closable: session.is_some(),
+                    },
+                    cellix_render::Bounds::inset(tab, 0., 0.),
+                    region::key(("side", session.map(|s| s.serial()), &face.text)),
+                    state,
+                    Some(&face.text),
+                );
             };
             let marked = |icon: Icon| {
                 let colour = match session {
@@ -4500,6 +4558,7 @@ impl Dock {
                 }
                 before = Some((tab.right(), ink.filter(|_| quiet).map(|ink| ink.1)));
                 last_ink = ink.map(|ink| ink.1);
+                describe(grid);
                 continue;
             }
             // Where the views are icons, the one showing has a column and no tab to draw.
@@ -4578,19 +4637,20 @@ impl Dock {
                 let at = (parts.close.0, parts.close_cell);
                 grid.glyph_in(at, area.y, (Icon::Close, quiet.fg), "×", quiet);
             }
+            describe(grid);
         }
-        let plus = self.tabs(area).last().map_or(self.first_tab(area), |t| t.1);
         let button = Rect::new(plus, area.y, NEW_WIDTH, 1);
         let on_it = hover.is_some_and(|h| button.contains(h.0, h.1));
         // Out of room, the + gives way: the icons at the top right start the same things.
-        let plus_shows = self.plus_shows(area);
+        let plus_shows = fit != Fit::Front;
         // The plus sign has less ink than a capital. Match the nearby controls.
         let font = cellix_render::Font {
             size: 125,
             ..Default::default()
         };
         let plus_wide = measure.width("+", font);
-        let maximize = self.maximize_button(area);
+        let maximize = self.maximize_at(plus, fit);
+        let shows_maximize = maximized || self.shows_maximize(area, fit);
         // With the button that maximizes the pane right after it, the + stands in the middle
         // of the air from the last tab's ink to that button's: at the start of its columns, it
         // stood 39 px after a tab's × and 34 before the button's ink (0.11.0's release check,
@@ -4598,7 +4658,7 @@ impl Dock {
         let middle = match last_ink {
             Some(ink)
                 if !measure.in_cells()
-                    && (maximized || self.maximize_shows(area))
+                    && shows_maximize
                     && maximize <= plus + NEW_WIDTH + MAXIMIZE_GAP =>
             {
                 let side = square(ACTION_ICON, measure);
@@ -4628,7 +4688,7 @@ impl Dock {
         // In a short row it keeps its place at the end of the pane's part of it, where it
         // gave way with the +: a pane that can't be maximized is stuck at its width.
         let button = Rect::new(maximize, area.y, MAXIMIZE_WIDTH, 1);
-        if maximized || self.maximize_shows(area) {
+        if shows_maximize {
             let on_it = hover.is_some_and(|h| button.contains(h.0, h.1));
             if maximized || on_it {
                 let fill = if maximized {

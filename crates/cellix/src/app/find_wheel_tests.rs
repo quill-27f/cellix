@@ -90,7 +90,7 @@ fn first_shown(grid: &Grid, area: Rect, word: &str) -> Option<u32> {
 
 /// What Find holds, with its bar still up.
 fn query(app: &App) -> String {
-    match &app.overlay {
+    match &app.view.overlay {
         Overlay::Find(find) => find.query.text().to_string(),
         _ => panic!("Find was put away"),
     }
@@ -154,7 +154,7 @@ fn the_wheel_scrolls_a_file_under_find() {
         })
         .expect("the first row");
     let at = x + "row 000 of the file ".len() as u16;
-    assert_eq!(grid.cell(at, y).style.bg, app.theme.current_match());
+    assert_eq!(grid.cell(at, y).style.bg, app.view.theme.current_match());
 
     // Typing goes on into the bar.
     typed(&mut app, "s");
@@ -226,7 +226,7 @@ fn the_wheel_scrolls_review_under_find() {
     });
     app.run(Command::OpenDiff);
     find_key(&mut app);
-    assert!(matches!(&app.overlay, Overlay::Find(find) if find.looked == Looked::Review));
+    assert!(matches!(&app.view.overlay, Overlay::Find(find) if find.looked == Looked::Review));
     typed(&mut app, "needle");
     let area = app.main_area();
     let before = first_shown(&screen(&app), area, "row ").unwrap();
@@ -251,7 +251,7 @@ fn the_wheel_scrolls_review_under_find() {
 #[test]
 fn the_wheel_scrolls_a_pane_list_under_find() {
     let (_dir, mut app) = open("alpha.txt", "first line\n");
-    app.show_sidebar = false;
+    app.view.show_sidebar = false;
     let thread = |id: u32| -> Thread {
         let about = if id.is_multiple_of(4) {
             "needles"
@@ -268,7 +268,7 @@ fn the_wheel_scrolls_a_pane_list_under_find() {
     mouse(&mut app, MouseKind::Left, (panel.x + 3, panel.y));
     mouse(&mut app, MouseKind::Up, (panel.x + 3, panel.y));
     find_key(&mut app);
-    assert!(matches!(&app.overlay, Overlay::Find(find) if find.listed));
+    assert!(matches!(&app.view.overlay, Overlay::Find(find) if find.listed));
     typed(&mut app, "needles");
     let grid = screen(&app);
     assert!(grid.text().contains("1 of 3"), "{}", grid.text());
@@ -307,7 +307,7 @@ fn the_wheel_scrolls_a_terminal_under_find() {
     });
     app.dock.focused = true;
     find_key(&mut app);
-    assert!(matches!(&app.overlay, Overlay::Find(find) if find.pane));
+    assert!(matches!(&app.view.overlay, Overlay::Find(find) if find.pane));
     // Rows 110 to 119; what's typed doesn't start as the rows do, so it isn't read as one.
     typed(&mut app, "w 11");
     let area = app.dock_screen().unwrap();

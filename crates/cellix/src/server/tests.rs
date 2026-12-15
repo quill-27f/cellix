@@ -1,0 +1,828 @@
+//! The server's work with clients in the same process, through the real codec (`Pipe`).
+
+use super::*;
+use cellix_wire::{ClientConn, Display, Pipe};
+
+fn hello(major: u16, runtime: Option<&str>, size: (u16, u16)) -> ClientMsg {
+    ClientMsg::Hello(Hello {
+        major,
+        minor: cellix_wire::MINOR,
+        version: "test".into(),
+        client: ClientKind::Test,
+        runtime: runtime.map(str::to_string),
+        display: Display {
+            cols: size.0,
+            rows: size.1,
+            ..Display::default()
+        },
+        caps: Caps {
+            regions: true,
+            ..Caps::default()
+        },
+    })
+}
+
+fn core() -> (tempfile::TempDir, Core) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+    let app = App::new(root, (80, 24));
+    (dir, Core::new(app, None))
+}
+
+/// A client of `core` at `size`, attached.
+fn attach(core: &mut Core, size: (u16, u16)) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    client.send(&hello(cellix_wire::MAJOR, None, size)).unwrap();
+    core.connect(server).unwrap();
+    client
+}
+
+/// What a client holds, from what came to it.
+#[derive(Default)]
+struct Held {
+    mirror: grid::Mirror,
+    base: u64,
+    bitmaps: ledger::Held,
+    frames: usize,
+    said: Vec<ServerMsg>,
+}
+
+impl Held {
+    /// Takes everything that came, applying frames, and acknowledging them if `ack`.
+    fn take(&mut self, conn: &mut ClientConn, ack: bool) {
+        while let Some(msg) = conn.try_recv() {
+            match msg {
+                ServerMsg::Frame(frame) => {
+                    self.base = frame.base;
+                    let seq = self.mirror.apply(frame, &self.bitmaps).unwrap();
+                    self.frames += 1;
+                    if ack {
+                        conn.send(&ClientMsg::Ack { seq }).unwrap();
+                    }
+                }
+                ServerMsg::Bitmap(head) => self.bitmaps.take(head).unwrap(),
+                ServerMsg::ForgetBitmaps(ids) => self.bitmaps.forget(&ids),
+                other => self.said.push(other),
+            }
+        }
+    }
+}
+
+fn text_of(grid: &Grid) -> String {
+    (0..grid.height())
+        .map(|y| {
+            (0..grid.width())
+                .map(|x| grid.cell(x, y).symbol.as_str().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A client is welcomed with the server's identity and the workspace's display settings,
+/// and its grid is the one the server drew for its view, field for field.
+#[test]
+fn a_client_is_welcomed_and_holds_the_grid_drawn_for_it() {
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (90, 30));
+    core.step(Instant::now());
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    let Some(ServerMsg::Welcome(welcome)) = held.said.first() else {
+        panic!("welcomed first: {:?}", held.said);
+    };
+    assert_eq!(welcome.runtime, core.runtime());
+    assert_eq!(welcome.major, cellix_wire::MAJOR);
+    assert!(
+        matches!(held.said.get(1), Some(ServerMsg::Display(d)) if d.interface_size.is_some()),
+        "the display settings right after: {:?}",
+        held.said
+    );
+    assert!(held.said.iter().any(|m| matches!(m, ServerMsg::Summary(_))));
+    let view = welcome.view;
+    let mut drawn = Grid::new(1, 1, cellix_render::Style::default());
+    core.app_mut().draw_view(view, &mut drawn);
+    assert_eq!(held.mirror.grid(), &drawn);
+    assert_eq!((drawn.width(), drawn.height()), (90, 30));
+}
+
+#[test]
+fn only_a_client_asking_for_regions_gets_them() {
+    let (_dir, mut core) = core();
+    let mut rich = attach(&mut core, (100, 35));
+    let (server, mut terminal) = Pipe::pair();
+    let mut plain = hello(cellix_wire::MAJOR, None, (100, 35));
+    let ClientMsg::Hello(h) = &mut plain else {
+        unreachable!()
+    };
+    h.caps.regions = false;
+    terminal.send(&plain).unwrap();
+    core.connect(server).unwrap();
+    core.step(Instant::now());
+    let mut a = Held::default();
+    let mut b = Held::default();
+    a.take(&mut rich, true);
+    b.take(&mut terminal, true);
+    assert!(a.frames > 0 && b.frames > 0);
+    assert!(!a.mirror.grid().regions().is_empty());
+    assert!(b.mirror.grid().regions().is_empty());
+    assert_eq!(text_of(a.mirror.grid()), text_of(b.mirror.grid()));
+}
+
+/// A key a client sends reaches the workspace, and its echo comes back as a frame at once.
+#[test]
+fn a_key_from_a_client_comes_back_in_its_next_frame() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let path = root.join("notes.txt");
+    core.app_mut().open(&path).unwrap();
+    core.app_mut().keep_keys_in_file();
+    let mut client = attach(&mut core, (80, 24));
+    let now = Instant::now();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    for c in "zq".chars() {
+        let key = cellix_wire::Input::Key {
+            key: cellix_wire::Key::Char(c),
+            mods: cellix_wire::Mods::default(),
+            repeat: false,
+        };
+        client.send(&ClientMsg::Input(key)).unwrap();
+    }
+    // Within the pace's gap: a key's echo doesn't wait for it.
+    core.step(now + Duration::from_millis(1));
+    held.take(&mut client, true);
+    assert!(
+        text_of(held.mirror.grid()).contains("zqone"),
+        "{}",
+        text_of(held.mirror.grid())
+    );
+    assert!(core.app().desktop_work().2, "unsaved");
+}
+
+#[test]
+fn the_wheel_moves_the_page_even_just_after_a_frame() {
+    let (dir, mut core) = core();
+    let path = dunce::canonicalize(dir.path()).unwrap().join("notes.txt");
+    let rows = (1..=90)
+        .map(|n| format!("Evidence line {n:02}\n"))
+        .collect::<String>();
+    std::fs::write(&path, rows).unwrap();
+    core.app_mut().open(&path).unwrap();
+    let mut client = attach(&mut core, (100, 30));
+    let now = Instant::now();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    let first = text_of(held.mirror.grid());
+    assert!(first.contains("Evidence line 01"), "{first}");
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+            kind: cellix_wire::MouseKind::ScrollDown,
+            x: 50.0,
+            y: 12.0,
+            mods: Default::default(),
+        }))
+        .unwrap();
+    core.step(now + Duration::from_millis(1));
+    held.take(&mut client, true);
+    let scrolled = text_of(held.mirror.grid());
+    assert!(!scrolled.contains("Evidence line 01"), "{scrolled}");
+    assert!(scrolled.contains("Evidence line 05"), "{scrolled}");
+}
+
+/// No more than three frames go unacknowledged: while three are out the client is only
+/// marked as wanting one, and when an ack comes the state as it is then is drawn.
+#[test]
+fn no_more_than_three_frames_go_unacknowledged() {
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    for n in 0..8 {
+        core.app_mut().say(format!("word {n}"));
+        core.step(now);
+        now += TICK;
+        held.take(&mut client, false);
+    }
+    assert_eq!(held.frames, 3, "three out, none acknowledged");
+    client
+        .send(&ClientMsg::Ack {
+            seq: held.mirror.seq(),
+        })
+        .unwrap();
+    core.step(now);
+    held.take(&mut client, false);
+    assert_eq!(held.frames, 4, "one more, of the state as it is now");
+    assert!(text_of(held.mirror.grid()).contains("word 7"));
+}
+
+/// A workspace where nothing happens sends nothing: no frame, no summary.
+#[test]
+fn an_idle_workspace_sends_nothing() {
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut now = Instant::now();
+    let mut held = Held::default();
+    for _ in 0..4 {
+        core.step(now);
+        held.take(&mut client, true);
+        now += TICK * 3;
+    }
+    let (frames, said) = (held.frames, held.said.len());
+    for _ in 0..6 {
+        now += TICK + FRAME_GAP;
+        core.step(now);
+        held.take(&mut client, true);
+    }
+    assert_eq!(held.frames, frames, "no frame");
+    assert_eq!(
+        held.said.len(),
+        said,
+        "nothing said: {:?}",
+        &held.said[said..]
+    );
+}
+
+/// A client of another major, or asking for another server's identity, is refused and
+/// told why; it may still ask the server to step down, which keeps the unsaved edits.
+#[test]
+fn a_refused_client_may_still_ask_the_server_to_step_down() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let path = root.join("notes.txt");
+    core.app_mut().open(&path).unwrap();
+    core.app_mut().keep_keys_in_file();
+    core.app_mut()
+        .handle(Event::Key(cellix_input::KeyEvent::plain(
+            cellix_input::Key::Char('x'),
+        )));
+    let mut other = attach(&mut core, (80, 24));
+    core.step(Instant::now());
+    let mut seen = Held::default();
+    seen.take(&mut other, true);
+
+    let (server, mut wrong) = Pipe::pair();
+    wrong
+        .send(&hello(cellix_wire::MAJOR, Some(&"f".repeat(32)), (80, 24)))
+        .unwrap();
+    core.connect(server).unwrap();
+    let Some(ServerMsg::Refused(refused)) = wrong.try_recv() else {
+        panic!("refused");
+    };
+    assert_eq!(refused.reason, RefuseReason::WrongRuntime);
+
+    let (server, mut newer) = Pipe::pair();
+    newer
+        .send(&hello(cellix_wire::MAJOR + 1, None, (80, 24)))
+        .unwrap();
+    core.connect(server).unwrap();
+    let Some(ServerMsg::Refused(refused)) = newer.try_recv() else {
+        panic!("refused");
+    };
+    assert_eq!(refused.reason, RefuseReason::TooNew);
+    assert_eq!(refused.major, cellix_wire::MAJOR);
+    newer
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+        })
+        .unwrap();
+    let step = core.step(Instant::now());
+    assert!(step.ended);
+    seen.take(&mut other, true);
+    assert!(
+        seen.said.iter().any(|m| matches!(
+            m,
+            ServerMsg::Bye {
+                reason: ByeReason::Upgrading
+            }
+        )),
+        "the other client is told: {:?}",
+        seen.said
+    );
+    // What the next server reads: the edit, unsaved.
+    let state = crate::hold::folder_of(&root).join("state.json");
+    let kept = std::fs::read_to_string(state).unwrap();
+    assert!(kept.contains("xone"), "{kept}");
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs in a shell")]
+fn a_reopened_agent_and_a_named_file_in_another_window_each_keep_their_keys() {
+    #[cfg(unix)]
+    {
+        let (dir, mut core) = core();
+        let path = dunce::canonicalize(dir.path()).unwrap().join("notes.txt");
+        core.app_mut().open(&path).unwrap();
+        core.app_mut().start_stand_in("Claude Code", "exec cat");
+        // The last window was editing the file with the agent still in front.
+        core.app_mut().dock_for_test().focused = false;
+        let mut prompt = attach(&mut core, (120, 35));
+        let front = ClientMsg::Chrome(cellix_wire::Chrome {
+            front: true,
+            ..Default::default()
+        });
+        let typed = |text: &str| ClientMsg::Input(cellix_wire::Input::Text(text.into()));
+        prompt.send(&front).unwrap();
+        prompt.send(&typed("go on")).unwrap();
+        let now = Instant::now();
+        core.step(now);
+        assert_eq!(core.app().active_text().as_deref(), Some("one\n"));
+        assert!(core.app().session_with_keys().is_some());
+
+        let mut file = attach(&mut core, (100, 30));
+        file.send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+        file.send(&front).unwrap();
+        file.send(&typed("edit")).unwrap();
+        core.step(now + FRAME_GAP);
+        assert_eq!(core.app().active_text().as_deref(), Some("editone\n"));
+        prompt.send(&typed(" please")).unwrap();
+        core.step(now + FRAME_GAP * 2);
+        assert_eq!(core.app().active_text().as_deref(), Some("editone\n"));
+        let mut held = Held::default();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            core.step(Instant::now());
+            held.take(&mut prompt, true);
+            let text = text_of(held.mirror.grid());
+            if text.contains("go on please") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "agent did not hear both inputs: {text}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// A client that goes lets go of its view; the server and the workspace stay.
+#[test]
+fn a_client_that_goes_leaves_the_workspace_as_it_was() {
+    let (_dir, mut core) = core();
+    let client = attach(&mut core, (80, 24));
+    core.step(Instant::now());
+    assert_eq!(core.clients(), 1);
+    drop(client);
+    let step = core.step(Instant::now());
+    assert_eq!(core.clients(), 0);
+    assert!(!step.ended);
+}
+
+fn ctrl(c: char, shift: bool) -> ClientMsg {
+    ClientMsg::Input(cellix_wire::Input::Key {
+        key: cellix_wire::Key::Char(c),
+        mods: cellix_wire::Mods {
+            ctrl: true,
+            shift,
+            ..Default::default()
+        },
+        repeat: false,
+    })
+}
+
+#[test]
+fn a_new_window_after_a_lost_quit_keeps_the_edits_without_the_question() {
+    for quit in [
+        ctrl('q', false),
+        ClientMsg::Command(WireCommand::RequestQuit),
+    ] {
+        let (_dir, mut core) = core();
+        let mut first = attach(&mut core, (100, 30));
+        let now = Instant::now();
+        first
+            .send(&ClientMsg::Command(WireCommand::OpenFile(
+                "notes.txt".into(),
+            )))
+            .unwrap();
+        first
+            .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+            .unwrap();
+        first.send(&quit).unwrap();
+        core.step(now);
+        let mut held = Held::default();
+        held.take(&mut first, true);
+        assert!(text_of(held.mirror.grid()).contains("Save changes"));
+        drop(first);
+        core.step(now + FRAME_GAP);
+        assert_eq!(core.clients(), 0);
+
+        let mut next = attach(&mut core, (100, 30));
+        let mut held = Held::default();
+        core.step(now + FRAME_GAP * 2);
+        held.take(&mut next, true);
+        let text = text_of(held.mirror.grid());
+        assert!(!text.contains("Save changes"), "{text}");
+        assert!(text.contains("abcone"), "{text}");
+        next.send(&ctrl('q', false)).unwrap();
+        core.step(now + FRAME_GAP * 3);
+        held.take(&mut next, true);
+        assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    }
+}
+
+#[test]
+fn quitting_one_of_two_clients_leaves_the_other_editing_the_same_file() {
+    for quit in [
+        ctrl('q', false),
+        ClientMsg::Command(WireCommand::RequestQuit),
+        ClientMsg::Input(cellix_wire::Input::Text("File: Quit\n".into())),
+    ] {
+        let (_dir, mut core) = core();
+        let mut a = attach(&mut core, (80, 24));
+        let mut b = attach(&mut core, (112, 38));
+        let mut left = Held::default();
+        let mut right = Held::default();
+        let now = Instant::now();
+        a.send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+        a.send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+            .unwrap();
+        core.step(now);
+        left.take(&mut a, true);
+        right.take(&mut b, true);
+        for (held, size) in [(&left, (80, 24)), (&right, (112, 38))] {
+            let grid = held.mirror.grid();
+            assert_eq!((grid.width(), grid.height()), size);
+            assert!(text_of(grid).contains("abcone"), "{}", text_of(grid));
+        }
+        if matches!(quit, ClientMsg::Input(cellix_wire::Input::Text(_))) {
+            a.send(&ctrl('p', true)).unwrap();
+            core.step(now + FRAME_GAP);
+            left.take(&mut a, true);
+            right.take(&mut b, true);
+            let open = |h: &Held| {
+                h.said
+                    .iter()
+                    .any(|m| matches!(m, ServerMsg::View(f) if f.overlay_open))
+            };
+            assert!(open(&left));
+            assert!(!open(&right));
+        }
+        a.send(&quit).unwrap();
+        assert!(!core.step(now + FRAME_GAP * 2).ended);
+        left.take(&mut a, true);
+        right.take(&mut b, true);
+        let kept = |h: &Held| {
+            h.said
+                .iter()
+                .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept))
+        };
+        assert!(kept(&left), "{quit:?} should release the first window");
+        assert!(!kept(&right));
+        assert!(!core.app().asking());
+        drop(a);
+        core.step(now + FRAME_GAP * 3);
+        assert_eq!(core.clients(), 1);
+        b.send(&ClientMsg::Input(cellix_wire::Input::Text("z".into())))
+            .unwrap();
+        core.step(now + FRAME_GAP * 4);
+        right.take(&mut b, true);
+        assert!(text_of(right.mirror.grid()).contains("abczone"));
+        b.send(&ctrl('q', false)).unwrap();
+        assert!(!core.step(now + FRAME_GAP * 5).ended);
+        assert!(
+            core.app().asking(),
+            "the last client must still answer the save question"
+        );
+    }
+}
+
+#[test]
+fn a_redraw_restarts_only_the_client_that_requested_it() {
+    let (_dir, mut core) = core();
+    let mut a = attach(&mut core, (80, 24));
+    let mut b = attach(&mut core, (128, 40));
+    let mut left = Held::default();
+    let mut right = Held::default();
+    let now = Instant::now();
+    core.step(now);
+    left.take(&mut a, false);
+    right.take(&mut b, true);
+    let first = left.mirror.grid().clone();
+    a.send(&ClientMsg::Redraw).unwrap();
+    core.step(now + FRAME_GAP);
+    left.take(&mut a, true);
+    right.take(&mut b, true);
+    assert_eq!(left.frames, 2);
+    assert_eq!(left.base, 0);
+    assert_eq!(left.mirror.grid(), &first);
+    assert_eq!(right.frames, 1);
+    a.send(&ClientMsg::Resize(Display {
+        cols: 99,
+        rows: 28,
+        ..Display::default()
+    }))
+    .unwrap();
+    core.step(now + FRAME_GAP * 2);
+    left.take(&mut a, true);
+    right.take(&mut b, true);
+    assert_eq!(left.mirror.grid().width(), 99);
+    assert_eq!(right.mirror.grid().width(), 128);
+    a.send(&ClientMsg::Command(WireCommand::Detach)).unwrap();
+    assert!(!core.step(now + FRAME_GAP * 3).ended);
+    assert_eq!(core.clients(), 1);
+}
+
+#[test]
+fn the_age_of_an_inbox_item_alone_sends_no_summary() {
+    use crate::inbox::{Kind, Target, Waiting};
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let now = Instant::now();
+    core.app_mut().inbox.note(Waiting {
+        kind: Kind::TestFailed,
+        key: "test-result".to_owned(),
+        title: "Test failed".to_owned(),
+        detail: String::new(),
+        since: now,
+        target: Target::Tests,
+    });
+    let mut held = Held::default();
+    core.step(now);
+    held.take(&mut client, true);
+    assert!(
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Summary(s) if s.inbox.len() == 1))
+    );
+    held.said.clear();
+    core.step(now + TICK);
+    held.take(&mut client, true);
+    assert!(
+        !held.said.iter().any(|m| matches!(m, ServerMsg::Summary(_))),
+        "only time passed"
+    );
+    client
+        .send(&ClientMsg::Command(WireCommand::Dismiss(
+            "test-result".to_owned(),
+        )))
+        .unwrap();
+    core.step(now + TICK * 2);
+    held.take(&mut client, true);
+    assert!(
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Summary(s) if s.inbox.is_empty()))
+    );
+}
+
+#[test]
+fn the_last_client_receives_the_quit_result_before_goodbye() {
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let now = Instant::now();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut client, true);
+    held.said.clear();
+    client
+        .send(&ClientMsg::Command(WireCommand::RequestQuit))
+        .unwrap();
+    assert!(core.step(now + FRAME_GAP).ended);
+    held.take(&mut client, false);
+    assert!(
+        matches!(held.said.as_slice(), [ServerMsg::Summary(s), ServerMsg::Bye {reason: ByeReason::Stopped}] if s.quit.result == QuitResult::Stopped)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unattended_workspace_rests_language_servers_until_a_client_returns() {
+    let (dir, mut core) = core();
+    let path = dir.path().join("Main.java");
+    std::fs::write(&path, "class Main {}\n").unwrap();
+    core.app_mut().settings.language_servers.insert(
+        "Java".into(),
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "echo $$ >> starts; exec cat >/dev/null".into(),
+        ],
+    );
+    let started = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let starts = std::fs::read_to_string(dir.path().join("starts")).unwrap_or_default();
+            if starts.lines().count() == count {
+                return starts.lines().last().unwrap().parse::<i32>().unwrap();
+            }
+            assert!(Instant::now() < deadline, "language server start {count}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut client = attach(&mut core, (80, 24));
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "Main.java".into(),
+        )))
+        .unwrap();
+    core.step(Instant::now());
+    let first = started(1);
+    drop(client);
+    let now = Instant::now();
+    core.step(now);
+    core.step(now + REST_AFTER - TICK);
+    // SAFETY: signal zero only checks the child process the test started.
+    assert_eq!(unsafe { libc::kill(first, 0) }, 0);
+    core.step(now + REST_AFTER);
+    // SAFETY: the same existence check after the client was dropped and reaped.
+    assert_ne!(unsafe { libc::kill(first, 0) }, 0);
+    let _next = attach(&mut core, (96, 28));
+    assert_ne!(started(2), first);
+}
+
+/// A press in Desktop's comment card, over SSH, asks only its own client.
+#[test]
+fn a_clipboard_picture_belongs_to_one_view_and_one_request() {
+    use cellix_wire as wire;
+    let (dir, mut core) = core();
+    let (server, mut window) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(wire::MAJOR, None, (150, 40)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.caps.clipboard_read = true;
+    greeting.display.link = wire::Link::Remote;
+    greeting.display.cell = Some((10, 20));
+    greeting.display.tier = wire::Tier::Desktop;
+    window.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    let mut other = attach(&mut core, (100, 30));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    let mut advance = |core: &mut Core, client: &mut ClientConn, held: &mut Held| {
+        now += FRAME_GAP;
+        core.step(now);
+        held.take(client, true);
+    };
+    window
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    window
+        .send(&ClientMsg::Command(WireCommand::Run(
+            "Comments: Add Comment".into(),
+        )))
+        .unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let at = |grid: &Grid, words: &str| {
+        (0..grid.height())
+            .find_map(|y| {
+                let line = grid.row_text(y);
+                line.find(words)
+                    .map(|pos| (line[..pos].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{words} missing from {}", grid.text()))
+    };
+    let click = |x: u16, y: u16| {
+        ClientMsg::Input(wire::Input::Mouse {
+            kind: wire::MouseKind::Left,
+            x: f32::from(x),
+            y: f32::from(y) + 0.5,
+            mods: wire::Mods::default(),
+        })
+    };
+    let (_, hint) = at(held.mirror.grid(), "Enter sends.");
+    let row = hint - 1;
+    let grid = held.mirror.grid();
+    let x = (0..grid.width())
+        .find(|&x| grid.cell(x, row).symbol == "▣")
+        .unwrap();
+    window.send(&click(x, row)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let (x, y) = at(held.mirror.grid(), "Paste from");
+    window.send(&click(x + 2, y)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let id = held
+        .said
+        .iter()
+        .find_map(|msg| match msg {
+            ServerMsg::ReadClipboard { id } => Some(*id),
+            _ => None,
+        })
+        .expect("a clipboard read for the pressed item");
+    assert!(
+        !std::iter::from_fn(|| other.try_recv())
+            .any(|msg| matches!(msg, ServerMsg::ReadClipboard { .. }))
+    );
+    let path = dir.path().join("picture.png");
+    image::RgbaImage::from_pixel(5, 5, image::Rgba([90, 120, 150, 255]))
+        .save(&path)
+        .unwrap();
+    let png = std::fs::read(path).unwrap();
+    let reply = |id| ClientMsg::ClipboardAnswer {
+        id,
+        picture: Some(wire::Picture {
+            mime: "image/png".into(),
+            bytes: png.clone(),
+        }),
+    };
+    let kept = dir.path().join(".cellix/pasted");
+    other.send(&reply(id)).unwrap();
+    window.send(&reply(id + 1)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    assert!(!kept.exists());
+    window.send(&reply(id)).unwrap();
+    window.send(&reply(id)).unwrap();
+    advance(&mut core, &mut window, &mut held);
+    let files: Vec<_> = std::fs::read_dir(kept)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "png"))
+        .collect();
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), png);
+}
+
+#[test]
+fn desktop_compass_opens_all_projects_in_just_its_own_view() {
+    let (_dir, mut core) = core();
+    let (server, mut window) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (150, 40)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.display.tier = cellix_wire::Tier::Desktop;
+    window.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    let mut other = attach(&mut core, (100, 30));
+    let mut desktop = Held::default();
+    let mut terminal = Held::default();
+    let mut now = Instant::now();
+    for open in [true, false, true, false] {
+        desktop.said.clear();
+        window
+            .send(&ClientMsg::Command(WireCommand::ShowCompass(open)))
+            .unwrap();
+        now += Duration::from_secs(1);
+        core.step(now);
+        desktop.take(&mut window, true);
+        terminal.take(&mut other, true);
+        let text = desktop.mirror.grid().text();
+        assert_eq!(text.contains("All projects"), open, "{text}");
+        assert!(
+            desktop
+                .said
+                .iter()
+                .any(|m| matches!(m,ServerMsg::Summary(s) if s.compass==open))
+        );
+        assert!(!terminal.mirror.grid().text().contains("All projects"));
+        assert!(terminal.mirror.grid().text().contains("notes.txt"));
+    }
+}
+
+#[test]
+fn only_the_desktop_requesting_a_browser_gets_its_page() {
+    let (_dir, mut core) = core();
+    let mut terminal = attach(&mut core, (100, 30));
+    let (server, mut desktop) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.caps.browser = true;
+    desktop.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    desktop
+        .send(&ClientMsg::Command(WireCommand::Run(
+            "View: Show Browser".into(),
+        )))
+        .unwrap();
+    let now = Instant::now();
+    core.step(now);
+    let mut window = Held::default();
+    let mut other = Held::default();
+    window.take(&mut desktop, true);
+    other.take(&mut terminal, true);
+    assert!(window.said.contains(&ServerMsg::Browser {
+        url: "about:blank".into(),
+        driver: None
+    }));
+    assert!(
+        !other
+            .said
+            .iter()
+            .any(|message| matches!(message, ServerMsg::Browser { .. }))
+    );
+    desktop
+        .send(&ClientMsg::Command(WireCommand::BrowserTaken(true)))
+        .unwrap();
+    core.step(now + FRAME_GAP);
+    let id = core.clients.iter().find(|c| c.caps.browser).unwrap().view;
+    core.app
+        .with_view(id, |app| assert!(app.view.browser_taken));
+    let id = core.clients.iter().find(|c| !c.caps.browser).unwrap().view;
+    core.app
+        .with_view(id, |app| assert!(!app.view.browser_taken));
+}

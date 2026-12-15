@@ -34,6 +34,12 @@ pub enum Purpose {
         keepalive: Option<u8>,
     },
     Folders,
+    /// A workspace spoken to over the protocol (`cellix attach --stdio`): an exec channel
+    /// with no terminal, so the stream is clean binary.
+    Stream {
+        keepalive: u8,
+        automatic: bool,
+    },
 }
 
 // All dynamic values are positional parameters. Detect the installed Vitrine's
@@ -169,6 +175,10 @@ fn transport_via(
         ),
         Purpose::Shell { keepalive } => ("shell", keepalive, false),
         Purpose::Folders => ("folders", None, true),
+        Purpose::Stream {
+            keepalive,
+            automatic,
+        } => ("attach", Some(keepalive), automatic),
     };
     let login = crate::credentials::SshLogin::saved(alias, guest);
     let destination = login.as_ref().map(|login| login.destination(alias));
@@ -195,7 +205,11 @@ fn transport_via(
     if matches!(purpose, Purpose::Folders) {
         cmd.args(["-T", "-o", "ConnectTimeout=8"]);
     } else {
-        cmd.arg("-tt");
+        cmd.arg(if matches!(purpose, Purpose::Stream { .. }) {
+            "-T"
+        } else {
+            "-tt"
+        });
         if let Some(seconds) = keepalive {
             cmd.args([
                 "-o",
@@ -234,15 +248,30 @@ pub fn remote_path(directory: &str) -> String {
 }
 
 pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
+    Some(install_command(&arguments(mode, theme, directory)?, ""))
+}
+
+pub fn legacy_command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
+    let args = arguments(mode, theme, directory)?;
+    Some(format!(
+        r#"help=$(cellix --help </dev/null 2>/dev/null) || exit 78
+case "$help" in
+    *'--desktop-attach '*) export CELLIX_DESKTOP_PIXELS=1; exec cellix {args} ;;
+    *) exit 78 ;;
+esac"#
+    ))
+}
+
+fn arguments(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
     if directory.trim().is_empty() || directory.chars().any(char::is_control) {
         return None;
     }
-    Some(install_command(&arguments(mode, theme, directory), ""))
-}
-
-fn arguments(mode: &[&str], theme: &str, directory: &str) -> String {
     let flags = mode.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
-    format!("{flags} {} {}", quote(theme), remote_path(directory))
+    Some(format!(
+        "{flags} {} {}",
+        quote(theme),
+        remote_path(directory)
+    ))
 }
 
 // After the list's start, name the home folder as the CLI names a workspace's
@@ -271,11 +300,21 @@ pub fn sessions_command(folders: &[String]) -> String {
     install_command("--desktop-sessions", &frames)
 }
 
+// Keep the signed-in guest's single command inside the line editor's limit.
+// Strip comments from our two constant programs before inserting any arguments.
+fn program(source: &str) -> String {
+    source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#') || line.trim() == "# console launch")
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn install_command(arguments: &str, console: &str) -> String {
     let script = quote(&format!(
         "export CELLIX_DESKTOP_PIXELS={}\n{}",
         u8::from(cfg!(unix)),
-        INSTALL.replace("# console launch", console)
+        program(INSTALL).replace("# console launch", console)
     ));
     let version = quote(env!("CARGO_PKG_VERSION"));
     format!("exec sh -c {script} cellix-desktop {version} {arguments}")
@@ -289,16 +328,16 @@ pub fn console_line(theme: &str, directory: &str, picker: bool, challenge: &str)
     } else {
         "--desktop"
     };
-    let direct = command(&[mode], theme, directory)?;
+    let args = arguments(&[mode], theme, directory)?;
     // Only the interactive console has to carry several PTYs. Preserve the
     // normal single-client launch on minimal guests and for very long paths.
     let launch = format!(
         "if [ -t 0 ] && python3 -Ic 'import pty, termios, os; os.set_blocking' 2>/dev/null; then exec python3 -Ic {} {} \"$@\"; fi",
-        quote(include_str!("terminal/console.py")),
+        quote(&program(include_str!("terminal/console.py"))),
         quote(challenge)
     );
-    let script = install_command(&arguments(&[mode], theme, directory), &launch);
-    pack(&script).or_else(|| pack(&direct))
+    let script = install_command(&args, &launch);
+    pack(&script).or_else(|| pack(&install_command(&args, "")))
 }
 
 fn pack(script: &str) -> Option<String> {
@@ -315,6 +354,14 @@ fn pack(script: &str) -> Option<String> {
 // and digest to the matching version and architecture. Unpack only the binary
 // to a fresh private directory on the destination filesystem, then rename it.
 // Concurrent clients may download the same release but never see half a file.
+pub const NEEDS_TERMINAL: i32 = 79;
+pub const LOCAL_PROBE: &str = r#"
+case "$("$1" --help </dev/null 2>/dev/null)" in
+  *"attach --stdio"*) exec "$@" ;;
+  *) exit 79 ;;
+esac
+"#;
+
 const INSTALL: &str = r#"
 fail() {
     printf '\033]777;cellix;1;%s\033\\' "$1"
@@ -323,10 +370,19 @@ fail() {
 version=$1
 shift
 mode=$1
+# Over the protocol stdout carries nothing but its frames: everything said on the way, an
+# install's progress and a failure's report included, goes to stderr, and the CLI is given
+# stdout back as it starts.
+if [ "$mode" = attach ]; then
+    exec 3>&1 1>&2
+fi
 matches() {
     [ "$("$1" --version 2>/dev/null)" = "cellix $version" ] || return 1
     help=$("$1" --help 2>/dev/null) || return 1
     printf '%s\n' "$help" | grep -F -- '--desktop-attach ' >/dev/null || return 1
+    if [ "$mode" = attach ]; then
+        printf '%s\n' "$help" | grep -F -- 'attach --stdio' >/dev/null || return 1
+    fi
     # An old CLI treats an unknown flag as a path and opens the editor.
     if [ "$mode" = --desktop-sessions ] || [ "$mode" = --desktop-pick ]; then
         printf '%s\n' "$help" | grep -F -- "$mode" >/dev/null || return 1
@@ -337,8 +393,21 @@ launch() {
         printf '\000cellix-sessions-v1\000'
     fi
     # console launch
+    if [ "$mode" = attach ]; then
+        exec "$@" 1>&3 3>&-
+    fi
     exec "$@"
 }
+# An existing desktop-capable command on PATH may be the only one this
+# account can run. Check before sending it any new flags. A PTY launch must
+# probe again since this is a fresh SSH connection.
+if [ "$mode" = attach ] && command -v cellix >/dev/null 2>&1; then
+    help=$(cellix --help </dev/null 2>/dev/null) || help=
+    case "$help" in
+        *'attach --stdio'*) ;;
+        *'--desktop-attach '*) exit 79 ;;
+    esac
+fi
 if command -v cellix >/dev/null 2>&1 && matches cellix; then
     launch cellix "$@"
 fi
@@ -695,6 +764,39 @@ printf '<%s>' "$@"
                 .output()
                 .unwrap()
         }
+    }
+    #[test]
+    fn ssh_probes_an_older_cli_before_starting_it_on_a_terminal() {
+        let f = Fixture::new();
+        executable(
+            f.root.path(),
+            "cellix",
+            r#"case "$1" in
+            --help) echo "cellix --desktop-attach TOKEN dark|light|auto FOLDER" ;;
+            --desktop-attach) printf '%s\n' "$@" ;;
+            *) exit 95 ;;
+        esac"#,
+        );
+        let probe = command(
+            &["attach", "--stdio", "--runtime", TOKEN, "--theme"],
+            "dark",
+            "~/a b",
+        )
+        .unwrap();
+        let out = f.run_line(&probe);
+        assert!(out.stdout.is_empty());
+        assert_eq!(out.status.code(), Some(NEEDS_TERMINAL));
+        let pty = legacy_command(&["--desktop-attach", TOKEN], "dark", "~/a b").unwrap();
+        let out = f.run_line(&pty);
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!(
+                "--desktop-attach\n{TOKEN}\ndark\n{}/a b\n",
+                f.home.display()
+            )
+        );
+        assert!(!f.root.path().join("requests").exists());
     }
 
     #[test]

@@ -180,6 +180,10 @@ Usage: cellix [--wait] [files]
   cellix --desktop-pick dark|light|auto FOLDER
   cellix --desktop-attach TOKEN dark|light|auto FOLDER
   cellix --desktop-sessions List live workspace folders and broker identities as JSON
+  cellix attach --stdio [--armor] [--runtime TOKEN] [--theme dark|light|auto] FOLDER
+                            Relay workspace frames over stdin and stdout. With --runtime
+                            only an existing server with that identity can answer.
+  cellix serve FOLDER       The folder's workspace server, as clients start it
 
   cellix ls                 What's running in Cellix on this machine, by folder
 
@@ -1616,6 +1620,9 @@ fn take_shell_path() {
 }
 
 fn main() -> ExitCode {
+    // Capture this before argument parsing and the shell path probe. The
+    // process test already times spawn, bind and Welcome on its own clock.
+    let entered = std::time::SystemTime::now();
     // Settings and the agents' folders are found under HOME, which Windows sets only inside
     // Git Bash. Elsewhere it's the profile folder, which is where the agents keep theirs.
     #[cfg(windows)]
@@ -1627,6 +1634,10 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // A server whose program an upgrade took away is asked to step down, so it writes its
+    // workspace's state, before anything here would signal it.
+    #[cfg(unix)]
+    cellix_agent::route::step_down_with(cellix::server::step_down);
     match words.as_slice() {
         ["--version" | "-V"] => {
             println!("cellix {}", env!("CARGO_PKG_VERSION"));
@@ -1644,11 +1655,23 @@ fn main() -> ExitCode {
                 }
             };
         }
-        ["workspace-broker", root] => {
+        // Older windows launch the server by the broker's old name.
+        ["serve" | "workspace-broker", root] => {
+            if let Some(start) = std::env::var("CELLIX_LAUNCH_NS_FOR_TEST")
+                .ok()
+                .and_then(|v| v.parse::<u128>().ok())
+            {
+                let delta = entered
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+                    .saturating_sub(start);
+                eprintln!("{} to main {:.3} ms", words[0], delta as f64 / 1e6);
+            }
             #[cfg(unix)]
             take_shell_path();
             cellix::apart::take_label();
-            let ran = cellix::broker::run(std::path::Path::new(root));
+            let ran = cellix::server::run(std::path::Path::new(root));
             cellix::apart::release();
             return match ran {
                 Ok(()) => ExitCode::SUCCESS,
@@ -1657,6 +1680,18 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             };
+        }
+        // Desktop's bridge to the folder's server: nothing but frames on stdout.
+        ["attach", "--stdio", rest @ ..] => {
+            let Some(args) = cellix::bridge::parse(rest) else {
+                eprintln!(
+                    "cellix: attach --stdio [--armor] [--runtime TOKEN] [--theme dark|light|auto] FOLDER"
+                );
+                return ExitCode::from(2);
+            };
+            #[cfg(unix)]
+            take_shell_path();
+            return ExitCode::from(cellix::bridge::run(&args));
         }
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
         ["agent", rest @ ..] => return agent(rest),

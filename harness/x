@@ -68,6 +68,8 @@ case $task in
     # Each part still has the guard's limit, which stops a hang and says what it was doing.
     # Together they run what `cargo test --workspace` does.
     own_cache
+    python3 -IB harness/test_gpu.py || exit $?
+    python3 -IB harness/live/test_scene_home.py || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&
       cargo clippy --workspace --all-targets -- -D warnings &&
@@ -103,7 +105,7 @@ case $task in
   tour)
     out=${1:-target/tour}
     guard build cargo build -q -p cellix || exit 1
-    # The whole tour takes longer than one guarded job may run, so it goes in four parts.
+    # The whole tour takes longer than one guarded job may run, so split it into smaller jobs.
     # TOUR_ONLY=a,b retakes just those scenes, in one.
     if [ -n "${TOUR_ONLY:-}" ]; then
       guard tour python3 -I harness/live/tour.py "$root/target/debug/cellix" "$out"
@@ -111,13 +113,33 @@ case $task in
       taken=$(printf '%s\n' "${TOUR_ONLY//,/ }" | tr ' ' '\n' | sed "s|^|$out/|; s|\$|.png|" |
         while read -r f; do [ -f "$f" ] && echo "$f"; done)
     else
+      # Each part has its own sample home and its own guard. A second
+      # worker is opt-in and still needs admission to the second slot.
+      workers=1
+      if [ "${TOUR_JOBS:-1}" = 2 ] && [ "${CELLIX_GUARD_SLOTS:-1}" = 2 ]; then
+        workers=2
+      fi
+      tour_parts() {
+        local part code=0
+        for ((part=$1; part<=12; part+=workers)); do
+          TOUR_PART=$part/12 harness/guard.sh --label tour -- \
+            python3 -I harness/live/tour.py "$root/target/debug/cellix" "$out" || code=$?
+        done
+        return "$code"
+      }
       status=0
-      for part in 1 2 3 4; do
-        TOUR_PART=$part/4 harness/guard.sh --label tour -- \
-          python3 -I harness/live/tour.py "$root/target/debug/cellix" "$out" || status=$?
-      done
+      if [ "$workers" = 2 ]; then
+        tour_parts 2 &
+        second=$!
+      fi
+      tour_parts 1 || status=$?
+      if [ "$workers" = 2 ]; then
+        wait "$second" || status=$?
+      fi
       taken=$out
     fi
+    # A list run emits names only. It never writes pictures to measure.
+    if [ -n "${TOUR_LIST:-}" ]; then exit "$status"; fi
     # The person's most repeated complaint is spacing, which tests passed: what the scenes show
     # closer than 8 px to a line, new against the baseline, fails the tour too.
     if [ -n "$taken" ]; then
@@ -143,16 +165,27 @@ case $task in
     mkdir -p "$out"
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
-    scenes=${*:-launcher settings profile shell cellix agents pair search split dock focus compass recovery
+    scenes=${*:-launcher settings profile shell cellix agents pair search split dock focus compass recovery native-menu native-dialog native-palette conversation conversation-ask
       notifications inbox local-agents details close machine exit remove new-ssh new-machine
       connecting reconnecting connect-failed
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark}
+    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-inspect"; fi
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"
-      EFRAME_SCREENSHOT_TO="$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
-        desktop/target/debug/cellix-desktop --visual="$scene" > /dev/null 2>&1
+      # Compass reads and updates the user's tracking file as soon as its page opens.
+      capture=EFRAME_SCREENSHOT_TO
+      case "$scene" in browser|browser-inspect) capture=CELLIX_SCENE_CAPTURE ;; esac
+      env "$capture=$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
+        python3 -I harness/live/scene_home.py \
+        desktop/target/debug/cellix-desktop --visual="$scene" > "$out/desktop-$scene.log" 2>&1
+      code=$?
+      if [ "$code" != 0 ]; then
+        tail -10 "$out/desktop-$scene.log"
+        [ "$code" != 137 ] || exit 137
+        status=1
+      fi
       if [ -f "$out/desktop-$scene.png" ]; then echo "desktop-$scene"; else echo "FAILED desktop-$scene"; status=1; fi
     done
     taken=$(for scene in $scenes; do f=$out/desktop-$scene.png; [ -f "$f" ] && echo "$f"; done)

@@ -2,6 +2,19 @@
 use super::*;
 
 pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
+    // All scenes can start helpers that read or update account settings.
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let root = std::env::temp_dir().canonicalize()?;
+    if root.parent() != Some(std::path::Path::new("/tmp").canonicalize()?.as_path())
+        || !root
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().starts_with("cx-visual-"))
+        || home != root.join("home")
+        || home.canonicalize()? != home
+        || home.join(".config").exists()
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     let dir = tempfile::Builder::new()
         .prefix("visual-")
         .tempdir()?
@@ -9,6 +22,35 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .canonicalize()?
         .join("orchard");
     std::fs::create_dir(&dir)?;
+    if scene == "compass" {
+        let config = home.join(".config/cellix");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "compass":{"tracked":[{"folder":dir,"kind":"product"}]}
+            }))?,
+        )?;
+        std::fs::create_dir_all(dir.join(".cellix"))?;
+        let note = serde_json::json!({"id":"orchard-note","kind":"change","by":"agent",
+            "at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(),
+            "title":"Group the harvest by orchard block.","why":"Pickers work one block at a time."});
+        std::fs::write(dir.join(".cellix/compass.jsonl"), format!("{note}\n"))?;
+    }
+    let conversation = matches!(scene, "conversation" | "conversation-ask");
+    let fake = std::env::current_dir()?.join("crates/cellix/tests/fixtures/fake_acp.py");
+    let adapter = format!("python3 -I {}", fake.display());
+    if conversation {
+        let config = home.join(".config/cellix");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(
+                &serde_json::json!({"agents":[{"name":"Orchard","command":adapter,"like":"acp"}]}),
+            )?,
+        )?;
+        std::fs::write(dir.join("notes.txt"), "Pick the Gala apples first.\n")?;
+    }
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
     app.library.theme = if scene.ends_with("-light")
         || matches!(
@@ -85,7 +127,19 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
                 Some("f".repeat(32)),
             );
             app.open_client(entry, client);
-            settle(ctx, &mut app.tabs[0].client);
+            // The folder exists but the requested server identity does
+            // not. Capture the refusal and the explicit Reopen Folder action.
+            let term = &mut app.tabs[0].client;
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !term.can_reopen_folder() {
+                term.tick(ctx);
+                assert!(
+                    std::time::Instant::now() < until,
+                    "expected Reopen Folder, got {:?}",
+                    term.connection_state()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
         "launcher" => {
             app.previous = app
@@ -124,7 +178,11 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             } else {
                 Terminal::test_console(&dir)
             };
-            settle(ctx, &mut client);
+            if matches!(scene, "guest-multi" | "guest-editors" | "guest-picker") {
+                wait_for_guest(ctx, &mut client, true);
+            } else {
+                settle(ctx, &mut client);
+            }
             let host = Machine {
                 name: "Workstation".into(),
                 kind: Kind::Vitrine,
@@ -138,16 +196,16 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             if matches!(scene, "guest-multi" | "guest-editors") {
                 let first = &mut app.tabs[0].client;
                 first.send(b"development\r".to_vec());
-                settle(ctx, first);
+                wait_for_guest(ctx, first, false);
                 assert!(first.shared() && first.live());
                 app.accept_guest_folders();
                 app.add_workspace(Some(entry));
                 let next = &mut app.tabs[1].client;
-                settle(ctx, next);
+                wait_for_guest(ctx, next, true);
                 assert_eq!(next.connection_state(), recovery::State::Picking);
                 if scene == "guest-editors" {
                     next.send(b"design\r".to_vec());
-                    settle(ctx, next);
+                    wait_for_guest(ctx, next, false);
                     assert!(next.live());
                     app.accept_guest_folders();
                     app.toggle_split();
@@ -236,8 +294,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus"
-        | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
+        "browser" | "browser-inspect" | "conversation" | "conversation-ask" | "native-dialog"
+        | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair" | "cellix"
+        | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close" | "machine"
+        | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -271,11 +331,19 @@ if __name__ == "__main__":
                 }
             };
             let mut client = Terminal::new(profile, None);
-            for _ in 0..50 {
-                client.tick(ctx);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            if scene == "local-agents" {
+            ready(ctx, &mut client);
+            if let Some(view) = client.visual_view() {
+                use cellix_wire::{ClientMsg, WireCommand};
+                let action = if scene == "local-agents" {
+                    WireCommand::Run("Agent: List Agents".into())
+                } else {
+                    WireCommand::OpenFile("harvest.py".into())
+                };
+                assert!(view.send(&ClientMsg::Command(action)));
+                if scene != "compass" {
+                    settle(ctx, &mut client);
+                }
+            } else if scene == "local-agents" {
                 client.send(b"\x1b[112;6u".to_vec());
                 settle(ctx, &mut client);
                 client.send(b"List Agents\r".to_vec());
@@ -291,9 +359,93 @@ if __name__ == "__main__":
                     b"PS1='orchard $ '; clear\rcat harvest.py\rpython3 harvest.py\r".to_vec(),
                 );
             }
+            #[cfg(target_os = "macos")]
+            if matches!(scene, "browser" | "browser-inspect") {
+                let view = client.visual_view().expect("direct connection");
+                view.browser.request(
+                    "https://orchard.example/harvest".into(),
+                    Some("Codex".into()),
+                );
+                view.browser.sample(scene == "browser-inspect");
+            }
+            if conversation {
+                show_conversation(ctx, &mut client, adapter, scene == "conversation");
+            }
+            if scene.starts_with("native-") {
+                use cellix_render::RegionKind;
+                use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, WireCommand};
+                let view = client.visual_view().expect("direct connection");
+                let wanted = match scene {
+                    "native-dialog" => {
+                        assert!(view.send(&ClientMsg::Input(Input::Text("# picked".to_owned()))));
+                        assert!(view.send(&ClientMsg::Command(WireCommand::Run(
+                            "View: Close Tab".into()
+                        ))));
+                        RegionKind::Dialog
+                    }
+                    "native-menu" => {
+                        let tab = view
+                            .grid()
+                            .unwrap()
+                            .regions()
+                            .iter()
+                            .find(|r| {
+                                matches!(r.kind, RegionKind::Tab { .. })
+                                    && r.label.as_deref() == Some("harvest.py")
+                            })
+                            .expect("file tab");
+                        let x =
+                            (tab.bounds.x + tab.bounds.w / 2) as f32 / cellix_render::UNIT as f32;
+                        let y =
+                            (tab.bounds.y + tab.bounds.h / 2) as f32 / cellix_render::UNIT as f32;
+                        assert!(view.send(&ClientMsg::Input(Input::Mouse {
+                            kind: MouseKind::Right,
+                            x,
+                            y,
+                            mods: Mods::default()
+                        })));
+                        RegionKind::Menu
+                    }
+                    _ => {
+                        assert!(view.send(&ClientMsg::Input(Input::Key {
+                            key: Key::Char('p'),
+                            mods: Mods {
+                                ctrl: true,
+                                shift: true,
+                                ..Default::default()
+                            },
+                            repeat: false
+                        })));
+                        RegionKind::Menu
+                    }
+                };
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                while !client
+                    .visual_view()
+                    .and_then(|v| v.grid())
+                    .is_some_and(|grid| grid.regions().iter().any(|r| r.kind == wanted))
+                {
+                    client.tick(ctx);
+                    assert!(std::time::Instant::now() < until, "missing {wanted:?}");
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
             if matches!(scene, "agents" | "pair") {
                 for _ in 0..if scene == "agents" { 2 } else { 1 } {
-                    client.send(b"\x1b[108;7u".to_vec());
+                    if let Some(view) = client.visual_view() {
+                        use cellix_wire::{ClientMsg, Input, Key, Mods};
+                        view.send(&ClientMsg::Input(Input::Key {
+                            key: Key::Char('l'),
+                            mods: Mods {
+                                ctrl: true,
+                                alt: true,
+                                ..Default::default()
+                            },
+                            repeat: false,
+                        }));
+                    } else {
+                        client.send(b"\x1b[108;7u".to_vec());
+                    }
                 }
             }
             if scene == "shell" {
@@ -325,7 +477,7 @@ if __name__ == "__main__":
                         },
                         None,
                     );
-                    settle(ctx, &mut client);
+                    ready(ctx, &mut client);
                     app.tabs.push(Tab {
                         entry: app.library.bookmarks[1].clone(),
                         client,
@@ -337,14 +489,44 @@ if __name__ == "__main__":
                     app.page = Page::Compass;
                     let tab = &mut app.tabs[0];
                     tab.client.set_compass(true);
-                    settle(ctx, &mut tab.client);
+                    if tab.client.visual_view().is_some() {
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                        loop {
+                            tab.client.tick(ctx);
+                            if tab.client.compass_state() == Some(true)
+                                && tab
+                                    .client
+                                    .visual_view()
+                                    .and_then(|v| v.grid())
+                                    .is_some_and(|grid| grid.text().contains("1 needs you"))
+                            {
+                                break;
+                            }
+                            assert!(
+                                std::time::Instant::now() < until,
+                                "All projects did not show the sample note"
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                    } else {
+                        settle(ctx, &mut tab.client);
+                    }
                     app.compass_target = Some((tab.entry.clone(), None));
                 }
                 "focus" => app.focus = true,
                 "close" => app.page = Page::Close,
                 "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
                 "details" => app.page = Page::Diagnostics,
-                "machine" => app.browse_machine(app.tabs[0].entry.clone(), ctx),
+                "machine" => {
+                    // Show the sample location, keeping the real transport in its private folder.
+                    let saved = Bookmark {
+                        directory: "~/dev/orchard".into(),
+                        ..app.tabs[0].entry.clone()
+                    };
+                    app.library.bookmarks[0] = saved.clone();
+                    app.tabs[0].entry = saved.clone();
+                    app.browse_machine(saved, ctx);
+                }
                 "dock" | "split" | "exit" => {
                     let mut shell = Terminal::new(
                         Profile::Shell {
@@ -423,7 +605,9 @@ if __name__ == "__main__":
                 ("Cider press", Kind::Local, ""),
                 ("Staging server", Kind::Ssh, "staging.example.org"),
             ] {
-                let folder = if kind == Kind::Local {
+                let folder = if name == entry.name {
+                    app.library.bookmarks[0].directory.clone()
+                } else if kind == Kind::Local {
                     let path = dir.join(name.to_lowercase().replace(' ', "-"));
                     std::fs::create_dir_all(&path)?;
                     path.display().to_string()
@@ -439,7 +623,8 @@ if __name__ == "__main__":
                         host: host.into(),
                         keepalive: None,
                     },
-                    client: Terminal::silent_client(&json),
+                    // Clear the simulated login prompt before showing local tabs.
+                    client: Terminal::stand_in(&json, r"printf '\033[2J\033[H'; sleep 30", ""),
                     in_shell: false,
                     shell_focus: false,
                     shell: None,
@@ -488,9 +673,126 @@ if __name__ == "__main__":
     Ok(app)
 }
 
+fn wait_for_guest(ctx: &Context, client: &mut Terminal, picker: bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        client.tick(ctx);
+        if picker {
+            if client.connection_state() == recovery::State::Picking {
+                return;
+            }
+        } else if client.live() && client.visual_view().is_some() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "Guest did not open, {:?}",
+            client.connection_state()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn ready(ctx: &Context, term: &mut Terminal) {
+    if term.visual_view().is_none() {
+        return settle(ctx, term);
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !term.live() || term.compass_state().is_none() {
+        term.tick(ctx);
+        assert!(
+            std::time::Instant::now() < until,
+            "Desktop did not receive a grid and summary"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 fn settle(ctx: &Context, term: &mut Terminal) {
     for _ in 0..50 {
         term.tick(ctx);
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A native page needs several frames to finish loading and return its
+/// snapshot, so the usual second-frame screenshot would miss it.
+#[cfg(target_os = "macos")]
+pub(crate) fn browser_capture(ctx: &Context) {
+    let target = std::env::var_os("CELLIX_SCENE_CAPTURE").unwrap();
+    ctx.request_screenshot(move |image| {
+        let file = std::fs::File::create(target).unwrap();
+        let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+        writer.write_image_data(&bytes).unwrap();
+        writer.finish().unwrap();
+        // Match eframe's screenshot exit. A normal window close opens
+        // the Keep Running dialog and waits for a person.
+        std::process::exit(0);
+    });
+}
+
+fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allow: bool) {
+    use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, WireCommand};
+    let send = |client: &mut Terminal, msg| assert!(client.visual_view().unwrap().send(&msg));
+    let wait = |client: &mut Terminal, words: &str| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        loop {
+            client.tick(ctx);
+            let grid = client.visual_view().unwrap().grid().unwrap();
+            for y in (0..grid.height()).rev() {
+                let line = grid.row_text(y);
+                if let Some(at) = line.rfind(words) {
+                    return (line[..at].chars().count() as f32 + 1., y as f32 + 0.5);
+                }
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "missing {words} in {}",
+                grid.text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    };
+    let click = |client: &mut Terminal, words: &str| {
+        let (x, y) = wait(client, words);
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            send(
+                client,
+                ClientMsg::Input(Input::Mouse {
+                    kind,
+                    x,
+                    y,
+                    mods: Mods::default(),
+                }),
+            );
+        }
+    };
+    send(client, ClientMsg::Command(WireCommand::StartAgent(adapter)));
+    wait(client, "Enter to send");
+    click(client, "+ File");
+    wait(client, "harvest.py ×");
+    send(
+        client,
+        ClientMsg::Input(Input::Text("Please edit the harvest notes.".into())),
+    );
+    send(
+        client,
+        ClientMsg::Input(Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        }),
+    );
+    wait(client, "Always Allow");
+    if allow {
+        click(client, "Allow");
+        wait(client, "Discard");
+        wait(client, "Done.");
+        click(client, "+ File");
+        wait(client, "harvest.py ×");
     }
 }

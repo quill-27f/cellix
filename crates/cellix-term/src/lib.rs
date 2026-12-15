@@ -9,11 +9,12 @@ mod pixels;
 mod probe;
 pub mod replies;
 
+pub use cellix_render::{band_key, row_key};
 pub use cells::{CURSOR_DEFAULT, CellBackend, cursor_styled};
 pub use detect::{background, background_in, cell_size, detect};
 pub use files::TileFiles;
 pub use notify::{Notice, sequence as notification, terminal_names};
-pub use pixels::{Bleed, DEFAULT_QUOTA, OwnRows, PixelBackend, Placement, Smooth, row_key};
+pub use pixels::{Bleed, DEFAULT_QUOTA, OwnRows, PixelBackend, Placement, Smooth};
 pub use probe::{Env, Multiplexer, Tier, select_tier};
 pub use replies::{Replies, owed};
 

@@ -21,6 +21,7 @@ struct Bridge {
     pty: Pty,
     partial: Vec<u8>,
     queues: HashMap<u64, VecDeque<Output>>,
+    direct: bool,
     next: u64,
     ping: Instant,
     last: Instant,
@@ -70,11 +71,18 @@ impl Console {
         Some(lease)
     }
 
+    pub(super) fn direct(&self) -> bool {
+        self.bridge
+            .borrow()
+            .as_ref()
+            .is_some_and(|b| b.direct && !b.failed)
+    }
+
     pub(super) fn active(&self) -> bool {
         self.bridge.borrow().as_ref().is_some_and(|b| !b.failed)
     }
 
-    pub(super) fn start(&self, pty: Pty, size: PtySize) -> Result<Channel, String> {
+    pub(super) fn start(&self, pty: Pty, size: PtySize, direct: bool) -> Result<Channel, String> {
         let generation = pty.generation;
         if self.bridge.borrow().is_some() {
             return Err("Vitrine console already connected".into());
@@ -83,6 +91,7 @@ impl Console {
             pty,
             partial: Vec::new(),
             queues: HashMap::new(),
+            direct,
             next: 1,
             ping: Instant::now(),
             last: Instant::now(),
@@ -268,6 +277,114 @@ fn shutdown(mut pty: Pty) {
                 return;
             }
             Err(_) => return,
+        }
+    }
+}
+
+/// Only the console pump touches the shared PTY. The stream decoder sees just
+/// this channel's output. A writer can enqueue a complete armoured line without
+/// borrowing the main thread's channel map.
+pub(super) struct StreamChannel {
+    channel: Channel,
+    to_reader: Option<mpsc::Sender<Vec<u8>>>,
+    pub(super) status: Option<i32>,
+}
+
+struct ChannelReader {
+    incoming: mpsc::Receiver<Vec<u8>>,
+    part: std::io::Cursor<Vec<u8>>,
+}
+impl std::io::Read for ChannelReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            let n = self.part.read(buf)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            let Ok(part) = self.incoming.recv() else {
+                return Ok(0);
+            };
+            self.part = std::io::Cursor::new(part);
+        }
+    }
+}
+
+struct ChannelWriter {
+    id: u64,
+    sink: mpsc::SyncSender<Zeroizing<Vec<u8>>>,
+}
+impl std::io::Write for ChannelWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sink
+            .send(frame(self.id, 'i', buf))
+            .map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl StreamChannel {
+    pub(super) fn connect(
+        channel: Channel,
+        view: &mut crate::cellix_view::CellixView,
+        token: &str,
+    ) -> Self {
+        let sink = channel
+            .console
+            .bridge
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .pty
+            .input
+            .clone();
+        let writer = ChannelWriter {
+            id: channel.id,
+            sink,
+        };
+        let (send, incoming) = mpsc::channel();
+        let reader = ChannelReader {
+            incoming,
+            part: std::io::Cursor::default(),
+        };
+        let link = crate::wire_link::Link::over(
+            reader,
+            writer,
+            channel.generation,
+            view.options(true),
+            view.waker(),
+        );
+        view.connect(link, Some(token));
+        Self {
+            channel,
+            to_reader: Some(send),
+            status: None,
+        }
+    }
+
+    pub(super) fn pump(&mut self, ctx: &Context) {
+        let Some(reader) = self.to_reader.as_ref() else {
+            return;
+        };
+        self.channel.pump(ctx);
+        while let Ok(out) = self.channel.read() {
+            match out {
+                Output::Data(bytes) => {
+                    if reader.send(bytes).is_err() {
+                        break;
+                    }
+                }
+                Output::Exit(code) => {
+                    self.status = Some(code);
+                    self.to_reader = None;
+                    break;
+                }
+            }
         }
     }
 }

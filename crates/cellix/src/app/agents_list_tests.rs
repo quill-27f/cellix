@@ -558,7 +558,7 @@ fn a_chips_words_read_at_four_and_a_half_to_one_in_every_theme() {
         let measure = std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36));
         let mut app = App::new(dir.path().to_path_buf(), (130, 36));
         app.set_measure(measure.clone());
-        app.theme = theme;
+        app.view.theme = theme;
         app.open(&page).unwrap();
         let (ink, ground) = chip(&screen(&app), "failed");
         assert_eq!(ground, theme.failed_tint(), "the failed colour's tint");
@@ -566,7 +566,7 @@ fn a_chips_words_read_at_four_and_a_half_to_one_in_every_theme() {
         assert!(ratio >= 4.5, "failed: {ink:?} on {ground:?} is {ratio}");
         let (_dir, mut app) = project();
         app.set_measure(measure);
-        app.theme = theme;
+        app.view.theme = theme;
         app.tab_for("Gemini", "c");
         app.serve(Request::Agent(AgentEvent {
             session: "c".into(),

@@ -129,9 +129,9 @@ impl App {
         ];
         self.show_menu(at, items);
         // It drops from the row's mark, its panel clear of the row it hangs from.
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        if let Overlay::Menu(menu) = &mut self.overlay {
-            menu.hang(&*self.measure, screen);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+        if let Overlay::Menu(menu) = &mut self.view.overlay {
+            menu.hang(&*self.view.measure, screen);
         }
     }
 
@@ -224,7 +224,7 @@ impl App {
         else {
             return;
         };
-        self.overlay = Overlay::Confirm(Confirm {
+        self.put_question(Confirm {
             title: format!("Delete the role {}?", role.name),
             detail: format!("Its file, {}, goes. This can't be undone.", path.display()),
             buttons: vec![
@@ -377,9 +377,12 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(marks.contains(&crate::agents::mark("gemini", &app.theme)));
-        let claude = crate::agents::mark("claude", &app.theme).0;
-        assert!(marks.contains(&(claude, app.theme.disabled)), "{marks:?}");
+        assert!(marks.contains(&crate::agents::mark("gemini", &app.view.theme)));
+        let claude = crate::agents::mark("claude", &app.view.theme).0;
+        assert!(
+            marks.contains(&(claude, app.view.theme.disabled)),
+            "{marks:?}"
+        );
 
         // The dimmed one starts nothing, and says why.
         let (x, y) = in_pane(&app, &grid, "Planner");
@@ -407,7 +410,7 @@ mod tests {
             let grid = screen(app);
             let (x, y) = in_pane(app, &grid, crate::agents::NEW_ROLE);
             click(app, x, y, MouseKind::Left);
-            let Overlay::Menu(menu) = &app.overlay else {
+            let Overlay::Menu(menu) = &app.view.overlay else {
                 panic!("New Role… asks where: {}", screen(app).text())
             };
             assert!(menu.offers("This Project") && menu.offers("All My Projects"));
@@ -452,7 +455,7 @@ mod tests {
         let grid = screen(app);
         let (x, y) = in_pane(app, &grid, words);
         click(app, x, y, MouseKind::Right);
-        let Overlay::Menu(menu) = &app.overlay else {
+        let Overlay::Menu(menu) = &app.view.overlay else {
             panic!("a menu on {words}: {}", screen(app).text())
         };
         let offered = menu.labels().into_iter();

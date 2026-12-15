@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What the real binary costs while nothing happens, while a shell in the side pane prints,
-and while shells in tabs behind it print: its CPU, what it sends the terminal, and, where it
+and while shells in tabs behind it print: combined CPU for client and workspace server (or
+older broker), time to the first complete frame, what it sends the terminal, and, where it
 keeps them (`CELLIX_PROF`), its own counts of wakes, frames and tiles. Run by `harness/x perf`,
 through the guard, against the last release when there is one.
 
@@ -21,7 +22,8 @@ program would otherwise read as a saving.
     hidden    four shells in tabs behind the one in front, each printing 60 times a second
     hidden-lines  the same four writers, with newlines rather than rewriting one row
     bare, bare-lines  four writers on bare PTYs with their output drained directly
-    paper     typing, passage selection and scrolling, while four hidden writers print
+    paper     typing, selection and scrolling with the first of four writers visible
+    paper-hidden  the same interactions with all four writers behind the quiet shell
     todos-many, todos-history  opening a to-do while four hidden writers print, with
               5,000 live items or eight live items and 50,000 changes behind them
 
@@ -41,7 +43,8 @@ ROUNDS = int(os.environ.get("PERF_ROUNDS", "2"))
 OUT = os.environ.get("PERF_OUT", "target/perf")
 CTRL_J = b"\n"
 PALETTE = b"\x1b[112;6u"
-INTERACTIONS = ("paper", "todos-many", "todos-history")
+PAPER = ("paper", "paper-hidden")
+INTERACTIONS = (*PAPER, "todos-many", "todos-history")
 FRAME_END = b"\x1b[?2026l"
 TRACE = os.environ.get("PERF_TRACE") == "1"
 
@@ -61,8 +64,10 @@ class Terminal:
         self.bytes = 0
         self.frames = 0
         self.last_frame = 0
+        self.first_frame = 0
         self.frame_tail = b""
         self.alive = True
+        self.changes = None
 
     def answer(self, data):
         seen = self.tail + data
@@ -87,8 +92,12 @@ class Terminal:
             left = deadline - time.monotonic()
             if left <= 0:
                 return
-            wait = 0.003 if until else 0.05
-            ready, _, _ = select.select([self.master], [], [], min(left, wait))
+            wait = 0.001 if until else 0.05
+            if until and self.changes is not None:
+                events = self.changes.control(None, 2, min(left, wait))
+                ready = any(event.ident == self.master for event in events)
+            else:
+                ready, _, _ = select.select([self.master], [], [], min(left, wait))
             if not ready:
                 if until and until():
                     return
@@ -106,12 +115,16 @@ class Terminal:
             if ended:
                 self.frames += ended
                 self.last_frame = time.monotonic_ns()
+                self.first_frame = self.first_frame or self.last_frame
             self.frame_tail = seen[-(len(FRAME_END) - 1):]
             # Questions come at the start and on focus; replies are only looked for while
             # what comes is small, which a frame of tiles isn't.
             if len(data) < 4096:
                 self.answer(data)
-            if until and until():
+            # Check for visible changes at a complete frame or a quiet PTY.
+            # Parsing the screen on each chunk of a tile stalls the reader
+            # while the program is still writing that frame.
+            if ended and until and until():
                 return
 
     def said(self):
@@ -200,6 +213,18 @@ class Terminal:
         return self.mouse(button, place) + self.mouse(button, place, False)
 
     def response(self, event, check):
+        # The screen files are replaced after the frame ends. On macOS
+        # a 1 ms select timeout can take 10 ms. Wake on the directory
+        # change too, so both versions are measured as soon as both the
+        # completed frame and the requested words have arrived.
+        if self.changes is None and hasattr(select, "kqueue"):
+            self.directory = os.open(os.path.dirname(self.text), os.O_RDONLY)
+            self.changes = select.kqueue()
+            self.changes.control([
+                select.kevent(self.master, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD),
+                select.kevent(self.directory, filter=select.KQ_FILTER_VNODE,
+                              flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=select.KQ_NOTE_WRITE),
+            ], 0)
         if check(self.said()):
             raise RuntimeError("response already visible before input")
         began = time.monotonic_ns()
@@ -231,6 +256,9 @@ class Terminal:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
         finally:
+            if self.changes is not None:
+                self.changes.close()
+                os.close(self.directory)
             os.close(self.master)
 
 
@@ -249,6 +277,23 @@ def cpu_seconds(pids):
             seconds = seconds * 60 + part
         used[int(pid)] = seconds
     return used
+
+
+def workspace_pids(project):
+    """Include the detached server (older releases call it the broker).
+    Its final argument is this run's unique, disposable project directory.
+    On macOS /tmp and /private/tmp name the same place.
+    """
+    roots = {project, os.path.realpath(project)}
+    paths = [f" {command} {root}" for command in ("serve", "workspace-broker") for root in roots]
+    processes = subprocess.check_output(["ps", "-Aww", "-o", "pid=,command="], text=True,
+                                        errors="replace")
+    found = []
+    for line in processes.splitlines():
+        fields = line.strip().split(None, 1)
+        if len(fields) == 2 and fields[1].endswith(tuple(paths)):
+            found.append(int(fields[0]))
+    return found
 
 
 def hosts(cache):
@@ -394,7 +439,7 @@ def write_events(path, events, mode="w"):
 
 def fixture(project, case):
     note = Path(project) / "notes.md"
-    if case == "paper":
+    if case in PAPER:
         parts = ["# Effects of tidal mixing on eelgrass\n",
                  "We sampled each plot before restoration and again during spring tides. "
                  "The same observer recorded biomass and canopy cover at every visit.\n"]
@@ -427,7 +472,7 @@ def interactions(term, case, log):
     def sample(name, event, check):
         samples.setdefault(name, []).append(term.response(event, check))
 
-    if case == "paper":
+    if case in PAPER:
         passage = "We sampled each plot"
         if not term.until(lambda _text: passage in term.words()):
             raise RuntimeError(f"paper text did not appear; the screen says:\n{term.said()[:1500]}")
@@ -499,6 +544,7 @@ def run_case(binary, case, scratch):
     }
     if TRACE and case not in ("idle", "behind"):
         env["CELLIX_PTY_TRACE"] = trace
+    launched = time.monotonic_ns()
     term = Terminal(binary, ["notes.md"], env, project)
     writers = []
     try:
@@ -542,17 +588,25 @@ def run_case(binary, case, scratch):
                     label = f"h{index + 1}"
                     term.keys(command(label, 60))
                     writers.append((label, 60))
-            if case in INTERACTIONS:
+            if case in INTERACTIONS and case != "paper-hidden":
+                # From tab five Ctrl+J selects the first shell. This is the
+                # original paper workload, with one writer visible.
                 term.keys(CTRL_J)
         open(gate, "w").close()
-        if case == "visible" and not term.until(lambda text: "bench-output" in text):
-            raise RuntimeError("the writer printed nothing")
+        if case in ("visible", "paper") and not term.until(lambda text: "bench-output" in text):
+            raise RuntimeError("the foreground writer printed nothing")
         # The screen's text is only for setting up: from here, writing it fails at once, and
         # costs both binaries the same.
         if case not in INTERACTIONS:
             os.chmod(said_dir, 0o500)
         term.pump(WARMUP)
-        pids = [term.pid, *hosts(cache)]
+        if case == "paper-hidden" and ("bench-output" in term.said() or "ready5" not in term.said()):
+            raise RuntimeError("the quiet shell is not in front")
+        workspace = workspace_pids(project)
+        if not workspace:
+            raise RuntimeError("no workspace server or broker for this folder")
+        shells = hosts(cache)
+        pids = [term.pid, *workspace, *shells]
         before = cpu_seconds(pids)
         mark = os.path.getsize(prof) if os.path.exists(prof) else 0
         bytes0, frames0 = term.bytes, term.frames
@@ -569,9 +623,17 @@ def run_case(binary, case, scratch):
         after = cpu_seconds(pids)
         end = os.path.getsize(prof) if os.path.exists(prof) else 0
         main = (after.get(term.pid, 0) - before.get(term.pid, 0)) / took * 100
-        held = sum(after.get(p, 0) - before.get(p, 0) for p in pids[1:]) / took * 100
+        if any(pid not in before or pid not in after for pid in [term.pid, *workspace]):
+            raise RuntimeError("workspace or client exited during measurement")
+        server = sum(after[p] - before[p] for p in workspace) / took * 100
+        held = sum(after.get(p, 0) - before.get(p, 0) for p in shells) / took * 100
+        if not term.first_frame:
+            raise RuntimeError("no completed frame")
         result = {
-            "cpu": round(main, 2),
+            "cpu": round(main + server, 2),
+            "client_cpu": round(main, 2),
+            "server_cpu": round(server, 2),
+            "startup_ms": round((term.first_frame - launched) / 1e6, 2),
             "hosts_cpu": round(held, 2),
             "bytes_per_s": round((term.bytes - bytes0) / took),
             "frames_per_s": round((term.frames - frames0) / took, 1),
@@ -661,20 +723,23 @@ def main():
 
     print(f"\nperf: {SECONDS:.0f} s samples after {WARMUP:.0f} s warm-up, {ROUNDS} rounds, {COLS}x{ROWS}")
     head = f"{'case':<8} {'binary':<10} {'cpu %':>7} {'hosts %':>8} {'bytes/s':>9} {'frames/s':>9}"
-    head += f" {'wakes/s':>8} {'draws/s':>8} {'sent/s':>7} {'tiles/s':>8} {'rows/s':>7}"
+    head += f" {'start ms':>9} {'wakes/s':>8} {'draws/s':>8} {'sent/s':>7} {'tiles/s':>8} {'rows/s':>7}"
     print(head)
     summary = {}
     for case in workloads:
         for name in variants:
             runs = results[name][case]
-            row = {key: mean(runs, key) for key in ("cpu", "hosts_cpu", "bytes_per_s", "frames_per_s")}
+            metrics = ("cpu", "client_cpu", "server_cpu", "startup_ms", "hosts_cpu",
+                       "bytes_per_s", "frames_per_s")
+            row = {key: mean(runs, key) for key in metrics}
             for key in ("wakes", "draws", "sent", "tiles", "rows", "input", "output", "tick", "poll",
                         "resize", "scroll", "hidden", "presents"):
                 row[key] = mean(runs, key, "prof")
             summary.setdefault(case, {})[name] = row
             show = lambda v: "-" if v is None else f"{v:g}"
             print(f"{case:<8} {name:<10} {show(row['cpu']):>7} {show(row['hosts_cpu']):>8} "
-                  f"{show(row['bytes_per_s']):>9} {show(row['frames_per_s']):>9} {show(row['wakes']):>8} "
+                  f"{show(row['bytes_per_s']):>9} {show(row['frames_per_s']):>9} "
+                  f"{show(row['startup_ms']):>9} {show(row['wakes']):>8} "
                   f"{show(row['draws']):>8} {show(row['sent']):>7} {show(row['tiles']):>8} {show(row['rows']):>7}")
     os.makedirs(OUT, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -690,7 +755,11 @@ def main():
         hashes = {}
         for name, binary in variants.items():
             with open(binary, "rb") as executable:
-                hashes[name] = hashlib.file_digest(executable, "sha256").hexdigest()
+                # Apple's bundled Python predates hashlib.file_digest.
+                digest = hashlib.sha256()
+                for block in iter(lambda: executable.read(1024 * 1024), b""):
+                    digest.update(block)
+                hashes[name] = digest.hexdigest()
         source = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         json.dump({"variants": variants, "sha256": hashes, "source_head": source,
                    "machine": platform.platform(), "geometry": [COLS, ROWS, CW, CH],

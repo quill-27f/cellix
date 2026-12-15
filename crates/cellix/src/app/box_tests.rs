@@ -70,7 +70,7 @@ fn on_row(grid: &Grid, y: u16, words: &str) -> Option<u16> {
 
 /// What's typed in the prompt that's open.
 fn prompted(app: &App) -> String {
-    match &app.overlay {
+    match &app.view.overlay {
         Overlay::Prompt(prompt) => prompt.input.to_string(),
         _ => panic!("no prompt open"),
     }
@@ -97,7 +97,7 @@ fn rename_tab_edits_its_name_as_any_text_box_does() {
     app.rename_session(index);
     // It opens with the name the tab has, the caret after it.
     assert_eq!(prompted(&app), name);
-    match &app.overlay {
+    match &app.view.overlay {
         Overlay::Prompt(prompt) => assert_eq!(prompt.caret(), name.len()),
         _ => unreachable!(),
     }
@@ -200,7 +200,7 @@ fn a_boxs_caret_is_drawn_where_it_stands() {
     };
     let unit = cellix_render::UNIT as f32;
     let px = |units: f32| units * cell as f32 / unit;
-    let measure = app.measure.clone();
+    let measure = app.view.measure.clone();
     let wide = |words: &str| measure.width(words, font) * unit;
     // The caret is painted a ninth of a column wide, or 2 px.
     let half = (cell as f32 / 9.0).max(2.0) / 2.0;
@@ -264,7 +264,7 @@ fn the_find_bars_fields_edit_as_any_text_box_does() {
     let (dir, mut app) = project();
     app.open(&dir.path().join("alpha.txt")).unwrap();
     app.run(Command::FindInFile);
-    let query = |app: &App| match &app.overlay {
+    let query = |app: &App| match &app.view.overlay {
         Overlay::Find(find) => (find.query.clone(), find.matches.len()),
         _ => panic!("Find closed"),
     };
@@ -306,7 +306,7 @@ fn the_find_bars_fields_edit_as_any_text_box_does() {
     press(&mut app, Key::Backspace, ALT);
     press(&mut app, Key::Left, ALT);
     typed(&mut app, "very ");
-    let replacement = |app: &App| match &app.overlay {
+    let replacement = |app: &App| match &app.view.overlay {
         Overlay::Find(find) => find.replace.clone().unwrap_or_default(),
         _ => panic!("Find closed"),
     };
@@ -383,14 +383,14 @@ fn the_other_boxes_edit_as_any_text_box_does() {
     assert!(app.settings_page.is_none(), "Ctrl+W closes Settings");
 
     // The emoji picker's arrows move among the emoji, so its deletes go from its end.
-    app.overlay = Overlay::Emoji(crate::emoji::Picker::new(
+    app.view.overlay = Overlay::Emoji(crate::emoji::Picker::new(
         (10, 5),
         cellix_render::Rect::new(0, 0, 130, 30),
         &[],
     ));
     typed(&mut app, "red heart");
     press(&mut app, Key::Char('w'), CTRL);
-    let query = |app: &App| match &app.overlay {
+    let query = |app: &App| match &app.view.overlay {
         Overlay::Emoji(picker) => picker.query.clone(),
         _ => panic!("the picker closed"),
     };
@@ -499,7 +499,7 @@ fn opened_with(kind: Kind, words: &str) -> (TempDir, App) {
         Kind::NewWorktree => app.run(Command::NewWorktree),
         Kind::Palette => app.run(Command::QuickOpen),
         Kind::Emoji => {
-            app.overlay = Overlay::Emoji(crate::emoji::Picker::new(
+            app.view.overlay = Overlay::Emoji(crate::emoji::Picker::new(
                 (10, 5),
                 cellix_render::Rect::new(0, 0, 130, 30),
                 &[],
@@ -845,7 +845,7 @@ fn vim_keys_work_in_the_boxes_written_in() {
         assert!(!screen(&app).text().contains("NORMAL"), "{kind:?}");
         vim_keys(&mut app, "\x1b");
         assert!(
-            matches!(app.overlay, Overlay::None),
+            matches!(app.view.overlay, Overlay::None),
             "{kind:?}: Esc closes it"
         );
     }

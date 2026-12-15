@@ -851,6 +851,7 @@ dependencies = [
  "cellix-render",
  "cellix-review",
  "cellix-term",
+ "cellix-wire",
  "crossterm",
  "dunce",
  "emojis",
@@ -972,6 +973,7 @@ version = "0.37.1"
 dependencies = [
  "compact_str",
  "cosmic-text",
+ "serde",
  "unicode-script",
  "unicode-segmentation",
  "unicode-width",
@@ -998,6 +1000,20 @@ dependencies = [
  "cellix-render",
  "flate2",
  "libc",
+]
+
+[[package]]
+name = "cellix-wire"
+version = "0.37.1"
+dependencies = [
+ "base64 0.22.1",
+ "cellix-render",
+ "compact_str",
+ "flate2",
+ "rmp-serde",
+ "rmpv",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]
@@ -1157,6 +1173,7 @@ dependencies = [
  "itoa",
  "rustversion",
  "ryu",
+ "serde",
  "static_assertions",
 ]
 
@@ -5154,6 +5171,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a4e1d4b9b938a26d2996af33229f0ca0956c652c1375067f0b45291c1df8417"
 dependencies = [
  "rmp",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]
