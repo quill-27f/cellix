@@ -1,5 +1,5 @@
 //! Browser controls use the same Inter type, icons and keyboard focus as
-//! Desktop. The rectangle left between the controls belongs to WebKit.
+//! Desktop. The rectangle left between the controls belongs to Chromium.
 use super::{Browser, State, mac};
 use crate::chrome::{Icon, draw};
 use cellix_wire::WireCommand;
@@ -421,17 +421,28 @@ impl Browser {
         let title = row(wide, top);
         label(ui, title, "Couldn’t open this page", text(ui));
         let reason = row(wide, title.bottom());
-        label(ui, reason, &self.note, dim(ui));
+        let blocked = self.note == "ERR_UNSAFE_PORT";
+        let explanation = if blocked {
+            "Chromium blocks this port. Use another port."
+        } else {
+            &self.note
+        };
+        label(ui, reason, explanation, dim(ui));
         ui.interact(reason, ui.scope_id().with("reason"), Sense::hover())
             .on_hover_text(&self.note);
         let retry = strip(row(wide, reason.bottom() + 10.), 0., 90.);
-        if press(ui, retry, "Try again", true) {
-            self.go();
+        let action = if blocked { "Edit address" } else { "Try again" };
+        if press(ui, retry, action, true) {
+            if blocked {
+                self.focus_address = true;
+            } else {
+                self.go();
+            }
         }
         ui.painter().text(
             retry.center(),
             Align2::CENTER_CENTER,
-            "Try again",
+            action,
             FontId::proportional(13.),
             text(ui),
         );

@@ -71,6 +71,9 @@ class App final : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> cmd) override {
     cmd->AppendSwitch("disable-background-networking");
     cmd->AppendSwitch("no-first-run");
+    // CDP PNGs are untagged. Use the same sRGB pixel values in previews,
+    // agent screenshots and evidence even on a wide-gamut Mac display.
+    cmd->AppendSwitchWithValue("force-color-profile", "srgb");
     // Only the disposable package check. Never touch the user's keychain
     // from a test or put a real profile under the mock encryption key.
     if (temporary_) cmd->AppendSwitch("use-mock-keychain");
@@ -137,8 +140,16 @@ extern "C" bool cellix_chromium_start(const char *root, bool temporary) {
   return true;
 }
 
+extern "C" int cellix_page_live();
 extern "C" void cellix_chromium_stop() {
   if (!running) return;
+  const auto deadline=NSProcessInfo.processInfo.systemUptime+5;
+  while (cellix_page_live() && NSProcessInfo.processInfo.systemUptime<deadline) {
+    @autoreleasepool {
+      Pump();
+      [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    }
+  }
   running = false;
   dispatch_source_cancel(timer);
   timer = nil;

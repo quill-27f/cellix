@@ -12671,7 +12671,7 @@
   {
     "id": "desktop-browser-page",
     "milestone": 16,
-    "title": "Desktop lets the person take control of a WebKit page while an agent is driving",
+    "title": "Desktop lets the person take control of a Chromium page while an agent is driving",
     "test": "the_person_can_take_over_a_page_between_two_agent_opens",
     "passes": true,
     "where": "desktop"
@@ -13580,5 +13580,13 @@
     "title": "Capture a sharper region at the same viewport coordinates after scrolling",
     "milestone": 17,
     "passes": true
+  },
+  {
+    "id": "desktop-chromium-document",
+    "milestone": 17,
+    "title": "Desktop accepts Chromium results only for the command and document the person approved",
+    "test": "chromium_replies_belong_to_the_approved_document_even_after_a_same_url_reload",
+    "passes": true,
+    "where": "desktop"
   }
 ]

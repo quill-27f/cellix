@@ -7,8 +7,13 @@ use std::ffi::{CStr, CString, c_char, c_void};
 
 unsafe extern "C" {
     fn cellix_chromium_check(profile: *const c_char) -> bool;
-    fn cellix_page_command(page: *mut c_void, script: *const c_char, request: *const c_char);
-    fn cellix_page_profile(profile: *const c_char) -> *mut c_void;
+    fn cellix_chromium_start(root: *const c_char, temporary: bool) -> bool;
+    fn cellix_chromium_stop();
+    fn cellix_page_profile(
+        profile: *const c_char,
+        root: *const c_char,
+        blocked_port: u16,
+    ) -> *mut c_void;
     fn cellix_page_popup(page: *mut c_void) -> *mut c_void;
     #[cfg(feature = "visual")]
     fn cellix_page_sample(page: *mut c_void);
@@ -63,26 +68,99 @@ pub fn in_window(frame: &eframe::Frame, draw: impl FnOnce()) {
     }
 }
 
-pub struct Web(*mut c_void);
+pub struct Web(
+    *mut c_void,
+    std::cell::RefCell<Option<std::sync::mpsc::Receiver<super::drive::Answer>>>,
+);
+
+thread_local! {
+    static ROOT: Option<CString> = browser_root();
+    #[cfg(any(test,feature="visual"))]
+    static TEMP: Option<tempfile::TempDir> = tempfile::tempdir().ok();
+}
+
+fn browser_root() -> Option<CString> {
+    use std::os::unix::ffi::OsStrExt;
+    #[cfg(any(test, feature = "visual"))]
+    let path = TEMP.with(|dir| dir.as_ref().map(|d| d.path().to_path_buf()))?;
+    #[cfg(not(any(test, feature = "visual")))]
+    let path = directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop")?
+        .data_dir()
+        .join("Chromium");
+    std::fs::create_dir_all(&path).ok()?;
+    CString::new(path.canonicalize().ok()?.as_os_str().as_bytes()).ok()
+}
+
+pub(crate) fn shutdown() {
+    // SAFETY: the main thread has returned from eframe and dropped the views.
+    unsafe { cellix_chromium_stop() }
+}
 
 impl Web {
+    #[cfg(feature = "visual")]
+    pub(super) fn handle(&self) -> *mut c_void {
+        self.0
+    }
+
+    #[cfg(feature = "visual")]
+    pub(super) fn test(root: &CStr, profile: &str) -> Self {
+        let profile = CString::new(profile).unwrap();
+        // SAFETY: the isolated live harness starts the main loop itself.
+        let ptr = unsafe {
+            assert!(cellix_chromium_start(root.as_ptr(), true));
+            cellix_page_profile(
+                profile.as_ptr(),
+                root.as_ptr(),
+                super::forward::blocked_port().unwrap_or_default(),
+            )
+        };
+        assert!(!ptr.is_null());
+        Self::profile(ptr, &profile)
+    }
+
+    fn profile(ptr: *mut c_void, profile: &CStr) -> Self {
+        let page = Self(ptr, Default::default());
+        // A tab can be created while its SSH port is still being reserved.
+        // Install the bridge before the very first navigation.
+        if !profile.to_bytes().is_empty() {
+            page.act("ssh", include_str!("forward.js"));
+        }
+        page
+    }
+
     pub fn new(profile: &str) -> Option<Self> {
         if HOST.get().is_null() {
             return None;
         }
-        // SAFETY: only called from the main-thread draw callback.
         let profile = CString::new(profile).ok()?;
-        let ptr = unsafe { cellix_page_profile(profile.as_ptr()) };
-        (!ptr.is_null()).then(|| Self(ptr))
+        ROOT.with(|path| {
+            let path = path.as_ref()?;
+            // SAFETY: the AppKit thread owns the runtime and both strings.
+            let ptr = unsafe {
+                if !cellix_chromium_start(path.as_ptr(), cfg!(any(test, feature = "visual"))) {
+                    return None;
+                }
+                cellix_page_profile(
+                    profile.as_ptr(),
+                    path.as_ptr(),
+                    if profile.to_bytes().is_empty() {
+                        0
+                    } else {
+                        super::forward::blocked_port()?
+                    },
+                )
+            };
+            (!ptr.is_null()).then(|| Self::profile(ptr, &profile))
+        })
     }
     pub fn popup(&self) -> Option<Self> {
         // SAFETY: Takes ownership of the child retained by its opener.
         let ptr = unsafe { cellix_page_popup(self.0) };
-        (!ptr.is_null()).then(|| Self(ptr))
+        (!ptr.is_null()).then(|| Self(ptr, Default::default()))
     }
     pub fn place(&self, ctx: &egui::Context, rect: egui::Rect) {
         let ratio = ctx.pixels_per_point() / ctx.native_pixels_per_point().unwrap_or(1.);
-        // SAFETY: both the retained WebKit object and the borrowed NSView
+        // SAFETY: both the retained Chromium tab and the borrowed NSView
         // live through the synchronous call. Coordinates are AppKit points.
         unsafe {
             cellix_page_place(
@@ -96,15 +174,7 @@ impl Web {
         }
     }
     pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {
-        let request =
-            serde_json::json!({"id":task.id,"expected":expected,"operation":task.action.verb});
-        let script =
-            CString::new(cellix_wire::browser::PAGE_SCRIPT).expect("fixed browser operations");
-        let args = CString::new(request.to_string()).expect("JSON escapes control characters");
-        // SAFETY: the WebKit bridge copies both values before returning.
-        unsafe {
-            cellix_page_command(self.0, script.as_ptr(), args.as_ptr());
-        }
+        *self.1.borrow_mut() = Some(super::chromium::command(self.0, task, expected));
     }
     pub fn act(&self, op: &str, arg: &str) {
         let (Ok(op), Ok(arg)) = (CString::new(op), CString::new(arg)) else {
@@ -146,10 +216,18 @@ impl Web {
             }
             let reply = serde_json::from_slice(CStr::from_ptr(json).to_bytes());
             libc::free(json.cast());
-            reply.unwrap_or_else(|error| State {
+            let mut state: State = reply.unwrap_or_else(|error| State {
                 error: format!("Could not read the page state. {error}"),
                 ..State::default()
-            })
+            });
+            let mut pending = self.1.borrow_mut();
+            if let Some(recv) = pending.as_ref()
+                && let Ok(answer) = recv.try_recv()
+            {
+                state.answer = Some(answer);
+                *pending = None;
+            }
+            state
         }
     }
 }
@@ -161,4 +239,47 @@ impl Drop for Web {
             cellix_page_drop(self.0);
         }
     }
+}
+
+/// The renderer sandbox admits the framework inside the host app. A raw
+/// development executable must enter the matching app before starting AppKit.
+#[cfg(any(debug_assertions, feature = "visual"))]
+pub(crate) fn development_bundle() -> std::io::Result<()> {
+    use std::{
+        fs,
+        os::unix::{fs::MetadataExt, process::CommandExt},
+        path::Path,
+        process::Command,
+    };
+    let Some(bundle) = option_env!("CELLIX_DEV_BUNDLE") else {
+        return Ok(());
+    };
+    let exe = std::env::current_exe()?;
+    if exe
+        .ancestors()
+        .nth(3)
+        .and_then(|p| p.extension())
+        .is_some_and(|s| s == "app")
+    {
+        return Ok(());
+    }
+    let bin = Path::new(bundle).join("Contents/MacOS");
+    fs::create_dir_all(&bin)?;
+    let target = bin.join("cellix-desktop");
+    let source = fs::metadata(&exe)?;
+    if !target
+        .metadata()
+        .is_ok_and(|m| m.ino() == source.ino() && m.dev() == source.dev())
+    {
+        let tmp = tempfile::tempdir_in(&bin)?;
+        let staged = tmp.path().join("cellix-desktop");
+        if fs::hard_link(&exe, &staged).is_err() {
+            fs::copy(&exe, &staged)?;
+        }
+        fs::rename(staged, &target)?;
+    }
+    Err(Command::new(target)
+        .args(std::env::args_os().skip(1))
+        .env("CELLIX_DEV_ORIGINAL", exe)
+        .exec())
 }

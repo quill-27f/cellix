@@ -1,4 +1,5 @@
-"""Drive a real project from the CLI through the server and Desktop to WebKit."""
+"""Drive a real project from the CLI through the server and Desktop to Chromium."""
+
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ class Orchard(BaseHTTPRequestHandler):
         try:
             super().handle()
         except ConnectionResetError:
-            # WebKit can abandon an idle connection when its tab closes.
+            # Chromium can abandon an idle connection when its tab closes.
             if getattr(self, "raw_requestline", b""):
                 raise
 
@@ -24,10 +25,15 @@ class Orchard(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(f"""<title>Orchard</title><h1>{self.path}</h1>
+        if self.path == "/Galas/input":
+            self.wfile.write(Path(__file__).with_name("computer.html").read_bytes())
+            return
+        self.wfile.write(
+            f"""<title>Orchard</title><h1>{self.path}</h1>
           <label for="kg">Weight</label><input id="kg">
           <button id="apply" onclick="this.textContent='Packed '+kg.value">Apply</button>
-          <script>console.info('harvest')</script>""".encode())
+          <script>console.info('harvest')</script>""".encode()
+        )
 
 
 if sys.argv[1:]:
@@ -42,35 +48,83 @@ with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
 url = f"http://127.0.0.1:{port}"
-desktop = subprocess.Popen(["desktop/target/debug/cellix-desktop", "--visual=browser-flow"],
-                           env=dict(os.environ, CELLIX_FIXTURE_PORT=str(port)))
+close = home / "close-browser"
+
+
+def finish(child):
+    if child.poll() is not None:
+        raise AssertionError(f"Desktop exited early with {child.returncode}")
+    close.touch()
+    try:
+        assert child.wait(timeout=10) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        close.unlink()
+
+
+desktop = subprocess.Popen(
+    ["desktop/target/debug/cellix-desktop", "--visual=browser-flow"],
+    env=dict(os.environ, CELLIX_FIXTURE_PORT=str(port), CELLIX_VISUAL_CLOSE=close),
+)
 preview = None
 try:
     end = time.monotonic() + 16
     ready = home / "ready"
     while not ready.exists() or not ready.stat().st_size:
-        assert desktop.poll() is None and time.monotonic() < end, "Desktop did not open the project"
+        assert desktop.poll() is None and time.monotonic() < end, (
+            "Desktop did not open the project"
+        )
         time.sleep(0.05)
     project = Path(ready.read_text())
     assert project.resolve().is_relative_to(home.parent.resolve())
 
     def call(*args, refuse=False):
-        result = subprocess.run([binary, "browser", *args], cwd=project, capture_output=True,
-                                text=True, timeout=12)
-        assert bool(result.returncode) == refuse, (args, result.stderr, result.stdout[:240])
+        result = subprocess.run(
+            [binary, "browser", *args],
+            cwd=project,
+            capture_output=True,
+            text=True,
+            timeout=12,
+        )
+        assert bool(result.returncode) == refuse, (
+            args,
+            result.stderr,
+            result.stdout[:240],
+        )
         return (result.stderr if refuse else result.stdout).strip()
 
     assert call("tabs") == "[]"
     assert "blocked" in call("open", "https://login.example.com/", refuse=True)
-    preview = subprocess.Popen([binary, "browser", "preview", url + "/Galas", "--",
-                                sys.executable, "-I", Path(__file__).resolve(), str(port)],
-                               cwd=project, start_new_session=True)
+    preview = subprocess.Popen(
+        [
+            binary,
+            "browser",
+            "preview",
+            url + "/Galas",
+            "--",
+            sys.executable,
+            "-I",
+            Path(__file__).resolve(),
+            str(port),
+        ],
+        cwd=project,
+        start_new_session=True,
+    )
     end = time.monotonic() + 15
     while True:
-        assert preview.poll() is None and time.monotonic() < end, "The preview did not open"
+        assert preview.poll() is None and time.monotonic() < end, (
+            "The preview did not open"
+        )
         time.sleep(0.25)
-        status = subprocess.run([binary, "browser", "tabs"], cwd=project, capture_output=True,
-                                text=True, timeout=8)
+        status = subprocess.run(
+            [binary, "browser", "tabs"],
+            cwd=project,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
         if status.returncode == 0 and '"id":1' in status.stdout:
             break
     assert "Galas" in call("read")
@@ -94,13 +148,25 @@ try:
     assert call("navigate", url + "/Cox#weight") == "Tab 2"
     assert call("close") == "Closed tab 2"
     assert "Packed 32" in call("read")
-    legacy = subprocess.run([binary, "open", url + "/legacy"], cwd=project, text=True,
-                            capture_output=True, timeout=10)
+    legacy = subprocess.run(
+        [binary, "open", url + "/legacy"],
+        cwd=project,
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
     assert legacy.returncode == 0 and "Opened Tab 3" in legacy.stdout, legacy
     assert "legacy" in call("read")
     assert call("close") == "Closed tab 3"
     assert "existing tab" in call("--tab", "2", "read", refuse=True)
-    print("Preview, tabs, targeted actions, console, network and PNG passed through Desktop")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from browser_input import prove
+
+    assert call("open", url + "/Galas/input") == "Tab 4"
+    prove(lambda *args, fail=False: call(*args, refuse=fail), project)
+    print(
+        "Preview, tabs, targeted actions, console, network and PNG passed through Desktop"
+    )
 finally:
     for child in (preview, desktop):
         if child is None or child.poll() is not None:
@@ -108,7 +174,8 @@ finally:
         if child is preview:
             os.killpg(child.pid, signal.SIGTERM)
         else:
-            child.terminate()
+            finish(child)
+            continue
         try:
             child.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -117,7 +184,7 @@ finally:
 
 # Open in Desktop starts the installed app with a folder and URL when
 # this workspace has no Desktop view. Exercise those same arguments
-# with the visual build's ephemeral WebKit store and the CLI beside it.
+# with the visual build's ephemeral Chromium store and the CLI beside it.
 arrived = threading.Event()
 
 
@@ -136,16 +203,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handoff) as fixture:
     # The login shell can replace PATH. Never use the installed CLI in a test.
     shutil.copy2("desktop/target/debug/cellix-desktop", home / "cellix-desktop")
     (home / "cellix").symlink_to(binary)
-    desktop = subprocess.Popen([home / "cellix-desktop", "--browser", project, url],
-                               env=dict(os.environ, SHELL="/bin/sh"))
+    desktop = subprocess.Popen(
+        [home / "cellix-desktop", "--browser", project, url],
+        env=dict(os.environ, SHELL="/bin/sh", CELLIX_VISUAL_CLOSE=close),
+    )
     try:
-        assert arrived.wait(16), f"Desktop did not show the handoff page (exit {desktop.poll()})"
-        print("Open in Desktop reached the original page through WebKit")
+        assert arrived.wait(16), (
+            f"Desktop did not show the handoff page (exit {desktop.poll()})"
+        )
+        print("Open in Desktop reached the original page through Chromium")
     finally:
         fixture.shutdown()
-        desktop.terminate()
-        try:
-            desktop.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            desktop.kill()
-            desktop.wait()
+        finish(desktop)

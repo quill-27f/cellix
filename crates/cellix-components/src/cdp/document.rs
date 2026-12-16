@@ -151,7 +151,7 @@ pub fn act(
         Verb::Read => {
             let expression = format!(
                 "({})({},{})",
-                cellix_wire::browser::PAGE_SCRIPT,
+                include_str!("read.js"),
                 json!(verb),
                 json!(page.url)
             );

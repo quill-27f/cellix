@@ -1,7 +1,10 @@
-//! A browser belongs to one workspace window. WebKit draws only the page.
+//! A browser belongs to one workspace window. Chromium draws the page.
 //! Cellix owns the address, control of the page, comments and evidence.
+mod chromium;
 mod controls;
 pub(crate) mod drive;
+#[cfg(feature = "visual")]
+pub(crate) mod fixture;
 mod forward;
 mod inspect;
 mod mac;
@@ -9,7 +12,9 @@ pub(crate) mod tabs;
 use cellix_wire::WireCommand;
 use controls::*;
 use egui::{Rect, Ui, UiBuilder, vec2};
-pub(crate) use mac::{check_package, in_window};
+#[cfg(any(debug_assertions, feature = "visual"))]
+pub(crate) use mac::development_bundle;
+pub(crate) use mac::{check_package, in_window, shutdown};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -177,7 +182,6 @@ impl Browser {
         let target = if let Some(ssh) = &mut self.ssh {
             match ssh.poll(address) {
                 Ok(Some(url)) => {
-                    web.act("ssh", include_str!("browser/forward.js"));
                     web.act("ports", &ssh.ports());
                     url
                 }
@@ -363,7 +367,7 @@ impl Browser {
             }
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(18));
-                eprintln!("WebKit scene did not finish in time");
+                eprintln!("Chromium scene did not finish in time");
                 std::process::exit(1);
             });
         }
@@ -435,7 +439,7 @@ impl Browser {
             ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
         if ui.input(|i| i.pointer.any_pressed()) {
-            // A click in the native page is consumed by WebKit. A press
+            // A click in the native page is consumed by Chromium. A press
             // eframe saw belongs to Desktop, so restore its keyboard too.
             web.act("unfocus", "");
         }
@@ -519,8 +523,15 @@ impl Browser {
         if self.asking() {
             self.approval(&mut ui, page);
             #[cfg(feature = "visual")]
-            if self.sample && self.preview.is_some() {
-                crate::visual::browser_capture(ui.ctx());
+            if self.sample {
+                // Start the embedded fixture at the actual viewport size,
+                // then hide the native child before picturing the prompt.
+                if start_sample {
+                    web.place(ui.ctx(), page);
+                }
+                if self.preview.is_some() {
+                    crate::visual::browser_capture(ui.ctx());
+                }
             }
             ui.ctx().request_repaint_after(Duration::from_millis(100));
             self.web = Some(web);

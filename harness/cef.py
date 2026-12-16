@@ -88,7 +88,7 @@ def cache(target):
     return ROOT / "target" / "cef" / VERSION / TARGETS[target]
 
 
-def prepare(target):
+def prepare(target, development=False):
     """Called under Cargo's build guard. Nothing is downloaded at application startup."""
     import fcntl
     folder = cache(target)
@@ -111,6 +111,24 @@ def prepare(target):
             run("xcrun", "clang++", "-arch", cpu, "-std=c++20", "-mmacosx-version-min=13.0",
                 "-DNDEBUG", "-fno-exceptions", "-fno-rtti", "-I", sdk, main, wrapper,
                 "-framework", "AppKit", "-Wl,-dead_strip", "-o", helper)
+        if development:
+            # Debug executables launched outside an app bundle still need a
+            # private, signed framework and matching sandbox helpers.
+            root = folder / "dev/Cellix.app"
+            if not root.is_dir() or root.stat().st_mtime < max(helper.stat().st_mtime, Path(__file__).stat().st_mtime):
+                with tempfile.TemporaryDirectory(dir=folder) as temp:
+                    stage = Path(temp) / "Cellix.app"
+                    (stage / "Contents/Resources").mkdir(parents=True)
+                    with (stage / "Contents/Info.plist").open("wb") as file:
+                        plistlib.dump({"CFBundleIdentifier": "com.quill27f.cellix.development",
+                                       "CFBundleName": "Cellix", "CFBundlePackageType": "APPL",
+                                       "CFBundleExecutable": "cellix-desktop",
+                                       "CFBundleVersion": "1"}, file)
+                    bundle(stage, target, "1")
+                    root.parent.mkdir(exist_ok=True)
+                    if root.exists():
+                        root.rename(Path(temp) / "previous")
+                    stage.rename(root)
         print(folder)
 
 
@@ -157,8 +175,9 @@ def bundle(root, target, version):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", choices=TARGETS)
+    parser.add_argument("--development", action="store_true")
     args = parser.parse_args()
     if args.prepare:
-        prepare(args.prepare)
+        prepare(args.prepare, args.development)
     else:
         check()

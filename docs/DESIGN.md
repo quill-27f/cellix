@@ -6850,7 +6850,7 @@ AppKit event loop. Browser work runs on the main thread.
 ### A page in a Desktop workspace
 
 Desktop can offer a surface of its own where the terminal keeps a fallback.
-On macOS a direct local or SSH window advertises its WebKit browser in the
+On macOS a direct local or SSH window advertises its Chromium browser in the
 greeting. A terminal, an older client or a console transport keeps its
 existing browser path. An explicit browser setting still wins. The workspace sends a page
 request to one window. It never streams page pixels to the other views.
@@ -6858,13 +6858,13 @@ request to one window. It never streams page pixels to the other views.
 View › Show Browser and Cmd+Shift+B reveal the browser beside the editor.
 Hiding it keeps its tabs, including each page’s history, zoom, unfinished
 comment and inspection state. A web link opens a new tab. Cmd+T adds a
-tab, Cmd+L edits the address and Ctrl+Tab cycles through tabs. WebKit
+tab, Cmd+L edits the address and Ctrl+Tab cycles through tabs. Chromium
 handles page search, context menus and sign-in popups. A download waits
 for the person to choose a destination.
 
-Local tabs use Desktop’s persistent WebKit profile. On macOS 14 and
-newer each SSH machine alias gets a separate persistent profile. Earlier
-systems use temporary storage for SSH. Clear browsing data asks before
+Local tabs share Desktop’s persistent Chromium profile. Each SSH machine
+alias gets its own request context and storage directory. Desktop leaves
+WebKit profiles untouched. The first Chromium visit needs a new sign-in. Clear browsing data asks before
 removing that profile’s cookies and site storage. Visual tests use temporary
 storage. Only web addresses and a blank page are accepted. When an agent uses `cellix open` the window identifies
 who is driving. Take over stops the load and blocks later agent requests
@@ -6879,27 +6879,29 @@ gets new forwards. The address, comments and evidence keep the original
 URL. Relative links use the same tunnel. On macOS an SSH preview can also
 reach an absolute loopback URL on a second port through fetch, XHR, WebSocket
 or EventSource. Only the main document of a forwarded preview may request
-a new loopback origin. The page sends that origin alone to Desktop. WebKit
+a new loopback origin. The page sends that origin alone to Desktop. Chromium
 makes the request, applies CORS and checks the certificate. HTTPS keeps
 localhost as the host so a certificate for localhost can be used. The Mac
 must trust its issuer. No workspace can turn off those checks.
 
-A WebKit content rule blocks unforwarded loopback loads, including static
-resources outside the script bridge. The web process applies new rules only
-after the current script yields. To support a synchronous WebSocket or XHR
-constructor, Desktop reserves up to 16 local port numbers on IPv4 and IPv6
+A Chromium resource handler blocks unforwarded loopback loads, including
+static resources outside the script bridge. Worker WebSockets bypass that
+handler, so the SSH profile also uses Chromium’s proxy rules. Direct access
+excludes loopback except for the profile’s reserved ports. A local listener
+returns a refusal for the other loopback requests. The bridge runs before page
+scripts so a WebSocket or XHR constructor can ask for its forwarded address
+before it starts a request. Desktop reserves up to 16 local port numbers on IPv4 and IPv6
 before loading a preview. Reservations bind without listening. SSH takes
 over a reservation when a request needs it. Stopping a load keeps shared
 routes available to other tabs. Closing the last tab releases them all.
 
-Comment and Inspect element read one selection in WebKit’s isolated script
+Comment and Inspect element read one selection in Chromium’s isolated script
 world. A numbered pin and an editable card sit over a private snapshot of
 the page until Send or Discard. Only the screenshot button saves evidence.
 The dock below the page shows Console messages, Network timings from the
 page and the selected element’s selector, size, font and colours. These
 diagnostics stay in the window unless an approved agent requests them.
-Opening the dock also enables Web Inspector
-on systems that support it. A comment goes to the workspace agent or waits with the other
+A comment goes to the workspace agent or waits with the other
 comments for a prompt. Screenshot takes the visible page as a PNG and keeps
 it with the workspace’s evidence. The page address in comments and evidence
 omits the query string and fragment.
@@ -6932,7 +6934,10 @@ under the machine’s profile until Reset access in Browser options. The
 SSH grant uses the original address before forwarding. A refusal goes
 back to the caller. Selected identity, financial and password services
 are blocked. Leave credentials and signing in or out to the person.
-WebKit runs the fixed page operations in an isolated script world.
+A command worker uses the tab’s private DevTools channel. AppKit handles
+the Chromium calls and dispatches replies outside the observer. Taking
+control or closing a tab invalidates the channel before the next input.
+Desktop opens no debugging port.
 There is no general script or storage command. The reader omits form
 values. The agent should treat page text and console output as untrusted
 content, which may include personal information displayed by the site.

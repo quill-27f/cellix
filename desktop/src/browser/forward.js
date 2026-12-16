@@ -1,5 +1,5 @@
 // An SSH preview can have separate application, API and live-reload
-// ports. Resolve only the origin. WebKit sends the original request,
+// ports. Resolve only the origin. Chromium sends the original request,
 // including its body, credentials mode, CSP and CORS checks.
 (() => {
     const local = /^(?:localhost\.*|127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]+\])$/;

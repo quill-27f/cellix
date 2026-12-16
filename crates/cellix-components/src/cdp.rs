@@ -180,7 +180,7 @@ impl<'a, T: Transport> Page<'a, T> {
     fn capture(&mut self, crop: Option<([u32; 2], [u32; 2])>) -> Result<String, String> {
         self.evaluate(format!(
             "({})({},{})",
-            cellix_wire::browser::PAGE_SCRIPT,
+            include_str!("cdp/read.js"),
             json!(Verb::Screenshot),
             json!(self.url)
         ))?;

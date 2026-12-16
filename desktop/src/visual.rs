@@ -896,7 +896,7 @@ pub(crate) fn browser_capture(ctx: &Context) {
         let file = std::fs::File::create(target).unwrap();
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
         // A debug PNG encode can outlast the scene deadline under load
-        // after WebKit has already produced the right page.
+        // after Chromium has already produced the right page.
         encoder.set_compression(png::Compression::Fast);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);

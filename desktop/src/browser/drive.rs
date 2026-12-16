@@ -12,9 +12,26 @@ use std::time::{Duration, Instant};
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 pub(super) struct Answer {
-    id: u64,
-    output: String,
-    error: String,
+    pub(super) id: u64,
+    pub(super) output: String,
+    pub(super) error: String,
+}
+
+impl Answer {
+    pub(super) fn new(id: u64, result: Result<String, String>) -> Self {
+        match result {
+            Ok(output) => Self {
+                id,
+                output,
+                error: String::new(),
+            },
+            Err(error) => Self {
+                id,
+                output: String::new(),
+                error,
+            },
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -307,6 +324,19 @@ impl Browser {
     }
 
     pub(super) fn drive(&mut self, web: &mac::Web, state: &State, actual: &str) {
+        // show() temporarily owns the Web, so interrupt() alone cannot
+        // invalidate an in-flight command while checking this frame.
+        let running = self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.stage == Stage::Script);
+        self.advance(state, |task| web.command(task, actual));
+        if running && self.pending.is_none() {
+            web.act("cancel-action", "");
+        }
+    }
+
+    fn advance(&mut self, state: &State, submit: impl FnOnce(&Task)) {
         if self.generation != state.generation {
             self.once = None;
             self.generation = state.generation;
@@ -335,7 +365,7 @@ impl Browser {
         }
         if p.stage == Stage::Loading {
             // Moving within a document to a fragment need not start a
-            // provisional navigation. WebKit still reports the final URL.
+            // provisional navigation. Chromium still reports the final URL.
             let fragment = p
                 .task
                 .action
@@ -368,8 +398,6 @@ impl Browser {
             };
             let result = if !answer.error.is_empty() {
                 Err(answer.error.clone())
-            } else if matches!(p.task.action.verb, Verb::Console | Verb::Network) {
-                super::inspect::output(&answer.output, p.task.action.verb == Verb::Network)
             } else {
                 Ok(answer.output.clone())
             };
@@ -390,7 +418,7 @@ impl Browser {
                 self.closing = true;
             }
             _ => {
-                web.command(&task, actual);
+                submit(&task);
                 self.pending.as_mut().unwrap().stage = Stage::Script;
             }
         }
@@ -503,4 +531,58 @@ pub(crate) fn check_approvals() {
     assert!(
         matches!(later.start(task(7,url)),Some(WireCommand::BrowserAnswer{result:Err(why),..}) if why.contains("took over"))
     );
+}
+
+#[cfg(test)]
+pub(crate) fn check_document_reply() {
+    let mut b = Browser::default();
+    b.new_tab();
+    b.url = "http://localhost:3000/home".into();
+    b.generation = 3;
+    b.once = Some(site(&b.url).unwrap());
+    // Each answer belongs to both the request and its approved document.
+    for (id, verb) in [(7, Verb::Console), (8, Verb::Network)] {
+        let task = Task {
+            id,
+            driver: "Codex".into(),
+            action: Action {
+                tab: Some(b.id),
+                verb,
+            },
+        };
+        assert!(b.start(task).is_none());
+        let mut state = State {
+            generation: 3,
+            url: b.url.clone(),
+            ..State::default()
+        };
+        let mut dispatched = None;
+        b.advance(&state, |t| dispatched = Some(t.id));
+        assert_eq!(dispatched, Some(id));
+        state.answer = Some(Answer::new(id - 1, Ok("stale".into())));
+        b.advance(&state, |_| panic!("duplicate command"));
+        assert!(b.replies().is_empty());
+        state.answer = Some(Answer::new(id, Ok("orchard".into())));
+        if id == 8 {
+            state.generation += 1;
+        }
+        b.advance(&state, |_| panic!("duplicate command"));
+        let replies = b.replies();
+        let [
+            WireCommand::BrowserAnswer {
+                id: response,
+                result,
+            },
+        ] = replies.as_slice()
+        else {
+            panic!("missing reply")
+        };
+        assert_eq!(*response, id);
+        if id == 7 {
+            assert_eq!(result.as_deref().unwrap(), "orchard");
+        } else {
+            assert!(result.as_ref().unwrap_err().contains("page changed"));
+            assert!(b.once.is_none());
+        }
+    }
 }

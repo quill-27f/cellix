@@ -12,7 +12,7 @@
 #                              then the air check on the scenes it took
 #   harness/x air <png|dir>... what stands closer than 8 px to a line or edge, against
 #                              harness/air-baseline.json; AIR_ACCEPT=1 makes these the baseline
-#   harness/x browser          check the WebKit profile, navigation and actions on macOS 14+
+#   harness/x browser          check the Chromium profile, navigation and actions on macOS 14+
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
 #   harness/x mux              real tmux and Zellij tests (slower, ignored by check)

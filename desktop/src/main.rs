@@ -43,6 +43,8 @@ fn app_icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     credentials::askpass();
+    #[cfg(all(target_os = "macos", any(debug_assertions, feature = "visual")))]
+    browser::development_bundle().expect("launch the development browser bundle");
     if std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--version" || s == "-V")
@@ -56,6 +58,14 @@ fn main() -> eframe::Result {
         .is_some_and(|s| s == "--check-browser")
     {
         browser::check_package();
+        return Ok(());
+    }
+    #[cfg(all(feature = "visual", target_os = "macos"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--browser-fixture")
+    {
+        browser::fixture::check(&std::env::args().skip(2).collect::<Vec<_>>());
         return Ok(());
     }
     recovery::warm_shell_path();
@@ -76,7 +86,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([680., 440.]),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Cellix",
         options,
         Box::new(|cc| {
@@ -106,7 +116,10 @@ fn main() -> eframe::Result {
             }
             Ok(Box::new(Desktop::load(path, &cc.egui_ctx)?))
         }),
-    )
+    );
+    #[cfg(target_os = "macos")]
+    browser::shutdown();
+    result
 }
 
 fn shell() -> PathBuf {
@@ -132,6 +145,10 @@ fn local_cli() -> PathBuf {
     #[cfg(test)]
     if let Some(cli) = TEST_CLI.with(|cli| cli.borrow().clone()) {
         return cli;
+    }
+    #[cfg(all(target_os = "macos", any(debug_assertions, feature = "visual")))]
+    if let Some(exe) = std::env::var_os("CELLIX_DEV_ORIGINAL") {
+        return cli(Some(std::path::Path::new(&exe)));
     }
     cli(std::env::current_exe().ok().as_deref())
 }
@@ -1186,6 +1203,17 @@ impl eframe::App for Desktop {
     }
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(all(feature = "visual", target_os = "macos"))]
+        if let Some(path) = std::env::var_os("CELLIX_VISUAL_CLOSE") {
+            if std::path::Path::new(&path).exists() {
+                self.tabs.clear();
+                self.split = None;
+                self.page = Page::Home;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         self.watch_quit(ctx);
         for tab in &mut self.tabs {
             if tab.client.configure(&self.library) {

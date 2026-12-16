@@ -1,0 +1,901 @@
+// An embedded Chromium view belongs to one Rust tab. Only the AppKit thread
+// touches Chromium and AppKit. A client survives the tab until OnBeforeClose.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <set>
+#include "include/cef_browser.h"
+#include "include/cef_client.h"
+#include "include/cef_devtools_message_observer.h"
+#include "include/cef_navigation_entry.h"
+#include "include/cef_parser.h"
+#include "include/cef_request_context.h"
+#include "include/cef_request_context_handler.h"
+
+namespace {
+NSString *Text(const CefString &s) { return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @""; }
+NSString *JSON(id data) {
+  NSData *bytes = [NSJSONSerialization dataWithJSONObject:data options:0 error:nil];
+  return [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] ?: @"{}";
+}
+NSDictionary *Object(const void *bytes, size_t count) {
+  if (!bytes || !count) return @{};
+  NSData *data = [NSData dataWithBytesNoCopy:const_cast<void *>(bytes) length:count freeWhenDone:NO];
+  id value = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  return [value isKindOfClass:NSDictionary.class] ? value : nil;
+}
+NSString *Origin(NSURL *url) {
+  NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+  parts.path = @"";
+  parts.query = nil;
+  parts.fragment = nil;
+  return parts.string;
+}
+bool Local(NSURL *url) {
+  NSString *host = [url.host.lowercaseString
+      stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]."]];
+  return [host isEqual:@"localhost"] || [host hasSuffix:@".localhost"] || [host hasPrefix:@"::ffff:7f"] ||
+         [host hasPrefix:@"127."] || [host isEqual:@"::1"] || [host isEqual:@"::"] ||
+         [host isEqual:@"0.0.0.0"];
+}
+bool Allowed(NSURL *url) {
+  return url && !url.user && !url.password && ([url.scheme isEqual:@"https"] || [url.scheme isEqual:@"http"]);
+}
+class Tab;
+std::set<Tab *> pages;
+size_t frameNumber = 1;
+int live = 0;
+using Reply = void (^)(NSDictionary *);
+using Browser = CefRefPtr<CefBrowser>;
+using Frame = CefRefPtr<CefFrame>;
+
+// Rust owns one endpoint per command, dropped or cancelled on takeover,
+// close or replacement. The borrowed tab is dereferenced on the main queue
+// only after checking cancellation there.
+struct Channel {
+  explicit Channel(Tab *owner) : page(owner) {}
+  Tab *const page;
+  std::atomic<bool> stopped{false};
+  NSMutableArray *events = nil;
+};
+using Link = std::shared_ptr<Channel>;
+struct Waiting {
+  dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+  NSString *answer = nil;
+};
+
+static NSString *const choose =
+    @"((sample)=>{if(globalThis.cellixCancel)globalThis.cellixCancel();"
+     "let mark=document.createElement('div');"
+     "mark.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;outline:2px solid "
+     "#6c94ff;background:#6c94ff26';"
+     "document.documentElement.appendChild(mark);"
+     "let over=e=>{let "
+     "b=e.target.getBoundingClientRect();Object.assign(mark.style,{left:b.x+'px',top:b.y+'px',width:b.width+'"
+     "px',height:b.height+'px'})};"
+     "let done=e=>{e.preventDefault();e.stopImmediatePropagation();pick(e.target)};"
+     "let pick=n=>{let p=[],s=getComputedStyle(n),b=n.getBoundingClientRect();"
+     "let "
+     "label=(n.getAttribute('aria-label')||n.innerText||n.localName).slice(0,80).trim().replace(/\\s+/g,' ');"
+     "while(n&&p.length<7){if(n.id){p.unshift('#'+CSS.escape(n.id));break;}"
+     "let a=n.parentElement?[...n.parentElement.children].filter(c=>c.localName==n.localName):[];"
+     "p.unshift(n.localName+(a.length>1?':nth-of-type('+(a.indexOf(n)+1)+')':''));n=n.parentElement;}"
+     "globalThis.cellixPicked=JSON.stringify({selector:p.join(' > ').slice(0,512),"
+     "label,x:b.x/innerWidth,y:b.y/innerHeight,w:b.width/innerWidth,h:b.height/innerHeight,"
+     "box:Math.round(b.width)+' × '+Math.round(b.height),font:s.fontSize+' '+s.fontFamily.slice(0,96),"
+     "color:s.color,background:s.backgroundColor});globalThis.cellixCancel()};"
+     "globalThis.cellixPicked=null;"
+     "globalThis.cellixCancel=()=>{removeEventListener('pointermove',over,true);removeEventListener('click',"
+     "done,true);mark.remove()};"
+     "addEventListener('pointermove',over,true);addEventListener('click',done,true);"
+     "if(sample){pick(document.querySelector('#shipment'));return globalThis.cellixPicked}return true})";
+
+Tab *New(NSString *, CefRefPtr<CefRequestContext>);
+class Tab final : public CefClient,
+                  public CefLifeSpanHandler,
+                  public CefDisplayHandler,
+                  public CefLoadHandler,
+                  public CefRequestHandler,
+                  public CefResourceRequestHandler,
+                  public CefFindHandler,
+                  public CefJSDialogHandler,
+                  public CefDownloadHandler,
+                  public CefKeyboardHandler,
+                  public CefDevToolsMessageObserver {
+ public:
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+  Browser browser;
+  Tab *child = nullptr;
+  int opening = -1;
+  CefRefPtr<CefRegistration> observer;
+  CefRefPtr<CefRequestContext> context;
+  NSView *container = nil;
+  NSString *title = nil, *url = nil, *next = nil, *failure = nil, *shortcut = nil, *popup = nil,
+           *redirect = nil;
+  NSString *bridge = nil;
+  bool installed = false, firstDocument = false;
+  bool UpdateProxy();
+  NSString *image = nil, *imageURL = nil, *element = nil, *download = nil, *profile = nil;
+  NSMutableArray *lines = [NSMutableArray array], *network = [NSMutableArray array];
+  NSNumber *found = nil;
+  int generation = 0, serial = 0;
+  size_t seen = 0;
+  double progress = 0;
+  bool closing = false, closed = false, pending = false, loading = false, preview = false, saving = false;
+  bool back = false, forward = false, picking = false, querying = false, tools = false, sample = false;
+  std::map<int, Reply> callbacks;
+  Link channel;
+
+  void Cancel() {
+    if (channel) {
+      channel->stopped = true;
+      channel.reset();
+    }
+  }
+  void Request(NSString *method, NSDictionary *params, Reply callback) {
+    if (!browser || closing) {
+      if (callback) callback(nil);
+      return;
+    }
+    auto parsed = CefParseJSON(JSON(params).UTF8String, JSON_PARSER_RFC);
+    int id = ++serial;
+    if (callback) callbacks.emplace(id, callback);
+    if (!parsed ||
+        !browser->GetHost()->ExecuteDevToolsMethod(id, method.UTF8String, parsed->GetDictionary())) {
+      callbacks.erase(id);
+      if (callback) callback(nil);
+    }
+  }
+  void OnDevToolsMethodResult(Browser, int id, bool ok, const void *bytes, size_t size) override {
+    auto entry = callbacks.extract(id);
+    if (!entry) return;
+    Reply callback = entry.mapped();
+    NSDictionary *response = ok ? Object(bytes, size) : nil;
+    // Calling back into Chromium in its observer would re-enter its list.
+    CefRefPtr<Tab> hold = this;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!hold->closing) callback(response);
+    });
+  }
+  void OnDevToolsEvent(Browser, const CefString &method, const void *bytes, size_t size) override {
+    if (channel && channel->events && channel->events.count < 1024 && size < 65536 &&
+        (method == "Runtime.executionContextCreated" || method == "Runtime.consoleAPICalled")) {
+      [channel->events addObject:@{@"method" : Text(method), @"params" : Object(bytes, size) ?: @{}}];
+    }
+    if (method == "Network.responseReceived") {
+      NSDictionary *r = Object(bytes, size)[@"response"];
+      NSURL *address = [NSURL URLWithString:r[@"url"]];
+      if (!Allowed(address)) return;
+      if (network.count >= 100) [network removeObjectAtIndex:0];
+      [network addObject:[NSString stringWithFormat:@"%@  %@", r[@"status"], address.path ?: @"/"]];
+    }
+  }
+  void Navigate(NSString *address) {
+    Cancel();
+    loading = true;
+    progress = 0;
+    failure = nil;
+    if (!browser || (remote && !installed)) {
+      next = address;
+      return;
+    }
+    // The initial about:blank can still finish after LoadURL is queued.
+    // It isn't the page for which the agent requested permission.
+    firstDocument = !url.length || [url isEqual:@"about:blank"];
+    browser->GetMainFrame()->LoadURL(address.UTF8String);
+  }
+  void OnAfterCreated(Browser b) override {
+    browser = b;
+    pending = false;
+    if (closing) {
+      Detach();
+      return;
+    }
+    observer = b->GetHost()->AddDevToolsMessageObserver(this);
+    Request(@"Network.enable", @{}, nil);
+    if (remote) {
+      if (!UpdateProxy()) {
+        failure = @"Could not isolate SSH preview ports.";
+        return;
+      }
+      if (!bridge) {
+        failure = @"No SSH preview bridge.";
+        return;
+      }
+      Request(@"Page.enable", @{}, nil);
+      Request(@"Page.addScriptToEvaluateOnNewDocument", @{@"source" : bridge}, ^(NSDictionary *result) {
+        if (!result) {
+          failure = @"Could not isolate SSH preview ports.";
+          return;
+        }
+        installed = true;
+        if (next) {
+          Navigate(next);
+          next = nil;
+        }
+      });
+    } else if (next) {
+      Navigate(next);
+      next = nil;
+    }
+  }
+  void Detach() {
+    @autoreleasepool {
+      if (browser) {
+        NSView *view = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+        [view removeFromSuperview];
+      }
+      [container removeFromSuperview];
+      container = nil;
+    }
+  }
+  void Close() {
+    closing = true;
+    if (child) {
+      pages.erase(child);
+      child->Close();
+      child->Release();
+      child = nullptr;
+    }
+    Cancel();
+    Resolve(nil);
+    callbacks.clear();
+    observer = nullptr;
+    // CreateBrowser retains the parent NSView pointer until OnAfterCreated.
+    if (!pending) Detach();
+  }
+  void OnBeforeClose(Browser) override {
+    Cancel();
+    Resolve(nil);
+    callbacks.clear();
+    observer = nullptr;
+    browser = nullptr;
+    closed = true;
+    --live;
+  }
+  // Embed a real popup so its opener relationship and profile survive.
+  // Never let Chromium close the workspace's parent NSWindow.
+  bool DoClose(Browser) override {
+    closed = true;
+    return true;
+  }
+  bool OnBeforePopup(Browser, Frame, int id, const CefString &destination, const CefString &,
+                     WindowOpenDisposition, bool gesture, const CefPopupFeatures &, CefWindowInfo &info,
+                     CefRefPtr<CefClient> &client, CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &,
+                     bool *) override {
+    NSURL *target = [NSURL URLWithString:Text(destination)];
+    if (!gesture || child || closing || !container.superview || !Allowed(target)) return true;
+    if (remote && Local(target) && !Forwarded(target)) {
+      popup = Text(destination);
+      return true;
+    }
+    child = New(profile, context);
+    child->ports = ports;
+    child->bridge = bridge;
+    child->container = [[NSView alloc] initWithFrame:container.frame];
+    [container.superview addSubview:child->container];
+    child->container.hidden = YES;
+    auto size = container.bounds.size;
+    info.SetAsChild((__bridge void *)child->container, CefRect(0, 0, (int)size.width, (int)size.height));
+    info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+    client = child;
+    opening = id;
+    child->pending = true;
+    ++live;
+    return false;
+  }
+  void OnBeforePopupAborted(Browser, int id) override {
+    if (id != opening || !child) return;
+    pages.erase(child);
+    child->pending = false;
+    child->Close();
+    child->Release();
+    child = nullptr;
+    --live;
+  }
+  bool OnOpenURLFromTab(Browser, Frame, const CefString &destination, WindowOpenDisposition,
+                        bool gesture) override {
+    if (gesture && Allowed([NSURL URLWithString:Text(destination)])) popup = Text(destination);
+    return true;
+  }
+  void OnAddressChange(Browser, Frame f, const CefString &location) override {
+    if (f->IsMain()) url = sample ? @"https://orchard.example/harvest" : Text(location);
+  }
+  void OnTitleChange(Browser, const CefString &value) override { title = Text(value); }
+  void OnLoadingProgressChange(Browser, double value) override { progress = value; }
+  void OnLoadingStateChange(Browser, bool busy, bool canBack, bool canForward) override {
+    loading = busy;
+    back = canBack;
+    forward = canForward;
+  }
+  void OnLoadStart(Browser, Frame f, TransitionType) override {
+    if (!f->IsMain()) return;
+    Cancel();
+    if (f->GetURL() != "about:blank") firstDocument = false;
+    generation++;
+    found = nil;
+    picking = false;
+    element = nil;
+    [lines removeAllObjects];
+    [network removeAllObjects];
+  }
+#ifdef CELLIX_VISUAL
+  void OnLoadEnd(Browser, Frame frame, int) override {
+    if (!sample || !frame->IsMain() || ![Text(frame->GetURL()) hasPrefix:@"data:"]) return;
+    picking = true;
+    Pick([choose stringByAppendingString:@"(true)"]);
+  }
+#endif
+  void OnLoadError(Browser, Frame f, ErrorCode code, const CefString &reason,
+                   const CefString &location) override {
+    if (!f->IsMain() || code == ERR_ABORTED) return;
+    firstDocument = false;
+    url = Text(location);
+    NSString *detail = Text(reason);
+    if ([detail containsString:@"ERR_CERT_"]) {
+      failure = [NSString stringWithFormat:@"The site’s certificate could not be verified (%@). Check the "
+                                           @"address and the certificate on this Mac.",
+                                           detail];
+    } else
+      failure = detail;
+  }
+  void OnRenderProcessTerminated(Browser, TerminationStatus, int, const CefString &) override {
+    Cancel();
+    failure = @"The page stopped responding. Reload it to continue.";
+  }
+  void OnFindResult(Browser, int, int count, const CefRect &, int, bool final) override {
+    if (final) found = @(count > 0);
+  }
+  bool OnConsoleMessage(Browser, cef_log_severity_t level, const CefString &message, const CefString &,
+                        int) override {
+    if (lines.count >= 100) [lines removeObjectAtIndex:0];
+    NSString *text = Text(message);
+    if (text.length > 512) text = [text substringToIndex:512];
+    [lines addObject:@{
+      @"level" : level >= LOGSEVERITY_ERROR ? @"error"
+      : level == LOGSEVERITY_WARNING        ? @"warn"
+                                            : @"info",
+      @"text" : text
+    }];
+    return true;
+  }
+  bool OnPreKeyEvent(Browser b, const CefKeyEvent &key, CefEventHandle event, bool *) override {
+    if (!event || (key.type != KEYEVENT_RAWKEYDOWN && key.type != KEYEVENT_KEYDOWN)) return false;
+    NSEvent *e = (__bridge NSEvent *)event;
+    auto mods = e.modifierFlags;
+    if (!(mods & NSEventModifierFlagCommand) ||
+        (mods & (NSEventModifierFlagControl | NSEventModifierFlagOption)))
+      return false;
+    NSString *letter = e.charactersIgnoringModifiers.lowercaseString;
+    if ([letter isEqual:@"r"]) {
+      b->Reload();
+      return true;
+    }
+    NSDictionary *keys = @{
+      @"l" : @"location",
+      @"t" : @"new",
+      @"w" : @"close",
+      @"f" : @"find",
+      @"g" : @"next",
+      @"=" : @"plus",
+      @"+" : @"plus",
+      @"-" : @"minus",
+      @"0" : @"reset"
+    };
+    shortcut = (mods & NSEventModifierFlagShift) && [letter isEqual:@"b"] ? @"hide" : keys[letter];
+    return shortcut != nil;
+  }
+  bool OnBeforeDownload(Browser, CefRefPtr<CefDownloadItem>, const CefString &name,
+                        CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    if (container.hidden || !container.window || closing) return false;
+    download = @"Starting download…";
+    callback->Continue(Text(name).lastPathComponent.UTF8String, true);
+    return true;
+  }
+  void OnDownloadUpdated(Browser, CefRefPtr<CefDownloadItem> item,
+                         CefRefPtr<CefDownloadItemCallback>) override {
+    download = item->IsComplete()     ? @"Download complete"
+               : item->IsInProgress() ? @"Downloading…"
+                                      : @"Download stopped";
+  }
+
+  // Never send an unforwarded loopback request to the Mac. Resolve a new
+  // origin through the existing workspace control socket before continuing
+  // the request. Chromium still owns the request, TLS and CORS.
+  bool remote = false;
+  NSSet *ports = nil;
+  NSMutableArray *resources = [NSMutableArray array];
+  std::shared_ptr<Tab *> waitingForPort;
+  bool Forwarded(NSURL *u) {
+    NSString *host = u.host.lowercaseString;
+    if ([host isEqual:@"::1"]) host = @"[::1]";
+    return u.port && [ports containsObject:[NSString stringWithFormat:@"%@:%@", host, u.port]];
+  }
+  bool OnBeforeBrowse(Browser, Frame frame, CefRefPtr<CefRequest> request, bool, bool) override {
+    NSURL *target = [NSURL URLWithString:Text(request->GetURL())];
+    if ([target.absoluteString isEqual:@"about:blank"] || (sample && [target.scheme isEqual:@"data"]))
+      return false;
+    if (!Allowed(target)) return true;
+    if (remote && frame->IsMain() && Local(target) && !Forwarded(target)) {
+      redirect = target.absoluteString;
+      return true;
+    }
+    return false;
+  }
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(Browser, Frame, CefRefPtr<CefRequest>, bool,
+                                                                 bool, const CefString &, bool &) override {
+    return remote ? this : nullptr;
+  }
+  ReturnValue OnBeforeResourceLoad(Browser, Frame, CefRefPtr<CefRequest> request,
+                                   CefRefPtr<CefCallback> callback) override {
+    @autoreleasepool {
+      NSURL *target = [NSURL URLWithString:Text(request->GetURL())];
+      if (!Local(target)) return RV_CONTINUE;
+      if (!Allowed(target)) return RV_CANCEL;
+      CefRefPtr<Tab> hold = this;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (hold->closing) {
+          callback->Cancel();
+          return;
+        }
+        if (hold->Forwarded(target)) {
+          callback->Continue();
+          return;
+        }
+        callback->Cancel();
+      });
+      return RV_CONTINUE_ASYNC;
+    }
+  }
+  bool OnJSDialog(Browser b, const CefString &source, JSDialogType type, const CefString &message,
+                  const CefString &input, CefRefPtr<CefJSDialogCallback> callback, bool &) override {
+    if (!remote || type != JSDIALOGTYPE_PROMPT || message != "Cellix SSH port") return false;
+    NSURL *from = [NSURL URLWithString:Text(source)];
+    NSURL *top = [NSURL URLWithString:Text(b->GetMainFrame()->GetURL())];
+    NSURL *dest = [NSURL URLWithString:Text(input)];
+    if (closing || !Forwarded(top) || ![Origin(top) isEqual:Origin(from)] || !Allowed(dest) || !Local(dest) ||
+        ![Origin(dest) isEqual:Text(input)] || resources.count) {
+      callback->Continue(false, "");
+      return true;
+    }
+    int stamp = generation;
+    void (^resume)(NSString *) = ^(NSString *address) {
+      bool ok = address.length && stamp == generation && Forwarded([NSURL URLWithString:address]);
+      callback->Continue(ok, ok ? address.UTF8String : "");
+    };
+    [resources addObject:@{@"origin" : Origin(dest), @"resume" : resume}];
+    // Only the main queue can destroy the tab or resolve a prompt. The
+    // timeout must not keep Chromium callbacks alive through shutdown.
+    waitingForPort = std::make_shared<Tab *>(this);
+    std::weak_ptr<Tab *> waiting = waitingForPort;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 7 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (auto tab = waiting.lock()) (*tab)->Resolve(nil);
+    });
+    return true;
+  }
+  void Resolve(NSString *address) {
+    waitingForPort.reset();
+    while (resources.count) {
+      void (^resume)(NSString *) = resources.firstObject[@"resume"];
+      [resources removeObjectAtIndex:0];
+      resume(address);
+      if (address) return;
+    }
+  }
+
+  void Snapshot(bool small) {
+    if (saving || !browser) return;
+    int stamp = generation;
+    saving = true;
+    Request(
+        @"Page.captureScreenshot",
+        @{@"format" : @"png",
+          @"fromSurface" : @YES},
+        ^(NSDictionary *r) {
+          saving = false;
+          if (stamp != generation) return;
+          NSString *data = r[@"data"];
+          if (!data.length || data.length > 12 * 1024 * 1024) {
+            failure = @"Could not capture this page.";
+            return;
+          }
+          preview = small;
+          imageURL = url;
+          image = data;
+        });
+  }
+  void Pick(NSString *expression) {
+    querying = true;
+    int stamp = generation;
+    Request(@"Page.getFrameTree", @{}, ^(NSDictionary *r) {
+      NSString *frame = r[@"frameTree"][@"frame"][@"id"];
+      if (!frame || stamp != generation) {
+        querying = false;
+        return;
+      }
+      Request(@"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : @"Cellix selection"},
+              ^(NSDictionary *world) {
+                NSNumber *cid = world[@"executionContextId"];
+                if (!cid || stamp != generation) {
+                  querying = false;
+                  return;
+                }
+                Request(
+                    @"Runtime.evaluate",
+                    @{@"expression" : expression,
+                      @"contextId" : cid,
+                      @"returnByValue" : @YES},
+                    ^(NSDictionary *result) {
+                      querying = false;
+                      id value = result[@"result"][@"value"];
+                      if (stamp == generation && picking && [value isKindOfClass:NSString.class]) {
+                        element = value;
+                        picking = false;
+                      }
+                    });
+              });
+    });
+  }
+  bool Secure() {
+    if (!browser || loading) return false;
+    auto entry = browser->GetHost()->GetVisibleNavigationEntry();
+    if (!entry || !entry->IsValid()) return false;
+    auto status = entry->GetSSLStatus();
+    return status && status->IsSecureConnection() && !status->GetCertStatus() &&
+           status->GetContentStatus() == SSL_CONTENT_NORMAL_CONTENT;
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(Tab);
+};
+
+// A worker's WebSocket bypasses both window scripts and Chromium's
+// resource callback. At the profile network layer subtract loopback from
+// direct routes, then restore only ports owned by this profile's tunnels.
+// The remaining addresses go to a local listener that only returns a refusal.
+class RemoteNetwork final : public CefRequestContextHandler {
+ public:
+  explicit RemoteNetwork(uint16_t port) : blocked(port) {}
+  bool ready = false;
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
+    ready = true;
+    Update(context);
+  }
+  bool Update(CefRefPtr<CefRequestContext> context) {
+    if (!ready) return true;
+    NSMutableSet *ports = [NSMutableSet set];
+    for (auto *tab : pages)
+      if (tab->context == context && tab->ports) [ports unionSet:tab->ports];
+    NSString *bypass =
+        [@"*;<-loopback>;" stringByAppendingString:[ports.allObjects componentsJoinedByString:@";"]];
+    NSString *server = [NSString stringWithFormat:@"127.0.0.1:%u", blocked];
+    auto value = CefParseJSON(
+        JSON(@{@"mode" : @"fixed_servers", @"server" : server, @"bypass_list" : bypass}).UTF8String,
+        JSON_PARSER_RFC);
+    CefString reason;
+    return value && context->SetPreference("proxy", value, reason);
+  }
+
+ private:
+  const uint16_t blocked;
+  IMPLEMENT_REFCOUNTING(RemoteNetwork);
+};
+
+bool Tab::UpdateProxy() {
+  if (!remote) return true;
+  auto handler = context->GetHandler();
+  return handler && static_cast<RemoteNetwork *>(handler.get())->Update(context);
+}
+
+Tab *New(NSString *profile, CefRefPtr<CefRequestContext> context) {
+  Tab *page = new Tab;
+  page->AddRef();
+  page->profile = profile;
+  page->remote = profile.length > 0;
+  page->context = context;
+  pages.insert(page);
+  return page;
+}
+
+void Place(Tab *p, NSView *host, NSRect rect) {
+  if (!p->container) p->container = [[NSView alloc] initWithFrame:rect];
+  if (p->container.superview != host) {
+    [p->container removeFromSuperview];
+    [host addSubview:p->container];
+  }
+  p->container.frame = rect;
+  p->container.hidden = NO;
+  if (!p->browser && !p->pending && !p->closed) {
+    CefWindowInfo info;
+    info.SetAsChild((__bridge void *)p->container,
+                    CefRect(0, 0, (int)rect.size.width, (int)rect.size.height));
+    p->pending =
+        CefBrowserHost::CreateBrowser(info, p, "about:blank", CefBrowserSettings(), nullptr, p->context);
+    if (!p->pending)
+      p->failure = @"Chromium could not open this tab.";
+    else
+      ++live;
+  }
+  if (p->browser) {
+    NSView *child = (__bridge NSView *)p->browser->GetHost()->GetWindowHandle();
+    child.frame = p->container.bounds;
+  }
+}
+}  // namespace
+extern "C" int cellix_page_live() { return live; }
+
+extern "C" void *cellix_page_profile(const char *profile, const char *root, uint16_t blocked) {
+  NSString *key = [NSString stringWithUTF8String:profile];
+  if (key.length && ![[NSUUID alloc] initWithUUIDString:key]) return nullptr;
+  for (auto *other : pages)
+    if ([key isEqual:other->profile]) return New(key, other->context);
+  NSString *path =
+      [[NSString stringWithUTF8String:root] stringByAppendingPathComponent:key.length ? key : @"local"];
+  CefRequestContextSettings settings;
+  CefString(&settings.cache_path) = path.fileSystemRepresentation;
+  settings.persist_session_cookies = true;
+  if (key.length && !blocked) return nullptr;
+  auto context =
+      CefRequestContext::CreateContext(settings, key.length ? new RemoteNetwork(blocked) : nullptr);
+  return context ? New(key, context) : nullptr;
+}
+
+extern "C" void *cellix_page_popup(Tab *p) {
+  if (p->child && p->child->browser) {
+    auto *child = p->child;
+    p->child = nullptr;
+    return child;
+  }
+  if (!p->popup) return nullptr;
+  auto *child = New(p->profile, p->context);
+  child->bridge = p->bridge;
+  child->ports = p->ports;
+  if (p->remote)
+    child->redirect = p->popup;
+  else
+    child->Navigate(p->popup);
+  p->popup = nil;
+  return child;
+}
+extern "C" void cellix_page_drop(Tab *p) {
+  @autoreleasepool {
+    pages.erase(p);
+    p->UpdateProxy();
+    p->Close();
+    p->Release();
+  }
+}
+extern "C" void cellix_page_place(Tab *p, void *parent, double x, double top, double w, double h) {
+  NSView *host = (__bridge NSView *)parent;
+  if (!host || w < 10 || h < 10) return;
+  p->seen = frameNumber;
+  Place(p, host, NSMakeRect(x, host.isFlipped ? top : host.bounds.size.height - top - h, w, h));
+}
+extern "C" void cellix_page_finish() {
+  for (Tab *p : pages)
+    if (p->seen != frameNumber) p->container.hidden = YES;
+  ++frameNumber;
+}
+
+extern "C" Link *cellix_page_channel(Tab *p) {
+  if (!p->browser || p->closing) return nullptr;
+  p->Cancel();
+  p->channel = std::make_shared<Channel>(p);
+  return new Link(p->channel);
+}
+extern "C" void cellix_channel_drop(Link *link) { delete link; }
+extern "C" bool cellix_channel_stopped(Link *link) { return (*link)->stopped; }
+
+// Invoked only by the Rust command worker. A cancelled command may outlive
+// the tab but can no longer enqueue input or see the next tab's response.
+extern "C" char *cellix_channel_request(Link *link, const char *name, const char *params) {
+  @autoreleasepool {
+    Link ch = *link;
+    if (ch->stopped) return nullptr;
+    NSString *method = [NSString stringWithUTF8String:name];
+    NSDictionary *args = Object(params, strlen(params));
+    if (!args) return nullptr;
+    auto reply = std::make_shared<Waiting>();
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (ch->stopped) {
+        dispatch_semaphore_signal(reply->ready);
+        return;
+      }
+      bool console = [method isEqual:@"Runtime.enable"];
+      if (console) ch->events = [NSMutableArray array];
+      ch->page->Request(method, args, ^(NSDictionary *result) {
+        if (result && !ch->stopped) {
+          reply->answer = JSON(@{@"result" : result, @"events" : ch->events ?: @[]});
+          if (console) ch->page->Request(@"Runtime.disable", @{}, nil);
+        }
+        ch->events = nil;
+        dispatch_semaphore_signal(reply->ready);
+      });
+    });
+    for (int i = 0; i < 200 && !ch->stopped; i++) {
+      if (!dispatch_semaphore_wait(reply->ready, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC))) {
+        return !ch->stopped && reply->answer ? strdup(reply->answer.UTF8String) : nullptr;
+      }
+    }
+    ch->stopped = true;
+    return nullptr;
+  }
+}
+
+// AppKit can autorelease a reference to the browser view when resuming a
+// prompt. Drain native temporaries within each call, including in the
+// stand-alone harness where there isn't an enclosing NSApplication loop.
+extern "C" char *cellix_page_read(Tab *p) {
+  @autoreleasepool {
+    if (p->picking && !p->querying) p->Pick(@"globalThis.cellixPicked ?? null");
+    NSString *report = p->tools ? JSON(@{@"lines" : p->lines, @"network" : p->network}) : @"";
+    NSString *url = p->url ?: @"";
+    NSDictionary *state = @{
+      @"generation" : @(p->generation),
+      @"progress" : @(p->progress),
+      @"secure" : @(p->Secure()),
+      @"shortcut" : p->shortcut ?: @"",
+      @"popup" : @(p->popup != nil || (p->child && p->child->browser)),
+      @"closed" : @(p->closed),
+      @"found" : p->found ?: NSNull.null,
+      @"download" : p->download ?: @"",
+      @"diagnostics" : report,
+      @"preview" : @(p->preview),
+      @"url" : url,
+      @"title" : p->title ?: @"",
+      @"back" : @(p->back),
+      @"forward" : @(p->forward),
+      @"busy" : @(p->loading || p->pending || p->saving || p->next || p->firstDocument),
+      @"picking" : @(p->picking),
+      @"error" : p->failure ?: @"",
+      @"element" : p->element ?: @"",
+      @"image" : p->image ?: @"",
+      @"source" : p->imageURL ?: @"",
+      @"redirect" : p->redirect ?: @"",
+      @"resource" : p->resources.firstObject[@"origin"] ?: @""
+    };
+    p->shortcut = nil;
+    p->failure = nil;
+    p->image = nil;
+    p->redirect = nil;
+    p->element = nil;
+    return strdup(JSON(state).UTF8String);
+  }
+}
+extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
+  @autoreleasepool {
+    NSString *arg = [NSString stringWithUTF8String:text];
+    Browser b = p->browser;
+    if (!strcmp(op, "ssh"))
+      p->bridge = arg;
+    else if (!strcmp(op, "ports")) {
+      p->ports = [NSSet setWithArray:[arg componentsSeparatedByString:@","]];
+      if (!p->UpdateProxy()) {
+        p->installed = false;
+        p->failure = @"Could not isolate SSH preview ports.";
+      }
+    } else if (!strcmp(op, "resource"))
+      p->Resolve(arg);
+    else if (!strcmp(op, "go"))
+      p->Navigate(arg);
+    else if (!strcmp(op, "tools"))
+      p->tools = arg.boolValue;
+    else if (!strcmp(op, "cancel-action"))
+      p->Cancel();
+    else if (!strcmp(op, "stop")) {
+      p->Cancel();
+      p->Resolve(nil);
+      p->firstDocument = false;
+      p->next = nil;
+      if (b) b->StopLoad();
+    } else if (!b)
+      return;
+    else if (!strcmp(op, "back"))
+      b->GoBack();
+    else if (!strcmp(op, "forward"))
+      b->GoForward();
+    else if (!strcmp(op, "reload"))
+      b->Reload();
+    else if (!strcmp(op, "find") || !strcmp(op, "next") || !strcmp(op, "previous")) {
+      p->found = nil;
+      if (!arg.length)
+        b->GetHost()->StopFinding(true);
+      else
+        b->GetHost()->Find(text, strcmp(op, "previous") != 0, false, strcmp(op, "find") != 0);
+    } else if (!strcmp(op, "zoom"))
+      b->GetHost()->SetZoomLevel(std::log(std::clamp(arg.doubleValue / 100., 0.5, 2.)) / std::log(1.2));
+    else if (!strcmp(op, "dismiss"))
+      p->download = nil;
+    else if (!strcmp(op, "preview") || !strcmp(op, "capture"))
+      p->Snapshot(!strcmp(op, "preview"));
+    else if (!strcmp(op, "pick")) {
+      p->picking = true;
+      p->Pick([choose stringByAppendingString:@"(false)"]);
+    } else if (!strcmp(op, "cancel")) {
+      p->picking = false;
+      p->Pick(@"globalThis.cellixCancel?.();globalThis.cellixPicked=null;true");
+    } else if (!strcmp(op, "unfocus")) {
+      NSResponder *active = p->container.window.firstResponder;
+      if ([active isKindOfClass:NSView.class] && [(NSView *)active isDescendantOf:p->container])
+        [p->container.window makeFirstResponder:p->container.superview];
+    } else if (!strcmp(op, "clear") && p->container.window) {
+      NSAlert *alert = [NSAlert new];
+      alert.messageText = @"Clear browser data for this profile?";
+      alert.informativeText = @"This signs you out of sites in all tabs using this profile.";
+      [alert addButtonWithTitle:@"Cancel"];
+      [alert addButtonWithTitle:@"Clear data"];
+      CefRefPtr<Tab> hold = p;
+      [alert beginSheetModalForWindow:p->container.window
+                    completionHandler:^(NSModalResponse result) {
+                      if (result == NSAlertSecondButtonReturn && !hold->closing) {
+                        hold->context->ClearHttpCache(nullptr);
+                        hold->context->ClearHttpAuthCredentials(nullptr);
+                        hold->context->GetCookieManager(nullptr)->DeleteCookies("", "", nullptr);
+                        hold->Request(@"Storage.clearDataForOrigin",
+                                      @{@"origin" : @"*", @"storageTypes" : @"all"}, nil);
+                      }
+                    }];
+    }
+  }
+}
+
+#ifdef CELLIX_VISUAL
+// Test-only window with the same child NSView used in a real workspace.
+extern "C" void cellix_page_test_place(Tab *p) {
+  @autoreleasepool {
+    [NSApp finishLaunching];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 540)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    [window orderFront:nil];
+    Place(p, window.contentView, window.contentView.bounds);
+    objc_setAssociatedObject(p->container, @selector(contentView), window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+extern "C" void cellix_page_test_pump() {
+  @autoreleasepool {
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+  }
+}
+extern "C" double cellix_page_test_zoom(Tab *p) {
+  return p->browser ? std::pow(1.2, p->browser->GetHost()->GetZoomLevel()) : 0;
+}
+#endif
+
+#ifdef CELLIX_VISUAL
+extern "C" void cellix_page_sample(Tab *p) {
+  p->sample = true;
+  NSString *html =
+      @"<meta charset=utf-8><title>Orchard · harvest</title>"
+       "<style>body{font:14px/1.5 system-ui;color:#1d2230;background:#fbfbfd;margin:22px 18px}"
+       "header{display:flex;align-items:center;gap:12px}b{font-size:18px}span,p{color:#6a7080}"
+       "button{margin-left:auto;background:#1a5ae0;color:white;padding:7px "
+       "11px;border:0;border-radius:6px;white-space:nowrap}"
+       "table{margin-top:16px;background:white;width:100%;border:1px solid "
+       "#e3e6ef;border-radius:9px;border-spacing:0;overflow:hidden}"
+       "td,th{padding:7px 12px;text-align:left}th{background:#f2f4f9;font-size:13px}td{border-top:1px solid "
+       "#e3e6ef}</style>"
+       "<header><b>Orchard</b><span>Harvest · this week</span><button>Export CSV</button></header>"
+       "<table><tr><th>Tree</th><th>Picked</th><th>Kg</th></tr><tr><td>Cox 14</td><td>Mon "
+       "09:12</td><td>43.5</td></tr>"
+       "<tr id='shipment' aria-label='Bramley 3 · NaN'><td>Bramley 3</td><td>Mon 08:40</td><td>NaN</td></tr>"
+       "<tr><td>Gala 7</td><td>Sun 17:05</td><td>37</td></tr></table><p>Total 80.5 kg</p>"
+       "<script>console.error('Uncaught TypeError: row.kg is undefined');console.info('Read 3 harvest "
+       "rows')</script>";
+  NSString *base64 = [[html dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+  p->Navigate([@"data:text/html;base64," stringByAppendingString:base64]);
+}
+#endif

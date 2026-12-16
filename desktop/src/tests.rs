@@ -2043,28 +2043,40 @@ fn drawing_cellix_directly_is_on_by_default_and_the_setting_survives_restart() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn the_person_can_take_over_a_page_between_two_agent_opens() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_takeover();
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn only_a_forwarded_document_can_open_another_preview_port_and_https_keeps_the_host() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_preview_origins();
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn an_ssh_view_opens_pages_here_and_keeps_takeover_after_reconnect() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_request(true);
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn a_pinned_comment_sends_its_text_and_selector_only_on_click() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_card();
@@ -2125,28 +2137,40 @@ fn a_failed_restart_keeps_desktop_open_and_says_why() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn opening_a_second_page_keeps_the_first_tabs_comment_and_address() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_tabs();
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn command_shift_b_hides_and_restores_the_same_browser_tabs() {
     #[cfg(target_os = "macos")]
     crate::browser::tabs::tests::check_shortcuts();
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn site_approval_is_explicit_scoped_to_the_origin_and_machine_and_revocable() {
     #[cfg(target_os = "macos")]
     crate::browser::drive::check_approvals();
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
 fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs() {
     #[cfg(target_os = "macos")]
     {
@@ -2285,4 +2309,14 @@ esac"#,
     );
     assert!(app.tabs[0].client.identity().is_some());
     app.tabs[0].client.disconnect();
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn chromium_replies_belong_to_the_approved_document_even_after_a_same_url_reload() {
+    #[cfg(target_os = "macos")]
+    crate::browser::drive::check_document_reply();
 }

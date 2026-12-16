@@ -44,10 +44,9 @@ impl Destination {
     }
 }
 
-// A document can start XHR or WebSocket synchronously. WebKit only
-// processes a change to its content rules after that script returns.
-// Reserve the possible listeners *before* navigation. No service already
-// running on this computer can occupy these loopback addresses.
+// A document can start XHR or WebSocket synchronously. Reserve listeners
+// for the page before any script can request another origin.
+// A service on this computer cannot occupy a reserved loopback address.
 const MAX_ROUTES: usize = 16;
 struct Reservation {
     port: u16,
@@ -71,6 +70,30 @@ impl Reservation {
             _v6: v6,
         })
     }
+}
+
+/// A worker can try a raw socket without calling the window's port bridge.
+/// Reject those requests immediately. A bound socket without a listener
+/// made Chromium retry for almost eight seconds on macOS.
+pub(super) fn blocked_port() -> Option<u16> {
+    use std::io::Write;
+    static BLOCKED: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
+    *BLOCKED.get_or_init(|| {
+        let deny =
+            std::net::TcpListener::bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0))).ok()?;
+        let port = deny.local_addr().ok()?.port();
+        std::thread::Builder::new()
+            .name("cellix-preview-deny".into())
+            .spawn(move || {
+                for mut client in deny.incoming().flatten() {
+                    let _ = client.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                }
+            })
+            .ok()?;
+        Some(port)
+    })
 }
 
 struct Route {
@@ -154,7 +177,7 @@ impl Route {
 
     fn address(&self, mut url: Url) -> String {
         // Keep the hostname for TLS. A localhost development certificate
-        // normally does not cover 127.0.0.1. WebKit still verifies it.
+        // normally does not cover 127.0.0.1. Chromium still verifies it.
         let host = if url.scheme() == "https" || self.listener() == "[::1]" {
             self.listener()
         } else {
@@ -256,7 +279,7 @@ impl Tunnel {
 
     /// Only a document already loaded through this SSH connection may
     /// ask for another loopback origin. No path, headers or body enter SSH
-    /// control commands. WebKit still makes the request and enforces CORS.
+    /// control commands. Chromium still makes the request and enforces CORS.
     pub fn resource(&mut self, source: &str, origin: &str) -> Result<Option<String>, String> {
         let from = Url::parse(source).map_err(|_| "No source for the request.")?;
         let url = Url::parse(origin).map_err(|_| "Invalid preview address.")?;
@@ -272,7 +295,7 @@ impl Tunnel {
         self.poll(origin)
     }
 
-    /// Called while an address is pending. WebKit never sees a remote
+    /// Called while an address is pending. Chromium never sees a remote
     /// loopback address until the matching listener has been confirmed.
     pub fn poll(&mut self, address: &str) -> Result<Option<String>, String> {
         let url = Url::parse(address).map_err(|_| "Check the address.")?;

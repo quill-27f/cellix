@@ -5,10 +5,6 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 pub mod computer;
 
-/// Same page semantics in WebKit and the terminal browser. The caller
-/// supplies the current URL and a serialized, validated Verb.
-pub const PAGE_SCRIPT: &str = include_str!("page.js");
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
