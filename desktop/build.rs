@@ -8,6 +8,7 @@ fn main() {
             "src/browser/runtime.mm",
             "src/browser/page.mm",
             "src/browser/cursor.h",
+            "src/browser/extensions.h",
         ] {
             println!("cargo:rerun-if-changed={source}");
         }

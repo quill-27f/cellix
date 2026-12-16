@@ -8,6 +8,7 @@
 #include <memory>
 #include <set>
 #import "cursor.h"
+#include "extensions.h"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_devtools_message_observer.h"
@@ -796,21 +797,20 @@ extern "C" void cellix_page_user_event(NSEvent *event) {
   }
 }
 
-extern "C" int cellix_page_live() { return live; }
+extern "C" int cellix_page_live() { return live + Extensions::Active(); }
 
 extern "C" void *cellix_page_profile(const char *profile, const char *root, uint16_t blocked) {
   NSString *key = [NSString stringWithUTF8String:profile];
-  if (key.length && ![[NSUUID alloc] initWithUUIDString:key]) return nullptr;
+  if (!key.length) return New(key, CefRequestContext::GetGlobalContext());
+  if (![[NSUUID alloc] initWithUUIDString:key]) return nullptr;
   for (auto *other : pages)
     if ([key isEqual:other->profile]) return New(key, other->context);
-  NSString *path =
-      [[NSString stringWithUTF8String:root] stringByAppendingPathComponent:key.length ? key : @"local"];
+  NSString *path = [[NSString stringWithUTF8String:root] stringByAppendingPathComponent:key];
   CefRequestContextSettings settings;
   CefString(&settings.cache_path) = path.fileSystemRepresentation;
   settings.persist_session_cookies = true;
-  if (key.length && !blocked) return nullptr;
-  auto context =
-      CefRequestContext::CreateContext(settings, key.length ? new RemoteNetwork(blocked) : nullptr);
+  if (!blocked) return nullptr;
+  auto context = CefRequestContext::CreateContext(settings, new RemoteNetwork(blocked));
   return context ? New(key, context) : nullptr;
 }
 
@@ -958,7 +958,9 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
   @autoreleasepool {
     NSString *arg = [NSString stringWithUTF8String:text];
     Browser b = p->browser;
-    if (!strcmp(op, "driving")) {
+    if (!strcmp(op, "extensions") && !p->remote) {
+      Extensions::Open();
+    } else if (!strcmp(op, "driving")) {
       p->driving = arg.length > 0;
       p->motion = [arg isEqual:@"motion"];
       if (!p->driving) p->ClearCursor();

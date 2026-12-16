@@ -213,6 +213,7 @@ impl Browser {
             self.pending = None;
             self.activity = "· opened a tab".into();
         }
+        self.options = scene == "browser-options";
         self.error_sample = scene == "browser-error";
         if self.error_sample {
             self.address = "http://127.0.0.1:1/".into();
@@ -568,8 +569,7 @@ impl Browser {
         }
         if self.options {
             let bar = row(pane, page.top());
-            self.options_bar(&ui, bar, &web);
-            page.min.y = bar.bottom();
+            page.min.y = self.options_bar(&ui, bar, &web);
         }
         if self.asking() {
             self.approval(&mut ui, page);

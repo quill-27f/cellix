@@ -73,6 +73,11 @@ class App final : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> cmd) override {
     cmd->AppendSwitch("disable-background-networking");
     cmd->AppendSwitch("no-first-run");
+    // A workbench can sit for hours with a single page. Avoid a spare
+    // renderer and Chromium's bundled background apps. User extensions
+    // and their service workers still run in the chosen profile.
+    cmd->AppendSwitch("disable-component-extensions-with-background-pages");
+    cmd->AppendSwitchWithValue("disable-features", "SpareRendererForSitePerProcess");
     // CDP PNGs are untagged. Use the same sRGB pixel values in previews,
     // agent screenshots and evidence even on a wide-gamut Mac display.
     cmd->AppendSwitchWithValue("force-color-profile", "srgb");
@@ -128,6 +133,10 @@ extern "C" bool cellix_chromium_start(const char *root, bool temporary) {
   CefString(&settings.browser_subprocess_path) = helper.fileSystemRepresentation;
   CefString(&settings.framework_dir_path) = path.fileSystemRepresentation;
   CefString(&settings.root_cache_path) = root;
+  // Use Chromium's default profile for local pages and the extension
+  // manager. An additional request context starts a second set of helpers.
+  CefString(&settings.cache_path) = root;
+  settings.persist_session_cookies = true;
   CefString(&settings.log_file) = std::string(root) + "/chromium.log";
   settings.command_line_args_disabled = true;
   settings.external_message_pump = true;
@@ -143,8 +152,10 @@ extern "C" bool cellix_chromium_start(const char *root, bool temporary) {
 }
 
 extern "C" int cellix_page_live();
+extern "C" void cellix_extensions_close();
 extern "C" void cellix_chromium_stop() {
   if (!running) return;
+  cellix_extensions_close();
   const auto deadline=NSProcessInfo.processInfo.systemUptime+5;
   while (cellix_page_live() && NSProcessInfo.processInfo.systemUptime<deadline) {
     @autoreleasepool {

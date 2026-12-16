@@ -2330,3 +2330,13 @@ fn stop_and_take_over_pause_the_browser_until_the_person_hands_it_back() {
     #[cfg(target_os = "macos")]
     crate::browser::controls::check_stop();
 }
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn only_local_browser_options_open_the_chromium_extension_manager() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::check_extensions();
+}

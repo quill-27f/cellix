@@ -1,4 +1,4 @@
-"""Exercise Desktop's real Chromium against loopback with two app launches."""
+"""Exercise Desktop's real Chromium against loopback with disposable profiles."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import subprocess
@@ -79,6 +79,14 @@ class Orchard(BaseHTTPRequestHandler):
     def do_GET(self):
         returning = "test_orchard=yes" in self.headers.get("Cookie", "")
         self.send_response(200)
+        if self.path == "/extension":
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"""<title>Checking</title><script>
+            window.onload = () => {
+                if (!document.documentElement.dataset.fixture) document.title = 'No extension';
+            };</script>""")
+            return
         if self.path == "/icon.svg":
             self.send_header("Content-Type", "image/svg+xml")
             self.end_headers()
@@ -117,6 +125,32 @@ class Orchard(BaseHTTPRequestHandler):
         )
 
 
+def check_extension(binary, url):
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work).resolve()
+        folder = root / "Unpacked test"
+        folder.mkdir()
+        (folder / "manifest.json").write_text(
+            """{"manifest_version":3,"name":"Cellix fixture","version":"1.0",
+            "background":{"service_worker":"worker.js"},
+            "content_scripts":[{"matches":["http://127.0.0.1/*"],"js":["page.js"],"run_at":"document_end"}]}"""
+        )
+        (folder / "worker.js").write_text(
+            'chrome.runtime.onMessage.addListener((message, sender, reply) => reply(message+" ready"));'
+        )
+        (folder / "page.js").write_text(
+            'document.documentElement.dataset.fixture = "yes";'
+            'chrome.runtime.sendMessage("Extension").then(text => document.title = text);'
+        )
+        (root / "profile").mkdir()
+        for step in ("install", "restart", "isolation", "disable"):
+            subprocess.run(
+                [binary, "--browser-fixture", root / "profile", url, step, folder],
+                check=True,
+                timeout=30,
+            )
+
+
 with (
     tempfile.TemporaryDirectory() as work,
     ThreadingHTTPServer(("127.0.0.1", 0), Orchard) as server,
@@ -127,6 +161,7 @@ with (
     url = f"http://127.0.0.1:{server.server_port}/"
     try:
         check_preview(binary, profile)
+        check_extension(binary, url)
         for state in ("Fresh", "Returning"):
             subprocess.run(
                 [binary, "--browser-fixture", profile, url, state],

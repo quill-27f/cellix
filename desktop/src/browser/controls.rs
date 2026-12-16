@@ -5,6 +5,15 @@ use crate::chrome::{Icon, draw};
 use cellix_wire::WireCommand;
 use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OptionAction {
+    Find,
+    Zoom(i32),
+    Extensions,
+    Clear,
+    Forget,
+}
+
 pub(super) const ROW: f32 = 34.;
 
 pub(super) fn colour(ui: &Ui, dark: u32, light: u32) -> Color32 {
@@ -340,10 +349,80 @@ impl Browser {
         web.act("zoom", &(100 + 10 * self.zoom).to_string());
     }
 
-    pub(super) fn options_bar(&mut self, ui: &Ui, bar: Rect, web: &mac::Web) {
-        let item = |x, w, title: &str, hint: &str| {
-            let r = strip(bar, x, w);
-            let hit = press(ui, r, hint, false);
+    pub(super) fn options_bar(&mut self, ui: &Ui, bar: Rect, web: &mac::Web) -> f32 {
+        let (choice, bottom) = self.options_choice(ui, bar);
+        match choice {
+            Some(OptionAction::Find) => {
+                self.start_find();
+                self.options = false;
+            }
+            Some(OptionAction::Zoom(step)) => self.zoom_by(web, step),
+            Some(OptionAction::Extensions) => {
+                web.act("extensions", "");
+                self.options = false;
+            }
+            Some(OptionAction::Clear) => web.act("clear", ""),
+            Some(OptionAction::Forget) => {
+                self.forget_grants();
+                self.options = false;
+            }
+            None => (),
+        }
+        bottom
+    }
+
+    fn options_choice(&self, ui: &Ui, bar: Rect) -> (Option<OptionAction>, f32) {
+        use OptionAction::*;
+        let mut choice = None;
+        let mut line_box = bar;
+        let mut left = 4.;
+        const RESET_WIDTH: f32 = 100.;
+        for (action, width, title, hint) in [
+            (Find, 54., "Find", "Find in page  ⌘F"),
+            (Zoom(-1), 32., "−", "Zoom out  ⌘−"),
+            (
+                Zoom(0),
+                52.,
+                &format!("{}%", 100 + 10 * self.zoom),
+                "Actual size  ⌘0",
+            ),
+            (Zoom(1), 32., "+", "Zoom in  ⌘+"),
+            (
+                Extensions,
+                96.,
+                "Extensions",
+                "Manage local Chrome extensions · Developer mode → Load unpacked",
+            ),
+            (
+                Clear,
+                108.,
+                "Clear site data",
+                "Clear this profile’s browsing data…",
+            ),
+            (
+                Forget,
+                RESET_WIDTH,
+                "Reset access",
+                "Forget all site permissions for this profile",
+            ),
+        ] {
+            if action == Extensions && !self.profile.is_empty() {
+                continue;
+            }
+            // Keep the two reset actions together on a narrow pane.
+            let needed = if action == Clear {
+                width + RESET_WIDTH
+            } else {
+                width
+            };
+            if left > 4. && left + needed > bar.width() - 4. {
+                line_box = row(bar, line_box.bottom());
+                left = if action == Clear { 8. } else { 4. };
+            }
+            let r = strip(line_box, left, width);
+            if press(ui, r, hint, false) {
+                choice = Some(action);
+            }
             ui.painter().text(
                 r.center(),
                 Align2::CENTER_CENTER,
@@ -351,44 +430,10 @@ impl Browser {
                 FontId::proportional(13.),
                 text(ui),
             );
-            hit
-        };
-        if item(4., 62., "Find", "Find in page  ⌘F") {
-            self.start_find();
-            self.options = false;
+            left += width;
         }
-        if item(68., 32., "−", "Zoom out  ⌘−") {
-            self.zoom_by(web, -1);
-        }
-        if item(
-            100.,
-            55.,
-            &format!("{}%", 100 + 10 * self.zoom),
-            "Actual size  ⌘0",
-        ) {
-            self.zoom_by(web, 0);
-        }
-        if item(155., 32., "+", "Zoom in  ⌘+") {
-            self.zoom_by(web, 1);
-        }
-        if item(
-            193.,
-            118.,
-            "Clear site data",
-            "Clear this profile’s browsing data…",
-        ) {
-            web.act("clear", "");
-        }
-        if item(
-            311.,
-            (bar.width() - 314.).clamp(0., 148.),
-            "Reset access",
-            "Forget all site permissions for this profile",
-        ) {
-            self.forget_grants();
-            self.options = false;
-        }
-        rule(ui, bar, line(ui));
+        rule(ui, line_box, line(ui));
+        (choice, line_box.bottom())
     }
 
     pub(super) fn find_bar(&mut self, ui: &mut Ui, bar: Rect, web: &mac::Web, state: &State) {
@@ -855,4 +900,61 @@ pub(crate) fn check_stop() {
     }
     assert!(b.start(task).is_none());
     assert!(b.asking(), "Stop must also end a one-document grant");
+}
+
+#[cfg(test)]
+pub(crate) fn check_extensions() {
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
+    let ctx = Context::default();
+    crate::style::install(&ctx);
+    let mut b = Browser::default();
+    for width in [410., 650.] {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, ROW * 2.));
+        let paint = |b: &Browser, events| {
+            let mut action = None;
+            let mut bottom = 0.;
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    (action, bottom) = b.options_choice(ui, row(screen, 0.));
+                },
+            );
+            frame.textures_delta.clear();
+            let button = frame.shapes.into_iter().find_map(|s| match s.shape {
+                Shape::Text(t) if t.galley.text() == "Extensions" => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            });
+            (action, button, bottom)
+        };
+        b.profile.clear();
+        paint(&b, vec![]);
+        let (_, button, bottom) = paint(&b, vec![]);
+        assert_eq!(bottom, if width < 480. { 2. * ROW } else { ROW });
+        let pos = button.expect("local profile has the manager");
+        paint(&b, vec![Event::PointerMoved(pos)]);
+        let click = |b: &Browser| {
+            paint(
+                b,
+                [true, false]
+                    .into_iter()
+                    .map(|pressed| Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    })
+                    .collect(),
+            )
+        };
+        assert_eq!(click(&b).0, Some(OptionAction::Extensions));
+        b.profile = "SSH".into();
+        assert_eq!(paint(&b, vec![]).1, None);
+        assert_ne!(click(&b).0, Some(OptionAction::Extensions));
+    }
 }

@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn cellix_page_test_place(tab: *mut c_void);
     fn cellix_page_test_pump();
+    fn cellix_extensions_test(path: *const std::ffi::c_char) -> bool;
+    fn cellix_extensions_done() -> bool;
+    fn cellix_extensions_close();
     fn cellix_page_live() -> i32;
     fn cellix_page_test_feedback(page: *mut c_void) -> bool;
     fn cellix_page_test_overlay(
@@ -66,6 +69,51 @@ fn action(web: &Web, url: &str, verb: Verb) -> Result<String, String> {
 fn run(web: &Web, args: &[String]) {
     let url = &args[0];
     let expected = &args[1];
+    if expected == "isolation" {
+        let port = url::Url::parse(url).unwrap().port().unwrap();
+        web.act("ports", &format!("127.0.0.1:{port}"));
+        web.act("go", &format!("{url}extension"));
+        until(web, "SSH profile ignores local extension", |s| {
+            s.title == "No extension"
+        });
+        web.act("extensions", "");
+        println!("Passed extension isolation");
+        return;
+    }
+    if matches!(expected.as_str(), "install" | "restart" | "disable") {
+        if expected != "restart" {
+            let folder = CString::new(args[2].as_str()).unwrap();
+            web.act("go", url);
+            until(web, "local page", |s| {
+                (s.title == "Fresh" || s.title == "Extension ready") && !s.busy
+            });
+            web.act("extensions", "");
+            // SAFETY: the isolated live harness drives its own window on the main thread.
+            unsafe {
+                let selection = if expected == "install" {
+                    folder.as_ptr()
+                } else {
+                    std::ptr::null()
+                };
+                until(web, "extensions manager", |_| {
+                    cellix_extensions_test(selection)
+                });
+                until(web, expected, |_| cellix_extensions_done());
+                cellix_extensions_close();
+            }
+        }
+        web.act("go", &format!("{url}extension"));
+        let title = if expected == "disable" {
+            "No extension"
+        } else {
+            "Extension ready"
+        };
+        until(web, "content script and worker", |s| {
+            s.url.ends_with("/extension") && s.title == title && !s.busy
+        });
+        println!("Passed extension {expected}");
+        return;
+    }
     if expected == "ports" {
         let first = url::Url::parse(url).unwrap();
         let other = url::Url::parse(&args[3]).unwrap();
@@ -249,7 +297,7 @@ fn run(web: &Web, args: &[String]) {
 
 pub(crate) fn check(args: &[String]) {
     let root = CString::new(args[0].as_str()).unwrap();
-    let profile = if args[2] == "ports" {
+    let profile = if matches!(args[2].as_str(), "ports" | "isolation") {
         "77276fac-53e7-4aae-a8bf-80ace4baca21"
     } else {
         ""

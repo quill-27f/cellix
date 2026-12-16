@@ -6870,7 +6870,16 @@ count. Secondary-click Back or Forward to choose a history entry. Shift
 Reload bypasses the cache. Cmd+P prints from the page. A download waits
 for the person to choose a destination.
 
-Local tabs share Desktop’s persistent Chromium profile. Each SSH machine
+Browser options › Extensions opens Chromium’s manager in a separate
+window. In Developer mode, Load unpacked lets the person choose a trusted
+local extension folder. Reload affected pages after enabling or disabling
+an extension. The manager has no agent controls. Only local tabs share
+these extensions. The embedded pane has no Chrome extension toolbar, and
+the Web Store requires Google Chrome for installation.
+
+Local tabs use Chromium’s persistent default profile. Desktop leaves out
+the spare renderer and built-in background apps. A user extension’s service
+worker can still run when a page calls it. Each SSH machine
 alias gets its own request context and storage directory. Desktop leaves
 WebKit profiles untouched. The first Chromium visit needs a new sign-in. Clear browsing data asks before
 removing that profile’s cookies and site storage. Visual tests use temporary

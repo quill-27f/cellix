@@ -13596,5 +13596,13 @@
     "test": "stop_and_take_over_pause_the_browser_until_the_person_hands_it_back",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-chromium-extensions",
+    "milestone": 17,
+    "title": "Browser options open Chromium’s extension manager only for the local profile",
+    "test": "only_local_browser_options_open_the_chromium_extension_manager",
+    "passes": true,
+    "where": "desktop"
   }
 ]
