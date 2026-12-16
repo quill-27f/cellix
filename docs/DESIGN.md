@@ -2062,7 +2062,9 @@ palette's and a menu's, is 33 px of 36 (`BAND_HEIGHT`). A button's words stand b
 height in its chip (`Grid::button_label`, `Paint::Text`'s `span_centred`): a capital's top as
 far from its top as the baseline from its foot, in their font ("H"), whatever letters they
 have, so every label of a size has one baseline, a row of buttons with it, and tails hang
-under it as in any interface, 4 to 5 px over the foot of a button of 38. In the font's line,
+under it as in any interface, 4 to 5 px over the foot of a button of 38. On Airy rows
+the quit dialog lifts its whole row of labels about 2 px so Keep Running has 8 px
+under its tails. The buttons and their click targets stay where they were. In the font's line,
 as other words stand, "Show Source" had 5 px over its capitals and 10 under, and a card's
 "Accept Rewrite" 9 over and 6 under its tails (0.11.0's release check, P2). Centred on its own
 ink for a while, each label had its own baseline, and a row's rode high whenever one had a

@@ -13036,5 +13036,12 @@
     "title": "Send each letter in the remote code editing sample in under 1 KB and reproduce the grid exactly",
     "test": "remote_typing_stays_under_one_kilobyte_per_letter",
     "passes": true
+  },
+  {
+    "id": "quit-running-air",
+    "milestone": 16,
+    "title": "Leave at least eight pixels under the tails of Keep Running on the default quit dialog",
+    "test": "keep_running_has_eight_pixels_under_its_tails",
+    "passes": true
   }
 ]

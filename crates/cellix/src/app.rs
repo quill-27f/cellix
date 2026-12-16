@@ -9892,6 +9892,22 @@ impl App {
             };
             grid.large_button(*x, y, cells, confirm.buttons[i].0, fill, style);
         }
+        // The quit row has tails in Keep Running and Stop and Quit.
+        // Leave the chips and their hit boxes in place. Raise the shared
+        // baseline by the same fraction of a line as text in a field.
+        if measures::roomy(&*self.view.measure)
+            && confirm
+                .buttons
+                .iter()
+                .any(|(_, choice)| matches!(choice, Choice::Stop))
+        {
+            let by = cellix_render::units(measures::FIELD_LIFT / self.view.measure.row_air());
+            for paint in &mut grid.paint[buttons..] {
+                if matches!(paint, Paint::Text { .. }) {
+                    paint.lift(by);
+                }
+            }
+        }
         grid.lift_since(buttons, raise);
         grid.tag_since(
             start,
@@ -36215,6 +36231,52 @@ mod tests {
                 mods: Mods::default(),
             }));
         }
+    }
+
+    /// Scene 286. The air check finds rules and sheet edges, but a quiet
+    /// button is a fill. Measure the actual ink against that fill.
+    #[test]
+    fn keep_running_has_eight_pixels_under_its_tails() {
+        use cellix_render::{Rasterizer, SoftwareRasterizer};
+        let (_dir, mut app) = project();
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        app.put_question(Confirm {
+            title: "Stop what's running?".into(),
+            detail: "Keep both conversations.".into(),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Keep Running", Choice::KeepRunning),
+                ("Stop and Quit", Choice::Stop),
+            ],
+            selected: 0,
+        });
+        let (left, top, right, bottom) = painted_button(&app, "Keep Running");
+        let grid = screen(&app);
+        let mut raster = SoftwareRasterizer::new(17, 50).unwrap().with_type_row(36);
+        let fill = app.view.theme.quiet_button(app.view.theme.popup);
+        let side = (left as usize + 1) * 17;
+        let mut chip = Vec::new();
+        let mut ink = Vec::new();
+        for row in top.floor() as u16..bottom.ceil() as u16 {
+            let image = raster.row(&grid, row);
+            for (y, line) in image.rgb.chunks_exact(image.width * 3).enumerate() {
+                let pixel = |x: usize| Rgb(line[3 * x], line[3 * x + 1], line[3 * x + 2]);
+                let y = usize::from(row) * 50 + y;
+                if pixel(side) == fill {
+                    chip.push(y);
+                    if (side..(right as usize - 1) * 17).any(|x| pixel(x).0.abs_diff(fill.0) > 60) {
+                        ink.push(y);
+                    }
+                }
+            }
+        }
+        let under = chip.last().unwrap() - ink.last().unwrap();
+        assert!(
+            under >= measures::LINE_AIR as usize,
+            "{under} px below Keep Running"
+        );
     }
 
     /// The user found Cancel in "Stop what's running?" missed clicks near its edges: a

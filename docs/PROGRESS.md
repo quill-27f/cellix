@@ -4632,3 +4632,8 @@ given out, which Doing then lists one after the other.
 - The typing regression measured 1,897 / 1,842 / 1,638 bytes for the letters in “let” in a private folder. With wire 1.5 each letter fits under 1,000 bytes and reproduces the App grid exactly. In the full worktree, wire_sizes went from 2,538 / 2,443 / 2,237 to 869 / 636 / 660 bytes, including framing and regions. Moving right went from 648 to 62.
 - Opt in per connection, only for remote grid frames. Check the length and flush of each chunk. Checked malformed lengths, earlier versions, plain and armored streams, a large standalone frame, the Linux regression and real Desktop over SSH to Linux. Typed a palette query key by key and pasted pictures through both paths. Six terminal and four Desktop captures had no new air findings.
 - The sample measures protocol bytes before SSH framing. A slow physical network remains untested. Next is the space under Keep Running (#86).
+
+## 2026-12-16 · Leave eight pixels under Keep Running (#86)
+
+- Retook scene 286. The air check passed, but the quiet button ends in a change of fill, without a rule. Measuring the rasterized App confirmed only 6 px of solid fill under the last ink. Raise the shared quit button baseline on Airy rows by the field text lift. The labels stay aligned and the click areas stay put.
+- The regression now passes. In the actual tour the last ink moved from row 984 to 982 and the solid fill still ends at 990. Five terminal and four Desktop scenes passed air. This checks the default picture scale, without a physical display check. Next are the final Linux, Mac and performance runs.
