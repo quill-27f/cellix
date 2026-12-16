@@ -90,6 +90,14 @@ impl App {
                 "Browser actions need Desktop on macOS or terminal-browser on Unix",
             );
         }
+        if !self.view.browser_computer
+            && matches!(
+                task.action.verb,
+                cellix_wire::browser::Verb::Computer { .. }
+            )
+        {
+            return refuse(reply, "Update Desktop to support browser input");
+        }
         if !self.view.browser_actions {
             return refuse(reply, "Update Desktop to support browser actions");
         }

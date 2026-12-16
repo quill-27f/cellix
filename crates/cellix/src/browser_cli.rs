@@ -1,17 +1,25 @@
 //! The browser client owns local paths and the dev server's argument vector.
 //! Neither can come from web content or a connected window.
 use base64::Engine;
-use cellix_wire::browser::{Action, Verb};
+use cellix_wire::browser::{
+    Action, Verb,
+    computer::{Button, Input, modifiers},
+};
 use std::io::Write;
 use std::process::ExitCode;
 
 const HELP: &str = "cellix browser tabs | open URL | preview URL -- PROGRAM [ARG ...]
-cellix browser [--tab ID] navigate URL | select | close | read | tree
-cellix browser [--tab ID] find TEXT | click CSS | type CSS TEXT | fill CSS TEXT
-cellix browser [--tab ID] scroll PIXELS | screenshot PATH | console | network
+cellix browser [--tab ID] navigate URL | select | close | back | forward
+cellix browser [--tab ID] screenshot PATH | zoom X0 Y0 X1 Y1 PATH
+cellix browser [--tab ID] click X Y [--button left|middle|right] [--count 1|2|3] [--modifiers cmd,shift]
+cellix browser [--tab ID] hover X Y | drag X0 Y0 X1 Y1 | scroll X Y DX DY
+cellix browser [--tab ID] type TEXT | key CHORD | wait SECONDS
+cellix browser [--tab ID] read | tree [--interactive] | find TEXT | console | network
+cellix browser [--tab ID] click REF | type REF TEXT | form-input REF TEXT
 
+Take a screenshot, act in viewport CSS pixels, then check the next screenshot.
+Use a reference from tree or find when needed. Type appends and form-input replaces.
 A tab ID comes from tabs or open. Without one you act on the visible tab.
-Use CSS selectors from tree or find. Type appends and fill replaces.
 Preview runs the command here until it exits. Use Ctrl+C to stop it.
 The person must approve the site. Leave sign-ins and blocked sites to them.";
 
@@ -31,6 +39,82 @@ pub fn run(args: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn point(x: &str, y: &str) -> Result<[u32; 2], &'static str> {
+    let why = "Expected X Y in CSS pixels";
+    Ok([x.parse().map_err(|_| why)?, y.parse().map_err(|_| why)?])
+}
+
+fn click(x: &str, y: &str, mut options: &[&str]) -> Result<Input, &'static str> {
+    let (mut button, mut count, mut held) = (Button::Left, 1, 0);
+    while let [flag, value, rest @ ..] = options {
+        match *flag {
+            "--button" => {
+                button = match *value {
+                    "left" => Button::Left,
+                    "right" => Button::Right,
+                    "middle" => Button::Middle,
+                    _ => return Err("Use left, right or middle"),
+                }
+            }
+            "--count" => count = value.parse().map_err(|_| "Use 1, 2 or 3 clicks")?,
+            "--modifiers" => held = modifiers(value.split(','))?,
+            _ => return Err("Unknown click option"),
+        };
+        options = rest;
+    }
+    if !options.is_empty() {
+        return Err("Missing click option value");
+    }
+    Ok(Input::Click {
+        at: point(x, y)?,
+        button,
+        count,
+        modifiers: held,
+    })
+}
+
+fn computer<'a>(args: &[&'a str], path: &mut Option<&'a str>) -> Result<Input, &'static str> {
+    Ok(match args {
+        ["back"] => Input::Back,
+        ["forward"] => Input::Forward,
+        ["tree", "--interactive"] => Input::InteractiveTree,
+        ["click", x, y, options @ ..] => click(x, y, options)?,
+        ["hover", x, y] => Input::Hover { at: point(x, y)? },
+        ["drag", x, y, xx, yy] => Input::Drag {
+            from: point(x, y)?,
+            to: point(xx, yy)?,
+        },
+        ["scroll", x, y, dx, dy] => Input::Scroll {
+            at: point(x, y)?,
+            dx: dx.parse().map_err(|_| "Expected horizontal pixels")?,
+            dy: dy.parse().map_err(|_| "Expected vertical pixels")?,
+        },
+        ["type", text] => Input::Type {
+            text: (*text).into(),
+        },
+        ["key", key] => Input::Key {
+            chord: (*key).into(),
+        },
+        ["wait", seconds] => {
+            let seconds: f64 = seconds.parse().map_err(|_| "Expected seconds")?;
+            if !(0.0..=10.0).contains(&seconds) {
+                return Err("Wait for up to 10 seconds");
+            }
+            Input::Wait {
+                millis: (seconds * 1000.).round() as u32,
+            }
+        }
+        ["zoom", x, y, xx, yy, file] => {
+            *path = Some(file);
+            Input::Zoom {
+                from: point(x, y)?,
+                to: point(xx, yy)?,
+            }
+        }
+        _ => return Err(HELP),
+    })
 }
 
 fn parse<'a>(args: &[&'a str]) -> Result<(Action, Option<&'a str>), String> {
@@ -57,7 +141,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<(Action, Option<&'a str>), String> {
             selector: (*selector).into(),
             text: (*text).into(),
         },
-        ["fill", selector, text] => Verb::Fill {
+        ["fill" | "form-input", selector, text] => Verb::Fill {
             selector: (*selector).into(),
             text: (*text).into(),
         },
@@ -72,7 +156,9 @@ fn parse<'a>(args: &[&'a str]) -> Result<(Action, Option<&'a str>), String> {
         }
         ["console"] => Verb::Console,
         ["network"] => Verb::Network,
-        _ => return Err(HELP.into()),
+        _ => Verb::Computer {
+            input: computer(args, &mut path)?,
+        },
     };
     let action = Action { tab, verb };
     action.validate()?;
@@ -115,7 +201,7 @@ fn perform(args: &[&str]) -> Result<(), String> {
         let png = base64::engine::general_purpose::STANDARD
             .decode(output)
             .map_err(|_| "Invalid browser image")?;
-        if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 8 << 20 {
+        if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 8 << 20 {
             return Err("Expected a PNG up to 8 MiB".into());
         }
         let mut options = std::fs::OpenOptions::new();
@@ -127,7 +213,23 @@ fn perform(args: &[&str]) -> Result<(), String> {
         }
         let mut file = options.open(path).map_err(|e| format!("{path}: {e}"))?;
         file.write_all(&png).map_err(|e| e.to_string())?;
-        println!("{path}");
+        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        let scale = if matches!(
+            action.verb,
+            Verb::Computer {
+                input: Input::Zoom { .. }
+            }
+        ) {
+            2
+        } else {
+            1
+        };
+        println!(
+            "{path}  {} × {} CSS px  ({width} × {height} PNG)",
+            width / scale,
+            height / scale
+        );
     } else {
         println!(
             "{}",
@@ -189,6 +291,51 @@ fn preview(address: &str, command: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn computer_use_validates_click_options_and_keeps_crops_local() {
+        let (click, _) = parse(&[
+            "click",
+            "19",
+            "70",
+            "--count",
+            "2",
+            "--modifiers",
+            "cmd,shift",
+            "--button",
+            "right",
+        ])
+        .unwrap();
+        assert_eq!(
+            click.verb,
+            Verb::Computer {
+                input: Input::Click {
+                    at: [19, 70],
+                    count: 2,
+                    modifiers: 12,
+                    button: Button::Right
+                }
+            }
+        );
+        let (crop, path) = parse(&["zoom", "0", "0", "128", "96", "/tmp/private.png"]).unwrap();
+        assert_eq!(path, Some("/tmp/private.png"));
+        let bytes = cellix_wire::encode(&crop).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("private"));
+        assert_eq!(cellix_wire::decode::<Action>(&bytes).unwrap(), crop);
+        for bad in [
+            &["click", "1", "2", "--button", "wheel"][..],
+            &["click", "4", "5", "--count", "4"],
+            &["click", "1", "2", "--modifiers", "bad"],
+            &["zoom", "2", "5", "1", "6", "image"],
+            &["wait", "NaN"],
+            &["wait", "11"],
+            &["hover", "-1", "9"],
+            &["drag", "1", "1", "99999999", "0"],
+            &["scroll", "0", "0", "0", "-2147483648"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
     #[test]
     fn browser_commands_keep_file_paths_and_programs_off_the_wire() {
         let (action, path) = parse(&["--tab", "17", "screenshot", "/tmp/local.png"]).unwrap();

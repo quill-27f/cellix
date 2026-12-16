@@ -48,13 +48,7 @@ impl Drop for Job {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct Document {
-    origin: String,
-    target: String,
-    stamp: String,
-    loader: String,
-}
+use cellix_components::cdp::Document;
 
 enum Notice {
     Ask(String, Sender<Decision>),

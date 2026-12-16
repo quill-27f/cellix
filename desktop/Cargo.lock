@@ -684,6 +684,7 @@ version = "0.38.3"
 dependencies = [
  "cellix-input",
  "cellix-render",
+ "cellix-wire",
  "serde",
  "serde_json",
 ]

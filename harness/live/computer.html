@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Orchard counter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{margin:0;min-height:1800px;font:14px system-ui}
+#menu,#item,#fruit,#submit,#slider,#target{position:absolute;box-sizing:border-box;left:20px;top:20px;width:120px;height:40px}
+#item{display:none;left:150px}
+#menu:hover + #item{display:block}
+#fruit{top:80px}
+#submit{top:80px;left:150px}
+#slider{top:135px;width:240px}
+#target{border:none;background:rgb(24,184,122);top:200px;left:94px}
+#report{position:absolute;top:260px;left:5px;width:min(640px,95vw);word-break:break-all}
+@media (max-width:440px){#receipt{width:580px}}
+@media (prefers-color-scheme:dark){body{background:#16191b;color:white}}
+</style>
+<button id="menu">Fruit</button><button id="item">Apples</button>
+<form id="order"><input id="fruit" aria-label="Variety"><button id="submit">Pack</button></form>
+<input id="slider" type="range" min="0" max="100" aria-label="Weight">
+<button id="details" style="position:fixed;top:15px;right:10px">Details</button>
+<input id="protected" type="password" hidden style="position:fixed;top:55px;right:10px" value="private-fixture">
+<button id="target" aria-label="Green target"></button>
+<main id="report"><div id="receipt">Receipt</div><div id="facts"></div><div id="events"></div></main>
+<script>
+const $ = id => document.getElementById(id);
+$('details').onclick=() => { $('protected').hidden=false; };
+console.log("Orchard is ready");
+function report() {
+    $('facts').textContent = [
+        'width=' + innerWidth, 'height=' + innerHeight, 'dpr=' + devicePixelRatio,
+        'dark=' + matchMedia('(prefers-color-scheme: dark)').matches,
+        'motion=' + matchMedia('(prefers-reduced-motion: reduce)').matches,
+        'weight=' + $('slider').value, 'scroll=' + Math.round(scrollY),
+        'overflow=' + (document.documentElement.scrollWidth > innerWidth),
+    ].join(' ');
+}
+for (const kind of ['mouseover','mousedown','mouseup','click','dblclick','contextmenu','wheel',
+                    'input','focus','keydown','keyup','beforeinput','submit']) {
+    document.addEventListener(kind, event => {
+        if (kind==='contextmenu' || kind==='submit') event.preventDefault();
+        if (kind==='submit') $('receipt').textContent='Packed '+$('fruit').value;
+        const detail = event.key || (event.button===2?'right':event.button===1?'middle':'');
+        const text = event.target.id+':'+kind+':'+(event.isTrusted?'trusted':'synthetic')+
+            (detail?':'+detail:'')+(event.shiftKey?':shift':'');
+        $('events').textContent+=text+' ';
+        report();
+    }, true);
+}
+for (const name of ['scroll','resize']) addEventListener(name,report);
+report();
+</script>
+</html>

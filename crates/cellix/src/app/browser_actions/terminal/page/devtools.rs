@@ -1,6 +1,7 @@
 //! Use the document endpoint advertised for this tab by terminal-browser.
 //! The caller cannot supply a debugging endpoint or a script.
-use super::{Document, Value, Verb, json, site};
+use super::{Document, Value, Verb, json};
+use cellix_components::cdp;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{
     Arc,
@@ -13,11 +14,8 @@ pub(super) struct Page {
     link: WebSocket<TcpStream>,
     target: String,
     request: u32,
-    context: u64,
-    url: String,
-    frame: String,
     cancelled: Arc<AtomicBool>,
-    lines: Vec<String>,
+    console: cdp::Console,
 }
 
 impl Page {
@@ -41,11 +39,8 @@ impl Page {
             link,
             target: target.into(),
             request: 0,
-            context: 0,
-            url: String::new(),
-            frame: String::new(),
             cancelled,
-            lines: Vec::new(),
+            console: Default::default(),
         })
     }
 
@@ -59,7 +54,6 @@ impl Page {
             .send(Message::text(msg.to_string()))
             .map_err(|_| "Browser tab closed")?;
         let end = Instant::now() + Duration::from_secs(5);
-        let mut main = None;
         while Instant::now() < end {
             let Message::Text(bytes) = self
                 .link
@@ -81,93 +75,14 @@ impl Page {
             if method != "Runtime.enable" {
                 continue;
             }
-            let p = &data["params"];
-            if data["method"] == "Runtime.executionContextCreated" {
-                let ctx = &p["context"];
-                let aux = &ctx["auxData"];
-                if aux["frameId"] == self.frame && aux["isDefault"] == true {
-                    main = ctx["id"].as_u64();
-                }
-            }
-            if data["method"] == "Runtime.consoleAPICalled"
-                && main.is_some()
-                && p["executionContextId"].as_u64() == main
-                && let Some(args) = p["args"].as_array()
-            {
-                let words: Vec<_> = args
-                    .iter()
-                    .take(12)
-                    .map(|a| {
-                        let v = &a["value"];
-                        if v.is_boolean() || v.is_number() {
-                            v.to_string()
-                        } else {
-                            v.as_str().unwrap_or("[object]").chars().take(512).collect()
-                        }
-                    })
-                    .collect();
-                if self.lines.len() == 100 {
-                    self.lines.remove(0);
-                }
-                self.lines.push(
-                    format!(
-                        "{}  {}",
-                        p["type"].as_str().unwrap_or("log"),
-                        words.join(" ")
-                    )
-                    .chars()
-                    .take(512)
-                    .collect(),
-                );
-            }
+            self.console.event(&data);
         }
         Err("Browser response timed out".into())
     }
 
-    fn evaluate(&mut self, expression: &str) -> Result<Value, String> {
-        let mut reply = self.send(
-            "Runtime.evaluate",
-            json!({"expression":expression,"contextId":self.context,"returnByValue":true}),
-        )?;
-        if reply["exceptionDetails"].is_object() {
-            return Err("The browser could not apply this action".into());
-        }
-        Ok(reply["result"]["value"].take())
-    }
-
     pub(super) fn document(&mut self) -> Result<Document, String> {
-        let info = self.send("Page.getFrameTree", json!({}))?;
-        let frame = &info["frameTree"]["frame"];
-        let url = frame["url"].as_str().ok_or("Missing page address")?;
-        let origin = site(url)?;
-        if frame["unreachableUrl"].is_string() {
-            return Err("Could not reach this site".into());
-        }
-        self.frame = frame["id"].as_str().ok_or("Missing top frame")?.to_owned();
-        let context = self.send(
-            "Page.createIsolatedWorld",
-            json!({"frameId":frame["id"],"worldName":"Cellix page tools"}),
-        )?;
-        self.context = context["executionContextId"]
-            .as_u64()
-            .ok_or("No page context")?;
-        let state = self.evaluate("[location.href,document.readyState,performance.timeOrigin]")?;
-        if state[1] == "loading" {
-            return Err("The page is loading".into());
-        }
-        self.url = state[0].as_str().ok_or("No page address")?.to_owned();
-        if site(&self.url)? != origin {
-            return Err("The page changed".into());
-        }
-        Ok(Document {
-            origin,
-            target: self.target.clone(),
-            stamp: state[2].to_string(),
-            loader: frame["loaderId"]
-                .as_str()
-                .ok_or("Missing page identity")?
-                .into(),
-        })
+        let target = self.target.clone();
+        Ok(cdp::current(self, &target)?.document)
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<Option<String>, String> {
@@ -181,54 +96,8 @@ impl Page {
     }
 
     pub(super) fn act(&mut self, verb: Verb, approved: &Document) -> Result<String, String> {
-        let doc = self.document()?;
-        if &doc != approved {
-            return Err("The approved document changed".into());
-        }
-        let result = match verb {
-            Verb::Console => {
-                self.send("Runtime.enable", json!({}))?;
-                self.lines.join("\n")
-            }
-            Verb::Network => {
-                let entries = self.evaluate(r#"
-                    [...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')]
-                    .filter(e => /^https?:/.test(e.name)).slice(-100)
-                    .map(e => [e.initiatorType, new URL(e.name).pathname.slice(0,240),
-                              e.responseStatus || '', Math.round(e.duration)+' ms'].join('  '))
-                    .join('\n')"#)?;
-                entries.as_str().ok_or("No network timings")?.to_owned()
-            }
-            _ => {
-                let expression = format!(
-                    "({})({},{})",
-                    cellix_wire::browser::PAGE_SCRIPT,
-                    json!(verb),
-                    json!(self.url)
-                );
-                let reply = self.evaluate(&expression)?;
-                if let Some(reason) = reply["error"].as_str() {
-                    return Err(reason.to_owned());
-                }
-                let output = reply["output"].as_str().ok_or("No page response")?;
-                if verb == Verb::Screenshot {
-                    let picture = self.send(
-                        "Page.captureScreenshot",
-                        json!({"format":"png","captureBeyondViewport":false}),
-                    )?;
-                    picture["data"]
-                        .as_str()
-                        .ok_or("Missing screenshot")?
-                        .to_owned()
-                } else {
-                    output.to_owned()
-                }
-            }
-        };
-        if !matches!(verb, Verb::Click { .. }) && self.document()? != doc {
-            return Err("The page changed before the operation finished".into());
-        }
-        Ok(result)
+        let target = self.target.clone();
+        cdp::act(self, &target, verb, approved)
     }
 }
 
@@ -265,9 +134,9 @@ fn the_browser_console_only_replays_the_approved_main_document() {
     });
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut page = Page::connect(port, "ABC", cancelled.clone()).unwrap();
-    page.frame = "page".into();
+    page.console.begin("page");
     page.send("Runtime.enable", json!({})).unwrap();
-    assert_eq!(page.lines, ["log  harvest"]);
+    assert_eq!(page.console.lines(), ["log  harvest"]);
     cancelled.store(true, Ordering::Release);
     assert!(
         page.send("Page.captureScreenshot", json!({}))
@@ -275,4 +144,16 @@ fn the_browser_console_only_replays_the_approved_main_document() {
             .contains("cancelled")
     );
     server.join().unwrap();
+}
+
+impl cellix_components::cdp::Transport for Page {
+    fn request(&mut self, method: &'static str, params: Value) -> Result<Value, String> {
+        self.send(method, params)
+    }
+    fn console(&mut self) -> &mut cdp::Console {
+        &mut self.console
+    }
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
 }

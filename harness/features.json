@@ -13559,5 +13559,26 @@
     "test": "desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "browser-computer-commands",
+    "test": "computer_use_validates_click_options_and_keeps_crops_local",
+    "title": "Validate browser coordinates and click options and keep screenshot paths on the caller",
+    "milestone": 17,
+    "passes": true
+  },
+  {
+    "id": "browser-computer-input",
+    "test": "computer_input_uses_trusted_events_only_in_the_approved_document",
+    "title": "Drive Chromium with input events scoped to the approved tab and document",
+    "milestone": 17,
+    "passes": true
+  },
+  {
+    "id": "browser-computer-zoom",
+    "test": "a_zoom_crop_uses_viewport_css_pixels_after_scrolling",
+    "title": "Capture a sharper region at the same viewport coordinates after scrolling",
+    "milestone": 17,
+    "passes": true
   }
 ]

@@ -471,6 +471,7 @@ impl Core {
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
+            app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;

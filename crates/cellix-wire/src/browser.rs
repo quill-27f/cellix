@@ -3,6 +3,7 @@
 //! never valid operations across either boundary.
 use serde::{Deserialize, Serialize};
 use url::Url;
+pub mod computer;
 
 /// Same page semantics in WebKit and the terminal browser. The caller
 /// supplies the current URL and a serialized, validated Verb.
@@ -33,6 +34,7 @@ pub enum Verb {
     Screenshot,
     Console,
     Network,
+    Computer { input: computer::Input },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +69,7 @@ impl Verb {
             Self::Screenshot => "Capture this page",
             Self::Console => "Read the console",
             Self::Network => "Read network requests",
+            Self::Computer { input } => input.description(),
         }
     }
 }
@@ -81,6 +84,7 @@ impl Action {
         let selector_ok =
             |s: &str| !s.trim().is_empty() && s.len() <= 512 && !s.chars().any(char::is_control);
         match &self.verb {
+            Verb::Computer { input } => input.validate()?,
             Verb::Open { url } | Verb::Navigate { url } => {
                 site(url)?;
             }

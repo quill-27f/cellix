@@ -6947,6 +6947,14 @@ that tab’s loopback debugging endpoint. No command accepts a script or
 a debugging address. Console output comes from the main document and
 network timings omit queries and fragments.
 
+Browser input uses the viewport’s CSS pixels. A screenshot is one image pixel
+per CSS pixel and a zoomed region is two. The shared Chromium driver in
+`cellix-components` checks the approved tab, origin, loader and document before
+acting, and checks again before returning page content. An isolated world checks
+targets and resolves accessibility references. Click, drag, scroll, key and text
+input go through Chromium’s input domain. The older selector commands resolve a
+position and use the same input path. File paths stay in the calling CLI.
+
 The site prompt defaults to refusal. A one-time approval follows one
 document in one tab. Persistent approvals live under the user’s
 `~/.config/cellix/browser-sites` on the machine running the terminal

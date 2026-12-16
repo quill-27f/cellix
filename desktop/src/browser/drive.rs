@@ -199,6 +199,7 @@ impl Browser {
                 Verb::Screenshot => "· took screenshot",
                 Verb::Console => "· read console",
                 Verb::Network => "· read requests",
+                Verb::Computer { .. } => "· used the page",
                 Verb::Tabs | Verb::Close => "",
             }
             .into();
