@@ -253,7 +253,12 @@ impl Desktop {
                                 terminal.start_console();
                             }
                         } else {
-                            if state == State::Blocked(recovery::Failure::ConsoleBusy) {
+                            if terminal.ssh_server_stopped() {
+                                ui.colored_label(
+                                    color,
+                                    "This workspace’s server stopped while disconnected.",
+                                );
+                            } else if state == State::Blocked(recovery::Failure::ConsoleBusy) {
                                 ui.colored_label(
                                     color,
                                     "Vitrine console in use. Leave the other console, then retry.",
@@ -275,7 +280,11 @@ impl Desktop {
                                 crate::chrome::spinner(ui, mark.center(), 6., ink);
                             } else {
                                 let reopen = terminal.can_reopen_folder();
-                                let label = if reopen { "Reopen folder" } else { "Retry" };
+                                let label = if reopen {
+                                    terminal.reopen_label()
+                                } else {
+                                    "Retry"
+                                };
                                 if ui.add(primary(ui, label)).clicked() {
                                     if reopen {
                                         self.running.forget_runtime(terminal.identity());
@@ -283,6 +292,11 @@ impl Desktop {
                                     } else {
                                         terminal.retry();
                                     }
+                                    tab.disconnected = false;
+                                    tab.shell_focus = false;
+                                }
+                                if terminal.offer_identity_retry() && ui.button("Retry").clicked() {
+                                    terminal.retry();
                                     tab.disconnected = false;
                                     tab.shell_focus = false;
                                 }

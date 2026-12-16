@@ -661,6 +661,7 @@ pub struct Recovery {
     pub(super) cancelled_picker: bool,
     batch_error: Option<Vec<u8>>,
     brokerless: bool,
+    retried_identity: bool,
     pub(super) setup: Option<&'static str>,
     /// Connections speak the protocol (`cellix attach --stdio`), for Desktop to draw the
     /// grid itself, where the profile can.
@@ -733,6 +734,7 @@ impl Recovery {
             cancelled_picker: false,
             batch_error: None,
             brokerless: false,
+            retried_identity: false,
             setup: None,
             wire: false,
             legacy: false,
@@ -767,6 +769,9 @@ impl Recovery {
         {
             let seconds = deadline.saturating_duration_since(Instant::now()).as_secs() + 1;
             return format!("Connection lost · retry in {seconds}s");
+        }
+        if self.ssh_server_stopped() {
+            return "Workspace server stopped".into();
         }
         self.state.label().to_owned()
     }
@@ -871,6 +876,20 @@ impl Recovery {
         self.start(false)
     }
 
+    pub(super) fn ssh_server_stopped(&self) -> bool {
+        matches!(self.profile, Profile::Ssh { .. })
+            && self.identity.is_some()
+            && matches!(
+                self.state,
+                State::Blocked(Failure::Missing | Failure::Mismatch)
+            )
+            && self.can_reopen_folder()
+    }
+
+    pub(super) fn offer_identity_retry(&self) -> bool {
+        self.ssh_server_stopped() && !self.retried_identity
+    }
+
     // A retry keeps a real identity. Only an explicit Reopen folder may
     // set it aside after a remote server refused it.
     pub fn can_reopen_folder(&self) -> bool {
@@ -917,7 +936,8 @@ impl Recovery {
             || !self.wire
             || status != 78
             || !stderr.contains("\x1b]777;cellix;1;mismatch\x1b\\")
-            || !matches!(&self.profile, Profile::Ssh {directory, ..} if directory.starts_with('/'))
+            || !matches!(&self.profile, Profile::Ssh {directory, ..}
+                if !directory.trim().is_empty() && !directory.chars().any(char::is_control))
         {
             return None;
         }
@@ -944,6 +964,9 @@ impl Recovery {
     }
 
     pub fn retry(&mut self) -> Option<Action> {
+        // One explicit check of the pin. After another refusal leave the
+        // folder action in view instead of offering the same loop again.
+        self.retried_identity = self.ssh_server_stopped();
         self.start(false)
     }
 
@@ -1245,6 +1268,7 @@ impl Recovery {
         if self.identity().is_some_and(|expected| expected != token) {
             return self.fail(Failure::Mismatch, true);
         }
+        self.retried_identity = false;
         let restored = self.identity.is_some();
         self.batch_error = None;
         self.slot = None;
@@ -1598,6 +1622,33 @@ mod tests {
         r.received(denied, b"Host key verification failed.\r\n");
         r.terminated(denied, 255);
         assert_eq!(r.state(), State::Blocked(Failure::HostKey));
+    }
+
+    #[test]
+    fn a_saved_ssh_folder_keeps_its_spelling_when_the_old_bridge_reports_it_expired() {
+        for directory in ["~", "~/my project", "worktree", "alias/child", "/srv/link"] {
+            let mut profile = ssh();
+            let Profile::Ssh {
+                directory: route, ..
+            } = &mut profile
+            else {
+                unreachable!()
+            };
+            *route = directory.to_string();
+            let mut r = Recovery::new(profile, Some(TOKEN.into()));
+            r.wire = true;
+            let (g, _) = launch(r.connect());
+            let (fresh, cmd) =
+                launch(r.restore_expired_ssh(g, 78, "\x1b]777;cellix;1;mismatch\x1b\\"));
+            let script = cmd.get_args().last().unwrap().to_string_lossy();
+            assert!(
+                script.contains(&bootstrap::remote_path(directory)) && !script.contains(TOKEN),
+                "{directory}"
+            );
+            assert!(!r.input_enabled());
+            r.welcomed(fresh, &"b".repeat(32), "/srv/physical");
+            assert!(r.input_enabled());
+        }
     }
 
     #[test]

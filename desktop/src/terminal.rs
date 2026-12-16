@@ -1018,6 +1018,45 @@ impl Terminal {
     pub(super) fn saved_identity(&self) -> Option<&str> {
         self.recovery.saved_identity()
     }
+    #[cfg(feature = "visual")]
+    pub(super) fn stopped_ssh(entry: &crate::Bookmark, retried: bool) -> Self {
+        let mut term = Self::pending(
+            Profile::Ssh {
+                alias: entry.host.clone(),
+                directory: entry.directory.clone(),
+                keepalive: 15,
+                theme: "dark".into(),
+            },
+            Some("f".repeat(32)),
+            true,
+        );
+        term.prepare_view();
+        let recovery = &mut term.recovery;
+        recovery.connect();
+        recovery.refused(recovery.generation(), true);
+        if retried {
+            recovery.retry();
+            recovery.refused(recovery.generation(), true);
+        }
+        term
+    }
+
+    pub(super) fn ssh_server_stopped(&self) -> bool {
+        self.recovery.ssh_server_stopped()
+    }
+
+    pub(super) fn offer_identity_retry(&self) -> bool {
+        self.recovery.offer_identity_retry()
+    }
+
+    pub(super) fn reopen_label(&self) -> &'static str {
+        if self.ssh_server_stopped() {
+            "Start again"
+        } else {
+            "Reopen folder"
+        }
+    }
+
     pub(super) fn can_reopen_folder(&self) -> bool {
         self.recovery.can_reopen_folder()
     }

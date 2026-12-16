@@ -116,6 +116,21 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         scene
     };
     match scene {
+        "ssh-stopped" | "ssh-retried" | "ssh-stopped-details" => {
+            let entry = app
+                .library
+                .bookmarks
+                .iter()
+                .find(|b| b.kind == Kind::Ssh)
+                .unwrap()
+                .clone();
+            let client = Terminal::stopped_ssh(&entry, scene == "ssh-retried");
+            assert!(client.ssh_server_stopped());
+            app.open_client(entry, client);
+            if scene == "ssh-stopped-details" {
+                app.page = Page::Diagnostics;
+            }
+        }
         "recovery" => {
             app.library.bookmarks[0] = entry.clone();
             let client = Terminal::new(
@@ -792,8 +807,10 @@ if __name__ == "__main__":
         }
         _ => return Err(std::io::ErrorKind::InvalidInput.into()),
     }
-    if matches!(scene, "close" | "details" | "remove" | "local-folder")
-        || scene.starts_with("quit-")
+    if matches!(
+        scene,
+        "close" | "details" | "ssh-stopped-details" | "remove" | "local-folder"
+    ) || scene.starts_with("quit-")
         || scene.starts_with("restart-")
     {
         // Glow reads the first presented frame. Measure the floating area

@@ -4768,3 +4768,9 @@ given out, which Doing then lists one after the other.
 
 - Pin CEF 158.0.7 with Chromium 158.0.8127.108 by SHA-256 for both Mac targets. The Mac build caches the SDK and builds the C++ wrapper and sandbox helper. The packager signs the framework and five helpers, checks the signature and requires JavaScript to run in a renderer. The disposable check uses a mock keychain. The harness tests the four-week warning and compares first release dates across rollout groups.
 - Both helper architectures built. The Apple Silicon package with debug binaries and its extracted ZIP both passed deep strict verification, loaded a page and shut down. Intel execution, production archive metrics and persistent sign-ins are unverified. Next is the shared CDP driver and replacing the visible WebKit page.
+
+## 2026-12-16 · Recover a stopped SSH server after disconnect (#119, 0.39.0)
+
+- A 0.38.3 peer reaps an idle server and answers the old identity with Mismatch. Explain that the server stopped. Retry checks the pin once with visible progress, then leaves Start again to open the same folder and restore its saved working state. Launch recovery also accepts ~, home-relative and alias routes.
+- Cut a real Linux SSH transport to 0.38.3 (41c4c23b) for five seconds and removed the alias. The old server exited. Pressed Retry and Start again in Desktop, then typed into the restored dirty file and checked that disk still held the original. Six Mac scenes passed air. Recovery relies on the peer’s stored edits. A hard crash before those edits reach storage remains unverified.
+- Next is #120, then #117.

@@ -6690,8 +6690,15 @@ launch opens them again. A local or SSH workspace asks for that identity. A loca
 whose session ended meanwhile (nothing was left running in it, so its broker stopped
 once Desktop let go) opens its folder again without asking, as Reopen folder would:
 the person asked for it back. At launch a direct SSH connection to the saved
-absolute folder can also reopen once if the bridge reports that its old server
-is gone. A live server refusing the identity still blocks reattachment.
+folder can also reopen once if the bridge reports that its old server is gone.
+That includes home-relative paths, ~ and aliases. A live server refusing the
+identity still blocks reattachment.
+
+After a network drop, a missing SSH server leaves the last frame read-only.
+Retry checks the original identity once more. Start again opens the same
+folder without the old identity, using the physical path from Welcome when
+available. The new server restores the folder’s saved working state including
+unsaved edits. Desktop never replays input into a replacement session.
 A Vitrine workspace comes back through the guest's
 console, as a Vitrine workspace opens, not by its identity, which would take SSH or a
 command connection a guest may not have; the Cellix the console starts joins the

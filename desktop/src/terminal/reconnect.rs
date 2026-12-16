@@ -65,9 +65,7 @@ fn agent(t: &mut Terminal, ctx: &Context) -> String {
     format!("still-running-{pid}")
 }
 
-#[test]
-#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
-fn dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents() {
+fn ssh_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let home = dir.path().canonicalize().unwrap();
     let bin = home.join("bin");
@@ -106,6 +104,7 @@ if test -f "$HOME/offline"; then
     echo 'ssh: connect to host fixture port 22: Network is unreachable' >&2
     exit 255
 fi
+cd "$HOME" || exit 1
 for remote do :; done
 exec /bin/sh -c "$remote""#,
     );
@@ -119,6 +118,13 @@ exec /bin/sh -c "$remote""#,
             .unwrap(),
         )
     });
+    (dir, home)
+}
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents() {
+    let (_dir, home) = ssh_fixture();
     let ctx = Context::default();
     let mut tabs = ["repo", "plain", "alias", "idle"].map(|folder| {
         let mut term = Terminal::workspace(
@@ -178,5 +184,128 @@ exec /bin/sh -c "$remote""#,
             thread::sleep(Duration::from_millis(10));
         }
     }
+    TEST_SSH_PATH.with(|path| *path.borrow_mut() = None);
+}
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit() {
+    use crate::tests::{painted, press};
+    use crate::{Bookmark, Desktop, Kind};
+    use cellix_wire::WireCommand;
+    let (_dir, home) = ssh_fixture();
+    let file = home.join("physical/note.txt");
+    fs::write(&file, "original\n").unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(home.join("profiles.json"), &ctx).unwrap();
+    let entry = Bookmark {
+        name: "Orchard".into(),
+        directory: "alias".into(),
+        host: "fixture".into(),
+        kind: Kind::Ssh,
+        space: app.space.clone(),
+        ..Default::default()
+    };
+    let mut term = Terminal::workspace(
+        Profile::Ssh {
+            alias: entry.host.clone(),
+            keepalive: 5,
+            directory: entry.directory.clone(),
+            theme: "dark".into(),
+        },
+        None,
+        true,
+    );
+    wait(&mut term, &ctx, "");
+    let id = term.identity().unwrap().to_owned();
+    assert!(
+        term.view
+            .as_mut()
+            .unwrap()
+            .send(&ClientMsg::Command(WireCommand::OpenFile(
+                "note.txt".into()
+            )))
+    );
+    wait(&mut term, &ctx, "original");
+    assert!(
+        term.view
+            .as_mut()
+            .unwrap()
+            .send(&ClientMsg::Input(Input::Text("draft".into())))
+    );
+    wait(&mut term, &ctx, "draft");
+    fs::remove_file(home.join("alias")).unwrap();
+    // The server stops during a network outage. Wait for its bridge to
+    // exit but deliver only a transport failure to the recovery logic.
+    assert!(term.view.as_mut().unwrap().send(&ClientMsg::Shutdown {
+        keep_sessions: true
+    }));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !term
+        .view
+        .as_mut()
+        .unwrap()
+        .poll(&ctx)
+        .iter()
+        .any(|message| matches!(message, crate::cellix_view::Heard::Ended { .. }))
+    {
+        assert!(Instant::now() < end, "server did not stop");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let g = term.recovery.generation();
+    term.recovery.exited(g, Failure::Network);
+    term.retry();
+    app.open_client(entry, term);
+    let click = |app: &mut Desktop, word: &str| {
+        let until = Instant::now() + Duration::from_secs(12);
+        loop {
+            let frame = painted(app, &ctx, vec![]);
+            if let Some((_, pos)) = frame.iter().find(|(s, _)| s == word) {
+                let t = &app.tabs[0].client;
+                assert_eq!(t.connection_state(), State::Blocked(Failure::Mismatch));
+                assert_eq!(t.identity(), Some(id.as_str()));
+                assert!(!t.writable());
+                if word == "Start again" {
+                    assert!(
+                        !frame.iter().any(|(s, _)| s == "Retry"),
+                        "Retry must not loop"
+                    );
+                }
+                assert!(
+                    frame
+                        .iter()
+                        .any(|(s, _)| s.contains("server stopped while disconnected"))
+                );
+                press(app, &ctx, *pos);
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "missing {word}: {} {frame:?}",
+                app.tabs[0].client.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    click(&mut app, "Retry");
+    assert_eq!(app.tabs[0].client.connection_state(), State::Reattaching);
+    click(&mut app, "Start again");
+    let t = &mut app.tabs[0].client;
+    wait(t, &ctx, "draft");
+    assert_ne!(t.identity().unwrap(), id);
+    assert!(t.client_state().unwrap().dirty);
+    assert_eq!(fs::read_to_string(file).unwrap(), "original\n");
+    assert!(
+        t.view
+            .as_mut()
+            .unwrap()
+            .send(&ClientMsg::Input(Input::Text("working".into())))
+    );
+    wait(t, &ctx, "working");
+    eprintln!("Restored dirty note in a new server: {}", t.diagnostics());
+    t.view
+        .as_mut()
+        .unwrap()
+        .send(&ClientMsg::Command(WireCommand::Detach));
     TEST_SSH_PATH.with(|path| *path.borrow_mut() = None);
 }

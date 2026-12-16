@@ -343,6 +343,8 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
                     State::Manual => "Complete sign-in in the terminal.",
                     State::Picking => "Choose a folder on the guest.",
                     State::Console => "Sign in, then choose Start Cellix at an empty shell prompt.",
+                    State::Blocked(_) if terminal.ssh_server_stopped() =>
+                        "This workspace’s server stopped while disconnected. Start again in the same folder to recover unsaved edits.",
                     State::Blocked(_) if terminal.can_reopen_folder() =>
                         "The original session is unavailable. Reopen this folder to join its current session or start a new one.",
                     State::Blocked(_) => "Check the connection before trying again.",
@@ -375,7 +377,11 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
                 return DialogAction::Back;
             }
             let reopen = terminal.can_reopen_folder();
-            let retry = if reopen { "Reopen folder" } else { "Reconnect" };
+            let retry = if reopen {
+                terminal.reopen_label()
+            } else {
+                "Reconnect"
+            };
             if !healthy
                 && !terminal.writable()
                 && !matches!(state, State::Connecting | State::Reattaching)

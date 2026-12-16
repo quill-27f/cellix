@@ -175,7 +175,7 @@ case $task in
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
     scenes=${*:-launcher settings settings-font settings-notifications workspace-appearance scope-machine scope-workspace scope-window window-keyboard workspace-font-light profile shell cellix agents pair search split dock focus compass recovery native-menu native-dialog native-palette conversation conversation-ask
       notifications inbox local-agents details close machine exit remove new-ssh new-machine
-      connecting reconnecting connect-failed
+      connecting reconnecting connect-failed ssh-stopped ssh-retried ssh-stopped-details
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       restart-dark restart-light quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark}
     if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-find-light browser-approval browser-approval-light browser-inspect browser-network browser-elements"; fi

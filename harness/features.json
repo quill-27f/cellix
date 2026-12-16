@@ -13514,5 +13514,21 @@
     "test": "a_sleep_during_ssh_retry_preserves_the_pinned_runtime",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-start-again",
+    "milestone": 17,
+    "title": "Retry checks the original SSH server once, then Start again recovers the unsaved file in the same folder",
+    "test": "retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-restore-paths",
+    "milestone": 17,
+    "title": "An expired SSH bridge can reopen saved home, relative and alias paths",
+    "test": "a_saved_ssh_folder_keeps_its_spelling_when_the_old_bridge_reports_it_expired",
+    "passes": true,
+    "where": "desktop"
   }
 ]

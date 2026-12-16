@@ -1328,7 +1328,11 @@ fn registering_a_machine_shows_live_remote_workspaces_without_opening_one() {
 /// One frame of the window after ticking its workspaces, as eframe's logic
 /// and ui run, with each word painted and where.
 #[cfg(unix)]
-fn painted(app: &mut Desktop, ctx: &Context, events: Vec<Event>) -> Vec<(String, egui::Pos2)> {
+pub(crate) fn painted(
+    app: &mut Desktop,
+    ctx: &Context,
+    events: Vec<Event>,
+) -> Vec<(String, egui::Pos2)> {
     for tab in &mut app.tabs {
         tab.tick(ctx);
     }
@@ -1351,7 +1355,7 @@ fn painted(app: &mut Desktop, ctx: &Context, events: Vec<Event>) -> Vec<(String,
 }
 
 #[cfg(unix)]
-fn press(app: &mut Desktop, ctx: &Context, pos: egui::Pos2) {
+pub(crate) fn press(app: &mut Desktop, ctx: &Context, pos: egui::Pos2) {
     painted(app, ctx, vec![Event::PointerMoved(pos)]);
     for pressed in [true, false] {
         painted(
