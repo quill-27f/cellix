@@ -221,6 +221,7 @@ if [ "${spawn:-0}" -ge 25 ] 2>/dev/null; then
 fi
 gpu_meter=$(dirname "$0")/gpu.py
 gpu_peak=0
+gpu_mode=
 recov_base=$(gpu_stat recoveryCount)
 SECONDS=0
 
@@ -250,8 +251,11 @@ while kill -0 "$child" 2>/dev/null; do
     # Use the same descendant snapshot as the RSS check. A locked Mac can
     # add over a GiB of GPU allocations at the minute tick with no job at all.
     # shellcheck disable=SC2086
-    reading=$(python3 -I "$gpu_meter" "$gpu_mb" $(printf '%s\n' "$sample" | cut -s -d' ' -f2-))
+    reading=$(python3 -I "$gpu_meter" "$gpu_mb" $gpu_mode $(printf '%s\n' "$sample" | cut -s -d' ' -f2-))
     measured=$?
+    # After a footprint timeout, keep sampling at the usual cadence with
+    # the stricter charge instead of waiting three seconds on every tick.
+    case "$reading" in *" via libproc"*) gpu_mode=--libproc ;; esac
     if [ "${recov:-0}" -gt "${recov_base:-0}" ]; then killed="GPU reset detected: $reading"
     elif [ "$measured" -eq 1 ]; then killed="over GPU budget: $reading"
     elif [ "$measured" -ne 0 ]; then killed="GPU measurement failed: $reading"
@@ -280,7 +284,7 @@ wait "$child"
 code=$?
 child=""
 if [ "$gpu" = 1 ]; then
-  record "$1" "$code" "peak GPU: $gpu_peak bytes"
+  record "$1" "$code" "peak GPU: $gpu_peak bytes${gpu_mode:+ (libproc)}"
 else
   record "$1" "$code" ok
 fi

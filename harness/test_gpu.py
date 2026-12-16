@@ -16,6 +16,38 @@ def mappings(surface, accelerator):
 
 
 class GPU(unittest.TestCase):
+    def test_footprint_timeout_charges_every_live_member_or_fails(self):
+        def timeout(args, **kw):
+            self.assertLessEqual(kw["timeout"], 0.5)
+            raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+        with mock.patch("subprocess.run", side_effect=timeout), \
+                mock.patch("gpu.unsampled_live", return_value={11, 12}), \
+                mock.patch("gpu.alive", return_value=True), \
+                mock.patch("gpu.process_charge", side_effect=[20 * MIB, 13 * MIB]) as read:
+            report = measure({11, 12})
+            self.assertEqual({call.args[0] for call in read.call_args_list}, {11, 12})
+            self.assertFalse(assess(report, {11, 12}, 33)[0])
+            over, evidence = assess(report, {11, 12}, 32)
+            self.assertTrue(over)
+            for pid in (11, 12):
+                self.assertIn(f"{pid}(physical+graphics)", evidence)
+            read.side_effect = RuntimeError("no measurements")
+            with self.assertRaisesRegex(RuntimeError, "no measurements"):
+                measure({11, 12})
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS libproc")
+    def test_timeout_charges_a_real_childs_physical_memory(self):
+        from gpu import process_charge
+        with subprocess.Popen([sys.executable, "-c",
+                               "import time; x = bytes([1]) * (8*1024*1024); print('ok', flush=True); time.sleep(5)"],
+                              stdout=subprocess.PIPE) as child:
+            try:
+                self.assertEqual(child.stdout.readline(), b"ok\n")
+                self.assertGreaterEqual(process_charge(child.pid), 8 * MIB)
+            finally:
+                child.terminate()
+
     def test_unreaped_helper_does_not_hide_the_live_job(self):
         with subprocess.Popen(["true"]) as child:
             deadline = time.monotonic() + 3

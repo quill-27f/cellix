@@ -32,6 +32,12 @@ def assess(report, pids, limit):
         if pid in pids and pid not in measured:
             total += resident
             evidence += f" {pid}(login RSS)={resident}B"
+    if "physical_plus_graphics" in report:
+        evidence += " via libproc"
+    for pid, charge in report.get("physical_plus_graphics", {}).items():
+        if pid in pids:
+            total += charge
+            evidence += f" {pid}(physical+graphics)={charge}B"
     return total > limit * MIB, f"{total} bytes, limit {limit} MiB, pids {evidence}"
 
 
@@ -69,6 +75,52 @@ def unsampled_live(pids, login_rss=None):
     return {pid for pid in pids - gone if alive(pid)}
 
 
+def process_charge(pid):
+    # sys/resource.h rusage_info_v2 and sys/proc_info.h proc_regioninfo.
+    # libproc reads these counters without opening a task port. Charge the
+    # whole physical footprint (including compression), plus all IOKit,
+    # IOSurface and IOAccelerator resident and swapped pages. This deliberately
+    # double counts shared surfaces and includes CPU allocations on timeout.
+    import ctypes as c
+    import errno
+    import struct
+
+    lib = c.CDLL(None, use_errno=True)
+    stats = (c.c_uint64 * 20)()
+    if lib.proc_pid_rusage(pid, 2, c.byref(stats)) or not stats[9]:
+        raise RuntimeError(f"cannot get physical footprint for {pid}")
+    address = 0
+    graphics = 0
+    region = struct.Struct("=4IQ14I2Q")
+    buf = c.create_string_buffer(region.size)
+    while True:
+        n = lib.proc_pidinfo(pid, 7, c.c_uint64(address), buf, region.size)
+        if not n and address and c.get_errno() == errno.EINVAL:
+            break  # no region at or above this address
+        if n != region.size:
+            raise RuntimeError(f"cannot measure memory regions for {pid}")
+        fields = region.unpack(buf)
+        start, size = fields[-2:]
+        if start + size <= address:
+            raise RuntimeError(f"invalid memory region for {pid}")
+        address = start + size
+        if fields[7] in (21, 88, 100):  # mach/vm_statistics.h VM_MEMORY_* tags
+            graphics += fields[8] + fields[10]  # resident + swapped
+    return stats[9] + graphics * os.sysconf("SC_PAGE_SIZE")
+
+
+def conservative_report(pids, login_rss):
+    charges = {}
+    for pid in unsampled_live(pids, login_rss):
+        try:
+            charges[pid] = process_charge(pid)
+        except RuntimeError:
+            if unsampled_live({pid}, login_rss):
+                raise
+    return {"processes": [], "summary": {}, "bytes per unit": 1,
+            "login_rss": login_rss, "physical_plus_graphics": charges}
+
+
 def measure(pids):
     # Sampling the tree and asking the kernel for its mappings can't be atomic.
     # A short-lived helper can disappear between them. Never pass an empty pid
@@ -84,8 +136,14 @@ def measure(pids):
         if not pids:
             return only_login()
         with tempfile.NamedTemporaryFile() as output:
-            result = subprocess.run(["/usr/bin/footprint", "-j", output.name, *map(str, sorted(pids))],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=3)
+            # Switch within one guard tick. Waiting three seconds can miss
+            # an entire short renderer run when the system sampler stalls.
+            try:
+                result = subprocess.run(
+                    ["/usr/bin/footprint", "-j", output.name, *map(str, sorted(pids))],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=0.5)
+            except subprocess.TimeoutExpired:
+                return conservative_report(pids, login_rss)
             try:
                 report = json.load(output)
             except ValueError:
@@ -104,9 +162,10 @@ def measure(pids):
 
 
 if __name__ == "__main__":
-    pids = set(map(int, sys.argv[2:]))
+    fallback = sys.argv[2:3] == ["--libproc"]
+    pids = set(map(int, sys.argv[3:] if fallback else sys.argv[2:]))
     try:
-        report = measure(pids)
+        report = conservative_report(pids, {}) if fallback else measure(pids)
         if report is not None:
             over, evidence = assess(report, pids, int(sys.argv[1]))
             print(evidence)
