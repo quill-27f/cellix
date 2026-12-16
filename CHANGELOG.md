@@ -2,6 +2,23 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.38.1] - 2026-12-16
+
+### Added
+- **Restart after an update.** When Desktop or the Cellix it runs has been updated, a popup offers **Restart now** or **Later**. Restarting keeps your workspaces and agents running, as Keep Running does, and the new Desktop joins them again.
+- **The browser in Desktop works for SSH workspaces:** `localhost` in the pane is the remote machine's, reached through the machine's existing connection, with nothing to install there.
+
+### Fixed
+- **Pictures paste into SSH workspaces in Desktop again:** Cmd+V with a screenshot, a picture copied from an app or a picture file copied in Finder no longer does nothing.
+- **Desktop finds your agents** when your shell's startup stops at a prompt or takes its time, and in fnm and other version managers' folders; Desktop stays responsive while it looks.
+- **Big files open without freezing.** A large file loads in the background and you can work while it arrives; only the visible part of a big source file is coloured, and the command palette answers in under 80 ms with a 30 MB log open (it took up to 360 ms).
+- Cmd+1 to Cmd+9 (and Ctrl+Shift+number) pick the open workspaces in the order the sidebar shows them.
+- **Mac text keys:** Cmd+Left/Right go to the start and end of the line, Cmd+Up/Down to the start and end of the file, Option+arrows move by word, Shift selects as they go, and Cmd+Backspace deletes to the start of the line, in the editor, every field and an agent's input.
+- The terminal's browser button opens the browser when your terminal sets `PIXEL_EMBED` or `PIXEL_TTY`, instead of a tab that closes at once; if the browser can't start, its reason stays on screen with Retry, and an install can be cancelled.
+- A workspace opened through an alias or linked folder reconnects after sleep, a dropped connection or Keep Running, instead of saying its original session ended.
+- Scrolling with several busy sessions in hidden tabs is as quick as in 0.37.1 again, and typing over a remote connection sends a third of the data it did.
+- Spacing under Keep Running in the quit dialog.
+
 ## [0.38.0] - 2026-12-15
 
 ### Added

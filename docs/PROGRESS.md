@@ -4637,3 +4637,9 @@ given out, which Doing then lists one after the other.
 
 - Retook scene 286. The air check passed, but the quiet button ends in a change of fill, without a rule. Measuring the rasterized App confirmed only 6 px of solid fill under the last ink. Raise the shared quit button baseline on Airy rows by the field text lift. The labels stay aligned and the click areas stay put.
 - The regression now passes. In the actual tour the last ink moved from row 984 to 982 and the solid fill still ends at 990. Five terminal and four Desktop scenes passed air. This checks the default picture scale, without a physical display check. Next are the final Linux, Mac and performance runs.
+
+## 2026-12-16 · Release 0.38.1: the person's report from their other Mac (#87–#96, #84–#86)
+
+- Merged `codex-server` at 9680d517 (verified twice at 1858/1858, Linux PTY suites in both modes, live Linux SSH test host) and bumped to 0.38.1.
+- Perf against installed 0.38.0, 100 trials: scroll p95 15.8 → 10.9 ms visible, 10.8 → 7.7 hidden; visible key p95 within spread (pooled 200: 16.5 → 17.0 ms, round ranges overlap); remote typing 2.2–2.5 KB → 640–870 B a letter.
+- Unverified: the person's other Mac, physical keys and trackpad, physical sleep, a real installer relaunch, cross-port JS and dev certificates over SSH. Next: #97, the browser at Claude Desktop's quality, for 0.38.2.
