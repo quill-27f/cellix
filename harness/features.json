@@ -13537,5 +13537,27 @@
     "title": "The terminal receives the new workspace tile by the frame that shows or clears an agent’s permission request",
     "test": "the_kiro_permission_and_its_workspace_tile_change_together",
     "passes": true
+  },
+  {
+    "id": "harness-lead-slow-sign-in",
+    "milestone": 17,
+    "title": "Setup and Manage wait for the account check and open one project lead",
+    "test": "setup_and_manage_start_one_project_lead_through_a_slow_sign_in",
+    "passes": true
+  },
+  {
+    "id": "harness-lead-recovery-actions",
+    "milestone": 17,
+    "title": "Manage keeps a pending Start and opens the right place to fix a blocked launch",
+    "test": "manage_keeps_the_pending_start_and_offers_the_matching_recovery_action",
+    "passes": true
+  },
+  {
+    "id": "desktop-harness-lead",
+    "milestone": 17,
+    "title": "Desktop can start the approved lead in local and SSH workspaces",
+    "test": "desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces",
+    "passes": true,
+    "where": "desktop"
   }
 ]

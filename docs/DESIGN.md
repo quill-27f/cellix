@@ -6227,6 +6227,13 @@ running instead (the lead by its `harness-lead-` tab or a tab opened from the le
 Agents tab or the +, the others by the tabs Team opened, `Agents::team_tabs`),
 so a press never opens one twice, and Assign gives work to the lead's tab in that order. Opening sessions assigns nothing.
 
+The broker checks the native account before passing a lead start to the desk.
+Only a lead start allows for the bounded account check as well as the ordinary
+reply time. Opening Manage from Review keeps that start in progress. For a
+blocked start, the matching action opens a terminal on that machine, Agents
+for a manual launch or inspection, or Settings for a disabled provider.
+The account, model, leadership and duplicate-session checks still apply.
+
 **Work starts two ways, both first-class** (decided 13 December 2026, replacing the 8 December
 design in which the lead pinned work and waited for the person to assign it: in adpilot the
 lead pinned #1 and #2, said "Assign #1 first … once one reaches my inbox, I'll start", and sat

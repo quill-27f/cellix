@@ -34,6 +34,9 @@ const ANSWER_TIME: Duration = Duration::from_secs(2);
 /// How long a client waits for a reply: longer than the app is given, so a busy app's own
 /// answer arrives. A hook asks several things per prompt, so it's never much more.
 const REPLY_TIME: Duration = Duration::from_secs(5);
+/// The native CLI's bounded account check runs before a lead launch can
+/// reach the desk. This is separate from the ordinary hook reply.
+pub const NATIVE_PROBE_TIME: Duration = Duration::from_secs(12);
 /// How long a client waits for a Cellix to connect and prove itself.
 const PROOF_TIME: Duration = Duration::from_secs(2);
 
@@ -930,6 +933,9 @@ pub fn request(root: &Path, line: &str) -> io::Result<String> {
 /// take, and an agent's call for its own deadline, which the app keeps; anything else is
 /// answered at once or not at all, and a hook mustn't hang on it.
 fn patience(line: &str) -> Option<Duration> {
+    if line.starts_with("harness-start ") {
+        return Some(NATIVE_PROBE_TIME + REPLY_TIME);
+    }
     if line.starts_with("browser ")
         || line.starts_with("open http://")
         || line.starts_with("open https://")

@@ -1,6 +1,8 @@
 //! A workspace owns a server link or, like a shell, a PTY. Neither accepts
 //! messages or input from a previous connection generation.
 mod console;
+#[cfg(all(test, unix))]
+mod lead;
 mod pictures;
 #[cfg(all(test, unix))]
 mod reconnect;

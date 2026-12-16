@@ -74,7 +74,31 @@ impl App {
                     self.settings_page = None;
                     self.compass_page = None;
                     self.review = None;
-                    self.setup_page = Some(SetupPage::managing(&root, manage));
+                    let mut page = SetupPage::managing(&root, manage);
+                    // Approval or an earlier press in Manage already started the
+                    // grant. Keep its one receiver and any roles waiting for it.
+                    if let Some(previous) = &mut self.setup_page
+                        && previous.root == root
+                        && (previous.lead_start.is_some() || previous.lead_failed)
+                    {
+                        let revision = if previous.read_only() {
+                            previous
+                                .proposal
+                                .as_ref()
+                                .and_then(|p| setup::approved_as_saved(&root, p))
+                        } else {
+                            previous.manage.as_ref().map(|m| m.revision.clone())
+                        };
+                        if revision.as_deref() == page.manage.as_ref().map(|m| m.revision.as_str())
+                        {
+                            page.lead_start = previous.lead_start.take();
+                            page.after_lead = std::mem::take(&mut previous.after_lead);
+                            page.team_note = previous.team_note.take();
+                            page.lead_failed = previous.lead_failed;
+                            page.lead_why = previous.lead_why.take();
+                        }
+                    }
+                    self.setup_page = Some(page);
                     self.read_team();
                 }
                 Err(why) => self.say(why),
@@ -814,7 +838,10 @@ impl App {
                         || v["launch"]["state"].as_str() == Some("checking")
                 });
                 let started = lead_start::request(&root, &revision, cli, restart);
-                let _ = send.send(started.map_err(|e| lead_start::explain(&e.to_string(), cli)));
+                let _ =
+                    send.send(started.map_err(|e| {
+                        crate::harness_revisions::lead_start::issue(&e.to_string(), cli)
+                    }));
             });
             page.lead_start = Some(heard);
             page.after_lead = others;
@@ -1329,6 +1356,15 @@ impl App {
             SetupHit::Available(id, on) => self.ask_manage(Ask::Available(id, on)),
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
+            SetupHit::LeadHelp(help) => match help {
+                setup::LeadHelp::Terminal => self.run(Command::NewTerminal),
+                setup::LeadHelp::Settings => self.run(Command::OpenSettings),
+                setup::LeadHelp::Agents => {
+                    self.dock.open = true;
+                    self.refresh_agents();
+                    self.dock.show_list();
+                }
+            },
             SetupHit::Assign(task) | SetupHit::GiveNext(task) => {
                 self.give_out(&task, None);
                 self.reveal_work_note();
@@ -1691,7 +1727,10 @@ impl App {
                                 &root, &revision, cli, false,
                             );
                             let _ = send.send(started.map_err(|e| {
-                                crate::harness_revisions::lead_start::explain(&e.to_string(), cli)
+                                crate::harness_revisions::lead_start::at_approval(
+                                    &e.to_string(),
+                                    cli,
+                                )
                             }));
                         });
                         page.lead_start = Some(heard);
@@ -1755,8 +1794,10 @@ impl App {
                 (Ok(said), false) => {
                     page.note = Some((format!("Approved. {}", said.trim()), false));
                 }
-                (Err(why), false) => {
-                    page.note = Some((format!("Approved, but the lead didn't start. {why}"), true));
+                (Err(issue), false) => {
+                    page.lead_failed = true;
+                    page.note = Some((format!("The lead didn't start. {}", issue.why), true));
+                    page.lead_why = Some(issue);
                 }
                 // Team's press: the roles held for the lead open now it has started.
                 (Ok(_), true) => {
@@ -1764,9 +1805,10 @@ impl App {
                     page.lead_why = None;
                     self.open_roles(after, "Started the lead.".into());
                 }
-                (Err(why), true) => {
+                (Err(issue), true) => {
                     page.lead_failed = true;
-                    page.lead_why = Some(why.clone());
+                    let why = issue.why.clone();
+                    page.lead_why = Some(issue);
                     let held = if after.is_empty() {
                         String::new()
                     } else {

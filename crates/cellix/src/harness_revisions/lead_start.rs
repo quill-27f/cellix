@@ -82,29 +82,49 @@ fn startable(history: &History, revision: &str) -> io::Result<()> {
 /// it. A lead that didn't start on a remote Linux machine was reported in the person's words
 /// only, and the cause was never found: the words a report copies now carry both.
 pub fn explain(why: &str, cli: Cli) -> String {
-    let said = cause(why, cli);
+    issue(why, cli).why
+}
+
+pub(crate) fn issue(why: &str, cli: Cli) -> crate::harness_setup::LeadIssue {
+    with_retry(why, cli, "then press Retry.")
+}
+
+pub(crate) fn at_approval(why: &str, cli: Cli) -> crate::harness_setup::LeadIssue {
+    with_retry(why, cli, "then retry in Manage harness.")
+}
+
+fn with_retry(why: &str, cli: Cli, again: &str) -> crate::harness_setup::LeadIssue {
+    let mut help = None;
+    let said = cause(why, cli, &mut help, again);
     let version = env!("CARGO_PKG_VERSION");
     let raw = why.trim();
-    if raw.is_empty() || said.contains(raw) {
+    let why = if raw.is_empty() || said.contains(raw) {
         format!("{said} (Cellix {version})")
     } else {
         format!(
             "{said} (Cellix {version}: {})",
             raw.trim_end_matches('.').replace('\n', " ")
         )
-    }
+    };
+    crate::harness_setup::LeadIssue { why, help }
 }
 
-/// The cause in plain words and the next step.
-fn cause(why: &str, cli: Cli) -> String {
+/// Keep each remedy with the diagnosis that offers it.
+fn cause(
+    why: &str,
+    cli: Cli,
+    help: &mut Option<crate::harness_setup::LeadHelp>,
+    again: &str,
+) -> String {
+    use crate::harness_setup::LeadHelp;
     let program = cli.program();
     let agent = crate::harness_setup::agent_name(program);
-    let again = "then press Retry.";
     let by_hand = format!(
         "Or open the lead by hand, from the Project lead role in the Agents tab: the harness \
          records {agent} as its lead either way, so work you assign reaches it."
     );
     if why.contains("override conflicts with subscription-only launch") {
+        *help = Some(LeadHelp::Terminal);
         let key = why
             .split_once(" is set")
             .map_or("An API key or endpoint variable", |(key, _)| key);
@@ -115,23 +135,24 @@ fn cause(why: &str, cli: Cli) -> String {
         );
     }
     if why.contains("subscription login was not confirmed") {
+        *help = Some(LeadHelp::Terminal);
         let check = match cli {
             Cli::Codex => "`codex login status` must say ChatGPT",
             _ => "`claude auth status` must say claude.ai",
         };
         return format!(
-            "{agent} isn't signed in with a subscription on this machine ({check}), and Cellix \
-             starts the harness lead only on that sign-in. Sign in from {program} itself, \
-             {again} {by_hand}"
+            "{check}. If you aren’t signed in with a subscription, run {program} to sign in, {again}"
         );
     }
     if why.contains("native_cli_unavailable") {
+        *help = Some(LeadHelp::Terminal);
         return format!(
             "Cellix couldn't find {program} on the PATH it was opened with, outside this \
              project. Install it or put it on that PATH and open Cellix again, {again}"
         );
     }
     if why.contains("native_config_location_untrusted") {
+        *help = Some(LeadHelp::Terminal);
         return format!(
             "{agent}'s settings folder is inside this project, where the project's own files \
              could change how its lead runs. Keep HOME and {agent}'s settings outside the \
@@ -139,6 +160,7 @@ fn cause(why: &str, cli: Cli) -> String {
         );
     }
     if why.contains("model pin") {
+        *help = Some(LeadHelp::Agents);
         return format!(
             "The approved harness pins {agent}'s model, which this start can't check. Open the \
              lead by hand, from the Project lead role in the Agents tab, with that model: the \
@@ -149,6 +171,7 @@ fn cause(why: &str, cli: Cli) -> String {
         return format!("The harness is paused. Resume it under Work above, {again}");
     }
     if why.contains("disabled in Cellix settings") {
+        *help = Some(LeadHelp::Settings);
         return format!("{agent} is turned off in Cellix's settings. Turn it on, {again}");
     }
     if why.contains("marked unavailable") {
@@ -170,7 +193,10 @@ fn cause(why: &str, cli: Cli) -> String {
         || why.contains("termination is unconfirmed")
         || why.contains("Launch of harness-lead")
         || why.contains("Preflight for harness-lead")
+        || why.contains("live or unconfirmed native lead")
+        || why.contains("Opening the native lead is unconfirmed")
     {
+        *help = Some(LeadHelp::Agents);
         return format!(
             "A lead from an earlier start may still be running. Find its harness-lead tab in \
              the Agents tab: use it, or close it and {again}"
@@ -186,6 +212,7 @@ fn cause(why: &str, cli: Cli) -> String {
     // sign-in came to.
     let raw = !why.is_empty() && why.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
     if raw {
+        *help = Some(LeadHelp::Terminal);
         return format!(
             "Cellix couldn't read {agent}'s sign-in. Check that {program} runs here and is \
              signed in with a subscription, {again}"

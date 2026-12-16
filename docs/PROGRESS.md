@@ -4779,3 +4779,9 @@ given out, which Doing then lists one after the other.
 
 - During #119 verification the Kiro PTY saw Working while the Agents list already showed NEEDS YOU. The PTY reads whole synchronized updates. A deterministic server test reproduced the disagreement at the frame boundary because the ordinary summary could wait 500 ms. Send changes into and out of Needs You before the corresponding frame. Ordinary summaries keep their pace.
 - The new test went red to green on the real frame stream. The original Kiro PTY passed five consecutive runs with no change to the test or its waits. A physical terminal over a slow network remains unverified. Next is #120.
+
+## 2026-12-16 · Wait for the project lead’s account check (#120, 0.39.0)
+
+- A six-second account check reproduced a false failure from Setup and Manage. The caller gave up at five seconds while the broker could spend twelve checking the subscription and then still open a lead. Allow that probe time only on a lead start. Keep a pending start and its waiting roles when Manage reopens the same revision. A blocked start offers a terminal on that machine, Agents or Settings as appropriate.
+- The new PTY failed before the change and passed after. The older Codex login test expected the premature timeout. It now requires success after the same six-second probe, still checks the inherited endpoint, launch arguments and duplicate request, and publishes the argument file after closing it.
+- Replayed both providers against 0.38.3 and the fix using stand-ins in the terminal on Mac and over Linux SSH, and through Desktop’s local Setup and SSH Manage views. Each slow start launched once, with a false error only on 0.38.3. The person’s exact sign-in time and a live paid task are unverified. Next is #117.

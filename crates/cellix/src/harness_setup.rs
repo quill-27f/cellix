@@ -6,6 +6,29 @@
 use crate::harness::Proposal;
 use crate::harness::workflow::{Execution, StageOutcome};
 
+/// Where the person can resolve a blocked start on this machine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeadHelp {
+    Terminal,
+    Agents,
+    Settings,
+}
+
+impl LeadHelp {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Terminal => "Open terminal",
+            Self::Agents => "Open Agents",
+            Self::Settings => "Open Settings",
+        }
+    }
+}
+
+pub struct LeadIssue {
+    pub why: String,
+    pub help: Option<LeadHelp>,
+}
+
 /// What a person picks among, in the order shown.
 pub const WORKFLOWS: [(&str, &str); 3] = [
     ("single-lead", "Single lead"),

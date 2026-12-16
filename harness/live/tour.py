@@ -3000,7 +3000,8 @@ def compass_home(projects, seen_days=6, track=True):
 SETUP_SCENES = ["270-setup-adopt", "271-setup-adopt-narrow", "272-setup-outcome-narrow",
                 "273-setup-team", "274-setup-team-narrow", "275-setup-review",
                 "276-setup-review-light", "277-setup-review-narrow",
-                "278-setup-review-narrow-light", "279-setup-review-offered"]
+                "278-setup-review-narrow-light", "279-setup-review-offered",
+                "330-setup-sign-in", "331-setup-sign-in-narrow"]
 
 
 def setup_scenes(scratch, binary):
@@ -3046,6 +3047,25 @@ def setup_scenes(scratch, binary):
                                    ("278-setup-review-narrow-light", "72x50", "eff1f5")]:
         shoot(name, review, "README.md", cwd=new, size=size, background=background,
               expect="Draft, not saved")
+    # An approved lead whose account needs attention. This provider
+    # answers only the sign-in check and never starts an actual agent.
+    for name, size in [("330-setup-sign-in", "150x50"), ("331-setup-sign-in-narrow", "72x50")]:
+        if only and name not in only.split(","):
+            continue
+        tools = os.path.join(scratch, name + "-bin")
+        os.makedirs(tools, exist_ok=True)
+        for program in ("claude", "codex"):
+            exe = os.path.join(tools, program)
+            with open(exe, "w") as f:
+                f.write("""#!/bin/sh
+if [ "$1" = auth ]; then echo '{"loggedIn":false,"authMethod":"none"}'; fi
+exit 1
+""")
+            os.chmod(exe, 0o755)
+        shoot(name, [*team, ["click", ["Next"]], ["until", "The harness for"],
+                     ["click", *FOOT("Approve")], ["until", "Open terminal"]],
+              "README.md", cwd=folder("invoices" if size == "150x50" else "ledger"), size=size, env={"PATH": tools + ":/usr/bin:/bin"},
+              expect="Open terminal")
     offered = folder("baseline-ranker")
     if not only or "279-setup-review-offered" in only.split(","):
         drafts = os.path.join(offered, ".cellix")

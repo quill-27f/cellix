@@ -1920,3 +1920,59 @@ fn the_project_objective_has_room_below_descenders() {
     // 39 px tall. The g in ledger then has 5 px left under it.
     assert_eq!(bounds.h, UNIT);
 }
+
+/// Entering Manage during a slow account check must neither lose the
+/// answer nor offer another start. Resolve the approval after switching.
+#[cfg(unix)]
+#[test]
+fn manage_keeps_the_pending_start_and_offers_the_matching_recovery_action() {
+    use crate::{ask::Cli, harness_revisions::lead_start};
+    let _home = Home::new();
+    for (reason, action) in [
+        (
+            "this start path cannot verify the approved model pin",
+            "Open Agents",
+        ),
+        ("A harness lead tab is already open", "Open Agents"),
+        (
+            "the native agent is disabled in Cellix settings",
+            "Open Settings",
+        ),
+        (
+            "a native subscription login was not confirmed",
+            "Open terminal",
+        ),
+        (
+            "ANTHROPIC_API_KEY is set: provider credential or endpoint override conflicts with subscription-only launch",
+            "Open terminal",
+        ),
+    ] {
+        let (_dir, root) = project();
+        approved_with_roles(&root);
+        let mut app = App::new(root, (150, 60));
+        app.agents.pretend_installed(&["claude", "codex"]);
+        app.run(Command::SetupProjectHarness);
+        let (send, heard) = std::sync::mpsc::channel();
+        app.setup_page.as_mut().unwrap().lead_start = Some(heard);
+        press(&mut app, "[Manage harness]");
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Starting") && !text.contains("[Start the lead]"),
+            "{text}"
+        );
+        app.run(Command::ManageProjectHarness);
+        assert!(screen(&app).text().contains("Starting"));
+        send.send(Err(lead_start::issue(reason, Cli::Claude)))
+            .unwrap();
+        lead_answered(&mut app);
+        let text = screen(&app).text();
+        assert!(text.contains(action) && text.contains("[Retry]"), "{text}");
+        assert!(app.dock.sessions.is_empty());
+        press(&mut app, action);
+        match action {
+            "Open Agents" => assert!(app.dock.showing(super::Front::Agents)),
+            "Open Settings" => assert!(app.settings_page.is_some()),
+            _ => assert!(app.dock.sessions.iter().any(|s| s.shell)),
+        }
+    }
+}

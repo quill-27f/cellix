@@ -5,7 +5,7 @@ use cellix_wire::{ClientMsg, Input, Key, Mods};
 use std::fs;
 use std::time::Instant;
 
-fn wait(t: &mut Terminal, ctx: &Context, word: &str) -> String {
+pub(super) fn wait(t: &mut Terminal, ctx: &Context, word: &str) -> String {
     let end = Instant::now() + Duration::from_secs(18);
     loop {
         t.tick(ctx);

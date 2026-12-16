@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const FRAME: usize = 512 * 1024;
 const TOTAL: usize = 2 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(12);
+const TIMEOUT: Duration = cellix_agent::NATIVE_PROBE_TIME;
 
 type ProbeResult<T> = Result<T, &'static str>;
 

@@ -14,7 +14,7 @@ use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 use crate::fanout::Mode;
 use crate::field::TextBox;
 use crate::harness::Proposal;
-use crate::harness_setup as setup;
+use crate::harness_setup::{self as setup, LeadHelp, LeadIssue};
 use crate::palette::Input;
 use crate::theme::{Theme, mix};
 
@@ -164,6 +164,7 @@ pub enum Hit {
     /// harness's own with the lead.
     TeamAgent(String, &'static str),
     OpenTeam,
+    LeadHelp(LeadHelp),
     /// To assign's Give: a pinned to-do, by its id, to the session the harness would pick;
     /// and its ▾, the menu of everyone else.
     Assign(String),
@@ -420,7 +421,7 @@ pub struct Page {
     pub scanner: Option<&'static str>,
     pub seen: Seen,
     /// What starting the lead came to, once the broker answers.
-    pub lead_start: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    pub lead_start: Option<std::sync::mpsc::Receiver<Result<String, LeadIssue>>>,
     /// The roles Team opens once the lead has started, and none if it doesn't: a reviewer
     /// with no lead to give it work sat waiting on nothing (the person, 13 December 2026).
     pub after_lead: Vec<TeamRole>,
@@ -433,7 +434,7 @@ pub struct Page {
     /// Whether Team's last start of the lead failed, for the state to say so.
     pub lead_failed: bool,
     /// Why it failed, in the person's words, for Now to say beside Retry.
-    pub lead_why: Option<String>,
+    pub lead_why: Option<LeadIssue>,
     /// Harness settings unfolded: Pause, who leads, the agents it can use, replace or remove.
     pub settings_open: bool,
     /// The lead is started once the move the foot asks about is made: Now's "Start in …
@@ -1545,6 +1546,14 @@ fn foot_parts(page: &Page) -> (Vec<FootButton>, Option<bool>, Vec<FootButton>) {
             vec![("Next", Weight::Primary, Hit::Next)],
         ),
         Step::Manage => (vec![], None, vec![("Close", Weight::Quiet, Hit::Close)]),
+        Step::Review if page.read_only() && page.lead_failed => {
+            let mut actions = Vec::new();
+            if let Some(help) = page.lead_why.as_ref().and_then(|issue| issue.help) {
+                actions.push((help.label(), Weight::Quiet, Hit::LeadHelp(help)));
+            }
+            actions.push(("Manage harness", Weight::Primary, Hit::Manage));
+            (vec![("Close", Weight::Ghost, Hit::Close)], None, actions)
+        }
         Step::Review if page.read_only() => (
             vec![("Close", Weight::Ghost, Hit::Close)],
             None,
@@ -2891,7 +2900,12 @@ fn now_card(
         .flatten();
     let cause = state
         .retry
-        .then(|| page.lead_why.clone().or_else(|| lead_said.clone()))
+        .then(|| {
+            page.lead_why
+                .as_ref()
+                .map(|issue| issue.why.clone())
+                .or_else(|| lead_said.clone())
+        })
         .flatten();
     let next = m.work.first();
     let number = |n: Option<u64>| n.map_or_else(|| "it".to_string(), |n| format!("#{n}"));
@@ -3041,12 +3055,21 @@ fn now_card(
 
     // Lead: its agent, what it's doing, and the way to its tab.
     lead_label(pen, r, "Lead");
-    let go = "Go to its tab";
-    let go_room = if state.lead_open {
-        pen.ghost_words(go).ceil() as u16 + 2
+    let link = if state.lead_open {
+        Some(("Go to its tab", Hit::GoToLead))
+    } else if state.retry {
+        page.lead_why
+            .as_ref()
+            .and_then(|issue| issue.help)
+            .map(|help| (help.label(), Hit::LeadHelp(help)))
+    } else if lead_role.is_some_and(|role| role.agent.is_none()) {
+        Some(("Open terminal", Hit::LeadHelp(LeadHelp::Terminal)))
     } else {
-        0
+        None
     };
+    let go_room = link
+        .as_ref()
+        .map_or(0, |(label, _)| pen.ghost_words(label).ceil() as u16 + 2);
     let stop = end.saturating_sub(go_room);
     let (ink, cell) = match &m.lead {
         Some(lead) => agent_named(pen, (value, r), lead, true, stop),
@@ -3062,9 +3085,9 @@ fn now_card(
         (state.lead_fg, false, NOTE),
         stop,
     );
-    if state.lead_open {
+    if let Some((label, hit)) = link {
         let accent = pen.theme.accent;
-        pen.ghost_in((end, r), go, (Hit::GoToLead, true), Some(accent));
+        pen.ghost_in((end, r), label, (hit, true), Some(accent));
     }
     r += 1;
     if let Some(cause) = &cause {

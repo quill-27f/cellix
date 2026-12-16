@@ -8346,15 +8346,17 @@ if sys.argv[1:] == ['app-server', '--listen', 'stdio://']:
         if method == 'initialize': result = {'userAgent':'fixture'}
         elif method == 'initialized': continue
         elif method == 'account/read':
-            # Cross the client's five-second reply deadline. The broker still opens once.
+            # Take longer than a hook reply. The broker must still open just once.
             time.sleep(6)
             assert req['params'] == {'refreshToken':False}
             result = {'account':{'type':'chatgpt'}}
         else: raise RuntimeError('unexpected model or metadata call')
         print(json.dumps({'id':req['id'], 'result':result}),flush=True)
 else:
-    with open(os.path.join(os.environ['HOME'],'args'), 'x') as out:
+    args = os.path.join(os.environ['HOME'],'args')
+    with open(args + '.part', 'x') as out:
         json.dump(sys.argv[1:],out)
+    os.link(args + '.part', args)
     for _ in range(100):
         if os.path.exists(os.path.join(os.environ['HOME'],'end')): break
         time.sleep(0.1)
@@ -8400,7 +8402,7 @@ else:
         setup.send(b"start codex\r");
         let args = home.path().join("args");
         if endpoint.is_empty() {
-            setup.wait_for("broker reply is unconfirmed");
+            setup.wait_for("Opened harness-lead-");
             let until = Instant::now() + WAIT;
             while !args.is_file() {
                 assert!(Instant::now() < until);
@@ -8432,7 +8434,7 @@ else:
             setup.wait_for("override conflicts with subscription-only launch");
             assert!(!args.exists());
         }
-        assert!(!setup.wait_end().success());
+        assert_eq!(setup.wait_end().success(), endpoint.is_empty());
         window.close();
         window.wait_exit();
     }
@@ -11094,5 +11096,124 @@ while True: signal.pause()
             );
         }
         assert_eq!(sizes[2], sizes[4], "{kind} reset: {log}");
+    }
+}
+
+/// A login check taking longer than the ordinary hook reply is still
+/// within the account probe's deadline. No failure should flash before
+/// the lead opens, and no retry should be needed to see the running tab.
+#[test]
+#[cfg(unix)]
+fn setup_and_manage_start_one_project_lead_through_a_slow_sign_in() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    for (setup, agent) in [(true, "codex"), (false, "claude")] {
+        let project = project();
+        let home = tempfile::tempdir_in("/tmp").unwrap();
+        let bin = home.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let program = bin.join(agent);
+        fs::write(&program, include_str!("fixtures/lead.sh")).unwrap();
+        fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+            .unwrap();
+        let mut env = vec![
+            ("HOME", home.path()),
+            ("PATH", Path::new(&path)),
+            ("XDG_CONFIG_HOME", home.path()),
+            ("XDG_CACHE_HOME", home.path()),
+            ("CELLIX_SHELL_PATH", Path::new("read")),
+        ];
+        for name in [
+            "CELLIX_NAME",
+            "CELLIX_AGENT",
+            "CELLIX_HELD",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "CODEX_API_KEY",
+            "OPENAI_API_BASE",
+            "AZURE_OPENAI_ENDPOINT",
+            "CHATGPT_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_GATEWAY",
+            "CLAUDE_CODE_USE_MANTLE",
+            "ANTHROPIC_BEDROCK_BASE_URL",
+            "ANTHROPIC_VERTEX_BASE_URL",
+            "ANTHROPIC_FOUNDRY_BASE_URL",
+        ] {
+            env.push((name, Path::new("")));
+        }
+        fs::write(home.path().join("slow"), "").unwrap();
+        let mut screen = Screen::start_at(
+            project.path(),
+            &[],
+            &env,
+            (Colour::default(), Answers::default()),
+            (146, 60),
+        );
+        screen.wait_for("other.txt");
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(b"Set up project");
+        screen.wait_for("Harness: Set up project");
+        screen.send(b"\r");
+        screen.wait_for("What should this project deliver?");
+        screen.send(b"Try the checkout");
+        screen.wait_for("Try the checkout");
+        click_on(&mut screen, "[Next]");
+        screen.wait_for("Who leads the work?");
+        click_on(&mut screen, if setup { "Codex" } else { "Claude Code" });
+        click_on(&mut screen, "Single lead");
+        click_on(&mut screen, "[Next]");
+        screen.wait_for("Start the lead");
+        if !setup {
+            click_on(&mut screen, "Start the lead");
+        }
+        click_on(&mut screen, "[Approve]");
+        if !setup {
+            click_on(&mut screen, "[Manage harness]");
+            click_on(&mut screen, "[Start the lead]");
+        }
+        let end = Instant::now() + WAIT;
+        loop {
+            let frame = screen.contents();
+            assert!(
+                !frame.contains("didn't start")
+                    && !frame.contains("failed to start")
+                    && !frame.contains("broker reply"),
+                "{frame}"
+            );
+            if frame.contains(if setup {
+                "Opened harness-lead-"
+            } else {
+                "Started the lead."
+            }) {
+                break;
+            }
+            assert!(Instant::now() < end, "{frame}");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let launched = home.path().join("leads");
+        while !home.path().join("ready").exists() {
+            assert!(Instant::now() < end, "{}", screen.contents());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let opened = fs::read_to_string(launched).unwrap();
+        assert_eq!(opened.lines().count(), 1, "{opened}");
+        assert!(
+            opened.starts_with(&format!("{agent} harness-lead-")),
+            "{opened}"
+        );
+        fs::write(home.path().join("done"), "").unwrap();
+        screen.close();
+        screen.wait_exit();
     }
 }

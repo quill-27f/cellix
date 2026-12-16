@@ -643,6 +643,9 @@
     "'⎇ main' above a line": 6,
     "'⎇ main' below a line": 5
   },
+  "331-setup-sign-in-narrow": {
+    "'led×er' above a line": 5
+  },
   "34-hover-header": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
