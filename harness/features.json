@@ -13611,5 +13611,19 @@
     "title": "A project browser permission covers only one local development origin in one workspace on one machine",
     "test": "project_browser_grants_cover_only_the_chosen_dev_origin_folder_and_machine",
     "passes": true
+  },
+  {
+    "id": "browser-remote-storage",
+    "milestone": 17,
+    "title": "A private remote browser snapshot survives relaunch and stays separate across Desktop installations",
+    "test": "remote_browser_state_returns_only_to_its_desktop_and_survives_relaunch",
+    "passes": true
+  },
+  {
+    "id": "browser-remote-download",
+    "milestone": 17,
+    "title": "The remote server publishes completed downloads only in Downloads and never overwrites an existing file",
+    "test": "remote_downloads_stay_in_downloads_and_never_overwrite_an_existing_file",
+    "passes": true
   }
 ]

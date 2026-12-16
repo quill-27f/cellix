@@ -119,6 +119,13 @@ fn golden_bytes() -> Vec<u8> {
         ..Default::default()
     });
     cellix_wire::write(&mut out, &setting, false).unwrap();
+    let request = ClientMsg::Profile(cellix_wire::profile::Request::Load { desktop: [42; 32] });
+    let reply = ServerMsg::Profile(cellix_wire::profile::Reply::Loaded {
+        revision: [7; 32],
+        state: vec![0, 1, 255],
+    });
+    cellix_wire::write(&mut out, &request, false).unwrap();
+    cellix_wire::write(&mut out, &reply, false).unwrap();
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -168,6 +175,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.3.bin"), true);
     replay(include_bytes!("golden/wire-1.4.bin"), true);
     replay(include_bytes!("golden/wire-1.5.bin"), true);
+    replay(include_bytes!("golden/wire-1.11.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {

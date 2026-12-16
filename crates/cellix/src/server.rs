@@ -26,6 +26,7 @@ use crate::app::view::{Outgoing, ViewId};
 #[cfg(unix)]
 mod headless;
 pub mod input;
+mod profile;
 #[cfg(unix)]
 mod serve;
 #[cfg(unix)]
@@ -128,6 +129,7 @@ struct Client {
     disconnected: bool,
     /// A remote Desktop may return after its transport vanishes.
     recoverable: bool,
+    profile: Option<profile::Storage>,
     pointer: Option<Pointer>,
     /// Its window is in front of the person.
     focused: bool,
@@ -346,7 +348,12 @@ impl Core {
             }
         }
         self.drop_gone(now);
-        if self.app.soon() {
+        if self.app.soon()
+            || self
+                .clients
+                .iter()
+                .any(|c| c.profile.as_ref().is_some_and(profile::Storage::pending))
+        {
             next = next.min(now + POLL);
         }
         if let Some(at) = self.app.update_deadline() {
@@ -512,6 +519,8 @@ impl Core {
         }
         self.clients.push(Client {
             recoverable,
+            profile: (recoverable && hello.caps.browser && hello.minor >= 12)
+                .then(profile::Storage::default),
             conn,
             view,
             kind: hello.client,
@@ -552,6 +561,10 @@ impl Core {
     /// Takes what each client sent, in the order it came, under its own view.
     fn hear(&mut self) {
         for index in 0..self.clients.len() {
+            let client = &mut self.clients[index];
+            if let Some(reply) = client.profile.as_mut().and_then(profile::Storage::poll) {
+                client.send(&ServerMsg::Profile(reply));
+            }
             while !self.clients[index].disconnected
                 && let Some(msg) = self.clients[index].conn.try_recv()
             {
@@ -639,6 +652,16 @@ impl Core {
         let view = self.clients[index].view;
         match msg {
             ClientMsg::Hello(_) | ClientMsg::Unknown => return,
+            ClientMsg::Profile(request) => {
+                let client = &mut self.clients[index];
+                if let Some(store) = &mut client.profile {
+                    if !store.submit(request) {
+                        client.disconnected = true;
+                    }
+                } else {
+                    client.send(&ServerMsg::Profile(cellix_wire::profile::Reply::Failed));
+                }
+            }
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));

@@ -4829,3 +4829,9 @@ given out, which Doing then lists one after the other.
 - Desktop and pixel terminals offer Allow for this project for localhost and loopback IPs. The grant belongs to the original scheme, host and port, the folder and the machine profile. It is stored outside the project. Reset access clears project and profile grants. Confirmation dialogs keep refusal selected.
 - The previous CLI failed the new PTY check because the choice was missing. The live test clicks it, opens another tab without intervention and checks that no profile-wide approval was written. Extended the Desktop site test to cover reopening the same folder and switching projects before exercising the existing Always allow path. Shared tests cover ports, machines and deceptive hostnames.
 - Both clients have new dark and light approval scenes. The local fixture in Desktop now shows the requested loopback address while permission is pending. A real external SSH host remains unverified. Next are off-screen tabs, emulation and sweeps.
+
+## 2026-12-16 · Store a remote browser profile on its workspace machine (#117, 0.39.0)
+
+- Wire 1.12 adds private Desktop profile requests and replies. The server writes the snapshot outside the workspace under the user's home, checks the previous revision under a lock and handles downloads in bounded chunks. No browser agent action can read this channel.
+- Added real codec and server tests for two Desktop installations, a concurrent connection, a terminal, relaunch, permissions, concurrent updates and clearing. Download tests cover traversal, cancellation, completion and a filename already in use.
+- This is the server half. Next are Desktop's in-memory context, migration from the old Mac profiles and the live remote sign-in, download and disk checks.

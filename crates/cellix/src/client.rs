@@ -1901,6 +1901,7 @@ impl Remote {
             | ServerMsg::BrowserAction(_)
             | ServerMsg::Title(_)
             | ServerMsg::Said(_)
+            | ServerMsg::Profile(_)
             | ServerMsg::Unknown => {}
         }
     }

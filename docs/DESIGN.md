@@ -6931,6 +6931,23 @@ it with the workspace’s evidence. The page address in comments and evidence
 omits the query string and fragment.
 
 
+### Remote browser storage
+
+Wire 1.12 gives a remote Desktop with a browser a private request and
+reply channel on its existing connection. The agent command set has no
+profile operations. The server only replies to the requesting view and
+omits the contents from diagnostics. It scopes each snapshot to an
+installation key under the remote user’s ~/.local/share/cellix/browser
+with a 0700 directory and a 0600 file. No path comes from the client.
+
+A worker reads and writes the opaque snapshot off the input thread.
+A write compares the previous revision under a lock shared across
+workspace servers and replaces the file atomically. A stale copy cannot
+overwrite a newer one. Clearing removes the file. The snapshot limit is
+16 MiB. Downloads use separate acknowledged chunks of up to 256 KiB,
+with a single filename in the remote user’s Downloads folder. Only a
+complete transfer publishes the file and it never replaces another one.
+
 ### Browser actions and permission
 
 `cellix browser --help` lists the commands. Wire 1.6 routes each typed

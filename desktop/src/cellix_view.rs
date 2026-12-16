@@ -421,7 +421,10 @@ impl CellixView {
                     self.shortcut_actions = facts.shortcut_actions;
                     self.recording_shortcut = facts.recording_shortcut;
                 }
-                ServerMsg::Transfer(_) | ServerMsg::Workspace(_) | ServerMsg::Unknown => {}
+                ServerMsg::Profile(_)
+                | ServerMsg::Transfer(_)
+                | ServerMsg::Workspace(_)
+                | ServerMsg::Unknown => {}
             }
         }
         // The last frame taken is acknowledged: the server sends the next as it is then.
