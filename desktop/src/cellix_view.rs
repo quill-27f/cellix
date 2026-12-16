@@ -212,6 +212,7 @@ impl CellixView {
             font: Some(self.settings.font.clone()),
             motion: Some(self.settings.motion),
             smooth: Some(self.settings.smooth),
+            cursor_blink: Some(self.settings.cursor_blink),
             rows_tall: layout.cell.row as f32 / layout.cell.line as f32,
             tier: Tier::Desktop,
             light: Some(self.light),
@@ -650,6 +651,7 @@ mod tests {
         changed.interface_size = 125;
         changed.motion = false;
         changed.smooth = false;
+        changed.cursor_blink = false;
         view.configure(&changed, cellix_desktop::Theme::Light);
         let next = view.layout.unwrap();
         assert!(next.cols < first.cols && next.rows < first.rows);
@@ -678,6 +680,7 @@ mod tests {
         assert_eq!(display.font.as_ref(), Some(&changed.font));
         assert_eq!(display.interface_size, 125);
         assert_eq!((display.cols, display.rows), (next.cols, next.rows));
+        assert_eq!(display.cursor_blink, Some(false));
         assert_eq!((display.motion, display.smooth), (Some(false), Some(false)));
     }
 

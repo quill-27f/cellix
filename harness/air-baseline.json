@@ -1823,9 +1823,6 @@
   "cells-142-notifications-filter": {
     "'✓' right of a line": 1
   },
-  "cells-15-settings-appearance": {
-    "'▉▤' right of a line": 4
-  },
   "cells-160-todos-give-menu": {
     "'T> Queue<T> {' right of a line": 6,
     "'ub fn new(limit: usize) -> Self {' right of a line": 2,
@@ -1875,20 +1872,6 @@
     "'23▎' left of a line": 4,
     "'24▎/// Returned when the queue is full.' left of a line": 4,
     "'25▎pub struct Full;' left of a line": 4
-  },
-  "cells-17-settings-integrations": {
-    "'Browser' right of a line": 2,
-    "'Claude Code' right of a line": 2,
-    "'Codex' right of a line": 2,
-    "'Gemini CLI' right of a line": 1,
-    "'Ghostty keys' right of a line": 1,
-    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
-    "'Install it first, then come back here.' right of a line": 2,
-    "'No graphics. Open a link in the system browser.' right of a line": 2,
-    "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
-    "'Remote docs' right of a line": 2,
-    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
-    "'Shows its work in Agents, and hands it your comments.' right of a line": 2
   },
   "cells-170-agent-asks": {
     "'Claude Code (stand-in)' right of a line": 2,
@@ -1982,82 +1965,6 @@
   },
   "cells-177-code-comment-mark": {
     "'◆' right of a line": 2
-  },
-  "cells-17b-agents-switches": {
-    "'Browser' right of a line": 2,
-    "'Claude Code' right of a line": 2,
-    "'Codex' left of a line": 3,
-    "'Codex' right of a line": 2,
-    "'Gemini CLI' right of a line": 1,
-    "'Ghostty keys' right of a line": 1,
-    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
-    "'Install it first, then come back here.' right of a line": 2,
-    "'Pages and previews open in the side pane.' right of a line": 2,
-    "'Remote docs' right of a line": 2,
-    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
-    "'Shows its work in Agents, and hands it your comments.' right of a line": 2,
-    "'claude' right of a line": 2,
-    "'codex' left of a line": 3,
-    "'codex' right of a line": 2
-  },
-  "cells-17b-agents-switches-light": {
-    "'Browser' right of a line": 2,
-    "'Claude Code' right of a line": 2,
-    "'Codex' left of a line": 3,
-    "'Codex' right of a line": 2,
-    "'Gemini CLI' right of a line": 1,
-    "'Ghostty keys' right of a line": 1,
-    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
-    "'Install it first, then come back here.' right of a line": 2,
-    "'Pages and previews open in the side pane.' right of a line": 2,
-    "'Remote docs' right of a line": 2,
-    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
-    "'Shows its work in Agents, and hands it your comments.' right of a line": 2,
-    "'claude' right of a line": 2,
-    "'codex' left of a line": 3,
-    "'codex' right of a line": 2
-  },
-  "cells-17b-top-agents-off": {
-    "'Browser' right of a line": 2,
-    "'Claude Code' right of a line": 2,
-    "'Codex' right of a line": 2,
-    "'Gemini CLI' right of a line": 1,
-    "'Ghostty keys' right of a line": 1,
-    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
-    "'Install it first, then come back here.' right of a line": 2,
-    "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
-    "'Pages and previews open in the side pane.' right of a line": 2,
-    "'Remote docs' right of a line": 2,
-    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
-    "'Shows its work in Agents, and hands it your comments.' right of a line": 2
-  },
-  "cells-17c-edit-agent": {
-    "'Claude (DeepSeek)' right of a line": 2,
-    "'Cursor CLI' right of a line": 2,
-    "'Kiro CLI' left of a line": 4,
-    "'Kiro CLI' right of a line": 2,
-    "'claude-ds' right of a line": 2,
-    "'cursor-agent' right of a line": 2,
-    "'kiro-cli' left of a line": 3,
-    "'kiro-cli' right of a line": 2
-  },
-  "cells-17c-edit-agent-light": {
-    "'Claude (DeepSeek)' right of a line": 2,
-    "'Cursor CLI' right of a line": 2,
-    "'Kiro CLI' left of a line": 4,
-    "'Kiro CLI' right of a line": 2,
-    "'claude-ds' right of a line": 2,
-    "'cursor-agent' right of a line": 2,
-    "'kiro-cli' left of a line": 3,
-    "'kiro-cli' right of a line": 2
-  },
-  "cells-17c-edit-agent-narrow": {
-    "'Claude (DeepSeek)' right of a line": 2,
-    "'Kiro CLI' left of a line": 4,
-    "'Kiro CLI' right of a line": 2,
-    "'claude-ds' right of a line": 2,
-    "'kiro-cli' left of a line": 3,
-    "'kiro-cli' right of a line": 2
   },
   "cells-201-compass-side-tracked": {
     "'[Yes, record it]' left of a line": 7,
@@ -2307,9 +2214,6 @@
     "'[Write summary]' above a line": 6,
     "'󶊐󶊔' above a line": 4
   },
-  "cells-252-layout-settings": {
-    "'▉▤' right of a line": 4
-  },
   "cells-253-acp-asking": {
     "'[Deny]' above a line": 6,
     "'[Stop]' above a line": 6
@@ -2404,9 +2308,6 @@
   "cells-259-compass-brief-summary": {
     "'[Set up]' above a line": 6,
     "'󶊐󶊔' above a line": 4
-  },
-  "cells-26-light-settings": {
-    "'▉▤' right of a line": 4
   },
   "cells-260-compass-brief-summary-narrow": {
     "'[Set up]' above a line": 6,
@@ -2511,9 +2412,6 @@
   "cells-283-interface-size-larger-page": {
     "'fn main() {}' above a line": 6
   },
-  "cells-284-interface-size-settings-90": {
-    "'▉▤' right of a line": 4
-  },
   "cells-286-quit-keeps-conversations": {
     "'Working on the refund route' right of a line": 0,
     "'codex (stand-in)' right of a line": 2
@@ -2564,8 +2462,7 @@
     "'claude (stand-in)' right of a line": 2
   },
   "cells-295-side-pane-left-settings": {
-    "'claude (stand-in)' right of a line": 2,
-    "'▉▤' right of a line": 4
+    "'claude (stand-in)' right of a line": 2
   },
   "cells-296-manage-harness-lead-failed": {
     "'[Open in Codex]' left of a line": 7,
@@ -3205,22 +3102,6 @@
   },
   "cells-51-agent-list-more": {
     "'The weights come from a softmax over similarity' above a line": 6
-  },
-  "cells-51-settings-kiro": {
-    "'Browser' right of a line": 2,
-    "'Claude Code' right of a line": 2,
-    "'Codex' right of a line": 2,
-    "'Gemini CLI' right of a line": 1,
-    "'Ghostty keys' right of a line": 1,
-    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
-    "'Install it first, then come back here.' right of a line": 2,
-    "'Kiro CLI' right of a line": 2,
-    "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
-    "'Pages and previews open in the side pane.' right of a line": 2,
-    "'Remote docs' right of a line": 2,
-    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
-    "'Shows its work in Agents, and hands it your comments.' right of a line": 2,
-    "'Shows its work in Agents. Needs Kiro CLI 3.0 or later.' right of a line": 2
   },
   "cells-51-start-menu-more": {
     "'Agents ×' above a line": 4,
@@ -3870,34 +3751,6 @@
     "'and sum to one, see Equation 1.' right of a line": 1,
     "'costs.' right of a line": 2
   },
-  "cells-scale-narrow-100": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-narrow-110": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-narrow-125": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-narrow-150": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-narrow-200": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-narrow-80": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-narrow-90": {
-    "'Row height' above a line": 4,
-    "'▉▤' right of a line": 4
-  },
   "cells-scale-three-editor-150": {
     "'//! A bounded queue.' right of a line": 2,
     "'/// Refuses work once it's full, so a fast producer can't outrun its cons' left of a line": 4,
@@ -3915,6 +3768,14 @@
     "'pub struct Queue<T> {' right of a line": 2,
     "'use std::collections::VecDeque;' right of a line": 2
   },
+  "cells-scale-three-settings-100": {
+    "'//! A bounded queue.' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't' right of a line": 3,
+    "'pub struct Queue<T> {' right of a line": 2,
+    "'use std::collections::VecDeque;' right of a line": 2,
+    "'▐ Claude Code (stand-in)' right of a line": 2,
+    "'▐ }' right of a line": 4
+  },
   "cells-scale-three-settings-150": {
     "'//! A bounded queue.' right of a line": 2,
     "'/// Refuses work once it's full, so a fast producer can't outrun its cons' left of a line": 4,
@@ -3923,8 +3784,7 @@
     "'pub struct Queue<T> {' right of a line": 2,
     "'umer.' right of a line": 2,
     "'use std::collections::VecDeque;' right of a line": 2,
-    "'}' right of a line": 2,
-    "'▉▤' right of a line": 4
+    "'}' right of a line": 4
   },
   "cells-scale-three-settings-200": {
     "'//! A bounded queue.' right of a line": 2,
@@ -3932,29 +3792,7 @@
     "'Claude Code (stand-in)' right of a line": 2,
     "'pub struct Queue<T> {' right of a line": 2,
     "'use std::collections::VecDeque;' right of a line": 2,
-    "'}' right of a line": 2,
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-100": {
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-110": {
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-125": {
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-150": {
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-200": {
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-80": {
-    "'▉▤' right of a line": 4
-  },
-  "cells-scale-wide-90": {
-    "'▉▤' right of a line": 4
+    "'}' right of a line": 4
   },
   "cells-w0-api-server": {
     "'claude (stand-in)' right of a line": 2

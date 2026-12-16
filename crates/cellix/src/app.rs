@@ -1390,11 +1390,6 @@ fn format_with(tool: &[&str], path: &str, text: &str) -> Result<String, String> 
     Err(format!("{program}: {first}"))
 }
 
-/// Saves a setting, and returns what to say if that failed.
-fn store(key: &str, value: serde_json::Value) -> String {
-    Settings::store(key, value).map_or_else(|e| format!("Couldn't save: {e}"), |()| String::new())
-}
-
 /// Runs a program and waits for it, for short commands whose outcome matters.
 /// Runs a command to its end, for when starting isn't the same as working.
 /// Where pictures added to a document go, beside it.
@@ -11042,7 +11037,7 @@ impl App {
             Some(Item::FontFamily(name)) => {
                 self.settings.font_family = Some(name.clone());
                 self.view.font_change = Some(self.settings.code_font());
-                let note = store("font_family", name.into());
+                let note = self.store_setting("font_family", name.into());
                 if !note.is_empty() {
                     self.say(note);
                 }
@@ -11050,7 +11045,7 @@ impl App {
             Some(Item::FontSize(_, pt)) => {
                 self.settings.font_size = Some(pt);
                 self.view.font_change = Some(self.settings.code_font());
-                let note = store("font_size", pt.into());
+                let note = self.store_setting("font_size", pt.into());
                 if !note.is_empty() {
                     self.say(note);
                 }
@@ -12129,7 +12124,7 @@ impl App {
                     editor.issues.1.clear();
                     editor.checked = 0;
                 }
-                let _ = Settings::store("spell_check", json!(on));
+                let _ = self.store_setting("spell_check", json!(on));
                 self.say(if on {
                     "Spell check is on"
                 } else {
@@ -12430,7 +12425,7 @@ impl App {
                 for editor in &mut self.editors {
                     editor.page_line_numbers = on;
                 }
-                let note = store("page_line_numbers", on.into());
+                let note = self.store_setting("page_line_numbers", on.into());
                 if !note.is_empty() {
                     self.say(note);
                 }
@@ -17660,6 +17655,9 @@ impl App {
     /// The terminal has given this window the keys again.
     pub fn window_returned(&mut self) {
         self.follow_comment_sort();
+        if self.view.desktop {
+            return;
+        }
         // Cursor blinking as it was last set in Settings, by this Cellix or another.
         let settings = Settings::load_with(self.settings_file.as_deref(), self.workspace.root());
         self.settings.cursor_blink = settings.cursor_blink;
@@ -22905,6 +22903,14 @@ impl App {
         )
     }
 
+    pub(crate) fn open_settings_scope(&mut self, scope: cellix_wire::SettingsScope) {
+        if self.settings_page.is_none() {
+            self.run(Command::OpenSettings);
+        }
+        self.use_control(Control::ClearFilter);
+        self.use_control(Control::Scope(scope));
+    }
+
     fn settings_key(&mut self, key: KeyEvent) -> bool {
         let area = self.sheet_area();
         if self.filter_settings(key) {
@@ -22972,12 +22978,32 @@ impl App {
         self.match_terminal_background(background);
     }
 
+    fn store_setting(&self, key: &str, value: serde_json::Value) -> String {
+        let Some(user) = &self.settings_file else {
+            return if cfg!(test) {
+                String::new()
+            } else {
+                "Couldn't find your settings folder".into()
+            };
+        };
+        Settings::store_scoped(user, self.workspace.root(), key, value)
+            .map_or_else(|e| format!("Couldn't save: {e}"), |()| String::new())
+    }
+
     fn use_control(&mut self, control: Control) {
         let mut note = String::new();
         let var = |name: &str| std::env::var(name).ok();
         match control.clone() {
+            Control::Scope(scope) => {
+                if let Some(page) = &mut self.settings_page {
+                    page.scope = Some(scope);
+                    page.found_top = 0;
+                    page.focus = None;
+                }
+            }
             Control::Section(section) => {
                 if let Some(page) = &mut self.settings_page {
+                    page.scope = None;
                     // With a filter typed, a page that has rows among what it found is gone
                     // to in that list; one that has none is opened, and the filter let go.
                     match page.first_found_in(section).filter(|_| page.filtering()) {
@@ -22997,6 +23023,7 @@ impl App {
             }
             Control::ClearFilter => {
                 if let Some(page) = &mut self.settings_page {
+                    page.scope = None;
                     page.filter.clear();
                     page.found_top = 0;
                     page.focus = None;
@@ -23006,12 +23033,12 @@ impl App {
             Control::Theme(name) => {
                 self.settings.theme = Some(name.to_string());
                 self.apply_theme();
-                note = store("theme", name.into());
+                note = self.store_setting("theme", name.into());
             }
             Control::RowHeight(name) => {
                 self.settings.row_height = Some(name.to_string());
                 self.view.row_height_change = Some(crate::settings::row_height_times(Some(name)));
-                note = store("row_height", name.into());
+                note = self.store_setting("row_height", name.into());
             }
             Control::DesktopSettings => self.view.open_settings = true,
             Control::FontFamily => {
@@ -23044,25 +23071,25 @@ impl App {
                 self.settings.side_pane = Some(side.to_string());
                 // The pane has other columns now, and a program in it another width.
                 self.fit_dock();
-                note = store("side_pane", side.into());
+                note = self.store_setting("side_pane", side.into());
             }
             Control::SmoothScroll => {
                 let on = self.settings.smooth_scroll == Some(false);
                 self.settings.smooth_scroll = Some(on);
                 self.view.smooth_change = Some(on);
-                note = store("smooth_scroll", on.into());
+                note = self.store_setting("smooth_scroll", on.into());
             }
             Control::Motion => {
                 let on = self.settings.motion == Some(false);
                 self.settings.motion = Some(on);
                 self.view.motion_change = Some(on);
-                note = store("motion", on.into());
+                note = self.store_setting("motion", on.into());
             }
             Control::CursorBlink => {
                 let on = self.settings.cursor_blink == Some(false);
                 self.settings.cursor_blink = Some(on);
                 self.restart_blink();
-                note = store("cursor_blink", on.into());
+                note = self.store_setting("cursor_blink", on.into());
             }
             Control::InlayHints => {
                 let on = self.settings.inlay_hints == Some(false);
@@ -23070,12 +23097,12 @@ impl App {
                 for editor in &mut self.editors {
                     editor.clear_hints();
                 }
-                note = store("inlay_hints", on.into());
+                note = self.store_setting("inlay_hints", on.into());
             }
             Control::Notify => {
                 let on = self.settings.notify == Some(false);
                 self.settings.notify = Some(on);
-                note = store("notify", on.into());
+                note = self.store_setting("notify", on.into());
             }
             Control::Minimap => {
                 let on = self.settings.minimap == Some(false);
@@ -23083,7 +23110,7 @@ impl App {
                 for editor in &mut self.editors {
                     editor.minimap_on = on;
                 }
-                note = store("minimap", on.into());
+                note = self.store_setting("minimap", on.into());
             }
             Control::BracketPairs => {
                 let on = self.settings.bracket_pairs == Some(false);
@@ -23091,7 +23118,7 @@ impl App {
                 for editor in &mut self.editors {
                     editor.bracket_pairs = on;
                 }
-                note = store("bracket_pairs", on.into());
+                note = self.store_setting("bracket_pairs", on.into());
             }
             Control::StickyScroll => {
                 let on = self.settings.sticky_scroll == Some(false);
@@ -23100,7 +23127,7 @@ impl App {
                 for editor in &mut self.editors {
                     editor.sticky_lines = lines;
                 }
-                note = store("sticky_scroll", on.into());
+                note = self.store_setting("sticky_scroll", on.into());
             }
             Control::WordWrap => {
                 let on = self.settings.word_wrap != Some(true);
@@ -23109,7 +23136,7 @@ impl App {
                     editor.wrap = on;
                     editor.left = 0;
                 }
-                note = store("word_wrap", on.into());
+                note = self.store_setting("word_wrap", on.into());
             }
             Control::Shortcut(index) => {
                 if let Some(page) = &mut self.settings_page {
@@ -23128,27 +23155,27 @@ impl App {
                 for editor in &mut self.editors {
                     editor.reading_width = on;
                 }
-                note = store("reading_width", on.into());
+                note = self.store_setting("reading_width", on.into());
             }
             Control::FormatOnSave => {
                 let on = self.settings.format_on_save != Some(true);
                 self.settings.format_on_save = Some(on);
-                note = store("format_on_save", on.into());
+                note = self.store_setting("format_on_save", on.into());
             }
             Control::AutoSave(name) => {
                 self.settings.auto_save = Some(name.to_string());
-                note = store("auto_save", name.into());
+                note = self.store_setting("auto_save", name.into());
             }
             // How often Compass's summary may update itself, kept machine-wide as the rest.
             Control::CompassSummaries(name) => {
                 self.settings.compass_summaries = Some(name.to_string());
-                note = store("compass_summaries", name.into());
+                note = self.store_setting("compass_summaries", name.into());
             }
             // Kept machine-wide, as every pick on the page is; Ask, Polish and Validate each
             // read it when they start. Auto leaves it to the side pane's agent.
             Control::DefaultAgent(name) => {
                 self.settings.ask_agent = Some(name.to_string());
-                note = store("ask_agent", name.into());
+                note = self.store_setting("ask_agent", name.into());
             }
             // One of the person's own runners, by its place in the row: its name is what
             // `ask_agent` keeps, so Ask, Polish and Validate run it.
@@ -23162,7 +23189,7 @@ impl App {
                     .map(|o| o.name.clone());
                 if let Some(name) = name {
                     self.settings.ask_agent = Some(name.clone());
-                    note = store("ask_agent", name.into());
+                    note = self.store_setting("ask_agent", name.into());
                 }
             }
             // The Your agents card: Edit opens the form filled, Remove asks first, Add Found
@@ -23183,7 +23210,7 @@ impl App {
                         like: like.to_string(),
                     };
                     self.settings.agents.push(agent);
-                    note = store(
+                    note = self.store_setting(
                         "agents",
                         serde_json::to_value(&self.settings.agents).unwrap_or_default(),
                     );
@@ -23192,14 +23219,14 @@ impl App {
             }
             Control::AddAgent => self.open_agent_form(None),
             // An agent turned off is offered nowhere: `disabled_agents` keeps its command (a
-            // built-in) or its name (a runner), machine-wide, as every pick on the page is.
+            // built-in) or its name (a runner), on this machine.
             Control::ToggleAgent(key) => {
                 if self.settings.disabled_agents.iter().any(|d| d == &key) {
                     self.settings.disabled_agents.retain(|d| d != &key);
                 } else {
                     self.settings.disabled_agents.push(key.clone());
                 }
-                note = store(
+                note = self.store_setting(
                     "disabled_agents",
                     serde_json::to_value(&self.settings.disabled_agents).unwrap_or_default(),
                 );
@@ -23211,7 +23238,7 @@ impl App {
                     note = "Neovim wasn't found, so the keymap stayed as it was".to_string();
                 } else {
                     self.settings.keymap = Some(name.to_string());
-                    note = store("keymap", name.into());
+                    note = self.store_setting("keymap", name.into());
                 }
             }
             Control::ClaudeCode => {
@@ -30151,6 +30178,8 @@ mod report_tests;
 #[cfg(test)]
 mod select_tests;
 #[cfg(test)]
+mod settings_scope_tests;
+#[cfg(test)]
 mod setup_tests;
 #[cfg(test)]
 mod shell_tab_tests;
@@ -30560,12 +30589,17 @@ impl App {
                 || Path::new(&program).is_file());
         let typed = line.x + 1 + command.chars().count() as u16;
         let tag = "on PATH";
-        if found && typed + 2 + (tag.chars().count() as u16) < line.right() {
+        if found
+            && line.y < grid.height()
+            && line.right() <= grid.width()
+            && typed + 2 + (tag.chars().count() as u16) < line.right()
+        {
             // A status, in the green the Settings page's "found on the PATH" is, not a
             // suggestion to take.
             let end = line.right().saturating_sub(1);
             let status = Style {
                 fg: theme.git_added,
+                bg: grid.cell(end, line.y).style.bg,
                 ..base
             };
             grid.label_right_at(f32::from(end), end, line.y, tag, status, AGENT_FORM_LABEL);
@@ -35392,15 +35426,11 @@ chmod +x terminal-browser"#,
         // it started; opening Main.java again starts it.
         let started = dir.path().join("started.log");
         let jdtls = dir.path().join("bin").join("jdtls");
-        let script = format!(
-            "#!/bin/sh\necho started >> '{}'\nexec cat > /dev/null\n",
-            started.display()
-        );
-        fs::write(&jdtls, script).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&jdtls, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        // A parallel fork can inherit a newly written executable's write
+        // descriptor until exec (ETXTBSY on Linux). Install an existing
+        // executable just as a package manager links a command into bin.
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jdtls.sh");
+        std::os::unix::fs::symlink(fixture, jdtls).unwrap();
         app.open(&dir.path().join("Main.java")).unwrap();
         assert!(app.servers.contains_key("Java"), "its server started");
         assert!(
@@ -45526,6 +45556,17 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(screen(&app).text().contains("own zoom"));
         assert_eq!(settings_spot(&app, Control::Theme("auto")).unwrap().h, 2);
         assert!(screen(&app).text().contains("Follow terminal"));
+        app.handle(Event::Resize(108, 48));
+        let compact = screen(&app).text();
+        for hint in [
+            "own zoom",
+            "line spacing",
+            "terminal sets the font",
+            "scrolls by whole lines",
+        ] {
+            assert!(compact.contains(hint), "{compact}");
+        }
+        app.handle(Event::Resize(170, 70));
         app.run(Command::LargerInterface);
         assert!(app.take_interface_size_change().is_none());
         let pixel = app.add_view_sized((170, 70));
@@ -54007,9 +54048,9 @@ while True:
         assert!(screen(&app).text().contains("Notifications"));
         assert!(!has(&app, Control::Theme("auto")), "past the cards");
         // The keyboard reaches everything, in view or not, and the page follows it: Tab
-        // past the four pages' names is on the first card, and the cards are back.
+        // past four categories and three scopes is on the first card, and the cards are back.
         app.settings_page.as_mut().unwrap().focus = None;
-        for _ in 0..5 {
+        for _ in 0..8 {
             key(&mut app, Key::Tab);
         }
         let on = app.settings_page.as_ref().unwrap().focused(area);

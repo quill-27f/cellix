@@ -76,7 +76,17 @@ fn desktop_shortcuts_drive_launcher_settings_and_workspaces() {
     assert_eq!(app.space, "Research");
     assert!(frame(&mut app, &ctx, Some((desktop, Key::K))).contains("Switch workspace"));
     frame(&mut app, &ctx, Some((Modifiers::NONE, Key::Escape)));
-    assert!(frame(&mut app, &ctx, Some((desktop, Key::Comma))).contains("Appearance"));
+    let settings = frame(&mut app, &ctx, Some((desktop, Key::Comma)));
+    for word in [
+        "Appearance",
+        "This window",
+        "This workspace",
+        "This machine",
+        "Cursor blinking",
+        "Open a workspace on a compatible server",
+    ] {
+        assert!(settings.contains(word), "{settings}");
+    }
 }
 
 #[test]

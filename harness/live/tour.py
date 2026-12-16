@@ -138,7 +138,7 @@ EXPECT = {
     "134-settings-editor": "Auto save",
     "135-settings-keyboard": "command's keys",
     "136-settings-keys-search": " setting",
-    "137-settings-keys-record": " setting",
+    "137-settings-keys-record": "Enter saves",
     "138-welcome-recent": "RECENT",
     "14-agents": "WORKTREES",
     "140-notifications": "NEEDS YOU",
@@ -4311,6 +4311,14 @@ with scene_home.tour_root(binary) as made:
     agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
+    for scope, word in (("window", "Theme"), ("workspace", "Side pane"), ("machine", "rust-analyzer")):
+        shoot(f"settings-{scope}", [*settings, ["click", [f"This {scope}"]], ["wait", 0.4]],
+              CODE_FILE, size="160x50", expect=word)
+    shoot("settings-scoped-agents", [*settings, ["click", ["This machine"]], ["keys", "Your agents"]],
+          CODE_FILE, size="152x66", expect="Add Agent")
+    shoot("settings-scope-narrow", [*command("Open Settings", F1), ["until", "Changes apply"],
+                                    ["click", ["This workspace"]], ["keys", "Auto save"]],
+          CODE_FILE, size="72x34", background="eff1f5", expect="On leaving")
     if not CELLS:
         shoot("font-picker", [*settings, ["click", ["JetBrainsMono"]]], CODE_FILE,
               size="165x53", expect="JetBrainsMono Nerd Font")
@@ -4350,7 +4358,7 @@ with scene_home.tour_root(binary) as made:
             with open(sized, "w") as f:
                 json.dump({"interface_size": percent}, f)
             shoot(f"scale-{width}-{percent}", settings, CODE_FILE, size=window,
-                  cellix=True, expect="200%")
+                  cellix=True, expect="own zoom" if CELLS else "200%")
     # Keep Explorer, the sheet and a real PTY visible together. Repeat the
     # file's opening lines at the same indentation for a direct type comparison.
     scale_bin = f"{scratch}/scale-bin"
@@ -4369,7 +4377,7 @@ with scene_home.tour_root(binary) as made:
             steps = [*command("Open Claude Code", F1), ["until", "stand-in"]]
             if sheet == "settings":
                 steps.extend(command("Preferences: Open Settings"))
-                steps.append(["until", "200%"])
+                steps.append(["until", "own zoom" if CELLS else "200%"])
             elif sheet == "zoom":
                 steps.extend([["keys", "\\e[61;5u"], ["until", "110%"]])
             with tempfile.TemporaryDirectory(prefix="cx") as cache:
@@ -4464,7 +4472,9 @@ with scene_home.tour_root(binary) as made:
     shoot("136-settings-filter-select", [*to_section(4), ["keys", "task"], ["keys", "\\e[1;2D"],
                                          ["keys", "\\e[1;2D"], ["wait", 0.4]], CODE_FILE)
     shoot("137-settings-keys-record", [*to_section(4), ["keys", "rerun"], ["wait", 0.4],
-                                       *[["keys", "\t"]] * 6, ["keys", "\r"], ["keys", "\x1b\x12"],
+                                       # Four categories, three scopes, Clear, then the command.
+                                       *[["keys", "\t"]] * 9, ["keys", "\r"], ["until", "Press the keys" if CELLS else "Esc cancels"],
+                                       ["keys", "\x1b\x12"],
                                        ["wait", 0.4]], CODE_FILE)
     # The tasks folder and its file recent, beside Start. Each scene has a cache of its own,
     # so the list the scenes above left isn't there: this one is written for it.

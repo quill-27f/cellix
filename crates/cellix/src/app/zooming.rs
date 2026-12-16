@@ -21,7 +21,7 @@ impl App {
         let size = crate::settings::interface_size_percent(Some(size));
         self.settings.interface_size = Some(size);
         self.view.interface_size_change = Some(size);
-        store("interface_size", size.into())
+        self.store_setting("interface_size", size.into())
     }
 
     /// A step larger or smaller, or back to the default size, from the palette.

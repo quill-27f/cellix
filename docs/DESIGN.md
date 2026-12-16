@@ -6703,6 +6703,31 @@ comments, to-dos and Compass. All attached windows share those. The machine
 running the server owns installed agents and their logins, toolchains,
 language servers and git. A client on another computer uses the same boundary.
 
+### Settings by owner (#103)
+
+Settings keeps its category tabs. Selecting a scope instead lists matching
+controls from every category. Search narrows that list. Escape clears a search,
+then leaves the scope. Desktop's own Settings shows This window, with direct
+links to the current workspace and its machine on a compatible connection.
+Those links use OpenSettings in protocol 1.8, so switching between scopes
+keeps Settings open. A disconnected window can still change its appearance.
+
+| Scope | Choices | Where a change goes |
+|---|---|---|
+| This window | Theme, type, interface size, row height, motion, scrolling, cursor blink, tier, keymap, shortcuts, VS Code import, system notifications, browser | The client's preferences. Desktop imports its initial appearance from local terminal settings and sends cursor blink with the rest of the display. A terminal uses its account's settings.json. |
+| This workspace | Side pane position, minimap, wrapping, reading width, page line numbers, sticky scroll and its depth, bracket colours, inlay hints, spelling, auto save and delay, formatting on save, default agent, team roles, Review agent, Compass summaries | The workspace server writes .cellix/settings.json under the open folder. All views share the change. |
+| This machine | Agent runners and which are enabled, integrations, language servers, declined offers, formatters, LaTeX engine, remote docs MCP, comment order, saved starting layouts | The server account's settings.json, layouts.json and integration files on that host. |
+
+Existing account choices still supply defaults in projects without an override.
+Legacy project preferences for a window or machine last until the owner sets
+that key. The account file records those explicit keys in _cellix_owned_keys.
+This preserves the old value on upgrade without rewriting a checkout or
+copying its commands into the account. The first change to a project's
+default agent also replaces the old default_agent spelling with ask_agent.
+A shared file update holds the settings lock through read, edit and atomic
+rename. A symbolic link in place of the project directory .cellix or its
+settings file is refused on write.
+
 ### Desktop draws the workspace grid (#79)
 
 Desktop uses the server's grid and the same software rasterizer as the terminal's

@@ -172,7 +172,7 @@ case $task in
     mkdir -p "$out"
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
-    scenes=${*:-launcher settings settings-font workspace-appearance workspace-font-light profile shell cellix agents pair search split dock focus compass recovery native-menu native-dialog native-palette conversation conversation-ask
+    scenes=${*:-launcher settings settings-font workspace-appearance scope-machine scope-workspace scope-window workspace-font-light profile shell cellix agents pair search split dock focus compass recovery native-menu native-dialog native-palette conversation conversation-ask
       notifications inbox local-agents details close machine exit remove new-ssh new-machine
       connecting reconnecting connect-failed
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark

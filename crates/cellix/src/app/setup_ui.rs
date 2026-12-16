@@ -757,10 +757,8 @@ impl App {
         }
         self.settings.team_agents.insert(stem, agent.to_string());
         self.refresh_roles();
-        if let Some(file) = &self.settings_file {
-            let picks = serde_json::json!(self.settings.team_agents);
-            let _ = crate::settings::Settings::store_in(file, "team_agents", picks);
-        }
+        let picks = serde_json::json!(self.settings.team_agents);
+        let _ = self.store_setting("team_agents", picks);
     }
 
     /// Opens every role ticked that isn't open yet: the lead as the approved harness's lead,

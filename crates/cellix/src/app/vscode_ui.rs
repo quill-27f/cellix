@@ -23,13 +23,13 @@ impl App {
         if imported.is_empty() {
             self.say("VS Code's files held nothing Cellix has an equal for");
             self.settings.vscode_imported = Some(true);
-            let _ = super::store("vscode_imported", true.into());
+            let _ = self.store_setting("vscode_imported", true.into());
             return;
         }
         let (settings, keys, left) = (imported.settings, imported.keybindings, imported.left);
         let (set, bound) = (settings.len(), keys.len());
         for (name, value) in &settings {
-            let _ = super::store(name, value.clone());
+            let _ = self.store_setting(name, value.clone());
         }
         if let Ok(overlay) = serde_json::from_value::<Settings>(settings.into()) {
             self.settings.merge(overlay);
@@ -49,10 +49,10 @@ impl App {
                 .iter()
                 .map(|(name, keys)| (name.clone(), keys.clone().into()))
                 .collect();
-            let _ = super::store("keybindings", all.into());
+            let _ = self.store_setting("keybindings", all.into());
         }
         self.settings.vscode_imported = Some(true);
-        let _ = super::store("vscode_imported", true.into());
+        let _ = self.store_setting("vscode_imported", true.into());
         let more = match left {
             0 => String::new(),
             n => format!(", {n} with nothing in Cellix to take them"),

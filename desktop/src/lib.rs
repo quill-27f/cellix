@@ -197,6 +197,7 @@ pub struct Appearance {
     pub rows_tall: f32,
     pub motion: bool,
     pub smooth: bool,
+    pub cursor_blink: bool,
 }
 
 impl Default for Appearance {
@@ -207,6 +208,7 @@ impl Default for Appearance {
             rows_tall: 1.4,
             motion: true,
             smooth: true,
+            cursor_blink: true,
         }
     }
 }
@@ -297,6 +299,7 @@ impl Library {
             interface_base: Option<u16>,
             row_height: Option<String>,
             smooth_scroll: Option<bool>,
+            cursor_blink: Option<bool>,
             motion: Option<bool>,
         }
         let local: Local = home
@@ -333,6 +336,7 @@ impl Library {
             },
             motion: local.motion.unwrap_or(true),
             smooth: local.smooth_scroll.unwrap_or(true),
+            cursor_blink: local.cursor_blink.unwrap_or(true),
         };
         library.save(path)?;
         Ok(library)

@@ -288,7 +288,7 @@ impl App {
             .iter()
             .map(|(name, keys)| (name.clone(), keys.clone().into()))
             .collect();
-        super::store("keybindings", all.into())
+        self.store_setting("keybindings", all.into())
     }
 
     /// While a command's new keys are pressed, every key is taken as one of them, even those
@@ -361,6 +361,11 @@ impl App {
             Key::Esc if has_words => {
                 page.filter.clear();
                 page.found_top = 0;
+            }
+            Key::Esc if page.scope.is_some() => {
+                page.scope = None;
+                page.found_top = 0;
+                page.focus = None;
             }
             _ if crate::field::takes_word(key) => return false,
             Key::Char(_) if typed => {
@@ -1024,6 +1029,13 @@ mod tests {
         };
         app.handle(Event::Key(ctrl_alt_r));
         assert!(screen(&app).text().contains("Enter saves"));
+        app.handle(Event::Resize(120, 40));
+        let compact = screen(&app).text();
+        assert!(
+            compact.contains("Ctrl+Alt+R") && compact.contains("Enter saves"),
+            "{compact}"
+        );
+        app.handle(Event::Resize(140, 40));
         app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
         let text = screen(&app).text();
         assert!(

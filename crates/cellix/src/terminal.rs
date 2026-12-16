@@ -1507,6 +1507,7 @@ impl Display {
             scale: 1.0,
             interface_size: self.size,
             smooth: None,
+            cursor_blink: None,
             motion: None,
             font: Some(self.font.clone()),
             rows_tall,

@@ -782,6 +782,21 @@ mod tests {
                 );
                 std::thread::sleep(Duration::from_millis(10));
             }
+            // The local gear opens the requested scope even if another is already open.
+            use cellix_wire::SettingsScope;
+            for (scope, word) in [
+                (SettingsScope::Workspace, "Side pane"),
+                (SettingsScope::Machine, "rust-analyzer"),
+                (SettingsScope::Window, "Desktop Settings"),
+            ] {
+                assert!(view.send(&ClientMsg::Command(WireCommand::OpenSettings(scope))));
+                while !view.grid().is_some_and(|g| g.text().contains(word) ||
+                    g.paint.iter().any(|paint| matches!(paint, cellix_render::Paint::Text {text, ..} if text == word))) {
+                    let heard = view.poll(&ctx);
+                    assert!(Instant::now() < until, "missing {scope:?} {word} {heard:?} {:?}", view.grid().map(|g|g.text()));
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
         } else {
             assert_same_pixels(words, width, &got, expected);
         }

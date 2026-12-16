@@ -13376,5 +13376,47 @@
     "title": "Keep recent edits available for reuse while a neighbouring terminal streams new lines",
     "test": "printing_in_one_pane_keeps_recent_edits_in_the_other",
     "passes": true
+  },
+  {
+    "id": "settings-scope",
+    "milestone": 17,
+    "title": "Search window, workspace and machine settings separately and save Auto save in the open workspace",
+    "test": "settings_split_by_scope_and_save_in_the_right_workspace",
+    "passes": true
+  },
+  {
+    "id": "settings-scope-ownership",
+    "milestone": 17,
+    "title": "Declare every preference’s owner and keep the existing agent choices on migration",
+    "test": "every_setting_has_an_owner_and_legacy_agent_choices_survive",
+    "passes": true
+  },
+  {
+    "id": "settings-legacy-overrides",
+    "milestone": 17,
+    "title": "Keep a project's old preferences until the owner explicitly picks another value",
+    "test": "legacy_project_preferences_survive_until_the_window_chooses",
+    "passes": true
+  },
+  {
+    "id": "settings-scoped-cards",
+    "milestone": 17,
+    "title": "Keep scoped Settings cards clear of the status bar and make agent switches reachable",
+    "test": "scoped_settings_keep_cards_above_the_status_bar_and_reach_agent_switches",
+    "passes": true
+  },
+  {
+    "id": "cursor-blink-per-window",
+    "milestone": 17,
+    "title": "Keep Desktop's cursor blink setting through a focus change on another machine",
+    "test": "desktop_keeps_its_blink_choice_when_another_window_takes_focus",
+    "passes": true
+  },
+  {
+    "id": "agent-add-before-switch",
+    "milestone": 17,
+    "title": "Offer discovered runners for addition and only show an enable switch after adding them",
+    "test": "discovered_runners_only_gain_a_switch_once_added",
+    "passes": true
   }
 ]

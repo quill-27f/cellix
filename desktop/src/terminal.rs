@@ -903,6 +903,21 @@ impl Terminal {
     pub(super) fn compass_state(&self) -> Option<bool> {
         self.client_state().filter(|_| self.live())?.compass
     }
+    pub(super) fn scoped_settings(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| {
+            !view.stale() && view.welcome().is_some_and(|hello| hello.minor >= 8)
+        })
+    }
+
+    pub(super) fn open_scope(&mut self, scope: cellix_wire::SettingsScope) -> bool {
+        self.scoped_settings()
+            && self.view.as_mut().is_some_and(|view| {
+                view.send(&cellix_wire::ClientMsg::Command(
+                    cellix_wire::WireCommand::OpenSettings(scope),
+                ))
+            })
+    }
+
     pub(super) fn open_settings(&mut self) {
         if let Some(view) = &mut self.view {
             if !view.stale() {

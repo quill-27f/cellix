@@ -136,6 +136,8 @@ pub struct Display {
     /// Settings' Interface size, in percent.
     pub interface_size: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_blink: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<bool>,
@@ -164,6 +166,7 @@ impl Default for Display {
             scale: 1.0,
             interface_size: 100,
             smooth: None,
+            cursor_blink: None,
             motion: None,
             font: None,
             rows_tall: 1.0,
@@ -323,6 +326,24 @@ pub struct Chrome {
     pub front: bool,
 }
 
+/// Which part of Settings to show.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SettingsScope {
+    Window,
+    Workspace,
+    Machine,
+}
+
+impl SettingsScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Window => "This window",
+            Self::Workspace => "This workspace",
+            Self::Machine => "This machine",
+        }
+    }
+}
+
 /// What a client asks of the workspace that isn't input.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireCommand {
@@ -401,6 +422,8 @@ pub enum WireCommand {
     CloseWorkspace,
     /// The App's Keep Keys in File. (1.1)
     KeepKeysInFile,
+    /// Open a particular Settings scope, even when Settings is already visible. (1.8)
+    OpenSettings(SettingsScope),
     #[serde(other)]
     Unknown,
 }

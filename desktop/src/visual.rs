@@ -317,6 +317,9 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "conversation-ask"
         | "native-dialog"
         | "workspace-appearance"
+        | "scope-machine"
+        | "scope-workspace"
+        | "scope-window"
         | "workspace-font-light"
         | "native-menu"
         | "native-palette"
@@ -382,6 +385,24 @@ if __name__ == "__main__":
                 assert!(view.send(&ClientMsg::Command(action)));
                 if scene != "compass" {
                     settle(ctx, &mut client);
+                }
+                if scene.starts_with("scope-") {
+                    use cellix_wire::SettingsScope;
+                    let (scope, word) = match scene {
+                        "scope-window" => (SettingsScope::Window, "Desktop Settings"),
+                        "scope-workspace" => (SettingsScope::Workspace, "Side pane"),
+                        _ => (SettingsScope::Machine, "rust-analyzer"),
+                    };
+                    assert!(client.open_scope(scope));
+                    settle(ctx, &mut client);
+                    let grid = client.visual_view().unwrap().grid().unwrap();
+                    assert!(
+                        grid.paint.iter().any(|paint| matches!(paint,
+                            cellix_render::Paint::Text { text, .. } if text == word
+                        )) || grid.text().contains(word),
+                        "{}",
+                        grid.text()
+                    );
                 }
                 if scene == "workspace-appearance" {
                     client.open_settings();

@@ -407,3 +407,29 @@ fn a_settings_switch_is_a_pill_with_a_round_knob_on_any_cell() {
         }
     }
 }
+
+#[test]
+fn desktop_keeps_its_blink_choice_when_another_window_takes_focus() {
+    let (dir, mut app) = file();
+    let user = dir.path().join("settings.json");
+    fs::write(&user, r#"{"cursor_blink": true}"#).unwrap();
+    app.settings_file = Some(user);
+    let terminal = app.add_view(&Default::default());
+    let desktop = app.add_view(&cellix_wire::Display {
+        tier: cellix_wire::Tier::Desktop,
+        cursor_blink: Some(false),
+        cell: Some((17, 50)),
+        rows_tall: 1.4,
+        ..Default::default()
+    });
+    let mut grid = screen(&app);
+    for id in [desktop, terminal, desktop] {
+        app.with_view(id, |app| {
+            app.set_window_focused(true);
+            app.window_returned();
+        });
+        app.draw_view(id, &mut grid);
+        assert!(grid.cursor.is_some() || grid.caret.is_some());
+        assert_eq!(grid.cursor_blinks, id == terminal);
+    }
+}

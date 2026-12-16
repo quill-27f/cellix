@@ -6,6 +6,7 @@ use crate::field::TextBox;
 use crate::install::{Machine, Plan};
 use crate::integrations;
 use crate::keys::{self, Shortcut};
+use crate::settings::Scope;
 use crate::settings::{COMPASS_SUMMARIES, DEFAULT_AGENTS, INTERFACE_SIZES, SERVERS, Server};
 use crate::theme::Theme;
 use cellix_components::support::{Client, Feature, Support};
@@ -250,6 +251,7 @@ pub enum Section {
 /// Anything on the page that takes a click.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
+    Scope(Scope),
     Section(Section),
     Theme(&'static str),
     RowHeight(&'static str),
@@ -386,6 +388,9 @@ enum Row {
     Server(usize),
     /// An integration's card, by its place among them.
     Block(usize),
+    Agents,
+    Agent(usize),
+    AddAgent,
     /// A command and its keys, by its place in `shortcuts`.
     Shortcut(usize),
 }
@@ -448,6 +453,43 @@ fn draw_category(
 }
 
 impl Row {
+    fn scope(&self) -> Scope {
+        let key = match self {
+            Self::Theme => "theme",
+            Self::Height => "row_height",
+            Self::Size => "interface_size",
+            Self::Font(_) => "font_family",
+            Self::Side => "side_pane",
+            Self::Layouts
+            | Self::Layout(_)
+            | Self::Block(_)
+            | Self::Agents
+            | Self::Agent(_)
+            | Self::AddAgent => return Scope::Machine,
+            Self::Server(_) => "language_servers",
+            Self::Keymap => "keymap",
+            Self::Shortcut(_) => "keybindings",
+            Self::DefaultAgent => "ask_agent",
+            Self::Summaries => "compass_summaries",
+            Self::AutoSave => "auto_save",
+            Self::Switch(control) => match control {
+                Control::SmoothScroll => "smooth_scroll",
+                Control::Motion => "motion",
+                Control::Minimap => "minimap",
+                Control::BracketPairs => "bracket_pairs",
+                Control::WordWrap => "word_wrap",
+                Control::StickyScroll => "sticky_scroll",
+                Control::InlayHints => "inlay_hints",
+                Control::Notify => "notify",
+                Control::FormatOnSave => "format_on_save",
+                Control::ReadingWidth => "reading_width",
+                Control::CursorBlink => "cursor_blink",
+                _ => unreachable!("only switches have switch rows"),
+            },
+        };
+        crate::settings::scope_of(key).expect("a settings row has an owner")
+    }
+
     fn section(&self) -> Section {
         match self {
             Row::Theme
@@ -462,7 +504,12 @@ impl Row {
             }
             Row::Switch(_) => Section::Appearance,
             Row::AutoSave | Row::Server(_) => Section::Editor,
-            Row::Block(_) | Row::DefaultAgent | Row::Summaries => Section::Integrations,
+            Row::Agents
+            | Row::Agent(_)
+            | Row::AddAgent
+            | Row::Block(_)
+            | Row::DefaultAgent
+            | Row::Summaries => Section::Integrations,
             Row::Keymap | Row::Shortcut(_) => Section::Keyboard,
         }
     }
@@ -471,7 +518,7 @@ impl Row {
     fn rows(&self) -> u16 {
         match self {
             Row::Layouts | Row::Layout(_) | Row::Server(_) | Row::Shortcut(_) => 1,
-            Row::Block(_) => BLOCK_STEP,
+            Row::Block(_) | Row::Agent(_) | Row::Agents => BLOCK_STEP,
             _ => 3,
         }
     }
@@ -629,7 +676,7 @@ pub struct AgentRow {
     /// A second, quiet button beside it, where there's one.
     pub quiet: Option<(String, Control)>,
     /// An on/off switch, by the command or name it turns off; the row's rightmost control.
-    pub toggle: (String, bool),
+    pub toggle: Option<(String, bool)>,
 }
 
 /// One card on the Integrations page.
@@ -665,6 +712,7 @@ pub struct SettingsPage {
     /// Agents turned off, by command (a built-in) or name (a runner): their switches.
     pub disabled: Vec<String>,
     pub section: Section,
+    pub scope: Option<Scope>,
     /// The control the keyboard is on, as an index into `controls`.
     pub focus: Option<usize>,
     pub found: Found,
@@ -717,6 +765,7 @@ impl SettingsPage {
             missing: Vec::new(),
             disabled: Vec::new(),
             section: Section::Appearance,
+            scope: None,
             focus: None,
             found,
             note: String::new(),
@@ -753,9 +802,9 @@ impl SettingsPage {
             .collect()
     }
 
-    /// Whether something is typed in the filter, so the rows it found stand in the page's place.
+    /// Both a scope and a search group matching rows across categories.
     pub fn filtering(&self) -> bool {
-        !self.filter.trim().is_empty()
+        self.scope.is_some() || !self.filter.trim().is_empty()
     }
 
     /// Every row of every page that fits the filter, in the pages' order: a switch or choice
@@ -774,6 +823,7 @@ impl SettingsPage {
                 || pair(INTERFACE_SIZE)
                 || pair(THEME)
                 || pair(SMOOTH)
+                || pair(CURSOR_BLINK)
                 || pair(MOTION)
                 || fits(&[
                     "font",
@@ -847,7 +897,7 @@ impl SettingsPage {
         if pair(READING) {
             rows.push(Row::Switch(Control::ReadingWidth));
         }
-        if pair(CURSOR_BLINK) {
+        if !self.desktop && pair(CURSOR_BLINK) {
             rows.push(Row::Switch(Control::CursorBlink));
         }
         for (index, server) in SERVERS.iter().enumerate() {
@@ -868,10 +918,27 @@ impl SettingsPage {
                 rows.push(Row::Block(index));
             }
         }
+        if self.scope == Some(Scope::Machine) {
+            let all = pair(AGENTS_HEADING);
+            if all {
+                rows.push(Row::Agents);
+            }
+            for (i, agent) in self.agent_rows().iter().enumerate() {
+                if all || fits(&[&agent.name, &agent.detail]) {
+                    rows.push(Row::Agent(i));
+                }
+            }
+            if all || fits(&["Add Agent"]) {
+                rows.push(Row::AddAgent);
+            }
+        }
         if pair(KEYMAP) || KEYMAPS.iter().any(|k| fits(&[k.1])) {
             rows.push(Row::Keymap);
         }
         rows.extend(self.shown_shortcuts().into_iter().map(Row::Shortcut));
+        if let Some(scope) = self.scope {
+            rows.retain(|row| row.scope() == scope);
+        }
         rows
     }
 
@@ -903,7 +970,10 @@ impl SettingsPage {
             } else if short && rows > 1 {
                 y += 1;
             }
-            let needed = if matches!(row, Row::Size) && page.w < SIZE_TRACK_MIN {
+            // Card panels extend below their second line of text.
+            let needed = if matches!(row, Row::Agent(_) | Row::Block(_))
+                || matches!(row, Row::Size) && page.w < SIZE_TRACK_MIN
+            {
                 3
             } else {
                 rows.min(2)
@@ -1383,7 +1453,7 @@ impl SettingsPage {
                 tone,
                 main: ("".to_string(), Control::ToggleAgent(program.to_string())),
                 quiet: None,
-                toggle: (program.to_string(), !off(program)),
+                toggle: Some((program.to_string(), !off(program))),
             });
         }
         for (index, agent) in self.agents.iter().enumerate() {
@@ -1407,7 +1477,7 @@ impl SettingsPage {
                 tone,
                 main: ("Edit".to_string(), Control::EditAgent(index)),
                 quiet: Some(("Remove".to_string(), Control::RemoveAgent(index))),
-                toggle: (agent.name.clone(), !off(&agent.name)),
+                toggle: Some((agent.name.clone(), !off(&agent.name))),
             });
         }
         for (index, (command, like)) in self.runners.iter().enumerate() {
@@ -1419,7 +1489,7 @@ impl SettingsPage {
                 tone: Tone::Quiet,
                 main: (format!("Add as {name}"), Control::AddFound(index)),
                 quiet: None,
-                toggle: (String::new(), true),
+                toggle: None,
             });
         }
         rows
@@ -1648,6 +1718,7 @@ impl SettingsPage {
     fn content(area: Rect) -> Rect {
         let side = if area.w >= SIDE_NAV { NAV_WIDTH + 2 } else { 0 };
         let top = area.y
+            + u16::from(side == 0)
             + FILTER_ROWS
             + if side > 0 {
                 2
@@ -1687,6 +1758,27 @@ impl SettingsPage {
             spots.push((rect, Control::Section(*section)));
         }
         let page = Self::content(area);
+        // Keep category and content focus order stable. In narrow panes the scopes
+        // take a second strip of tabs just above the search field.
+        let scopes = [Scope::Window, Scope::Workspace, Scope::Machine]
+            .into_iter()
+            .enumerate()
+            .map(|(i, scope)| {
+                let rect = if area.w >= SIDE_NAV {
+                    Rect::new(area.x + 2, area.y + 7 + i as u16, NAV_WIDTH, 1)
+                } else {
+                    let width = area.w.saturating_sub(4) / 3;
+                    Rect::new(
+                        page.x + width * i as u16,
+                        page.y - FILTER_ROWS - 2,
+                        width,
+                        1,
+                    )
+                };
+                (rect, Control::Scope(scope))
+            })
+            .filter(|(r, _)| r.y < area.bottom());
+        spots.extend(scopes);
         if self.filtering() {
             let field = Self::filter_field(area);
             let clear = Rect::new(
@@ -1786,12 +1878,14 @@ impl SettingsPage {
                 );
                 let reading = Rect::new(page.x, page.y + READING_ROW, page.w, 2);
                 spots.push((reading, Control::ReadingWidth));
-                let cursor = Rect::new(page.x, page.y + CURSOR_ROW, page.w, 2);
-                spots.push((cursor, Control::CursorBlink));
+                if !self.desktop {
+                    let cursor = Rect::new(page.x, page.y + CURSOR_ROW, page.w, 2);
+                    spots.push((cursor, Control::CursorBlink));
+                }
                 for (row, index) in self.server_rows(page).into_iter().enumerate() {
                     if let Some((control, width)) = self.found.server_control(index) {
                         let x = page.right().saturating_sub(width);
-                        let y = page.y + SERVERS_ROW + row as u16;
+                        let y = page.y + self.servers_row() + row as u16;
                         spots.push((Rect::new(x, y, width, 1), control));
                     }
                 }
@@ -1817,20 +1911,11 @@ impl SettingsPage {
                 let card = self.agents_card_row();
                 for (index, row) in self.agent_rows().iter().enumerate() {
                     let y = self.integration_row(page, card + index as u16 * BLOCK_STEP, 3);
-                    let toggle = TOGGLE_WIDTH.ceil() as u16 + 2;
-                    let right = page.right().saturating_sub(toggle);
-                    spots.push((
-                        place(y, right, (toggle, 2)),
-                        Control::ToggleAgent(row.toggle.0.clone()),
-                    ));
-                    if !row.main.0.is_empty() {
-                        let main_wide = BUTTON_WIDTH.max(row.main.0.chars().count() as u16 + 2);
-                        let x = right.saturating_sub(main_wide + 1);
-                        spots.push((place(y, x, (main_wide, 2)), row.main.1.clone()));
-                        if let Some((label, control)) = &row.quiet {
-                            let wide = BUTTON_WIDTH.max(label.chars().count() as u16 + 2);
-                            let x = x.saturating_sub(wide + 1);
-                            spots.push((place(y, x, (wide, 2)), control.clone()));
+                    let start = spots.len();
+                    Self::agent_controls(page, y.unwrap_or(page.bottom()), row, &mut spots);
+                    if y.is_none() {
+                        for (rect, _) in &mut spots[start..] {
+                            rect.h = 0;
                         }
                     }
                 }
@@ -1859,6 +1944,7 @@ impl SettingsPage {
     /// The controls of what the filter found, each on the row it's laid out at.
     fn found_controls(&self, page: Rect, spots: &mut Vec<(Rect, Control)>) {
         let blocks = self.blocks();
+        let agents = self.agent_rows();
         for (row, y) in self.found_layout(page) {
             match row {
                 Row::Theme
@@ -1870,6 +1956,17 @@ impl SettingsPage {
                 | Row::Keymap
                 | Row::DefaultAgent
                 | Row::Summaries => self.choices(&row, page, Some(y), spots),
+                Row::Agents => {}
+                Row::Agent(i) => Self::agent_controls(page, y, &agents[i], spots),
+                Row::AddAgent => spots.push((
+                    Rect::new(
+                        page.right().saturating_sub(BUTTON_WIDTH + 2),
+                        y,
+                        BUTTON_WIDTH,
+                        1,
+                    ),
+                    Control::AddAgent,
+                )),
                 Row::Layouts => {}
                 Row::Layout(i) => self.layout_spots(page, Some(y), i, spots),
                 Row::Switch(control) => spots.push((Rect::new(page.x, y, page.w, 2), control)),
@@ -1909,8 +2006,8 @@ impl SettingsPage {
             Section::Appearance => (self.appearance_rows(page), page.h, page.y),
             Section::Integrations => (self.integration_rows(), page.h, page.y),
             Section::Editor => {
-                let room = page.h.saturating_sub(SERVERS_ROW);
-                (SERVERS.len() as u16, room, page.y + SERVERS_ROW)
+                let room = page.h.saturating_sub(self.servers_row());
+                (SERVERS.len() as u16, room, page.y + self.servers_row())
             }
             _ => return None,
         };
@@ -1944,9 +2041,17 @@ impl SettingsPage {
         grid.panel(thumb, 12, Some(theme.scrollbar), None);
     }
 
+    fn servers_row(&self) -> u16 {
+        if self.desktop {
+            SERVERS_ROW - 3
+        } else {
+            SERVERS_ROW
+        }
+    }
+
     /// The servers that fit on the page, by their place in `SERVERS`.
     fn server_rows(&self, page: Rect) -> Vec<usize> {
-        let room = page.h.saturating_sub(SERVERS_ROW) as usize;
+        let room = page.h.saturating_sub(self.servers_row()) as usize;
         let here = |index: &usize| self.found.servers.get(*index).copied().unwrap_or(false);
         // What you already have comes first.
         let mut order: Vec<usize> = (0..SERVERS.len()).collect();
@@ -2073,9 +2178,9 @@ impl SettingsPage {
             spot.is_some_and(|(r, _)| hover.is_some_and(|h| r.contains(h.0, h.1)))
         };
         for (rect, control) in &spots {
-            if let Control::Section(section) = control {
+            if matches!(control, Control::Section(_) | Control::Scope(_)) {
                 let state = (hovered(control.clone()), measure.in_cells());
-                self.draw_section_tab(grid, *rect, *section, state, theme);
+                self.draw_section_tab(grid, *rect, control, state, theme);
             }
         }
         let page = Self::content(area);
@@ -2125,7 +2230,7 @@ impl SettingsPage {
                 }
                 if let Some(y) = self.appearance_row(page, ROW_HEIGHT_ROW, 2) {
                     if let Some(note) = self.disabled(Feature::RowHeight) {
-                        draw_choice(
+                        draw_text_over(
                             grid,
                             page,
                             (y, page.right(), page.right()),
@@ -2139,7 +2244,7 @@ impl SettingsPage {
                 }
                 if let Some(y) = self.appearance_row(page, SIZE_ROW, 2) {
                     if let Some(note) = self.disabled(Feature::TextSize) {
-                        draw_choice(
+                        draw_text_over(
                             grid,
                             page,
                             (y, page.right(), page.right()),
@@ -2154,7 +2259,7 @@ impl SettingsPage {
                 if self.disabled(Feature::TextSize).is_some()
                     && let Some(y) = self.appearance_row(page, FAMILY_ROW, 2)
                 {
-                    draw_choice(
+                    draw_text_over(
                         grid,
                         page,
                         (y, page.right(), page.right()),
@@ -2181,7 +2286,7 @@ impl SettingsPage {
                     && let Some(y) =
                         self.appearance_row(page, SWITCHES_ROW + self.layout_height(), 2)
                 {
-                    draw_choice(
+                    draw_text_over(
                         grid,
                         page,
                         (y, page.right(), page.right()),
@@ -2558,6 +2663,7 @@ impl SettingsPage {
             };
         let shared = keys::sharing(&self.shortcuts);
         let blocks = self.blocks();
+        let agents = self.agent_rows();
         for (row, y) in placed {
             let section = row.section();
             match row {
@@ -2630,6 +2736,21 @@ impl SettingsPage {
                         }
                         _ => None,
                     });
+                }
+                Row::Agents => draw_text(
+                    grid,
+                    page,
+                    (y, page.right()),
+                    AGENTS_HEADING,
+                    (measure, theme),
+                ),
+                Row::Agent(i) => {
+                    Self::draw_agent_row(grid, page, y, &agents[i], spots, (hover, measure), theme)
+                }
+                Row::AddAgent => {
+                    if let Some((rect, _)) = spots.iter().find(|(_, c)| *c == Control::AddAgent) {
+                        draw_button(grid, *rect, "Add Agent", false, (hover, measure), theme);
+                    }
                 }
                 Row::Layouts => {
                     Self::layout_heading(grid, page, y, theme);
@@ -2749,15 +2870,32 @@ impl SettingsPage {
         &self,
         grid: &mut Grid,
         rect: Rect,
-        section: Section,
+        tab: &Control,
         (hovered, cells): (bool, bool),
         theme: &Theme,
     ) {
         // With a filter typed no page is the one showing: each says how many of its rows fit.
-        let filtering = self.filtering();
-        let found = if filtering { self.found_in(section) } else { 0 };
-        let on = self.section == section && !filtering;
-        let name = section_name(section);
+        let filtering = self.filtering() && self.scope.is_none();
+        let (name, on, found) = match *tab {
+            Control::Section(section) => (
+                section_name(section),
+                self.section == section && !self.filtering(),
+                if filtering { self.found_in(section) } else { 0 },
+            ),
+            Control::Scope(scope) => {
+                let label = if rect.w >= 16 {
+                    scope.label()
+                } else {
+                    match scope {
+                        Scope::Window => "Window",
+                        Scope::Workspace => "Workspace",
+                        Scope::Machine => "Machine",
+                    }
+                };
+                (label, self.scope == Some(scope), 0)
+            }
+            _ => unreachable!(),
+        };
         let wash = if on {
             Some(theme.tint)
         } else {
@@ -2771,7 +2909,10 @@ impl SettingsPage {
         }
         // Picked, its words keep the bright text colour on its wash, as every other picked
         // row's do; they were the accent. On cells, where there's no wash, the accent says it.
-        let fg = match (on, filtering && found == 0) {
+        let fg = match (
+            on,
+            filtering && matches!(tab, Control::Section(_)) && found == 0,
+        ) {
             (true, _) if cells => theme.accent,
             (true, _) => theme.text.fg,
             (false, true) => theme.gutter.fg,
@@ -2916,6 +3057,15 @@ impl SettingsPage {
         let keys_end = source_x.saturating_sub(1);
         match &self.recording {
             Some((recording, pressed)) if *recording == index => {
+                // Search results have no column headers. In cells let the
+                // hint borrow the source label's space there. Keep the
+                // Keyboard table aligned and its Reset hit target clear.
+                let keys_end = if titled && measure.in_cells() {
+                    page.right()
+                        .saturating_sub(if shortcut.user { RESET_WIDTH } else { 0 })
+                } else {
+                    keys_end
+                };
                 // One outline, inside the row, the keys on their column with air before.
                 let box_ = Bounds::cells(
                     keys_x as f32 - 1.0,
@@ -2960,7 +3110,16 @@ impl SettingsPage {
                 let end = keys_end.saturating_sub(1);
                 let fits = |hint: &&&str| taken + measure.width(hint, note) <= f32::from(end);
                 if let Some(hint) = hints.iter().find(fits) {
-                    grid.label_right(end, y, hint, quiet, NOTE_SIZE);
+                    let style = if measure.in_cells() {
+                        Style {
+                            bg: theme.button,
+                            fg: theme.button_text,
+                            ..quiet
+                        }
+                    } else {
+                        quiet
+                    };
+                    grid.label_right(end, y, hint, style, NOTE_SIZE);
                 }
             }
             _ => {
@@ -3005,7 +3164,12 @@ impl SettingsPage {
             fg: tone,
             ..theme.text
         };
-        grid.label(source_x, y, source, style, page.right());
+        if !(titled
+            && measure.in_cells()
+            && self.recording.as_ref().is_some_and(|(i, _)| *i == index))
+        {
+            grid.label(source_x, y, source, style, page.right());
+        }
         if shortcut.user {
             let x = page.right().saturating_sub(RESET_WIDTH);
             let reset = Rect::new(x, y, RESET_WIDTH, 1);
@@ -3037,7 +3201,11 @@ impl SettingsPage {
             grid,
             page,
             "Editor",
-            "Saving, page layout, cursor and language servers.",
+            if self.desktop {
+                "Saving, page layout and language servers."
+            } else {
+                "Saving, page layout, cursor and language servers."
+            },
             theme,
         );
         draw_toggle(
@@ -3080,17 +3248,19 @@ impl SettingsPage {
             values.reading_width,
             (theme, measure),
         );
-        // Its line over it is the toggle's own.
-        let y = page.y + CURSOR_ROW;
-        draw_toggle(
-            grid,
-            page,
-            y,
-            CURSOR_BLINK,
-            values.cursor_blink,
-            (theme, measure),
-        );
-        let line_y = page.y + SERVERS_ROW - 1;
+        if !self.desktop {
+            // Its line over it is the toggle's own.
+            let y = page.y + CURSOR_ROW;
+            draw_toggle(
+                grid,
+                page,
+                y,
+                CURSOR_BLINK,
+                values.cursor_blink,
+                (theme, measure),
+            );
+        }
+        let line_y = page.y + self.servers_row() - 1;
         let above = Bounds::cells(page.x as f32, line_y as f32 - 0.5, page.w as f32, 0.0);
         grid.hairline(above, theme.border);
         let count = self.found.servers.iter().filter(|found| **found).count();
@@ -3121,7 +3291,7 @@ impl SettingsPage {
         let (end, cell) = words_end(page, measure);
         grid.label_right_at(end, cell, line_y, &found, plain, NOTE_SIZE);
         for (row, index) in self.server_rows(page).into_iter().enumerate() {
-            let y = page.y + SERVERS_ROW + row as u16;
+            let y = page.y + self.servers_row() + row as u16;
             let place = (y, index, SERVER_DETAIL.0);
             self.draw_server(grid, page, place, spots, (hover, measure), theme);
         }
@@ -3445,55 +3615,7 @@ impl SettingsPage {
             let Some(top) = self.integration_row(page, card + index as u16 * BLOCK_STEP, 3) else {
                 continue;
             };
-            let color = match row.tone {
-                Tone::Good => theme.git_added,
-                Tone::Quiet => theme.gutter.fg,
-            };
-            let stop = buttons
-                .iter()
-                .filter(|(rect, _)| rect.y == top && rect.x > page.x)
-                .map(|(rect, _)| rect.x)
-                .min()
-                .unwrap_or(page.right());
-            draw_block(
-                grid,
-                page,
-                (top, measure),
-                (&row.name, &row.badge, color),
-                &row.detail,
-                stop,
-                theme,
-            );
-            let buttons = self.controls_at(page);
-            if let Some((rect, _)) = buttons
-                .iter()
-                .find(|(_, c)| *c == Control::ToggleAgent(row.toggle.0.clone()))
-            {
-                grid.panel(
-                    Bounds::cells(rect.x as f32, rect.y as f32, rect.w as f32, 2.0),
-                    0,
-                    Some(theme.popup),
-                    None,
-                );
-                draw_switch_knob(
-                    grid,
-                    page,
-                    rect.y,
-                    page.right().saturating_sub(2),
-                    row.toggle.1,
-                    (theme, measure),
-                );
-            }
-            if !row.main.0.is_empty() {
-                if let Some((rect, _)) = buttons.iter().find(|(_, c)| *c == row.main.1) {
-                    draw_button(grid, *rect, &row.main.0, false, (hover, measure), theme);
-                }
-                if let Some((label, control)) = &row.quiet
-                    && let Some((rect, _)) = buttons.iter().find(|(_, c)| c == control)
-                {
-                    draw_button(grid, *rect, label, false, (hover, measure), theme);
-                }
-            }
+            Self::draw_agent_row(grid, page, top, row, &buttons, (hover, measure), theme);
         }
         let add_row = card + self.agent_rows_len() - BLOCK_STEP;
         if let Some(_y) = self.integration_row(page, add_row, 1) {
@@ -3512,6 +3634,80 @@ impl SettingsPage {
                 ..theme.text
             };
             grid.label(page.x, y, &self.note, style, page.right());
+        }
+    }
+
+    fn agent_controls(page: Rect, y: u16, row: &AgentRow, out: &mut Vec<(Rect, Control)>) {
+        let right = if let Some((key, _)) = &row.toggle {
+            let toggle = TOGGLE_WIDTH.ceil() as u16 + 2;
+            let right = page.right().saturating_sub(toggle);
+            out.push((
+                Rect::new(right, y, toggle, 2),
+                Control::ToggleAgent(key.clone()),
+            ));
+            right
+        } else {
+            page.right().saturating_sub(1)
+        };
+        if !row.main.0.is_empty() {
+            let main_wide = BUTTON_WIDTH.max(row.main.0.chars().count() as u16 + 2);
+            let x = right.saturating_sub(main_wide + 1);
+            out.push((Rect::new(x, y, main_wide, 2), row.main.1.clone()));
+            if let Some((label, control)) = &row.quiet {
+                let wide = BUTTON_WIDTH.max(label.chars().count() as u16 + 2);
+                let x = x.saturating_sub(wide + 1);
+                out.push((Rect::new(x, y, wide, 2), control.clone()));
+            }
+        }
+    }
+
+    fn draw_agent_row(
+        grid: &mut Grid,
+        page: Rect,
+        top: u16,
+        row: &AgentRow,
+        buttons: &[(Rect, Control)],
+        (hover, measure): (Option<(u16, u16)>, &dyn Measure),
+        theme: &Theme,
+    ) {
+        let color = match row.tone {
+            Tone::Good => theme.git_added,
+            Tone::Quiet => theme.gutter.fg,
+        };
+        let stop = buttons
+            .iter()
+            .filter(|(rect, _)| rect.y == top && rect.x > page.x)
+            .map(|(rect, _)| rect.x)
+            .min()
+            .unwrap_or(page.right());
+        draw_block(
+            grid,
+            page,
+            (top, measure),
+            (&row.name, &row.badge, color),
+            &row.detail,
+            stop,
+            theme,
+        );
+        if let Some((_, on)) = row.toggle {
+            draw_switch_knob(
+                grid,
+                page,
+                top,
+                page.right().saturating_sub(2),
+                on,
+                (theme, measure),
+            );
+        }
+        if !row.main.0.is_empty() {
+            if let Some((rect, _)) = buttons.iter().find(|(_, c)| *c == row.main.1) {
+                draw_button(grid, *rect, &row.main.0, false, (hover, measure), theme);
+            }
+            if let Some((label, control)) = &row.quiet
+                && let Some((rect, _)) = buttons.iter().find(|(_, c)| c == control)
+            {
+                draw_button(grid, *rect, label, false, (hover, measure), theme);
+            }
         }
     }
 
@@ -3535,22 +3731,7 @@ impl SettingsPage {
             let Some(y) = self.integration_row(page, card + index as u16 * BLOCK_STEP, 3) else {
                 continue;
             };
-            let toggle = TOGGLE_WIDTH.ceil() as u16 + 2;
-            let right = page.right().saturating_sub(toggle);
-            out.push((
-                Rect::new(right, y, toggle, 2),
-                Control::ToggleAgent(row.toggle.0.clone()),
-            ));
-            if !row.main.0.is_empty() {
-                let main_wide = BUTTON_WIDTH.max(row.main.0.chars().count() as u16 + 2);
-                let x = right.saturating_sub(main_wide + 1);
-                out.push((Rect::new(x, y, main_wide, 2), row.main.1.clone()));
-                if let Some((label, control)) = &row.quiet {
-                    let wide = BUTTON_WIDTH.max(label.chars().count() as u16 + 2);
-                    let x = x.saturating_sub(wide + 1);
-                    out.push((Rect::new(x, y, wide, 2), control.clone()));
-                }
-            }
+            Self::agent_controls(page, y, row, &mut out);
         }
         if let Some(y) = self.integration_row(page, card + self.agent_rows_len() - BLOCK_STEP, 1) {
             let wide = BUTTON_WIDTH.max("Add Agent".chars().count() as u16 + 2);
@@ -4091,10 +4272,17 @@ fn draw_block(
 ) {
     let surface = Bounds::cells(page.x as f32, top as f32 - 0.4, page.w as f32, 2.8);
     grid.panel(surface, RADIUS, Some(theme.popup), Some(theme.border));
+    // A console cannot draw the raised panel. Use its surrounding
+    // background consistently across name, badge and second line.
+    let bg = if measure.in_cells() {
+        theme.text.bg
+    } else {
+        theme.popup
+    };
     let style = Style {
         fg: theme.heading,
         bold: true,
-        bg: theme.popup,
+        bg,
         ..theme.text
     };
     let x = page.x + 2;
@@ -4119,7 +4307,7 @@ fn draw_block(
     badge(grid, at, top, &word, color, theme);
     let quiet = Style {
         fg: theme.popup_dim,
-        bg: theme.popup,
+        bg,
         ..theme.text
     };
     // Small words, as what explains a setting is. Short of the button's place, and cut with
@@ -4328,13 +4516,76 @@ mod tests {
     }
 
     #[test]
+    fn discovered_runners_only_gain_a_switch_once_added() {
+        let area = Rect { h: 220, ..AREA };
+        let mut settings = page(Section::Integrations);
+        settings.runners = vec![
+            ("claude-ds".into(), "claude"),
+            ("codex-experimental".into(), "codex"),
+        ];
+        for scope in [None, Some(Scope::Machine)] {
+            settings.scope = scope;
+            let controls = settings.controls(area);
+            assert!(
+                !controls
+                    .iter()
+                    .any(|(_, c)| matches!(c,Control::ToggleAgent(key) if key.is_empty()))
+            );
+            for i in 0..2 {
+                let (rect, _) = controls
+                    .iter()
+                    .find(|(_, c)| *c == Control::AddFound(i))
+                    .unwrap();
+                assert_eq!(
+                    settings.control_at(area, rect.x, rect.y),
+                    Some(Control::AddFound(i))
+                );
+            }
+            assert!(
+                controls
+                    .iter()
+                    .any(|(_, c)| *c == Control::ToggleAgent("claude".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn scoped_settings_keep_cards_above_the_status_bar_and_reach_agent_switches() {
+        let mut settings = page(Section::Appearance);
+        settings.scope = Some(Scope::Machine);
+        let mut saw_agent = false;
+        let mut saw_card = false;
+        for top in 0..settings.found_rows().len() {
+            settings.found_top = top;
+            let area = Rect { h: 14, ..AREA };
+            let page = SettingsPage::content(area);
+            for (row, y) in settings.found_layout(page) {
+                if matches!(row, Row::Block(_)) {
+                    assert!(y + 3 <= page.bottom(), "{row:?} at {y} in {page:?}");
+                    saw_card = true;
+                }
+            }
+            for (rect, control) in settings.controls(area) {
+                if matches!(control, Control::ToggleAgent(_)) {
+                    assert_eq!(settings.control_at(area, rect.x, rect.y), Some(control));
+                    saw_agent = true;
+                }
+            }
+        }
+        assert!(saw_agent && saw_card);
+    }
+
+    #[test]
     fn every_control_can_be_reached_by_both_mouse_and_keys() {
         // Tall enough for all of Appearance, whose last switch a short window scrolls to
         // including both font fields and all the switches below them.
         let area = Rect { h: 56, ..AREA };
         let mut settings = page(Section::Appearance);
         let spots = settings.controls(area);
-        assert!(spots.contains(&(spots[4].0, Control::Theme("auto"))));
+        assert_eq!(spots[4].1, Control::Scope(Scope::Window));
+        assert_eq!(spots[5].1, Control::Scope(Scope::Workspace));
+        assert_eq!(spots[6].1, Control::Scope(Scope::Machine));
+        assert_eq!(spots[7].1, Control::Theme("auto"));
         assert!(spots.iter().any(|(_, c)| *c == Control::Motion));
         for (rect, control) in &spots {
             assert_eq!(
@@ -4587,7 +4838,7 @@ mod tests {
         // The keys bring it back.
         settings.focus = None;
         settings.step(short, 1);
-        settings.step(short, 4);
+        settings.step(short, 7); // four categories and three scopes
         assert!(matches!(
             settings.focused(short),
             Some(Control::DefaultAgent(_))

@@ -98,9 +98,12 @@ pub(crate) fn with_settings_lock<T>(
 /// The write itself, for a caller already inside the lock.
 pub(crate) fn write_settings_raw(path: &Path, settings: &Map<String, Value>) -> io::Result<()> {
     let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
-    let draft = path.with_extension("cellix-new");
-    fs::write(&draft, text + "\n")?;
-    fs::rename(draft, path)
+    // Workspace settings can live in a checkout with an existing draft or symlink.
+    use std::io::Write;
+    let mut draft = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    writeln!(draft, "{text}")?;
+    draft.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 /// Reads the settings file, lets `edit` change it, and writes it back, all under the

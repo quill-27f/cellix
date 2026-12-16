@@ -762,6 +762,9 @@ impl Core {
                 .app
                 .with_view(view, |app| app.page_evidence(&url, &png)),
             WireCommand::Unknown => {}
+            WireCommand::OpenSettings(scope) => self
+                .app
+                .with_view(view, |app| app.open_settings_scope(scope)),
             WireCommand::ShowCompass(show) => self
                 .app
                 .with_view(view, |app| app.set_compass_visible(show)),

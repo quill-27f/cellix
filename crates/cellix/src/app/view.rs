@@ -16,6 +16,7 @@ struct Appearance {
     row: Option<String>,
     motion: Option<bool>,
     smooth: Option<bool>,
+    blink: Option<bool>,
     page: Option<SettingsPage>,
 }
 
@@ -29,6 +30,7 @@ impl Appearance {
         swap(&mut self.row, &mut settings.row_height);
         swap(&mut self.motion, &mut settings.motion);
         swap(&mut self.smooth, &mut settings.smooth_scroll);
+        swap(&mut self.blink, &mut settings.cursor_blink);
         swap(&mut self.page, page);
     }
 }
@@ -643,6 +645,7 @@ impl App {
         }
         if self.view.desktop {
             self.settings.theme = display.theme.clone();
+            self.settings.cursor_blink = Some(display.cursor_blink.unwrap_or(true));
             self.settings.smooth_scroll = Some(display.smooth.unwrap_or(true));
             self.settings.motion = Some(display.motion.unwrap_or(true));
             self.settings.row_height = Some(

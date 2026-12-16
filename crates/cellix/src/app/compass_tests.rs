@@ -3042,6 +3042,9 @@ fn a_catch_up_whose_tab_is_still_joining_isnt_ended_by_its_starts_word() {
 fn a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_guess() {
     let (_dir, mut app) = catch_up_project((160, 50));
     app.clock = crate::clock::Clock::stopped();
+    // Time before Start cannot count toward the start timeout.
+    app.clock
+        .advance(Duration::from_secs(cellix_agent::team::READY_MOST + 1));
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
     click(&mut app, on_row(&grid, "Not now", "Start"));
@@ -3052,13 +3055,18 @@ fn a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_g
     // The work went in with the start itself: the stand-in has written its notes from its
     // first argument, with nothing typed in.
     agent_shows(&mut app, "noted two");
+    app.clock
+        .advance(Duration::from_secs(cellix_agent::team::READY_MOST));
+    app.poll();
+    assert!(
+        !screen(&app).text().contains("Send instructions now"),
+        "still waiting at the deadline"
+    );
     let screen = agent_screen(&app);
     assert!(!screen.contains("got:"), "nothing was typed:\n{screen}");
     // Once the longest a start may take has passed, the card offers the button, and says the
     // work may not have reached it.
-    app.clock.advance(std::time::Duration::from_secs(
-        cellix_agent::team::READY_MOST + 1,
-    ));
+    app.clock.advance(Duration::from_secs(1));
     let grid = until(&mut app, "offered the button", |t| {
         t.contains("Send instructions now")
     });

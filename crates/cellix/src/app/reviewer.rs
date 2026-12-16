@@ -86,7 +86,7 @@ impl App {
         }
         if self.settings.review_agent.as_deref() != Some(program) {
             self.settings.review_agent = Some(program.to_string());
-            let _ = crate::settings::Settings::store("review_agent", program.into());
+            let _ = self.store_setting("review_agent", program.into());
         }
     }
 

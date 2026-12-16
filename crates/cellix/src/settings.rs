@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::install::{Release, Way};
 
-/// Read from `~/.config/cellix/settings.json`, then `.cellix/settings.json` in the
-/// workspace, with later files replacing whole keys.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+/// Account defaults with the workspace's choices overlaid. Legacy project
+/// overrides survive until the owner explicitly chooses another value.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
     /// `auto` (the default) follows the terminal. `dark` and `light` choose.
@@ -224,8 +224,10 @@ pub fn interface_size_step(percent: u16, larger: bool) -> Option<u16> {
     }
 }
 
-fn read(path: &Path) -> Option<Settings> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+const OWNED_KEYS: &str = "_cellix_owned_keys";
+
+fn read(path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 #[cfg(test)]
@@ -246,7 +248,63 @@ pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
+/// The owner determines both the listing in Settings and where a change is saved.
+pub fn scope_of(key: &str) -> Option<Scope> {
+    Some(match key {
+        "theme" | "tier" | "keymap" | "keybindings" | "vscode_imported" | "notify" | "browser"
+        | "motion" | "smooth_scroll" | "cursor_blink" | "row_height" | "interface_size"
+        | "interface_base" | "font_family" | "font_size" => Scope::Window,
+        "side_pane"
+        | "minimap"
+        | "word_wrap"
+        | "reading_width"
+        | "page_line_numbers"
+        | "sticky_scroll"
+        | "sticky_scroll_lines"
+        | "bracket_pairs"
+        | "inlay_hints"
+        | "spell_check"
+        | "format_on_save"
+        | "auto_save"
+        | "auto_save_delay"
+        | "ask_agent"
+        | "default_agent"
+        | "compass_summaries"
+        | "team_agents"
+        | "review_agent" => Scope::Workspace,
+        "agents" | "disabled_agents" | "language_servers" | "formatters" | "declined_languages"
+        | "latex_engine" | "remote_docs_mcp" | "comment_sort" => Scope::Machine,
+        _ => return None,
+    })
+}
+
+pub use cellix_wire::SettingsScope as Scope;
+
 impl Settings {
+    /// An old user-wide value remains the default in projects without an override.
+    /// Opening a project never writes its settings file.
+    pub(crate) fn store_scoped(
+        user: &Path,
+        root: &Path,
+        key: &str,
+        value: serde_json::Value,
+    ) -> std::io::Result<()> {
+        match scope_of(key) {
+            Some(Scope::Workspace) => {
+                let folder = root.join(".cellix");
+                let path = folder.join("settings.json");
+                if folder.is_symlink() || path.is_symlink() {
+                    return Err(std::io::Error::other(
+                        "Workspace settings cannot follow a symbolic link",
+                    ));
+                }
+                Self::store_in(&path, key, value)
+            }
+            Some(Scope::Window | Scope::Machine) => Self::store_in(user, key, value),
+            None => Err(std::io::Error::other(format!("Unknown setting {key}"))),
+        }
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
         self.theme = other.theme.or(self.theme.take());
         self.smooth_scroll = other.smooth_scroll.or(self.smooth_scroll.take());
@@ -288,6 +346,7 @@ impl Settings {
         self.agents.extend(other.agents);
         self.disabled_agents.extend(other.disabled_agents);
         self.team_agents.extend(other.team_agents);
+        self.review_agent = other.review_agent.or(self.review_agent.take());
         self.vscode_imported = other.vscode_imported.or(self.vscode_imported.take());
     }
 
@@ -329,6 +388,22 @@ impl Settings {
             if key == "interface_size" {
                 settings.insert("interface_base".into(), 110.into());
             }
+            if key == "ask_agent" {
+                settings.remove("default_agent");
+            }
+            // Preserve a legacy project preference until its owner chooses.
+            // Remember the key, never the contents of another project's file.
+            if matches!(scope_of(key), Some(Scope::Machine | Scope::Window)) {
+                let owned = settings
+                    .entry(OWNED_KEYS)
+                    .or_insert_with(|| serde_json::json!([]));
+                let keys = owned.as_array_mut().ok_or_else(|| {
+                    std::io::Error::other("Expected an array of scoped setting names")
+                })?;
+                if !keys.iter().any(|k| k == key) {
+                    keys.push(key.into());
+                }
+            }
             settings.insert(key.to_string(), value);
             crate::integrations::write_settings_raw(file, &settings)
         })
@@ -344,9 +419,22 @@ impl Settings {
     /// The same, with the user's own file at `user`, if there's one.
     pub(crate) fn load_with(user: Option<&Path>, root: &Path) -> Self {
         let mut settings = Self::default();
+        let mut project = read(&root.join(".cellix/settings.json"));
         if let Some(path) = user
-            && let Some(mut found) = read(path)
+            && let Some(data) = read(path)
         {
+            if let Some(project) = &mut project
+                && let Some(keys) = data.get(OWNED_KEYS).and_then(|v| v.as_array())
+            {
+                for key in keys.iter().filter_map(|k| k.as_str()) {
+                    if data.contains_key(key)
+                        && matches!(scope_of(key), Some(Scope::Machine | Scope::Window))
+                    {
+                        project.remove(key);
+                    }
+                }
+            }
+            let mut found = serde_json::from_value::<Self>(data.into()).unwrap_or_default();
             if found.interface_base.is_none()
                 && let Some(old) = found.interface_size
             {
@@ -369,7 +457,9 @@ impl Settings {
             }
             settings.merge(found);
         }
-        if let Some(found) = read(&root.join(".cellix/settings.json")) {
+        if let Some(data) = project
+            && let Ok(found) = serde_json::from_value(data.into())
+        {
             settings.merge(found);
         }
         settings
@@ -607,7 +697,7 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, r#"{"keymap":"vim"}"#).unwrap();
         Settings::store_in(&file, "theme", "light".into()).unwrap();
-        let saved = read(&file).unwrap();
+        let saved: Settings = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         assert_eq!(saved.theme.as_deref(), Some("light"));
         assert_eq!(saved.keymap.as_deref(), Some("vim"));
     }

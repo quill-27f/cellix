@@ -434,7 +434,31 @@ impl Desktop {
         });
     }
     pub(super) fn settings(&mut self, ui: &mut Ui) {
-        self.panels(ui, Self::display_options, Self::shortcut_options);
+        use cellix_wire::SettingsScope;
+        let connected = self
+            .tabs
+            .get(self.current)
+            .is_some_and(|tab| tab.client.scoped_settings());
+        ui.horizontal_wrapped(|ui| {
+            let _ = ui.selectable_label(true, SettingsScope::Window.label());
+            for scope in [SettingsScope::Workspace, SettingsScope::Machine] {
+                let button = Button::selectable(false, scope.label());
+                if ui.add_enabled(connected, button).clicked()
+                    && self.tabs[self.current].client.open_scope(scope)
+                {
+                    self.tabs[self.current].shell_focus = false;
+                    self.back();
+                }
+            }
+            if !connected {
+                caption(
+                    ui,
+                    "Open a workspace on a compatible server for shared settings.",
+                );
+            }
+        });
+        ui.add_space(8.);
+        self.panels(ui, Self::display_options, Self::shortcuts_and_updates);
         ui.add_space(12.);
         if primary(ui, "Done") {
             self.back();
@@ -512,6 +536,7 @@ impl Desktop {
             });
             ui.checkbox(&mut appearance.smooth, "Smooth scrolling");
             ui.checkbox(&mut appearance.motion, "Motion");
+            ui.checkbox(&mut appearance.cursor_blink, "Cursor blinking");
             ui.separator();
             #[cfg(unix)]
             {
@@ -530,32 +555,8 @@ impl Desktop {
                 "System notifications for agent activity",
             );
         });
-        card(ui, "Desktop updates", |ui| {
-            let mut automatic = !self.library.disable_updates;
-            if ui
-                .checkbox(&mut automatic, "Automatically update on launch")
-                .changed()
-            {
-                self.library.disable_updates = !automatic;
-                if automatic {
-                    self.updates.check();
-                } else {
-                    self.updates.cancel();
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.label(concat!("Cellix ", env!("CARGO_PKG_VERSION")));
-                if ui
-                    .add_enabled(!self.updates.busy(), Button::new("Check and install"))
-                    .clicked()
-                {
-                    self.updates.check();
-                }
-            });
-            caption(ui, self.updates.status());
-        });
     }
-    fn shortcut_options(&mut self, ui: &mut Ui) {
+    fn shortcuts_and_updates(&mut self, ui: &mut Ui) {
         card(ui, "Keyboard shortcuts", |ui| {
             let modifier = if ui.ctx().os().is_mac() {
                 "Cmd"
@@ -595,6 +596,30 @@ impl Desktop {
                     });
                 });
             }
+        });
+        card(ui, "Desktop updates", |ui| {
+            let mut automatic = !self.library.disable_updates;
+            if ui
+                .checkbox(&mut automatic, "Automatically update on launch")
+                .changed()
+            {
+                self.library.disable_updates = !automatic;
+                if automatic {
+                    self.updates.check();
+                } else {
+                    self.updates.cancel();
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(concat!("Cellix ", env!("CARGO_PKG_VERSION")));
+                if ui
+                    .add_enabled(!self.updates.busy(), Button::new("Check and install"))
+                    .clicked()
+                {
+                    self.updates.check();
+                }
+            });
+            caption(ui, self.updates.status());
         });
     }
 }

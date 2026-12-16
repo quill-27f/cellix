@@ -30,6 +30,7 @@ fn hello() -> Hello {
             scale: 2.0,
             interface_size: 110,
             smooth: Some(true),
+            cursor_blink: Some(false),
             motion: Some(false),
             font: Some(Default::default()),
             rows_tall: 1.5,
@@ -135,6 +136,9 @@ fn client_messages() -> Vec<ClientMsg> {
             front: true,
         }),
         ClientMsg::Command(WireCommand::ShowCompass(true)),
+        ClientMsg::Command(WireCommand::OpenSettings(
+            cellix_wire::SettingsScope::Machine,
+        )),
         ClientMsg::Command(WireCommand::Answer {
             key: "ask:1".into(),
             allow: false,
