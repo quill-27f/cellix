@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 
 unsafe extern "C" {
+    fn cellix_chromium_check(profile: *const c_char) -> bool;
     fn cellix_page_command(page: *mut c_void, script: *const c_char, request: *const c_char);
     fn cellix_page_profile(profile: *const c_char) -> *mut c_void;
     fn cellix_page_popup(page: *mut c_void) -> *mut c_void;
@@ -16,6 +17,28 @@ unsafe extern "C" {
     fn cellix_page_finish();
     fn cellix_page_act(page: *mut c_void, op: *const c_char, arg: *const c_char);
     fn cellix_page_read(page: *mut c_void) -> *mut c_char;
+}
+
+/// Run from the signed bundle, with neither a network site nor an existing
+/// profile. The title must be written by JavaScript in the sandboxed renderer.
+pub(crate) fn check_package() {
+    use std::os::unix::ffi::OsStrExt;
+    let profile = tempfile::tempdir().expect("private temporary Chromium profile");
+    let path = profile
+        .path()
+        .canonicalize()
+        .expect("absolute profile path");
+    let path = CString::new(path.as_os_str().as_bytes()).expect("profile path");
+    // SAFETY: Runs on the AppKit thread before eframe starts. The profile
+    // and its C string live until the last Chromium helper has closed.
+    let ok = unsafe { cellix_chromium_check(path.as_ptr()) };
+    if !ok {
+        if let Ok(log) = std::fs::read_to_string(profile.path().join("chromium.log")) {
+            eprintln!("{log}");
+        }
+        panic!("Chromium did not complete the packaged page check");
+    }
+    println!("Cellix renderer ready");
 }
 
 thread_local! {

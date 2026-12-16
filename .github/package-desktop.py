@@ -1,6 +1,8 @@
 """Pack the native app with the CLI from the same commit, beside its executable."""
 from pathlib import Path
+import os
 import plistlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -14,6 +16,10 @@ def package(cli_target, desktop_target, version, native):
     suffix = ".exe" if windows else ""
     name = f"cellix-desktop-{desktop_target}"
     with tempfile.TemporaryDirectory() as tmp:
+        # Helper sandbox extensions need the physical path on macOS
+        # (the default temporary folder often starts with /var).
+        if mac:
+            tmp = str(Path(tmp).resolve())
         root = Path(tmp) / ("Cellix.app" if mac else "Cellix")
         binaries = root / "Contents/MacOS" if mac else root
         resources = root / "Contents/Resources" if mac else root
@@ -42,7 +48,10 @@ def package(cli_target, desktop_target, version, native):
                     "CFBundleVersion": version,
                     "NSHighResolutionCapable": True,
                 }, file)
-            # Ad hoc signatures for local testing, not Developer ID notarization.
+            cef = runpy.run_path("harness/cef.py")
+            cef["check"]()
+            cef["bundle"](root, desktop_target, version)
+            # Sign from the nested helpers out to the enclosing app.
             for path in [cli, root]:
                 subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
             subprocess.run(["codesign", "--verify", "--deep", "--strict", root], check=True)
@@ -50,6 +59,13 @@ def package(cli_target, desktop_target, version, native):
             for exe in [cli, gui]:
                 subprocess.run([exe, "--version"], check=True, timeout=30, cwd=tmp)
         if mac:
+            if native:
+                # Even macOS preferences and caches for the launch check
+                # belong to this temporary directory.
+                home = Path(tmp) / "home"
+                home.mkdir(mode=0o700)
+                env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=tmp)
+                subprocess.run([gui, "--check-browser"], check=True, timeout=40, cwd=tmp, env=env)
             subprocess.run(["ditto", "-c", "-k", "--keepParent", root, name + ".zip"], check=True)
         elif windows:
             shutil.make_archive(name, "zip", tmp, root.name)

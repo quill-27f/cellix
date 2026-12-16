@@ -6817,6 +6817,20 @@ until the replacement channel has a grid. The bridge uses armoured frames
 there. Shells, custom commands and guests without that channel keep the
 terminal widget.
 
+### The macOS browser runtime
+
+Desktop bundles a pinned Chromium Embedded Framework for its target architecture.
+The helper initializes the Chromium sandbox before loading the framework. Each
+helper app has its own identifier. The packager signs the libraries, versioned
+framework, helpers and enclosing application in that order. On the host
+architecture a fresh temporary profile must load a page and run JavaScript
+in a renderer, then close cleanly. The Chromium release check compares the
+pinned build with the latest stable Mac patch and warns on a gap over four weeks.
+
+CEF uses the Chrome runtime. Its macOS API requires Alloy style when the
+application supplies a parent view or renders off screen. Desktop keeps the
+AppKit event loop. Browser work runs on the main thread.
+
 ### A page in a Desktop workspace
 
 Desktop can offer a surface of its own where the terminal keeps a fallback.

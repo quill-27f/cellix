@@ -50,6 +50,14 @@ fn main() -> eframe::Result {
         println!("cellix-desktop {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--check-browser")
+    {
+        browser::check_package();
+        return Ok(());
+    }
     recovery::warm_shell_path();
     let options = eframe::NativeOptions {
         clipboard_shortcuts: false,

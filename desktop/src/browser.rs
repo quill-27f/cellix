@@ -9,7 +9,7 @@ pub(crate) mod tabs;
 use cellix_wire::WireCommand;
 use controls::*;
 use egui::{Rect, Ui, UiBuilder, vec2};
-pub(crate) use mac::in_window;
+pub(crate) use mac::{check_package, in_window};
 use serde::Deserialize;
 use std::time::Duration;
 
