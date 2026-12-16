@@ -13138,5 +13138,36 @@
     "test": "a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-start-diagnostic",
+    "milestone": 17,
+    "title": "Report folder and socket failures without claiming a fresh launch lost a session",
+    "test": "a_fresh_desktop_start_does_not_claim_a_session_ended",
+    "passes": true
+  },
+  {
+    "id": "desktop-guest-console-retry",
+    "milestone": 17,
+    "title": "Retry the same folder after a brokerless guest session ends",
+    "test": "a_brokerless_guest_can_retry_and_reopen_its_folder_on_the_console",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-guest-console-start",
+    "milestone": 17,
+    "title": "Start Cellix at a plain prompt using the workspace server directly",
+    "test": "bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-guest-setup-diagnostic",
+    "milestone": 17,
+    "title": "Show the guest setup stage and the reason it stopped without recording prompts",
+    "test": "guest_start_reports_setup_and_failure_without_recording_the_shell",
+    "passes": true,
+    "where": "desktop"
   }
 ]

@@ -248,7 +248,11 @@ pub fn remote_path(directory: &str) -> String {
 }
 
 pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
-    Some(install_command(&arguments(mode, theme, directory)?, ""))
+    Some(install_command(
+        &arguments(mode, theme, directory)?,
+        "",
+        false,
+    ))
 }
 
 pub fn legacy_command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
@@ -297,7 +301,7 @@ pub fn sessions_command(folders: &[String]) -> String {
             remote_path(folder)
         ));
     }
-    install_command("--desktop-sessions", &frames)
+    install_command("--desktop-sessions", &frames, false)
 }
 
 // Keep the signed-in guest's single command inside the line editor's limit.
@@ -310,14 +314,19 @@ fn program(source: &str) -> String {
         .join("\n")
 }
 
-fn install_command(arguments: &str, console: &str) -> String {
+fn install_command(arguments: &str, console: &str, interactive: bool) -> String {
     let script = quote(&format!(
         "export CELLIX_DESKTOP_PIXELS={}\n{}",
         u8::from(cfg!(unix)),
         program(INSTALL).replace("# console launch", console)
     ));
     let version = quote(env!("CARGO_PKG_VERSION"));
-    format!("exec sh -c {script} cellix-desktop {version} {arguments}")
+    let name = if interactive {
+        "cellix-console"
+    } else {
+        "cellix-desktop"
+    };
+    format!("exec sh -c {script} {name} {version} {arguments}")
 }
 
 // At a confirmed shell prompt only. Send one bounded line so the
@@ -336,8 +345,8 @@ pub fn console_line(theme: &str, directory: &str, picker: bool, challenge: &str)
         quote(&program(include_str!("terminal/console.py"))),
         quote(challenge)
     );
-    let script = install_command(&args, &launch);
-    pack(&script).or_else(|| pack(&install_command(&args, "")))
+    let script = |launch| install_command(&args, launch, true);
+    pack(&script(&launch)).or_else(|| pack(&script("")))
 }
 
 fn pack(script: &str) -> Option<String> {
@@ -346,7 +355,11 @@ fn pack(script: &str) -> Option<String> {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     gzip.write_all(script.as_bytes()).ok()?;
     let payload = base64::engine::general_purpose::STANDARD.encode(gzip.finish().ok()?);
-    let line = format!(r#"sh -c "$(printf %s '{payload}' | base64 -d | gzip -dc)""#);
+    // The guest may run fish or another shell without POSIX command
+    // substitution. Only sh interprets the decoder. The payload is base64.
+    let line = format!(
+        r#"sh -c 's=$(printf %s "$1"|base64 -d|gzip -dc) && [ -n "$s" ] && exec sh -c "$s"; printf "\033]777;cellix;1;bootstrap\033\\\\"' sh {payload}"#
+    );
     (line.len() < 4000).then_some(line)
 }
 
@@ -376,6 +389,10 @@ mode=$1
 if [ "$mode" = attach ]; then
     exec 3>&1 1>&2
 fi
+step() {
+    if [ -t 0 ] && [ "$0" = cellix-console ]; then printf '\033]777;cellix;1;%s\033\\' "$1"; fi
+}
+step checking
 matches() {
     [ "$("$1" --version 2>/dev/null)" = "cellix $version" ] || return 1
     help=$("$1" --help 2>/dev/null) || return 1
@@ -389,6 +406,7 @@ matches() {
     fi
 }
 launch() {
+    step opening
     if [ "$mode" = --desktop-sessions ]; then
         printf '\000cellix-sessions-v1\000'
     fi
@@ -414,7 +432,7 @@ fi
 case "$(uname -s):$(uname -m)" in
     Linux:x86_64|Linux:amd64) arch=x86_64 ;;
     Linux:aarch64|Linux:arm64) arch=aarch64 ;;
-    *) fail unsupported ;;
+    *) if [ "$0" = cellix-console ]; then fail architecture; fi; fail unsupported ;;
 esac
 case "$HOME" in /*) ;; *) fail install ;; esac
 target="$arch-unknown-linux-musl"
@@ -432,16 +450,18 @@ install_cli() (
         status=$(curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 8 \
             --max-time "$2" -w '%{http_code}' -o "$tmp/$1" "$url/$1") || {
             if [ "$status" = 404 ]; then fail unpublished; fi
-            fail install
+            fail download
         }
     }
     printf 'Installing Cellix %s for this account…\n' "$version"
+    step downloading
     fetch checksums.txt 15 || fail install
     expected=$(awk -v file="$asset" 'NF == 2 && $2 == file { n++; digest = $1 }
         END { if (n != 1) exit 1; print digest }' "$tmp/checksums.txt") || fail integrity
     case "$expected" in *[!0-9a-f]*|'') fail integrity ;; esac
     [ "${#expected}" -eq 64 ] || fail integrity
     fetch "$asset" 90 || fail install
+    step verifying
     actual=$(sha256sum < "$tmp/$asset") || fail install
     [ "${actual%% *}" = "$expected" ] || fail integrity
     tar -xzOf "$tmp/$asset" ./cellix > "$tmp/cellix" && chmod 700 "$tmp/cellix" || fail install

@@ -167,14 +167,15 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.add_workspace(Some(entry));
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        "console-login" | "guest-picker" | "guest-multi" | "guest-busy" | "guest-editors" => {
+        "console-login" | "guest-picker" | "guest-multi" | "guest-busy" | "guest-editors"
+        | "guest-setup" | "guest-failed" => {
             for name in ["development", "design", "documents", "projects"] {
                 std::fs::create_dir_all(dir.join(name))?;
             }
             let mut client = if scene == "console-login" {
                 Terminal::login_fixture("fixture-preview", false)
-            } else if scene == "guest-busy" {
-                Terminal::busy_console()
+            } else if matches!(scene, "guest-busy" | "guest-setup" | "guest-failed") {
+                Terminal::console_scene(scene)
             } else {
                 Terminal::test_console(&dir)
             };

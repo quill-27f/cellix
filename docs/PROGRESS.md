@@ -4679,3 +4679,9 @@ given out, which Doing then lists one after the other.
 - Merged `codex-server` at 0a1d9670 (verified twice at 1871/1871, Linux suites, real terminal-browser in both modes) and bumped to 0.38.3.
 - Perf against 0.38.2: visible scroll p95 11.3 → 12.1 ms (+7%, resampled interval −0.13 to +1.27, frame arrival itself 9.8 → 9.5); every other case level or faster.
 - Unverified: the packaged Launch Services route to Desktop, a live install, the person's keychain, SSH hand-off and Linux's GUI.
+
+## 2026-12-16 · Reopen a guest workspace through its console (#112)
+
+- Desktop opens a known folder over the guest’s armoured view channel as soon as the console helper proves it supports one. The old route launched an extra PTY editor first and reported almost every startup I/O error as a lost session. Setup now reports download, verification, folder, socket and permission failures. Only shell integration can start automatically. A bare › needs Start Cellix.
+- Retry and launch restore can open a folder after a brokerless greeting. Older Vitrine entries may have a null identity. Updated the restore, brokerless and remote mismatch tests to require these reopen paths while a real identity stays pinned until an explicit Reopen folder.
+- A bare-prompt click with a failing legacy launcher went red then green. The live Linux arm64 console test joined the same server as a manual terminal, with both running shells intact. Tested an inaccessible socket directory separately. The person’s VM was not accessed and its exact original error is unknown. Ten Desktop scenes passed air. Next is the measured client-drawing plan (#115).

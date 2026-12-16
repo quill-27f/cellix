@@ -437,18 +437,22 @@ impl Desktop {
         let selected = self.library.selected;
         let mut positions = vec![None; self.previous.len()];
         for (i, (b, id)) in std::mem::take(&mut self.previous).into_iter().enumerate() {
+            // Older Vitrine entries have a null identity even for a
+            // previously opened folder. A picker or a shell has no folder.
+            let folder_only =
+                b.kind == Kind::Vitrine && id.is_none() && !b.directory.trim().is_empty();
             if matches!(b.kind, Kind::Local | Kind::Ssh | Kind::Vitrine)
-                && id.as_deref().is_some_and(|s| {
-                    s.len() == 32
-                        && s.bytes().all(|c| c.is_ascii_hexdigit())
-                        && s.bytes().any(|c| c != b'0')
-                })
+                && (folder_only
+                    || id
+                        .as_deref()
+                        .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit())))
             {
                 // A Vitrine workspace comes back through its console, as any Vitrine
                 // workspace opens: a guest may have nothing else, and joining one session
                 // by its identity needs SSH or a command connection. The Cellix there
                 // joins the session still running in the folder.
-                let id = if b.kind == Kind::Vitrine { None } else { id };
+                let id =
+                    id.filter(|token| b.kind != Kind::Vitrine && token.bytes().any(|c| c != b'0'));
                 let before = self.tabs.len();
                 self.open(b.clone(), id);
                 positions[i] = self.tabs.iter().position(|tab| tab.entry.same_target(&b));
@@ -484,7 +488,9 @@ impl Desktop {
             if !client.reopened {
                 continue;
             }
-            if client.can_reopen_folder() {
+            // A live remote server refusing an identity must never be
+            // bypassed automatically. Expired SSH bridges have their own check.
+            if tab.entry.kind == Kind::Local && client.can_reopen_folder() {
                 client.reopened = false;
                 self.running.forget_runtime(client.identity());
                 client.reopen_folder();
@@ -530,7 +536,7 @@ impl Desktop {
                         if t.disconnected {
                             None
                         } else {
-                            t.client.identity().map(str::to_owned)
+                            t.client.saved_identity().map(str::to_owned)
                         },
                     )
                 })

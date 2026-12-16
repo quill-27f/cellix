@@ -82,7 +82,13 @@ impl Console {
         self.bridge.borrow().as_ref().is_some_and(|b| !b.failed)
     }
 
-    pub(super) fn start(&self, pty: Pty, size: PtySize, direct: bool) -> Result<Channel, String> {
+    pub(super) fn start(
+        &self,
+        pty: Pty,
+        size: PtySize,
+        direct: bool,
+        args: &[String],
+    ) -> Result<Channel, String> {
         let generation = pty.generation;
         if self.bridge.borrow().is_some() {
             return Err("Vitrine console already connected".into());
@@ -97,7 +103,7 @@ impl Console {
             last: Instant::now(),
             failed: false,
         }));
-        self.open(generation, size, &[])
+        self.open(generation, size, args)
     }
 
     pub(super) fn open(
@@ -288,6 +294,9 @@ pub(super) struct StreamChannel {
     channel: Channel,
     to_reader: Option<mpsc::Sender<Vec<u8>>>,
     pub(super) status: Option<i32>,
+    // This channel only runs "attach". The PTY merges stderr into the
+    // armoured stream. An OSC failure can precede its first frame.
+    pub(super) startup: Vec<u8>,
 }
 
 struct ChannelReader {
@@ -332,7 +341,7 @@ impl StreamChannel {
     pub(super) fn connect(
         channel: Channel,
         view: &mut crate::cellix_view::CellixView,
-        token: &str,
+        token: Option<&str>,
     ) -> Self {
         let sink = channel
             .console
@@ -359,11 +368,12 @@ impl StreamChannel {
             view.options(true),
             view.waker(),
         );
-        view.connect(link, Some(token));
+        view.connect(link, token);
         Self {
             channel,
             to_reader: Some(send),
             status: None,
+            startup: Vec::new(),
         }
     }
 
@@ -375,6 +385,10 @@ impl StreamChannel {
         while let Ok(out) = self.channel.read() {
             match out {
                 Output::Data(bytes) => {
+                    if self.startup.len() < 128 {
+                        self.startup
+                            .extend(bytes.iter().take(128 - self.startup.len()));
+                    }
                     if reader.send(bytes).is_err() {
                         break;
                     }

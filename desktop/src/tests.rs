@@ -1840,8 +1840,7 @@ case "$1" in
         stty -echo -icanon min 1
         printf '\033]633;A\007guest $ \033]633;B\007'
         IFS= read -r line
-        payload=${{line#*\'}}
-        payload=${{payload%%\'*}}
+        payload=${{line##* }}
         script=$(printf %s "$payload" | base64 -d | gzip -dc)
         case "$script" in
             *"'--desktop-attach'"*) echo 'typed: rejoin by identity' >> '{log}' ;;
@@ -1867,41 +1866,51 @@ esac
         keepalive: None,
     };
     let path = dir.path().join("desktop.json");
-    kept(&path, vec![(maven, Some(session.into()))]);
+    for id in [Some(session.to_owned()), None] {
+        let restore = id.is_none();
+        kept(&path, vec![(maven.clone(), id)]);
+        if restore {
+            let mut state = Library::load(&path).unwrap();
+            state.restore = true;
+            state.kept = false;
+            state.save(&path).unwrap();
+        }
+        std::fs::write(&log, "").unwrap();
 
-    let ctx = Context::default();
-    let mut app = Desktop::load(path, &ctx).unwrap();
-    assert_eq!(app.tabs.len(), 1, "the workspace reopens by itself");
-    let read = || std::fs::read_to_string(&log).unwrap_or_default();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !app.tabs[0].client.live() {
-        let words = launch_frame(&mut app, &ctx);
-        assert!(!words.contains("SSH"), "{words}");
+        let ctx = Context::default();
+        let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+        assert_eq!(app.tabs.len(), 1, "the workspace reopens by itself");
+        let read = || std::fs::read_to_string(&log).unwrap_or_default();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.tabs[0].client.live() {
+            let words = launch_frame(&mut app, &ctx);
+            assert!(!words.contains("SSH"), "{words}");
+            assert!(
+                Instant::now() < deadline,
+                "{}\n{}",
+                read(),
+                app.tabs[0].client.diagnostics()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let calls = read();
+        assert!(calls.contains("console Test guest"), "{calls}");
+        assert!(calls.contains("typed: open the folder"), "{calls}");
         assert!(
-            Instant::now() < deadline,
-            "{}\n{}",
-            read(),
-            app.tabs[0].client.diagnostics()
+            !calls
+                .lines()
+                .any(|l| l.starts_with("ssh") || l.contains("rejoin")),
+            "{calls}"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        let client = &app.tabs[0].client;
+        assert_eq!(
+            client.identity(),
+            Some(session),
+            "the session that kept running"
+        );
+        assert_eq!(client.connection_state(), recovery::State::Connected);
+        app.tabs[0].client.disconnect();
     }
-    let calls = read();
-    assert!(calls.contains("console Test guest"), "{calls}");
-    assert!(calls.contains("typed: open the folder"), "{calls}");
-    assert!(
-        !calls
-            .lines()
-            .any(|l| l.starts_with("ssh") || l.contains("rejoin")),
-        "{calls}"
-    );
-    let client = &app.tabs[0].client;
-    assert_eq!(
-        client.identity(),
-        Some(session),
-        "the session that kept running"
-    );
-    assert_eq!(client.connection_state(), recovery::State::Connected);
-    app.tabs[0].client.disconnect();
 }
 
 /// A local workspace that Keep Running left, whose session ended while Desktop was closed,
@@ -2159,4 +2168,96 @@ fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs
         main.font = Some(19.);
         assert!(Library::load(&path).unwrap() == main);
     }
+}
+
+/// A console-only guest with a working server protocol. Its terminal
+/// launcher fails, but the server's view protocol is available. The bare
+/// prompt is never permission to type. Only the button sends the bootstrap.
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch() {
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = dir.join("dev/maven");
+    std::fs::create_dir_all(&project).unwrap();
+    let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    bootstrap::tests::executable(
+        dir,
+        "cellix",
+        &format!(
+            r#"
+echo "$1" >> "$HOME/calls"
+if [ "$1" = --desktop ]; then printf '\033]777;cellix;1;missing\033\\'; exit 78; fi
+exec '{}' "$@"
+"#,
+            bin.display()
+        ),
+    );
+    bootstrap::tests::executable(
+        dir,
+        "vitrine",
+        &format!(
+            r#"
+case "$1" in
+__reach) echo 'ssh=0 console=1';;
+console)
+export HOME='{home}' PATH='{home}:/usr/bin:/bin' SHELL=/bin/sh XDG_CACHE_HOME='{home}/cache'
+cd "$HOME" || exit 1
+stty -echo -icanon min 1 time 0
+printf '› '
+IFS= read -r line
+stty sane
+exec sh -c "$line" ;;
+*) exit 33;;
+esac"#,
+            home = dir.display()
+        ),
+    );
+    bootstrap::TEST_VITRINE.with(|v| *v.borrow_mut() = Some(dir.join("vitrine")));
+    let entry = Bookmark {
+        name: "maven".into(),
+        space: "Personal".into(),
+        kind: Kind::Vitrine,
+        host: "Test guest".into(),
+        directory: project.display().to_string(),
+        keepalive: None,
+    };
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.join("desktop.json"), &ctx).unwrap();
+    app.open(entry, None);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut pressed = false;
+    while !app.tabs[0].client.live() {
+        let words = painted(&mut app, &ctx, vec![]);
+        if !pressed && let Some((_, pos)) = words.iter().find(|(t, _)| t == "Start Cellix") {
+            assert!(!dir.join("calls").exists());
+            press(&mut app, &ctx, *pos);
+            pressed = true;
+            assert_ne!(
+                app.tabs[0].client.connection_state(),
+                recovery::State::Console
+            );
+        }
+        let client = &app.tabs[0].client;
+        assert!(
+            Instant::now() < deadline
+                && !matches!(client.connection_state(), recovery::State::Blocked(_)),
+            "{} {words:?}",
+            client.diagnostics()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let log = std::fs::read_to_string(dir.join("calls")).unwrap();
+    assert!(
+        pressed
+            && log.lines().any(|line| line == "attach")
+            && !log.lines().any(|line| line == "--desktop"),
+        "{log}"
+    );
+    assert!(app.tabs[0].client.identity().is_some());
+    app.tabs[0].client.disconnect();
 }

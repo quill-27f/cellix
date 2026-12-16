@@ -1846,7 +1846,7 @@ fn main() -> ExitCode {
     }
     if let Some((theme, folder, runtime)) = desktop {
         if !matches!(theme, "dark" | "light" | "auto") || !std::path::Path::new(folder).is_dir() {
-            eprint!("\x1b]777;cellix;1;missing\x1b\\");
+            eprint!("\x1b]777;cellix;1;folder-unavailable\x1b\\");
             return ExitCode::from(78);
         }
         options.desktop = Some(theme.into());
@@ -1860,13 +1860,13 @@ fn main() -> ExitCode {
             }
         }
     }
+    let attaching = options.runtime.is_some();
     match cellix::run(options) {
         Err(e) if embedded => {
-            let reason = if e.kind() == std::io::ErrorKind::InvalidData {
-                "mismatch"
-            } else {
-                "missing"
-            };
+            // A fresh launch never asked for a particular runtime. Failure to
+            // open its terminal or contact its server says nothing about whether
+            // a previously running session has ended.
+            let reason = cellix::bridge::startup_failure(e.kind(), attaching);
             eprint!("\x1b]777;cellix;1;{reason}\x1b\\");
             ExitCode::from(78)
         }

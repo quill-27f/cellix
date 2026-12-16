@@ -6551,6 +6551,13 @@ One Vitrine console carries all the workspace terminals for that machine.
 After sign-in and the version check, a small Python 3 helper runs in the
 guest without writing files. It answers a fresh challenge before Desktop
 sends framed input. A picker keeps its own PTY through the editor handshake.
+For a known folder, a guest that speaks the view protocol opens one
+armoured bridge directly to the folder’s server. Its Welcome identifies the
+runtime. This avoids starting a second editor just to discover that identity.
+A plain prompt such as › or ❯ requires a click on Start Cellix. Only an
+empty prompt confirmed by shell integration allows automatic launch. Setup
+reports its stage, then either a Welcome or a specific failure. Details keeps
+only recognised categories, never shell output.
 Saved folders, broker attachments and shells get separate PTYs. Child input,
 output, resizes and exits stay on their original channel. The last close
 restores the guest terminal. An idle timeout releases it if Desktop disappears.
@@ -6564,8 +6571,12 @@ and require an explicit action to create one.
 Retry keeps the session identity. Direct Desktop connections remember the
 physical folder from the accepted Welcome together with that identity. Retry
 and the saved session use it even if the original link goes away. The bookmark
-and workspace name stay as entered. When a local session is gone, Reopen folder
-explicitly joins the current session for the directory or starts a new one.
+and workspace name stay as entered. When a local, SSH or Vitrine session is
+gone, Reopen folder explicitly joins the current session for the directory or
+starts a new one. A successful brokerless open has no identity to pin. Its
+Retry and launch restore open the same folder again. A fresh launch failure
+reports the failing setup step, folder access or server error. It cannot
+establish that a previous session ended.
 
 Keep Running saves the open workspaces with their session identities, and the next
 launch opens them again. A local or SSH workspace asks for that identity. A local one

@@ -69,6 +69,17 @@ pub enum Failure {
     InvalidProfile,
     Unsupported,
     Install,
+    Download,
+    Architecture,
+    Bootstrap,
+    Folder,
+    Startup,
+    Permission,
+    OlderBroker,
+    Socket,
+    Disconnected,
+    LegacyLaunch,
+    CommandUnavailable,
     Unpublished,
     Integrity,
     Unverified,
@@ -149,7 +160,34 @@ impl State {
                 Failure::Install => {
                     "Remote install failed · check GitHub access, curl, tar and sha256sum"
                 }
-                Failure::Integrity => "Remote package verification failed · installation stopped",
+                Failure::Integrity => {
+                    "Cellix checksum or package verification failed · installation stopped"
+                }
+                Failure::Download => "Download failed · check GitHub access and curl on the guest",
+                Failure::Architecture => {
+                    "Unsupported guest · Cellix requires Linux on x86_64 or arm64"
+                }
+                Failure::Bootstrap => {
+                    "No setup reply · retry at an empty shell with sh, base64 and gzip"
+                }
+                Failure::Folder => "Folder unavailable · check the path and access on the guest",
+                Failure::Startup => "Couldn’t open the workspace · check the guest’s Cellix server",
+                Failure::Permission => "Permission denied · check folder and cache access",
+                Failure::OlderBroker => {
+                    "An older Cellix holds this folder · check its running sessions"
+                }
+                Failure::Socket => {
+                    "Couldn’t reach the workspace server socket · check the guest and retry"
+                }
+                Failure::Disconnected => {
+                    "Connection closed during startup · check the guest and retry"
+                }
+                Failure::LegacyLaunch => {
+                    "Guest launch failed · check the folder and server, then reopen"
+                }
+                Failure::CommandUnavailable => {
+                    "Rejoining needs SSH · reopen the folder through the console"
+                }
                 Failure::InvalidProfile => "Check connection settings",
                 Failure::Unverified => "Check connection and authentication",
                 Failure::Ended => "Session ended",
@@ -447,6 +485,7 @@ impl Profile {
     }
 }
 
+const STARTING: &str = "Starting Cellix in the guest shell…";
 const BUSY: &[u8] = b"console is already open in another vitrine console";
 const NO_BROKER: &str = "00000000000000000000000000000000";
 const PREFIX: &[u8] = b"\x1b]777;cellix;1;";
@@ -463,6 +502,7 @@ fn valid(token: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum Greeting {
     Ready(String),
+    Progress(&'static str),
     Share(String, bool),
     Console,
     Picker,
@@ -524,6 +564,29 @@ impl Handshake {
                             );
                         }
                         b"console" => return Some(Ok(Greeting::Console)),
+                        b"checking" => {
+                            return Some(Ok(Greeting::Progress("Checking Cellix on the guest…")));
+                        }
+                        b"downloading" => {
+                            return Some(Ok(Greeting::Progress("Downloading Cellix for Linux…")));
+                        }
+                        b"verifying" => {
+                            return Some(Ok(Greeting::Progress("Verifying the Cellix checksum…")));
+                        }
+                        b"opening" => {
+                            return Some(Ok(Greeting::Progress("Opening the workspace…")));
+                        }
+                        b"architecture" => return Some(Err(Failure::Architecture)),
+                        b"download" => return Some(Err(Failure::Download)),
+                        b"bootstrap" => return Some(Err(Failure::Bootstrap)),
+                        b"server-socket" => return Some(Err(Failure::Socket)),
+                        b"disconnected" => return Some(Err(Failure::Disconnected)),
+                        b"folder-missing" | b"folder-unavailable" => {
+                            return Some(Err(Failure::Folder));
+                        }
+                        b"startup" => return Some(Err(Failure::Startup)),
+                        b"permission" => return Some(Err(Failure::Permission)),
+                        b"older-broker" => return Some(Err(Failure::OlderBroker)),
                         b"unsupported" => return Some(Err(Failure::Unsupported)),
                         b"install" => return Some(Err(Failure::Install)),
                         b"integrity" => return Some(Err(Failure::Integrity)),
@@ -598,6 +661,7 @@ pub struct Recovery {
     pub(super) cancelled_picker: bool,
     batch_error: Option<Vec<u8>>,
     brokerless: bool,
+    pub(super) setup: Option<&'static str>,
     /// Connections speak the protocol (`cellix attach --stdio`), for Desktop to draw the
     /// grid itself, where the profile can.
     pub(super) wire: bool,
@@ -665,6 +729,7 @@ impl Recovery {
             cancelled_picker: false,
             batch_error: None,
             brokerless: false,
+            setup: None,
             wire: false,
             legacy: false,
             online: true,
@@ -684,6 +749,10 @@ impl Recovery {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    pub fn saved_identity(&self) -> Option<&str> {
+        self.identity().or(self.brokerless.then_some(NO_BROKER))
+    }
+
     pub fn identity(&self) -> Option<&str> {
         self.identity.as_deref()
     }
@@ -798,13 +867,27 @@ impl Recovery {
         self.start(false)
     }
 
-    // A retry must always use the original identity. Only the explicit
-    // Reopen folder action can drop it after the local broker is gone.
+    // A retry keeps a real identity. Only an explicit Reopen folder may
+    // set it aside after a remote server refused it.
     pub fn can_reopen_folder(&self) -> bool {
         matches!(
             self.state,
-            State::Blocked(Failure::Missing | Failure::Mismatch)
-        ) && matches!(&self.profile, Profile::Local { directory, .. } if directory.is_dir())
+            State::Blocked(
+                Failure::Missing
+                    | Failure::Mismatch
+                    | Failure::LegacyLaunch
+                    | Failure::CommandUnavailable
+            )
+        ) && match &self.profile {
+            Profile::Local { directory, .. } => directory.is_dir(),
+            Profile::Ssh { directory, .. }
+            | Profile::Vitrine {
+                directory,
+                picker: false,
+                ..
+            } => !directory.trim().is_empty(),
+            _ => false,
+        }
     }
 
     pub fn reopen_folder(&mut self) -> Option<Action> {
@@ -877,10 +960,8 @@ impl Recovery {
             return None;
         }
         self.deadline = None;
-        if self.brokerless {
-            self.transition(State::Blocked(Failure::Missing));
-            return None;
-        }
+        // A brokerless greeting was a successful open with no runtime
+        // to pin. An explicit retry opens that very folder again.
         if self.profile.ssh() && !self.online {
             self.transition(State::WaitingForNetwork);
             return None;
@@ -918,6 +999,7 @@ impl Recovery {
         self.busy_match = 0;
         self.occupied = false;
         self.share_ready = false;
+        self.setup = None;
         self.challenge = None;
         if !self.sharing
             && matches!(self.profile, Profile::Vitrine { .. })
@@ -969,8 +1051,14 @@ impl Recovery {
         line.push(b'\r');
         self.handshake = Handshake::default();
         self.transition(State::Connecting);
-        self.deadline = Some(Instant::now() + Duration::from_secs(150));
+        self.setup = Some(STARTING);
+        self.record(STARTING);
+        self.deadline = Some(Instant::now() + Duration::from_secs(12));
         Some(line)
+    }
+
+    pub(super) fn setup_failed(&mut self) -> Option<Action> {
+        self.fail(Failure::Bootstrap, true)
     }
 
     pub fn confirm_custom(&mut self) {
@@ -997,7 +1085,10 @@ impl Recovery {
                 }
             }
         }
-        if self.picker() && matches!(self.state, State::Connecting | State::Picking) {
+        if matches!(
+            self.state,
+            State::Connecting | State::Picking | State::Reattaching
+        ) {
             // A folder choice and the new broker greeting can share a PTY read.
             for chunk in bytes.split_inclusive(|&byte| byte == b'\\') {
                 if let Some(action) = self.receive_chunk(chunk) {
@@ -1030,6 +1121,12 @@ impl Recovery {
             }
         }
         let token = match self.handshake.receive(bytes)? {
+            Ok(Greeting::Progress(stage)) => {
+                self.setup = Some(stage);
+                self.record(stage);
+                self.deadline = Some(Instant::now() + Duration::from_secs(150));
+                return None;
+            }
             Ok(Greeting::Share(token, direct))
                 if self.state == State::Connecting && self.challenge.as_ref() == Some(&token) =>
             {
@@ -1072,6 +1169,15 @@ impl Recovery {
                 return None;
             }
             Ok(_) => return self.fail(Failure::Unverified, true),
+            Err(Failure::Missing) if self.identity.is_none() => {
+                // Older versions used "missing" for every I/O error.
+                let why = if self.wire {
+                    Failure::Folder
+                } else {
+                    Failure::LegacyLaunch
+                };
+                return self.fail(why, true);
+            }
             Err(reason) => return self.fail(reason, true),
         };
         self.accept(token)
@@ -1139,6 +1245,7 @@ impl Recovery {
         self.batch_error = None;
         self.slot = None;
         self.deadline = None;
+        self.setup = None;
         self.brokerless = token == NO_BROKER;
         self.identity = (!self.brokerless).then_some(token);
         self.attempt = 0;
@@ -1160,7 +1267,13 @@ impl Recovery {
         let reason =
             if (self.busy_match == BUSY.len() && status != 0) || (self.occupied && status == 69) {
                 Failure::ConsoleBusy
+            } else if status == 69
+                && self.identity.is_some()
+                && matches!(self.profile, Profile::Vitrine { .. })
+            {
+                Failure::CommandUnavailable
             } else if status == 78
+                && self.identity.is_some()
                 && (self.input_enabled() || self.wire)
                 && matches!(self.profile, Profile::Local { .. })
             {
@@ -1242,6 +1355,8 @@ impl Recovery {
         }
         if self.state == State::Retrying {
             self.start(true)
+        } else if self.setup == Some(STARTING) {
+            self.setup_failed()
         } else {
             self.fail(Failure::Unverified, true)
         }
@@ -1643,6 +1758,81 @@ mod tests {
     }
 
     #[test]
+    fn guest_start_reports_setup_and_failure_without_recording_the_shell() {
+        let mut r = Recovery::new(
+            Profile::Vitrine {
+                picker: false,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "~/dev/maven".into(),
+                theme: "auto".into(),
+            },
+            None,
+        );
+        let (g, _) = launch(r.connect());
+        r.received(g, &osc("console"));
+        r.console_launch().unwrap();
+        assert_eq!(r.setup, Some(STARTING));
+        r.tick_at(Instant::now() + Duration::from_secs(13));
+        assert_eq!(r.state(), State::Blocked(Failure::Bootstrap));
+        for (marker, failure) in [
+            ("download", Failure::Download),
+            ("architecture", Failure::Architecture),
+            ("integrity", Failure::Integrity),
+            ("folder-missing", Failure::Folder),
+            ("server-socket", Failure::Socket),
+            ("permission", Failure::Permission),
+            ("startup", Failure::Startup),
+        ] {
+            let (g, _) = launch(r.retry());
+            r.received(g, &osc("console"));
+            r.console_launch().unwrap();
+            for byte in osc("checking") {
+                r.received(g, &[byte]);
+            }
+            r.received(g, &[osc("downloading"), osc("verifying")].concat());
+            assert!(r.setup.unwrap().contains("checksum"));
+            r.received(g, &[b"private prompt".to_vec(), osc(marker)].concat());
+            assert_eq!(r.state(), State::Blocked(failure));
+            let details = r.diagnostics();
+            assert!(details.contains("Downloading") && details.contains(r.state().label()));
+            assert!(!details.contains("private prompt"));
+        }
+    }
+
+    #[test]
+    fn a_brokerless_guest_can_retry_and_reopen_its_folder_on_the_console() {
+        let mut r = Recovery::new(
+            Profile::Vitrine {
+                picker: false,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "/home/ws/dev/maven".into(),
+                theme: "auto".into(),
+            },
+            None,
+        );
+        let (old, _) = launch(r.connect());
+        r.received(old, &osc("console"));
+        r.console_launch().unwrap();
+        r.received(old, &osc(&format!("ready;{NO_BROKER}")));
+        assert!(r.input_enabled() && r.identity().is_none());
+        r.terminated(old, 0);
+        let (fresh, cmd) = launch(r.retry());
+        assert!(cmd.get_args().any(|a| a == "workspace"));
+        r.received(fresh, &osc("console"));
+        r.console_launch().unwrap();
+        r.received(fresh, &osc("missing"));
+        assert_eq!(r.state(), State::Blocked(Failure::LegacyLaunch));
+        assert!(r.can_reopen_folder());
+        let (g, _) = launch(r.reopen_folder());
+        r.received(g, &osc("console"));
+        assert!(r.console_launch().is_some());
+        r.received(g, &ready());
+        assert_eq!(r.identity(), Some(TOKEN));
+    }
+
+    #[test]
     fn vitrine_console_cannot_claim_a_workspace_or_replace_a_reconnect() {
         let profile = Profile::Vitrine {
             picker: false,
@@ -1934,11 +2124,18 @@ mod tests {
         let mut remote = Recovery::new(ssh(), Some(TOKEN.into()));
         let (g, _) = launch(remote.connect());
         remote.received(g, &osc("missing"));
-        assert!(remote.reopen_folder().is_none());
+        assert!(remote.can_reopen_folder());
+        let (fresh, command) = launch(remote.reopen_folder());
+        assert!(!format!("{command:?}").contains(TOKEN));
+        assert!(fresh > g && remote.identity().is_none());
+        remote.received(g, &ready());
+        assert!(!remote.input_enabled());
+        remote.received(fresh, &ready());
+        assert!(remote.input_enabled());
     }
 
     #[test]
-    fn local_legacy_cli_times_out_and_windows_without_broker_cannot_reattach() {
+    fn local_legacy_cli_times_out_and_windows_without_broker_retry_fresh() {
         let profile = Profile::Local {
             executable: "cellix".into(),
             directory: "space here".into(),
@@ -1955,8 +2152,11 @@ mod tests {
         r.received(new, &osc(&format!("ready;{NO_BROKER}")));
         assert!(r.input_enabled() && r.identity().is_none());
         r.terminated(new, 255);
-        assert!(r.retry().is_none());
-        assert_eq!(r.state(), State::Blocked(Failure::Missing));
+        let (fresh, command) = launch(r.retry());
+        assert_eq!(command.get_args().next().unwrap(), "--desktop");
+        assert!(fresh > new && !r.input_enabled() && r.identity().is_none());
+        r.received(fresh, &ready());
+        assert_eq!(r.identity(), Some(TOKEN));
     }
 
     #[test]

@@ -279,7 +279,12 @@ pub fn reach(root: &Path, hello: &[u8], runtime: Option<&str>) -> io::Result<Rea
     let gone = || io::Error::new(io::ErrorKind::NotFound, "the workspace's server is gone");
     match connect(root).and_then(|pair| greet(pair, hello)) {
         Ok(reached) => return Ok(reached),
-        Err(_) if runtime.is_some() => return Err(gone()),
+        Err(e) if runtime.is_some() => {
+            return Err(match e.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => gone(),
+                _ => e,
+            });
+        }
         Err(e) if e.kind() == io::ErrorKind::InvalidData => retire_broker(root),
         Err(_) => {}
     }

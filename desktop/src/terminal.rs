@@ -593,6 +593,7 @@ impl Terminal {
                 self.recovery.refused(generation, false)
             }
             Heard::Welcomed(welcome) => {
+                self.console_starting = false;
                 let a = self
                     .recovery
                     .welcomed(generation, &welcome.runtime, &welcome.folder);
@@ -619,7 +620,15 @@ impl Terminal {
             Heard::Ended { status, stderr } => {
                 let status = if let Some(channel) = &self.stream_channel {
                     let code = channel.status.unwrap_or(-1);
+                    let failure = self.recovery.received(generation, &channel.startup);
                     self.release_channel();
+                    if failure.is_some() {
+                        return;
+                    }
+                    if !self.recovery.input_enabled() && code == 1 {
+                        self.recovery.exited(generation, Failure::Startup);
+                        return;
+                    }
                     code
                 } else {
                     status
@@ -664,6 +673,47 @@ impl Terminal {
         self.act(action);
     }
 
+    /// A signed-in console with the grid protocol can open a known folder
+    /// directly. Do not start a second editor via --desktop to learn a token:
+    /// the first Welcome identifies the server that actually owns the files.
+    fn guest_args(&self, direct: bool) -> Option<Vec<String>> {
+        let Profile::Vitrine {
+            picker: false,
+            theme,
+            directory,
+            ..
+        } = &self.recovery.profile
+        else {
+            return None;
+        };
+        if !self.direct_console || !direct {
+            return None;
+        }
+        let mut args = vec!["attach", "--stdio", "--armor"];
+        if let Some(id) = self.identity() {
+            args.extend(["--runtime", id]);
+        }
+        args.extend(["--theme", theme, directory]);
+        Some(args.into_iter().map(str::to_owned).collect())
+    }
+
+    fn open_guest_view(&mut self, channel: console::Channel) {
+        let Profile::Vitrine { theme, .. } = &self.recovery.profile else {
+            unreachable!()
+        };
+        self.recovery.wire = true;
+        self.inbox.state = None;
+        self.fresh = false;
+        self.paste_events.pressed = None;
+        let mut view = crate::cellix_view::CellixView::new(Some(theme.clone()), true);
+        self.stream_channel = Some(console::StreamChannel::connect(
+            channel,
+            &mut view,
+            self.identity(),
+        ));
+        self.view = Some(view);
+    }
+
     /// Login and the folder picker use a PTY. Once the guest has named the
     /// runtime, attach to that exact server over an independent channel before
     /// dropping the old PTY. A picker or a shell cannot receive protocol input.
@@ -675,39 +725,16 @@ impl Terminal {
         {
             return;
         }
-        let Profile::Vitrine {
-            picker: false,
-            theme,
-            directory,
-            ..
-        } = &self.recovery.profile
-        else {
-            return;
-        };
         let Some(id) = self.identity().map(str::to_owned) else {
             return;
         };
-        let args = [
-            "attach",
-            "--stdio",
-            "--armor",
-            "--runtime",
-            &id,
-            "--theme",
-            theme,
-            directory,
-        ]
-        .map(str::to_owned);
-        let mut view = crate::cellix_view::CellixView::new(Some(theme.clone()), true);
+        let Some(args) = self.guest_args(true) else {
+            return;
+        };
         let generation = self.recovery.console_stream();
         match self.link.open(generation, self.size, &args) {
             Ok(channel) => {
-                self.inbox.state = None;
-                self.fresh = false;
-                self.paste_events.pressed = None;
-                self.stream_channel =
-                    Some(console::StreamChannel::connect(channel, &mut view, &id));
-                self.view = Some(view);
+                self.open_guest_view(channel);
                 ctx.request_repaint();
             }
             Err(message) => {
@@ -778,6 +805,16 @@ impl Terminal {
             }
             Action::Share { generation, args } => {
                 self.login = None;
+                if let Some(direct) = self.guest_args(self.link.direct()) {
+                    match self.link.open(generation, self.size, &direct) {
+                        Ok(channel) => self.open_guest_view(channel),
+                        Err(message) => {
+                            self.warning = Some(message);
+                            self.recovery.exited(generation, Failure::Ended);
+                        }
+                    }
+                    return;
+                }
                 (
                     generation,
                     self.link
@@ -902,6 +939,9 @@ impl Terminal {
     pub(super) fn take_folder(&mut self) -> Option<String> {
         self.recovery.selected_folder.take()
     }
+    pub(super) fn saved_identity(&self) -> Option<&str> {
+        self.recovery.saved_identity()
+    }
     pub(super) fn can_reopen_folder(&self) -> bool {
         self.recovery.can_reopen_folder()
     }
@@ -913,6 +953,7 @@ impl Terminal {
         self.act(a);
     }
     pub(super) fn reopen_folder(&mut self) {
+        self.recovery.sharing = self.link.active();
         let a = self.recovery.reopen_folder();
         self.focus = true;
         self.act(a);
@@ -969,8 +1010,8 @@ impl Terminal {
     /// out, so there's nothing on the screen to keep under the reason.
     pub(super) fn failed_blank(&self) -> bool {
         self.recovery.remote()
-            && !self.heard
-            && !self.console_starting
+            && (!self.heard || self.console_starting)
+            && !self.can_reopen_folder()
             && self.connection_state().couldnt_connect().is_some()
     }
     pub(super) fn retry_in(&self) -> Option<u64> {
@@ -1030,7 +1071,14 @@ impl Terminal {
         if let Some(line) = self.recovery.console_launch() {
             self.login = None;
             self.console_starting = true;
-            self.send(line);
+            let sent = self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.send(Zeroizing::new(line)));
+            if !sent {
+                let action = self.recovery.setup_failed();
+                self.act(action);
+            }
             self.focus = true;
         } else {
             self.warning = Some("Choose a shorter folder path.".into());
@@ -1251,10 +1299,20 @@ impl Terminal {
                     if std::mem::take(&mut self.recovery.share_ready)
                         && let Some(Session::Direct(pty)) = self.session.take()
                     {
-                        match self.link.start(pty, self.size, self.recovery.share_direct) {
+                        let args = self.guest_args(self.recovery.share_direct);
+                        match self.link.start(
+                            pty,
+                            self.size,
+                            self.recovery.share_direct,
+                            args.as_deref().unwrap_or_default(),
+                        ) {
                             Ok(channel) => {
-                                self.session = Some(Session::Shared(channel));
                                 self.recovery.sharing = true;
+                                if args.is_some() {
+                                    self.open_guest_view(channel);
+                                } else {
+                                    self.session = Some(Session::Shared(channel));
+                                }
                             }
                             Err(e) => {
                                 self.warning = Some(e);
@@ -1592,9 +1650,9 @@ impl Terminal {
             // and do not forward keystrokes to the bootstrapping shell.
             ui.centered_and_justified(|ui| {
                 ui.weak(if self.recovery.state() == State::Connecting {
-                    "Checking Cellix on the guest…"
+                    self.recovery.setup.unwrap_or("Opening the workspace…")
                 } else {
-                    "Workspace setup stopped. Retry when the guest is ready."
+                    "Reopen the folder to join its current workspace."
                 });
             });
             return;
@@ -3347,6 +3405,8 @@ fn console_waits_for_a_live_empty_prompt_and_trims_only_the_vitrine_intro() {
     for line in [
         b"Password: ".as_slice(),
         b"user@Linux:~$ ",
+        "› ".as_bytes(),
+        "❯ ".as_bytes(),
         b"\x1b[?2004h",
         b"\x1b]133;B\x07",
         b"\x1b]633;A\x07prompt\x1b]133;B\x07",
@@ -3499,7 +3559,7 @@ printf '\033]777;cellix;1;state;%s\033\\' "$1"
 #[cfg(all(unix, any(feature = "visual", all(test, feature = "cli-smoke"))))]
 impl Terminal {
     #[cfg(feature = "visual")]
-    pub(super) fn busy_console() -> Self {
+    pub(super) fn console_scene(scene: &str) -> Self {
         let mut term = Self::pending(
             Profile::Vitrine {
                 picker: true,
@@ -3516,6 +3576,18 @@ impl Terminal {
         };
         term.recovery
             .received(generation, b"\x1b]777;cellix;1;console\x1b\\");
+        if scene != "guest-busy" {
+            term.heard = true;
+            term.console_starting = true;
+            term.recovery.console_launch().unwrap();
+            term.recovery
+                .received(generation, b"\x1b]777;cellix;1;downloading\x1b\\");
+            if scene == "guest-failed" {
+                term.recovery
+                    .received(generation, b"\x1b]777;cellix;1;integrity\x1b\\");
+            }
+            return term;
+        }
         term.recovery.received(
             generation,
             b"vitrine: Linux's console is already open in another vitrine console.",

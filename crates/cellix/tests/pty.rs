@@ -10854,3 +10854,33 @@ printf '\033[?1049l'
     screen.close();
     screen.wait_exit();
 }
+
+#[test]
+#[cfg(unix)]
+fn a_fresh_desktop_start_does_not_claim_a_session_ended() {
+    let home = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .env("HOME", home.path())
+        .env("SHELL", "/bin/sh")
+        .current_dir(home.path())
+        .args(["--desktop", "auto", "absent-folder"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(78));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("777;cellix;1;folder-unavailable"), "{said}");
+    assert!(!said.contains("missing"));
+
+    // The project exists, but its broker cannot create the socket directory.
+    // The old catch-all told Desktop this meant the session had ended.
+    let project = project();
+    let blocked = home.path().join("not-a-directory");
+    std::fs::write(&blocked, b"").unwrap();
+    let mut screen = Screen::start_with(
+        project.path(),
+        &["--desktop", "auto", "."],
+        &[("TMPDIR", &blocked)],
+    );
+    wait_written(&mut screen, b"777;cellix;1;server-socket");
+    assert_eq!(screen.wait_end().exit_code(), 78);
+}

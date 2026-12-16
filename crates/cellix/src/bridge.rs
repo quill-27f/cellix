@@ -18,7 +18,24 @@ pub const GONE: u8 = 78;
 pub const REFUSED: u8 = 75;
 pub const FAILED: u8 = 1;
 
-/// Says why on stderr as Desktop reads it, `missing` or `mismatch`, and gives `GONE`.
+/// Only an attempt to rejoin a specific server can lose that server.
+/// Keep diagnostics on the wire to fixed words: never pass through guest
+/// paths, terminal contents or other untrusted text.
+pub fn startup_failure(kind: io::ErrorKind, attaching: bool) -> &'static str {
+    use io::ErrorKind::*;
+    match kind {
+        InvalidData if attaching => "mismatch",
+        NotFound | ConnectionRefused if attaching => "missing",
+        PermissionDenied => "permission",
+        AddrInUse => "older-broker",
+        NotFound | NotADirectory | ConnectionRefused | ConnectionReset | TimedOut
+        | AddrNotAvailable => "server-socket",
+        BrokenPipe | NotConnected => "disconnected",
+        _ => "startup",
+    }
+}
+
+/// Says why on stderr as Desktop reads it and gives the exit code.
 fn gone(word: &str) -> u8 {
     eprint!("\x1b]777;cellix;1;{word}\x1b\\");
     GONE
@@ -153,11 +170,13 @@ pub fn run(args: &Args) -> u8 {
 
     use cellix_wire::armor;
 
-    let Ok(root) = dunce::canonicalize(&args.folder) else {
-        return gone("missing");
+    let root = match dunce::canonicalize(&args.folder) {
+        Ok(root) => root,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return gone("permission"),
+        Err(_) => return gone("folder-missing"),
     };
     if !root.is_dir() {
-        return gone("missing");
+        return gone("folder-missing");
     }
     #[cfg(unix)]
     let _raw = Raw::start();
@@ -202,9 +221,12 @@ fn relay(
     use std::io::BufReader;
     let reached = match crate::server::reach(root, &hello, runtime) {
         Ok(reached) => reached,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return gone("mismatch"),
+        Err(e) if runtime.is_some() && e.kind() == io::ErrorKind::NotFound => {
+            return gone("mismatch");
+        }
         Err(e) => {
-            eprintln!("cellix: {e}");
+            let reason = startup_failure(e.kind(), runtime.is_some());
+            eprintln!("\x1b]777;cellix;1;{reason}\x1b\\cellix: {e}");
             return FAILED;
         }
     };
