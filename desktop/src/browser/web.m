@@ -39,6 +39,12 @@ static CellixPage *makePage(WKWebViewConfiguration *config);
 @property(nonatomic,copy) NSString *failure;
 @property(nonatomic,copy) NSString *redirect;
 @property(nonatomic,copy) NSArray<NSString *> *ports;
+@property(nonatomic,copy) NSString *resource;
+@property(nonatomic,copy) void (^reply)(NSString *);
+@property(nonatomic,strong) WKContentRuleList *rules;
+@property(nonatomic) NSUInteger revision;
+@property(nonatomic) BOOL compiling;
+@property(nonatomic,copy) void (^ready)(void);
 @property(nonatomic,copy) NSString *element;
 @property(nonatomic,copy) NSString *image;
 @property(nonatomic,copy) NSString *imageURL;
@@ -102,12 +108,94 @@ static NSString *const readTools =
 "return JSON.stringify({lines:globalThis.__cellixLog?.()||[],network})})()";
 
 @implementation CellixPage
+
+// The web process can wait for an address, but the main thread must
+// continue drawing and handling Stop, closing the tab and reconnects.
+- (BOOL)forwarded:(NSURL *)url {
+    if (!url.port || !url.host.length) return NO;
+    NSString *host=url.host.lowercaseString;
+    if ([host isEqual:@"::1"]) host=@"[::1]";
+    return [self.ports containsObject:[NSString stringWithFormat:@"%@:%@",host,url.port]];
+}
+- (void)finishResource:(NSString *)url {
+    void (^reply)(NSString *)=self.reply;
+    self.resource=nil;
+    self.reply=nil;
+    if (reply) reply(url.length ? url : nil);
+}
+- (void)webView:(WKWebView *)web runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt
+    defaultText:(NSString *)origin initiatedByFrame:(WKFrameInfo *)frame
+    completionHandler:(void (^)(NSString *))reply {
+    if (!self.ports || self.reply || !frame.mainFrame || ![prompt isEqual:@"Cellix SSH port"] ||
+        !origin.length || origin.length>128 || ![self forwarded:web.URL] ||
+        frame.securityOrigin.port!=web.URL.port.integerValue ||
+        ![frame.securityOrigin.host isEqual:web.URL.host] ||
+        ![frame.securityOrigin.protocol isEqual:web.URL.scheme]) {
+        reply(nil);
+        return;
+    }
+    self.resource=origin;
+    self.reply=reply;
+    __weak CellixPage *owner=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 7*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        CellixPage *page=owner;
+        if (page.reply==reply) [page finishResource:nil];
+    });
+}
+
+// Never fall through to a service on the Mac. This covers parser-initiated
+// loads too, which don't pass through the navigation delegate or fetch.
+- (void)allowPorts:(NSArray<NSString *> *)ports {
+    if ([self.ports isEqual:ports] && (self.rules || self.compiling)) return;
+    self.ports=ports;
+    self.compiling=YES;
+    NSUInteger revision=++self.revision;
+    NSMutableArray *list=[NSMutableArray array];
+    // WebKit's content rule syntax does not support regex alternation.
+    for (NSString *scheme in @[@"^https?://", @"^wss?://"]) {
+        for (NSString *host in @[@"localhost\\.*", @"127\\.[0-9]+\\.[0-9]+\\.[0-9]+", @"\\[::1\\]", @"\\[::ffff:7f[0-9a-f][0-9a-f]:[0-9a-f]+\\]"]) {
+            NSString *filter=[NSString stringWithFormat:@"%@([^/]*@)?%@[:/]",scheme,host];
+            [list addObject:@{@"trigger":@{@"url-filter":filter},@"action":@{@"type":@"block"}}];
+        }
+        for (NSString *listener in ports) {
+            if (!listener.length) continue;
+            NSString *filter=[NSString stringWithFormat:@"%@%@/",scheme,
+                [NSRegularExpression escapedPatternForString:listener]];
+            [list addObject:@{@"trigger":@{@"url-filter":filter},@"action":@{@"type":@"ignore-previous-rules"}}];
+        }
+    }
+    NSData *encoded=[NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+    NSString *json=[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding];
+    WKContentRuleListStore *store=WKContentRuleListStore.defaultStore;
+    NSString *name=[@"Cellix-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    __weak CellixPage *owner=self;
+    [store compileContentRuleListForIdentifier:name encodedContentRuleList:json completionHandler:^(WKContentRuleList *rules, NSError *error){
+        (void)error;
+        CellixPage *page=owner;
+        if (rules) [store removeContentRuleListForIdentifier:name completionHandler:^(NSError *err){(void)err;}];
+        if (!page || page.revision!=revision) return;
+        page.compiling=NO;
+        void (^ready)(void)=page.ready;
+        page.ready=nil;
+        if (!rules) {
+            page.failure=@"Could not isolate SSH preview ports.";
+            [page finishResource:nil];
+            return;
+        }
+        WKUserContentController *controller=page.web.configuration.userContentController;
+        [controller addContentRuleList:rules];
+        if (page.rules) [controller removeContentRuleList:page.rules];
+        page.rules=rules;
+        if (ready) ready();
+    }];
+}
 - (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
   forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
     if(self.popup || action.targetFrame) return nil;
     // Keep WebKit's supplied configuration so the opener can finish a sign-in.
     self.popup=makePage(config);
     self.popup.ports=self.ports;
+    self.popup.rules=self.rules;
     return self.popup.web;
 }
 - (void)webViewDidClose:(WKWebView *)web { self.closed=YES; }
@@ -241,7 +329,12 @@ static NSString *const readTools =
     if (error.code!=NSURLErrorCancelled) self.failure=error.localizedDescription;
 }
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    if (error.code!=NSURLErrorCancelled) self.failure=error.localizedDescription;
+    NSURL *url=error.userInfo[NSURLErrorFailingURLErrorKey];
+    if ([self forwarded:url] && [error.domain isEqual:NSURLErrorDomain] &&
+        (error.code==NSURLErrorServerCertificateUntrusted || error.code==NSURLErrorServerCertificateHasBadDate ||
+         error.code==NSURLErrorServerCertificateHasUnknownRoot || error.code==NSURLErrorServerCertificateNotYetValid)) {
+        self.failure=@"Check the preview certificate. It must match the host and be trusted on this Mac.";
+    } else if (error.code!=NSURLErrorCancelled) self.failure=error.localizedDescription;
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
     self.failure=@"Web content stopped. Reload this page to continue.";
@@ -260,7 +353,7 @@ static NSString *const readTools =
             (inet_pton(AF_INET, literal.UTF8String, &ip)==1 && (ntohl(ip.s_addr)>>24)==127) ||
             (inet_pton(AF_INET6, literal.UTF8String, &ip6)==1 &&
                 (IN6_IS_ADDR_LOOPBACK(&ip6) || (IN6_IS_ADDR_V4MAPPED(&ip6) && ip6.s6_addr[12]==127)));
-        BOOL forwarded=[host isEqual:@"127.0.0.1"] && url.port && [self.ports containsObject:url.port.stringValue];
+        BOOL forwarded=[self forwarded:url];
         if(loopback && !forwarded){
             // A link or redirect may point at a second development server.
             // Never send that navigation to a service on this Mac.
@@ -377,6 +470,8 @@ void cellix_page_drop(void *ptr) {
     CellixPage *page=(__bridge_transfer CellixPage *)ptr;
     [page.web stopLoading];
     [page.web removeFromSuperview];
+    [page finishResource:nil];
+    page.ready=nil;
     page.web.navigationDelegate=nil;
     page.web.UIDelegate=nil;
     if (@available(macOS 11.3,*)) [page.transfer cancel:nil];
@@ -458,7 +553,19 @@ void cellix_page_act(void *ptr,const char *op,const char *text){
     CellixPage *page=(__bridge CellixPage *)ptr;
     NSString *arg=[NSString stringWithUTF8String:text];
     WKWebView *web=page.web;
-    if(!strcmp(op,"ports"))page.ports=[arg componentsSeparatedByString:@","];
+    if(!strcmp(op,"ssh")) {
+        if (!page.ports)
+            [web.configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:arg
+                injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    }
+    else if(!strcmp(op,"ports"))[page allowPorts:[arg componentsSeparatedByString:@","]];
+    else if(!strcmp(op,"resource")) {
+        page.resource=nil;
+        if (page.compiling && arg.length) {
+            __weak CellixPage *owner=page;
+            page.ready=^{[owner finishResource:arg];};
+        } else [page finishResource:arg];
+    }
     else if(!strcmp(op,"clear"))[page clearData];
     else if(!strcmp(op,"dismiss"))page.download=nil;
     else if(!strcmp(op,"zoom")){
@@ -468,12 +575,18 @@ void cellix_page_act(void *ptr,const char *op,const char *text){
         [page find:arg backwards:!strcmp(op,"previous")];
     else if(!strcmp(op,"go")){
         NSURL *url=[NSURL URLWithString:arg];
-        if(url)[web loadRequest:[NSURLRequest requestWithURL:url]];
+        [page finishResource:nil];
+        if (page.ports && !page.compiling && !page.rules) {
+            page.failure=@"Could not isolate SSH preview ports.";
+        } else if (url && page.compiling) {
+            __weak WKWebView *target=web;
+            page.ready=^{[target loadRequest:[NSURLRequest requestWithURL:url]];};
+        } else if(url)[web loadRequest:[NSURLRequest requestWithURL:url]];
         else page.failure=@"Check the page address.";
     }else if(!strcmp(op,"back"))[web goBack];
     else if(!strcmp(op,"forward"))[web goForward];
     else if(!strcmp(op,"reload"))[web reload];
-    else if(!strcmp(op,"stop")){page.actionID=nil;page.answer=nil;[web stopLoading];}
+    else if(!strcmp(op,"stop")){page.ready=nil;[page finishResource:nil];page.actionID=nil;page.answer=nil;[web stopLoading];}
     else if(!strcmp(op,"pick")){
         page.picking=YES;
         [page script:choose];
@@ -509,7 +622,7 @@ char *cellix_page_read(void *ptr){
         @"diagnostics":page.diagnostics?:@"",@"preview":@(page.preview),@"url":web.URL.absoluteString?:@"",@"title":web.title?:@"",
         @"back":@(web.canGoBack),@"forward":@(web.canGoForward),@"busy":(web.loading || page.saving ? @YES : @NO),
         @"picking":@(page.picking),@"error":page.failure?:@"",@"element":page.element?:@"",
-        @"image":page.image?:@"",@"source":page.imageURL?:@"",@"redirect":page.redirect?:@""};
+        @"image":page.image?:@"",@"source":page.imageURL?:@"",@"redirect":page.redirect?:@"",@"resource":page.resource?:@""};
     page.web.shortcut=nil;
     page.answer=nil;
     page.redirect=nil;

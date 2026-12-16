@@ -36,6 +36,7 @@ struct State {
     image: String,
     source: String,
     redirect: String,
+    resource: String,
     diagnostics: String,
     preview: bool,
 }
@@ -176,6 +177,7 @@ impl Browser {
         let target = if let Some(ssh) = &mut self.ssh {
             match ssh.poll(address) {
                 Ok(Some(url)) => {
+                    web.act("ssh", include_str!("browser/forward.js"));
                     web.act("ports", &ssh.ports());
                     url
                 }
@@ -403,7 +405,24 @@ impl Browser {
         if self.focus_find || self.focus_address {
             web.act("unfocus", "");
         }
-        if let Some(ssh) = &self.ssh {
+        if let Some(ssh) = &mut self.ssh {
+            if !state.resource.is_empty() {
+                if self.page.requested.is_some() {
+                    web.act("resource", "");
+                } else {
+                    match ssh.resource(&state.url, &state.resource) {
+                        Ok(Some(url)) => {
+                            web.act("ports", &ssh.ports());
+                            web.act("resource", &url);
+                        }
+                        Ok(None) => ui.ctx().request_repaint_after(Duration::from_millis(20)),
+                        Err(why) => {
+                            web.act("resource", "");
+                            self.page.note = why;
+                        }
+                    }
+                }
+            }
             state.url = ssh.original(&state.url);
             state.source = ssh.original(&state.source);
             if let Some(url) = address(&state.redirect) {
@@ -604,6 +623,7 @@ impl Browser {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    pub(crate) use super::forward::tests::check_preview_origins;
     use super::*;
     #[test]
     fn address_bar_accepts_web_pages_and_local_servers_only() {

@@ -2047,6 +2047,13 @@ fn the_person_can_take_over_a_page_between_two_agent_opens() {
 
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn only_a_forwarded_document_can_open_another_preview_port_and_https_keeps_the_host() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_preview_origins();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
 fn an_ssh_view_opens_pages_here_and_keeps_takeover_after_reconnect() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_request(true);

@@ -13483,5 +13483,13 @@
     "test": "only_a_routed_inbox_item_can_create_a_desktop_banner",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-https-and-api",
+    "milestone": 17,
+    "title": "An SSH preview reaches its other loopback ports and keeps localhost for certificate validation",
+    "test": "only_a_forwarded_document_can_open_another_preview_port_and_https_keeps_the_host",
+    "passes": true,
+    "where": "desktop"
   }
 ]

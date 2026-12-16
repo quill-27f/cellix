@@ -7,6 +7,46 @@ import uuid
 from pathlib import Path
 
 
+class Preview(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.requests.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type","text/html")
+        self.send_header("Access-Control-Allow-Origin","*")
+        self.end_headers()
+        if self.path.startswith("/preview"):
+            # Parser-initiated loads cannot be allowed through to the Mac.
+            self.wfile.write(f"""<title>Loading</title><img src="{self.server.other}/image">
+                <script>
+                const origin="{self.server.other}";
+                const socket=new WebSocket(origin.replace('http:', 'ws:')+"/socket");
+                const xhr=new XMLHttpRequest();
+                xhr.open("GET",origin+"/xhr");
+                xhr.onload=()=>fetch(origin+"/api?fruit=pear")
+                  .then(r=>r.text()).then(text=>document.title=text);
+                xhr.send();
+                </script>""".encode())
+        else:
+            self.wfile.write(b"Forwarded")
+
+
+def check_preview(binary,profile):
+    with (ThreadingHTTPServer(("127.0.0.1",0), Preview) as web,
+          ThreadingHTTPServer(("127.0.0.1",0), Preview) as local,
+          ThreadingHTTPServer(("127.0.0.1",0), Preview) as forwarded):
+        web.other=f"http://127.0.0.1:{local.server_port}"
+        for service in (web,local,forwarded):
+            service.requests=[]
+            threading.Thread(target=service.serve_forever,daemon=True).start()
+        subprocess.run([binary,profile,f"http://127.0.0.1:{web.server_port}/preview","ports",
+                        web.other,f"http://127.0.0.1:{forwarded.server_port}/"],check=True,timeout=22)
+        for service in (web,local,forwarded):
+            service.shutdown()
+        assert not local.requests, local.requests
+        assert sorted(forwarded.requests)==["/api?fruit=pear","/socket","/xhr"], forwarded.requests
+        print("WebKit loaded the forwarded API and left the local listener alone")
+
+
 class Orchard(BaseHTTPRequestHandler):
     def do_GET(self):
         returning = "test_orchard=yes" in self.headers.get("Cookie", "")
@@ -35,6 +75,7 @@ with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0)
     profile = str(uuid.uuid4())
     url = f"http://127.0.0.1:{server.server_port}/"
     try:
+        check_preview(binary,profile)
         for state in ("Fresh", "Returning"):
             subprocess.run([binary, profile, url, state], check=True, timeout=30)
     finally:

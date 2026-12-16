@@ -76,7 +76,7 @@ static void checkActions(void *page, NSString *url){
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        if (argc!=4) return 2;
+        if (argc!=4 && argc!=6) return 2;
         NSUUID *profile=[[NSUUID alloc] initWithUUIDString:[NSString stringWithUTF8String:argv[1]]];
         if (!profile) return 2;
         if(!strcmp(argv[3],"remove")) {
@@ -94,6 +94,29 @@ int main(int argc, char **argv) {
         }
         void *ptr=cellix_page_profile(argv[1]);
         CellixPage *owner=(__bridge CellixPage *)ptr;
+        if(!strcmp(argv[3],"ports") && argc==6) {
+            NSString *bridge=[NSString stringWithContentsOfFile:@"desktop/src/browser/forward.js"
+                encoding:NSUTF8StringEncoding error:nil];
+            if(!bridge.length) return 1;
+            cellix_page_act(ptr,"ssh",bridge.UTF8String);
+            NSString *listener=[NSURL URLWithString:[NSString stringWithUTF8String:argv[2]]].port.stringValue;
+            NSString *first=[@"127.0.0.1:" stringByAppendingString:listener];
+            NSString *second=[NSString stringWithUTF8String:argv[5]];
+            NSString *ports=[NSString stringWithFormat:@"%@,127.0.0.1:%@",first,[NSURL URLWithString:second].port];
+            cellix_page_act(ptr,"ports",ports.UTF8String);
+            cellix_page_act(ptr,"go",argv[2]);
+            waitFor(@"a request for a second preview port",^BOOL{
+                NSDictionary *state=readState(ptr);
+                if([state[@"error"] length]) {NSLog(@"%@",state[@"error"]);exit(1);}
+                return [state[@"resource"] isEqual:[NSString stringWithUTF8String:argv[4]]];
+            });
+            cellix_page_act(ptr,"resource",second.UTF8String);
+            waitFor(@"the API on the forwarded port",^BOOL{
+                return [readState(ptr)[@"title"] isEqual:@"Forwarded"];
+            });
+            cellix_page_drop(ptr);
+            return 0;
+        }
         cellix_page_act(ptr,"tools","1");
         cellix_page_act(ptr,"go",argv[2]);
         NSString *expected=[NSString stringWithUTF8String:argv[3]];

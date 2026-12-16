@@ -1,6 +1,5 @@
 //! The workspace SSH process owns its forwards. A control command can only
 //! talk to that socket, never start another login or prompt for a password.
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -13,7 +12,14 @@ use url::{Host, Url};
 pub(super) struct Tunnel {
     private: Option<TempDir>,
     routes: Vec<Route>,
-    pending: Option<Receiver<Result<Route, String>>>,
+    spare: Vec<Reservation>,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    port: u16,
+    result: Receiver<Result<Route, String>>,
+    cancelled: bool,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -38,6 +44,35 @@ impl Destination {
     }
 }
 
+// A document can start XHR or WebSocket synchronously. WebKit only
+// processes a change to its content rules after that script returns.
+// Reserve the possible listeners *before* navigation. No service already
+// running on this computer can occupy these loopback addresses.
+const MAX_ROUTES: usize = 16;
+struct Reservation {
+    port: u16,
+    _v4: socket2::Socket,
+    _v6: socket2::Socket,
+}
+
+impl Reservation {
+    fn bind(port: u16) -> std::io::Result<Self> {
+        use socket2::{Domain, Socket, Type};
+        // Bind without listening. Unused ports do not accept connections.
+        let v4 = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+        v4.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())?;
+        let port = v4.local_addr()?.as_socket().expect("IPv4").port();
+        let v6 = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+        let localhost = std::net::Ipv6Addr::LOCALHOST;
+        v6.bind(&std::net::SocketAddr::from((localhost, port)).into())?;
+        Ok(Self {
+            port,
+            _v4: v4,
+            _v6: v6,
+        })
+    }
+}
+
 struct Route {
     socket: PathBuf,
     target: Destination,
@@ -47,7 +82,7 @@ struct Route {
 impl Route {
     fn control(&self, op: &str) -> Result<(), String> {
         let forward = format!(
-            "127.0.0.1:{}:{}:{}",
+            "localhost:{}:{}:{}",
             self.port, self.target.host, self.target.port
         );
         let mut command = Command::new("/usr/bin/ssh");
@@ -83,16 +118,18 @@ impl Route {
         }
     }
 
-    fn forward(socket: PathBuf, target: Destination) -> Result<Self, String> {
-        let port = TcpListener::bind(("127.0.0.1", 0))
-            .and_then(|l| l.local_addr())
-            .map_err(|e| format!("Could not reserve a local port. {e}"))?
-            .port();
+    fn forward(
+        socket: PathBuf,
+        target: Destination,
+        reservation: Reservation,
+    ) -> Result<Self, String> {
+        let port = reservation.port;
         let route = Self {
             socket,
             target,
             port,
         };
+        drop(reservation);
         route.control("forward")?;
         Ok(route)
     }
@@ -101,8 +138,29 @@ impl Route {
         let _ = self.control("cancel");
     }
 
+    fn listener(&self) -> &'static str {
+        match self.target.host.as_str() {
+            "localhost" | "localhost." => "localhost",
+            "[::1]" => "[::1]",
+            _ => "127.0.0.1",
+        }
+    }
+
+    fn accepts(&self, url: &Url) -> bool {
+        url.port_or_known_default() == Some(self.port)
+            && (url.host_str() == Some(self.listener())
+                || (self.listener() == "localhost" && url.host_str() == Some("127.0.0.1")))
+    }
+
     fn address(&self, mut url: Url) -> String {
-        url.set_host(Some("127.0.0.1")).expect("loopback");
+        // Keep the hostname for TLS. A localhost development certificate
+        // normally does not cover 127.0.0.1. WebKit still verifies it.
+        let host = if url.scheme() == "https" || self.listener() == "[::1]" {
+            self.listener()
+        } else {
+            "127.0.0.1"
+        };
+        url.set_host(Some(host)).expect("loopback");
         url.set_port(Some(self.port)).expect("web URL");
         url.into()
     }
@@ -141,19 +199,22 @@ impl Tunnel {
     }
 
     pub fn cancel(&mut self) {
-        // A pending request may have acquired a listener just before the
-        // user pressed Stop. Drain its reply away from the UI thread.
-        if let Some(pending) = self.pending.take() {
-            std::thread::spawn(move || {
-                if let Ok(Ok(route)) = pending.recv() {
-                    route.cancel();
-                }
-            });
+        // Other tabs still hold the list of reserved addresses. Don't
+        // leave a hole in it if this tab goes away during a forward.
+        if let Some(pending) = &mut self.pending {
+            pending.cancelled = true;
         }
     }
 
     pub fn close(&mut self) {
-        self.cancel();
+        if let Some(pending) = self.pending.take() {
+            std::thread::spawn(move || {
+                if let Ok(Ok(route)) = pending.result.recv() {
+                    route.cancel();
+                }
+            });
+        }
+        self.spare.clear();
         let routes = std::mem::take(&mut self.routes);
         if !routes.is_empty() {
             std::thread::spawn(move || {
@@ -165,23 +226,50 @@ impl Tunnel {
     }
 
     pub fn ports(&self) -> String {
-        self.routes
+        let mut listeners = self
+            .routes
             .iter()
-            .map(|r| r.port.to_string())
+            .map(|r| r.port)
+            .chain(self.spare.iter().map(|r| r.port))
+            .chain(self.pending.iter().map(|p| p.port))
+            .collect::<Vec<_>>();
+        listeners.sort_unstable();
+        listeners
+            .into_iter()
+            .flat_map(|port| {
+                ["localhost", "127.0.0.1", "[::1]"].map(|host| format!("{host}:{port}"))
+            })
             .collect::<Vec<_>>()
             .join(",")
     }
 
     pub fn original(&self, address: &str) -> String {
         if let Ok(mut url) = Url::parse(address)
-            && url.host_str() == Some("127.0.0.1")
-            && let Some(route) = self.routes.iter().find(|r| Some(r.port) == url.port())
+            && let Some(route) = self.routes.iter().find(|r| r.accepts(&url))
         {
             let _ = url.set_host(Some(&route.target.host));
             let _ = url.set_port(Some(route.target.port));
             return url.into();
         }
         address.into()
+    }
+
+    /// Only a document already loaded through this SSH connection may
+    /// ask for another loopback origin. No path, headers or body enter SSH
+    /// control commands. WebKit still makes the request and enforces CORS.
+    pub fn resource(&mut self, source: &str, origin: &str) -> Result<Option<String>, String> {
+        let from = Url::parse(source).map_err(|_| "No source for the request.")?;
+        let url = Url::parse(origin).map_err(|_| "Invalid preview address.")?;
+        if !self.routes.iter().any(|r| r.accepts(&from))
+            || !matches!(from.scheme(), "http" | "https")
+            || !matches!(url.scheme(), "http" | "https")
+            || url.origin().ascii_serialization() != origin
+            || url.port() == Some(0)
+            || Destination::local(&url).is_none()
+        {
+            return Err("Only a forwarded preview can request a loopback port.".into());
+        }
+        self.poll(origin)
     }
 
     /// Called while an address is pending. WebKit never sees a remote
@@ -192,22 +280,32 @@ impl Tunnel {
             return Ok(Some(address.into()));
         };
         if let Some(pending) = &self.pending {
-            match pending.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    self.routes.push(result?);
-                }
+            let result = match pending.result.try_recv() {
+                Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return Ok(None),
-                Err(_) => {
-                    self.pending = None;
-                    return Err("SSH stopped before it could forward the port.".into());
+                Err(_) => Err("SSH stopped before it could forward the port.".into()),
+            };
+            let port = pending.port;
+            let cancelled = pending.cancelled;
+            self.pending = None;
+            match result {
+                // A forward belongs to the workspace even if the initiating
+                // tab went away. A later request reuses the established port.
+                Ok(route) => self.routes.push(route),
+                Err(error) => {
+                    if let Ok(guard) = Reservation::bind(port) {
+                        self.spare.push(guard);
+                    }
+                    if !cancelled {
+                        return Err(error);
+                    }
                 }
             }
         }
         if let Some(route) = self.routes.iter().find(|r| r.target == target) {
             return Ok(Some(route.address(url)));
         }
-        if self.routes.len() >= 16 {
+        if self.routes.len() >= MAX_ROUTES {
             return Err("Close and reopen the browser to release its 16 forwarded ports.".into());
         }
         let socket = self
@@ -217,10 +315,25 @@ impl Tunnel {
             .map(|p| p.join("master"))
             .filter(|p| p.exists())
             .ok_or("The SSH connection cannot forward ports. Reconnect this workspace.")?;
+        if self.routes.is_empty() && self.spare.is_empty() {
+            self.spare = (0..MAX_ROUTES)
+                .filter_map(|_| Reservation::bind(0).ok())
+                .collect();
+        }
+        let reservation = self
+            .spare
+            .pop()
+            .ok_or("Could not reserve a local preview port.")?;
         let (send, receive) = mpsc::channel();
-        self.pending = Some(receive);
+        self.pending = Some(Pending {
+            port: reservation.port,
+            result: receive,
+            cancelled: false,
+        });
         std::thread::spawn(move || {
-            if let Err(mpsc::SendError(Ok(route))) = send.send(Route::forward(socket, target)) {
+            if let Err(mpsc::SendError(Ok(route))) =
+                send.send(Route::forward(socket, target, reservation))
+            {
                 route.cancel();
             }
         });
@@ -229,7 +342,7 @@ impl Tunnel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     #[test]
     fn only_the_forwarded_origin_is_mapped_back_for_comments() {
@@ -251,6 +364,71 @@ mod tests {
         assert_eq!(tunnel.original(&mapped), url);
         for other in ["http://127.0.0.1:55002/", "https://example.test:55001/"] {
             assert_eq!(tunnel.original(other), other);
+        }
+    }
+
+    #[test]
+    fn a_reserved_address_is_exclusive_until_the_last_tab_closes() {
+        let reservation = Reservation::bind(0).unwrap();
+        let port = reservation.port;
+        let mut tunnel = Tunnel::default();
+        tunnel.spare.push(reservation);
+        assert!(Reservation::bind(port).is_err());
+        assert!(
+            tunnel
+                .resource(&format!("http://127.0.0.1:{port}"), "http://localhost:3000")
+                .is_err()
+        );
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        tunnel.close();
+        assert!(Reservation::bind(port).is_ok());
+    }
+
+    pub(crate) fn check_preview_origins() {
+        let mut tunnel = Tunnel::default();
+        for (origin, port) in [
+            ("http://127.0.0.1:8080", 55301),
+            ("https://localhost:3443", 55302),
+        ] {
+            tunnel.routes.push(Route {
+                socket: PathBuf::new(),
+                target: Destination::local(&Url::parse(origin).unwrap()).unwrap(),
+                port,
+            });
+        }
+        let source = "http://127.0.0.1:55301/app";
+        let api = "https://localhost:3443";
+        let tls = tunnel.resource(source, api).unwrap().unwrap();
+        assert_eq!(tls, "https://localhost:55302/");
+        assert_eq!(
+            tunnel.original(&format!("{tls}query?q=1")),
+            "https://localhost:3443/query?q=1"
+        );
+        assert_eq!(
+            tunnel
+                .resource(&tls, "http://127.0.0.1:8080")
+                .unwrap()
+                .unwrap(),
+            "http://127.0.0.1:55301/"
+        );
+        let ports = tunnel.ports();
+        assert!(ports.contains("localhost:55302"));
+        assert!(!ports.contains("localhost:55303"));
+        for page in [
+            "https://example.test:55301/",
+            "http://localhost:55301/",
+            "http://127.0.0.1:55303/",
+        ] {
+            assert!(tunnel.resource(page, api).is_err());
+        }
+        for other in [
+            "https://example.test",
+            "https://localhost:3443/query",
+            "https://user@localhost:3443",
+            "ftp://localhost",
+            "https://localhost:0",
+        ] {
+            assert!(tunnel.resource(source, other).is_err());
         }
     }
 

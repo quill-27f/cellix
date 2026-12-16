@@ -163,7 +163,7 @@ case $task in
   browser)
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
-    harness/guard.sh --gpu --label browser -- python3 -I harness/live/browser.py || exit $?
+    harness/guard.sh --gpu --label browser -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser.py || exit $?
     harness/guard.sh --gpu --label browser-flow -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_flow.py ;;
   scenes)
     # Desktop's scenes, each a window of its own that eframe pictures and closes: real

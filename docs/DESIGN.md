@@ -6837,8 +6837,21 @@ it for a loopback-only forward for each requested port and waits for an
 answer before opening the page. A failed forward leaves the address and a
 reason in the pane. Closing the last tab releases the ports. A new connection
 gets new forwards. The address, comments and evidence keep the original
-URL. Relative links use the same tunnel. An absolute URL in a page script
-that names a different port needs its own forward.
+URL. Relative links use the same tunnel. On macOS an SSH preview can also
+reach an absolute loopback URL on a second port through fetch, XHR, WebSocket
+or EventSource. Only the main document of a forwarded preview may request
+a new loopback origin. The page sends that origin alone to Desktop. WebKit
+makes the request, applies CORS and checks the certificate. HTTPS keeps
+localhost as the host so a certificate for localhost can be used. The Mac
+must trust its issuer. No workspace can turn off those checks.
+
+A WebKit content rule blocks unforwarded loopback loads, including static
+resources outside the script bridge. The web process applies new rules only
+after the current script yields. To support a synchronous WebSocket or XHR
+constructor, Desktop reserves up to 16 local port numbers on IPv4 and IPv6
+before loading a preview. Reservations bind without listening. SSH takes
+over a reservation when a request needs it. Stopping a load keeps shared
+routes available to other tabs. Closing the last tab releases them all.
 
 Comment and Inspect element read one selection in WebKit’s isolated script
 world. A numbered pin and an editable card sit over a private snapshot of
