@@ -8,6 +8,7 @@ pub(crate) mod fixture;
 mod forward;
 mod inspect;
 mod mac;
+pub(crate) mod market;
 #[cfg(any(test, not(feature = "visual")))]
 pub(crate) mod migration;
 pub(crate) mod remote;
@@ -109,6 +110,7 @@ pub struct Browser {
     open: bool,
     expanded: bool,
     options: bool,
+    extensions: market::Panel,
     closing: bool,
     taken: bool,
     pub(super) reduce_motion: bool,
@@ -240,6 +242,10 @@ impl Browser {
             self.activity = "· opened a tab".into();
         }
         self.options = scene == "browser-options";
+        if scene.starts_with("browser-extensions") {
+            self.driver = None;
+            self.extensions.sample(scene.contains("review"));
+        }
         self.error_sample = scene == "browser-error";
         if self.error_sample {
             self.address = "http://127.0.0.1:1/".into();
@@ -597,7 +603,7 @@ impl Browser {
             }
         }
         let mut toolbar = row(pane, title.bottom());
-        toolbar.set_height(30.);
+        toolbar.set_height(36.);
         if self.driver.is_some()
             && !self.asking()
             && ui.input(|i| {
@@ -639,6 +645,19 @@ impl Browser {
                 }
             }
             ui.ctx().request_repaint_after(Duration::from_millis(100));
+            self.web = Some(web);
+            return width;
+        }
+        if self.profile.is_empty() && self.extensions.show(&mut ui, &mut page, &state.url, &web) {
+            #[cfg(feature = "visual")]
+            if self.sample {
+                if start_sample {
+                    web.place(ui.ctx(), page, 7.);
+                }
+                if self.preview.is_some() {
+                    crate::visual::browser_capture(ui.ctx());
+                }
+            }
             self.web = Some(web);
             return width;
         }

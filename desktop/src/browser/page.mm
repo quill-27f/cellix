@@ -230,7 +230,15 @@ class Tab final : public CefClient,
       if (!hold->closing) callback(response);
     });
   }
+#ifdef CELLIX_VISUAL
+  bool storeScript = false;
+#endif
   void OnDevToolsEvent(Browser, const CefString &method, const void *bytes, size_t size) override {
+#ifdef CELLIX_VISUAL
+    if (method == "Debugger.scriptParsed" &&
+        [Object(bytes,size)[@"url"] isEqual:@"chrome-extension://cbjddaobmdfhbfgdgjocbhklpmclcboe/content.js"])
+      storeScript = true;
+#endif
     if (channel && channel->events && channel->events.count < 1024 && size < 65536 &&
         (method == "Runtime.executionContextCreated" || method == "Runtime.consoleAPICalled")) {
       [channel->events addObject:@{@"method" : Text(method), @"params" : Object(bytes, size) ?: @{}}];
@@ -1367,6 +1375,20 @@ extern "C" bool cellix_page_test_observation(bool start) {
 }
 
 // Test-only window with the same child NSView used in a real workspace.
+extern "C" void cellix_page_test_reject_cookies(Tab *p) {
+  auto frame = p->browser->GetMainFrame();
+  if (!frame || !frame->GetURL().ToString().starts_with("https://consent.google.com/")) return;
+  frame->ExecuteJavaScript(R"JS(
+    Array.from(document.querySelectorAll("button")).find(b => b.innerText.trim() === "Reject all")?.click();
+  )JS", frame->GetURL(), 0);
+}
+extern "C" bool cellix_page_test_extension(Tab *p, bool start) {
+  if (start) {
+    p->storeScript = false;
+    p->Request(@"Debugger.enable", @{}, nil);
+  }
+  return p->storeScript;
+}
 extern "C" void cellix_page_test_place(Tab *p) {
   @autoreleasepool {
     [NSApp finishLaunching];

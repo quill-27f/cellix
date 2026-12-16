@@ -4847,3 +4847,9 @@ given out, which Doing then lists one after the other.
 
 - Desktop has its own Cargo workspace. Its separate Clippy run caught ten Mac warnings that the workspace gate missed. Running the new command in Linux CI also found two unused Mac quit hooks, now built only on macOS and in tests. The desktop step now checks all targets with cli-smoke and treats warnings as errors before running the tests.
 - Fixed the warnings without suppressions. The standalone Mac check passes. This changes no controls or test expectations. Next is Chrome Web Store installation for #117.
+
+## 2026-12-17 · Install and update Chrome Web Store extensions (#117, 0.39.0)
+
+- Local Desktop offers Install on a Store item and accepts pasted links. It verifies both CRX3 signatures, checks the ID, bounds extraction and shows required and optional access before loading a Manifest V3 folder. Startup and daily checks offer reviewed updates. A failed load restores the previous directory.
+- The first live install stalled because CEF handed back different wrappers for the same manager. Checking browser identity fixes it. Removal forwards the person's click and waits for Chromium's confirmation and result. The public test in harness/x browser-store used a disposable Mac profile, rejected optional cookies, installed Word Counter 2.4 both ways, saw Chromium load its content script, updated a controlled 0.1 predecessor with the verified package and removed it.
+- Tests cover tampering, traversal, signer identity, Manifest V2 refusal, permission review, downgrade refusal and rollback. The live test advanced the next check time. It did not wait a full day or fetch a historical release. The toolbar actions, popovers and per-machine extensions are next.

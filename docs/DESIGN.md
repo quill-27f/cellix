@@ -6870,12 +6870,22 @@ count. Secondary-click Back or Forward to choose a history entry. Shift
 Reload bypasses the cache. Cmd+P prints from the page. A download waits
 for the person to choose a destination.
 
-Browser options › Extensions opens Chromium’s manager in a separate
-window. In Developer mode, Load unpacked lets the person choose a trusted
-local extension folder. Reload affected pages after enabling or disabling
-an extension. The manager has no agent controls. Only local tabs share
-these extensions. The embedded pane has no Chrome extension toolbar, and
-the Web Store requires Google Chrome for installation.
+The Extensions button in the local browser opens the Web Store manager.
+Paste an item link or choose Install on the item page. Desktop downloads
+the CRX3 using the item ID, verifies the developer and Store publisher
+signatures and checks that the signer matches the ID. It stages the
+verified archive in a private folder and lists site access, content script
+matches and optional permissions before asking the person to install it.
+The unpacked Manifest V3 extension keeps its signed key and a stable
+folder under the local Chromium profile. Only the person can approve it.
+No browser action available to agents can approve an installation.
+
+Desktop checks for updates on launch and daily. Review update shows
+the new permissions. Desktop keeps the previous version until Chromium
+confirms the ID, version and enabled state. Remove also asks for
+confirmation in Chromium. Browser options › Extensions opens Chromium’s
+own manager for enabling, disabling or loading a trusted local folder in
+Developer mode. Reload affected pages after changing extensions.
 
 Local tabs use Chromium’s persistent default profile. Desktop leaves out
 the spare renderer and built-in background apps. A user extension’s service
