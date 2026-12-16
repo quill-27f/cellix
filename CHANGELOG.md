@@ -2,6 +2,11 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.38.3] - 2026-12-16
+
+### Fixed
+- **The terminal's browser no longer fails silently.** When it can't start, its tab stays with the reason and a way forward: **Install** when terminal-browser is missing or too old, **Retry**, or **Open in Desktop** to show the page in Cellix Desktop's browser. A broken terminal-browser launcher shows macOS's own message instead of an internal error, and a fresh launch opens the page you asked for.
+
 ## [0.38.2] - 2026-12-16
 
 ### Added

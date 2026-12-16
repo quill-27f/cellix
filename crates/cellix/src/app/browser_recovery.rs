@@ -127,27 +127,27 @@ impl App {
                 if let Some(view) = self.desktop_for_browser() {
                     self.with_view(view, |app| app.view.page_request = Some((address, None)));
                     self.say("Page sent to this workspace in Cellix Desktop");
-                    return;
-                }
-                #[cfg(target_os = "macos")]
-                if !self.view.over_ssh && self.desktop_browser_launch.is_none() {
-                    let folder = self.workspace.root().to_path_buf();
-                    let (send, receive) = crate::wake::channel();
-                    self.desktop_browser_launch = Some(receive);
-                    self.say("Opening Cellix Desktop…");
-                    std::thread::spawn(move || {
-                        use std::process::{Command, Stdio};
-                        let ok = Command::new("/usr/bin/open")
-                            .args(["-n", "-b", "com.quill27f.cellix", "--args", "--browser"])
-                            .arg(folder)
-                            .arg(address)
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .status()
-                            .is_ok_and(|s| s.success());
-                        let _ = send.send(ok);
-                    });
+                } else {
+                    #[cfg(target_os = "macos")]
+                    if !self.view.over_ssh && self.desktop_browser_launch.is_none() {
+                        let folder = self.workspace.root().to_path_buf();
+                        let (send, receive) = crate::wake::channel();
+                        self.desktop_browser_launch = Some(receive);
+                        self.say("Opening Cellix Desktop…");
+                        std::thread::spawn(move || {
+                            use std::process::{Command, Stdio};
+                            let ok = Command::new("/usr/bin/open")
+                                .args(["-n", "-b", "com.quill27f.cellix", "--args", "--browser"])
+                                .arg(folder)
+                                .arg(address)
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status()
+                                .is_ok_and(|s| s.success());
+                            let _ = send.send(ok);
+                        });
+                    }
                 }
             }
         }

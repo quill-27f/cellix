@@ -4673,3 +4673,9 @@ given out, which Doing then lists one after the other.
 - The globe now keeps the tab, diagnostic and original page if the launcher is absent or fails, even after a splash. A missing interpreter on macOS produced a Rust assertion in the PTY child. Running the launcher through env keeps its process identity and reports the OS error. Install and Retry reuse the original target. A locked profile or busy port gets a specific suggestion.
 - Open in Desktop sends the page to an attached native window. A local Mac can also start a fresh Desktop window without replacing the main window’s saved tabs. The real WebKit check received the original path and query. The installer check uses an offline stand-in.
 - The toolbar PTY tests passed locally and in process mode on macOS, as did real terminal-browser with a mock keychain. Twelve terminal scenes passed air. One Desktop capture timed out under concurrent release builds. All three passed on rerun at the original limits. The packaged Launch Services route, live installer, personal keychain and physical input remain unverified. Next are the release checks against 0.38.2.
+
+## 2026-12-16 · Release 0.38.3: the terminal browser's startup recovery (#98)
+
+- Merged `codex-server` at 0a1d9670 (verified twice at 1871/1871, Linux suites, real terminal-browser in both modes) and bumped to 0.38.3.
+- Perf against 0.38.2: visible scroll p95 11.3 → 12.1 ms (+7%, resampled interval −0.13 to +1.27, frame arrival itself 9.8 → 9.5); every other case level or faster.
+- Unverified: the packaged Launch Services route to Desktop, a live install, the person's keychain, SSH hand-off and Linux's GUI.
