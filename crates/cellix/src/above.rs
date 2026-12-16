@@ -1680,11 +1680,10 @@ fn chooser(ink: &mut Ink, (x, r): (f32, u16), layer: &Layer, rows: &[Listed]) {
                 grid.panel(band, 18, Some(theme.popup_hover), None);
             }
             if picked {
-                grid.glyph(
-                    f32::from(left) + 0.6,
+                grid.glyph_in(
+                    (f32::from(left) + 0.6, left + 1),
                     y,
-                    Icon::Check,
-                    theme.accent,
+                    (Icon::Check, theme.accent),
                     "✓",
                     style,
                 );

@@ -168,6 +168,7 @@ fn the_agents_question_replaces_the_waiting_mark_from_its_rejoined_tab() {
     assert_eq!(bell_says(&app), "1");
     let key = format!("ask:tab:{}", app.dock.sessions[tab].tab_key());
     assert!(app.inbox.has(&key));
+    assert_eq!(app.inbox.take_fresh().len(), 1);
     app.serve(Request::Agent(news(
         "s1",
         "Claude Code",
@@ -178,4 +179,46 @@ fn the_agents_question_replaces_the_waiting_mark_from_its_rejoined_tab() {
     assert_eq!(bell_says(&app), "1", "{:?}", app.inbox.items);
     assert!(!app.inbox.has(&key));
     assert!(app.inbox.has("ask:s1"));
+    assert!(
+        app.inbox.take_fresh().is_empty(),
+        "the details replace the generic ask silently"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_dead_agent_does_not_send_a_second_notification_from_its_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    let tab = app.tab_for("Claude Code", "s1");
+    let event = news(
+        "s1",
+        "Claude Code",
+        AgentState::NeedsYou,
+        "Run the command?",
+    );
+    app.serve(Request::Agent(event.clone()));
+    app.poll();
+    assert_eq!(bell_says(&app), "1");
+    assert_eq!(app.inbox.take_fresh().len(), 1);
+    app.serve(Request::Agent(event));
+    app.poll();
+    assert!(
+        app.inbox.take_fresh().is_empty(),
+        "a repeated hook describes the same question"
+    );
+    app.agents
+        .running
+        .iter_mut()
+        .find(|a| a.session == "s1")
+        .unwrap()
+        .pid = Some(u32::MAX);
+    app.tick();
+    app.poll();
+    assert!(
+        app.inbox.take_fresh().is_empty(),
+        "a stale mark must not revive the question"
+    );
+    assert_eq!(app.needing_you(), 0);
+    assert!(!app.dock.sessions[tab].exited);
 }

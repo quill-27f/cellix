@@ -228,6 +228,7 @@ impl CellixView {
             motion: Some(self.settings.motion),
             smooth: Some(self.settings.smooth),
             cursor_blink: Some(self.settings.cursor_blink),
+            notify: None,
             keyboard: None,
             rows_tall: layout.cell.row as f32 / layout.cell.line as f32,
             tier: Tier::Desktop,
@@ -400,7 +401,12 @@ impl CellixView {
                 ServerMsg::Notify { title, body, .. } => {
                     self.heard.push(Heard::Notify { title, body })
                 }
-                ServerMsg::Summary(summary) => self.summary = Some(summary),
+                ServerMsg::Summary(mut summary) => {
+                    if let Some(prior) = &self.summary {
+                        summary.carry_announcements(prior);
+                    }
+                    self.summary = Some(summary);
+                }
                 ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),
                 ServerMsg::Display(change) => self.settle(change),
                 ServerMsg::Bye { reason } => self.heard.push(Heard::Bye(reason)),

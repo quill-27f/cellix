@@ -149,6 +149,9 @@ pub struct Display {
     pub interface_size: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_blink: Option<bool>,
+    /// A terminal supplies its own system notification preference on attach (1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyboard: Option<Keyboard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,6 +184,7 @@ impl Default for Display {
             interface_size: 100,
             smooth: None,
             cursor_blink: None,
+            notify: None,
             keyboard: None,
             motion: None,
             font: None,
@@ -644,6 +648,8 @@ pub struct ViewFacts {
 /// A display setting changed in the workspace, for the client to act on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DisplayChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyboard: Option<Keyboard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

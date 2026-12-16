@@ -1251,27 +1251,31 @@ impl Display {
 
     /// The harness reads both the terminal's text and the positions of its pixels.
     fn write_screen(&self, path: &Path, grid: &Grid, foot: &[usize]) {
+        // Readers also consult geometry between frames. A truncated
+        // sidecar would briefly send clicks in physical terminal cells.
+        let publish = |out: &Path, contents: String| {
+            let fresh = path.with_extension("new");
+            if std::fs::write(&fresh, contents).is_ok() {
+                let _ = std::fs::rename(&fresh, out);
+            }
+        };
         // Where its rows stand first, so whoever reads the text can press on what
         // it says: only where rows are Cellix's own, and can stand off their places.
         if let Some(row) = self.row() {
             let middles = row_middles(grid.height(), row, foot);
-            let _ = std::fs::write(path.with_extension("rows"), middles);
+            publish(&path.with_extension("rows"), middles);
         }
         // And how wide a column is, where it isn't the terminal's.
         let cols = path.with_extension("cols");
         match self.col() {
             Some(col) => {
-                let _ = std::fs::write(cols, col.to_string());
+                publish(&cols, col.to_string());
             }
             None => {
                 let _ = std::fs::remove_file(cols);
             }
         }
-        // Whole or not at all: it's read while Cellix writes.
-        let fresh = path.with_extension("new");
-        if std::fs::write(&fresh, grid.text()).is_ok() {
-            let _ = std::fs::rename(&fresh, path);
-        }
+        publish(path, grid.text());
         // The words painted in pixels, a run a line with where its left and its
         // middle are in cells: a proportional word's letters don't all land in
         // the cells the text above reads, and a harness looking for a page's
@@ -1291,10 +1295,7 @@ impl Display {
                 _ => None,
             })
             .collect();
-        let fresh = path.with_extension("paint.new");
-        if std::fs::write(&fresh, painted).is_ok() {
-            let _ = std::fs::rename(&fresh, path.with_extension("paint"));
-        }
+        publish(&path.with_extension("paint"), painted);
     }
 
     fn detect(setting: Option<&str>, smooth: bool, rows: f32, size: u16) -> io::Result<Self> {
@@ -1508,6 +1509,7 @@ impl Display {
             interface_size: self.size,
             smooth: None,
             cursor_blink: None,
+            notify: None,
             keyboard: None,
             motion: None,
             font: Some(self.font.clone()),
@@ -1692,7 +1694,12 @@ struct DesktopInbox {
 }
 
 impl DesktopInbox {
-    fn sync(&mut self, out: &mut impl Write, items: &[crate::inbox::Waiting]) -> io::Result<()> {
+    fn sync(
+        &mut self,
+        out: &mut impl Write,
+        items: &[crate::inbox::Waiting],
+        announce: Option<&[String]>,
+    ) -> io::Result<()> {
         use std::hash::{Hash, Hasher};
         let items = &items[items.len().saturating_sub(100)..];
         if self.previous.as_deref() == Some(items) {
@@ -1701,9 +1708,9 @@ impl DesktopInbox {
         let now = Instant::now();
         let rows: Vec<_>=items.iter().map(|item|{
             let mut id=std::collections::hash_map::DefaultHasher::new();
-            (&item.key,item.since).hash(&mut id);
+            item.key.hash(&mut id);
             let title:String=item.title.chars().filter(|c|!c.is_control()).take(160).collect();
-            serde_json::json!({"id":format!("{:016x}",id.finish()),"title":title,"kind":format!("{:?}",item.kind),"needs":item.kind.needs_you(),"age":now.saturating_duration_since(item.since).as_secs()})
+            serde_json::json!({"id":format!("{:016x}",id.finish()),"title":title,"kind":format!("{:?}",item.kind),"needs":item.kind.needs_you(),"announce":announce.map(|keys| keys.contains(&item.key)),"age":now.saturating_duration_since(item.since).as_secs()})
         }).collect();
         write!(
             out,
@@ -1729,11 +1736,13 @@ fn desktop_inbox_updates_and_clears_without_repeating_prompts() {
         detail: "secret-body".into(),
         since: Instant::now(),
     };
-    inbox.sync(&mut bytes, std::slice::from_ref(&item)).unwrap();
+    inbox
+        .sync(&mut bytes, std::slice::from_ref(&item), None)
+        .unwrap();
     let first = bytes.clone();
-    inbox.sync(&mut bytes, &[item]).unwrap();
+    inbox.sync(&mut bytes, &[item], None).unwrap();
     assert_eq!(bytes, first);
-    inbox.sync(&mut bytes, &[]).unwrap();
+    inbox.sync(&mut bytes, &[], None).unwrap();
     let wire = String::from_utf8(bytes).unwrap();
     assert!(
         wire.contains("Codex asks") && wire.contains("\"needs\":true") && wire.contains("inbox;[]")
@@ -2755,7 +2764,11 @@ pub fn run(options: Options) -> io::Result<()> {
             if desktop && desktop_ready.is_none() {
                 desktop_quit.sync(&mut out, &mut spaces)?;
                 if !spaces.list.is_empty() {
-                    desktop_inbox.sync(&mut out, spaces.space().inbox_items())?;
+                    desktop_inbox.sync(
+                        &mut out,
+                        spaces.space().inbox_items(),
+                        spaces.space().announcements(),
+                    )?;
                     if spaces.space_mut().take_desktop_settings() {
                         write!(out, "\x1b]777;cellix;1;settings\x1b\\")?;
                         out.flush()?;

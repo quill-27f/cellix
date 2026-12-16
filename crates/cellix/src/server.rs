@@ -121,6 +121,9 @@ struct Client {
     echo: bool,
     last_frame: Option<Instant>,
     summary: Option<Summary>,
+    last_input: u64,
+    /// Which new inbox rows this client may announce on its next snapshot.
+    announce: Vec<String>,
     summary_at: Option<Instant>,
     disconnected: bool,
     pointer: Option<Pointer>,
@@ -152,6 +155,7 @@ pub struct Core {
     runtime: String,
     greetings: Vec<Greeting>,
     clients: Vec<Client>,
+    input_order: u64,
     /// The broker also counts legacy windows attached without the view protocol.
     showing: Option<std::sync::Arc<std::sync::Mutex<cellix_agent::route::Showing>>>,
     tick_at: Instant,
@@ -193,6 +197,7 @@ impl Core {
             runtime: runtime.unwrap_or_else(new_runtime),
             greetings: Vec::new(),
             clients: Vec::new(),
+            input_order: 0,
             showing: None,
             tick_at: Instant::now() + TICK,
             behind: false,
@@ -507,6 +512,8 @@ impl Core {
             echo: true,
             last_frame: None,
             summary: None,
+            last_input: 0,
+            announce: Vec::new(),
             summary_at: None,
             disconnected: false,
             pointer: None,
@@ -572,6 +579,45 @@ impl Core {
     }
 
     fn take(&mut self, index: usize, msg: ClientMsg) {
+        // Focus changes, hover, heartbeat and frame acknowledgements are
+        // not evidence of where the person is working.
+        let acted = match &msg {
+            ClientMsg::Input(cellix_wire::Input::Mouse {
+                kind: cellix_wire::MouseKind::Move,
+                ..
+            }) => false,
+            ClientMsg::Input(_) | ClientMsg::Paste(_) | ClientMsg::Drop { .. } => true,
+            ClientMsg::Command(command) => matches!(
+                command,
+                WireCommand::Shortcut(_)
+                    | WireCommand::Run(_)
+                    | WireCommand::OpenFile(_)
+                    | WireCommand::OpenSettings(_)
+                    | WireCommand::Attend(_)
+                    | WireCommand::Dismiss(_)
+                    | WireCommand::Answer { .. }
+                    | WireCommand::ShowAgent { .. }
+                    | WireCommand::StartAgent(_)
+                    | WireCommand::ElementComment { .. }
+                    | WireCommand::BrowserTaken(true)
+                    | WireCommand::LookAtAgent(_)
+                    | WireCommand::ReviveAll
+                    | WireCommand::OpenProjectCompass(_)
+                    | WireCommand::ScheduleBrief { .. }
+                    | WireCommand::SetBranch(_)
+                    | WireCommand::OpenWorkspace
+                    | WireCommand::CloseWorkspace
+                    | WireCommand::SetupProjectHarness
+                    | WireCommand::AdoptProjectHarness
+                    | WireCommand::ManageProjectHarness
+                    | WireCommand::ClearFinished
+            ),
+            _ => false,
+        };
+        if acted {
+            self.input_order += 1;
+            self.clients[index].last_input = self.input_order;
+        }
         let view = self.clients[index].view;
         match msg {
             ClientMsg::Hello(_) | ClientMsg::Unknown => return,
@@ -940,14 +986,12 @@ impl Core {
         }
     }
 
-    /// News for the person while no client's window is in front: every client hears it and
-    /// shows it as its own system does.
+    /// Deliver once to the last window to act. A newly attached but idle
+    /// window is a fallback. Only the chosen client's focus and local
+    /// preference matter, including when another machine is left unlocked.
     fn notify(&mut self) {
         let fresh = self.app.inbox.take_fresh();
-        if fresh.is_empty() || self.app.settings.notify == Some(false) {
-            return;
-        }
-        if self.clients.iter().any(|c| c.focused) {
+        if fresh.is_empty() {
             return;
         }
         let title = self
@@ -965,8 +1009,26 @@ impl Core {
                     NotifyKind::News
                 },
             };
-            for client in &mut self.clients {
-                client.send(&msg);
+            while let Some(client) = self
+                .clients
+                .iter_mut()
+                .filter(|c| !c.disconnected && !c.conn.closed())
+                .max_by_key(|c| c.last_input)
+            {
+                if client.focused {
+                    break;
+                }
+                if client.send(&msg) {
+                    // Terminal windows consume Notify. Desktop (including
+                    // the embedded PTY) coalesces the matching inbox rows.
+                    if !client.announce.contains(&item.key) {
+                        if client.announce.len() >= 100 {
+                            client.announce.remove(0);
+                        }
+                        client.announce.push(item.key);
+                    }
+                    break;
+                }
             }
         }
     }
@@ -1053,7 +1115,7 @@ impl Core {
                 if let Some(at) = client.summary_at {
                     let mut previous = app.summary_at(at);
                     previous.quit.result = client.quit;
-                    if client.summary.as_ref() == Some(&previous) {
+                    if client.announce.is_empty() && client.summary.as_ref() == Some(&previous) {
                         return None;
                     }
                 }
@@ -1061,9 +1123,12 @@ impl Core {
                 own.quit.result = client.quit;
                 Some(own)
             });
-            if let Some(summary) = update {
-                client.send(&ServerMsg::Summary(summary.clone()));
-                client.summary = Some(summary);
+            if let Some(mut summary) = update {
+                // Delivery is an effect, excluded from snapshot equality so
+                // consuming it never schedules another wake or summary.
+                client.summary = Some(summary.clone());
+                summary.announce = Some(std::mem::take(&mut client.announce));
+                client.send(&ServerMsg::Summary(summary));
                 client.summary_at = Some(now);
             }
         }

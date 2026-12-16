@@ -57,6 +57,7 @@ fn main() -> eframe::Result {
             .with_icon(app_icon())
             .with_inner_size(if cfg!(feature = "visual") {
                 match std::env::args().nth(1).as_deref() {
+                    Some("--visual=settings-notifications") => [1024., 880.],
                     Some("--visual=launcher" | "--visual=profile") => [938., 760.],
                     Some("--visual=local-agents" | "--visual=guest-editors") => [1480., 920.],
                     _ => [1024., 640.],

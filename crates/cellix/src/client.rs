@@ -263,6 +263,14 @@ impl Space {
         }
     }
 
+    /// Keys the embedded Desktop window may announce from this snapshot.
+    pub fn announcements(&self) -> Option<&[String]> {
+        match self {
+            Self::Remote(remote) => remote.summary.announce.as_deref(),
+            Self::Local(_) => None,
+        }
+    }
+
     /// What waits in this workspace.
     pub fn inbox_items(&self) -> &[Waiting] {
         match self {
@@ -1843,6 +1851,10 @@ impl Remote {
                 }
             }
             ServerMsg::Display(change) => {
+                if let Some(on) = change.notify {
+                    self.save_window_setting("notify", on.into());
+                    self.settings.notify = Some(on);
+                }
                 if let Some(keys) = change.keyboard {
                     self.save_keyboard(keys);
                 }
@@ -1924,7 +1936,8 @@ impl Remote {
         }
     }
 
-    fn take_summary(&mut self, summary: wire::Summary) {
+    fn take_summary(&mut self, mut summary: wire::Summary) {
+        summary.carry_announcements(&self.summary);
         let now = Instant::now();
         self.inbox = (summary.inbox.iter())
             .filter_map(|item| waiting_in(item, now))
@@ -2262,6 +2275,7 @@ fn hello(
     runtime: Option<&str>,
     settings: &crate::settings::Settings,
 ) -> ClientMsg {
+    display.notify = Some(settings.notify.unwrap_or(true));
     display.keyboard = Some(wire::Keyboard {
         keybindings: settings.keybindings.clone(),
         keymap: settings.keymap.clone(),
@@ -2520,6 +2534,33 @@ mod tests {
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         assert!(!space.poll());
         (dir, server, space)
+    }
+
+    #[test]
+    fn a_terminal_applies_and_saves_notification_changes_on_its_own_machine() {
+        let home = tempfile::tempdir().unwrap();
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = Some(home.path().to_path_buf()));
+        let (dir, mut server, mut window) = terminal_link();
+        assert!(window.notifies());
+        server
+            .send(&ServerMsg::Display(wire::DisplayChange {
+                notify: Some(false),
+                ..Default::default()
+            }))
+            .unwrap();
+        window.poll();
+        assert!(!window.notifies());
+        let stored = crate::settings::Settings::load_with(
+            Some(&home.path().join(".config/cellix/settings.json")),
+            dir.path(),
+        );
+        assert_eq!(stored.notify, Some(false));
+        assert!(!dir.path().join(".cellix/settings.json").exists());
+        let ClientMsg::Hello(again) = hello(wire::Display::default(), None, &stored) else {
+            unreachable!()
+        };
+        assert_eq!(again.display.notify, Some(false));
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = None);
     }
 
     #[test]

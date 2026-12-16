@@ -140,6 +140,24 @@ impl Inbox {
         self.items.push(item);
     }
 
+    /// Repeated hooks and the details of a reattached tab's waiting mark
+    /// are still the same question. Refresh a queued notice in place.
+    pub fn note_question(&mut self, mut item: Waiting, tab: Option<&str>) {
+        if let Some(prior) = self
+            .items
+            .iter_mut()
+            .find(|row| row.key == item.key || Some(row.key.as_str()) == tab)
+        {
+            item.since = prior.since;
+            if let Some(queued) = self.fresh.iter_mut().find(|row| row.key == prior.key) {
+                *queued = item.clone();
+            }
+            *prior = item;
+        } else {
+            self.note(item);
+        }
+    }
+
     /// Takes away what's been dealt with, before it's told if it hasn't been yet.
     pub fn drop_key(&mut self, key: &str) {
         self.items.retain(|w| w.key != key);

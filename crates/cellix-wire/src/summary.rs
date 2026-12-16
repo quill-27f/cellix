@@ -153,6 +153,10 @@ pub struct Summary {
     pub tile: TileState,
     pub agents: Vec<AgentRow>,
     pub inbox: Vec<InboxItem>,
+    /// Keys this window may announce. Empty means mirror silently.
+    /// Older servers omit this and leave notification policy to Desktop. (1.10)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announce: Option<Vec<String>>,
     /// How many sessions stopped with the machine.
     pub stopped: u32,
     /// Whether the workspace asks a question every client shows (`App::asking`).
@@ -169,4 +173,22 @@ pub struct Summary {
     /// Whether the workspace has changes to review. (1.1)
     #[serde(default)]
     pub changes: bool,
+}
+
+impl Summary {
+    /// A client may drain several summaries in one poll. Preserve delivery
+    /// for rows that are still present until its inbox has seen them.
+    pub fn carry_announcements(&mut self, earlier: &Self) {
+        let (Some(next), Some(old)) = (&mut self.announce, &earlier.announce) else {
+            return;
+        };
+        for key in old {
+            if next.len() == 100 {
+                break;
+            }
+            if !next.contains(key) && self.inbox.iter().rev().take(100).any(|i| i.key == *key) {
+                next.push(key.clone());
+            }
+        }
+    }
 }

@@ -6719,6 +6719,11 @@ impl App {
         // An agent killed without a word is no longer asking anything.
         for session in self.agents.prune() {
             self.inbox.drop_key(&format!("ask:{session}"));
+            // The mark copied from the hook would otherwise look like a
+            // separate, newly arrived request from the surviving shell.
+            if let Some(tab) = self.agent_tab(&session) {
+                self.dock.sessions[tab].set_doing(crate::dock::Doing::Idle);
+            }
         }
         self.yield_to_hooks();
         self.keep_state();
@@ -19693,8 +19698,13 @@ impl App {
                     event.detail.clone()
                 };
                 let detail = event.agent.clone();
-                self.inbox
-                    .note(item(Waits::Permission, asking, title, detail));
+                let tab = self
+                    .tab_of(event)
+                    .map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
+                self.inbox.note_question(
+                    item(Waits::Permission, asking, title, detail),
+                    tab.as_deref(),
+                );
             }
             AgentState::Idle if event.detail == "Finished" => {
                 self.inbox.drop_key(&asking);
@@ -23124,7 +23134,11 @@ impl App {
             Control::Notify => {
                 let on = self.settings.notify == Some(false);
                 self.settings.notify = Some(on);
-                note = self.store_setting("notify", on.into());
+                if self.view.client_notify {
+                    self.view.notify_change = Some(on);
+                } else {
+                    note = self.store_setting("notify", on.into());
+                }
             }
             Control::Minimap => {
                 let on = self.settings.minimap == Some(false);

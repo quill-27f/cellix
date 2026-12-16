@@ -22,6 +22,59 @@ type Answers = Arc<Mutex<Vec<(Vec<u8>, Vec<u8>)>>>;
 /// debug build can take many seconds to start while it's scanned, with several starting at once.
 const WAIT: Duration = Duration::from_secs(if cfg!(windows) { 120 } else { 60 });
 
+/// Keep a synchronized update out of the readable screen until its final
+/// byte. A PTY read can stop halfway through either marker or a dialog.
+#[derive(Default)]
+struct Updates {
+    bytes: Vec<u8>,
+    scanned: usize,
+    inside: bool,
+}
+
+impl Updates {
+    fn feed(&mut self, parser: &mut vt100::Parser, part: &[u8]) {
+        const START: &[u8] = b"\x1b[?2026h";
+        const END: &[u8] = b"\x1b[?2026l";
+        self.bytes.extend_from_slice(part);
+        let mut ready = 0;
+        while self.scanned < self.bytes.len() {
+            let marker = if self.inside { END } else { START };
+            let rest = &self.bytes[self.scanned..];
+            if rest.starts_with(marker) {
+                self.inside = !self.inside;
+                self.scanned += marker.len();
+            } else if marker.starts_with(rest) {
+                break;
+            } else {
+                self.scanned += 1;
+            }
+            if !self.inside {
+                ready = self.scanned;
+            }
+        }
+        if ready > 0 {
+            parser.process(&self.bytes[..ready]);
+            self.bytes.drain(..ready);
+            self.scanned -= ready;
+        }
+    }
+}
+
+#[test]
+fn the_pty_exposes_the_quit_button_and_its_explanation_together() {
+    let mut updates = Updates::default();
+    let mut parser = vt100::Parser::new(4, 80, 0);
+    for byte in b"old\x1b[?2026h\rStop and Quit stops them now\r\n[Stop and Quit]\x1b[?2026" {
+        updates.feed(&mut parser, std::slice::from_ref(byte));
+    }
+    assert_eq!(parser.screen().contents(), "old");
+    updates.feed(&mut parser, b"l");
+    assert_eq!(
+        parser.screen().contents(),
+        "Stop and Quit stops them now\n[Stop and Quit]"
+    );
+}
+
 /// Feeds what Cellix draws to `parser`, answering a cursor position query as a terminal would.
 /// Windows' ConPTY asks one before it passes anything on, and waits for the answer. An answer
 /// that comes too soon can be lost, so it's given again until something else arrives.
@@ -36,6 +89,7 @@ fn pump(
     let seen = Arc::new(Mutex::new(0usize));
     std::thread::spawn(move || {
         let mut buf = [0; 8192];
+        let mut updates = Updates::default();
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
@@ -89,7 +143,7 @@ fn pump(
                 }
             }
             all.lock().unwrap().extend_from_slice(&buf[..n]);
-            parser.lock().unwrap().process(&buf[..n]);
+            updates.feed(&mut parser.lock().unwrap(), &buf[..n]);
         }
     });
 }
@@ -2980,7 +3034,7 @@ fn stopped_pair(split: bool) {
 
     // Quitting says what each choice does with them, in the dialog's own lines.
     screen.send(b"\x11");
-    screen.wait_for("Stop and Quit");
+    screen.wait_for("[Stop and Quit]");
     let (column, row) = cell_of(&screen, "Stop what's running?").unwrap();
     let said: Vec<String> = screen
         .contents()
@@ -3004,7 +3058,7 @@ fn stopped_pair(split: bool) {
     ] {
         assert!(said.contains(words), "{words:?} in {said:?}");
     }
-    press(&mut screen, "Stop and Quit");
+    press(&mut screen, "[Stop and Quit]");
     screen.wait_exit();
     // Both are kept aside, marked as stopped by quitting.
     let aside: Vec<_> = left("quit")
@@ -4674,6 +4728,7 @@ fn pty_new_workspace_harness_previews_in_its_folder_and_can_cancel() {
     screen.wait_for("Set up new-study");
     screen.wait_for("What should this project deliver?");
     screen.send(b"Measure signal quality");
+    screen.wait_for("Measure signal quality");
     click_on(&mut screen, "[Next]");
     screen.wait_for("Who leads the work?");
     click_on(&mut screen, "[Next]");
@@ -10963,6 +11018,13 @@ while True: signal.pause()
         r#"["until","18 pt"]"#.into(),
     ]);
     steps.extend(changed("font"));
+    // The picker already says "18 pt". Both programs can receive
+    // SIGWINCH while the last visible grid still has 19 px columns.
+    // Wait for the terminal's new geometry before locating the next target.
+    steps.push(format!(
+        r#"["until-file","{}/screen.cols","24"]"#,
+        home.display()
+    ));
     steps.extend([
         r#"["run","echo interface >stage"]"#.into(),
         r#"["click",["125%"]]"#.into(),

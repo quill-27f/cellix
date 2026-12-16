@@ -31,6 +31,7 @@ fn hello() -> Hello {
             interface_size: 110,
             smooth: Some(true),
             cursor_blink: Some(false),
+            notify: Some(true),
             keyboard: Some(cellix_wire::Keyboard {
                 mac: true,
                 ..Default::default()
@@ -164,6 +165,7 @@ fn client_messages() -> Vec<ClientMsg> {
 
 fn summary() -> Summary {
     Summary {
+        announce: Some(vec!["ask:1".into()]),
         title: "api".into(),
         folder: "/home/me/api".into(),
         branch: Some("main".into()),
@@ -247,6 +249,7 @@ fn server_messages() -> Vec<ServerMsg> {
             interface_size: None,
             open_settings: Some(true),
             keyboard: Some(Default::default()),
+            notify: Some(true),
             import_vscode: Some(true),
             font: Some(Default::default()),
         }),

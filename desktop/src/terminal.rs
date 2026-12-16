@@ -258,6 +258,10 @@ fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
             let mut id = std::collections::hash_map::DefaultHasher::new();
             item.key.hash(&mut id);
             crate::alerts::Item {
+                announce: summary
+                    .announce
+                    .as_ref()
+                    .map(|keys| keys.contains(&item.key)),
                 id: format!("{:016x}", id.finish()),
                 title: item
                     .title
@@ -4709,6 +4713,16 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
     }
     summary.inbox.last_mut().unwrap().ago_ms += 1000;
     assert_eq!(alerts_of(&summary)[99].id, alerts[99].id);
+    assert_eq!(alerts[99].announce, None);
+    let mut previous = summary.clone();
+    previous.announce = Some(vec!["private-key-104".into(), "gone".into()]);
+    summary.announce = Some(vec![]);
+    summary.carry_announcements(&previous);
+    summary.carry_announcements(&previous);
+    assert_eq!(summary.announce.as_ref().unwrap(), &["private-key-104"]);
+    let routed = alerts_of(&summary);
+    assert_eq!(routed[99].announce, Some(true));
+    assert_eq!(routed[98].announce, Some(false));
 }
 
 #[test]

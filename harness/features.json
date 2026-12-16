@@ -13454,5 +13454,34 @@
     "test": "desktop_migrates_local_keys_once_even_after_appearance_was_imported",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "last-window-notifications",
+    "milestone": 17,
+    "title": "Only the last window to act gets a system notification, with fallback on disconnect",
+    "test": "only_the_last_window_to_act_hears_a_notification_and_a_disconnect_falls_back",
+    "passes": true
+  },
+  {
+    "id": "terminal-notification-preference",
+    "milestone": 17,
+    "title": "A terminal applies and saves its own system notification choice",
+    "test": "a_terminal_applies_and_saves_notification_changes_on_its_own_machine",
+    "passes": true
+  },
+  {
+    "id": "agent-permission-duplicate",
+    "milestone": 17,
+    "title": "A repeated hook or a surviving shell cannot announce the same permission request twice",
+    "test": "a_dead_agent_does_not_send_a_second_notification_from_its_tab",
+    "passes": true
+  },
+  {
+    "id": "desktop-inbox-notification-routing",
+    "milestone": 17,
+    "title": "All Desktop windows mirror the inbox and only the selected window offers a system banner",
+    "test": "only_a_routed_inbox_item_can_create_a_desktop_banner",
+    "passes": true,
+    "where": "desktop"
   }
 ]

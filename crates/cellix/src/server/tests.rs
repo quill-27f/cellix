@@ -1053,3 +1053,84 @@ fn browser_actions_and_replies_belong_only_to_the_requesting_window() {
             .contains("taken over")
     );
 }
+
+#[test]
+fn only_the_last_window_to_act_hears_a_notification_and_a_disconnect_falls_back() {
+    use crate::inbox::{Kind, Target, Waiting};
+    let (_dir, mut core) = core();
+    let mut first = attach(&mut core, (100, 35));
+    let mut second = attach(&mut core, (100, 35));
+    let mut idle = attach(&mut core, (100, 35));
+    let press = |client: &mut ClientConn| {
+        client
+            .send(&ClientMsg::Input(cellix_wire::Input::Text("x".into())))
+            .unwrap();
+    };
+    let messages = |client: &mut ClientConn| {
+        let mut received = Vec::new();
+        let mut announcements = Vec::new();
+        while let Some(message) = client.try_recv() {
+            match message {
+                ServerMsg::Notify { body, .. } => received.push(body),
+                ServerMsg::Summary(summary) => {
+                    announcements.extend(summary.announce.expect("explicit banner routing"))
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(announcements, received, "Desktop and terminal agree");
+        received
+    };
+    for window in [&mut first, &mut second, &mut idle] {
+        window.send(&ClientMsg::Focus(false)).unwrap();
+    }
+    press(&mut first);
+    core.step(Instant::now());
+    press(&mut second);
+    core.step(Instant::now());
+    idle.send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+        x: 5.,
+        y: 4.,
+        steps: 1,
+        mods: Default::default(),
+        kind: cellix_wire::MouseKind::Move,
+    }))
+    .unwrap();
+    let mut now = Instant::now();
+    let mut news = |core: &mut Core, key: &str| {
+        core.app_mut().inbox.note(Waiting {
+            kind: Kind::Finished,
+            key: key.into(),
+            title: key.into(),
+            detail: String::new(),
+            since: Instant::now(),
+            target: Target::Session(key.into()),
+        });
+        now += SUMMARY_GAP;
+        core.step(now);
+    };
+    news(&mut core, "second");
+    assert_eq!(messages(&mut second), ["second"]);
+    assert!(messages(&mut first).is_empty());
+    assert!(messages(&mut idle).is_empty());
+    // A named shortcut counts. The server account's own opt-out has no
+    // bearing on notifications on the device receiving them.
+    core.app_mut().settings.notify = Some(false);
+    first
+        .send(&ClientMsg::Command(WireCommand::Shortcut(
+            "Edit: Copy".into(),
+        )))
+        .unwrap();
+    news(&mut core, "first");
+    assert_eq!(messages(&mut first), ["first"]);
+    assert!(messages(&mut second).is_empty());
+    assert!(messages(&mut idle).is_empty());
+    drop(first);
+    news(&mut core, "fallback");
+    assert_eq!(messages(&mut second), ["fallback"]);
+    assert!(messages(&mut idle).is_empty());
+    second.send(&ClientMsg::Focus(true)).unwrap();
+    news(&mut core, "already here");
+    assert!(messages(&mut second).is_empty());
+    assert!(messages(&mut idle).is_empty());
+}

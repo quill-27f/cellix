@@ -101,6 +101,7 @@ fn golden_bytes() -> Vec<u8> {
     cellix_wire::write(&mut out, &key, false).unwrap();
     let summary = ServerMsg::Summary(Summary {
         title: "golden".into(),
+        announce: Some(vec!["ask:1".into()]),
         tile: TileState::Working,
         ..Summary::default()
     });

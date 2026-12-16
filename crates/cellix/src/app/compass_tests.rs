@@ -2901,6 +2901,10 @@ if [ "$1" = "--version" ]; then
 fi
 printf 'Do you trust the files in this folder?\n> 1. Yes, proceed\n  2. No, exit\n'
 IFS= read -r answer
+[ "$answer" = 1 ] || exit 1
+# Keep the kernel's echo of the long paste out of the agent's reply.
+# The agent still prints each line it receives.
+stty -echo || exit 1
 printf '\033[2J\033[H'
 printf 'Welcome to ASBX Claude Code\n\n> \n  ? for shortcuts\n'
 while IFS= read -r line; do
@@ -2960,6 +2964,7 @@ fn a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt()
     let index = app.member_index("catch-up").unwrap();
     app.dock.sessions[index].send_line("1");
     agent_shows(&mut app, "given the work");
+    agent_shows(&mut app, "got: Your notes wait for the person's yes");
     until(&mut app, "said it's reading", |t| {
         t.contains("Claude Code is reading") && !t.contains("Send instructions")
     });

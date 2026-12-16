@@ -18,6 +18,10 @@ pub struct Item {
     pub needs: bool,
     pub kind: String,
     pub age: u64,
+    /// Absent with a legacy peer. Mirroring a row from a new server
+    /// does not grant permission to put it on the lock screen.
+    #[serde(default)]
+    pub announce: Option<bool>,
 }
 
 struct Row {
@@ -67,6 +71,10 @@ impl Source {
             return;
         };
         self.at = Some(at);
+        // A session reuses its key on the next turn. Once the question
+        // has left the live inbox, replace its history when it returns.
+        self.rows
+            .retain(|row| row.current || !items.iter().any(|i| i.id == row.item.id));
         for row in &mut self.rows {
             row.current = false;
         }
@@ -89,7 +97,7 @@ impl Source {
                     dismissed: false,
                     // Old requests stay visible on first attach without
                     // generating a fresh burst of operating-system alerts.
-                    pending: item.age <= 30,
+                    pending: item.age <= 30 && item.announce != Some(false),
                 });
             }
         }
@@ -142,6 +150,7 @@ impl Center {
                 &entries[i],
                 &[Item {
                     id: i.to_string(),
+                    announce: None,
                     title: text.into(),
                     kind: kind.into(),
                     needs: i == 0,
@@ -601,11 +610,47 @@ mod tests {
     fn item(id: &str, needs: bool) -> Item {
         Item {
             id: id.into(),
+            announce: None,
             needs,
             title: "Confidential project".into(),
             kind: if needs { "Plan" } else { "TestFailed" }.into(),
             age: 0,
         }
+    }
+
+    #[test]
+    fn only_a_routed_inbox_item_can_create_a_desktop_banner() {
+        let start = Instant::now();
+        let entry = bookmark("remote");
+        let mut center = Center::default();
+        let mut row = item("same", true);
+        row.announce = Some(false);
+        center.sync(&entry, &[row.clone()], Some(start), true);
+        assert_eq!(center.unread(), 1);
+        assert_eq!(center.due(start, true), None);
+        let mut next = item("next", true);
+        next.announce = Some(true);
+        center.sync(&entry, &[row, next.clone()], Some(start + GAP), true);
+        assert_eq!(center.unread(), 2);
+        assert_eq!(
+            center.due(start + GAP, true).as_deref(),
+            Some("An agent needs your attention.")
+        );
+        center.sync(
+            &entry,
+            std::slice::from_ref(&next),
+            Some(start + GAP * 2),
+            true,
+        );
+        assert_eq!(center.due(start + GAP * 2, true), None);
+        // A later turn from the same agent uses the same session key.
+        center.sync(&entry, &[], Some(start + GAP * 3), true);
+        center.sync(&entry, &[next], Some(start + GAP * 4), true);
+        assert_eq!(center.unread(), 1);
+        assert_eq!(
+            center.due(start + GAP * 4, true).as_deref(),
+            Some("An agent needs your attention.")
+        );
     }
 
     #[test]

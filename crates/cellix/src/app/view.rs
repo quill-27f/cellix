@@ -17,6 +17,7 @@ struct Appearance {
     motion: Option<bool>,
     smooth: Option<bool>,
     blink: Option<bool>,
+    notify: Option<bool>,
     page: Option<SettingsPage>,
 }
 
@@ -30,6 +31,7 @@ impl Appearance {
         swap(&mut self.row, &mut settings.row_height);
         swap(&mut self.motion, &mut settings.motion);
         swap(&mut self.smooth, &mut settings.smooth_scroll);
+        swap(&mut self.notify, &mut settings.notify);
         swap(&mut self.blink, &mut settings.cursor_blink);
         swap(&mut self.page, page);
     }
@@ -218,6 +220,8 @@ pub struct View {
     /// A change to smooth scrolling for the terminal loop to pick up.
     pub(super) smooth_change: Option<bool>,
     pub(super) motion_change: Option<bool>,
+    pub(super) client_notify: bool,
+    pub(super) notify_change: Option<bool>,
     /// A row height just chosen in Settings, as how many of the terminal's lines a row is
     /// tall, for the terminal's loop to act on.
     pub(super) row_height_change: Option<f32>,
@@ -337,6 +341,8 @@ impl View {
             fetching_pasted: None,
             smooth_change: None,
             motion_change: None,
+            client_notify: false,
+            notify_change: None,
             row_height_change: None,
             font_change: None,
             interface_size_change: None,
@@ -653,6 +659,7 @@ impl App {
                 import_vscode: std::mem::take(&mut app.view.request_import).then_some(true),
                 smooth: app.take_smooth_change(),
                 motion: app.view.motion_change.take(),
+                notify: app.view.notify_change.take(),
                 rows_tall: app.take_row_height_change(),
                 interface_size: app.take_interface_size_change(),
                 font: app.take_font_change(),
@@ -675,6 +682,8 @@ impl App {
                 let mut appearance = Appearance::default();
                 appearance.swap(&mut local, &mut None);
                 appearance.swap(&mut app.settings, &mut None);
+                app.settings.notify = display.notify.or(app.settings.notify);
+                app.view.client_notify = display.notify.is_some();
                 app.settings.motion = display.motion.or(app.settings.motion);
                 app.settings.smooth_scroll = display.smooth.or(app.settings.smooth_scroll);
             });
@@ -867,6 +876,7 @@ impl App {
             .collect();
         let (can_keep, has_jobs, dirty) = self.desktop_work();
         cellix_wire::Summary {
+            announce: None,
             folder: root.display().to_string(),
             branch: self.branch.clone(),
             tile,

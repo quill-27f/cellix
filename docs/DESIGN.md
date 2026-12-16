@@ -6728,6 +6728,23 @@ A shared file update holds the settings lock through read, edit and atomic
 rename. A symbolic link in place of the project directory .cellix or its
 settings file is refused on write.
 
+### One notification across windows (#105)
+
+Every connected window sees the inbox. The server orders windows by their
+last input. Typing, clicks, scrolling, pasting, dropping files and issuing
+commands count. Hover, focus messages, resizes and acknowledgements do not.
+A new window without input ranks behind one the person used. A disconnected
+window falls out of the order. The most recent surviving window gets the
+notification. If it is in front or has notifications off, the inbox suffices.
+The server never posts an operating system banner on the person's behalf.
+
+Wire 1.10 sends Notify to that connection and marks the corresponding
+keys in its next Summary. Terminal clients use Notify. Desktop coalesces
+the marked inbox entries, including on the embedded terminal path. Other
+windows see an empty list. A missing list retains older servers' behaviour.
+Desktop applies its own Settings and keeps remote text off the lock screen.
+A terminal supplies its preference on attach and persists changes locally.
+
 ### Desktop draws the workspace grid (#79)
 
 Desktop uses the server's grid and the same software rasterizer as the terminal's

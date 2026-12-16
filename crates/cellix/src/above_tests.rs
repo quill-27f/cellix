@@ -365,6 +365,10 @@ fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
     press_on(&mut spaces, "Every workspace ▾");
     let grid = screen(&spaces);
     let (left, chip) = find(&grid, "Every workspace ▾");
+    assert!(
+        grid.row_text(chip + 1).contains("✓ Every workspace"),
+        "the cell menu leaves room on both sides of its mark"
+    );
     // In the list under the chip, not the group of rows under its name further left.
     let (x, y) = (chip + 1..grid.height())
         .find_map(|y| {

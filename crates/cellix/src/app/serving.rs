@@ -82,6 +82,7 @@ impl App {
             open_settings: None,
             keyboard: None,
             import_vscode: None,
+            notify: None,
             smooth: Some(self.settings.smooth_scroll != Some(false)),
             motion: Some(self.settings.motion != Some(false)),
             font: Some(self.settings.code_font()),

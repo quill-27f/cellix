@@ -4311,6 +4311,8 @@ with scene_home.tour_root(binary) as made:
     agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
+    shoot("settings-notifications", [*settings, ["click", ["This window"]], ["keys", "Notifications"]],
+          CODE_FILE, size="150x44", expect="Get alerts")
     for scope, word in (("window", "Theme"), ("workspace", "Side pane"), ("machine", "rust-analyzer")):
         shoot(f"settings-{scope}", [*settings, ["click", [f"This {scope}"]], ["wait", 0.4]],
               CODE_FILE, size="160x50", expect=word)

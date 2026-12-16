@@ -1820,9 +1820,6 @@
     "'5 pub struct Queue<T> {' left of a line": 4,
     "'Agents ×' above a line": 4
   },
-  "cells-142-notifications-filter": {
-    "'✓' right of a line": 1
-  },
   "cells-160-todos-give-menu": {
     "'T> Queue<T> {' right of a line": 6,
     "'ub fn new(limit: usize) -> Self {' right of a line": 2,

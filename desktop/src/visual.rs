@@ -159,7 +159,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.alerts.preview(&app.library.bookmarks);
         }
         "search" => app.page = Page::Search,
-        "settings" => app.page = Page::Settings,
+        "settings" | "settings-notifications" => app.page = Page::Settings,
         "settings-font" => {
             app.library.appearance.font =
                 cellix_render::CodeFont::new(Some("Missing Mono"), Some(18));
