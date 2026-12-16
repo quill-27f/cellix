@@ -463,7 +463,7 @@ impl Desktop {
                 .filter(|t| !standalone(&t.entry))
                 .map(|t| {
                     (
-                        t.entry.clone(),
+                        t.client.saved_entry(&t.entry),
                         if t.disconnected {
                             None
                         } else {
@@ -473,11 +473,13 @@ impl Desktop {
                 })
                 .collect();
             let saved_index = |i: usize| {
-                let tab = self.tabs.get(i)?;
-                self.library
-                    .tabs
+                // Match by position in the same filtered list. The saved
+                // directory may be the target of the tab's link.
+                self.tabs
                     .iter()
-                    .position(|(b, _)| b.same_target(&tab.entry))
+                    .enumerate()
+                    .filter(|(_, t)| !standalone(&t.entry))
+                    .position(|(index, _)| index == i)
             };
             self.library.selected = saved_index(self.current).unwrap_or_default();
             self.library.split = self

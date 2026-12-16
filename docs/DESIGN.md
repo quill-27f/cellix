@@ -6525,14 +6525,20 @@ owners alone. Esc cancels only the temporary picker. Home becomes a workspace
 only when chosen. Local and command-based pickers list folders separately
 and require an explicit action to create one.
 
-Retry keeps the session identity. When a local session is gone, Reopen folder
+Retry keeps the session identity. Direct Desktop connections remember the
+physical folder from the accepted Welcome together with that identity. Retry
+and the saved session use it even if the original link goes away. The bookmark
+and workspace name stay as entered. When a local session is gone, Reopen folder
 explicitly joins the current session for the directory or starts a new one.
 
 Keep Running saves the open workspaces with their session identities, and the next
 launch opens them again. A local or SSH workspace asks for that identity. A local one
 whose session ended meanwhile (nothing was left running in it, so its broker stopped
 once Desktop let go) opens its folder again without asking, as Reopen folder would:
-the person asked for it back. A Vitrine workspace comes back through the guest's
+the person asked for it back. At launch a direct SSH connection to the saved
+absolute folder can also reopen once if the bridge reports that its old server
+is gone. A live server refusing the identity still blocks reattachment.
+A Vitrine workspace comes back through the guest's
 console, as a Vitrine workspace opens, not by its identity, which would take SSH or a
 command connection a guest may not have; the Cellix the console starts joins the
 session still running in the folder.

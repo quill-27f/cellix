@@ -593,7 +593,9 @@ impl Terminal {
                 self.recovery.refused(generation, false)
             }
             Heard::Welcomed(welcome) => {
-                let a = self.recovery.welcomed(generation, &welcome.runtime);
+                let a = self
+                    .recovery
+                    .welcomed(generation, &welcome.runtime, &welcome.folder);
                 self.fresh = self.recovery.input_enabled();
                 a
             }
@@ -622,6 +624,15 @@ impl Terminal {
                 } else {
                     status
                 };
+                if self.reopened
+                    && let Some(open) = self
+                        .recovery
+                        .restore_expired_ssh(generation, status, &stderr)
+                {
+                    self.reopened = false;
+                    self.act(Some(open));
+                    return;
+                }
                 // What the bridge or the install script said on the way is read as a
                 // terminal's handshake would be: a failure's word, an SSH diagnostic.
                 let said = self.recovery.received(generation, stderr.as_bytes());
@@ -702,7 +713,7 @@ impl Terminal {
             Err(message) => {
                 self.warning = Some(message);
                 self.recovery.wire = false;
-                let action = self.recovery.welcomed(generation, &id);
+                let action = self.recovery.welcomed(generation, &id, "");
                 self.act(action);
             }
         }
@@ -965,6 +976,22 @@ impl Terminal {
     pub(super) fn retry_in(&self) -> Option<u64> {
         self.recovery.retry_in()
     }
+    /// Only the snapshot for rejoining this session follows the server's
+    /// resolved folder. Leave the bookmark and the name on the row alone.
+    pub(super) fn saved_entry(&self, entry: &crate::Bookmark) -> crate::Bookmark {
+        let mut saved = entry.clone();
+        if self.identity().is_some() {
+            match &self.recovery.profile {
+                Profile::Local { directory, .. } => {
+                    saved.directory = directory.display().to_string()
+                }
+                Profile::Ssh { directory, .. } => saved.directory.clone_from(directory),
+                _ => {}
+            }
+        }
+        saved
+    }
+
     pub fn identity(&self) -> Option<&str> {
         self.recovery.identity()
     }
@@ -4364,4 +4391,114 @@ esac"#,
         std::fs::read_to_string(dir.path().join("old-cellix.runs")).unwrap(),
         "--help\n--desktop-attach\n--desktop-attach\n"
     );
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn direct_workspace_retries_the_original_folder_after_its_link_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("project");
+    let link = dir.path().join("alias");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let profile = Profile::Local {
+        executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/debug/cellix")
+            .canonicalize()
+            .unwrap(),
+        directory: link.clone(),
+        theme: "dark".into(),
+    };
+    let ctx = Context::default();
+    let wait = |t: &mut Terminal| {
+        let until = std::time::Instant::now() + Duration::from_secs(15);
+        while !t.live() {
+            t.tick(&ctx);
+            assert!(
+                !matches!(t.connection_state(), State::Blocked(_))
+                    && std::time::Instant::now() < until,
+                "{}",
+                t.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut term = Terminal::workspace(profile, None, true);
+    wait(&mut term);
+    let id = term.identity().unwrap().to_owned();
+    let mut other = Terminal::workspace(
+        Profile::Local {
+            executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/debug/cellix")
+                .canonicalize()
+                .unwrap(),
+            directory: real,
+            theme: "dark".into(),
+        },
+        Some(id.clone()),
+        true,
+    );
+    wait(&mut other);
+    term.disconnect();
+    std::fs::remove_file(link).unwrap();
+    term.retry();
+    wait(&mut term);
+    assert_eq!(term.identity(), Some(id.as_str()));
+    assert_eq!(term.connection_state(), State::Restored);
+    term.disconnect();
+    other.disconnect();
+}
+
+#[test]
+#[cfg(unix)]
+fn the_folder_in_an_ssh_welcome_survives_retry_and_keep_running() {
+    use crate::cellix_view::Heard;
+    use crate::{Bookmark, Desktop, Kind};
+    let base = tempfile::tempdir().unwrap();
+    let path = base.path().join("desktop.json");
+    let ctx = Context::default();
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    let entry = Bookmark {
+        name: "workplace".into(),
+        space: "Personal".into(),
+        host: "cloud".into(),
+        directory: "~/workplace".into(),
+        kind: Kind::Ssh,
+        ..Default::default()
+    };
+    let mut client = Terminal::pending(crate::profile(&entry, app.library.theme), None, true);
+    client.prepare_view();
+    let Some(Action::Launch { generation, .. }) = client.recovery.connect() else {
+        panic!("no connection")
+    };
+    let id = "a".repeat(32);
+    let welcome = |folder: &str| {
+        Heard::Welcomed(cellix_wire::Welcome {
+            major: cellix_wire::MAJOR,
+            minor: cellix_wire::MINOR,
+            version: "0.38.0".into(),
+            runtime: id.clone(),
+            view: 1,
+            folder: folder.to_owned(),
+        })
+    };
+    let folder = "/workplace/my project";
+    client.hear(&ctx, generation, welcome(folder));
+    client.hear(&ctx, generation + 1, welcome("/different"));
+    assert_eq!(client.identity(), Some(id.as_str()));
+    app.open_client(entry.clone(), client);
+    app.save_changes();
+    // Saving must not rename the live workspace or move its selection.
+    assert_eq!(app.tabs[0].entry.directory, entry.directory);
+    let client = &mut app.tabs[0].client;
+    client.disconnect();
+    let Some(Action::Launch { command, .. }) = client.recovery.retry() else {
+        panic!("no retry")
+    };
+    let script = command.get_args().last().unwrap().to_string_lossy();
+    assert!(script.contains(folder) && script.contains(&id) && !script.contains("/different"));
+    let saved = crate::Library::load(&path).unwrap();
+    assert_eq!(saved.tabs[0].0.name, entry.name);
+    assert_eq!(saved.tabs[0].0.directory, folder);
+    assert_eq!(saved.tabs[0].1.as_deref(), Some(id.as_str()));
 }
