@@ -13225,5 +13225,26 @@
     "title": "Keep input fields visible on a matching console background",
     "test": "plain_console_input_stands_out_on_a_matching_background",
     "passes": true
+  },
+  {
+    "id": "console-open-page",
+    "milestone": 17,
+    "title": "Open pages in the system browser from a plain terminal without trying to install a pane",
+    "test": "a_plain_terminal_routes_the_browser_button_to_the_system_and_never_offers_install",
+    "passes": true
+  },
+  {
+    "id": "settings-client-support",
+    "milestone": 17,
+    "title": "Offer browser and display settings for the client looking at the workspace",
+    "test": "browser_and_size_settings_follow_the_view_across_clients",
+    "passes": true
+  },
+  {
+    "id": "menu-client-support",
+    "milestone": 17,
+    "title": "Apply the same client rules to submenus, the toolbar and the command palette",
+    "test": "nested_menus_offer_only_commands_the_client_can_use",
+    "passes": true
   }
 ]

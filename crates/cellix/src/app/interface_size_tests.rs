@@ -14,7 +14,8 @@ use crate::settings_page::Control;
 fn project() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
-    let app = App::new(dir.path().to_path_buf(), (120, 40));
+    let mut app = App::new(dir.path().to_path_buf(), (120, 40));
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
     (dir, app)
 }
 
@@ -80,9 +81,22 @@ fn interface_size_is_chosen_on_appearance() {
     assert_eq!(app.take_interface_size_change(), None, "handed over once");
     // The chosen size is the one drawn as chosen: its track's fill stands behind it.
     let grid = screen(&app);
-    let chosen = grid.cell(larger.x + 3, larger.y).style.bg;
-    let other = grid.cell(smaller.x + 3, smaller.y).style.bg;
-    assert_ne!(chosen, other, "125% is drawn chosen, 80% isn't");
+    let chosen = |spot: Rect| {
+        let x = cellix_render::units(f32::from(spot.x) + f32::from(spot.w) / 2.0);
+        let y = cellix_render::units(f32::from(spot.y) + 0.5);
+        grid.paint.iter().any(|paint| {
+            matches!(paint,
+                cellix_render::Paint::Panel { bounds, fill: Some(_), border: None, .. }
+                if (bounds.x..bounds.x + bounds.w).contains(&x)
+                 && (bounds.y..bounds.y + bounds.h).contains(&y)
+                 && bounds.w <= i32::from(spot.w) * cellix_render::UNIT
+            )
+        })
+    };
+    assert!(
+        chosen(larger) && !chosen(smaller),
+        "125% is drawn chosen, 80% isn't"
+    );
 
     click(&mut app, smaller);
     assert_eq!(app.settings.interface_size, Some(80));
@@ -144,8 +158,14 @@ fn searching_settings_for_zoom_finds_interface_size() {
     for c in "zoom".chars() {
         app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Char(c))));
     }
-    let text = screen(&app).text();
-    assert!(text.contains("Interface size"), "{text}");
+    let grid = screen(&app);
+    assert!(
+        grid.paint.iter().any(|paint| matches!(paint,
+            cellix_render::Paint::Text {text, ..} if text == "Interface size"
+        )),
+        "{}",
+        grid.text()
+    );
     let at = place(&app, Control::InterfaceSize(110));
     click(&mut app, at);
     assert_eq!(app.take_interface_size_change(), Some(110));

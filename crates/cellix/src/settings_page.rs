@@ -8,6 +8,7 @@ use crate::integrations;
 use crate::keys::{self, Shortcut};
 use crate::settings::{COMPASS_SUMMARIES, DEFAULT_AGENTS, INTERFACE_SIZES, SERVERS, Server};
 use crate::theme::Theme;
+use cellix_components::support::{Client, Feature, Support};
 
 /// Rows from one integration's card to the next.
 const BLOCK_STEP: u16 = 4;
@@ -639,6 +640,7 @@ pub enum Tone {
 
 /// The Settings page, which stands where the file would.
 pub struct SettingsPage {
+    pub(crate) client: Client,
     pub(crate) desktop: bool,
     /// The person's own runners that work, by name: the Default agent row offers each after
     /// the built-ins, and the app keeps this in step with what it starts.
@@ -697,6 +699,7 @@ impl SettingsPage {
     pub fn new(found: Found) -> Self {
         Self {
             desktop: false,
+            client: Client::Pixel,
             custom_agents: Vec::new(),
             agents: Vec::new(),
             runners: Vec::new(),
@@ -725,7 +728,12 @@ impl SettingsPage {
     /// The commands that fit the filter, by their place in `shortcuts`: by name, or by keys.
     pub fn shown_shortcuts(&self) -> Vec<usize> {
         let query = &self.filter;
-        let fits = |(_, s): &(usize, &Shortcut)| keys::matches(s, query);
+        let fits = |(_, s): &(usize, &Shortcut)| {
+            !matches!(
+                self.client.command(s.command),
+                Support::Unavailable(_) | Support::WorkspaceSwitcher
+            ) && keys::matches(s, query)
+        };
         self.shortcuts
             .iter()
             .enumerate()
@@ -750,10 +758,14 @@ impl SettingsPage {
         if !self.desktop && (pair(THEME) || fits(&["dark", "light"])) {
             rows.push(Row::Theme);
         }
-        if pair(ROW_HEIGHT) || ROW_HEIGHTS.iter().any(|r| fits(&[r.1])) {
+        if self.disabled(Feature::RowHeight).is_none()
+            && (pair(ROW_HEIGHT) || ROW_HEIGHTS.iter().any(|r| fits(&[r.1])))
+        {
             rows.push(Row::Height);
         }
-        if pair(INTERFACE_SIZE) || fits(&["zoom", "scale", "font", "larger", "smaller"]) {
+        if self.disabled(Feature::TextSize).is_none()
+            && (pair(INTERFACE_SIZE) || fits(&["zoom", "scale", "font", "larger", "smaller"]))
+        {
             rows.push(Row::Size);
         }
         let sides = ["left", "right", "layout", "agents", "secondary side bar"];
@@ -766,7 +778,10 @@ impl SettingsPage {
         }
         let switches = |section: Section, rows: &mut Vec<Row>| {
             for (control, words) in SWITCHES {
-                if self.desktop && control == Control::Notify {
+                if self.desktop && control == Control::Notify
+                    || control == Control::SmoothScroll
+                        && self.disabled(Feature::SmoothScroll).is_some()
+                {
                     continue;
                 }
                 if Row::Switch(control.clone()).section() == section && pair(words) {
@@ -1189,13 +1204,28 @@ impl SettingsPage {
         }
     }
 
+    fn disabled(&self, feature: Feature) -> Option<&'static str> {
+        match feature.support(self.client) {
+            Support::Unavailable(note) => Some(note),
+            _ => None,
+        }
+    }
+
+    fn theme_card_rows(&self) -> u16 {
+        if self.client == Client::Cell {
+            CARD_HEIGHT - PREVIEW_ROWS
+        } else {
+            CARD_HEIGHT
+        }
+    }
+
     fn theme_saving(&self, page: Rect) -> u16 {
         if self.desktop {
             ROW_HEIGHT_ROW - CARDS_ROW
         } else if compact(page) {
             COMPACT_SAVING
         } else {
-            0
+            CARD_HEIGHT - self.theme_card_rows()
         }
     }
 
@@ -1419,7 +1449,24 @@ impl SettingsPage {
         if found.kiro || found.kiro_installed {
             blocks.push(Self::kiro_block(found));
         }
-        blocks.push(if self.cancel_browser.is_some() {
+        let browser = Feature::BrowserInstall.support(self.client);
+        blocks.push(if let Support::Unavailable(reason) = browser {
+            Block {
+                name: "Browser",
+                state: "System browser",
+                tone: Tone::Quiet,
+                detail: reason,
+                action: None,
+            }
+        } else if browser == Support::Native {
+            Block {
+                name: "Browser",
+                state: "Built into Desktop",
+                tone: Tone::Good,
+                detail: "Pages and previews open in the side pane.",
+                action: None,
+            }
+        } else if self.cancel_browser.is_some() {
             Block {
                 name: "Browser",
                 state: "Installing terminal-browser…",
@@ -1440,7 +1487,7 @@ impl SettingsPage {
                 name: "Browser",
                 state: "terminal-browser not found",
                 tone: Tone::Quiet,
-                detail: "Runs a real browser in the side pane, in any terminal.",
+                detail: "Shows pages in the side pane of a pixel terminal.",
                 action: Some(("Install", true, Control::InstallBrowser)),
             }
         });
@@ -1605,10 +1652,11 @@ impl SettingsPage {
                         );
                     } else {
                         let card = CARD_WIDTH.min(page.w.saturating_sub(4) / 3);
-                        let y = self.appearance_row(page, CARDS_ROW, CARD_HEIGHT);
+                        let height = self.theme_card_rows();
+                        let y = self.appearance_row(page, CARDS_ROW, height);
                         for (i, (name, _, _)) in THEMES.iter().enumerate() {
                             let x = page.x + i as u16 * (card + 2);
-                            spots.push((place(y, x, (card, CARD_HEIGHT)), Control::Theme(name)));
+                            spots.push((place(y, x, (card, height)), Control::Theme(name)));
                         }
                     }
                 }
@@ -1617,7 +1665,11 @@ impl SettingsPage {
                     (Row::Size, SIZE_ROW),
                     (Row::Side, SIDE_ROW),
                 ] {
-                    self.choices(&row, page, self.appearance_row(page, top, 2), &mut spots);
+                    if (top != SIZE_ROW || self.disabled(Feature::TextSize).is_none())
+                        && (top != ROW_HEIGHT_ROW || self.disabled(Feature::RowHeight).is_none())
+                    {
+                        self.choices(&row, page, self.appearance_row(page, top, 2), &mut spots);
+                    }
                 }
                 for i in 0..self.layouts.len() {
                     self.layout_spots(
@@ -1628,7 +1680,10 @@ impl SettingsPage {
                     );
                 }
                 for (i, control) in Self::appearance_switches().into_iter().enumerate() {
-                    if self.desktop && control == Control::Notify {
+                    if self.desktop && control == Control::Notify
+                        || control == Control::SmoothScroll
+                            && self.disabled(Feature::SmoothScroll).is_some()
+                    {
                         continue;
                     }
                     let y = self.appearance_row(
@@ -1900,7 +1955,7 @@ impl SettingsPage {
     /// How far down Appearance a control is, and how many rows it takes.
     fn appearance_place(&self, control: Control) -> Option<(u16, u16)> {
         match control {
-            Control::Theme(_) => Some((CARDS_ROW, CARD_HEIGHT)),
+            Control::Theme(_) => Some((CARDS_ROW, self.theme_card_rows())),
             Control::RowHeight(_) => Some((ROW_HEIGHT_ROW, 2)),
             Control::InterfaceSize(_) => Some((SIZE_ROW, 2)),
             Control::LayoutDefault(i) | Control::LayoutRename(i) | Control::LayoutDelete(i) => {
@@ -1985,12 +2040,32 @@ impl SettingsPage {
                     );
                 }
                 if let Some(y) = self.appearance_row(page, ROW_HEIGHT_ROW, 2) {
-                    let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
-                    draw_choice(grid, page, (y, room, room), ROW_HEIGHT, (measure, theme));
+                    if let Some(note) = self.disabled(Feature::RowHeight) {
+                        draw_choice(
+                            grid,
+                            page,
+                            (y, page.right(), page.right()),
+                            (ROW_HEIGHT.0, note),
+                            (measure, theme),
+                        );
+                    } else {
+                        let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
+                        draw_choice(grid, page, (y, room, room), ROW_HEIGHT, (measure, theme));
+                    }
                 }
                 if let Some(y) = self.appearance_row(page, SIZE_ROW, 2) {
-                    let rooms = (y, Self::size_room(page), page.right());
-                    draw_choice(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
+                    if let Some(note) = self.disabled(Feature::TextSize) {
+                        draw_choice(
+                            grid,
+                            page,
+                            (y, page.right(), page.right()),
+                            (INTERFACE_SIZE.0, note),
+                            (measure, theme),
+                        );
+                    } else {
+                        let rooms = (y, Self::size_room(page), page.right());
+                        draw_choice(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
+                    }
                 }
                 if let Some(y) = self.appearance_row(page, SIDE_ROW, 2) {
                     let room = Self::side_start(page).saturating_sub(1);
@@ -2006,6 +2081,18 @@ impl SettingsPage {
                     if let Some(y) = self.appearance_row(page, SWITCHES_ROW + 1 + i as u16, 1) {
                         self.layout_line(grid, page, y, i, (hover, measure, theme));
                     }
+                }
+                if let Some(note) = self.disabled(Feature::SmoothScroll)
+                    && let Some(y) =
+                        self.appearance_row(page, SWITCHES_ROW + self.layout_height(), 2)
+                {
+                    draw_choice(
+                        grid,
+                        page,
+                        (y, page.right(), page.right()),
+                        (SMOOTH.0, note),
+                        (measure, theme),
+                    );
                 }
                 // What's drawn is what has a place in view: a part the window has no room
                 // for has none, and comes into view as the page scrolls.
@@ -2618,7 +2705,11 @@ impl SettingsPage {
             grid,
             page,
             "Keyboard",
-            "Click a command's keys to change them. Cmd works as Ctrl where the terminal passes it.",
+            if self.client == Client::Cell {
+                "Click a command's keys to change them."
+            } else {
+                "Click a command's keys to change them. Cmd works as Ctrl where the terminal passes it."
+            },
             theme,
         );
         let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
@@ -3714,12 +3805,13 @@ fn draw_switch_knob(
 }
 
 /// The colours of a theme, as a tiny window.
-fn draw_card(grid: &mut Grid, rect: Rect, name: &str, (on, hovered): (bool, bool), theme: &Theme) {
-    let (_, title, detail) = THEMES
-        .iter()
-        .find(|t| t.0 == name)
-        .copied()
-        .unwrap_or(THEMES[0]);
+fn draw_theme_preview(
+    grid: &mut Grid,
+    rect: Rect,
+    name: &str,
+    (on, hovered): (bool, bool),
+    theme: &Theme,
+) {
     // The theme showing now, as it sits on this terminal, when the card is its kind: picking
     // it gives just that.
     let sample = match name {
@@ -3769,7 +3861,19 @@ fn draw_card(grid: &mut Grid, rect: Rect, name: &str, (on, hovered): (bool, bool
         let inner = Bounds::cells(x + 0.06, y + 0.03, w - 0.12, rows - 0.06);
         grid.panel(inner, RADIUS, None, edge);
     }
-    let label_y = rect.y + PREVIEW_ROWS;
+}
+
+fn draw_card(grid: &mut Grid, rect: Rect, name: &str, (on, hovered): (bool, bool), theme: &Theme) {
+    let (_, title, detail) = THEMES
+        .iter()
+        .find(|t| t.0 == name)
+        .copied()
+        .unwrap_or(THEMES[0]);
+    if rect.h == CARD_HEIGHT {
+        draw_theme_preview(grid, rect, name, (on, hovered), theme);
+    }
+    let label_y = rect.bottom() - 2;
+    let x = f32::from(rect.x);
     let style = Style {
         bold: on,
         fg: if on { theme.accent } else { theme.text.fg },

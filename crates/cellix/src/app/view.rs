@@ -442,6 +442,7 @@ impl App {
     fn enter_view(&mut self) {
         // Another window may have closed the split this one had the keys in.
         self.view.focus = self.view.focus.min(self.panes.len().saturating_sub(1));
+        self.update_settings_client();
         self.dock.open = self.view.dock_open;
         self.dock.focused = self.view.dock_focused;
         self.dock.docked = self.docked();
@@ -573,6 +574,7 @@ impl App {
         self.view.over_ssh = display.link == cellix_wire::Link::Remote;
         self.view.wheel_lines = isize::from(display.wheel_lines.max(1));
         self.view.desktop = display.tier == cellix_wire::Tier::Desktop;
+        self.update_settings_client();
         self.view.chosen_theme = display.theme.clone();
         self.view.terminal_look = (
             display.light,

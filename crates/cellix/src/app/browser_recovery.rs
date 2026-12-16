@@ -54,6 +54,13 @@ impl App {
         &self,
         session: &Session,
     ) -> Option<(String, String, Vec<Offer>)> {
+        if super::Feature::BrowserInstall.support(self.client()) != super::Support::Shared {
+            return Some((
+                "Browser unavailable".into(),
+                "Open this page in your browser.".into(),
+                vec![("Open page", Revive::Browser(Action::Retry))],
+            ));
+        }
         if self.browser_install.is_some() {
             return Some((
                 "Installing terminal-browser…".into(),
@@ -116,6 +123,11 @@ impl App {
             return;
         };
         match action {
+            Action::Retry
+                if super::Feature::BrowserPane.support(self.client()) != super::Support::Shared =>
+            {
+                self.open_page(target)
+            }
             Action::Retry => self.launch_browser_tab(&target),
             Action::Install => self.install_browser(),
             Action::Cancel => self.cancel_browser_install(),

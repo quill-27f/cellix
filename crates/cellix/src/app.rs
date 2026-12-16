@@ -1,6 +1,7 @@
 mod tasks;
 mod workflow;
 
+use cellix_components::support::{Client as UiClient, Feature, Support};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -2542,26 +2543,53 @@ impl App {
         let changed_tier = self.view.measure.in_cells() != measure.in_cells();
         self.view.measure = measure;
         if changed_tier {
+            self.update_settings_client();
             self.adapt_popup();
         }
     }
 
     pub(crate) fn use_desktop(&mut self, theme: String) {
         self.view.desktop = true;
+        self.update_settings_client();
         self.settings.theme = Some(theme);
         self.apply_theme();
     }
 
+    fn client(&self) -> UiClient {
+        if self.view.desktop || self.view.native_browser {
+            UiClient::Desktop {
+                browser: self.view.native_browser,
+            }
+        } else if self.view.measure.in_cells() {
+            UiClient::Cell
+        } else {
+            UiClient::Pixel
+        }
+    }
+
+    fn update_settings_client(&mut self) {
+        let client = self.client();
+        if let Some(page) = &mut self.settings_page {
+            page.desktop = self.view.desktop;
+            page.client = client;
+        }
+    }
+
     fn desktop_command(&self, command: Command) -> bool {
-        self.view.desktop
-            && matches!(
-                command,
-                Command::ShowWorkspaces
-                    | Command::OpenWorkspace
-                    | Command::NextWorkspace
-                    | Command::PreviousWorkspace
-                    | Command::CompassAllProjects
-            )
+        self.client().command(command) == Support::WorkspaceSwitcher
+    }
+
+    fn pane_action(
+        &self,
+        (icon, command, title): (Icon, Command, &'static str),
+    ) -> (Icon, Command, &'static str) {
+        if command == Command::ShowBrowser
+            && self.client().command(Command::OpenInBrowser) == Support::SystemBrowser
+        {
+            (icon, Command::OpenInBrowser, "Open in system browser")
+        } else {
+            (icon, command, title)
+        }
     }
 
     /// In `auto`, matches the terminal's background. Terminals that don't say stay dark.
@@ -3233,7 +3261,9 @@ impl App {
             || self.setup_page.is_some()
             || self.review.is_some()
             || self.overlay_is_open();
-        self.browser_offer && !busy
+        self.browser_offer
+            && !busy
+            && Feature::BrowserInstall.support(self.client()) == Support::Shared
     }
 
     /// The offer's button a press at `at` (columns and rows, with their fractions) lands on,
@@ -3329,11 +3359,16 @@ impl App {
             .declined_languages
             .iter()
             .any(|l| l == BROWSER_TOOL);
-        self.browser_offer = !installed && !declined;
+        self.browser_offer = Feature::BrowserInstall.support(self.client()) == Support::Shared
+            && !installed
+            && !declined;
         self.browser_offer
     }
 
     fn install_browser(&mut self) {
+        if Feature::BrowserInstall.support(self.client()) != Support::Shared {
+            return;
+        }
         if self.browser_install.is_some() {
             return;
         }
@@ -5813,9 +5848,12 @@ impl App {
             return Vec::new();
         };
         let cell = |i: usize| Rect::new(start + spans[..i].iter().sum::<u16>(), 0, spans[i], 1);
-        let actions = PANE_ACTIONS.iter().enumerate();
+        let actions = PANE_ACTIONS
+            .into_iter()
+            .map(|action| self.pane_action(action))
+            .enumerate();
         actions
-            .map(|(i, (icon, command, name))| (cell(i), *icon, *command, *name))
+            .map(|(i, (icon, command, name))| (cell(i), icon, command, name))
             .collect()
     }
 
@@ -5848,7 +5886,7 @@ impl App {
             // files; with pictures a column in, or the chip of the view showing stood 2 px from
             // the sheet's edge.
             let mut x = self.dock.tabs_start(area) + u16::from(!self.view.measure.in_cells());
-            for (icon, command, name) in PANE_ACTIONS {
+            for (icon, command, name) in PANE_ACTIONS.map(|action| self.pane_action(action)) {
                 let label = self.panel_label(command);
                 let width = ACTION_WIDTH
                     + label.map_or(0, |l| {
@@ -6111,6 +6149,14 @@ impl App {
 
     /// Brings up the pane's browser, on the page in view if it hasn't got one yet.
     fn show_browser(&mut self) {
+        if let Support::Unavailable(reason) = self.client().command(Command::ShowBrowser) {
+            if let Some(target) = self.browser_target() {
+                self.open_page(target);
+            } else {
+                self.say(reason);
+            }
+            return;
+        }
         if self.view.native_browser && self.settings.browser.is_none() {
             let target = self
                 .browser_target()
@@ -11058,6 +11104,14 @@ impl App {
     /// The command palette: the commands last run from it first, the last at the top, so
     /// Enter runs it again, and every other command by name, as VS Code lists them.
     fn command_palette(&mut self) {
+        let item = |(label, command): &(&'static str, Command)| {
+            let label = if self.client().command(*command) == Support::SystemBrowser {
+                "File: Open in System Browser"
+            } else {
+                *label
+            };
+            Item::Command(label, *command)
+        };
         let named = |command: &Command| COMMANDS.iter().find(|(_, listed)| listed == command);
         // Only what has something to act on now: a command last run on another file may
         // have nothing here.
@@ -11066,7 +11120,7 @@ impl App {
             .iter()
             .filter(|command| self.can_run(**command))
             .filter_map(named)
-            .map(|(label, command)| Item::Command(label, *command))
+            .map(item)
             .collect();
         let mut rest: Vec<&(&'static str, Command)> = COMMANDS
             .iter()
@@ -11074,9 +11128,7 @@ impl App {
             .filter(|(_, command)| self.can_run(*command))
             .collect();
         rest.sort_by_cached_key(|(label, _)| label.to_lowercase());
-        let rest = rest
-            .into_iter()
-            .map(|(label, command)| Item::Command(label, *command));
+        let rest = rest.into_iter().map(item);
         let mut items = Vec::with_capacity(COMMANDS.len() + 2);
         if !used.is_empty() {
             items.push(Item::Header(RECENTLY_USED.into()));
@@ -11726,6 +11778,14 @@ impl App {
             self.undo_discard();
             return;
         }
+        if matches!(
+            command,
+            Command::LargerInterface | Command::SmallerInterface | Command::ResetInterfaceSize
+        ) && let Support::Unavailable(reason) = self.client().command(command)
+        {
+            self.say(reason);
+            return;
+        }
         if self.desktop_command(command) {
             self.say("Switch workspaces in Cellix Desktop");
             return;
@@ -12210,6 +12270,7 @@ impl App {
                 self.settings_page = (!closing).then(|| {
                     let mut page = SettingsPage::new(Found::look(&self.machine));
                     page.desktop = self.view.desktop;
+                    page.client = self.client();
                     page
                 });
                 self.refresh_layouts();
@@ -12449,6 +12510,9 @@ impl App {
     /// The command that shows a page inside Cellix, if this terminal can show one. A browser
     /// named in the settings is someone's choice, so it comes first.
     fn pane_browser(&self) -> Option<Vec<String>> {
+        if Feature::BrowserPane.support(self.client()) != Support::Shared {
+            return None;
+        }
         let chosen = self.settings.browser.as_ref().and_then(|c| c.first());
         let wanted = chosen.is_none_or(|program| program.ends_with("terminal-browser"));
         self.view.measure.cell_pixels().and(wanted.then(|| {
@@ -12551,7 +12615,7 @@ impl App {
                 if !opens_a_page(&command) {
                     return Err("Cellix runs only terminal-browser's pages in its side pane".into());
                 }
-                if self.view.measure.cell_pixels().is_none() {
+                if Feature::BrowserPane.support(self.client()) != Support::Shared {
                     return Err(
                         "Cellix can't show pages in its side pane here, as this terminal \
                                 doesn't show pictures; `cellix open <url>` has the machine's \
@@ -12574,6 +12638,10 @@ impl App {
 
     fn open_in_browser(&mut self) {
         let Some(target) = self.browser_target() else {
+            if let Support::Unavailable(reason) = self.client().command(Command::ShowBrowser) {
+                self.say(reason);
+                return;
+            }
             self.say("Nothing to open: put the cursor on a link, or open an HTML file");
             return;
         };
@@ -12585,7 +12653,20 @@ impl App {
         if self.open_in_pane(&target) {
             return;
         }
-        let mut commands: Vec<Vec<String>> = self.settings.browser.iter().cloned().collect();
+        // Old configurations may name terminal-browser explicitly. A
+        // text-only client must not try it as the external opener either.
+        let mut commands: Vec<Vec<String>> = self
+            .settings
+            .browser
+            .iter()
+            .filter(|argv| {
+                Feature::BrowserPane.support(self.client()) == Support::Shared
+                    || !argv
+                        .first()
+                        .is_some_and(|program| program.ends_with("terminal-browser"))
+            })
+            .cloned()
+            .collect();
         commands.push(self.system_browser.clone());
         // A command can start and still fail, so only its exit says the page opened.
         let (done, result) = crate::wake::channel();
@@ -21836,6 +21917,7 @@ impl App {
 
     fn show_menu(&mut self, at: (u16, u16), items: Vec<MenuItem>) {
         let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+        let items = crate::menu::for_client(items, self.client());
         let mut menu = Menu::new(at, items, &*self.view.measure, screen);
         // Opened on the row under a tab row, it would stand on the tab row's line.
         let top = menu.top();
@@ -23054,6 +23136,11 @@ impl App {
     /// Starts an install off the main thread: package managers and agents' own commands
     /// can take minutes, and the app stays usable meanwhile.
     fn start_install(&mut self, control: Control) {
+        if control == Control::InstallBrowser
+            && Feature::BrowserInstall.support(self.client()) != Support::Shared
+        {
+            return;
+        }
         let Some(page) = &mut self.settings_page else {
             return;
         };
@@ -31970,6 +32057,10 @@ mod tests {
         ];
         assert_eq!(offered(&mut app, &for_code), for_code);
         let not_for_code = [
+            "View: Show Browser",
+            "File: Open in System Browser",
+            "View: Zoom In",
+            "View: Larger Interface",
             "Format: Bold",
             "Document: Build PDF",
             "Document: Export to PDF",
@@ -31999,7 +32090,7 @@ mod tests {
             "Format: Bold",
             "Document: Export to PDF",
             "Document: Toggle Markdown Source",
-            "File: Open in Browser",
+            "File: Open in System Browser",
             "Track Changes: Toggle Track Changes",
             "Track Changes: Accept All Changes",
             "Track Changes: Next Change",
@@ -34190,6 +34281,7 @@ mod tests {
         let (dir, machine) = stand_in_linux(&[("bash", "exec /bin/sleep 30")]);
         let base = dir.path();
         let mut app = App::new(base.to_owned(), (100, 30));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.machine = machine;
         let press = |app: &mut App, label: &str| {
             let (_, _, x) = app
@@ -34218,6 +34310,7 @@ mod tests {
     fn cancelling_the_browser_in_settings_leaves_install_available_again() {
         let (dir, machine) = stand_in_linux(&[("bash", "exec /bin/sleep 30")]);
         let mut app = App::new(dir.path().to_owned(), (170, 70));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.machine = machine;
         app.run(Command::OpenSettings);
         app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
@@ -34318,6 +34411,7 @@ chmod +x terminal-browser"#,
     #[test]
     fn with_no_browser_the_corner_card_offers_terminal_browser() {
         let (_dir, mut app) = project();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         assert!(!app.offer_browser(true), "nothing to offer when it's there");
         assert!(app.offer_browser(false));
         let text = screen(&app).text();
@@ -45222,6 +45316,93 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     }
 
     #[test]
+    #[cfg(unix)]
+    fn a_plain_terminal_routes_the_browser_button_to_the_system_and_never_offers_install() {
+        let (dir, mut app, log) = browser_app("<h1>hi</h1>\n", "page.html");
+        let (tools, machine) =
+            stand_in_linux(&[("terminal-browser", "echo unexpected >\"$0.called\"")]);
+        app.machine = machine;
+        app.handle(Event::Resize(170, 70));
+        // An older setting points at a real executable. A terminal without
+        // graphics still needs the system browser, even on this machine.
+        let program = tools.path().join("bin/terminal-browser");
+        app.settings.browser = Some(vec![program.display().to_string()]);
+        app.system_browser = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            "printf %s \"$1\" >\"$0\"".to_string(),
+            log.display().to_string(),
+        ];
+        let actions = app.pane_actions();
+        let (spot, _, command, tip) = actions
+            .iter()
+            .find(|(_, icon, ..)| *icon == Icon::Globe)
+            .unwrap();
+        assert_eq!(*command, Command::OpenInBrowser);
+        assert!(tip.contains("system browser"), "{tip}");
+        assert!(!app.can_run(Command::ShowBrowser));
+        assert!(app.can_run(Command::OpenInBrowser));
+        app.handle(mouse(MouseKind::Left, spot.x + 1, spot.y));
+        assert_eq!(
+            wait_for_file(&log),
+            dir.path().join("page.html").display().to_string()
+        );
+        assert!(!tools.path().join("bin/terminal-browser.called").exists());
+        assert!(!app.dock.open);
+        assert!(!app.offer_browser(false));
+        app.run(Command::OpenSettings);
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
+        let text = screen(&app).text();
+        assert!(text.contains("System browser"), "{text}");
+        assert!(!text.contains("Install terminal-browser"), "{text}");
+        assert!(settings_spot(&app, Control::InstallBrowser).is_none());
+    }
+
+    #[test]
+    fn browser_and_size_settings_follow_the_view_across_clients() {
+        let (_dir, mut app) = project();
+        app.handle(Event::Resize(170, 70));
+        app.run(Command::OpenSettings);
+        let visible = |app: &App, command| {
+            let page = app.settings_page.as_ref().unwrap();
+            page.shown_shortcuts()
+                .iter()
+                .any(|&i| page.shortcuts[i].command == command)
+        };
+        assert!(!visible(&app, Command::ShowBrowser));
+        assert!(visible(&app, Command::OpenInBrowser));
+        assert!(!visible(&app, Command::ZoomIn));
+        assert!(settings_spot(&app, Control::InterfaceSize(125)).is_none());
+        assert!(settings_spot(&app, Control::RowHeight("airy")).is_none());
+        assert!(settings_spot(&app, Control::SmoothScroll).is_none());
+        assert!(screen(&app).text().contains("own zoom"));
+        assert_eq!(settings_spot(&app, Control::Theme("auto")).unwrap().h, 2);
+        assert!(screen(&app).text().contains("Follow terminal"));
+        app.run(Command::LargerInterface);
+        assert!(app.take_interface_size_change().is_none());
+        let pixel = app.add_view_sized((170, 70));
+        app.with_view(pixel, |app| {
+            app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+            assert!(visible(app, Command::ShowBrowser));
+            assert!(visible(app, Command::ZoomIn));
+            assert!(settings_spot(app, Control::InterfaceSize(125)).is_some());
+        });
+        assert!(!visible(&app, Command::ShowBrowser));
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
+        let desktop = app.add_view_sized((170, 70));
+        app.with_view(desktop, |app| {
+            app.view.native_browser = true;
+            app.use_desktop("dark".into());
+            assert!(visible(app, Command::ShowBrowser));
+            assert!(!visible(app, Command::OpenWorkspace));
+            assert!(screen(app).text().contains("Built into Desktop"));
+            assert!(settings_spot(app, Control::InstallBrowser).is_none());
+            assert!(!app.offer_browser(false));
+        });
+        assert!(screen(&app).text().contains("System browser"));
+    }
+
+    #[test]
     fn an_image_on_the_cell_tier_says_it_is_ready() {
         let dir = tempfile::tempdir().unwrap();
         let image = image::RgbaImage::from_pixel(40, 20, image::Rgba([1, 2, 3, 255]));
@@ -53611,6 +53792,7 @@ while True:
     #[test]
     fn row_height_is_chosen_in_settings() {
         let (_dir, mut app) = project();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
         app.run(Command::OpenSettings);
         let text = screen(&app).text();
         for word in ["Row height", "Airy", "Comfortable", "Terminal's"] {
@@ -53775,7 +53957,8 @@ while True:
                 .as_ref()
                 .unwrap()
                 .controls(app.sheet_area());
-            let at = spots.iter().find(|(_, c)| *c == Control::RowHeight("airy"));
+            // Side pane remains an active choice on both tiers.
+            let at = spots.iter().find(|(_, c)| *c == Control::SidePane("right"));
             let rect = at.unwrap().0;
             screen(app).cell(rect.x + 1, rect.y).style.bg
         };
@@ -53790,6 +53973,7 @@ while True:
     #[test]
     fn a_themes_card_shows_its_panels() {
         let (_dir, mut app) = project();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
         app.run(Command::OpenSettings);
         let area = app.sheet_area();
         let card = {
@@ -54030,7 +54214,16 @@ while True:
         // with no tab of its own.
         let header: Vec<_> = actions.iter().filter(|a| a.0.y == pane.y).collect();
         let commands: Vec<Command> = header.iter().map(|a| a.2).collect();
-        assert_eq!(commands, PANE_ACTIONS.map(|a| a.1).to_vec());
+        assert_eq!(
+            commands,
+            [
+                Command::ShowComments,
+                Command::ToggleTerminal,
+                Command::OpenInBrowser,
+                Command::ListAgents,
+                Command::LayoutMenu,
+            ]
+        );
         let row = grid.row_text(pane.y);
         assert_eq!(row.matches("Agents").count(), 1, "{row}");
         let (x, y) = find(&grid, "Agents");

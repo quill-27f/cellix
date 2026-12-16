@@ -479,6 +479,33 @@ These decide whether pixels stay the default:
 
 If 1 or 2 fail, cells become the default in that environment.
 
+## What each client can offer
+
+`cellix_components::support` declares a row for each feature and maps every
+`Command` to a row. A new command has to choose one. Menus, the pane toolbar,
+the palette and Settings use the current view's row before they check the open
+file, installed programs or other workspace state. This matters when a cell
+terminal and Desktop are looking at the same workspace.
+
+| Feature | Desktop | Pixel terminal | Cell terminal |
+|---|---|---|---|
+| Other commands, including editing, review, agents and shells | Shared | Shared | Shared |
+| Switch or open workspaces | Desktop workspace list | Shared | Shared |
+| Browser pane and agent page actions | Native browser when advertised | terminal-browser | Unavailable |
+| Browser setup | Built in when advertised | Install from Settings or the pane | No installer |
+| Open a page or link | Native for web addresses, otherwise external | Pane or external | System browser |
+| Interface size and file zoom | Shared | Shared | Terminal zoom |
+| Row height | Shared | When the terminal supports custom rows | Terminal line spacing |
+| Smooth scrolling | Client rendering | Pixel scrolling | Whole lines |
+| Pictures and PDF pages | Shared | Shared | Image details or PDF text |
+| Copy, cut and paste | Native clipboard | Terminal clipboard | Terminal clipboard |
+
+A Desktop connection without a native browser uses the system browser too.
+A configured external opener takes precedence where it can run. A saved
+terminal-browser path cannot enable a pane on a cell terminal. Settings
+explains the alternative there, as do the zoom keys and the Web button
+when there is no link under the cursor.
+
 ## Paint layer
 
 Cells alone read as an ASCII drawing, even as pixels. So the grid stays the source of truth

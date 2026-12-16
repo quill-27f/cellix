@@ -1292,13 +1292,10 @@ impl PdfView {
                     let dimensions = format!("{w} x {h} pixels");
                     grid.label(left, area.y + 3, &dimensions, quiet, area.right());
                 }
-                grid.label(
-                    left,
-                    area.y + 4,
-                    "View in Desktop or a pixel terminal.",
-                    quiet,
-                    area.right(),
-                );
+                use cellix_components::support::{Client, Feature, Support};
+                if let Support::Unavailable(note) = Feature::Pictures.support(Client::Cell) {
+                    grid.label(left, area.y + 4, note, quiet, area.right());
+                }
                 return;
             }
             if self.words.is_empty() && self.sizes.is_empty() {

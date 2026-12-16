@@ -1288,9 +1288,67 @@ fn words_in(
     (end, row)
 }
 
+/// Filter submenus as well as root commands. A system browser on a
+/// text-only client is still useful for a URL or rendered document.
+pub fn for_client(mut items: Vec<Item>, client: cellix_components::support::Client) -> Vec<Item> {
+    use cellix_components::support::Support;
+    items.retain_mut(|item| {
+        if !item.sub.is_empty() {
+            item.sub = for_client(std::mem::take(&mut item.sub), client);
+            if item.sub.is_empty() {
+                return false;
+            }
+        }
+        if let Some(Action::Run(command)) = item.action.as_ref() {
+            match client.command(*command) {
+                Support::Unavailable(_) | Support::WorkspaceSwitcher => return false,
+                Support::SystemBrowser => item.label = "Open in System Browser".into(),
+                _ => {}
+            }
+        }
+        true
+    });
+    if let Some(first) = items.first_mut() {
+        first.rule = false;
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_menus_offer_only_commands_the_client_can_use() {
+        use cellix_components::support::Client;
+        let items = || {
+            vec![
+                Item::submenu(
+                    "View",
+                    vec![
+                        Item::run("Browser", Command::ShowBrowser),
+                        Item::run("Open in Browser", Command::OpenInBrowser).after_rule(),
+                    ],
+                ),
+                Item::submenu("Size", vec![Item::run("Larger", Command::LargerInterface)]),
+                Item::run("Workspaces", Command::ShowWorkspaces),
+            ]
+        };
+        let cells = for_client(items(), Client::Cell);
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].sub.len(), 1);
+        assert_eq!(cells[0].sub[0].label, "Open in System Browser");
+        assert!(!cells[0].sub[0].rule);
+        assert_eq!(cells[1].label, "Workspaces");
+        let pixel = for_client(items(), Client::Pixel);
+        assert_eq!(pixel.len(), 3);
+        assert_eq!(pixel[0].sub.len(), 2);
+        let desktop = for_client(items(), Client::Desktop { browser: true });
+        assert_eq!(desktop.len(), 2);
+        assert_eq!(desktop[0].sub.len(), 2);
+        let external = for_client(items(), Client::Desktop { browser: false });
+        assert_eq!(external[0].sub[0].label, "Open in System Browser");
+    }
     use cellix_render::CellMeasure;
 
     /// The middle of a row, where a terminal without pixels puts the pointer.

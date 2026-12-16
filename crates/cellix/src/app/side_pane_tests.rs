@@ -91,6 +91,7 @@ fn with_a_shell(app: &mut App) {
 #[test]
 fn side_pane_is_chosen_on_appearance() {
     let (dir, mut app) = project((120, 50));
+    pictures(&mut app);
     app.run(Command::OpenSettings);
     let text = screen(&app).text();
     assert!(text.contains("Side pane"), "{text}");

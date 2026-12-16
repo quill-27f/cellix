@@ -1978,12 +1978,6 @@
   "cells-142-notifications-filter": {
     "'✓' right of a line": 1
   },
-  "cells-147-settings-foot-two-rows": {
-    "'Settings' above a line": 4
-  },
-  "cells-147-settings-foot-workspaces": {
-    "'Settings' above a line": 4
-  },
   "cells-15-settings-appearance": {
     "'▉▤' right of a line": 4
   },
@@ -2045,8 +2039,8 @@
     "'Ghostty keys' right of a line": 1,
     "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
     "'Install it first, then come back here.' right of a line": 2,
+    "'No graphics. Open a link in the system browser.' right of a line": 2,
     "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
-    "'Pages and previews open in the side pane.' right of a line": 2,
     "'Remote docs' right of a line": 2,
     "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
     "'Shows its work in Agents, and hands it your comments.' right of a line": 2
@@ -3628,19 +3622,19 @@
   "cells-99-pane-under": {
     "'!Loss by step' above a line": 6
   },
-  "cells-browser-settings-install": {
+  "cells-browser-settings-cells": {
     "'Browser' right of a line": 2,
     "'Claude Code' right of a line": 2,
     "'Codex' left of a line": 3,
     "'Codex' right of a line": 2,
     "'Gemini CLI' right of a line": 1,
-    "'Ghostty keeps them for itself. Ctrl+A and Ctrl+D always work.' right of a line": 2,
     "'Ghostty keys' right of a line": 1,
+    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
     "'Install it first, then come back here.' right of a line": 2,
+    "'No graphics. Open a link in the system browser.' right of a line": 2,
     "'OpenCode' left of a line": 3,
     "'OpenCode' right of a line": 1,
     "'You can install now, and it's ready when Claude Code is.' right of a line": 1,
-    "'You can keep working while it installs.' right of a line": 1,
     "'claude' right of a line": 2,
     "'codex' left of a line": 3,
     "'codex' right of a line": 2,

@@ -277,7 +277,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 639 if CELLS else 652
+SCENES_IN_ALL = 636 if CELLS else 652
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1250,25 +1250,30 @@ def install_card(scratch):
     os.chmod(f"{tools}/bash", 0o755)
     local = {"PATH": tools}
     globe = [["until", "Preview the project"], ["click", *(ON("Web") if CELLS else (155, 0))]]
-    install = [*globe, ["until", "Install terminal-browser?"], ["click", ["Install", 2, 0, -1]]]
-    shoot("browser-offer", globe, "notes.txt", size="170x44", cwd=browser,
-          env=local, expect="Install terminal-browser?")
-    shoot("browser-install", install, "notes.txt", size="170x44", cwd=browser,
-          env=local, expect="Installing terminal-browser")
-    shoot("browser-cancel", [*install, ["click", ["Cancel"]]], "notes.txt", size="170x44",
-          cwd=browser, env=local, expect="Installation cancelled")
-    settings = [*command("Open Settings", F1), ["until", "Changes apply"],
-                ["click", *ON("Integrations")], ["until", "terminal-browser not found"]]
-    shoot("browser-settings-install", [*settings, ["click", *ON("Install", 2, 0, -1)]],
-          "notes.txt", size="170x58", cwd=browser, env=local, expect="Installing terminal-browser")
-    with open(f"{tools}/terminal-browser", "w") as f:
-        f.write("#!/bin/sh\necho 'Missing browser runtime' >&2\nexit 1\n")
-    os.chmod(f"{tools}/terminal-browser", 0o755)
     if CELLS:
-        # Even with a runtime installed, this tier cannot show a pixel page.
-        shoot("browser-unavailable-cells", globe, "notes.txt", size="170x44", cwd=browser,
-              env=local, expect="no browser that can run in the pane here")
+        # The same button points to the system browser and no installer
+        # can start, even with no runtime on this machine.
+        shoot("browser-external-cells", globe, "notes.txt", size="170x44", cwd=browser,
+              env=local, expect="Open a link in the system browser")
+        integrations = [*command("Open Settings", F1), ["until", "Changes apply"],
+                        ["click", *ON("Integrations")]]
+        shoot("browser-settings-cells", integrations, "notes.txt", size="170x58", cwd=browser,
+              env=local, expect="System browser")
     else:
+        install = [*globe, ["until", "Install terminal-browser?"], ["click", ["Install", 2, 0, -1]]]
+        shoot("browser-offer", globe, "notes.txt", size="170x44", cwd=browser,
+              env=local, expect="Install terminal-browser?")
+        shoot("browser-install", install, "notes.txt", size="170x44", cwd=browser,
+              env=local, expect="Installing terminal-browser")
+        shoot("browser-cancel", [*install, ["click", ["Cancel"]]], "notes.txt", size="170x44",
+              cwd=browser, env=local, expect="Installation cancelled")
+        settings = [*command("Open Settings", F1), ["until", "Changes apply"],
+                    ["click", *ON("Integrations")], ["until", "terminal-browser not found"]]
+        shoot("browser-settings-install", [*settings, ["click", *ON("Install", 2, 0, -1)]],
+              "notes.txt", size="170x58", cwd=browser, env=local, expect="Installing terminal-browser")
+        with open(f"{tools}/terminal-browser", "w") as f:
+            f.write("#!/bin/sh\necho 'Missing browser runtime' >&2\nexit 1\n")
+        os.chmod(f"{tools}/terminal-browser", 0o755)
         shoot("browser-stopped", globe, "notes.txt", size="170x44", cwd=browser,
               env=local, expect="Browser stopped")
         with open(f"{tools}/terminal-browser", "w") as f:
@@ -4116,6 +4121,8 @@ with scene_home.tour_root(binary) as made:
                                 ["wait", 0.5]], CODE_FILE)
     smaller = [["until", "VecDeque"], *command("View: Zoom Out"), *command("View: Zoom Out"),
                ["until", "own zoom" if CELLS else "Zoom 80%"], ["wait", 0.8]]
+    if CELLS:
+        smaller = [["until", "VecDeque"], ["keys", "\x1b[45;5u"], ["until", "own zoom"]]
     shoot("02-code-zoom-out", smaller, CODE_FILE)
     shoot("02-code-zoom-cells", [["until", "VecDeque"], zoom_in, ["until", "own zoom"]], CODE_FILE,
           env={"CELLIX_TIER": "cells"})
@@ -4301,8 +4308,9 @@ with scene_home.tour_root(binary) as made:
     # Interface size: everything Cellix draws a step larger or smaller than the terminal's.
     # Chosen on Appearance, the window is laid out again at once at that size, Settings with
     # it; it's kept for the machine, so it's taken out of the stand-in home after.
-    shoot("280-interface-size-chosen", [*settings, ["click", ["125%"]], ["wait", 1.5]], CODE_FILE,
-          expect="Interface size")
+    sized = [*settings, ["until", "own zoom"]] if CELLS else [*settings, ["click", ["125%"]], ["wait", 1.5]]
+    shoot("280-interface-size-chosen", sized, CODE_FILE,
+          size="150x44" if CELLS else "120x40", expect="Interface size")
     forget_setting("interface_size")
     # Set for the workspace: code, the Explorer and the bars at 125%, and a press in Cellix's
     # own columns and rows lands on the letter under it, as the caret's place in the bar says.
@@ -4897,6 +4905,8 @@ with scene_home.tour_root(binary) as made:
     shoot("50-note-zoom-light", zoomed, NOTE_FILE, size="150x44", background="eff1f5")
     smaller = [*command("View: Zoom Out"), *command("View: Zoom Out"), ["until", "own zoom" if CELLS else "Zoom 80%"],
                ["wait", 0.8]]
+    if CELLS:
+        smaller = [["keys", "\x1b[45;5u"], ["until", "own zoom"]]
     shoot("50-note-zoom-out", smaller, NOTE_FILE, size="150x44")
     # Ctrl+- zooms out, as in VS Code and browsers: 90% after one press.
     zoom_out = ["keys", "\x1b[45;5u"]

@@ -49,7 +49,7 @@ impl App {
 
     /// Zooms the file in front in or out a step, or back to its own size.
     pub(super) fn zoom(&mut self, command: Command) {
-        if self.view.measure.in_cells() {
+        if matches!(self.client().command(command), Support::Unavailable(_)) {
             // Letters on cells are the terminal's, at the size it sets.
             self.say(match command {
                 Command::ZoomOut => "Use the terminal's own zoom. Press Cmd or Ctrl with -",
