@@ -2113,3 +2113,50 @@ fn site_approval_is_explicit_scoped_to_the_origin_and_machine_and_revocable() {
     #[cfg(target_os = "macos")]
     crate::browser::drive::check_approvals();
 }
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs() {
+    #[cfg(target_os = "macos")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.json");
+        let project = dir.path().join("fruit");
+        std::fs::create_dir(&project).unwrap();
+        let previous = Bookmark {
+            name: "Other".into(),
+            space: "Personal".into(),
+            directory: dir.path().display().to_string(),
+            ..Default::default()
+        };
+        kept(&path, vec![(previous, Some("a".repeat(32)))]);
+        let before = std::fs::read(&path).unwrap();
+        let url = "http://localhost:5173/fruit";
+        TEST_CLI.with(|cli| *cli.borrow_mut() = Some(dir.path().join("absent")));
+        let mut app = Desktop::load_window(
+            path.clone(),
+            &Context::default(),
+            Some((project.to_str().unwrap(), url)),
+        )
+        .unwrap();
+        TEST_CLI.with(|cli| *cli.borrow_mut() = None);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(
+            app.tabs[0].entry.directory,
+            project.canonicalize().unwrap().display().to_string()
+        );
+        crate::browser::tests::check_handoff(
+            &app.tabs[0].client.visual_view().unwrap().browser,
+            url,
+        );
+        app.save_changes();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let mut main = Library::load(&path).unwrap();
+        main.tabs[0].1 = Some("b".repeat(32));
+        main.save(&path).unwrap();
+        app.library.font = Some(19.);
+        app.save_changes();
+        main.font = Some(19.);
+        assert!(Library::load(&path).unwrap() == main);
+    }
+}

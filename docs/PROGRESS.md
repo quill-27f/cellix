@@ -4667,3 +4667,9 @@ given out, which Doing then lists one after the other.
 - Merged `codex-server` at ba232d49 (verified twice at 1867/1867, Linux workspace/PTY/Desktop suites, real WebKit and terminal-browser 0.16.3 locally and over Linux SSH) and bumped to 0.38.2. Studied from public docs and screenshots only (.handover/browser-study.md in Codex's worktree).
 - Perf against 0.38.1, p95 over 100 trials: every case within 4.1%, resampled intervals all include zero; warm startup 212 → 210 ms.
 - Unverified: physical input, the person's own keychain and third-party sign-ins, the interactive save sheet, older macOS, Linux's native WebKit UI.
+
+## 2026-12-16 · Keep the terminal’s browser open on startup failure (#93)
+
+- The globe now keeps the tab, diagnostic and original page if the launcher is absent or fails, even after a splash. A missing interpreter on macOS produced a Rust assertion in the PTY child. Running the launcher through env keeps its process identity and reports the OS error. Install and Retry reuse the original target. A locked profile or busy port gets a specific suggestion.
+- Open in Desktop sends the page to an attached native window. A local Mac can also start a fresh Desktop window without replacing the main window’s saved tabs. The real WebKit check received the original path and query. The installer check uses an offline stand-in.
+- The toolbar PTY tests passed locally and in process mode on macOS, as did real terminal-browser with a mock keychain. Twelve terminal scenes passed air. One Desktop capture timed out under concurrent release builds. All three passed on rerun at the original limits. The packaged Launch Services route, live installer, personal keychain and physical input remain unverified. Next are the release checks against 0.38.2.

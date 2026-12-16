@@ -10628,6 +10628,88 @@ fn pty_browser_button_owns_its_terminal_and_retries_on_the_server() {
     click_browser_in_terminal("process");
 }
 
+/// Start without a browser. Install an older launcher, then exercise
+/// renderer failures before and after the splash. Retry each time.
+#[test]
+#[cfg(unix)]
+fn pty_browser_startup_failures_keep_the_reason_and_retry_in_the_pane() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in ["local", "process"] {
+        let dir = project();
+        let scratch = tempfile::tempdir_in("/tmp").unwrap();
+        let base = scratch.path();
+        let launcher = base.join("launcher");
+        std::fs::write(
+            &launcher,
+            r#"#!/bin/sh
+echo "$@" >> "$HOME/launches"
+case $(wc -l < "$HOME/launches" | tr -d ' ') in
+  1) echo 'unknown command: open' >&2; exit 2 ;;
+  2) echo 'Chromium executable not found' >&2; exit 3 ;;
+  3) echo 'Browser profile is locked' >&2; exit 4 ;;
+  4) printf '\033_Ga=T,f=24,s=1,v=1,i=1,p=1,C=1,q=2;AQID\033\\'
+     echo 'Port 9222 already in use' >&2; exit 5 ;;
+  5) exit 6 ;;
+  6) printf '\033_Ga=T,f=24,s=1,v=1,i=1,p=1,C=1,q=2;AQID\033\\'
+     exit 0 ;;
+  *) echo 'ORCHARD BROWSER'; exec sleep 45 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", base.display());
+        let mut steps = vec![
+            r#"["until","hello from a file"]"#.into(),
+            r#"["click",155,0]"#.into(),
+            r#"["until","Install terminal-browser?",5]"#.into(),
+            r#"["until","not found",4]"#.into(),
+            r#"["run","printf '#!/missing/browser/interpreter\\n' > \"$HOME/terminal-browser\" && chmod +x \"$HOME/terminal-browser\""]"#.into(),
+            r#"["click",["Retry",2]]"#.into(),
+            r#"["until","Could not start terminal-browser",5]"#.into(),
+            r#"["run","mv \"$HOME/launcher\" \"$HOME/terminal-browser\""]"#.into(),
+            r#"["click",["Retry",2]]"#.into(),
+        ];
+        for (why, guidance) in [
+            ("unknown command: open", "rejected the launch command"),
+            ("Chromium executable not found", "runtime is missing"),
+            (
+                "Browser profile is locked",
+                "Close the browser using this profile",
+            ),
+            ("Port 9222 already in use", "port is free"),
+            ("exit code 6", "Try starting it again"),
+            ("closed during startup", "Try again"),
+        ] {
+            steps.push(serde_json::json!(["until", why, 6]).to_string());
+            steps.push(serde_json::json!(["until", guidance, 4]).to_string());
+            steps.push(r#"["until","Browser stopped",5]"#.into());
+            steps.push(r#"["until","Retry",4]"#.into());
+            steps.push(r#"["click",["Retry",2]]"#.into());
+        }
+        steps.push(r#"["until","ORCHARD BROWSER",5]"#.into());
+        headless(
+            dir.path(),
+            &steps,
+            &[
+                ("TERM_SIZE", Path::new("170x44")),
+                ("CELLIX_SCREEN_TEXT", &base.join("screen")),
+                ("CELLIX_SERVER", Path::new(mode)),
+                ("CELLIX_APART", Path::new("session")),
+                ("CELLIX_SHELL_PATH", Path::new("read")),
+                ("PATH", Path::new(&path)),
+                ("HOME", base),
+                ("TMPDIR", base),
+                ("XDG_CACHE_HOME", base),
+            ],
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("launches")).unwrap(),
+            "open about:blank\n".repeat(7)
+        );
+    }
+}
+
 /// Exercise both ends of a request. No approved URL can be handed to the
 /// launcher on refusal, and a slow discovery must leave the person in control.
 #[test]

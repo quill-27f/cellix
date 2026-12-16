@@ -83,6 +83,18 @@ fn main() -> eframe::Result {
                 .config_dir()
                 .join("desktop.json");
             quit::install(&cc.egui_ctx);
+            #[cfg(target_os = "macos")]
+            if std::env::args_os().nth(1).is_some_and(|s| s == "--browser") {
+                let args: Vec<_> = std::env::args().skip(2).collect();
+                let [folder, url] = args.as_slice() else {
+                    return Err("Expected --browser FOLDER URL".into());
+                };
+                return Ok(Box::new(Desktop::load_window(
+                    path,
+                    &cc.egui_ctx,
+                    Some((folder, url)),
+                )?));
+            }
             Ok(Box::new(Desktop::load(path, &cc.egui_ctx)?))
         }),
     )
@@ -302,6 +314,9 @@ struct Desktop {
     system_quit: bool,
     remote: remote_sessions::Catalog,
     path: PathBuf,
+    // A window opened from the terminal must leave the main window's
+    // restore list and Keep Running state alone.
+    browser_window: bool,
     library: Library,
     saved: Library,
     tabs: Vec<Tab>,
@@ -326,6 +341,14 @@ struct Desktop {
 
 impl Desktop {
     fn load(path: PathBuf, ctx: &Context) -> std::io::Result<Self> {
+        Self::load_window(path, ctx, None)
+    }
+
+    fn load_window(
+        path: PathBuf,
+        ctx: &Context,
+        browser: Option<(&str, &str)>,
+    ) -> std::io::Result<Self> {
         let library = Library::load(&path)?;
         let icon = app_icon();
         let mark = ctx.load_texture(
@@ -347,6 +370,7 @@ impl Desktop {
             system_quit: false,
             remote: Default::default(),
             path,
+            browser_window: browser.is_some(),
             space: library.spaces[0].clone(),
             saved: library.clone(),
             previous: library.tabs.clone(),
@@ -370,11 +394,29 @@ impl Desktop {
         };
         style::install(ctx);
         app.appearance(ctx);
-        if !cfg!(any(test, feature = "visual")) {
+        if !app.browser_window && !cfg!(any(test, feature = "visual")) {
             app.updates.watch(ctx);
             if !app.library.disable_updates {
                 app.updates.check();
             }
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((folder, url)) = browser {
+            let mut entry = Bookmark {
+                name: std::path::Path::new(folder)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Workspace")
+                    .to_owned(),
+                directory: folder.into(),
+                space: app.space.clone(),
+                ..Default::default()
+            };
+            entry.validate().map_err(std::io::Error::other)?;
+            let mut client = Terminal::workspace(profile(&entry, app.library.theme), None, true);
+            client.open_browser(url);
+            app.open_client(entry, client);
+            return Ok(app);
         }
         // Workspaces left running by Keep Running come back attached to them.
         if app.library.restore || std::mem::take(&mut app.library.kept) {
@@ -459,7 +501,25 @@ impl Desktop {
     }
 
     fn save_changes(&mut self) {
-        if self.previous.is_empty() || self.tabs.iter().any(|t| !standalone(&t.entry)) {
+        if self.browser_window {
+            if self.library == self.saved {
+                return;
+            }
+            // Preferences can change here too. The main window owns
+            // the restore list and may have changed it in the meantime.
+            let latest = match Library::load(&self.path) {
+                Ok(library) => library,
+                Err(e) => {
+                    self.error = format!("Could not read settings. {e}");
+                    return;
+                }
+            };
+            self.library.tabs = latest.tabs;
+            self.library.selected = latest.selected;
+            self.library.split = latest.split;
+            self.library.divider = latest.divider;
+            self.library.kept = latest.kept;
+        } else if self.previous.is_empty() || self.tabs.iter().any(|t| !standalone(&t.entry)) {
             self.library.tabs = self
                 .tabs
                 .iter()

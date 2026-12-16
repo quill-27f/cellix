@@ -2,10 +2,12 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -112,3 +114,38 @@ finally:
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
+
+# Open in Desktop starts the installed app with a folder and URL when
+# this workspace has no Desktop view. Exercise those same arguments
+# with the visual build's ephemeral WebKit store and the CLI beside it.
+arrived = threading.Event()
+
+
+class Handoff(Orchard):
+    def do_GET(self):
+        super().do_GET()
+        if self.path == "/from-terminal?fruit=pear":
+            arrived.set()
+
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Handoff) as fixture:
+    threading.Thread(target=fixture.serve_forever, daemon=True).start()
+    project = home / "From terminal"
+    project.mkdir()
+    url = f"http://127.0.0.1:{fixture.server_port}/from-terminal?fruit=pear"
+    # The login shell can replace PATH. Never use the installed CLI in a test.
+    shutil.copy2("desktop/target/debug/cellix-desktop", home / "cellix-desktop")
+    (home / "cellix").symlink_to(binary)
+    desktop = subprocess.Popen([home / "cellix-desktop", "--browser", project, url],
+                               env=dict(os.environ, SHELL="/bin/sh"))
+    try:
+        assert arrived.wait(16), f"Desktop did not show the handoff page (exit {desktop.poll()})"
+        print("Open in Desktop reached the original page through WebKit")
+    finally:
+        fixture.shutdown()
+        desktop.terminate()
+        try:
+            desktop.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            desktop.kill()
+            desktop.wait()
