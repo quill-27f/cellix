@@ -7,6 +7,7 @@
 //! the window's close button. Logout, restart and shutdown must not be held up
 //! behind a person who is away, so those ask the editors to keep running and
 //! reply when they have answered.
+#[cfg(any(test, target_os = "macos"))]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -16,6 +17,7 @@ const SYSTEM: u8 = 2;
 
 static REQUEST: AtomicU8 = AtomicU8::new(NONE);
 static OPEN: AtomicBool = AtomicBool::new(false);
+#[cfg(any(test, target_os = "macos"))]
 static WAKE: OnceLock<egui::Context> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,6 +35,7 @@ pub(super) fn publish(open: bool) {
 
 /// What the delegate does with a terminate request: true holds it back for
 /// `Desktop` to answer.
+#[cfg(any(test, target_os = "macos"))]
 pub(super) fn request(system: bool) -> bool {
     if !OPEN.load(Ordering::Relaxed) {
         return false;

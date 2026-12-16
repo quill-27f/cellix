@@ -457,6 +457,7 @@ impl Terminal {
         Self::workspace(profile, identity, true)
     }
 
+    #[cfg(any(test, feature = "visual"))]
     pub(super) fn workspace(profile: Profile, identity: Option<String>, direct: bool) -> Self {
         Self::configured(profile, identity, direct, None)
     }
@@ -1431,10 +1432,7 @@ impl Terminal {
         let mut drained = false;
         let started = std::time::Instant::now();
         let mut pumped = false;
-        loop {
-            let Some(p) = &mut self.session else {
-                break;
-            };
+        while let Some(p) = &mut self.session {
             let generation = p.generation();
             let output = match p {
                 Session::Direct(pty) => {
@@ -3640,21 +3638,16 @@ fn desktop_repaints_the_same_graphical_session_in_both_directions() {
             let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
             if term.live()
                 && term.graphics.visible()
-                && out
-                    .textures_delta
-                    .set
-                    .iter()
-                    .flat_map(|(_, deltas)| deltas.iter())
-                    .any(|delta| {
-                        let egui::ImageData::Color(image) = &delta.image;
-                        image
-                            .pixels
-                            .iter()
-                            .filter(|&&c| c == palette(257, light))
-                            .take(4000)
-                            .count()
-                            == 4000
-                    })
+                && out.textures_delta.set.values().flatten().any(|delta| {
+                    let egui::ImageData::Color(image) = &delta.image;
+                    image
+                        .pixels
+                        .iter()
+                        .filter(|&&c| c == palette(257, light))
+                        .take(4000)
+                        .count()
+                        == 4000
+                })
             {
                 repainted = true;
             }

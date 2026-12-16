@@ -1,6 +1,8 @@
 use super::*;
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, vec2};
 
+type SidebarGroups = std::collections::BTreeMap<(u8, String), Vec<(Bookmark, Option<usize>)>>;
+
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
     Compass,
@@ -247,7 +249,7 @@ fn retry_button(ui: &Ui, right: Pos2, (entry, host): (&Bookmark, &str)) -> Press
 
 fn tile(ui: &mut Ui, size: egui::Vec2, tip: &str, selected: bool) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &tip));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if selected {
         if ui.visuals().dark_mode {
             ui.painter()
@@ -764,9 +766,7 @@ impl Desktop {
 
     /// The sidebar's rows by machine: the open workspaces, then saved and
     /// running ones not open, each once.
-    pub(super) fn sidebar_groups(
-        &self,
-    ) -> std::collections::BTreeMap<(u8, String), Vec<(Bookmark, Option<usize>)>> {
+    pub(super) fn sidebar_groups(&self) -> SidebarGroups {
         let mut groups = std::collections::BTreeMap::new();
         for (i, t) in self.tabs.iter().enumerate() {
             groups
