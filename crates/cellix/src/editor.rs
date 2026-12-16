@@ -1,3 +1,5 @@
+mod large;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::io;
@@ -58,6 +60,8 @@ const MIN_MINIMAP_PANE: u16 = 90;
 /// Files up to this size highlight as they're drawn. Past it, a background thread does it,
 /// because a full reparse on each key starts to show.
 const MAX_INLINE_HIGHLIGHT: usize = 32 * 1024;
+/// Beyond the parser's whole-document limit, open as source and work in windows.
+pub(crate) const LARGE: usize = cellix_lang::MAX_HIGHLIGHT_BYTES;
 /// How far a tall heading sits below its row: closer to its own text than to what's above.
 pub(crate) const TALL_DROP: f32 = 0.78;
 /// Columns left of a page's text: a comment's ◆ and a change's bar each have a cell of
@@ -221,6 +225,8 @@ type MinimapRows = ((u64, u16, u16, Rgb), Vec<Vec<Strip>>);
 
 pub struct Editor {
     pub buffer: Buffer,
+    scan: large::Scan,
+    pub(crate) restore_view: Option<(usize, usize)>,
     /// A PDF opened as a document: its pages stand where its text would. Its buffer is an
     /// empty read-only stand-in, so the tab, closing and restoring work as a file's do.
     pub pdf: Option<Box<crate::pdfview::PdfView>>,
@@ -249,7 +255,7 @@ pub struct Editor {
     /// Started for the first large file, and only then.
     worker: OnceCell<Worker>,
     /// The revision the worker was last asked about.
-    asked: Cell<u64>,
+    asked: Cell<(u64, usize)>,
     /// What the cached spans were read from, to carry them across an edit.
     spans_bytes: Cell<usize>,
     /// Show Markdown as an editable page rather than its source, as Xcode does.
@@ -599,12 +605,16 @@ impl Editor {
             });
             total > 0 && defining * 2 > total
         };
-        let is_page =
-            buffer.path().is_some_and(|p| Dialect::of(p).is_some()) && !definitions(&buffer.text());
+        let is_page = !buffer.incomplete()
+            && buffer.rope().len_bytes() <= LARGE
+            && buffer.path().is_some_and(|p| Dialect::of(p).is_some())
+            && !definitions(&buffer.text());
         let rules = buffer.path().map(Rules::for_file).unwrap_or_default();
         let indentation = rules.indentation(Indentation::default());
         Self {
             buffer,
+            restore_view: None,
+            scan: large::Scan::default(),
             pdf: None,
             selections: Selections::default(),
             found: Vec::new(),
@@ -620,7 +630,7 @@ impl Editor {
             spans: RefCell::new(None),
             view_rows: Cell::new(0),
             worker: OnceCell::new(),
-            asked: Cell::new(u64::MAX),
+            asked: Cell::new((u64::MAX, 0)),
             spans_bytes: Cell::new(0),
             rendered: is_page,
             label: None,
@@ -670,14 +680,24 @@ impl Editor {
         }
     }
 
+    pub(crate) fn large(&self) -> bool {
+        self.buffer.incomplete() || self.buffer.rope().len_bytes() > LARGE
+    }
+
     pub fn title(&self) -> String {
         if let Some(label) = &self.label {
             return label.clone();
         }
-        self.buffer
+        let title = self
+            .buffer
             .path()
             .and_then(Path::file_name)
-            .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned())
+            .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned());
+        if self.buffer.incomplete() {
+            format!("Loading… {title}")
+        } else {
+            title
+        }
     }
 
     /// Whether a pane has room for a minimap, which only pixels can draw.
@@ -793,7 +813,10 @@ impl Editor {
     /// The words of a line of code, as (column, length, colour).
     fn code_words(&self, line: usize, spans: &[Span], theme: &Theme) -> Vec<(usize, usize, Rgb)> {
         let start = self.buffer.rope().line_to_byte(line);
-        let text = self.line_text(line);
+        let slice = self.buffer.rope().line(line);
+        let text = slice
+            .slice(..slice.len_chars().min(MINIMAP_COLUMNS))
+            .to_string();
         let mut words = Vec::new();
         let (mut column, mut byte) = (0, 0);
         for word in text.split_inclusive(char::is_whitespace) {
@@ -1782,7 +1805,7 @@ impl Editor {
         };
         let rope = self.buffer.rope();
         let start = rope.line_to_char(row.line);
-        let length = self.line_text(row.line).chars().count();
+        let length = self.line_len(row.line);
         start + row.start.min(length)
     }
 
@@ -2091,6 +2114,10 @@ impl Editor {
         (self.gutter_width(pane_width) - 1 - Self::chevron_cells(pane_width)) as usize
     }
 
+    fn line_len(&self, line: usize) -> usize {
+        self.buffer.position(line, usize::MAX) - self.buffer.rope().line_to_char(line)
+    }
+
     pub fn line_text(&self, line: usize) -> String {
         let text = self.buffer.rope().line(line).to_string();
         text.trim_end_matches(['\n', '\r']).to_string()
@@ -2182,6 +2209,9 @@ impl Editor {
         let rope = self.buffer.rope();
         let line = rope.char_to_line(at);
         let start = rope.line_to_char(line);
+        if at - start > 4096 && self.simple_line(line) {
+            return at - start;
+        }
         let mut column = 0;
         for c in rope.slice(start..at).chars() {
             column += display_width(c, column, self.indentation.size);
@@ -2384,7 +2414,7 @@ impl Editor {
             return None;
         }
         let start = self.buffer.rope().line_to_char(row.line);
-        let line_end = start + self.line_text(row.line).chars().count();
+        let line_end = start + self.line_len(row.line);
         let column = self.row_column(row, line_end).checked_sub(self.left())?;
         let chip = text.x as usize + gutter as usize + column;
         (chip..chip + 3)
@@ -2960,8 +2990,11 @@ impl Editor {
     /// The char a row shows at column `target`, or its last place when the row is shorter.
     fn row_char_at(&self, row: CodeRow, target: usize) -> usize {
         let start = self.buffer.rope().line_to_char(row.line);
-        let text: Vec<char> = self.line_text(row.line).chars().collect();
-        let end = row.end.min(text.len());
+        let text = self.buffer.rope().line(row.line);
+        let end = row.end.min(self.line_len(row.line));
+        if target > 4096 && row.end == usize::MAX && self.simple_line(row.line) {
+            return start + target.min(end);
+        }
         let from = row.start.min(end);
         let mut column = if row.first() {
             0
@@ -2972,7 +3005,7 @@ impl Editor {
             .saturating_sub(row.indent as usize)
             .saturating_add(column);
         let mut hinted = 0;
-        for (i, c) in text[from..end].iter().enumerate() {
+        for (i, c) in text.slice(from..end).chars().enumerate() {
             // A click on a hint lands beside it, where its place is.
             let at = start + from + i;
             let hint = self.hints_width(at, at + 1);
@@ -2980,7 +3013,7 @@ impl Editor {
                 return at;
             }
             hinted += hint;
-            let width = display_width(*c, column, self.indentation.size);
+            let width = display_width(c, column, self.indentation.size);
             if column + hinted + width > target {
                 return start + from + i;
             }
@@ -3011,7 +3044,7 @@ impl Editor {
         let rope = self.buffer.rope();
         let line = rope.char_to_line(from);
         let start = rope.line_to_char(line);
-        let len = self.line_text(line).chars().count();
+        let len = self.line_len(line);
         let left = self.left();
         let mut out = Vec::new();
         for index in rows.rows_of(line) {
@@ -3724,9 +3757,7 @@ impl Editor {
     }
 
     pub fn go_to_line(&mut self, line: usize, area: Rect) {
-        let at = self.buffer.position(line.saturating_sub(1), 0);
-        self.selections.set_single(Selection::cursor(at));
-        self.reveal(area);
+        self.jump_to(line.saturating_sub(1), 0, 0, area, false);
     }
 
     /// Where the caret is on screen, if it's in view.
@@ -3766,6 +3797,10 @@ impl Editor {
         };
         // It was asked for at this revision's size, or the next answer will correct it.
         if revision == self.buffer.revision() {
+            if self.large() {
+                self.keep_colours(revision, spans);
+                return true;
+            }
             self.spans_bytes.set(self.buffer.rope().len_bytes());
             *self.spans.borrow_mut() = Some((revision, spans));
             // Its bars were drawn without colours.
@@ -3936,7 +3971,7 @@ impl Editor {
     fn set_section(&mut self, level: u8) {
         let (line, plain) = self.line_as_text();
         let start = self.buffer.rope().line_to_char(line);
-        let end = start + self.line_text(line).chars().count();
+        let end = start + self.line_len(line);
         let text = match level {
             1 => format!("\\section{{{plain}}}"),
             2 => format!("\\subsection{{{plain}}}"),
@@ -4088,6 +4123,9 @@ impl Editor {
     /// Writes this file, through its notebook if it has one. The project's `.editorconfig`
     /// tidies the lines first, as an edit that can be undone.
     pub fn save(&mut self) -> io::Result<()> {
+        if self.buffer.incomplete() {
+            return Err(io::Error::other("The file hasn't finished loading"));
+        }
         if self.notebook.is_none() {
             let edits = self.rules.edits(&self.buffer.text());
             self.buffer.edit_ranges(&mut self.selections, &edits);
@@ -4273,6 +4311,9 @@ impl Editor {
         {
             return found.clone();
         }
+        if self.large() {
+            return Rc::default();
+        }
         let found: Rc<[Change]> = Rc::from(self.changes());
         *self.suggestions.borrow_mut() = Some((revision, found.clone()));
         found
@@ -4282,6 +4323,9 @@ impl Editor {
     pub fn change_at_caret(&self) -> Option<Change> {
         let head = self.selections.primary().head;
         let holds = |c: &Change| c.start <= head && head <= c.end;
+        if self.large() {
+            return self.suggestions().iter().find(|c| holds(c)).cloned();
+        }
         self.changes().into_iter().find(holds)
     }
 
@@ -4565,7 +4609,7 @@ impl Editor {
     /// the picture shows again.
     fn rewrite_image(&mut self, line: usize, text: &str) {
         let start = self.buffer.rope().line_to_char(line);
-        let end = start + self.line_text(line).chars().count();
+        let end = start + self.line_len(line);
         self.buffer
             .replace_range(&mut self.selections, start, end, text);
         self.selections.set_single(Selection::cursor(start));
@@ -5265,9 +5309,15 @@ impl Editor {
                 grid.text_run(at, f32::from(area.x + 2), "◆", (theme.accent, false), font);
             }
 
-            let chars: Vec<char> = self.line_text(line).chars().collect();
-            let end = laid.end.min(chars.len());
-            let from = laid.start.min(end);
+            let len = self.line_len(line);
+            let end = laid.end.min(len);
+            let skip = if left > 4096 && self.simple_line(line) {
+                left.min(end)
+            } else {
+                0
+            };
+            let from = laid.start.min(end).max(skip);
+            let mut chars = rope.line(line).slice(from..end).chars();
             let mut column = if laid.first() {
                 0
             } else {
@@ -5277,12 +5327,16 @@ impl Editor {
             // Hints go in the row as it's shown, by where they start on screen and how wide.
             // One where a wrapped row ends shows at the start of the next.
             let origin = column;
+            column += skip;
             let mut hinted = 0;
             let start = rope.line_to_char(line);
             let mut shown_hints = Vec::new();
             let screen = |at: usize| laid.indent as isize + (at - origin) as isize - left as isize;
             for i in from..=end {
-                if i < end || end == chars.len() {
+                if column + hinted >= origin + left + area.w as usize {
+                    break;
+                }
+                if i < end || end == len {
                     for (_, label) in self.hints_in(start + i, start + i + 1) {
                         let at = column + hinted;
                         let cells = self.hint_cells(label).2;
@@ -5303,15 +5357,15 @@ impl Editor {
                         hinted += cells;
                     }
                 }
-                let Some(c) = chars[..end].get(i) else {
+                let Some(c) = chars.next() else {
                     break;
                 };
-                let width = display_width(*c, column, self.indentation.size);
+                let width = display_width(c, column, self.indentation.size);
                 if column + hinted + width > left {
-                    if *c == '\t' {
+                    if c == '\t' {
                         text.extend(std::iter::repeat_n(' ', width));
                     } else {
-                        text.push(*c);
+                        text.push(c);
                     }
                 }
                 column += width;
@@ -6550,9 +6604,13 @@ impl Editor {
         let y = area.y + (index - self.top) as u16;
         let x = f32::from(area.x + self.gutter_width(area.w));
         let start = self.buffer.rope().line_to_char(laid.line);
-        let text: Vec<char> = self.line_text(laid.line).chars().collect();
-        let end = laid.end.min(text.len());
-        let from = laid.start.min(end);
+        let text = self.buffer.rope().line(laid.line);
+        let mut end = laid.end.min(self.line_len(laid.line));
+        let mut from = laid.start.min(end);
+        if !self.wrap && end > 4096 {
+            from = self.row_char_at(laid, self.left()) - start;
+            end = self.row_char_at(laid, self.left() + area.w as usize) - start;
+        }
         let on_row = |a: usize, b: usize| {
             (self.pieces(area, &rows, a, b).into_iter())
                 .filter(move |(row, ..)| *row == y)
@@ -6560,7 +6618,7 @@ impl Editor {
         };
         let mut inks = Vec::new();
         let (up, down) = self.reach(100);
-        let letters = || (from..end).filter(|i| !text[*i].is_whitespace());
+        let letters = || (from..end).filter(|i| !text.char(*i).is_whitespace());
         if let (Some(first), Some(last)) = (letters().next(), letters().next_back()) {
             for across in on_row(start + first, start + last + 1) {
                 inks.push(Ink {
@@ -6594,28 +6652,41 @@ impl Editor {
         let Some(path) = self.buffer.path() else {
             return;
         };
-        let revision = self.buffer.revision();
-        let mut cache = self.spans.borrow_mut();
-        if !cache.as_ref().is_some_and(|(r, _)| *r == revision) {
-            let bytes = self.buffer.rope().len_bytes();
-            if bytes <= MAX_INLINE_HIGHLIGHT {
-                *cache = Some((revision, registry.highlight(path, &self.buffer.text())));
-                self.spans_bytes.set(bytes);
-            } else if self.asked.get() != revision {
-                self.asked.set(revision);
-                let worker = self.worker.get_or_init(Worker::default);
-                worker.request(path, self.buffer.text(), revision);
-            }
-        }
-        let Some((cached, spans)) = cache.as_ref() else {
+        let rope = self.buffer.rope();
+        let rows = self.code_rows(area.w);
+        let Some((first_line, last_line)) = self.lines_in_view(&rows, area) else {
             return;
         };
-        let rope = self.buffer.rope();
+        let revision = self.buffer.revision();
+        let mut cache = self.spans.borrow_mut();
+        let window;
+        let (cached, spans): (u64, &[Span]) = if self.large() {
+            window = self.large_colours(first_line, path);
+            (revision, &window)
+        } else {
+            if !cache.as_ref().is_some_and(|(r, _)| *r == revision) {
+                if rope.len_bytes() <= MAX_INLINE_HIGHLIGHT {
+                    *cache = Some((revision, registry.highlight(path, &self.buffer.text())));
+                    self.spans_bytes.set(rope.len_bytes());
+                } else if self.asked.get().0 != revision {
+                    self.asked.set((revision, 0));
+                    self.worker.get_or_init(Worker::default).request(
+                        path,
+                        self.buffer.text(),
+                        revision,
+                    );
+                }
+            }
+            let Some((cached, spans)) = cache.as_ref() else {
+                return;
+            };
+            (*cached, spans)
+        };
         // Until the worker answers, text after the edit keeps its colours by moving with it.
         let moved = rope.len_bytes() as isize - self.spans_bytes.get() as isize;
         let edit = rope.char_to_byte(self.selections.primary().head.min(rope.len_chars()));
         let shifted: Vec<Span>;
-        let spans = if *cached == revision || moved == 0 {
+        let spans = if cached == revision || moved == 0 {
             spans
         } else {
             let shift = |at: usize| {
@@ -6635,20 +6706,26 @@ impl Editor {
                 .collect();
             &shifted
         };
-        let rows = self.code_rows(area.w);
-        let Some((first_line, last_line)) = self.lines_in_view(&rows, area) else {
-            return;
-        };
-        let from = rope.line_to_byte(first_line);
-        let to = rope.line_to_byte(last_line);
+        let mut from = rope.line_to_byte(first_line);
+        let mut to = rope.line_to_byte(last_line);
+        if !self.wrap
+            && last_line == first_line + 1
+            && to - from > 4096
+            && let Some(row) = rows.get(self.top)
+        {
+            from = rope.char_to_byte(self.row_char_at(row, self.left()));
+            to = rope.char_to_byte(self.row_char_at(row, self.left() + area.w as usize));
+        }
         let first = spans.partition_point(|s| s.end <= from);
         for span in spans[first..].iter().take_while(|s| s.start < to) {
             let fg = theme.token(span.token);
-            let (mut at, end) = (rope.byte_to_char(span.start), rope.byte_to_char(span.end));
+            let (mut at, end) = (
+                rope.byte_to_char(span.start.max(from)),
+                rope.byte_to_char(span.end.min(to)),
+            );
             while at < end {
                 let line = rope.char_to_line(at);
-                let line_end =
-                    end.min(rope.line_to_char(line) + self.line_text(line).chars().count());
+                let line_end = end.min(rope.line_to_char(line) + self.line_len(line));
                 if line >= first_line && line < last_line && at < line_end {
                     for (y, x_from, x_to) in self.pieces(area, &rows, at, line_end) {
                         let x = (area.x + gutter).saturating_add(x_from as u16);
@@ -6791,7 +6868,7 @@ impl Editor {
         };
         for line in first.max(top_line)..=last.min(end_line.saturating_sub(1)) {
             let start = rope.line_to_char(line);
-            let line_end = start + self.line_text(line).chars().count();
+            let line_end = start + self.line_len(line);
             let pieces = self.pieces(area, rows, s.start().max(start), s.end().min(line_end));
             let count = pieces.len();
             for (n, (y, from, to)) in pieces.into_iter().enumerate() {

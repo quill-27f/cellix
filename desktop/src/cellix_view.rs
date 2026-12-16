@@ -189,6 +189,17 @@ impl CellixView {
         }
     }
 
+    fn native_browser(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            !self.remote || self.browser.uses_ssh()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     /// The display a server lays this view out for.
     fn display(&self) -> Display {
         let layout = self.layout.unwrap_or(Layout {
@@ -241,8 +252,9 @@ impl CellixView {
             runtime: identity.map(str::to_owned),
             display: self.display(),
             caps: Caps {
+                grid_history: true,
                 regions: true,
-                browser: cfg!(target_os = "macos") && !self.remote,
+                browser: self.native_browser(),
                 bitmaps: true,
                 clipboard_read: true,
                 files: true,
@@ -315,7 +327,7 @@ impl CellixView {
                     // A replacement connection has a fresh view. Keep the
                     // person's decision about this window's page in effect.
                     #[cfg(target_os = "macos")]
-                    if self.browser.taken() && !self.remote && welcome.minor >= 3 {
+                    if self.browser.taken() && self.native_browser() && welcome.minor >= 3 {
                         self.send(&ClientMsg::Command(cellix_wire::WireCommand::BrowserTaken(
                             true,
                         )));
@@ -352,7 +364,7 @@ impl CellixView {
                 ServerMsg::Pointer(pointer) => self.pointer = pointer,
                 ServerMsg::Title(title) => self.title = Some(title),
                 #[cfg(target_os = "macos")]
-                ServerMsg::Browser { url, driver } if !self.remote => {
+                ServerMsg::Browser { url, driver } if self.native_browser() => {
                     self.browser.request(url, driver)
                 }
                 ServerMsg::Browser { .. } => {}

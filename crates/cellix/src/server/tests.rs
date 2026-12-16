@@ -180,6 +180,7 @@ fn the_wheel_moves_the_page_even_just_after_a_frame() {
     assert!(first.contains("Evidence line 01"), "{first}");
     client
         .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+            steps: 1,
             kind: cellix_wire::MouseKind::ScrollDown,
             x: 50.0,
             y: 12.0,
@@ -761,6 +762,7 @@ fn a_clipboard_picture_belongs_to_one_view_and_one_request() {
     };
     let click = |x: u16, y: u16| {
         ClientMsg::Input(wire::Input::Mouse {
+            steps: 1,
             kind: wire::MouseKind::Left,
             x: f32::from(x),
             y: f32::from(y) + 0.5,
@@ -900,4 +902,63 @@ fn only_the_desktop_requesting_a_browser_gets_its_page() {
     let id = core.clients.iter().find(|c| !c.caps.browser).unwrap().view;
     core.app
         .with_view(id, |app| assert!(!app.view.browser_taken));
+}
+
+/// The code and keys from wire_sizes, with a private folder and the same
+/// 1920 × 1080 layout. Count the length header as well as the payload.
+#[test]
+fn remote_typing_stays_under_one_kilobyte_per_letter() {
+    use cellix_input::{Event, Key, KeyEvent};
+    use cellix_render::FontMeasure;
+    use cellix_wire::{Incoming, Link};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let path = root.join("main.rs");
+    std::fs::write(&path, include_str!("../main.rs")).unwrap();
+    let mut app = App::new(root, (113, 29));
+    app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 37)));
+    let mut sender = grid::Sender::new();
+    let mut sent = ledger::Sent::new(Link::Remote);
+    let mut mirror = grid::Mirror::new();
+    let mut encoder = cellix_wire::Encoder::default();
+    encoder.enable_grid_history();
+    let mut decoder = cellix_wire::Decoder::default();
+    let mut draw = |app: &App| {
+        let mut next = Grid::new(113, 29, app.background());
+        app.draw(&mut next);
+        next.blink_to(true);
+        next.turn_to(0);
+        let (frame, pictures) = sender.frame(&next, None, &mut sent).unwrap();
+        assert!(pictures.is_empty());
+        let mut bytes = Vec::new();
+        encoder
+            .write(&mut bytes, &ServerMsg::Frame(frame), true)
+            .unwrap();
+        let Incoming::Msg(payload) = decoder.read(&mut &bytes[..]).unwrap() else {
+            panic!()
+        };
+        let ServerMsg::Frame(received) = cellix_wire::decode(&payload).unwrap() else {
+            panic!()
+        };
+        mirror.apply(received, &ledger::Held::new()).unwrap();
+        assert_eq!(mirror.grid(), &next);
+        bytes.len()
+    };
+    draw(&app);
+    app.open(&path).unwrap();
+    app.handle(Event::Tick);
+    draw(&app);
+    let press = |app: &mut App, key| app.handle(Event::Key(KeyEvent::plain(key)));
+    for _ in 0..5 {
+        press(&mut app, Key::Down);
+    }
+    draw(&app);
+    press(&mut app, Key::Right);
+    draw(&app);
+    let sizes = ['l', 'e', 't'].map(|c| {
+        press(&mut app, Key::Char(c));
+        draw(&app)
+    });
+    assert!(sizes.iter().all(|n| *n < 1000), "{sizes:?} bytes");
 }

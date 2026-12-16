@@ -7,20 +7,20 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::{ClientConn, Conn, Incoming, Message, ServerConn, read, write, write_bytes};
+use crate::{ClientConn, Conn, Decoder, Encoder, Incoming, Message, ServerConn, write_bytes};
 
 /// Reads the message a frame holds, and the bytes after it if it wants them. A message this
 /// side can't read stands as `Unknown`.
-fn next_message<In: Message>(r: &mut impl Read) -> io::Result<In> {
+fn next_message<In: Message>(r: &mut impl Read, decoder: &mut Decoder) -> io::Result<In> {
     loop {
-        let payload = match read(r)? {
+        let payload = match decoder.read(r)? {
             Incoming::Msg(payload) => payload,
             // Bytes no header asked for: passed over.
             Incoming::Bytes(_) => continue,
         };
         let mut msg: In = crate::decode(&payload).unwrap_or_else(|_| In::unknown());
         if msg.wants_bytes() {
-            match read(r)? {
+            match decoder.read(r)? {
                 Incoming::Bytes(bytes) => msg.attach(bytes),
                 Incoming::Msg(_) => {
                     return Err(io::Error::new(
@@ -35,9 +35,14 @@ fn next_message<In: Message>(r: &mut impl Read) -> io::Result<In> {
 }
 
 /// Writes `msg` and the bytes that go after it.
-fn put<Out: Message>(w: &mut impl Write, msg: &Out, deflate: bool) -> io::Result<()> {
+fn put<Out: Message>(
+    w: &mut impl Write,
+    msg: &Out,
+    deflate: bool,
+    encoder: &mut Encoder,
+) -> io::Result<()> {
     let mut out = Vec::new();
-    write(&mut out, msg, deflate)?;
+    encoder.write(&mut out, msg, deflate)?;
     if let Some(bytes) = msg.trailing() {
         write_bytes(&mut out, bytes)?;
     }
@@ -60,6 +65,8 @@ struct PipeEnd<Out, In> {
     out: Arc<Mutex<Half>>,
     inp: Arc<Mutex<Half>>,
     deflate: bool,
+    encoder: Encoder,
+    decoder: Decoder,
     kinds: PhantomData<fn(Out) -> In>,
 }
 
@@ -68,12 +75,16 @@ impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
         self.deflate = deflate;
     }
 
+    fn enable_grid_history(&mut self) {
+        self.encoder.enable_grid_history();
+    }
+
     fn send(&mut self, msg: &Out) -> io::Result<()> {
         let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
         if out.reader_gone {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        put(&mut out.bytes, msg, self.deflate)
+        put(&mut out.bytes, msg, self.deflate, &mut self.encoder)
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -90,7 +101,7 @@ impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
         let mut rest = &inp.bytes[at..];
         let before = rest.len();
         // Whole frames only are ever written, so what doesn't read is nothing yet.
-        let msg = next_message::<In>(&mut rest).ok()?;
+        let msg = next_message::<In>(&mut rest, &mut self.decoder).ok()?;
         inp.at += before - rest.len();
         if inp.at == inp.bytes.len() {
             inp.bytes.clear();
@@ -136,12 +147,16 @@ impl Pipe {
             out: down.clone(),
             inp: up.clone(),
             deflate,
+            encoder: Encoder::default(),
+            decoder: Decoder::default(),
             kinds: PhantomData,
         };
         let client = PipeEnd {
             out: up,
             inp: down,
             deflate,
+            encoder: Encoder::default(),
+            decoder: Decoder::default(),
             kinds: PhantomData,
         };
         (Box::new(server), Box::new(client))
@@ -164,6 +179,7 @@ pub struct Stream<Out, In> {
     messages: Receiver<Option<In>>,
     ended: bool,
     options: StreamOptions,
+    encoder: Encoder,
     kinds: PhantomData<fn(Out)>,
 }
 
@@ -192,7 +208,8 @@ impl<Out: Message, In: Message> Stream<Out, In> {
             } else {
                 Box::new(BufReader::new(reader))
             };
-            while let Ok(msg) = next_message::<In>(&mut reader) {
+            let mut decoder = Decoder::default();
+            while let Ok(msg) = next_message::<In>(&mut reader, &mut decoder) {
                 if sender.send(Some(msg)).is_err() {
                     return;
                 }
@@ -211,6 +228,7 @@ impl<Out: Message, In: Message> Stream<Out, In> {
             messages,
             ended: false,
             options,
+            encoder: Encoder::default(),
             kinds: PhantomData,
         }
     }
@@ -242,8 +260,17 @@ impl<Out: Message, In: Message> Conn<Out, In> for Stream<Out, In> {
         Stream::set_deflate(self, deflate);
     }
 
+    fn enable_grid_history(&mut self) {
+        self.encoder.enable_grid_history();
+    }
+
     fn send(&mut self, msg: &Out) -> io::Result<()> {
-        put(&mut self.writer, msg, self.options.deflate)
+        put(
+            &mut self.writer,
+            msg,
+            self.options.deflate,
+            &mut self.encoder,
+        )
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {

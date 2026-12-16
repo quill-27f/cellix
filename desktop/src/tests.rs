@@ -80,6 +80,56 @@ fn desktop_shortcuts_drive_launcher_settings_and_workspaces() {
 }
 
 #[test]
+fn command_numbers_follow_open_workspaces_down_the_sidebar() {
+    use egui::os::OperatingSystem::{Mac, Nix};
+    for (os, shortcut) in [
+        (Mac, Modifiers::COMMAND),
+        (Nix, Modifiers::CTRL | Modifiers::SHIFT),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        ctx.set_os(os);
+        let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+        let folder = |host: &str, name: &str| Bookmark {
+            name: name.into(),
+            space: "Personal".into(),
+            kind: Kind::Ssh,
+            host: host.into(),
+            directory: format!("~/{name}"),
+            ..Default::default()
+        };
+        // Open out of order. A saved folder isn't a tab and takes no number.
+        app.library.bookmarks.push(folder("alpha", "Saved"));
+        for (host, name) in [("beta", "Queue"), ("alpha", "Orchard"), ("alpha", "River")] {
+            app.open(folder(host, name), Some("invalid".into()));
+        }
+        let sidebar = frame(&mut app, &ctx, None);
+        let sidebar = sidebar.split_once("Quick search").unwrap().1;
+        let row = |name| {
+            sidebar
+                .lines()
+                .position(|line| line == name)
+                .unwrap_or_else(|| panic!("Missing {name} in {sidebar}"))
+        };
+        assert!(
+            row("Orchard") < row("River")
+                && row("River") < row("Saved")
+                && row("Saved") < row("Queue"),
+            "{sidebar}"
+        );
+        for (key, name) in [
+            (Key::Num1, "Orchard"),
+            (Key::Num2, "River"),
+            (Key::Num3, "Queue"),
+            (Key::Num4, "Queue"),
+        ] {
+            frame(&mut app, &ctx, Some((shortcut, key)));
+            assert_eq!(app.tabs[app.current].entry.name, name, "{os:?} {key:?}");
+        }
+    }
+}
+
+#[test]
 fn remote_shell_never_interpolates_folder_as_code() {
     let mut b = Bookmark {
         kind: Kind::Ssh,
@@ -1973,4 +2023,72 @@ fn drawing_cellix_directly_is_on_by_default_and_the_setting_survives_restart() {
 fn the_person_can_take_over_a_page_between_two_agent_opens() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_takeover();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn an_ssh_view_opens_pages_here_and_keeps_takeover_after_reconnect() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_request(true);
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn a_pinned_comment_sends_its_text_and_selector_only_on_click() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_card();
+}
+
+#[test]
+#[cfg(unix)]
+fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    let marker = dir.path().join("restarted");
+    bootstrap::tests::executable(
+        dir.path(),
+        "desktop",
+        &format!("echo yes >> '{}'", marker.display()),
+    );
+    app.updates.launch = Some(dir.path().join("desktop"));
+    let button = |app: &mut Desktop, label: &str| {
+        painted(app, &ctx, vec![]);
+        let shown = painted(app, &ctx, vec![]);
+        shown
+            .iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("no {label} {shown:?}"))
+            .1
+    };
+    let version = semver::Version::new(99, 1, 0);
+    app.updates.installed("Cellix CLI", version.clone());
+    let pos = button(&mut app, "Later");
+    press(&mut app, &ctx, pos);
+    assert!(app.updates.prompt().is_none());
+    app.updates.installed("Cellix Desktop", version);
+    assert!(app.updates.prompt().is_none(), "one offer per version");
+    assert!(!marker.exists());
+    app.updates
+        .installed("Cellix Desktop", semver::Version::new(99, 2, 0));
+    let pos = button(&mut app, "Restart now");
+    press(&mut app, &ctx, pos);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !marker.is_file() {
+        assert!(std::time::Instant::now() < deadline, "{}", app.error);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "yes\n");
+    assert!(app.updates.prompt().is_none());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_restart_keeps_desktop_open_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    app.updates.launch = Some(dir.path().join("gone"));
+    app.restart_now(&ctx);
+    assert!(frame(&mut app, &ctx, None).contains("Could not restart Desktop"));
 }

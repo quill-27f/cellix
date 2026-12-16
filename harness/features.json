@@ -12829,5 +12829,219 @@
     "title": "The window receives the summary that sizes its workspace before showing quit buttons",
     "test": "a_quit_question_follows_the_summary_that_sizes_its_window",
     "passes": true
+  },
+  {
+    "id": "desktop-mac-picture-types",
+    "milestone": 16,
+    "title": "Desktop reads a PNG-only app copy or a TIFF-only screenshot from a private Mac pasteboard",
+    "test": "a_mac_app_can_copy_only_png_or_only_tiff",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-command-v",
+    "milestone": 16,
+    "title": "Cmd+V sends the picture once to the SSH pane with keyboard focus",
+    "test": "command_v_takes_a_picture_only_in_the_focused_ssh_pane",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-agents-after-prompt",
+    "milestone": 16,
+    "title": "Start finds agents from the login profile and fnm even when interactive startup exits",
+    "test": "desktop_finds_agents_after_interactive_shell_startup_exits",
+    "passes": true
+  },
+  {
+    "id": "shell-expand-home",
+    "milestone": 16,
+    "title": "Agent discovery expands a quoted home prefix in both inherited and login paths",
+    "test": "paths_from_the_shell_and_launch_environment_expand_home_but_never_relative_tools",
+    "passes": true
+  },
+  {
+    "id": "agent-shell-note-fit",
+    "milestone": 16,
+    "title": "The warning about missing agents fits below the failed shell PATH in a narrow pane",
+    "test": "the_shell_warning_explains_missing_agents_in_a_narrow_pane",
+    "passes": true
+  },
+  {
+    "id": "desktop-workspace-numbers",
+    "milestone": 16,
+    "title": "Number shortcuts follow the open workspaces down the sidebar across machines",
+    "test": "command_numbers_follow_open_workspaces_down_the_sidebar",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "progressive-open",
+    "milestone": 16,
+    "title": "A large file accepts input during loading and keeps the unread part",
+    "test": "opening_a_large_file_shows_progress_and_keeps_input_and_the_unread_tail",
+    "passes": true
+  },
+  {
+    "id": "progressive-read",
+    "milestone": 16,
+    "title": "A read boundary keeps split characters and no save can truncate the file",
+    "test": "a_progressive_read_keeps_split_characters_and_never_saves_a_prefix",
+    "passes": true
+  },
+  {
+    "id": "large-code-window",
+    "milestone": 16,
+    "title": "Large sources show colours far down the file and the end of a minified line",
+    "test": "large_files_colour_the_visible_window_and_reveal_a_minified_line_end",
+    "passes": true
+  },
+  {
+    "id": "large-undo",
+    "milestone": 16,
+    "title": "Reopening a large file remembers a deletion and can undo it",
+    "test": "restoring_a_large_file_keeps_an_unsaved_deletion_and_can_undo_it",
+    "passes": true
+  },
+  {
+    "id": "desktop-ssh-browser",
+    "milestone": 16,
+    "title": "The SSH workspace opens pages in Desktop and keeps Take over on reconnect",
+    "test": "an_ssh_view_opens_pages_here_and_keeps_takeover_after_reconnect",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-pinned-browser-comment",
+    "milestone": 16,
+    "title": "A browser comment stays on its pin until Send passes the text and selector to the workspace",
+    "test": "a_pinned_comment_sends_its_text_and_selector_only_on_click",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-toolbar-local",
+    "milestone": 16,
+    "title": "Clicking the browser globe opens its own terminal and retries a failed launch locally",
+    "test": "pty_browser_button_owns_its_terminal_and_retries_locally",
+    "passes": true
+  },
+  {
+    "id": "browser-toolbar-server",
+    "milestone": 16,
+    "title": "The server keeps a browser startup error visible and retries from the globe",
+    "test": "pty_browser_button_owns_its_terminal_and_retries_on_the_server",
+    "passes": true
+  },
+  {
+    "id": "browser-cancel",
+    "milestone": 16,
+    "title": "The browser install card can stop an installer and keeps the reason visible",
+    "test": "the_browser_card_cancels_a_stalled_installer_and_keeps_the_reason",
+    "passes": true
+  },
+  {
+    "id": "browser-settings-cancel",
+    "milestone": 16,
+    "title": "A browser install started in Settings can be cancelled and tried again",
+    "test": "cancelling_the_browser_in_settings_leaves_install_available_again",
+    "passes": true
+  },
+  {
+    "id": "desktop-ssh-alias-reconnect",
+    "milestone": 16,
+    "title": "Retry and Keep Running keep the resolved folder and identity of an SSH workspace opened through a link",
+    "test": "the_folder_in_an_ssh_welcome_survives_retry_and_keep_running",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-restore-expired",
+    "milestone": 16,
+    "title": "An expired SSH workspace can reopen at launch without overriding a live server’s refusal",
+    "test": "only_a_saved_ssh_launch_can_reopen_an_expired_folder_after_checking_identity",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-restart-prompt",
+    "milestone": 16,
+    "title": "Offer Restart now and Later when Desktop has installed an update",
+    "test": "an_installed_update_offers_restart_now_or_later",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-restart-cli",
+    "milestone": 16,
+    "title": "Detect a newer Desktop or CLI installed outside the running window",
+    "test": "replacing_the_bundled_cli_or_desktop_offers_the_version_that_was_installed",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-restart-choice",
+    "milestone": 16,
+    "title": "Later dismisses the update and Restart now launches Desktop once",
+    "test": "the_update_dialog_can_wait_and_launches_only_after_a_click",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "command-arrows-fields",
+    "milestone": 16,
+    "title": "Move and select to line and document edges in the file and every text box",
+    "test": "command_arrows_reach_the_file_and_every_text_box_from_desktop",
+    "passes": true
+  },
+  {
+    "id": "command-arrows-terminal",
+    "milestone": 16,
+    "title": "Use Command with arrows and Backspace in a terminal editor",
+    "test": "pty_command_arrows_edit_whole_lines_and_the_document",
+    "passes": true
+  },
+  {
+    "id": "command-arrows-pane",
+    "milestone": 16,
+    "title": "Send Home and End with selection to a program in a terminal pane",
+    "test": "pty_command_arrows_send_home_and_end_to_the_program_in_the_pane",
+    "passes": true
+  },
+  {
+    "id": "desktop-command-arrows",
+    "milestone": 16,
+    "title": "Preserve Command arrows for Cellix and send line motions to a shell",
+    "test": "command_arrows_reach_the_client_and_the_shell_on_desktop",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "command-arrows-acp",
+    "milestone": 16,
+    "title": "Show selected text while editing a message in an agent conversation",
+    "test": "command_arrows_show_the_selection_in_an_agent_message",
+    "passes": true
+  },
+  {
+    "id": "whole-wheel-burst",
+    "milestone": 16,
+    "title": "Send one terminal wheel burst together without reordering a press or losing steps on older servers",
+    "test": "a_terminal_wheel_burst_reaches_the_server_whole_before_the_next_press",
+    "passes": true
+  },
+  {
+    "id": "remote-typing-bytes",
+    "milestone": 16,
+    "title": "Send each letter in the remote code editing sample in under 1 KB and reproduce the grid exactly",
+    "test": "remote_typing_stays_under_one_kilobyte_per_letter",
+    "passes": true
+  },
+  {
+    "id": "quit-running-air",
+    "milestone": 16,
+    "title": "Leave at least eight pixels under the tails of Keep Running on the default quit dialog",
+    "test": "keep_running_has_eight_pixels_under_its_tails",
+    "passes": true
   }
 ]

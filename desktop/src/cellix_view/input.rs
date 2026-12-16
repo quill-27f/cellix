@@ -135,11 +135,34 @@ impl CellixView {
 
     fn mouse(&mut self, kind: MouseKind, (x, y): (f32, f32), m: egui::Modifiers) {
         self.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
             kind,
             x,
             y,
             mods: wire_mods(m),
         }));
+    }
+
+    fn scroll(&mut self, kind: MouseKind, (x, y): (f32, f32), m: egui::Modifiers, steps: f32) {
+        let steps = (steps.abs() as u8).min(cellix_wire::MAX_WHEEL_STEPS);
+        if steps > 1
+            && self
+                .welcome
+                .as_ref()
+                .is_some_and(cellix_wire::Welcome::wheel_steps)
+        {
+            self.send(&ClientMsg::Input(Input::Mouse {
+                kind,
+                x,
+                y,
+                mods: wire_mods(m),
+                steps,
+            }));
+        } else {
+            for _ in 0..steps {
+                self.mouse(kind, (x, y), m);
+            }
+        }
     }
 
     /// Takes egui's events for this view: keys and typing while it has the keyboard, the
@@ -253,22 +276,18 @@ impl CellixView {
                     let (across, down) = (self.wheel.0.trunc(), self.wheel.1.trunc());
                     self.wheel.0 -= across;
                     self.wheel.1 -= down;
-                    for _ in 0..(down.abs() as usize).min(64) {
-                        let kind = if down > 0. {
-                            MouseKind::ScrollUp
-                        } else {
-                            MouseKind::ScrollDown
-                        };
-                        self.mouse(kind, at, *modifiers);
-                    }
-                    for _ in 0..(across.abs() as usize).min(64) {
-                        let kind = if across > 0. {
-                            MouseKind::ScrollLeft
-                        } else {
-                            MouseKind::ScrollRight
-                        };
-                        self.mouse(kind, at, *modifiers);
-                    }
+                    let vertical = if down > 0. {
+                        MouseKind::ScrollUp
+                    } else {
+                        MouseKind::ScrollDown
+                    };
+                    let horizontal = if across > 0. {
+                        MouseKind::ScrollLeft
+                    } else {
+                        MouseKind::ScrollRight
+                    };
+                    self.scroll(vertical, at, *modifiers, down);
+                    self.scroll(horizontal, at, *modifiers, across);
                 }
                 _ => {}
             }
@@ -359,6 +378,21 @@ mod tests {
             );
         }
         let cmd = M::MAC_CMD | M::COMMAND;
+        for (egui, wire) in [
+            (egui::Key::ArrowLeft, Key::Left),
+            (egui::Key::ArrowRight, Key::Right),
+            (egui::Key::ArrowUp, Key::Up),
+            (egui::Key::ArrowDown, Key::Down),
+        ] {
+            assert_eq!(
+                key_input(egui, cmd, false),
+                key(wire, mods(false, false, false, true))
+            );
+            assert_eq!(
+                key_input(egui, cmd | M::SHIFT, false),
+                key(wire, mods(false, false, true, true))
+            );
+        }
         assert_eq!(
             key_input(egui::Key::Backspace, cmd, false),
             key(Key::Char('u'), mods(true, false, false, false))
@@ -483,12 +517,33 @@ mod tests {
             assert_eq!(
                 next(),
                 ClientMsg::Input(Input::Mouse {
+                    steps: 1,
                     kind,
                     x: 2.5,
                     y: 2.5,
                     mods: Mods::default()
                 })
             );
+        }
+        for minor in [4, 3] {
+            view.welcome.as_mut().unwrap().minor = minor;
+            send(
+                &mut view,
+                &Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0., -10.),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+                true,
+            );
+            let expected = if minor == 4 { 10 } else { 1 };
+            for _ in 0..10 / expected {
+                assert!(
+                    matches!(next(), ClientMsg::Input(Input::Mouse { kind: MouseKind::ScrollDown, steps, .. }) if steps == expected)
+                );
+            }
         }
     }
 }

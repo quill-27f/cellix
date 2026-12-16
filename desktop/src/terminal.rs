@@ -563,6 +563,16 @@ impl Terminal {
         self.requested_copy = None;
         self.paste_events.pressed = None;
         self.inbox.state = None;
+        #[cfg(target_os = "macos")]
+        let command = if matches!(self.recovery.profile, Profile::Ssh { .. })
+            && command.get_program() == "ssh"
+        {
+            let mut command = command;
+            view.browser.attach_ssh(&mut command);
+            command
+        } else {
+            command
+        };
         let link =
             crate::wire_link::Link::spawn(command, generation, view.options(false), view.waker());
         match link {
@@ -583,7 +593,9 @@ impl Terminal {
                 self.recovery.refused(generation, false)
             }
             Heard::Welcomed(welcome) => {
-                let a = self.recovery.welcomed(generation, &welcome.runtime);
+                let a = self
+                    .recovery
+                    .welcomed(generation, &welcome.runtime, &welcome.folder);
                 self.fresh = self.recovery.input_enabled();
                 a
             }
@@ -612,6 +624,15 @@ impl Terminal {
                 } else {
                     status
                 };
+                if self.reopened
+                    && let Some(open) = self
+                        .recovery
+                        .restore_expired_ssh(generation, status, &stderr)
+                {
+                    self.reopened = false;
+                    self.act(Some(open));
+                    return;
+                }
                 // What the bridge or the install script said on the way is read as a
                 // terminal's handshake would be: a failure's word, an SSH diagnostic.
                 let said = self.recovery.received(generation, stderr.as_bytes());
@@ -692,7 +713,7 @@ impl Terminal {
             Err(message) => {
                 self.warning = Some(message);
                 self.recovery.wire = false;
-                let action = self.recovery.welcomed(generation, &id);
+                let action = self.recovery.welcomed(generation, &id, "");
                 self.act(action);
             }
         }
@@ -955,6 +976,22 @@ impl Terminal {
     pub(super) fn retry_in(&self) -> Option<u64> {
         self.recovery.retry_in()
     }
+    /// Only the snapshot for rejoining this session follows the server's
+    /// resolved folder. Leave the bookmark and the name on the row alone.
+    pub(super) fn saved_entry(&self, entry: &crate::Bookmark) -> crate::Bookmark {
+        let mut saved = entry.clone();
+        if self.identity().is_some() {
+            match &self.recovery.profile {
+                Profile::Local { directory, .. } => {
+                    saved.directory = directory.display().to_string()
+                }
+                Profile::Ssh { directory, .. } => saved.directory.clone_from(directory),
+                _ => {}
+            }
+        }
+        saved
+    }
+
     pub fn identity(&self) -> Option<&str> {
         self.recovery.identity()
     }
@@ -1436,6 +1473,14 @@ impl Terminal {
             self.screen.selection = Some(selected);
             self.screen.scroll_to_point(*range.start());
         }
+    }
+
+    pub(super) fn takes_paste(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.view.as_ref().is_some_and(|v| v.browser.editing()) {
+            return false;
+        }
+        !self.finding()
     }
 
     pub(super) fn finding(&self) -> bool {
@@ -1954,6 +1999,11 @@ impl Terminal {
         match event {
             Event::Copy if focused => self.copy(ctx),
             Event::Cut if focused && self.client => self.request_copy(b"\x18"),
+            Event::Key {
+                key: egui::Key::Paste,
+                pressed: true,
+                ..
+            } if focused => self.paste(ctx),
             Event::Paste(text) if focused => {
                 // A Finder copy's text is only the files' names: what's pasted is the files.
                 let files = if self.client && self.paste_events.on {
@@ -2128,6 +2178,32 @@ fn terminal_key(key: Key, m: Modifiers, mode: TermMode, client: bool) -> Option<
     // agents receive their own line-kill binding through the same PTY.
     if key == Key::Backspace && m.mac_cmd && !m.ctrl && !m.alt && !m.shift {
         return Some(vec![0x15]);
+    }
+    if m.mac_cmd && !m.ctrl && !m.alt {
+        let (arrow, end, ctrl) = match key {
+            Key::ArrowLeft => ('D', Key::Home, false),
+            Key::ArrowRight => ('C', Key::End, false),
+            Key::ArrowUp => ('A', Key::Home, true),
+            Key::ArrowDown => ('B', Key::End, true),
+            _ => return None,
+        };
+        if client {
+            // Kitty's Super bit keeps Command distinct from Ctrl+arrow.
+            let number = 9 + u8::from(m.shift);
+            return Some(format!("\x1b[1;{number}{arrow}").into_bytes());
+        }
+        if !ctrl && !m.shift && !mode.contains(TermMode::ALT_SCREEN) {
+            return Some(vec![if end == Key::Home { 1 } else { 5 }]);
+        }
+        return key_bytes(
+            end,
+            Modifiers {
+                ctrl,
+                shift: m.shift,
+                ..Modifiers::NONE
+            },
+            mode.contains(TermMode::APP_CURSOR),
+        );
     }
     // Let Cellix route the physical chord to its editor or inner terminal. In
     // particular, ESC b/f here would look like an editor shortcut instead.
@@ -2758,6 +2834,38 @@ fn paste_over_ssh(direct: bool) {
     let paste_image = Event::PasteImage(std::sync::Arc::new(image));
     paste(&mut term, paste_image);
     wait_for(&mut term, &shot, "the copied screenshot");
+    // A PNG copied by an app need not have text or a TIFF for egui to translate.
+    // Send the actual shortcut through Desktop, not a pre-decoded PasteImage.
+    let command_v = |term: &mut Terminal| {
+        let mut raw = egui::RawInput::default();
+        raw.events.push(Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                mac_cmd: true,
+                command: true,
+                ..Default::default()
+            },
+        });
+        crate::route_mac_clipboard(&ctx, &mut raw, true);
+        for event in raw.events {
+            paste(term, event);
+        }
+    };
+    let app = picture(9, 130);
+    pictures::CLIPBOARD.with(|c| {
+        *c.borrow_mut() = (
+            vec![],
+            Some(pictures::Picture {
+                mime: "image/png",
+                bytes: app.clone(),
+            }),
+        );
+    });
+    command_v(&mut term);
+    wait_for(&mut term, &app, "the app picture on Cmd+V");
     // A picture file and a PDF copied in Finder: egui hands over only their names.
     let local = tempfile::tempdir().unwrap();
     let file = picture(7, 200);
@@ -2786,6 +2894,14 @@ fn paste_over_ssh(direct: bool) {
             .collect();
         assert!(!names.iter().any(|n| n.contains("notes")), "{names:?}");
     }
+    // A file URL alone, with neither a text name nor a decodable icon.
+    let finder = picture(11, 212);
+    let path = local.path().join("another.png");
+    std::fs::write(&path, &finder).unwrap();
+    pictures::CLIPBOARD.with(|c| *c.borrow_mut() = (vec![path], None));
+    command_v(&mut term);
+    wait_for(&mut term, &finder, "the Finder file on Cmd+V");
+    pictures::CLIPBOARD.with(|c| *c.borrow_mut() = Default::default());
     term.disconnect();
 }
 
@@ -3063,6 +3179,18 @@ fn option_word_keys_edit_a_real_interactive_shell_command() {
             term.event(&ctx, event, Rect::EVERYTHING, vec2(8., 18.), true, false);
         }
         wait(&mut term, "EDIT<red>|<green>|<blue>");
+        let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        for event in [
+            Event::Text("red".into()),
+            key(Key::ArrowLeft, cmd),
+            Event::Text("printf 'START<%s>|<%s>\\n' ".into()),
+            key(Key::ArrowRight, cmd),
+            Event::Text(" blue".into()),
+            key(Key::Enter, Modifiers::NONE),
+        ] {
+            term.event(&ctx, event, Rect::EVERYTHING, vec2(8., 18.), true, false);
+        }
+        wait(&mut term, "START<red>|<blue>");
         term.disconnect();
     }
 }
@@ -3109,6 +3237,19 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
             Modifiers::MAC_CMD | Modifiers::COMMAND
         )]),
         " blue"
+    );
+    let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    assert_eq!(
+        frame(vec![
+            key(Key::ArrowLeft, cmd),
+            Event::Text("red".into()),
+            key(Key::ArrowRight, cmd | Modifiers::SHIFT),
+            Event::Text(" green".into()),
+            key(Key::ArrowUp, cmd),
+            key(Key::ArrowDown, cmd | Modifiers::SHIFT),
+            Event::Text("edited".into()),
+        ]),
+        "edited"
     );
 }
 
@@ -4301,4 +4442,282 @@ esac"#,
         std::fs::read_to_string(dir.path().join("old-cellix.runs")).unwrap(),
         "--help\n--desktop-attach\n--desktop-attach\n"
     );
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn direct_workspace_retries_the_original_folder_after_its_link_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("project");
+    let link = dir.path().join("alias");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let profile = Profile::Local {
+        executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/debug/cellix")
+            .canonicalize()
+            .unwrap(),
+        directory: link.clone(),
+        theme: "dark".into(),
+    };
+    let ctx = Context::default();
+    let wait = |t: &mut Terminal| {
+        let until = std::time::Instant::now() + Duration::from_secs(15);
+        while !t.live() {
+            t.tick(&ctx);
+            assert!(
+                !matches!(t.connection_state(), State::Blocked(_))
+                    && std::time::Instant::now() < until,
+                "{}",
+                t.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut term = Terminal::workspace(profile, None, true);
+    wait(&mut term);
+    let id = term.identity().unwrap().to_owned();
+    let mut other = Terminal::workspace(
+        Profile::Local {
+            executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/debug/cellix")
+                .canonicalize()
+                .unwrap(),
+            directory: real,
+            theme: "dark".into(),
+        },
+        Some(id.clone()),
+        true,
+    );
+    wait(&mut other);
+    term.disconnect();
+    std::fs::remove_file(link).unwrap();
+    term.retry();
+    wait(&mut term);
+    assert_eq!(term.identity(), Some(id.as_str()));
+    assert_eq!(term.connection_state(), State::Restored);
+    term.disconnect();
+    other.disconnect();
+}
+
+#[test]
+#[cfg(unix)]
+fn the_folder_in_an_ssh_welcome_survives_retry_and_keep_running() {
+    use crate::cellix_view::Heard;
+    use crate::{Bookmark, Desktop, Kind};
+    let base = tempfile::tempdir().unwrap();
+    let path = base.path().join("desktop.json");
+    let ctx = Context::default();
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    let entry = Bookmark {
+        name: "workplace".into(),
+        space: "Personal".into(),
+        host: "cloud".into(),
+        directory: "~/workplace".into(),
+        kind: Kind::Ssh,
+        ..Default::default()
+    };
+    let mut client = Terminal::pending(crate::profile(&entry, app.library.theme), None, true);
+    client.prepare_view();
+    let Some(Action::Launch { generation, .. }) = client.recovery.connect() else {
+        panic!("no connection")
+    };
+    let id = "a".repeat(32);
+    let welcome = |folder: &str| {
+        Heard::Welcomed(cellix_wire::Welcome {
+            major: cellix_wire::MAJOR,
+            minor: cellix_wire::MINOR,
+            version: "0.38.0".into(),
+            runtime: id.clone(),
+            view: 1,
+            folder: folder.to_owned(),
+        })
+    };
+    let folder = "/workplace/my project";
+    client.hear(&ctx, generation, welcome(folder));
+    client.hear(&ctx, generation + 1, welcome("/different"));
+    assert_eq!(client.identity(), Some(id.as_str()));
+    app.open_client(entry.clone(), client);
+    app.save_changes();
+    // Saving must not rename the live workspace or move its selection.
+    assert_eq!(app.tabs[0].entry.directory, entry.directory);
+    let client = &mut app.tabs[0].client;
+    client.disconnect();
+    let Some(Action::Launch { command, .. }) = client.recovery.retry() else {
+        panic!("no retry")
+    };
+    let script = command.get_args().last().unwrap().to_string_lossy();
+    assert!(script.contains(folder) && script.contains(&id) && !script.contains("/different"));
+    let saved = crate::Library::load(&path).unwrap();
+    assert_eq!(saved.tabs[0].0.name, entry.name);
+    assert_eq!(saved.tabs[0].0.directory, folder);
+    assert_eq!(saved.tabs[0].1.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn restart_saves_before_launch_and_rejoins_the_same_running_agent() {
+    use crate::{Bookmark, Desktop, Library, TEST_CLI};
+    use cellix_wire::{ClientMsg, Input, Key, Mods};
+    let _serial = crate::quit::SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("project");
+    let bin = home.join("bin");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let cli = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    crate::bootstrap::tests::executable(
+        &bin,
+        "codex",
+        r#"
+echo "$$" >> "$HOME/starts"
+echo "restart-agent-$$"
+while [ -d "$HOME" ] && [ ! -e "$HOME/done" ]; do sleep 0.1; done"#,
+    );
+    crate::bootstrap::tests::executable(
+        &bin,
+        "cellix",
+        &format!(
+            r#"
+export HOME='{home}' PATH='{home}/bin:/usr/bin:/bin' TMPDIR='{home}'
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/cache" CELLIX_SHELL_PATH=read CELLIX_APART=session
+exec '{cli}' "$@""#,
+            home = home.display(),
+            cli = cli.display()
+        ),
+    );
+    crate::bootstrap::tests::executable(
+        &bin,
+        "desktop",
+        &format!(
+            "cp '{0}/desktop.json' '{0}/launch.tmp' && mv '{0}/launch.tmp' '{0}/launch.json'",
+            home.display()
+        ),
+    );
+    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(bin.join("cellix")));
+    let path = home.join("desktop.json");
+    let ctx = Context::default();
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    app.updates.launch = Some(bin.join("desktop"));
+    app.open(
+        Bookmark {
+            name: "Orchard".into(),
+            space: "Personal".into(),
+            directory: project.display().to_string(),
+            ..Default::default()
+        },
+        None,
+    );
+    let wait = |t: &mut Terminal, want: &str| {
+        let until = std::time::Instant::now() + Duration::from_secs(12);
+        loop {
+            t.tick(&ctx);
+            let text = t
+                .view
+                .as_ref()
+                .and_then(|v| v.grid())
+                .map(|g| g.text())
+                .unwrap_or_default();
+            if t.live() && t.client_state().is_some() && text.contains(want) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "missing {want} {} {text}",
+                t.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let t = &mut app.tabs[0].client;
+    wait(t, "");
+    let id = t.identity().unwrap().to_owned();
+    let send = |t: &mut Terminal, i| assert!(t.view.as_mut().unwrap().send(&ClientMsg::Input(i)));
+    send(
+        t,
+        Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        },
+    );
+    wait(t, "Type to search");
+    send(t, Input::Text("Open Codex".into()));
+    wait(t, "Open Codex");
+    send(
+        t,
+        Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        },
+    );
+    wait(t, "restart-agent-");
+    let started = std::fs::read_to_string(home.join("starts")).unwrap();
+    app.restart_now(&ctx);
+    let record = home.join("launch.json");
+    for _ in 0..600 {
+        for t in &mut app.tabs {
+            t.tick(&ctx);
+        }
+        app.advance_close(&ctx);
+        if record.is_file() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(app.tabs.is_empty() && record.is_file(), "{}", app.error);
+    let saved = Library::load(&record).unwrap();
+    assert!(saved.kept && saved.tabs[0].1.as_deref() == Some(&id));
+    drop(app);
+    let mut next = Desktop::load(path, &ctx).unwrap();
+    let client = &mut next.tabs[0].client;
+    wait(client, &format!("restart-agent-{}", started.trim()));
+    assert_eq!(client.identity(), Some(id.as_str()));
+    assert_eq!(
+        std::fs::read_to_string(home.join("starts")).unwrap(),
+        started
+    );
+    std::fs::write(home.join("done"), "").unwrap();
+    client.disconnect();
+    TEST_CLI.with(|cli| *cli.borrow_mut() = None);
+}
+
+#[test]
+fn command_arrows_reach_the_client_and_the_shell_on_desktop() {
+    let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    for (key, arrow, end, ctrl) in [
+        (Key::ArrowLeft, 'D', 'H', false),
+        (Key::ArrowRight, 'C', 'F', false),
+        (Key::ArrowUp, 'A', 'H', true),
+        (Key::ArrowDown, 'B', 'F', true),
+    ] {
+        for shift in [false, true] {
+            let m = if shift { cmd | Modifiers::SHIFT } else { cmd };
+            let mode = TermMode::ALT_SCREEN;
+            let client = terminal_key(key, m, mode, true);
+            let number = if shift { 10 } else { 9 };
+            assert_eq!(client, Some(format!("\x1b[1;{number}{arrow}").into_bytes()));
+            let target = if end == 'H' { Key::Home } else { Key::End };
+            let modifiers = Modifiers {
+                ctrl,
+                shift,
+                ..Modifiers::NONE
+            };
+            assert_eq!(
+                terminal_key(key, m, mode, false),
+                key_bytes(target, modifiers, false)
+            );
+        }
+    }
 }

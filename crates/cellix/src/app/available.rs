@@ -55,7 +55,11 @@ impl App {
         };
         let suggestions = || {
             editor.is_some_and(|e| {
-                !cellix_doc::changes::find(&e.buffer.text(), e.change_syntax()).is_empty()
+                if e.large() {
+                    !e.suggestions().is_empty()
+                } else {
+                    !cellix_doc::changes::find(&e.buffer.text(), e.change_syntax()).is_empty()
+                }
             })
         };
         // What git said last. Before the first look nothing is known, and a command stays.
@@ -207,8 +211,14 @@ impl App {
         let rope = editor.buffer.rope();
         let head = editor.selections.primary().head;
         let line = rope.char_to_line(head);
-        let text = rope.line(line).to_string();
         let column = head - rope.line_to_char(line);
+        // Inspect only the neighbourhood of the caret on a minified line.
+        let row = rope.line(line);
+        let start = column.saturating_sub(4096);
+        let text = row
+            .slice(start..row.len_chars().min(column + 4096))
+            .to_string();
+        let column = column - start;
         let shown = |path: &Path| {
             let kind = path.extension().and_then(|kind| kind.to_str());
             matches!(kind, Some("html" | "htm" | "md" | "markdown" | "mdx"))

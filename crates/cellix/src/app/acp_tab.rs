@@ -950,16 +950,46 @@ impl App {
             .rposition(|(start, _)| *start <= caret)
             .unwrap_or(0);
         let shown = (on + 1).saturating_sub(field.h as usize);
-        for (offset, (start, end)) in rows.iter().skip(shown).take(field.h as usize).enumerate() {
+        let selection = tab.input.selection().filter(|_| keys);
+        let x = field.x + 1;
+        for (offset, &(start, end)) in rows.iter().skip(shown).take(field.h as usize).enumerate() {
             let y = field.y + offset as u16;
-            grid.label(field.x + 1, y, &text[*start..*end], writing, words_end);
+            let row = &text[start..end];
+            let mark = |grid: &mut Grid, drawn| {
+                if let Some((a, b)) = selection {
+                    let range = (a.clamp(start, end) - start, b.clamp(start, end) - start);
+                    crate::palette::box_selection(
+                        grid,
+                        (f32::from(x), x, y),
+                        row,
+                        range,
+                        (100, words_end, crate::palette::ROWS_SELECTION_INSET),
+                        writing.bg,
+                        (measure, theme),
+                        drawn,
+                    );
+                }
+            };
+            mark(grid, false);
+            grid.label(x, y, row, writing, words_end);
+            mark(grid, true);
         }
         if keys {
-            let start = rows.get(on).map_or(0, |(start, _)| *start);
-            let across = measure.width(&text[start..caret.max(start)], Font::default());
-            let x = f32::from(field.x) + 1.0 + across;
-            let row = (on - shown) as u16;
-            grid.set_caret(x, field.y + row, 0.62);
+            let (start, end) = rows.get(on).copied().unwrap_or_default();
+            let before = &text[start..caret.clamp(start, end)];
+            let mut at = f32::from(x) + measure.width(before, Font::default());
+            if !measure.in_cells() {
+                let row = &text[start..end];
+                let advances = measure.advances(row, Font::default());
+                at += crate::palette::caret_nudge_in(
+                    row,
+                    &advances,
+                    before.chars().count(),
+                    selection.is_some(),
+                )
+                .unwrap_or(-0.2);
+            }
+            grid.set_caret(at, field.y + (on - shown) as u16, 0.62);
         }
     }
 

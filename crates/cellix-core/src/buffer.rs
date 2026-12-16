@@ -26,6 +26,7 @@ struct Txn {
 #[derive(Clone, Debug, Default)]
 pub struct Buffer {
     rope: Rope,
+    loading: Option<crate::loading::Loading>,
     path: Option<PathBuf>,
     undo: Vec<Txn>,
     redo: Vec<Txn>,
@@ -52,6 +53,33 @@ impl Buffer {
         buffer.disk_mtime = fs::metadata(path)?.modified().ok();
         buffer.path = Some(path.to_path_buf());
         Ok(buffer)
+    }
+
+    /// Reads the prefix first and the remainder in the background. Until both
+    /// arrive no save, including autosave, can replace the original with a prefix.
+    pub fn opening(path: &Path, wake: fn()) -> io::Result<Self> {
+        let file = fs::File::open(path)?;
+        Ok(Self {
+            path: Some(path.to_owned()),
+            disk_mtime: file.metadata()?.modified().ok(),
+            loading: Some(crate::loading::Loading::start(file, wake)?),
+            ..Self::from_text("")
+        })
+    }
+
+    pub fn incomplete(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// The new text comes after any edits already made. Their character
+    /// offsets and undo records still refer to the same part of the rope.
+    pub fn poll_load(&mut self) -> io::Result<bool> {
+        let Some(piece) = crate::loading::Loading::take(&mut self.loading)? else {
+            return Ok(false);
+        };
+        self.rope.append(piece);
+        self.revision += 1;
+        Ok(true)
     }
 
     /// Opens a file through something that reads it into other text, like a notebook.
@@ -93,6 +121,9 @@ impl Buffer {
 
     /// Saves `text` as what this buffer stands for on disk.
     pub fn save_as(&mut self, text: &str) -> io::Result<()> {
+        if self.incomplete() {
+            return Err(io::Error::other("The file hasn't finished loading"));
+        }
         let path = self
             .path
             .as_ref()
@@ -111,6 +142,9 @@ impl Buffer {
 
     /// True when the file on disk is newer than what this buffer loaded or saved.
     pub fn changed_on_disk(&self) -> bool {
+        if self.incomplete() {
+            return false;
+        }
         let Some(path) = &self.path else { return false };
         let on_disk = fs::metadata(path).and_then(|m| m.modified()).ok();
         on_disk.is_some() && on_disk != self.disk_mtime
@@ -139,6 +173,7 @@ impl Buffer {
             .path
             .clone()
             .ok_or_else(|| io::Error::other("buffer has no file"))?;
+        self.loading = None;
         let before = selections.clone();
         self.push_edits(
             vec![Edit {
@@ -162,7 +197,7 @@ impl Buffer {
     /// Puts back edits that weren't saved, as one change that can be undone, so the buffer
     /// holds them and is unsaved again.
     pub fn restore_unsaved(&mut self, selections: &mut Selections, text: &str) {
-        if self.rope == text {
+        if self.loading.take().is_none() && self.rope == text {
             return;
         }
         let before = selections.clone();
@@ -488,6 +523,39 @@ mod tests {
 
     fn at(s: &Selections) -> usize {
         s.primary().head
+    }
+
+    #[test]
+    fn a_progressive_read_keeps_split_characters_and_never_saves_a_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        for tail in ["✎\nlast", "\r\nlast", "abc", ""] {
+            let text = "a".repeat(16 * 1024 - 1) + tail;
+            fs::write(&path, &text).unwrap();
+            let mut buffer = Buffer::opening(&path, || {}).unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while buffer.incomplete() {
+                assert!(buffer.save_as("prefix").is_err());
+                buffer.poll_load().unwrap();
+                assert!(std::time::Instant::now() < end);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(buffer.text(), text);
+            assert!(!buffer.is_dirty());
+            assert_eq!(buffer.rope().len_lines(), text.lines().count());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        let mut bad = vec![b'a'; 17 * 1024];
+        bad.push(255);
+        fs::write(&path, &bad).unwrap();
+        let mut buffer = Buffer::opening(&path, || {}).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while buffer.poll_load().is_ok() {
+            assert!(std::time::Instant::now() < end);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(buffer.save().is_err());
+        assert_eq!(fs::read(&path).unwrap(), bad);
     }
 
     #[test]

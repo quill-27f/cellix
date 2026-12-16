@@ -2062,7 +2062,9 @@ palette's and a menu's, is 33 px of 36 (`BAND_HEIGHT`). A button's words stand b
 height in its chip (`Grid::button_label`, `Paint::Text`'s `span_centred`): a capital's top as
 far from its top as the baseline from its foot, in their font ("H"), whatever letters they
 have, so every label of a size has one baseline, a row of buttons with it, and tails hang
-under it as in any interface, 4 to 5 px over the foot of a button of 38. In the font's line,
+under it as in any interface, 4 to 5 px over the foot of a button of 38. On Airy rows
+the quit dialog lifts its whole row of labels about 2 px so Keep Running has 8 px
+under its tails. The buttons and their click targets stay where they were. In the font's line,
 as other words stand, "Show Source" had 5 px over its capitals and 10 under, and a card's
 "Accept Rewrite" 9 over and 6 under its tails (0.11.0's release check, P2). Centred on its own
 ink for a while, each label had its own baseline, and a row's rode high whenever one had a
@@ -2342,6 +2344,14 @@ and Tab are still each box's own. The selection is drawn as the file draws its o
 selection's colour behind the words (`palette::box_selection`), and the caret where it was made
 to. A table test sends the same keys to a one-line file and to each kind of box and compares
 words, caret and selection (`every_key_does_in_every_box_what_it_does_in_the_file`).
+
+Desktop and terminals that report Command tell it apart from Control for
+navigation. Cmd+Left goes to column zero, Cmd+Right to the line’s end and
+Cmd+Up and Cmd+Down to the document’s ends. Shift extends the selection.
+Home keeps its first stop at the indent. Option+Left and Option+Right move
+by word. Cmd+Backspace deletes to column zero. An agent’s terminal gets Home
+and End, or Ctrl+Home and Ctrl+End for the whole document, with Shift carried
+through. At a shell prompt the plain line motions use Ctrl+A and Ctrl+E.
 
 The mouse in a box is the file's too (`App::box_mouse`): a press puts the caret at the nearer
 edge of the letter painted under the pointer, a drag selects from it, a second press selects the
@@ -2794,6 +2804,15 @@ palette and quick open; project search and replace with expressions; multiple cu
 tree-sitter highlighting; LSP definition, references, rename, completion, diagnostics, quick
 fix and formatting; Source Control with staging and commit, blame, and side-by-side diffs;
 the integrated terminal; notebooks; the minimap; settings and themes; Vim and Neovim modes.
+
+Above 2 MiB a text file opens as source, with wrapping off. A reader builds the first
+16 KiB, then the rest, away from the input thread. The tab says Loading until the file
+is complete. Edits to the first part stay in place as the rest arrives. Saving waits for
+a complete read. When restoring unsaved edits at startup, the editor needs the whole
+disk version for Undo. The language server and the comparison against the last commit
+stay off for large files. Highlighting works on windows around the visible rows, so a
+construct that begins far above them can lose its colour. Conflict and suggestion
+checks run in the background.
 
 The gaps found in daily use as a standalone editor (2026-11-07), all closed in 0.6.0:
 
@@ -3984,6 +4003,13 @@ pictures. That is how `terminal-browser` shows a real browser inside Cellix, and
 training run shows in a shell. Frames become bitmaps on the `Grid`'s paint list like any other
 image, so a terminal without pictures falls back to the system browser.
 
+The browser button starts a fresh terminal. It drops a parent pane’s Pixel address
+and requests a separate page through the environment. If the launcher exits before
+the first picture, the tab keeps its output and the globe tries again. Closing a
+page after it has painted still closes the tab. The terminal-browser installer
+can be cancelled from its card or from Settings and stops after three minutes.
+The card keeps the reason if it fails.
+
 terminal-browser opens its own panes by asking the terminal it runs in, and a terminal can
 answer it on a socket named in `TERMINAL_BROWSER_TERMINAL_SOCKET` (one line of JSON each way:
 hello, getCurrentPane, split, listPanes, focusPane). Each window answers one for its folder, set
@@ -4007,6 +4033,20 @@ holds each workspace as a `Space`. A local space calls its `App` directly. A rem
 space draws the grid it receives, uses the server's view data to position the bar and
 reads the workspace summary for cards and notifications. Both paths use the same
 layout for the cards.
+
+A wheel burst already read by a terminal can travel together. From wire 1.4
+a mouse message can count up to 64 identical steps. A change of direction,
+position or modifiers starts another message. Any other input and the next
+poll flush the count. Desktop uses the same count for each axis of a wheel
+gesture. Older servers still receive one message per step. The server applies
+each step in order before drawing, so the first frame shows the whole burst.
+
+On a remote link, a client can opt in to sharing compression history across
+grid frames from wire 1.5. Each connection has its own zlib stream. The server
+flushes it at every frame so a keystroke can appear before the next one.
+The reader checks the expanded length, limited to 1 MiB. Larger frames,
+other messages and traffic to older clients keep their independent encoding.
+A reconnect starts a fresh stream.
 
 With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window's
 process. The two sides exchange encoded messages through a pipe and share the wake
@@ -4202,25 +4242,19 @@ doesn't answer that it has them (Ghostty 1.4 and kitty 0.44.1 do; others weren't
 paste events, so there a paste is text only and a picture can't cross. There, copy the file to
 the server (`scp`) or save it in the project and paste its path.
 
-**In Desktop** (the person, 14 December 2026: "Through the Desktop app I cannot copy images from
-local to SSH"). Desktop is the terminal, an alacritty grid that answered DECRQM 5522 "not
-recognised" and dropped egui's `PasteImage`, so up to 0.36 a picture pasted into Cellix on an SSH
-machine went nowhere, and Paste from Clipboard on a comment said the clipboard there is the far
-machine's. Desktop now has paste events for its own Cellix clients, as Ghostty does
-(`desktop/src/terminal/pictures.rs`): it answers the question at start (set or reset), notes
-Cellix turning mode 5522 on, and takes Cellix's reads out of the output before the grid sees
-them. It still pastes text as bracketed text. A picture it reads itself: egui's `PasteImage` (a
-screenshot or a picture copied from an app) is read again from the clipboard and sent as PNG; a
-Finder copy, whose text egui hands over is only the files' names, is read as its file list, and
-each file that is a picture by its first bytes (PNG, JPEG, GIF, WebP, TIFF) and at most 20 MB is
-read here and sent, one exchange each with a space pasted between; the banner names the files
-that stayed, not pictures or too big. Nothing but pictures is sent unasked. Where Cellix runs on
-this computer a Finder copy pastes as its paths, which are paths there. A Cellix that already
-had paste events takes a picture from this Desktop as it does from Ghostty; only Paste from
-Clipboard needs the Cellix beside it. Desktop's side is proved by its own tests
-(`a_picture_pasted_into_cellix_over_ssh_arrives_as_a_picture` runs the real CLI with
-`SSH_CONNECTION` set), which `harness/x desktop` and CI's Desktop job run; the ledger names the
-CLI's, since CI's Linux check reads only the workspace's log.
+**In Desktop** Cmd+V goes to the pane with the keyboard. Desktop reads the pasteboard
+itself because the window library on macOS only asks for TIFF and can swallow a paste when
+an app put only PNG there. Finder files come first so a file's name or icon never stands in
+for its contents. Otherwise text still wins. Desktop keeps PNG and JPEG bytes and uses
+AppKit to turn a TIFF screenshot into PNG. A directly drawn workspace gets a picture or
+the copied files over the same connection as its keys, up to 20 MB each. Files on the
+same machine go by path.
+
+For the terminal fallback Desktop answers the question about mode 5522 and offers each
+picture with a password (`desktop/src/terminal/pictures.rs`). Of Finder files only pictures
+cross on this route. The banner names anything left behind. A comment's Paste from
+Clipboard can read a picture once after a press in the focused pane. Tests use a private
+Mac pasteboard and drive both workspace connections through Desktop.
 
 Paste from Clipboard (a comment's picture button, and a page's) can't read the person's
 clipboard over SSH. Where the terminal is Desktop with paste events on, Cellix asks it, with a
@@ -6324,12 +6358,15 @@ reads none of the startup files that put nvm, fnm, asdf, pnpm or `~/.local/bin` 
 Codex. As VS Code does, Cellix asks the person's login shell for its PATH (`shell_path.rs`):
 `$SHELL -l -i -c` printing PATH between two unique markers, so whatever the startup files print
 around them is ignored; from the home folder, not a project, so direnv and the like don't act;
-with stdin empty, in a session of its own with no terminal, and five seconds to answer, after
-which it and whatever it started are ended. On macOS Desktop asks once as it starts, off the
-window's thread, and every local workspace and shell runs with that PATH: folders an inherited
-PATH has beyond the system's first, then the shell's in its order, then the rest, then guessed
-folders (`~/.local/bin`, `~/bin`, npm-global, Volta, Bun, Cargo, mise and asdf shims, pnpm,
-nvm's versions newest first, Homebrew, `/usr/local/bin`, MacPorts). Desktop compiles the CLI's
+with stdin empty in a session of its own. If an interactive prompt exits before the markers,
+Cellix tries the login profile alone within the same five seconds. Desktop starts the probe off
+the window thread. A workspace opened before the answer is available can ask in its own CLI
+process just as a workspace over SSH does. Quoted `~/` entries are expanded against that
+machine's home before use. The Agents list shortens the home back to `~` for display only.
+Folders an inherited PATH has beyond the system's come first, then the shell's in its order,
+then the rest, then guessed folders (`~/.local/bin`, `~/bin`, npm-global, Volta, Bun, Cargo,
+mise and asdf shims, pnpm, nvm, fnm and asdf Node versions newest first, Homebrew,
+`/usr/local/bin`, MacPorts). Desktop compiles the CLI's
 `shell_path.rs` by its path, so both ask the same way. The client is told what came of it in
 `CELLIX_SHELL_PATH` (`read`, or `failed:` and why), which its broker, hosts and agents inherit.
 A broker started with a thin PATH (nothing but system folders, the guesses and Cellix's own
@@ -6435,7 +6472,9 @@ original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 ### Desktop navigation
 
 The launcher groups session recovery, three primary ways to connect and saved
-bookmarks. The workspace sidebar groups projects by machine.
+bookmarks. The workspace sidebar groups projects by machine. Cmd+1 through Cmd+9
+(Ctrl+Shift on Windows and Linux) select open workspaces in that same order, top to
+bottom, skipping folders that are only saved or running elsewhere.
 Desktop checks the matching remote CLI and lists running workspaces in the
 background when a machine is added or selected. Discovery never takes focus.
 It names the machine's home folder too, and a Cellix running there is listed
@@ -6510,17 +6549,30 @@ owners alone. Esc cancels only the temporary picker. Home becomes a workspace
 only when chosen. Local and command-based pickers list folders separately
 and require an explicit action to create one.
 
-Retry keeps the session identity. When a local session is gone, Reopen folder
+Retry keeps the session identity. Direct Desktop connections remember the
+physical folder from the accepted Welcome together with that identity. Retry
+and the saved session use it even if the original link goes away. The bookmark
+and workspace name stay as entered. When a local session is gone, Reopen folder
 explicitly joins the current session for the directory or starts a new one.
 
 Keep Running saves the open workspaces with their session identities, and the next
 launch opens them again. A local or SSH workspace asks for that identity. A local one
 whose session ended meanwhile (nothing was left running in it, so its broker stopped
 once Desktop let go) opens its folder again without asking, as Reopen folder would:
-the person asked for it back. A Vitrine workspace comes back through the guest's
+the person asked for it back. At launch a direct SSH connection to the saved
+absolute folder can also reopen once if the bridge reports that its old server
+is gone. A live server refusing the identity still blocks reattachment.
+A Vitrine workspace comes back through the guest's
 console, as a Vitrine workspace opens, not by its identity, which would take SSH or a
 command connection a guest may not have; the Cellix the console starts joins the
 session still running in the folder.
+
+After installing an update, Desktop offers Restart now or Later. A background
+worker also watches the local CLI and Desktop executable for replacement and
+checks the version of a changed file, even when automatic downloads are off.
+Later dismisses the prompt for that version. Restart now uses Keep Running,
+saves the session and starts the installed Desktop. The prompt warns about
+separate terminals and disables restart while a job cannot be kept.
 
 ### Desktop draws the workspace grid (#79)
 
@@ -6586,9 +6638,9 @@ terminal widget.
 ### A page in a Desktop workspace
 
 Desktop can offer a surface of its own where the terminal keeps a fallback.
-On macOS a direct local window advertises a browser in its greeting. A
-terminal, an older client and a remote window keep their existing browser
-path. An explicit browser setting still wins. The workspace sends a page
+On macOS a direct local or SSH window advertises its WebKit browser in the
+greeting. A terminal, an older client or a console transport keeps its
+existing browser path. An explicit browser setting still wins. The workspace sends a page
 request to one window. It never streams page pixels to the other views.
 
 View › Show Browser opens an address field beside the editor. A web link
@@ -6598,10 +6650,22 @@ page are accepted. When an agent uses `cellix open` the window identifies
 who is driving. Take over stops the load and blocks later agent requests
 until the person gives control back or closes the pane.
 
+In an SSH workspace a localhost page lives on the other machine. The SSH
+process carrying the workspace owns a private control socket. Desktop asks
+it for a loopback-only forward for each requested port and waits for an
+answer before opening the page. A failed forward leaves the address and a
+reason in the pane. Closing the pane releases the ports. A new connection
+gets new forwards. The address, comments and evidence keep the original
+URL. Relative links use the same tunnel. An absolute URL in a page script
+that names a different port needs its own forward.
+
 Comment and Inspect element read one selection in WebKit’s isolated script
-world. The person sees the selector before sending. DevTools shows the
-element’s size, font and colours and enables Web Inspector on systems that
-support it. A comment goes to the workspace agent or waits with the other
+world. A numbered pin and an editable card sit over a private snapshot of
+the page until Send or Discard. Only the screenshot button saves evidence.
+The dock below the page shows Console messages, Network timings from the
+page and the selected element’s selector, size, font and colours. These
+diagnostics stay in the window. Opening the dock also enables Web Inspector
+on systems that support it. A comment goes to the workspace agent or waits with the other
 comments for a prompt. Screenshot takes the visible page as a PNG and keeps
 it with the workspace’s evidence. The page address in comments and evidence
 omits the query string and fragment.

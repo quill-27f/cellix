@@ -1287,7 +1287,20 @@ impl Agents {
                             .flat_map(char::to_uppercase)
                             .chain(letters)
                             .collect();
-                        note_row(grid, (side, right), y + 1, &second, dim);
+                        let room = f32::from(right.saturating_sub(side));
+                        let font = Font {
+                            size: DETAIL_SIZE,
+                            ..Font::default()
+                        };
+                        let words = [
+                            second.as_str(),
+                            "Agents from nvm may be missing",
+                            "Some agents may be missing",
+                        ]
+                        .into_iter()
+                        .find(|words| measure.width(words, font) <= room)
+                        .unwrap_or("Agents may be missing");
+                        note_row(grid, (side, right), y + 1, words, dim);
                     } else {
                         let all = crate::shell_path::NOTE;
                         grid.label_at(side as f32, side, y, all, note, right, DETAIL_SIZE);

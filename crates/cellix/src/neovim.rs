@@ -80,7 +80,7 @@ pub fn notation(key: KeyEvent) -> Option<String> {
         Key::Right => named("Right"),
         Key::Up => named("Up"),
         Key::Down => named("Down"),
-        Key::Home => named("Home"),
+        Key::Home | Key::LineStart => named("Home"),
         Key::End => named("End"),
         Key::PageUp => named("PageUp"),
         Key::PageDown => named("PageDown"),

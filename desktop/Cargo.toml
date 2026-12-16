@@ -40,6 +40,8 @@ cellix-wire = { path = "../crates/cellix-wire" }
 raw-window-handle = "0.6"
 url = "2"
 objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard", "NSBitmapImageRep", "NSImageRep"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSString"] }
 libc = "0.2.191"
 
 [profile.dev]

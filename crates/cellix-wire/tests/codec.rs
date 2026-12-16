@@ -38,6 +38,7 @@ fn hello() -> Hello {
             wheel_lines: 3,
         },
         caps: Caps {
+            grid_history: true,
             regions: true,
             browser: true,
             bitmaps: true,
@@ -83,6 +84,7 @@ fn client_messages() -> Vec<ClientMsg> {
         }),
         ClientMsg::Input(Input::Text("héllo 👋".into())),
         ClientMsg::Input(Input::Mouse {
+            steps: 1,
             kind: MouseKind::ScrollDown,
             x: 12.25,
             y: 3.5,
@@ -593,4 +595,102 @@ fn older_view_facts_leave_transfer_replies_off() {
     let facts: ViewFacts = rmp_serde::from_slice(&bytes).unwrap();
     assert!(facts.overlay_open);
     assert!(!facts.transfer);
+}
+
+fn full_grid() -> ServerMsg {
+    let (frame, _) = cellix_wire::grid::Sender::new()
+        .frame(
+            &busy_grid(),
+            None,
+            &mut cellix_wire::ledger::Sent::new(Link::Remote),
+        )
+        .unwrap();
+    ServerMsg::Frame(frame)
+}
+
+#[test]
+fn only_remote_grids_with_a_willing_client_share_history() {
+    let grid = full_grid();
+    let mut encoder = cellix_wire::Encoder::default();
+    let mut decoder = cellix_wire::Decoder::default();
+    let mut check = |encoder: &mut cellix_wire::Encoder, msg: &ServerMsg, remote, kind| {
+        let mut bytes = vec![];
+        encoder.write(&mut bytes, msg, remote).unwrap();
+        assert_eq!(bytes[0], kind);
+        let got = decoder.read(&mut &bytes[..]).unwrap();
+        assert_eq!(got, Incoming::Msg(cellix_wire::encode(msg).unwrap()));
+        bytes.len()
+    };
+    check(&mut encoder, &grid, true, frame::DEFLATED);
+    encoder.enable_grid_history();
+    check(&mut encoder, &grid, false, frame::MSG);
+    let first = check(&mut encoder, &grid, true, frame::GRID);
+    check(
+        &mut encoder,
+        &ServerMsg::Said("a".repeat(4096)),
+        true,
+        frame::DEFLATED,
+    );
+    let ServerMsg::Frame(mut large) = grid.clone() else {
+        unreachable!()
+    };
+    large.paint.put.push(rmpv::Value::Binary(vec![0; 1 << 20]));
+    check(
+        &mut encoder,
+        &ServerMsg::Frame(large),
+        true,
+        frame::DEFLATED,
+    );
+    assert!(check(&mut encoder, &grid, true, frame::GRID) < first / 2);
+}
+
+#[test]
+fn grid_history_rejects_truncation_and_false_lengths() {
+    let mut encoder = cellix_wire::Encoder::default();
+    encoder.enable_grid_history();
+    let mut bytes = vec![];
+    encoder.write(&mut bytes, &full_grid(), true).unwrap();
+    let mut chunk = bytes.split_off(5);
+    let rejects = |payload: &[u8]| {
+        let mut wire = vec![];
+        cellix_wire::write_frame(&mut wire, frame::GRID, payload).unwrap();
+        let err = cellix_wire::Decoder::default()
+            .read(&mut &wire[..])
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    };
+    rejects(&chunk[..3]);
+    rejects(&chunk[..chunk.len() - 1]);
+    let size = u32::from_be_bytes(chunk[..4].try_into().unwrap());
+    for length in [size - 1, size + 1, u32::MAX] {
+        chunk[..4].copy_from_slice(&length.to_be_bytes());
+        rejects(&chunk);
+    }
+}
+
+#[test]
+fn a_grid_stream_reads_each_update_without_waiting_for_the_next() {
+    let ServerMsg::Frame(mut grid) = full_grid() else {
+        unreachable!()
+    };
+    for armor in [false, true] {
+        let options = StreamOptions {
+            deflate: true,
+            armor,
+        };
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut server: Stream<ServerMsg, ClientMsg> =
+            Stream::new(std::io::empty(), writer, options);
+        let mut client: Stream<ClientMsg, ServerMsg> =
+            Stream::new(reader, std::io::sink(), options);
+        server.enable_grid_history();
+        // Keep going past the 32 KiB dictionary. Every frame must be
+        // readable in isolation from the following write.
+        for seq in 1..=64 {
+            grid.seq = seq;
+            let msg = ServerMsg::Frame(grid.clone());
+            server.send(&msg).unwrap();
+            assert_eq!(client.recv_timeout(Duration::from_secs(5)), Some(msg));
+        }
+    }
 }

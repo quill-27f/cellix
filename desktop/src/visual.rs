@@ -294,7 +294,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "browser" | "browser-inspect" | "conversation" | "conversation-ask" | "native-dialog"
+        "browser" | "browser-inspect" | "browser-elements" | "browser-network" | "conversation"
+        | "restart-dark" | "restart-light" | "conversation-ask" | "native-dialog"
         | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair" | "cellix"
         | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close" | "machine"
         | "exit" | "remove" => {
@@ -360,13 +361,16 @@ if __name__ == "__main__":
                 );
             }
             #[cfg(target_os = "macos")]
-            if matches!(scene, "browser" | "browser-inspect") {
+            if matches!(
+                scene,
+                "browser" | "browser-inspect" | "browser-elements" | "browser-network"
+            ) {
                 let view = client.visual_view().expect("direct connection");
                 view.browser.request(
                     "https://orchard.example/harvest".into(),
-                    Some("Codex".into()),
+                    Some("Claude Code".into()),
                 );
-                view.browser.sample(scene == "browser-inspect");
+                view.browser.sample(scene);
             }
             if conversation {
                 show_conversation(ctx, &mut client, adapter, scene == "conversation");
@@ -399,6 +403,7 @@ if __name__ == "__main__":
                         let y =
                             (tab.bounds.y + tab.bounds.h / 2) as f32 / cellix_render::UNIT as f32;
                         assert!(view.send(&ClientMsg::Input(Input::Mouse {
+                            steps: 1,
                             kind: MouseKind::Right,
                             x,
                             y,
@@ -465,6 +470,16 @@ if __name__ == "__main__":
                 app.tabs[0].client.show_notices();
             }
             match scene {
+                "restart-dark" | "restart-light" => {
+                    app.updates.installed(
+                        if scene.ends_with("-light") {
+                            "Cellix CLI"
+                        } else {
+                            "Cellix Desktop"
+                        },
+                        semver::Version::new(0, 38, 1),
+                    );
+                }
                 "compass" => {
                     // Show the machine switcher using a second isolated local CLI.
                     let other = dir.join("research");
@@ -642,6 +657,7 @@ if __name__ == "__main__":
     }
     if matches!(scene, "close" | "details" | "remove" | "local-folder")
         || scene.starts_with("quit-")
+        || scene.starts_with("restart-")
     {
         // Glow reads the first presented frame. Measure the floating area
         // in a scratch context so that frame already contains the dialog.
@@ -659,6 +675,8 @@ if __name__ == "__main__":
             |_| {
                 if scene == "local-folder" {
                     app.picker.as_mut().unwrap().show(&scratch);
+                } else if scene.starts_with("restart-") {
+                    app.restart_dialog(&scratch);
                 } else if scene == "remove" {
                     app.removal_dialog(&scratch);
                 } else {
@@ -763,6 +781,7 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
             send(
                 client,
                 ClientMsg::Input(Input::Mouse {
+                    steps: 1,
                     kind,
                     x,
                     y,
@@ -794,5 +813,27 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
         wait(client, "Done.");
         click(client, "+ File");
         wait(client, "harvest.py ×");
+        let draft = "Check the harvest totals.";
+        send(client, ClientMsg::Input(Input::Text(draft.into())));
+        wait(client, draft);
+        let before = client.visual_view().unwrap().grid().unwrap().caret;
+        send(
+            client,
+            ClientMsg::Input(Input::Key {
+                key: Key::Left,
+                mods: Mods {
+                    cmd: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            }),
+        );
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while client.visual_view().unwrap().grid().unwrap().caret == before {
+            assert!(std::time::Instant::now() < end, "message selection missing");
+            client.tick(ctx);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
     }
 }

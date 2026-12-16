@@ -10247,6 +10247,69 @@ fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
     let _ = desktop.wait_end();
 }
 
+/// An interactive startup can ask a question or exit when there's no terminal.
+/// The login profile alone may still name an agent, and fnm keeps the other
+/// under Application Support even when no shell mentions it.
+#[cfg(unix)]
+#[test]
+fn desktop_finds_agents_after_interactive_shell_startup_exits() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("Local User");
+    let write = |path: &Path, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(
+        &home.join("tools/bin/claude"),
+        "#!/bin/sh\necho claude-ready\n",
+    );
+    write(
+        &home.join("Library/Application Support/fnm/node-versions/v22.3.0/installation/bin/codex"),
+        "#!/bin/sh\necho codex-ready\n",
+    );
+    let shell = home.join("login-shell");
+    write(
+        &shell,
+        r#"#!/bin/sh
+echo "Welcome!"
+if [ "$2" = -i ]; then read answer || exit 1; fi
+export PATH='~/tools/bin:/usr/bin:/bin'
+for last; do :; done
+exec /bin/sh -c "$last"
+"#,
+    );
+    let env = [
+        ("HOME", home.as_path()),
+        ("PATH", Path::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+        ("SHELL", shell.as_path()),
+        ("CELLIX_SHELL_PATH", Path::new("")),
+        ("CELLIX_DESKTOP_PIXELS", Path::new("")),
+    ];
+    let mut desktop = Screen::start_with(dir.path(), &["--desktop", "dark", "."], &env);
+    wait_written(&mut desktop, b"777;cellix;1;ready;");
+    desktop.send(b"\x1b[112;6u");
+    desktop.wait_for("Type to search");
+    desktop.send(b"List Agents");
+    desktop.wait_for("Agent: List Agents");
+    desktop.send(b"\r");
+    desktop.wait_for("ROLES");
+    let contents = desktop.contents();
+    for (name, command) in [("Claude Code", "claude"), ("Codex", "codex")] {
+        assert!(
+            contents
+                .lines()
+                .any(|line| line.contains(name) && line.contains(command)),
+            "Missing {name} under Start in {contents}"
+        );
+    }
+    assert!(!contents.contains("Couldn't read"), "{contents}");
+    desktop.close();
+    let _ = desktop.wait_end();
+}
+
 #[cfg(unix)]
 fn server_window(dir: &Path, size: (u16, u16)) -> Screen {
     Screen::start_at(
@@ -10488,5 +10551,135 @@ fn pty_all_projects_finishes_reading_the_windows_own_tracking_file() {
     screen.send(b"\x1b");
     screen.wait_for("hello from a file");
     screen.send(b"\x11");
+    screen.wait_exit();
+}
+
+/// A terminal inside another terminal can inherit the outer pane's address. Reproduce
+/// terminal-browser's embedded launcher (0.16.3 rejects --no-merge there), and a
+/// failed runtime. Click the actual globe in the side pane for both attempts.
+#[cfg(unix)]
+fn click_browser_in_terminal(mode: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let base = scratch.path();
+    let launcher = base.join("terminal-browser");
+    std::fs::write(
+        &launcher,
+        r#"#!/bin/sh
+echo "$@" >> "$HOME/launches"
+if [ "$2" = "--no-merge" ]; then echo "unknown option --no-merge" >&2; exit 1; fi
+if [ "$1 $2" != "open about:blank" ] || [ "$TERMINAL_BROWSER_NO_MERGE" != 1 ] ||
+   [ -n "$PIXEL_TTY$PIXEL_EMBED" ] || ! [ -t 0 ]; then echo "wrong pane"; exit 1; fi
+if ! [ -e "$HOME/retry" ]; then
+    touch "$HOME/retry"
+    echo "Missing browser runtime" >&2
+    exit 1
+fi
+printf 'BROWSER CONTENT'
+exec sleep 30
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", base.display());
+    let text = base.join("screen");
+    let steps = [
+        r#"["until", "hello from a file"]"#.into(),
+        r#"["click", 155, 0]"#.into(),
+        r#"["wait", 0.6]"#.into(),
+        r#"["until", "Missing browser runtime", 4]"#.into(),
+        r#"["until", "Browser stopped", 4]"#.into(),
+        r#"["click", 155, 0]"#.into(),
+        r#"["until", "BROWSER CONTENT", 4]"#.into(),
+    ];
+    headless(
+        dir.path(),
+        &steps,
+        &[
+            ("TERM_SIZE", Path::new("170x44")),
+            ("CELLIX_SCREEN_TEXT", &text),
+            ("CELLIX_SERVER", Path::new(mode)),
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SHELL_PATH", Path::new("read")),
+            ("PIXEL_EMBED", Path::new("1")),
+            ("PIXEL_TTY", Path::new("/dev/outer-pty")),
+            ("PATH", Path::new(&path)),
+            ("HOME", base),
+            ("TMPDIR", base),
+            ("XDG_CACHE_HOME", base),
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join("launches")).unwrap(),
+        "open about:blank\nopen about:blank\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_browser_button_owns_its_terminal_and_retries_locally() {
+    click_browser_in_terminal("local");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_browser_button_owns_its_terminal_and_retries_on_the_server() {
+    click_browser_in_terminal("process");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_command_arrows_edit_whole_lines_and_the_document() {
+    let dir = project();
+    let path = dir.path().join("hello.txt");
+    std::fs::write(&path, "first row\n    middle words\nlast row").unwrap();
+    let mut screen = Screen::start_with(
+        dir.path(),
+        &["hello.txt"],
+        &[("TERM", Path::new("xterm-ghostty"))],
+    );
+    screen.wait_for("middle words");
+    // Kitty keyboard protocol, Super (9) and Super+Shift (10).
+    screen.send(b"\x1b[B\x1b[1;9C!\x1b[1;9D>");
+    screen.wait_for(">    middle words!");
+    screen.send(b"\x1b[1;10Creplacement");
+    screen.wait_for(">replacement");
+    // Ghostty's default bindings send Ctrl+A and Ctrl+E.
+    screen.send(b"\x01prefix\x05suffix");
+    screen.wait_for("prefix>replacementsuffix");
+    screen.send(b"\x1b[1;9B\x1b[127;9ufinal");
+    screen.wait_for("final");
+    screen.send(b"\x1b[1;9A\x1b[1;10Bwhole");
+    screen.wait_for("whole");
+    screen.send(b"\x13");
+    screen.wait_for("Saved hello.txt");
+    screen.send(b"\x11");
+    screen.wait_exit();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "whole");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_command_arrows_send_home_and_end_to_the_program_in_the_pane() {
+    let dir = project();
+    let root = dir.path();
+    let heard = root.join("heard");
+    let stand_in = r"stty raw -echo
+printf '\033[?1049hlistening for keys\r\n'
+dd bs=1 count=17 of=heard 2>/dev/null
+printf '\033[?1049l'
+";
+    std::fs::write(root.join("stand-in"), stand_in).unwrap();
+    let mut screen = Screen::start_with(root, &["hello.txt"], &[("SHELL", Path::new("/bin/sh"))]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x0ash stand-in; exit\r");
+    screen.wait_for("listening for keys");
+    screen.send(b"\x1b[1;9D\x1b[1;9C\x1b[1;10D\x1b[127;9udone");
+    let keys = wait_file(&heard, |s| s.len() >= 17);
+    assert_eq!(keys, "\x1b[H\x1b[F\x1b[1;2H\x15done");
+    // The shell may still be exiting after it leaves the alternate screen.
+    screen.wait_gone("listening for keys");
+    screen.close();
     screen.wait_exit();
 }

@@ -970,7 +970,40 @@ const DISCARD_ASK: &str = "Why discard it? Enter discards, Esc keeps it";
 /// The browser Cellix runs in the pane, and its own installer, from its releases page, for
 /// macOS and Linux alike.
 const BROWSER_TOOL: &str = "terminal-browser";
-const BROWSER_INSTALL: &str = "curl -fsSL https://terminal-browser.sh/install | bash";
+const BROWSER_INSTALL: &str =
+    "bash -o pipefail -c 'curl -fsSL https://terminal-browser.sh/install | bash'";
+
+struct BrowserInstall {
+    cancel: std::sync::mpsc::Sender<()>,
+    result: std::sync::mpsc::Receiver<String>,
+}
+
+impl BrowserInstall {
+    fn start(machine: Machine) -> Self {
+        let (cancel, stop) = std::sync::mpsc::channel();
+        let (done, result) = crate::wake::channel();
+        std::thread::spawn(move || {
+            let status = crate::install::run_cancellable(
+                BROWSER_INSTALL,
+                BROWSER_TOOL,
+                &machine,
+                &stop,
+                std::time::Duration::from_secs(180),
+            );
+            let note = match status {
+                Ok(()) if machine.executable(BROWSER_TOOL).is_some() => {
+                    format!("Installed {BROWSER_TOOL}")
+                }
+                Ok(()) => format!(
+                    "Couldn't install {BROWSER_TOOL}: installer finished without a runnable browser."
+                ),
+                Err(why) => why,
+            };
+            let _ = done.send(note);
+        });
+        Self { cancel, result }
+    }
+}
 
 /// Whether what `cellix open` was given is a web page's address rather than a file's path.
 fn is_web_address(path: &Path) -> bool {
@@ -981,9 +1014,8 @@ fn is_web_address(path: &Path) -> bool {
 }
 
 /// Whether terminal-browser is on the path. Tests never offer it, whatever this machine has.
-fn browser_installed() -> bool {
-    let var = |name: &str| std::env::var(name).ok();
-    cfg!(test) || crate::integrations::on_path(BROWSER_TOOL, var)
+fn browser_installed(machine: &Machine) -> bool {
+    cfg!(test) || machine.executable(BROWSER_TOOL).is_some()
 }
 
 /// What Ask Agent puts in Claude Code's prompt: the file, and all of what was selected, a
@@ -1315,12 +1347,6 @@ fn install_server(index: usize, plan: Option<Plan>, machine: &Machine) -> String
     }
 }
 
-/// Runs an install's command as this machine is, and says how it went.
-fn install_with(command: &str, tool: &str) -> String {
-    let done = crate::install::run(command, tool, &Machine::here());
-    done.map_or_else(|why| why, |()| format!("Installed {tool}"))
-}
-
 /// Runs text through a formatter on stdin, and returns what comes out.
 fn format_with(tool: &[&str], path: &str, text: &str) -> Result<String, String> {
     use std::io::Write;
@@ -1587,7 +1613,7 @@ struct SourceSearch {
 struct AllTurns {
     /// Set by Esc: the page isn't written, or is taken away if it just was.
     cancel: Arc<AtomicBool>,
-    done: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
+    done: std::sync::mpsc::Receiver<Result<(PathBuf, Buffer), String>>,
 }
 
 /// How a build of a paper went.
@@ -2150,7 +2176,8 @@ pub struct App {
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
     browser_offer: bool,
     /// terminal-browser's installer, running, and what it said.
-    browser_install: Option<std::sync::mpsc::Receiver<String>>,
+    browser_install: Option<BrowserInstall>,
+    browser_failure: Option<String>,
     /// Saving on its own, and saving after formatting.
     workflow: workflow::State,
     /// Set when the user asks to leave.
@@ -2296,6 +2323,7 @@ impl App {
             browser_socket: None,
             browser_offer: false,
             browser_install: None,
+            browser_failure: None,
             missing_servers: HashMap::new(),
             not_now: Vec::new(),
             offer_install: None,
@@ -2600,6 +2628,9 @@ impl App {
     }
 
     fn load_committed(&self, editor: &mut Editor) {
+        if editor.large() {
+            return;
+        }
         let Some(path) = editor.buffer.path() else {
             return;
         };
@@ -2613,6 +2644,20 @@ impl App {
     }
 
     pub fn open(&mut self, path: &Path) -> io::Result<()> {
+        self.open_file(path, |large| {
+            if large {
+                Buffer::opening(path, crate::wake::poke)
+            } else {
+                Buffer::open(path)
+            }
+        })
+    }
+
+    fn open_file(
+        &mut self,
+        path: &Path,
+        read: impl FnOnce(bool) -> io::Result<Buffer>,
+    ) -> io::Result<()> {
         let picture = ["png", "jpg", "jpeg", "gif", "webp"];
         let extension = path.extension().and_then(|e| e.to_str());
         if extension.is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
@@ -2641,7 +2686,10 @@ impl App {
             }
             return Ok(());
         }
-        let buffer = Buffer::open(path).map_err(|e| {
+        let large = path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > crate::editor::LARGE as u64);
+        let buffer = read(large).map_err(|e| {
             if e.kind() != io::ErrorKind::InvalidData {
                 return e;
             }
@@ -2649,7 +2697,7 @@ impl App {
             let megabytes = size as f64 / 1_000_000.0;
             io::Error::other(format!("it's a binary file of {megabytes:.1} MB"))
         })?;
-        let book = path.extension().is_some_and(|e| e == "ipynb");
+        let book = !large && path.extension().is_some_and(|e| e == "ipynb");
         let book = book.then(|| Notebook::read(&buffer.text()).ok()).flatten();
         let buffer = match &book {
             Some(book) => Buffer::open_as(path, &book.page())?,
@@ -2660,7 +2708,7 @@ impl App {
         editor.reading_width = self.settings.reading_width != Some(false);
         editor.page_line_numbers = self.settings.page_line_numbers == Some(true);
         editor.bracket_pairs = self.settings.bracket_pairs != Some(false);
-        editor.wrap = self.settings.word_wrap == Some(true) && !editor.rendered;
+        editor.wrap = !large && self.settings.word_wrap == Some(true) && !editor.rendered;
         editor.sticky_lines = self.sticky_lines();
         editor.built = Some(self.built_folder.clone());
         editor.notebook = book;
@@ -2744,6 +2792,9 @@ impl App {
     /// Starts this language's server if there is one. A missing server only costs the
     /// language features, so it isn't an error.
     fn attach_server(&mut self, path: &Path) {
+        if self.editors.get(self.active()).is_some_and(Editor::large) {
+            return;
+        }
         let Some(language) = Registry::language_name(path) else {
             return;
         };
@@ -2835,6 +2886,9 @@ impl App {
 
     /// The card's buttons: Install, or Copy Command where Install could only fail or has.
     fn offer_labels(&self) -> Vec<&'static str> {
+        if self.offering_browser() && self.browser_install.is_some() {
+            return vec!["Cancel"];
+        }
         let Some((_, server)) = self.offer().filter(|_| !self.offering_browser()) else {
             return OFFER_BUTTONS.to_vec();
         };
@@ -2871,13 +2925,27 @@ impl App {
     fn offer_words(&self) -> Option<(String, String, String, String, bool)> {
         // terminal-browser's card is a language's card with its own words.
         if self.offering_browser() {
-            return Some((
-                format!("Install {BROWSER_TOOL}?"),
-                "It runs a real browser in the side pane.".to_string(),
-                format!("Installing {BROWSER_TOOL}…"),
-                "You can keep working while it installs.".to_string(),
-                self.browser_install.is_some(),
-            ));
+            let (title, detail) = if self.browser_install.is_some() {
+                (
+                    format!("Installing {BROWSER_TOOL}…"),
+                    "You can keep working while it installs.".into(),
+                )
+            } else if let Some(why) = &self.browser_failure {
+                let detail = why
+                    .split_once(": ")
+                    .map_or(why.as_str(), |(_, cause)| cause);
+                (
+                    "Browser installation stopped".into(),
+                    crate::install::capitalized(detail),
+                )
+            } else {
+                (
+                    format!("Install {BROWSER_TOOL}?"),
+                    "It runs a real browser in the side pane.".into(),
+                )
+            };
+            // The browser always has a button, even while the installer runs.
+            return Some((title, detail, String::new(), String::new(), false));
         }
         self.offer().map(|(language, server)| {
             let tool = SERVERS[server].command[0];
@@ -3201,10 +3269,8 @@ impl App {
         if !area.contains(mouse.x, mouse.y) {
             return false;
         }
-        if self.browser_install.is_some() {
-            return true;
-        }
         match self.offer_hit(mouse.at()) {
+            Some("Cancel") => self.cancel_browser_install(),
             Some("Install") => self.install_browser(),
             Some("Not Now") => self.browser_offer = false,
             Some("Never") => {
@@ -3236,11 +3302,14 @@ impl App {
         if self.browser_install.is_some() {
             return;
         }
-        let (done, result) = crate::wake::channel();
-        std::thread::spawn(move || {
-            let _ = done.send(install_with(BROWSER_INSTALL, BROWSER_TOOL));
-        });
-        self.browser_install = Some(result);
+        self.browser_failure = None;
+        self.browser_install = Some(BrowserInstall::start(self.machine.clone()));
+    }
+
+    fn cancel_browser_install(&self) {
+        if let Some(install) = &self.browser_install {
+            let _ = install.cancel.send(());
+        }
     }
 
     /// Takes in a finished install, and connects the files it can now help.
@@ -4116,14 +4185,28 @@ impl App {
         let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
         self.fit_pdf_tabs();
         let mut pdf = false;
+        let mut loaded = false;
+        let mut error = None;
         for editor in &mut self.editors {
+            match editor.poll_read() {
+                Ok(changed) => loaded |= changed,
+                Err(e) => {
+                    editor.label = Some("Incomplete file".into());
+                    error = Some(format!("Couldn't finish reading the file: {e}"));
+                    loaded = true;
+                }
+            }
+            loaded |= editor.poll_scan();
             if let Some(view) = &mut editor.pdf {
                 pdf |= view.poll();
             }
         }
+        if let Some(error) = error {
+            self.say(error);
+        }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let clashed = self.poll_clashes();
-        let changed = self.poll_rest() || scrolled || pdf || turns || clashed;
+        let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -4135,7 +4218,7 @@ impl App {
             self.refresh_outline();
         }
         for editor in &mut self.editors {
-            if editor.synced == editor.buffer.revision() {
+            if editor.large() || editor.synced == editor.buffer.revision() {
                 continue;
             }
             let Some(path) = editor.buffer.path() else {
@@ -4664,9 +4747,7 @@ impl App {
                 if self.open(&path).is_ok() {
                     let area = self.focused_area();
                     if let Some(editor) = self.editor_mut() {
-                        let at = editor.buffer.position(line, column);
-                        editor.selections.set_single(Selection::cursor(at));
-                        editor.reveal(area);
+                        editor.jump_to(line, column, 0, area, false);
                     }
                 }
             }
@@ -5912,7 +5993,9 @@ impl App {
             }
             // On Desktop a chip crowds either the 16 pt mark or the
             // surrounding rules and its neighbours. Colour the mark itself.
-            let accent = self.view.direct_desktop && grid.roomy;
+            // The globe almost fills its chip in a terminal too.
+            let accent =
+                (self.view.direct_desktop && grid.roomy) || (command == Command::ShowBrowser && on);
             if (on || hovered) && !accent {
                 let fill = if on { theme.tint } else { theme.row_hover };
                 let wide = ACTION_PILL.0;
@@ -5980,7 +6063,11 @@ impl App {
             self.view.page_request = Some((target, None));
             return;
         }
-        let browser = self.dock.sessions.iter().position(|s| s.browser);
+        let browser = self
+            .dock
+            .sessions
+            .iter()
+            .position(|s| s.browser && !s.exited);
         let showing = self.dock.showing(Front::Session) && self.dock.active == browser;
         match browser {
             Some(_) if showing => self.run(Command::CloseDock),
@@ -5992,7 +6079,7 @@ impl App {
             }
             None if self.browser_target().is_some() => self.open_in_browser(),
             None if self.open_in_pane("about:blank") => {}
-            None if self.offer_browser(browser_installed()) => {}
+            None if self.offer_browser(browser_installed(&self.machine)) => {}
             None => self.say("There's no browser that can run in the pane here"),
         }
     }
@@ -8839,6 +8926,10 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        if key.key == Key::Esc && self.offering_browser() && self.browser_install.is_some() {
+            self.cancel_browser_install();
+            return;
+        }
         // The desktop settings link targets this workspace even when a session
         // has keyboard focus. Never send its shortcut to the running program.
         if self.view.desktop
@@ -9800,6 +9891,22 @@ impl App {
                 ..base
             };
             grid.large_button(*x, y, cells, confirm.buttons[i].0, fill, style);
+        }
+        // The quit row has tails in Keep Running and Stop and Quit.
+        // Leave the chips and their hit boxes in place. Raise the shared
+        // baseline by the same fraction of a line as text in a field.
+        if measures::roomy(&*self.view.measure)
+            && confirm
+                .buttons
+                .iter()
+                .any(|(_, choice)| matches!(choice, Choice::Stop))
+        {
+            let by = cellix_render::units(measures::FIELD_LIFT / self.view.measure.row_air());
+            for paint in &mut grid.paint[buttons..] {
+                if matches!(paint, Paint::Text { .. }) {
+                    paint.lift(by);
+                }
+            }
         }
         grid.lift_since(buttons, raise);
         grid.tag_since(
@@ -10915,9 +11022,7 @@ impl App {
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             let column = place.column.map_or(0, |column| column.saturating_sub(1));
-            let at = editor.buffer.position(place.line.saturating_sub(1), column);
-            editor.selections.set_single(Selection::cursor(at));
-            editor.reveal_centred(area);
+            editor.jump_to(place.line.saturating_sub(1), column, 0, area, true);
         }
     }
 
@@ -11300,9 +11405,7 @@ impl App {
         }
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
-            let at = editor.buffer.position(symbol.line, symbol.column);
-            editor.selections.set_single(Selection::cursor(at));
-            editor.reveal_centred(area);
+            editor.jump_to(symbol.line, symbol.column, 0, area, true);
         }
     }
 
@@ -12248,7 +12351,7 @@ impl App {
         let wanted = chosen.is_none_or(|program| program.ends_with("terminal-browser"));
         self.view.measure.cell_pixels().and(wanted.then(|| {
             let program = chosen.map_or("terminal-browser", String::as_str);
-            vec![program.to_string(), "open".into(), "--no-merge".into()]
+            vec![program.to_string(), "open".into()]
         }))
     }
 
@@ -12264,11 +12367,10 @@ impl App {
         let Some(mut argv) = self.pane_browser() else {
             return false;
         };
-        let var = |name: &str| std::env::var(name).ok();
-        let found = Path::new(&argv[0]).is_file() || crate::integrations::on_path(&argv[0], var);
-        if !found {
+        let Some(program) = self.machine.executable(&argv[0]) else {
             return false;
-        }
+        };
+        argv[0] = program.to_string_lossy().into_owned();
         argv.push(target.to_string());
         let old = self.dock.sessions.iter().position(|s| s.browser);
         if let Some(index) = old {
@@ -12393,14 +12495,19 @@ impl App {
 
     /// Says how a page's opening went, once it's known.
     fn poll_browser(&mut self) -> bool {
-        if let Some(note) = self
-            .browser_install
-            .as_ref()
-            .and_then(|r| r.try_recv().ok())
-        {
+        if let Some(install) = &self.browser_install {
+            use std::sync::mpsc::TryRecvError;
+            let note = match install.result.try_recv() {
+                Ok(note) => note,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    "The installer stopped unexpectedly.".to_string()
+                }
+            };
             self.browser_install = None;
-            self.browser_offer = false;
             let installed = note.starts_with("Installed");
+            self.browser_offer = !installed;
+            self.browser_failure = (!installed).then(|| note.clone());
             self.say(note);
             if installed {
                 self.show_browser();
@@ -12417,7 +12524,7 @@ impl App {
         self.browser_result = None;
         let mut parts = target.rsplit(['/', std::path::MAIN_SEPARATOR]);
         let name = parts.next().unwrap_or(&target).to_string();
-        if !opened && self.offer_browser(browser_installed()) {
+        if !opened && self.offer_browser(browser_installed(&self.machine)) {
             return true;
         }
         self.say(if opened {
@@ -12901,7 +13008,8 @@ impl App {
         let big = transcript.whole;
         let root = self.workspace.root().to_path_buf();
         let named = crate::transcript::page_name(name, id);
-        let page = match crate::transcript::write_page(&root, &named, &transcript) {
+        let (page, text) = match crate::transcript::write_page_with_text(&root, &named, &transcript)
+        {
             Ok(page) => page,
             Err(e) => {
                 self.say(format!("Could not write the transcript's page: {e}"));
@@ -12919,7 +13027,9 @@ impl App {
         if length <= FOLLOW_BYTES {
             self.transcript_pages.insert(page.clone(), (source, length));
         }
-        if let Err(e) = self.open(&page) {
+        // Find is open immediately. Reuse the text we just wrote so it
+        // searches the snapshot from the first keystroke.
+        if let Err(e) = self.open_file(&page, |_| Buffer::open_as(&page, &text)) {
             self.say(format!("Could not open the transcript: {e}"));
             return;
         }
@@ -12988,7 +13098,12 @@ impl App {
         let stopping = cancel.clone();
         std::thread::spawn(move || {
             let result =
-                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping);
+                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping)
+                    .and_then(|page| {
+                        Buffer::open(&page)
+                            .map(|buffer| (page, buffer))
+                            .map_err(|e| format!("Could not open all of the chat: {e}"))
+                    });
             let _ = send.send(result);
         });
         self.all_turns = Some(AllTurns { cancel, done });
@@ -13018,8 +13133,8 @@ impl App {
         };
         self.all_turns = None;
         match answer {
-            Ok(page) => {
-                if let Err(e) = self.open(&page) {
+            Ok((page, buffer)) => {
+                if let Err(e) = self.open_file(&page, |_| Ok(buffer)) {
                     self.say(format!("Could not open all of the chat: {e}"));
                     return true;
                 }
@@ -16836,13 +16951,7 @@ impl App {
         let area = self.focused_area();
         let length = self.search.query.chars().count();
         if let Some(editor) = self.editor_mut() {
-            let start = editor.buffer.position(found.line, found.column);
-            editor.selections.set_single(Selection {
-                anchor: start,
-                head: start + length,
-                goal: None,
-            });
-            editor.reveal(area);
+            editor.jump_to(found.line, found.column, length, area, false);
         }
     }
 
@@ -19632,11 +19741,15 @@ impl App {
             .filter_map(|editor| {
                 let path = editor.buffer.path()?;
                 let unsaved =
-                    (editor.buffer.is_dirty() && !self.discarded).then(|| editor.buffer.text());
+                    (editor.buffer.is_dirty() && !editor.buffer.incomplete() && !self.discarded)
+                        .then(|| editor.buffer.text());
+                let (cursor, top) = editor
+                    .restore_view
+                    .unwrap_or((editor.selections.primary().head, editor.top));
                 Some(KeptFile {
                     path: self.relative(path),
-                    cursor: editor.selections.primary().head,
-                    top: editor.top,
+                    cursor,
+                    top,
                     // What the file held when the edits began, to tell if it changed since.
                     base: unsaved.as_ref().and_then(|_| disk_hash(path)),
                     unsaved,
@@ -19765,7 +19878,17 @@ impl App {
         let mut opened = Vec::new();
         for file in &state.files {
             let path = root.join(&file.path);
-            if !path.is_file() || self.open(&path).is_err() {
+            if !path.is_file() {
+                continue;
+            }
+            // Recovering edits needs the full disk version for Undo,
+            // including when the edit deleted everything.
+            let result = if file.unsaved.is_some() {
+                self.open_file(&path, |_| Buffer::open(&path))
+            } else {
+                self.open(&path)
+            };
+            if result.is_err() {
                 continue;
             }
             opened.push(self.active());
@@ -19784,7 +19907,11 @@ impl App {
             if let Some(zoom) = file.zoom {
                 editor.keep_zoom(zoom);
             }
-            editor.top = file.top;
+            if editor.buffer.incomplete() {
+                editor.restore_view = Some((file.cursor, file.top));
+            } else {
+                editor.top = file.top;
+            }
         }
         // Remote docs come back as the tabs they were: the kept files name them like any
         // other, and one whose tab was closed stays closed. Its cached review, drafts and
@@ -20513,6 +20640,14 @@ impl App {
     }
 
     fn save(&mut self) {
+        if self
+            .editors
+            .get(self.active())
+            .is_some_and(|e| e.buffer.incomplete())
+        {
+            self.say("The file hasn't finished loading");
+            return;
+        }
         // A PDF document tab's buffer is a stand-in: saving would write it over the PDF.
         if self
             .editors
@@ -22727,8 +22862,22 @@ impl App {
         let Some(page) = &mut self.settings_page else {
             return;
         };
+        if control == Control::InstallBrowser
+            && let Some(stop) = &page.cancel_browser
+        {
+            let _ = stop.send(());
+            return;
+        }
         if page.installing.is_some() {
             page.note = "Another install is still running".to_string();
+            return;
+        }
+        if control == Control::InstallBrowser {
+            let BrowserInstall { cancel, result } = BrowserInstall::start(self.machine.clone());
+            page.cancel_browser = Some(cancel);
+            page.installing = Some(result);
+            page.installing_what = Some(control);
+            page.note = "Installing terminal-browser…".into();
             return;
         }
         let found = (
@@ -22784,7 +22933,6 @@ impl App {
                     said(done, &format!("Installed. {note}"))
                 }
                 Control::InstallServer(index) => install_server(index, plan, &machine),
-                Control::InstallBrowser => install_with(BROWSER_INSTALL, BROWSER_TOOL),
                 _ => String::new(),
             };
             let _ = sender.send(note);
@@ -22796,11 +22944,18 @@ impl App {
         let Some(page) = &mut self.settings_page else {
             return false;
         };
-        let done = page.installing.as_ref().and_then(|r| r.try_recv().ok());
+        let done = page.installing.as_ref().and_then(|r| match r.try_recv() {
+            Ok(note) => Some(note),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some("The installer stopped unexpectedly.".to_owned())
+            }
+            Err(_) => None,
+        });
         let Some(note) = done else {
             return false;
         };
         page.installing = None;
+        page.cancel_browser = None;
         // A server that didn't install says why on its own row, where it was asked for: the
         // bar's message goes with the next click.
         if let Some(Control::InstallServer(index)) = page.installing_what.take()
@@ -30107,7 +30262,18 @@ mod tests {
     #[test]
     #[ignore = "run by an_installer_that_asks_on_the_terminal_still_finishes"]
     fn install_inside_a_terminal() {
-        println!("said: {}", install_with(ASKS_ON_THE_TERMINAL, "the tool"));
+        let (_keep, cancel) = std::sync::mpsc::channel();
+        let done = crate::install::run_cancellable(
+            ASKS_ON_THE_TERMINAL,
+            "the tool",
+            &Machine::here(),
+            &cancel,
+            BACKGROUND,
+        );
+        println!(
+            "said: {}",
+            done.map_or_else(|why| why, |()| "Installed the tool".into())
+        );
     }
 
     /// Cellix runs in a terminal, so its installs did too, and terminal-browser's setup asked
@@ -33494,7 +33660,7 @@ mod tests {
         let program = dir.path().join("terminal-browser");
         fs::write(
             &program,
-            "#!/bin/sh\nprintf 'showing %s' \"$(basename \"$3\")\"\n\
+            "#!/bin/sh\nprintf 'showing %s' \"$(basename \"$2\")\"\n\
              printf '\\033_Ga=T,f=24,s=1,v=1,i=1,p=1,C=1,q=2;AQID\\033\\\\'\nsleep 30\n",
         )
         .unwrap();
@@ -33758,6 +33924,80 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(screen(&app).text().contains("Opened page.html"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_browser_card_cancels_a_stalled_installer_and_keeps_the_reason() {
+        let (dir, machine) = stand_in_linux(&[("bash", "exec /bin/sleep 30")]);
+        let base = dir.path();
+        let mut app = App::new(base.to_owned(), (100, 30));
+        app.machine = machine;
+        let press = |app: &mut App, label: &str| {
+            let (_, _, x) = app
+                .offer_buttons()
+                .into_iter()
+                .find(|(text, ..)| *text == label)
+                .unwrap_or_else(|| panic!("missing {label} in {}", screen(app).text()));
+            app.handle(mouse(MouseKind::Left, x + 1, app.offer_button_row()));
+        };
+        assert!(app.offer_browser(false));
+        press(&mut app, "Install");
+        assert!(
+            screen(&app).text().contains("Cancel"),
+            "{}",
+            screen(&app).text()
+        );
+        assert!(wait_for_file(&base.join("asked.log")).starts_with("bash "));
+        press(&mut app, "Cancel");
+        shows(&mut app, "Installation cancelled");
+        press(&mut app, "Not Now");
+        assert!(!app.offering_browser());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_the_browser_in_settings_leaves_install_available_again() {
+        let (dir, machine) = stand_in_linux(&[("bash", "exec /bin/sleep 30")]);
+        let mut app = App::new(dir.path().to_owned(), (170, 70));
+        app.machine = machine;
+        app.run(Command::OpenSettings);
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
+        let press = |app: &mut App| {
+            let at = settings_spot(app, Control::InstallBrowser).expect("browser button");
+            app.handle(mouse(MouseKind::Left, at.x + 1, at.y));
+        };
+        press(&mut app);
+        assert!(screen(&app).text().contains("Cancel"));
+        press(&mut app);
+        wait_for_install(&mut app);
+        assert!(
+            app.settings_page
+                .as_ref()
+                .unwrap()
+                .note
+                .contains("Installation cancelled")
+        );
+        assert!(settings_spot(&app, Control::InstallBrowser).is_some());
+        assert!(!screen(&app).text().contains("Installing terminal-browser"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browser_installation_times_out_and_checks_for_a_runnable_browser() {
+        let (_dir, machine) = stand_in_linux(&[("bash", "exit 0")]);
+        let (_keep, cancel) = std::sync::mpsc::channel();
+        let stopped = crate::install::run_cancellable(
+            "exec /bin/sleep 30",
+            BROWSER_TOOL,
+            &machine,
+            &cancel,
+            std::time::Duration::from_millis(100),
+        );
+        assert!(stopped.unwrap_err().contains("timed out"));
+        let install = BrowserInstall::start(machine);
+        let note = install.result.recv_timeout(BACKGROUND).unwrap();
+        assert!(note.contains("without a runnable browser"), "{note}");
     }
 
     #[test]
@@ -35991,6 +36231,52 @@ mod tests {
                 mods: Mods::default(),
             }));
         }
+    }
+
+    /// Scene 286. The air check finds rules and sheet edges, but a quiet
+    /// button is a fill. Measure the actual ink against that fill.
+    #[test]
+    fn keep_running_has_eight_pixels_under_its_tails() {
+        use cellix_render::{Rasterizer, SoftwareRasterizer};
+        let (_dir, mut app) = project();
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        app.put_question(Confirm {
+            title: "Stop what's running?".into(),
+            detail: "Keep both conversations.".into(),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Keep Running", Choice::KeepRunning),
+                ("Stop and Quit", Choice::Stop),
+            ],
+            selected: 0,
+        });
+        let (left, top, right, bottom) = painted_button(&app, "Keep Running");
+        let grid = screen(&app);
+        let mut raster = SoftwareRasterizer::new(17, 50).unwrap().with_type_row(36);
+        let fill = app.view.theme.quiet_button(app.view.theme.popup);
+        let side = (left as usize + 1) * 17;
+        let mut chip = Vec::new();
+        let mut ink = Vec::new();
+        for row in top.floor() as u16..bottom.ceil() as u16 {
+            let image = raster.row(&grid, row);
+            for (y, line) in image.rgb.chunks_exact(image.width * 3).enumerate() {
+                let pixel = |x: usize| Rgb(line[3 * x], line[3 * x + 1], line[3 * x + 2]);
+                let y = usize::from(row) * 50 + y;
+                if pixel(side) == fill {
+                    chip.push(y);
+                    if (side..(right as usize - 1) * 17).any(|x| pixel(x).0.abs_diff(fill.0) > 60) {
+                        ink.push(y);
+                    }
+                }
+            }
+        }
+        let under = chip.last().unwrap() - ink.last().unwrap();
+        assert!(
+            under >= measures::LINE_AIR as usize,
+            "{under} px below Keep Running"
+        );
     }
 
     /// The user found Cancel in "Stop what's running?" missed clicks near its edges: a
@@ -50023,6 +50309,122 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         key(&mut app, Key::Tab);
         assert_eq!(app.active_text().unwrap(), "deployment\n\ndeployment");
+    }
+
+    #[test]
+    fn opening_a_large_file_shows_progress_and_keeps_input_and_the_unread_tail() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("large.rs");
+        let text = format!("fn start() {{}}\n{}// last", "// body ✎\n".repeat(220_000));
+        fs::write(&path, &text).unwrap();
+        app.open(&path).unwrap();
+        let first = screen(&app).text();
+        assert!(first.contains("Loading"), "{first}");
+        app.run(Command::CommandPalette);
+        assert!(screen(&app).text().contains("Type to search"));
+        key(&mut app, Key::Esc);
+        typed(&mut app, "x");
+        app.run(Command::Save);
+        assert_eq!(fs::metadata(&path).unwrap().len(), text.len() as u64);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut saw_preview = false;
+        loop {
+            app.poll();
+            let shown = screen(&app).text();
+            if !shown.contains("Loading") {
+                break;
+            }
+            saw_preview |= shown.contains("xfn start");
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(saw_preview);
+        let actual = app.active_text().unwrap();
+        assert!(
+            actual.strip_prefix('x') == Some(text.as_str()),
+            "length {}",
+            actual.len()
+        );
+        app.run(Command::Undo);
+        assert!(app.active_text().unwrap() == text);
+    }
+
+    #[test]
+    fn large_files_colour_the_visible_window_and_reveal_a_minified_line_end() {
+        let (dir, mut app) = project();
+        for (name, body) in [
+            (
+                "long.rs",
+                "// row of code\n".repeat(200_000) + "fn finish() {}",
+            ),
+            ("flat.js", "a".repeat(2_200_000) + "; const finish = 1;"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, &body).unwrap();
+            app.open(&path).unwrap();
+            let area = app.focused_area();
+            if name == "long.rs" {
+                app.editor_mut().unwrap().go_to_line(200_001, area);
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while app.editors[app.active()].buffer.incomplete() {
+                app.poll();
+                screen(&app);
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if name == "flat.js" {
+                let editor = app.editor_mut().unwrap();
+                editor.selections.set_single(Selection::cursor(body.len()));
+                editor.reveal(area);
+            }
+            loop {
+                app.poll();
+                let grid = screen(&app);
+                let text = grid.text();
+                let y = text
+                    .lines()
+                    .position(|row| row.contains("finish"))
+                    .unwrap_or_else(|| panic!("missing last token in {name}: {text}"))
+                    as u16;
+                if name == "flat.js"
+                    || (area.x..grid.width())
+                        .any(|x| grid.cell(x, y).style.fg == app.view.theme.keyword)
+                {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "no colours for {name}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        typed(&mut app, "z");
+        assert!(screen(&app).text().contains("finish = 1;z"));
+    }
+
+    #[test]
+    fn restoring_a_large_file_keeps_an_unsaved_deletion_and_can_undo_it() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("large.txt");
+        let body = "a".repeat(2_200_000);
+        fs::write(&path, &body).unwrap();
+        app.open(&path).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.editors[app.active()].buffer.incomplete() {
+            app.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.editor_mut().unwrap().set_all_text("");
+        app.keep_state();
+        let mut back = App::new(dir.path().to_path_buf(), (100, 30));
+        assert_eq!(back.restore_state(), 1);
+        assert!(back.editors[back.active()].buffer.is_dirty());
+        assert!(back.active_text().unwrap().is_empty());
+        back.run(Command::Undo);
+        assert!(back.active_text().unwrap() == body);
     }
 
     #[test]

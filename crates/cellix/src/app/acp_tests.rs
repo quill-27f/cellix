@@ -507,3 +507,25 @@ fn the_agents_icon_signals_a_waiting_question_without_covering_its_antenna() {
         assert!(!lit(&screen(&app)));
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn command_arrows_show_the_selection_in_an_agent_message() {
+    let (_dir, mut app) = project();
+    start(&mut app);
+    type_in(&mut app, "check orchard");
+    let before = screen(&app);
+    let point = place_of(&before, "orchard");
+    let background = |grid: &Grid| grid.cell(point.0, point.1).style.bg;
+    let mut left = KeyEvent::plain(Key::Left).with_command();
+    left.mods.shift = true;
+    app.handle(Event::Key(left));
+    let selected = screen(&app);
+    assert_ne!(background(&selected), background(&before));
+    type_in(&mut app, "check harvest");
+    let replaced = screen(&app).text();
+    assert!(
+        replaced.contains("check harvest") && !replaced.contains("orchard"),
+        "{replaced}"
+    );
+}

@@ -44,6 +44,9 @@ thread_local! {
 
 /// The conflicts in an editor's text, found once per revision.
 pub fn found(editor: &Editor) -> Rc<Vec<Conflict>> {
+    if editor.large() {
+        return editor.large_conflicts();
+    }
     let path = editor.buffer.path().map(PathBuf::from).unwrap_or_default();
     let revision = editor.buffer.revision();
     FOUND.with(|cell| {

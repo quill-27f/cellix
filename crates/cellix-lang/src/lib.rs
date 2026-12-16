@@ -548,7 +548,7 @@ fn highlight_lines(kind: Lines, text: &str) -> Vec<Span> {
 }
 
 /// Highlighting skips files this large, where a full parse per edit would be felt.
-const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Compiles each language's queries the first time a file needs them.
 #[derive(Default)]
@@ -654,7 +654,7 @@ impl Registry {
 }
 
 /// One file to highlight, tagged with the revision it was read at.
-type Job = (PathBuf, String, u64);
+type Job = (PathBuf, String, u64, usize);
 
 /// Highlights away from the drawing thread. tree-sitter-highlight reparses the whole file,
 /// which is felt on every keystroke in a large one. The thread keeps only the newest job,
@@ -674,7 +674,11 @@ impl Default for Worker {
                 while let Ok(newer) = inbox.try_recv() {
                     job = newer;
                 }
-                let spans = registry.highlight(&job.0, &job.1);
+                let mut spans = registry.highlight(&job.0, &job.1);
+                for span in &mut spans {
+                    span.start += job.3;
+                    span.end += job.3;
+                }
                 if outbox.send((job.2, spans)).is_err() {
                     return;
                 }
@@ -687,7 +691,12 @@ impl Default for Worker {
 
 impl Worker {
     pub fn request(&self, path: &Path, text: String, revision: u64) {
-        let _ = self.jobs.send((path.to_path_buf(), text, revision));
+        self.request_at(path, text, revision, 0);
+    }
+
+    /// Highlight a window of a file and return byte offsets in the original document.
+    pub fn request_at(&self, path: &Path, text: String, revision: u64, offset: usize) {
+        let _ = self.jobs.send((path.to_path_buf(), text, revision, offset));
     }
 
     /// The newest finished result, if there's one.

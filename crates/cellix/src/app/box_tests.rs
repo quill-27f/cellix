@@ -850,3 +850,51 @@ fn vim_keys_work_in_the_boxes_written_in() {
         );
     }
 }
+
+#[test]
+fn command_arrows_reach_the_file_and_every_text_box_from_desktop() {
+    use cellix_wire::{Input, Key as K, Mods as M};
+    for kind in KINDS {
+        // Settings takes a leading space as a toggle until its filter has focus.
+        let words = if kind == Kind::Settings {
+            "red green"
+        } else {
+            "    red green"
+        };
+        let end = words.len();
+        let (_dir, mut app) = opened_with(kind, "");
+        typed(&mut app, words);
+        assert_eq!(state(&app, kind), (words.into(), end, None), "{kind:?}");
+        for (key, shift, head, selected) in [
+            (K::Left, false, 0, None),
+            (K::Right, true, end, Some((0, end))),
+            (K::Down, false, end, None),
+            (K::Left, true, 0, Some((0, end))),
+            (K::Right, false, end, None),
+            (K::Up, true, 0, Some((0, end))),
+            (K::Up, false, 0, None),
+            (K::Down, true, end, Some((0, end))),
+            (K::Right, false, end, None),
+            (K::Backspace, false, 0, None),
+        ] {
+            let input = Input::Key {
+                key,
+                mods: M {
+                    cmd: true,
+                    shift,
+                    ..Default::default()
+                },
+                repeat: false,
+            };
+            for event in crate::server::input::events(input, app.size()) {
+                app.handle(event);
+            }
+            let expected = if key == K::Backspace { "" } else { words };
+            assert_eq!(
+                state(&app, kind),
+                (expected.into(), head, selected),
+                "{kind:?} Cmd+{key:?} shift={shift}"
+            );
+        }
+    }
+}

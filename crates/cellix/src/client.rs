@@ -982,6 +982,9 @@ impl Blink {
 /// last said of itself.
 pub struct Remote {
     conn: ClientConn,
+    /// Identical wheel events in this read of the terminal. Flushed before
+    /// any other message and before the next poll, without a timer.
+    wheel: Option<(MouseEvent, u8)>,
     root: PathBuf,
     /// The grid as the last frame left it, the server's for this window, field for field.
     grid: Grid,
@@ -1106,6 +1109,7 @@ impl Remote {
         );
         Remote {
             conn,
+            wheel: None,
             grid: Grid::new(display.cols, display.rows, theme.activity),
             seq: 0,
             held: wire::ledger::Held::new(),
@@ -1211,7 +1215,40 @@ impl Remote {
         Ok(remote)
     }
 
+    fn flush_wheel(&mut self) {
+        if let Some((mouse, steps)) = self.wheel.take() {
+            let _ = self.conn.send(&ClientMsg::Input(mouse_out(mouse, steps)));
+        }
+    }
+
+    fn mouse(&mut self, mouse: MouseEvent) {
+        if matches!(
+            mouse.kind,
+            MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight
+        ) && self
+            .welcome
+            .as_ref()
+            .is_some_and(wire::Welcome::wheel_steps)
+        {
+            if let Some((previous, steps)) = &mut self.wheel
+                && mouse == *previous
+                && *steps < wire::MAX_WHEEL_STEPS
+            {
+                *steps += 1;
+            } else {
+                self.flush_wheel();
+                self.wheel = Some((mouse, 1));
+            }
+        } else {
+            self.send(ClientMsg::Input(mouse_out(mouse, 1)));
+        }
+    }
+
     pub fn send(&mut self, msg: ClientMsg) {
+        self.flush_wheel();
         // A connection that's gone shows as closed at the next poll.
         let _ = self.conn.send(&msg);
     }
@@ -1253,7 +1290,10 @@ impl Remote {
                 self.blink.restart();
                 self.send(ClientMsg::Input(wire::Input::Key {
                     key: key_out(key.key),
-                    mods: mods_out(key.mods),
+                    mods: wire::Mods {
+                        cmd: key.key == Key::LineStart,
+                        ..mods_out(key.mods)
+                    },
                     repeat: false,
                 }));
             }
@@ -1270,7 +1310,7 @@ impl Remote {
                 ) {
                     self.blink.restart();
                 }
-                self.send(ClientMsg::Input(mouse_out(mouse)));
+                self.mouse(mouse);
             }
             Event::Paste(text) => self.send(ClientMsg::Paste(wire::Paste::Text(text))),
             Event::Resize(width, height) => {
@@ -1634,6 +1674,7 @@ impl Remote {
 
     /// Takes everything that has come. Says whether anything changed.
     fn poll(&mut self) -> bool {
+        self.flush_wheel();
         // All Projects and the shared inbox belong to this window. The
         // server's reader only wakes its own App. Collect the local reader's
         // answers even when the server has sent no new frame.
@@ -2122,6 +2163,7 @@ fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
         runtime: runtime.map(str::to_string),
         display,
         caps: wire::Caps {
+            grid_history: true,
             regions: false,
             browser: false,
             bitmaps: true,
@@ -2165,7 +2207,7 @@ fn key_out(key: Key) -> wire::Key {
         Key::Backspace => wire::Key::Backspace,
         Key::Delete => wire::Key::Delete,
         Key::Esc => wire::Key::Esc,
-        Key::Left => wire::Key::Left,
+        Key::Left | Key::LineStart => wire::Key::Left,
         Key::Right => wire::Key::Right,
         Key::Up => wire::Key::Up,
         Key::Down => wire::Key::Down,
@@ -2188,7 +2230,7 @@ fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
 
 /// A mouse event as the wire has it: the place with its fractions, kept inside the cell
 /// the event names, so the server's `floor` finds the same cell.
-fn mouse_out(mouse: MouseEvent) -> wire::Input {
+fn mouse_out(mouse: MouseEvent, steps: u8) -> wire::Input {
     let inside = |cell: u16, fine: f32, otherwise: f32| {
         if fine.is_finite() && fine.floor() == f32::from(cell) {
             fine
@@ -2197,6 +2239,7 @@ fn mouse_out(mouse: MouseEvent) -> wire::Input {
         }
     };
     wire::Input::Mouse {
+        steps,
         kind: match mouse.kind {
             MouseKind::Left => wire::MouseKind::Left,
             MouseKind::Middle => wire::MouseKind::Middle,
@@ -2359,6 +2402,56 @@ mod tests {
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         assert!(!space.poll());
         (dir, server, space)
+    }
+
+    #[test]
+    fn a_terminal_wheel_burst_reaches_the_server_whole_before_the_next_press() {
+        for minor in [3, 4] {
+            let (dir, mut server, mut window) = terminal_link();
+            server
+                .send(&ServerMsg::Welcome(wire::Welcome {
+                    major: wire::MAJOR,
+                    minor,
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    runtime: "a".repeat(32),
+                    view: 1,
+                    folder: dir.path().display().to_string(),
+                }))
+                .unwrap();
+            window.poll();
+            let mouse = |kind, x| {
+                Event::Mouse(MouseEvent {
+                    kind,
+                    x,
+                    y: 10,
+                    fine_x: f32::from(x) + 0.25,
+                    fine_y: 10.5,
+                    mods: Default::default(),
+                })
+            };
+            let down = mouse(MouseKind::ScrollDown, 31);
+            let mut input = vec![down; 10];
+            input.push(mouse(MouseKind::Left, 31));
+            input.extend(vec![mouse(MouseKind::ScrollUp, 31); 2]);
+            input.extend(vec![mouse(MouseKind::ScrollUp, 32); 3]);
+            for event in &input {
+                window.handle(event.clone());
+            }
+            window.poll();
+            let mut batches = Vec::new();
+            while let Some(message) = server.try_recv() {
+                if let ClientMsg::Input(input) = message {
+                    batches.push(crate::server::input::events(input, (100, 30)));
+                }
+            }
+            let counts: Vec<_> = batches.iter().map(Vec::len).collect();
+            assert_eq!(batches.into_iter().flatten().collect::<Vec<_>>(), input);
+            if minor == 3 {
+                assert_eq!(counts, vec![1; input.len()]);
+            } else {
+                assert_eq!(counts, [10, 1, 2, 3]);
+            }
+        }
     }
 
     #[test]

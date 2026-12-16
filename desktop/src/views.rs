@@ -89,6 +89,68 @@ impl Desktop {
         }
     }
 
+    pub(super) fn restart_dialog(&mut self, ctx: &Context) {
+        let Some(update) = self.updates.prompt() else {
+            return;
+        };
+        let id = egui::Id::unique("restart-after-update");
+        let answer = Modal::new(id)
+            .area(Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
+            .frame(
+                Frame::popup(&ctx.global_style())
+                    .corner_radius(14)
+                    .inner_margin(21),
+            )
+            .backdrop_color(Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(416.);
+                ui.heading("Restart Cellix Desktop?");
+                ui.add_space(4.);
+                ui.label(format!("{update} is installed."));
+                let blocked = self.tabs.iter().any(|t| {
+                    t.client
+                        .client_state()
+                        .is_some_and(|s| s.has_jobs && !s.can_keep)
+                });
+                if blocked {
+                    ui.label("Some jobs can’t keep running through a restart. Finish them first.");
+                } else if !self.tabs.is_empty() {
+                    ui.label("Workspaces reopen automatically. Agents keep running.");
+                }
+                if self
+                    .tabs
+                    .iter()
+                    .any(|t| t.shell.is_some() || standalone(&t.entry))
+                {
+                    ui.label("Separate terminals will close. Shell jobs may stop.");
+                }
+                ui.add_space(12.);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = RichText::new("Restart now").color(ui.visuals().window_fill);
+                    if ui
+                        .add_enabled(
+                            !blocked,
+                            Button::new(label).fill(ui.visuals().hyperlink_color),
+                        )
+                        .clicked()
+                    {
+                        Some(true)
+                    } else if ui.button("Later").clicked() {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                })
+                .inner
+            });
+        if answer.should_close() || answer.inner.is_some() {
+            self.updates.later();
+            if answer.inner == Some(true) {
+                self.restart_now(ctx);
+            }
+        }
+    }
+
     pub(super) fn session_dialog(&mut self, ctx: &Context) {
         if self.tabs.get(self.current).is_none() {
             self.back();

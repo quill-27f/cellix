@@ -4557,3 +4557,83 @@ given out, which Doing then lists one after the other.
 - Linux reproduced both PTY failures. After the server restarted, the bar changed the height from 33 rows to 34 and back. Resize cleared the notice before the next frame. Preserve messages on resize. The next input still clears them.
 - After Resume All the quit dialog reached the window at 47 rows before the summary removed Resume from the bar. The server had already moved Stop and Quit from row 23 to 24 by the time the click on row 23 arrived. Send the summary first so the window can wait for the frame at the correct height.
 - Two deterministic wire tests failed before and passed after on Linux and macOS. Both full Linux arm64 PTY runs passed (default and inproc, each 112 passed and two existing macOS-only ignores). The crash test itself always requests a separate process. Both original PTY flows also passed 12 consecutive pairs on Linux. Nine scenes passed air and visual review for the resize fixes. The existing 6 px below the g in Keep Running remains a spacing follow-up. Hosted CI and packaged hand checks remain with the lead.
+
+## 2026-12-15 · Paste a picture into Desktop over SSH (#88)
+
+- Cmd+V now reaches the focused pane even when the window library finds neither text nor TIFF. The Mac pasteboard reader takes PNG and JPEG directly and converts TIFF with AppKit. A Finder file takes priority over its name and icon.
+- On a live Linux arm64 OpenSSH machine, the old shortcut lost the app picture on both connections. The direct workspace and the terminal fallback now keep the screenshot, app picture and Finder picture byte for byte. Tests used a stand-in clipboard for the connection and private AppKit pasteboards for PNG and TIFF. Three tour and three Desktop scenes passed air. The person's Mac and physical clipboard remain unverified.
+- Next is finding agents when Desktop starts with a short PATH (#89).
+
+## 2026-12-15 · Find agents when shell startup asks a question (#89)
+
+- With stdin closed, interactive startup in both zsh and bash exited at a prompt before printing PATH. Try the login profile alone in the time left. Desktop no longer blocks its window waiting for that probe. Expand quoted home prefixes on the right machine and look in fnm, asdf and additional nvm installs. The Agents row already abbreviates home for display and still copies the search details.
+- A PTY regression and local Desktop launch failed first and passed after. The live Linux arm64 SSH workspace found Claude under nvm but missed Codex under fnm before the fix. Both now appear under Start, also with Codex in a folder added only by an interactive fish startup file. Both Linux PTY path tests and all seven focused library tests passed. Six terminal and two Desktop scenes passed air.
+- The other Mac's startup files are unknown. Next is Cmd+number in the order shown (#90).
+
+## 2026-12-15 · Fit the missing-agent explanation on cells (#89)
+
+- Visual review found the line ending at “or similar m” in a narrow pane. Choose a shorter sentence when the measured line would be cut. The wide version, search path and copy action stay the same.
+- Reproduced through the rendered grid at 120 columns, then passed both narrow and wide tests. The four targeted tour scenes cover the diagnostic. The other Mac remains unverified. Next is Cmd+number (#90).
+
+## 2026-12-15 · Number open workspaces in sidebar order (#90)
+
+- Cmd+1 used to pick the first workspace opened, even when another machine's workspaces appeared above it. Use the sidebar's order for Cmd+1 through Cmd+9 and Ctrl+Shift+number, counting only open rows.
+- A Desktop test reads the painted names across two machines and a saved folder before pressing the keys. It failed at Cmd+1 and now passes on both modifier layouts. Physical keyboard input on the other Mac remains unverified. Next is large-file responsiveness (#91).
+
+## 2026-12-16 · Keep the editor responsive while large files open (#91)
+
+- Above 2 MiB read a preview and the remaining rope on a worker. Keep edits, pending jumps and Undo, refuse partial saves, bound line rendering and highlight around each view. Move repeated palette and conflict scans off the input thread. A red App test caught the synchronous open and another caught recovery of an unsaved deletion. Both pass, as do the split UTF-8/CRLF, bad tail, last line and minified editing checks. Ten tour and two Desktop scenes passed air and visual review.
+- The existing big-chat regression caught Find opening before the transcript had loaded. It passes again. A new transcript reuses its generated text and Show All Turns prepares the buffer on its worker before announcing it. Linux passed the five focused file tests.
+- In three alternating runs against installed 0.38.0, median ms from the palette key to its words, sent 20 ms after clicking a file, in order for 10 MB Rust (200k lines), 10 MB one-line JS, 10 MB one-line JSON, 30 MB log (300k lines). Terminal 104/181/167/259 → 36/22/25/21. Direct Desktop 132/209/186/340 → 77/40/56/65. Click to first text was 51/103/67/83 → 39/28/24/39 and 66/107/83/367 → 62/38/45/59 respectively.
+- Both used the optimized CLI in process mode. Desktop was driven through its headless view, so these exclude window presentation. Recovery of a previously unsaved file at startup still reads the complete original for Undo. Next is the browser over SSH (#92).
+
+## 2026-12-16 · Use Desktop’s browser over the workspace SSH connection (#92, SSH part of #93)
+
+- A direct SSH workspace advertised no browser and ignored its page requests. Reproduced the install prompt on a live Linux host. Desktop now offers WebKit, asking its workspace SSH process for a loopback forward over a private control socket. Stop cancels a pending open, Close releases the listeners and a reconnect gets a fresh socket. No remote browser install.
+- Compared to the BrowserPane board, the page has its own title tab and close control, an address toolbar, a driving line with Take over, a numbered comment pin and a Console, Network and Elements dock. The private page preview never goes to the workspace as evidence. Fixed a picker row that moved the page under its pin. All four WebKit scenes passed air. One browser page per pane, without the board’s additional agent tab and +.
+- The greeting regression failed first. Seven focused Desktop tests passed including control after reconnect and sending a pinned comment by click. With different pages on Mac and Linux port 5173 the actual WebKit view displayed the remote title, a console message and a relative fetch. The forward closed on release. Absolute cross-port script requests and remote HTTPS development certificates remain unverified. Next is the terminal toolbar button and installer failure path (#93).
+
+## 2026-12-16 · Keep the GPU guard measuring the live job during teardown
+
+- The terminal toolbar capture hit exit 137 after the screenshot. footprint had lost Cellix and two terminal-browser processes in macOS exit states ?NEs and ?NE, plus an unreaped child in Z. All still passed the signal-zero check. Check ps on missed samples and exclude only vanished tasks, zombies and those exiting without a task state. An unmeasured live process still fails the guard. Budgets unchanged.
+- The regression failed before the fix. Five GPU tests, a live defunct child probe and the original local and process mode captures passed afterwards. The live GPU check is macOS only. Next is the browser’s own exit path (#93).
+
+## 2026-12-16 · Keep the terminal browser in its own pane and show startup errors (#93)
+
+- Clicked the globe in a real terminal PTY in local and process mode. Installed terminal-browser 0.16.3 stayed open with a clean environment. With PIXEL_EMBED inherited, its embedded parser rejected --no-merge, exited 1 and the tab vanished within 350 ms. The pane now drops the parent’s Pixel address, sets TERMINAL_BROWSER_NO_MERGE and launches with just open and the target. Updated the App test launcher for that argument position. Live captures now show the page in both modes even with an outer tty set. The other Mac’s environment is unknown.
+- A failure before the first picture keeps its output in the tab. Click the globe to retry. Both click tests failed first and passed after the change. The install card and Settings offer Cancel, the card also takes Escape, and the worker stops its group at three minutes. A failed download or missing executable leaves a reason. Used stand-ins for the installers, never a live install.
+- 24 focused tests and four PTY tests passed on macOS and Linux. Checked the affected terminal and Desktop scenes. The active globe uses the accent and the selected Settings row gives the g in Integrations room. Removed two resolved air marks. Next is reconnecting through a folder link (#94).
+
+## 2026-12-16 · Rejoin the folder the server actually opened (#94)
+
+- Red on a real local client and on Desktop over SSH to Linux. An unchanged link reconnected, but once the link disappeared both said “Original session ended” even while another view held the session. A direct client now remembers the absolute folder in an accepted Welcome with the runtime. Saving keeps the name, selection and split without changing the bookmark.
+- The live SSH test then caught a second failure. After the last client left and an idle server retired, restore said the identity changed. A kept direct SSH workspace now asks for its identity first, then reopens its saved absolute folder once on that bridge exit. A live refusal still blocks it. An ordinary Retry stays pinned.
+- Full verification caught a local bridge naming an unrelated folder. Accept a different local spelling only if the Mac resolves it to the same folder. Local retry, SSH retry after a dropped connection, retry after removing the alias, and launch after an idle timeout passed. Six Desktop scenes passed air. Simulated network loss by ending the isolated SSH connection. No physical sleep or link removal on a legacy PTY connection tested. Next is the update restart prompt (#95).
+
+## 2026-12-16 · Offer to restart Desktop after an update (#95)
+
+- A completed install used to leave only a status line. Desktop now offers Restart now or Later. A background watcher also detects a newer CLI or Desktop installed outside this window. Later dismisses that version. Restart saves the Keep Running session before launching the new executable, and restores the window if launch fails.
+- The prompt test failed first. Replaced both executables in a fixture and clicked both buttons. A stand-in launcher read the saved file and the next Desktop joined the same live CLI and agent PID. Checked both themes, Settings, Close and Quit. Adjusted the popup to give the background text room in the scenes. No update to the installed application or live relaunch. Next is Command with the arrow keys (#96).
+
+## 2026-12-16 · Move and select with Command and the arrows (#96)
+
+- A Desktop Command+Left stopped at the previous word. A Kitty Super+Left sent Ctrl+Left into a pane and the Desktop terminal fallback dropped it. Distinguish Command before applying Control shortcuts. Left and Right reach column zero and the line end, Up and Down reach the document ends. Shift extends, Option moves by word and Command+Backspace deletes to column zero. An interactive shell takes Ctrl+A and Ctrl+E, and a full-screen program gets Home and End.
+- The editor and 13 boxes passed, as did local and process PTYs with Kitty and Ghostty key sequences, the stand-in program, Bash, Zsh and a native Desktop field. Headless Desktop saved the same edited file through direct drawing and the fallback. UI review found a caret touching the agent hint. The ACP selection also had no visible highlight. Added a failing grid test and drew the range on each wrapped line with the caret clear of the hint.
+- Checked the affected terminal and Desktop scenes, including a selected agent draft. Cell-only tour scenes record their text instead of pixels. Physical Mac key events and third-party agent bindings remain unverified. Next is the four-hidden-writer scroll latency (#84).
+
+## 2026-12-16 · Send the wheel steps from one read together (#84)
+
+- In a 100-trial paper-hidden run, 72 ten-notch bursts split between server draws. Those took 8.2 ms at the median versus 5.0 ms for the 28 unsplit ones. Traced only the grouping, recording it on the return scroll. Before the fix scroll median/p95 was 6.9/9.8 ms versus 6.2/7.7 ms on 0.37.1.
+- The regression got sixteen messages instead of four. Wire 1.4 adds an optional count of identical wheel steps, limited to 64 and ignored for clicks. Flush before a change of position, direction or modifiers, another message or a poll. Desktop also counts steps from a single wheel gesture. Against an earlier server both still send each step. Checked ordering on both wire versions, replayed earlier grids and reviewed eight terminal and three Desktop scenes.
+- Without the trace, two rounds in opposite order, 50 trials each, four writers hidden. Candidate vs 0.37.1 at 9a17c8ae, median/p95 in ms. Scroll 5.9/7.6 vs 5.8/7.3, typing 6.1/11.1 vs 7.2/14.1, selection 5.7/10.5 vs 6.2/13.9. Combined CPU 6.65% vs 7.48%. Scroll p95 crossed between rounds. No physical trackpad checked. Next is remote typing size (#85).
+
+## 2026-12-16 · Keep the remote grid's compression history between keystrokes (#85)
+
+- The typing regression measured 1,897 / 1,842 / 1,638 bytes for the letters in “let” in a private folder. With wire 1.5 each letter fits under 1,000 bytes and reproduces the App grid exactly. In the full worktree, wire_sizes went from 2,538 / 2,443 / 2,237 to 869 / 636 / 660 bytes, including framing and regions. Moving right went from 648 to 62.
+- Opt in per connection, only for remote grid frames. Check the length and flush of each chunk. Checked malformed lengths, earlier versions, plain and armored streams, a large standalone frame, the Linux regression and real Desktop over SSH to Linux. Typed a palette query key by key and pasted pictures through both paths. Six terminal and four Desktop captures had no new air findings.
+- The sample measures protocol bytes before SSH framing. A slow physical network remains untested. Next is the space under Keep Running (#86).
+
+## 2026-12-16 · Leave eight pixels under Keep Running (#86)
+
+- Retook scene 286. The air check passed, but the quiet button ends in a change of fill, without a rule. Measuring the rasterized App confirmed only 6 px of solid fill under the last ink. Raise the shared quit button baseline on Airy rows by the field text lift. The labels stay aligned and the click areas stay put.
+- The regression now passes. In the actual tour the last ink moved from row 984 to 982 and the solid fill still ends at 990. Five terminal and four Desktop scenes passed air. This checks the default picture scale, without a physical display check. Next are the final Linux, Mac and performance runs.

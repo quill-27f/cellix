@@ -213,40 +213,34 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The login shell's PATH for this run of Desktop, asked the first time it's wanted; a caller
-/// meanwhile waits for that one answer, at most `shell_path::WAIT`.
-#[cfg(target_os = "macos")]
-fn shell_path() -> ShellPath {
-    #[cfg(test)]
-    {
-        TEST_SHELL_PATH
-            .with(|said| said.borrow().clone())
-            .unwrap_or(ShellPath {
-                path: None,
-                said: "failed: a test asks no login shell".into(),
-            })
-    }
-    #[cfg(not(test))]
-    SHELL_PATH
-        .get_or_init(|| {
+/// Ask once without making the first window wait on a slow startup file.
+pub fn warm_shell_path() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    std::thread::spawn(|| {
+        SHELL_PATH.get_or_init(|| {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let shell = crate::shell_path::login_shell();
             ShellPath::ask(&shell, home.as_deref(), crate::shell_path::WAIT)
-        })
-        .clone()
-}
-
-/// Asks the login shell for its PATH off the window's thread as Desktop starts, so the first
-/// local workspace needn't wait for it.
-pub fn warm_shell_path() {
-    #[cfg(all(target_os = "macos", not(test)))]
-    std::thread::spawn(shell_path);
+        });
+    });
 }
 
 fn local_command(executable: &std::path::Path) -> Command {
     #[cfg(target_os = "macos")]
     {
-        let shell = shell_path();
+        #[cfg(test)]
+        let shell = TEST_SHELL_PATH
+            .with(|said| said.borrow().clone())
+            .unwrap_or(ShellPath {
+                path: None,
+                said: "failed: a test asks no login shell".into(),
+            });
+        // While Desktop's probe is still running, the CLI can resolve a
+        // thin PATH in its own process just as it does over SSH.
+        #[cfg(not(test))]
+        let Some(shell) = SHELL_PATH.get() else {
+            return Command::new(executable);
+        };
         let mut command = Command::new(executable);
         command.env(
             "PATH",
@@ -256,7 +250,7 @@ fn local_command(executable: &std::path::Path) -> Command {
                 std::env::var_os("HOME").map(PathBuf::from).as_deref(),
             ),
         );
-        command.env(crate::shell_path::VAR, shell.said);
+        command.env(crate::shell_path::VAR, &shell.said);
         command
     }
     #[cfg(not(target_os = "macos"))]
@@ -822,6 +816,29 @@ impl Recovery {
         self.start(false)
     }
 
+    /// On launch only, the stdio bridge can reach a kept folder whose
+    /// idle server has already gone. A live server refusing the identity
+    /// has already blocked this generation. Never bypass that refusal.
+    pub(super) fn restore_expired_ssh(
+        &mut self,
+        generation: u64,
+        status: i32,
+        stderr: &str,
+    ) -> Option<Action> {
+        if self.generation != generation
+            || self.state != State::Reattaching
+            || !self.wire
+            || status != 78
+            || !stderr.contains("\x1b]777;cellix;1;mismatch\x1b\\")
+            || !matches!(&self.profile, Profile::Ssh {directory, ..} if directory.starts_with('/'))
+        {
+            return None;
+        }
+        self.exited(generation, Failure::Mismatch);
+        self.identity = None;
+        self.start(false)
+    }
+
     /// Only the pre-handshake probe can switch transports. Preserve the folder,
     /// requested runtime and noninteractive policy when retrying in the PTY.
     pub(super) fn terminal_fallback(&mut self, generation: u64) -> Option<Action> {
@@ -1062,7 +1079,7 @@ impl Recovery {
 
     /// The server of a link drawn over the protocol said who it is (`Welcome`): as a
     /// terminal's ready handshake, for this generation only.
-    pub fn welcomed(&mut self, generation: u64, runtime: &str) -> Option<Action> {
+    pub fn welcomed(&mut self, generation: u64, runtime: &str, folder: &str) -> Option<Action> {
         if generation != self.generation
             || !matches!(self.state, State::Connecting | State::Reattaching)
         {
@@ -1071,7 +1088,32 @@ impl Recovery {
         if !valid(runtime) {
             return self.fail(Failure::Unverified, true);
         }
-        self.accept(runtime.to_owned())
+        let action = self.accept(runtime.to_owned());
+        // A live server names its physical workspace. Keep that route for
+        // this identity even if the link named on the row goes away.
+        if self.input_enabled()
+            && self.identity().is_some()
+            && folder.len() <= 4096
+            && !folder.chars().any(char::is_control)
+        {
+            match &mut self.profile {
+                // A local bridge cannot redirect the next launch to a different
+                // project. Only use a spelling this Mac resolves to the same folder.
+                Profile::Local { directory, .. }
+                    if directory.as_path() != std::path::Path::new(folder)
+                        && directory
+                            .canonicalize()
+                            .is_ok_and(|path| path == std::path::Path::new(folder)) =>
+                {
+                    *directory = folder.into()
+                }
+                Profile::Ssh { directory, .. } if folder.starts_with('/') => {
+                    *directory = folder.into()
+                }
+                _ => {}
+            }
+        }
+        action
     }
 
     /// The server of a link drawn over the protocol wouldn't talk: another server's identity
@@ -1335,6 +1377,20 @@ mod tests {
         assert_eq!(found.trim(), agents.join("claude").display().to_string());
         assert_eq!(said, "read");
 
+        // A failed probe must still let the client start a tool installed by fnm.
+        let fnm =
+            home.join("Library/Application Support/fnm/node-versions/v22.5.0/installation/bin");
+        std::fs::create_dir_all(&fnm).unwrap();
+        write(&fnm.join("cellix-test-agent"), "#!/bin/sh\necho fnm\n");
+        let output = Command::new("cellix-test-agent")
+            .env(
+                "PATH",
+                local_path(Some("/usr/bin:/bin".as_ref()), None, Some(&home)),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, b"fnm\n");
+
         // A shell that never answers: the client still starts, with the guesses, told so.
         let hung = dir.join("hung-shell");
         write(&hung, "#!/bin/sh\nsleep 60 &\nexec sleep 60\n");
@@ -1379,6 +1435,43 @@ mod tests {
     }
 
     #[test]
+    fn only_a_saved_ssh_launch_can_reopen_an_expired_folder_after_checking_identity() {
+        let marker = "\x1b]777;cellix;1;mismatch\x1b\\";
+        let profile = Profile::Ssh {
+            alias: "dev".into(),
+            directory: "/workplace/my project".into(),
+            theme: "dark".into(),
+            keepalive: 15,
+        };
+        let mut r = Recovery::new(profile.clone(), Some(TOKEN.into()));
+        r.wire = true;
+        let (old, _) = launch(r.connect());
+        assert!(r.restore_expired_ssh(old + 1, 78, marker).is_none());
+        assert!(r.restore_expired_ssh(old, 255, marker).is_none());
+        assert!(
+            r.restore_expired_ssh(old, 78, "different failure")
+                .is_none()
+        );
+        r.refused(old, true);
+        assert!(r.restore_expired_ssh(old, 78, marker).is_none());
+        assert_eq!(r.identity(), Some(TOKEN));
+
+        let mut r = Recovery::new(profile, Some(TOKEN.into()));
+        r.wire = true;
+        let (old, _) = launch(r.connect());
+        let (fresh, cmd) = launch(r.restore_expired_ssh(old, 78, marker));
+        assert!(fresh > old);
+        let script = cmd.get_args().last().unwrap().to_string_lossy();
+        assert!(script.contains("/workplace/my project") && !script.contains(TOKEN));
+        assert!(!r.input_enabled());
+        assert!(r.restore_expired_ssh(fresh, 78, marker).is_none());
+        r.welcomed(old, TOKEN, "/wrong");
+        assert!(!r.input_enabled());
+        r.welcomed(fresh, &"b".repeat(32), "/workplace/my project");
+        assert!(r.input_enabled());
+    }
+
+    #[test]
     fn ssh_carries_frames_without_a_pty_and_only_welcome_enables_input() {
         let mut r = Recovery::new(ssh(), Some(TOKEN.into()));
         r.wire = true;
@@ -1390,7 +1483,7 @@ mod tests {
         assert!(
             script.contains("--stdio") && script.contains("--runtime") && script.contains(TOKEN)
         );
-        r.welcomed(generation + 1, TOKEN);
+        r.welcomed(generation + 1, TOKEN, "/wrong");
         assert!(!r.input_enabled());
         r.received(generation, &ready());
         assert!(
@@ -1401,7 +1494,7 @@ mod tests {
         let mut r = Recovery::new(ssh(), Some(TOKEN.into()));
         r.wire = true;
         let (generation, _) = launch(r.connect());
-        r.welcomed(generation, &"a".repeat(32));
+        r.welcomed(generation, &"a".repeat(32), "/wrong");
         assert_eq!(r.state(), State::Blocked(Failure::Mismatch));
         assert!(!r.input_enabled());
     }

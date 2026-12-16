@@ -681,6 +681,29 @@ fn how_it_works_points_to_start_where_it_stands_and_reads_as_captions() {
     assert_eq!(colour_of(&grid, "Pick an agent under Start"), quiet);
 }
 
+#[test]
+fn the_shell_warning_explains_missing_agents_in_a_narrow_pane() {
+    let (dir, mut app) = project();
+    app.handle(Event::Resize(120, 44));
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    app.agents
+        .pretend_env("/usr/bin:/bin", Some("failed: no PATH"));
+    app.agents.pretend_installed(&[]);
+    app.run(cellix_input::Command::ListAgents);
+    let text = screen(&app).text();
+    let mut lines = text
+        .lines()
+        .skip_while(|line| !line.contains("Couldn't read your shell's PATH"));
+    assert!(lines.next().is_some(), "{text}");
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .ends_with("Agents from nvm may be missing"),
+        "{text}"
+    );
+}
+
 /// With no agent Cellix knows on PATH, Start says what it looked for and where, rather than
 /// that none are turned on, and a press copies it whole for a report. Where the login shell's
 /// PATH couldn't be read, it says so plainly under the list (0.36.0: Desktop opened from the

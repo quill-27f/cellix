@@ -58,17 +58,29 @@ pub fn guessed(home: Option<&Path>) -> Vec<PathBuf> {
         ] {
             dirs.push(home.join(bin));
         }
-        // nvm's Node versions, the newest first: an agent installed with npm is in one.
-        let versions = home.join(".nvm/versions/node");
-        let mut found: Vec<PathBuf> = std::fs::read_dir(&versions)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path().join("bin"))
-            .filter(|bin| bin.is_dir())
-            .collect();
-        found.sort_by_key(|bin| std::cmp::Reverse(version_of(bin)));
-        dirs.extend(found);
+        // A terminal's version manager normally selects one of these. When
+        // startup didn't finish, keep node beside the agents installed with it.
+        for (root, suffix) in [
+            (".nvm/versions/node", "bin"),
+            (".config/nvm/versions/node", "bin"),
+            (
+                "Library/Application Support/fnm/node-versions",
+                "installation/bin",
+            ),
+            (".local/share/fnm/node-versions", "installation/bin"),
+            (".fnm/node-versions", "installation/bin"),
+            (".asdf/installs/nodejs", "bin"),
+        ] {
+            let mut found: Vec<_> = std::fs::read_dir(home.join(root))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|dir| dir.join(suffix).is_dir())
+                .collect();
+            found.sort_by_key(|dir| std::cmp::Reverse(version_of(dir)));
+            dirs.extend(found.into_iter().map(|dir| dir.join(suffix)));
+        }
     }
     for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
         dirs.push(dir.into());
@@ -77,10 +89,9 @@ pub fn guessed(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// `v22.3.1` of `…/v22.3.1/bin`, as numbers to sort by.
-fn version_of(bin: &Path) -> Vec<u64> {
-    let name = bin
-        .parent()
-        .and_then(Path::file_name)
+fn version_of(dir: &Path) -> Vec<u64> {
+    let name = dir
+        .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     name.trim_start_matches('v')
@@ -154,7 +165,7 @@ pub fn parse(out: &[u8], start: &str, end: &str) -> Option<OsString> {
     let path = rest[..to].trim_ascii();
     let path = OsString::from(String::from_utf8_lossy(path).into_owned());
     std::env::split_paths(&path)
-        .any(|dir| dir.is_absolute())
+        .any(|dir| dir.is_absolute() || dir.starts_with("~"))
         .then_some(path)
 }
 
@@ -194,13 +205,32 @@ pub fn login_shell() -> PathBuf {
 /// `wait` to answer. Why not, where it can't be read.
 #[cfg(unix)]
 pub fn ask(shell: &Path, home: &Path, wait: Duration) -> Result<OsString, String> {
+    let began = std::time::Instant::now();
+    let result = probe(shell, home, wait, true);
+    // An interactive startup may exit on a failed prompt with stdin closed.
+    // The login profile alone can still give us PATH. Share the original deadline.
+    match (result, wait.checked_sub(began.elapsed())) {
+        (Err(_), Some(left)) if !left.is_zero() => probe(shell, home, left, false),
+        (result, _) => result,
+    }
+}
+
+#[cfg(unix)]
+fn probe(shell: &Path, home: &Path, wait: Duration, interactive: bool) -> Result<OsString, String> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let (start, end) = markers();
     let mut command = Command::new(shell);
+    command.arg("-l");
+    if interactive {
+        command.arg("-i");
+    }
+    if std::env::var_os("TERM").is_none() {
+        command.env("TERM", "dumb");
+    }
     command
-        .args(["-l", "-i", "-c", &script(&start, &end)])
+        .args(["-c", &script(&start, &end)])
         .current_dir(home)
         .env(ASKING_VAR, "1")
         .env_remove(VAR)
@@ -263,12 +293,17 @@ pub fn ask(shell: &Path, home: &Path, wait: Duration) -> Result<OsString, String
 /// order; then the rest of the inherited; then the guesses. Absolute folders only, each once.
 pub fn merge(inherited: Option<&OsStr>, shell: Option<&OsStr>, home: Option<&Path>) -> OsString {
     let fallback = OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
-    let inherited: Vec<PathBuf> = std::env::split_paths(inherited.unwrap_or(fallback))
-        .filter(|dir| dir.is_absolute())
-        .collect();
-    let shell: Vec<PathBuf> = std::env::split_paths(shell.unwrap_or_default())
-        .filter(|dir| dir.is_absolute())
-        .collect();
+    let folders = |value: &OsStr| {
+        std::env::split_paths(value)
+            .map(|dir| match (dir.strip_prefix("~"), home) {
+                (Ok(rest), Some(home)) => home.join(rest),
+                _ => dir,
+            })
+            .filter(|dir| dir.is_absolute())
+            .collect::<Vec<_>>()
+    };
+    let inherited = folders(inherited.unwrap_or(fallback));
+    let shell = folders(shell.unwrap_or_default());
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut add = |dir: &PathBuf| {
         let fits = !dir.as_os_str().as_encoded_bytes().contains(&b':');
@@ -321,8 +356,15 @@ pub fn wanted(
     shell: &Path,
     wait: Duration,
 ) -> Option<(OsString, String)> {
-    if said.is_some_and(|s| !s.is_empty()) || !thin(path.unwrap_or_default(), home, own) {
+    if said.is_some_and(|s| !s.is_empty()) {
         return None;
+    }
+    if !thin(path.unwrap_or_default(), home, own) {
+        // A quoted tilde survives some startup files. Never look up an
+        // executable under a workspace-relative directory named "~".
+        return std::env::split_paths(path.unwrap_or_default())
+            .any(|dir| dir.starts_with("~"))
+            .then(|| (merge(path, None, home), READ.into()));
     }
     Some(resolve(path, home, shell, wait))
 }
@@ -335,6 +377,40 @@ pub fn failed(said: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn paths_from_the_shell_and_launch_environment_expand_home_but_never_relative_tools() {
+        let home = Path::new("/Users/Local User");
+        let merged = merge(
+            Some(OsStr::new("~/own/bin:./tools:/bin")),
+            Some(OsStr::new("~/agents:~/own/bin:~other/tools:.:/bin")),
+            Some(home),
+        );
+        let paths = std::env::split_paths(&merged).collect::<Vec<_>>();
+        assert_eq!(
+            &paths[..3],
+            &[
+                home.join("own/bin"),
+                home.join("agents"),
+                PathBuf::from("/bin")
+            ]
+        );
+        assert!(paths.iter().all(|p| p.is_absolute()));
+        assert_eq!(
+            parse(b"start\n~/tools\nend", "start", "end"),
+            Some("~/tools".into())
+        );
+        let expanded = wanted(
+            (Some(OsStr::new("/full/path:~/node/bin:/bin")), None),
+            Some(home),
+            None,
+            Path::new("/never/ask"),
+            Duration::ZERO,
+        )
+        .unwrap();
+        assert!(std::env::split_paths(&expanded.0).any(|p| p == home.join("node/bin")));
+    }
 
     #[test]
     fn the_path_between_the_last_markers_is_read_whatever_startup_files_print() {

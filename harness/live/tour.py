@@ -276,7 +276,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 635
+SCENES_IN_ALL = 642
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1226,6 +1226,35 @@ def install_card(scratch):
     git(root, "add", "-A")
     git(root, "commit", "-qm", "First")
     bare = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    # The browser globe in the side pane. A private PATH and stand-in
+    # shell keep the installer scenes offline.
+    browser = f"{scratch}/browser"
+    os.mkdir(browser)
+    tools = f"{scratch}/browser-bin"
+    os.mkdir(tools)
+    with open(f"{browser}/notes.txt", "w") as f:
+        f.write("Preview the project in a browser.\n")
+    with open(f"{tools}/bash", "w") as f:
+        f.write("#!/bin/sh\nexec /bin/sleep 30\n")
+    os.chmod(f"{tools}/bash", 0o755)
+    local = {"PATH": tools}
+    globe = [["until", "Preview the project"], ["click", 155, 0]]
+    install = [*globe, ["until", "Install terminal-browser?"], ["click", ["Install", 2, 0, -1]]]
+    shoot("browser-offer", globe, "notes.txt", size="170x44", cwd=browser,
+          env=local, expect="Install terminal-browser?")
+    shoot("browser-install", install, "notes.txt", size="170x44", cwd=browser,
+          env=local, expect="Installing terminal-browser")
+    shoot("browser-cancel", [*install, ["click", ["Cancel"]]], "notes.txt", size="170x44",
+          cwd=browser, env=local, expect="Installation cancelled")
+    settings = [*command("Open Settings", F1), ["until", "Changes apply"],
+                ["click", *ON("Integrations")], ["until", "terminal-browser not found"]]
+    shoot("browser-settings-install", [*settings, ["click", *ON("Install", 2, 0, -1)]],
+          "notes.txt", size="170x58", cwd=browser, env=local, expect="Installing terminal-browser")
+    with open(f"{tools}/terminal-browser", "w") as f:
+        f.write("#!/bin/sh\necho 'Missing browser runtime' >&2\nexit 1\n")
+    os.chmod(f"{tools}/terminal-browser", 0o755)
+    shoot("browser-stopped", globe, "notes.txt", size="170x44", cwd=browser,
+          env=local, expect="Browser stopped")
     shoot("108-install-card", [["wait", 1.0]], "main.tf", cwd=root, env=bare)
     # Not Now, under the pointer.
     shoot("108-install-card-hover", [["move", *INSTALL_NOT_NOW], ["wait", 0.4]],
@@ -3992,6 +4021,16 @@ with scene_home.tour_root(binary) as made:
     remote_scenes(scratch)
     shoot("01-welcome", [])
     shoot("02-code", [], CODE_FILE)
+    # Large sources use the same visible rows on cells and pixels. Give them
+    # their own project so the files don't change other scenes' explorers.
+    big = Path(scratch) / "generated"
+    big.mkdir(exist_ok=True)
+    (big / "queue.rs").write_text((Path(ROOT) / CODE_FILE).read_text() + "\n// Generated entry\n" * 150000)
+    (big / "data.json").write_text('{"warehouse":"north","items":[' + '1,' * 1100000 + '2]}')
+    shoot("02-code-large", [["until", "VecDeque"], ["gone", "Loading"], ["wait", 0.6]],
+          "queue.rs", cwd=str(big), expect="VecDeque", size="150x44")
+    shoot("02-code-minified", [["until", "warehouse"], ["gone", "Loading"]],
+          "data.json", cwd=str(big), expect="warehouse", env={"CELLIX_TIER": "cells"})
     # Code zoomed, in its own tab: Ctrl+= is 110%, as large as Airy rows hold code's letters;
     # then with Find's marks over the zoomed letters, smaller, and on cells, where the
     # terminal's own zoom is the one, which a press says.

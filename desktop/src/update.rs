@@ -1,5 +1,5 @@
 //! Stable desktop releases. A worker downloads into memory, verifies the
-//! archive and stages on the installation volume. Never restart a session.
+//! archive and stages on the installation volume. Offer a restart after installation.
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -16,7 +16,11 @@ type Gate = Arc<Mutex<bool>>;
 
 pub struct Updater {
     status: String,
-    pending: Option<mpsc::Receiver<String>>,
+    pending: Option<mpsc::Receiver<io::Result<Option<Version>>>>,
+    prompt: Option<String>,
+    latest: Option<Version>,
+    pub(super) launch: Option<PathBuf>,
+    watch: Option<Watch>,
     cancelled: Gate,
 }
 
@@ -25,6 +29,12 @@ impl Updater {
         Self {
             status: "Updates take effect when you reopen Desktop.".into(),
             pending: None,
+            prompt: None,
+            latest: None,
+            launch: (!cfg!(any(test, feature = "visual")))
+                .then(std::env::current_exe)
+                .and_then(Result::ok),
+            watch: None,
             cancelled: Gate::default(),
         }
     }
@@ -47,18 +57,33 @@ impl Updater {
         self.cancelled = Gate::default();
         let gate = self.cancelled.clone();
         std::thread::spawn(move || {
-            let result = run(&gate).unwrap_or_else(|e| format!("Update unavailable. {e}"));
-            let _ = tx.send(result);
+            let _ = tx.send(run(&gate));
         });
     }
 
     pub fn poll(&mut self) {
+        while let Some((label, version)) = self
+            .watch
+            .as_ref()
+            .and_then(|watch| watch.events.try_recv().ok())
+        {
+            self.installed(label, version);
+        }
         if let Some(rx) = &self.pending {
-            self.status = match rx.try_recv() {
-                Ok(status) => status,
-                Err(mpsc::TryRecvError::Disconnected) => "Update worker ended unexpectedly.".into(),
+            match rx.try_recv() {
+                Ok(Ok(Some(new))) => self.installed("Cellix Desktop", new),
+                Ok(Ok(None)) => {
+                    self.status = format!(
+                        "Cellix Desktop {} is up to date.",
+                        env!("CARGO_PKG_VERSION")
+                    )
+                }
+                Ok(Err(e)) => self.status = format!("Update unavailable. {e}"),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Update worker ended unexpectedly.".into()
+                }
                 Err(mpsc::TryRecvError::Empty) => return,
-            };
+            }
             self.pending = None;
         }
     }
@@ -68,6 +93,150 @@ impl Updater {
         if let Ok(mut cancelled) = self.cancelled.lock() {
             *cancelled = true;
         }
+    }
+}
+
+/// A package manager or a second window can replace either binary. Remember
+/// the original launch paths, since current_exe can follow a renamed old copy.
+struct Watch {
+    events: mpsc::Receiver<(&'static str, Version)>,
+    _stop: mpsc::Sender<()>,
+}
+
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64, u64)> {
+    let meta = path.metadata().ok()?;
+    #[cfg(unix)]
+    let file = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let file = 0;
+    Some((meta.modified().ok()?, meta.len(), file))
+}
+
+fn reported_version(path: &Path, binary: &str) -> Option<Version> {
+    use std::io::Seek;
+    use std::process::{Command, Stdio};
+    // A wrapper can leave stdout open in a descendant beyond our timeout.
+    let mut output = tempfile::tempfile().ok()?;
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(output.try_clone().ok()?)
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if start.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut text = String::new();
+    output.rewind().ok()?;
+    output.take(128).read_to_string(&mut text).ok()?;
+    Version::parse(text.trim().strip_prefix(binary)?.strip_prefix(' ')?).ok()
+}
+
+impl Watch {
+    fn start(ctx: egui::Context, desktop: PathBuf, cli: PathBuf, delay: Duration) -> Self {
+        let (send, events) = mpsc::channel();
+        let (stop, done) = mpsc::channel();
+        let mut files = [
+            ("cellix-desktop", "Cellix Desktop", stamp(&desktop), desktop),
+            ("cellix", "Cellix CLI", stamp(&cli), cli),
+        ];
+        std::thread::spawn(move || {
+            let current = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+            let baseline =
+                reported_version(&files[1].3, "cellix").unwrap_or_else(|| current.clone());
+            while let Err(mpsc::RecvTimeoutError::Timeout) = done.recv_timeout(delay) {
+                for (binary, label, seen, path) in &mut files {
+                    let Some(now) = stamp(path) else { continue };
+                    if *seen == Some(now) {
+                        continue;
+                    }
+                    if let Some(version) = reported_version(path, binary) {
+                        *seen = Some(now);
+                        if &version
+                            <= if *binary == "cellix" {
+                                &baseline
+                            } else {
+                                &current
+                            }
+                        {
+                            continue;
+                        }
+                        if send.send((*label, version)).is_err() {
+                            return;
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        });
+        Self {
+            events,
+            _stop: stop,
+        }
+    }
+}
+
+impl Updater {
+    pub fn watch(&mut self, ctx: &egui::Context) {
+        let Some(exe) = self.launch.clone() else {
+            return;
+        };
+        let cli = crate::local_cli();
+        let cli = if cli.is_absolute() {
+            cli
+        } else {
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join(&cli))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| exe.with_file_name(cli))
+        };
+        self.watch = Some(Watch::start(ctx.clone(), exe, cli, Duration::from_secs(15)));
+    }
+
+    pub(super) fn installed(&mut self, label: &str, version: Version) {
+        if self
+            .latest
+            .as_ref()
+            .is_some_and(|latest| latest >= &version)
+            || !version.pre.is_empty()
+        {
+            return;
+        }
+        let what = format!("{label} {version}");
+        self.latest = Some(version);
+        self.status = format!("{what} installed. Restart when ready.");
+        self.prompt = Some(what);
+    }
+
+    pub fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
+    pub fn later(&mut self) {
+        self.prompt = None;
+    }
+
+    pub fn relaunch(&self) -> io::Result<()> {
+        let exe = self
+            .launch
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Desktop’s location is unknown."))?;
+        std::process::Command::new(exe).spawn()?;
+        Ok(())
     }
 }
 
@@ -398,7 +567,7 @@ fn installed_version(exe: &Path, expected: &Version) -> io::Result<bool> {
             == format!("cellix-desktop {expected}"))
 }
 
-fn run(gate: &Gate) -> io::Result<String> {
+fn run(gate: &Gate) -> io::Result<Option<Version>> {
     use std::env::consts::{ARCH, OS};
     let package = match OS {
         "macos" => Package::Mac,
@@ -420,7 +589,7 @@ fn run(gate: &Gate) -> io::Result<String> {
     let new = version(&release.tag_name)?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(io::Error::other)?;
     if release.draft || release.prerelease || new <= current {
-        return Ok(format!("Cellix Desktop {current} is up to date."));
+        return Ok(None);
     }
     ensure_enabled(gate)?;
     let asset = release
@@ -455,7 +624,6 @@ fn run(gate: &Gate) -> io::Result<String> {
         ));
     }
     ensure_enabled(gate)?;
-    let success = format!("Cellix Desktop {new} installed. Restart when ready.");
     #[cfg(target_os = "macos")]
     if let Some(brew) = homebrew() {
         upgrade_cask(&brew, &url, &hash, gate)?;
@@ -464,7 +632,7 @@ fn run(gate: &Gate) -> io::Result<String> {
                 "Open the updated copy installed by Homebrew.",
             ));
         }
-        return Ok(success);
+        return Ok(Some(new));
     }
     let bytes = download(&agent, &url, asset.size)?;
     verify(asset, &hash, &bytes)?;
@@ -489,7 +657,7 @@ fn run(gate: &Gate) -> io::Result<String> {
         ));
     }
     replace(&root, stage, package, gate)?;
-    Ok(success)
+    Ok(Some(new))
 }
 
 #[cfg(test)]
@@ -658,5 +826,59 @@ esac
         assert!(!applied.exists());
         upgrade_cask(&brew, "release", "expected", &gate).unwrap();
         assert!(applied.exists());
+    }
+}
+
+#[test]
+fn an_installed_update_offers_restart_now_or_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = crate::Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    let (tx, rx) = mpsc::channel();
+    app.updates.pending = Some(rx);
+    tx.send(Ok(Some(Version::new(99, 1, 0)))).unwrap();
+    app.updates.poll();
+    crate::tests::frame(&mut app, &ctx, None);
+    let shown = crate::tests::frame(&mut app, &ctx, None);
+    for text in ["99.1.0", "Restart now", "Later"] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn replacing_the_bundled_cli_or_desktop_offers_the_version_that_was_installed() {
+    use crate::bootstrap::tests::executable;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cli = root.join("cellix");
+    let desktop = root.join("desktop");
+    executable(root, "cellix", "echo cellix 0.1.0; touch \"$0.checked\"");
+    executable(root, "desktop", "echo cellix-desktop 0.1.0");
+    let mut updater = Updater::new();
+    updater.watch = Some(Watch::start(
+        egui::Context::default(),
+        desktop.clone(),
+        cli.clone(),
+        Duration::from_millis(30),
+    ));
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while !root.join("cellix.checked").is_file() {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for (path, label, binary, version) in [
+        (&cli, "Cellix CLI", "cellix", "99.1.0"),
+        (&desktop, "Cellix Desktop", "cellix-desktop", "99.2.0"),
+    ] {
+        executable(root, "new", &format!("echo {binary} {version}"));
+        fs::rename(root.join("new"), path).unwrap();
+        while updater.prompt().is_none() {
+            assert!(std::time::Instant::now() < until, "missing {label}");
+            updater.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(updater.prompt().unwrap(), format!("{label} {version}"));
+        updater.later();
     }
 }

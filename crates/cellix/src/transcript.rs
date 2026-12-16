@@ -986,6 +986,14 @@ pub fn anchors_of(page: &Path) -> Vec<Anchor> {
 
 /// Writes the page of a transcript into the project, and where its steps are beside it.
 pub fn write_page(root: &Path, name: &str, transcript: &Transcript) -> std::io::Result<PathBuf> {
+    write_page_with_text(root, name, transcript).map(|(path, _)| path)
+}
+
+pub fn write_page_with_text(
+    root: &Path,
+    name: &str,
+    transcript: &Transcript,
+) -> std::io::Result<(PathBuf, String)> {
     let folder = root.join(PAGES);
     std::fs::create_dir_all(&folder)?;
     // Like threads and plans, these are Cellix's notes, not the project's.
@@ -997,10 +1005,10 @@ pub fn write_page(root: &Path, name: &str, transcript: &Transcript) -> std::io::
     let (text, anchors) = page(transcript);
     // Unchanged, it's left alone, so an open page isn't read again for nothing.
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-        std::fs::write(&path, text)?;
+        std::fs::write(&path, &text)?;
         std::fs::write(anchors_file(&path), serde_json::to_vec(&anchors)?)?;
     }
-    Ok(path)
+    Ok((path, text))
 }
 
 /// Whether a file is one of these pages.

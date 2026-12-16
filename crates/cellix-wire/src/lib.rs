@@ -14,12 +14,14 @@ use serde::de::DeserializeOwned;
 mod conn;
 mod frames;
 pub mod grid;
+mod history;
 pub mod ledger;
 mod msg;
 mod summary;
 
 pub use conn::{Pipe, Stream, StreamOptions, armor};
 pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
+pub use history::{Decoder, Encoder};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
     FileItem, Hello, Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pointer,
@@ -35,7 +37,9 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 3;
+pub const MINOR: u16 = 5;
+/// Keep the work a single wheel message can request within a Desktop scroll.
+pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.
 pub const GREETING: &str = "view 1";
 /// The longest payload a frame may carry.
@@ -47,6 +51,9 @@ pub mod frame {
     pub const MSG: u8 = b'm';
     /// The same, deflated (zlib).
     pub const DEFLATED: u8 = b'z';
+    /// Plain length (u32 big-endian), then one sync-flushed chunk of the
+    /// connection's zlib stream of grid frames. Since 1.5, by opt-in only.
+    pub const GRID: u8 = b'g';
     /// Raw bytes: a bitmap's, after its `ServerMsg::Bitmap` header.
     pub const BYTES: u8 = b'b';
     /// Messages at least this long are deflated where the link is remote.
@@ -140,6 +147,10 @@ pub fn write_bytes<W: Write>(w: &mut W, bytes: &[u8]) -> io::Result<usize> {
 
 /// Reads the next frame a reader knows, passing over kinds it doesn't by their length.
 pub fn read<R: Read>(r: &mut R) -> io::Result<Incoming> {
+    read_with(r, None)
+}
+
+fn read_with<R: Read>(r: &mut R, decoder: Option<&mut Decoder>) -> io::Result<Incoming> {
     loop {
         let mut head = [0; 5];
         r.read_exact(&mut head)?;
@@ -153,6 +164,11 @@ pub fn read<R: Read>(r: &mut R) -> io::Result<Incoming> {
             frame::MSG => return Ok(Incoming::Msg(payload)),
             frame::DEFLATED => return Ok(Incoming::Msg(inflate(&payload)?)),
             frame::BYTES => return Ok(Incoming::Bytes(payload)),
+            frame::GRID => {
+                let reader =
+                    decoder.ok_or_else(|| invalid("a grid stream needs its connection decoder"))?;
+                return Ok(Incoming::Msg(reader.expand(&payload)?));
+            }
             _ => continue,
         }
     }
@@ -163,6 +179,10 @@ pub fn read<R: Read>(r: &mut R) -> io::Result<Incoming> {
 pub trait Message: Serialize + DeserializeOwned + Send + 'static {
     /// The enum's `Unknown` arm: what a message this side can't read stands as.
     fn unknown() -> Self;
+
+    fn is_grid(&self) -> bool {
+        false
+    }
 
     /// Bytes that go after this message, in a frame of their own.
     fn trailing(&self) -> Option<&[u8]> {
@@ -185,6 +205,9 @@ impl Message for ClientMsg {
 }
 
 impl Message for ServerMsg {
+    fn is_grid(&self) -> bool {
+        matches!(self, Self::Frame(_))
+    }
     fn unknown() -> Self {
         Self::Unknown
     }
@@ -211,6 +234,8 @@ impl Message for ServerMsg {
 pub trait Conn<Out, In> {
     /// Select compression for outgoing messages once the greeting identifies the link.
     fn set_deflate(&mut self, deflate: bool);
+    /// The peer can read grid frames that continue a zlib stream.
+    fn enable_grid_history(&mut self);
     /// Sends a message, and the bytes that go after it if it has any (a bitmap's).
     fn send(&mut self, msg: &Out) -> io::Result<()>;
     /// Sends raw bytes as a frame of their own.

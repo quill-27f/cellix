@@ -80,20 +80,19 @@ impl Web {
             cellix_page_sample(self.0);
         }
     }
-    #[cfg(feature = "visual")]
-    pub fn preview(ctx: &egui::Context, bytes: &[u8]) -> egui::TextureHandle {
+    pub fn preview(ctx: &egui::Context, bytes: &[u8]) -> Option<egui::TextureHandle> {
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
             .read_info()
-            .unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-        let frame = reader.next_frame(&mut pixels).unwrap();
+            .ok()?;
+        let mut pixels = vec![0; reader.output_buffer_size()?];
+        let frame = reader.next_frame(&mut pixels).ok()?;
         let size = [frame.width as usize, frame.height as usize];
         let image = match frame.color_type {
             png::ColorType::Rgba => egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
             png::ColorType::Rgb => egui::ColorImage::from_rgb(size, &pixels),
-            other => panic!("unexpected snapshot {other:?}"),
+            _ => return None,
         };
-        ctx.load_texture("browser scene", image, Default::default())
+        Some(ctx.load_texture("selected page", image, Default::default()))
     }
     pub fn read(&self) -> State {
         // SAFETY: this transfers one strdup allocation. Deserialize into
