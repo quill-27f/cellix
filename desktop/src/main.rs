@@ -783,6 +783,10 @@ impl Desktop {
         if !matches!(self.page, Page::Session | Page::Home) {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if self.page == Page::Session && self.tabs[self.current].client.browser_shortcuts(ctx) {
+            return;
+        }
         if key(desktop, Key::B) {
             self.toggle_sidebar(ctx);
         }

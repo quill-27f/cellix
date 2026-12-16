@@ -1475,6 +1475,13 @@ impl Terminal {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn browser_shortcuts(&mut self, ctx: &Context) -> bool {
+        self.view
+            .as_mut()
+            .is_some_and(|view| !view.stale() && view.browser.shortcuts(ctx))
+    }
+
     pub(super) fn takes_paste(&self) -> bool {
         #[cfg(target_os = "macos")]
         if self.view.as_ref().is_some_and(|v| v.browser.editing()) {

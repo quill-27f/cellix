@@ -4643,3 +4643,9 @@ given out, which Doing then lists one after the other.
 - Merged `codex-server` at 9680d517 (verified twice at 1858/1858, Linux PTY suites in both modes, live Linux SSH test host) and bumped to 0.38.1.
 - Perf against installed 0.38.0, 100 trials: scroll p95 15.8 → 10.9 ms visible, 10.8 → 7.7 hidden; visible key p95 within spread (pooled 200: 16.5 → 17.0 ms, round ranges overlap); remote typing 2.2–2.5 KB → 640–870 B a letter.
 - Unverified: the person's other Mac, physical keys and trackpad, physical sleep, a real installer relaunch, cross-port JS and dev certificates over SSH. Next: #97, the browser at Claude Desktop's quality, for 0.38.2.
+
+## 2026-12-16 · Keep the browser’s pages in Desktop (#97, tabs and controls)
+
+- Opening a second page inherited the first page’s comment. Each tab now owns its WebKit page, history, zoom, drafts and tools. Hiding keeps tabs. Added tab shortcuts, progress and connection status, Find, zoom, download destination, popup tabs and retry. Local sign-ins persist. SSH has its own profile per alias on macOS 14+, with temporary storage on older systems.
+- The tab regression and keyboard test pass. `harness/x browser` drove a fresh named WebKit store through two processes, a shared sign-in cookie, a popup with its opener, search, zoom and capture, then removed the store. All seven scenes passed visual review. Faster PNG encoding finished under the original timeout. Air drops two old findings and records the reviewed lower edge of WebKit’s yellow Find highlight. The table divider has 13 px of space.
+- The interactive save sheet and a third-party sign-in were not tried. Next are site approvals and browser commands in Desktop and the terminal.

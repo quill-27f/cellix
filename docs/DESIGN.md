@@ -6643,10 +6643,18 @@ greeting. A terminal, an older client or a console transport keeps its
 existing browser path. An explicit browser setting still wins. The workspace sends a page
 request to one window. It never streams page pixels to the other views.
 
-View › Show Browser opens an address field beside the editor. A web link
-opens there too. WebKit draws the document and keeps its history and website
-data in a private session for that pane. Only web addresses and a blank
-page are accepted. When an agent uses `cellix open` the window identifies
+View › Show Browser and Cmd+Shift+B reveal the browser beside the editor.
+Hiding it keeps its tabs, including each page’s history, zoom, unfinished
+comment and inspection state. A web link opens a new tab. Cmd+T adds a
+tab, Cmd+L edits the address and Ctrl+Tab cycles through tabs. WebKit
+handles page search, context menus and sign-in popups. A download waits
+for the person to choose a destination.
+
+Local tabs use Desktop’s persistent WebKit profile. On macOS 14 and
+newer each SSH machine alias gets a separate persistent profile. Earlier
+systems use temporary storage for SSH. Clear browsing data asks before
+removing that profile’s cookies and site storage. Visual tests use temporary
+storage. Only web addresses and a blank page are accepted. When an agent uses `cellix open` the window identifies
 who is driving. Take over stops the load and blocks later agent requests
 until the person gives control back or closes the pane.
 
@@ -6654,7 +6662,7 @@ In an SSH workspace a localhost page lives on the other machine. The SSH
 process carrying the workspace owns a private control socket. Desktop asks
 it for a loopback-only forward for each requested port and waits for an
 answer before opening the page. A failed forward leaves the address and a
-reason in the pane. Closing the pane releases the ports. A new connection
+reason in the pane. Closing the last tab releases the ports. A new connection
 gets new forwards. The address, comments and evidence keep the original
 URL. Relative links use the same tunnel. An absolute URL in a page script
 that names a different port needs its own forward.

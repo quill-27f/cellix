@@ -13043,5 +13043,21 @@
     "title": "Leave at least eight pixels under the tails of Keep Running on the default quit dialog",
     "test": "keep_running_has_eight_pixels_under_its_tails",
     "passes": true
+  },
+  {
+    "id": "desktop-browser-tabs",
+    "milestone": 16,
+    "title": "Keep each Desktop page and its comment in its own tab",
+    "test": "opening_a_second_page_keeps_the_first_tabs_comment_and_address",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-browser-toggle",
+    "milestone": 16,
+    "title": "Hide and restore Desktop browser tabs with Command Shift B",
+    "test": "command_shift_b_hides_and_restores_the_same_browser_tabs",
+    "passes": true,
+    "where": "desktop"
   }
 ]

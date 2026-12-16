@@ -4,8 +4,38 @@
 #import <arpa/inet.h>
 #import <WebKit/WebKit.h>
 
-@interface CellixPage : NSObject <WKNavigationDelegate>
-@property(nonatomic,strong) WKWebView *web;
+@interface CellixWeb : WKWebView
+@property(nonatomic,copy) NSString *shortcut;
+@end
+
+@implementation CellixWeb
+// AppKit sends key equivalents to the focused WebKit document, outside
+// eframe's input loop. Leave page editing, copy/paste and context menus native.
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSEventModifierFlags mods=event.modifierFlags;
+    if ((mods & NSEventModifierFlagCommand) && !(mods & (NSEventModifierFlagControl|NSEventModifierFlagOption))) {
+        NSString *key=event.charactersIgnoringModifiers.lowercaseString;
+        if ([key isEqual:@"r"]) { [self reload]; return YES; }
+        NSDictionary *keys=@{@"l":@"location",@"t":@"new",@"w":@"close",@"f":@"find",
+                             @"g":@"next",@"=":@"plus",@"+":@"plus",@"-":@"minus",@"0":@"reset"};
+        NSString *op=(mods & NSEventModifierFlagShift) && [key isEqual:@"b"] ? @"hide" : keys[key];
+        if (op) {self.shortcut=op;return YES;}
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
+@class CellixPage;
+static CellixPage *makePage(WKWebViewConfiguration *config);
+
+@interface CellixPage : NSObject <WKNavigationDelegate,WKUIDelegate,WKDownloadDelegate>
+@property(nonatomic,strong) CellixPage *popup;
+@property(nonatomic) BOOL closed;
+@property(nonatomic,strong) NSNumber *found;
+@property(nonatomic) NSUInteger search;
+@property(nonatomic,copy) NSString *download;
+@property(nonatomic,strong) WKDownload *transfer API_AVAILABLE(macos(11.3));
+@property(nonatomic,strong) CellixWeb *web;
 @property(nonatomic,copy) NSString *failure;
 @property(nonatomic,copy) NSString *redirect;
 @property(nonatomic,copy) NSArray<NSString *> *ports;
@@ -69,6 +99,106 @@ static NSString *const readTools =
 "return JSON.stringify({lines:globalThis.__cellixLog?.()||[],network})})()";
 
 @implementation CellixPage
+- (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
+  forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    if(self.popup || action.targetFrame) return nil;
+    // Keep WebKit's supplied configuration so the opener can finish a sign-in.
+    self.popup=makePage(config);
+    self.popup.ports=self.ports;
+    return self.popup.web;
+}
+- (void)webViewDidClose:(WKWebView *)web { self.closed=YES; }
+- (void)find:(NSString *)text backwards:(BOOL)backwards {
+    if (@available(macOS 11.0,*)) {
+        WKFindConfiguration *options=[WKFindConfiguration new];
+        options.wraps=YES;
+        options.backwards=backwards;
+        options.caseSensitive=NO;
+        self.found=nil;
+        NSUInteger search=++self.search;
+        __weak CellixPage *owner=self;
+        [self.web findString:text withConfiguration:options completionHandler:^(WKFindResult *result){
+            if (owner.search==search && text.length) owner.found=@(result.matchFound);
+        }];
+    }
+}
+- (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)reply
+  decisionHandler:(void (^)(WKNavigationResponsePolicy))answer {
+    NSString *disposition=nil;
+    if ([reply.response isKindOfClass:NSHTTPURLResponse.class]) {
+        disposition=[(NSHTTPURLResponse *)reply.response valueForHTTPHeaderField:@"Content-Disposition"];
+    }
+    if (!reply.canShowMIMEType || [disposition.lowercaseString hasPrefix:@"attachment"]) {
+        if (@available(macOS 11.3,*)) {answer(WKNavigationResponsePolicyDownload);return;}
+        self.download=@"Downloads require macOS 11.3 or later.";
+        answer(WKNavigationResponsePolicyCancel);
+        return;
+    }
+    answer(WKNavigationResponsePolicyAllow);
+}
+- (void)beginDownload:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
+    if (self.transfer) {
+        [download cancel:nil];
+        self.download=@"Finish the current download first.";
+        return;
+    }
+    self.transfer=download;
+    download.delegate=self;
+    self.download=@"Starting download…";
+}
+- (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
+    [self beginDownload:download];
+}
+- (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
+    [self beginDownload:download];
+}
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
+  suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))finish API_AVAILABLE(macos(11.3)) {
+    if (!self.web.window || self.web.hidden) {
+        self.download=@"Open this tab and retry the download.";
+        self.transfer=nil;
+        finish(nil);
+        return;
+    }
+    NSSavePanel *panel=NSSavePanel.savePanel;
+    panel.nameFieldStringValue=filename.lastPathComponent;
+    __weak CellixPage *owner=self;
+    [panel beginSheetModalForWindow:self.web.window completionHandler:^(NSModalResponse result){
+        CellixPage *page=owner;
+        if (result==NSModalResponseOK && page.transfer==download) {
+            page.download=[@"Downloading " stringByAppendingString:panel.URL.lastPathComponent];
+            finish(panel.URL);
+        } else {
+            page.transfer=nil;
+            page.download=@"Download cancelled";
+            finish(nil);
+        }
+    }];
+}
+- (void)downloadDidFinish:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
+    self.transfer=nil;
+    self.download=@"Download complete";
+}
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resume API_AVAILABLE(macos(11.3)) {
+    self.transfer=nil;
+    self.download=error.localizedDescription;
+}
+- (void)clearData {
+    if (!self.web.window) return;
+    NSAlert *alert=[NSAlert new];
+    alert.messageText=@"Clear browsing data for this profile?";
+    alert.informativeText=@"This removes cookies and site storage and signs you out of sites across tabs in this profile.";
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Clear Data"];
+    WKWebsiteDataStore *store=self.web.configuration.websiteDataStore;
+    __weak CellixPage *owner=self;
+    [alert beginSheetModalForWindow:self.web.window completionHandler:^(NSModalResponse result) {
+        if (result!=NSAlertSecondButtonReturn) return;
+        [store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes modifiedSince:NSDate.distantPast completionHandler:^{
+            owner.download=@"Browsing data cleared";
+        }];
+    }];
+}
 - (void)readTools {
     if(!self.tools || self.readingTools || self.web.loading)return;
     NSTimeInterval now=NSDate.timeIntervalSinceReferenceDate;
@@ -86,6 +216,8 @@ static NSString *const readTools =
 }
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
     self.generation++;
+    self.search++;
+    self.found=nil;
     self.diagnostics=nil;
     self.lastRead=0;
     self.failure=nil;
@@ -134,6 +266,9 @@ static NSString *const readTools =
                 self.redirect=url.absoluteString;
             else self.failure=@"Open this localhost address in the address bar to forward its port.";
         }
+    }
+    if (@available(macOS 11.3,*)) {
+        if (allow && action.shouldPerformDownload) {answer(WKNavigationActionPolicyDownload);return;}
     }
     answer(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
@@ -189,18 +324,43 @@ static NSString *const readTools =
 static NSHashTable<CellixPage *> *pages;
 static NSUInteger frame;
 
-void *cellix_page_new(void) {
+static CellixPage *makePage(WKWebViewConfiguration *config) {
     NSCAssert(NSThread.isMainThread,@"WebKit belongs on the main thread");
     CellixPage *page=[CellixPage new];
-    WKWebViewConfiguration *config=[WKWebViewConfiguration new];
-    config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
-    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:observe
-        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
-    page.web=[[WKWebView alloc] initWithFrame:NSMakeRect(0,0,500,500) configuration:config];
+    page.web=[[CellixWeb alloc] initWithFrame:NSMakeRect(0,0,500,500) configuration:config];
     page.web.navigationDelegate=page;
+    page.web.UIDelegate=page;
     if (!pages) pages=[NSHashTable weakObjectsHashTable];
     [pages addObject:page];
-    return (__bridge_retained void *)page;
+    return page;
+}
+
+void *cellix_page_profile(const char *profile) {
+    WKWebViewConfiguration *config=[WKWebViewConfiguration new];
+    config.preferences.javaScriptCanOpenWindowsAutomatically=NO;
+#ifdef CELLIX_VISUAL
+    config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
+#else
+    if (!profile || !*profile) {
+        config.websiteDataStore=WKWebsiteDataStore.defaultDataStore;
+    } else if (@available(macOS 14.0,*)) {
+        NSUUID *uuid=[[NSUUID alloc] initWithUUIDString:[NSString stringWithUTF8String:profile]];
+        if (!uuid) return NULL;
+        config.websiteDataStore=[WKWebsiteDataStore dataStoreForIdentifier:uuid];
+    } else {
+        config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
+    }
+#endif
+    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:observe
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    return (__bridge_retained void *)makePage(config);
+}
+
+void *cellix_page_popup(void *ptr) {
+    CellixPage *page=(__bridge CellixPage *)ptr;
+    CellixPage *child=page.popup;
+    page.popup=nil;
+    return (__bridge_retained void *)child;
 }
 
 void cellix_page_drop(void *ptr) {
@@ -208,6 +368,8 @@ void cellix_page_drop(void *ptr) {
     [page.web stopLoading];
     [page.web removeFromSuperview];
     page.web.navigationDelegate=nil;
+    page.web.UIDelegate=nil;
+    if (@available(macOS 11.3,*)) [page.transfer cancel:nil];
 }
 
 void cellix_page_place(void *ptr,void *parent,double left,double top,double width,double height) {
@@ -236,6 +398,13 @@ void cellix_page_act(void *ptr,const char *op,const char *text){
     NSString *arg=[NSString stringWithUTF8String:text];
     WKWebView *web=page.web;
     if(!strcmp(op,"ports"))page.ports=[arg componentsSeparatedByString:@","];
+    else if(!strcmp(op,"clear"))[page clearData];
+    else if(!strcmp(op,"dismiss"))page.download=nil;
+    else if(!strcmp(op,"zoom")){
+        if (@available(macOS 11.0,*)) web.pageZoom=MAX(0.5,MIN(2.0,arg.doubleValue/100.));
+    }
+    else if(!strcmp(op,"find")||!strcmp(op,"next")||!strcmp(op,"previous"))
+        [page find:arg backwards:!strcmp(op,"previous")];
     else if(!strcmp(op,"go")){
         NSURL *url=[NSURL URLWithString:arg];
         if(url)[web loadRequest:[NSURLRequest requestWithURL:url]];
@@ -273,10 +442,14 @@ char *cellix_page_read(void *ptr){
     if(page.picking&&!page.querying)[page script:@"globalThis.cellixPicked ?? null"];
     WKWebView *web=page.web;
     [page readTools];
-    NSDictionary *state=@{@"diagnostics":page.diagnostics?:@"",@"preview":@(page.preview),@"url":web.URL.absoluteString?:@"",@"title":web.title?:@"",
+    NSDictionary *state=@{@"progress":@(web.estimatedProgress),@"secure":(web.hasOnlySecureContent && web.serverTrust!=NULL ? @YES : @NO),
+        @"shortcut":page.web.shortcut?:@"",@"popup":(page.popup ? @YES : @NO),@"closed":@(page.closed),
+        @"found":page.found?:NSNull.null,@"download":page.download?:@"",
+        @"diagnostics":page.diagnostics?:@"",@"preview":@(page.preview),@"url":web.URL.absoluteString?:@"",@"title":web.title?:@"",
         @"back":@(web.canGoBack),@"forward":@(web.canGoForward),@"busy":(web.loading || page.saving ? @YES : @NO),
         @"picking":@(page.picking),@"error":page.failure?:@"",@"element":page.element?:@"",
         @"image":page.image?:@"",@"source":page.imageURL?:@"",@"redirect":page.redirect?:@""};
+    page.web.shortcut=nil;
     page.redirect=nil;
     page.image=nil;
     page.failure=nil;

@@ -4,6 +4,7 @@ mod controls;
 mod forward;
 mod inspect;
 mod mac;
+pub(crate) mod tabs;
 use cellix_wire::WireCommand;
 use controls::*;
 use egui::{Rect, Ui, UiBuilder, vec2};
@@ -19,6 +20,13 @@ struct State {
     back: bool,
     forward: bool,
     busy: bool,
+    progress: f32,
+    secure: bool,
+    shortcut: String,
+    found: Option<bool>,
+    download: String,
+    popup: bool,
+    closed: bool,
     picking: bool,
     error: String,
     element: String,
@@ -71,11 +79,30 @@ fn address(text: &str) -> Option<String> {
 
 #[derive(Default)]
 pub struct Browser {
-    web: Option<mac::Web>,
+    page: Page,
+    others: Vec<Page>,
+    index: usize,
+    serial: u64,
     ssh: Option<forward::Tunnel>,
+    profile: String,
     open: bool,
-    driver: Option<String>,
+    expanded: bool,
+    options: bool,
+    closing: bool,
     taken: bool,
+}
+
+#[derive(Default)]
+pub struct Page {
+    id: u64,
+    web: Option<mac::Web>,
+    title: String,
+    zoom: i32,
+    finding: bool,
+    focus_find: bool,
+    query: String,
+    failed: bool,
+    driver: Option<String>,
     requested: Option<String>,
     address: String,
     url: String,
@@ -88,6 +115,8 @@ pub struct Browser {
     focus_comment: bool,
     #[cfg(feature = "visual")]
     sample: bool,
+    #[cfg(feature = "visual")]
+    error_sample: bool,
     preview: Option<egui::TextureHandle>,
     composing: bool,
     more: bool,
@@ -102,20 +131,38 @@ impl Browser {
     pub fn attach_ssh(&mut self, command: &mut std::process::Command) {
         // Old loopback listeners belonged to the previous SSH process.
         // Never reuse its history against some other Mac service.
-        if self.web.take().is_some() && self.open {
-            self.requested = Some(if self.url.is_empty() {
-                "about:blank".into()
-            } else {
-                self.url.clone()
-            });
-            self.dismiss_comment();
-            self.picked = None;
+        for page in self.others.iter_mut().chain([&mut self.page]) {
+            if page.web.take().is_some() {
+                if page.requested.is_none() && !page.url.is_empty() {
+                    page.requested = Some(page.url.clone());
+                }
+                page.picked = None;
+                page.composing = false;
+                page.preview = None;
+                page.focus_comment = false;
+            }
         }
+        // Keep localhost cookies from different machines in separate stores.
+        use sha2::{Digest, Sha256};
+        let args: Vec<_> = command.get_args().collect();
+        let destination = args
+            .get(args.len().saturating_sub(2))
+            .copied()
+            .unwrap_or_default();
+        let hash = format!("{:x}", Sha256::digest(destination.as_encoded_bytes()));
+        self.profile = format!(
+            "{}-{}-4{}-8{}-{}",
+            &hash[..8],
+            &hash[8..12],
+            &hash[13..16],
+            &hash[17..20],
+            &hash[20..32]
+        );
         self.ssh = Some(forward::Tunnel::attach(command));
     }
 
     fn navigate(&mut self, web: &mac::Web) {
-        let Some(address) = self.requested.as_deref() else {
+        let Some(address) = self.page.requested.as_deref() else {
             return;
         };
         let target = if let Some(ssh) = &mut self.ssh {
@@ -126,6 +173,7 @@ impl Browser {
                 }
                 Ok(None) => return,
                 Err(reason) => {
+                    self.failed = true;
                     self.note = reason;
                     self.requested = None;
                     return;
@@ -141,7 +189,19 @@ impl Browser {
     #[cfg(feature = "visual")]
     pub fn sample(&mut self, scene: &str) {
         self.sample = true;
-        self.tools = scene != "browser";
+        self.error_sample = scene == "browser-error";
+        if self.error_sample {
+            self.address = "http://127.0.0.1:1/".into();
+            self.driver = None;
+        }
+        self.tools = matches!(
+            scene,
+            "browser-inspect" | "browser-network" | "browser-elements"
+        );
+        if scene == "browser-find-light" {
+            self.finding = true;
+            self.query = "Bramley".into();
+        }
         self.tab = match scene {
             "browser-elements" => inspect::Tab::Elements,
             "browser-network" => inspect::Tab::Network,
@@ -154,12 +214,12 @@ impl Browser {
         if driver.is_some() && self.taken {
             return;
         }
-        self.open = true;
-        self.note.clear();
-        if url == "about:blank" && self.web.is_some() {
-            self.focus_address = true;
+        if url == "about:blank" && self.id != 0 {
+            self.open = true;
+            self.focus_address = self.url.is_empty() || self.url == "about:blank";
             return;
         }
+        self.new_tab();
         let Some(url) = address(&url) else {
             self.note = "Only HTTP and HTTPS pages can open here".into();
             return;
@@ -178,7 +238,14 @@ impl Browser {
     }
 
     fn take(&mut self, out: &mut Vec<WireCommand>) {
-        self.driver = None;
+        for page in self.others.iter_mut().chain([&mut self.page]) {
+            if page.driver.take().is_some() {
+                page.requested = None;
+                if let Some(web) = &page.web {
+                    web.act("stop", "");
+                }
+            }
+        }
         self.taken = true;
         if let Some(ssh) = &mut self.ssh {
             ssh.cancel();
@@ -194,6 +261,7 @@ impl Browser {
         match address(&self.address) {
             Some(url) => {
                 self.note.clear();
+                self.failed = false;
                 if let Some(ssh) = &mut self.ssh {
                     ssh.cancel();
                 }
@@ -217,11 +285,21 @@ impl Browser {
         if !self.open || !area.is_positive() {
             return 0.;
         }
+        if std::mem::take(&mut self.closing) {
+            self.close_tab(self.index, out);
+            if !self.open {
+                return 0.;
+            }
+        }
         // The key which submits an address still belongs to this pane
         // after TextEdit surrenders focus on Enter.
         let was_editing = self.editing;
         self.editing = false;
-        let width = (area.width() * 0.59).clamp(420., 980.).min(area.width());
+        let width = if self.expanded {
+            area.width()
+        } else {
+            (area.width() * 0.59).clamp(420., 980.).min(area.width())
+        };
         let mut pane = area;
         pane.min.x = area.right() - width;
         pane = pane.shrink2(vec2(5., 8.));
@@ -241,9 +319,15 @@ impl Browser {
         ui.spacing_mut().interact_size.y = 24.;
         ui.spacing_mut().button_padding = vec2(8., 6.);
         ui.spacing_mut().item_spacing = vec2(8., 8.);
+        let title = row(pane, pane.top());
+        self.tabs(&ui, title, out);
+        if !self.open {
+            return 0.;
+        }
+        let mut ui = ui.new_child(UiBuilder::new().id_salt(self.id).max_rect(pane));
         #[cfg(feature = "visual")]
         let start_sample = self.sample && self.web.is_none();
-        let Some(web) = self.web.take().or_else(mac::Web::new) else {
+        let Some(web) = self.web.take().or_else(|| mac::Web::new(&self.profile)) else {
             ui.label("The browser needs a Desktop window.");
             if ui.button("Close").clicked() {
                 self.open = false;
@@ -252,7 +336,11 @@ impl Browser {
         };
         #[cfg(feature = "visual")]
         if start_sample {
-            web.load_sample();
+            if self.error_sample {
+                web.act("go", &self.address);
+            } else {
+                web.load_sample();
+            }
             if self.tools {
                 web.act("tools", "1");
             }
@@ -264,6 +352,39 @@ impl Browser {
         }
         self.navigate(&web);
         let mut state = web.read();
+        if state.closed || state.shortcut == "close" {
+            self.close_tab(self.index, out);
+            return if self.open { width } else { 0. };
+        }
+        if state.popup || state.shortcut == "new" {
+            let child = if state.popup { web.popup() } else { None };
+            self.web = Some(web);
+            self.new_tab();
+            self.focus_address = child.is_none();
+            self.web = child;
+            ui.ctx().request_repaint();
+            return width;
+        }
+        if state.shortcut == "hide" {
+            self.web = Some(web);
+            self.toggle();
+            return 0.;
+        }
+        if !state.title.is_empty() {
+            self.title = state.title.clone();
+        }
+        match state.shortcut.as_str() {
+            "location" => self.focus_address = true,
+            "find" => self.start_find(),
+            "plus" => self.zoom_by(&web, 1),
+            "minus" => self.zoom_by(&web, -1),
+            "reset" => self.zoom_by(&web, 0),
+            "next" => web.act("next", &self.query),
+            _ => {}
+        }
+        if self.focus_find || self.focus_address {
+            web.act("unfocus", "");
+        }
         if let Some(ssh) = &self.ssh {
             state.url = ssh.original(&state.url);
             state.source = ssh.original(&state.source);
@@ -283,6 +404,7 @@ impl Browser {
         }
         if self.url != state.url {
             self.note.clear();
+            self.failed = false;
             self.url = state.url.clone();
             if !self.url.is_empty() && self.url != "about:blank" {
                 self.address = self.url.clone();
@@ -291,10 +413,11 @@ impl Browser {
             self.dismiss_comment();
         }
         #[cfg(feature = "visual")]
-        if self.sample {
+        if self.sample && !self.error_sample {
             assert!(state.error.is_empty(), "{}", state.error);
         }
         if !state.error.is_empty() {
+            self.failed = true;
             self.note = state.error.clone();
         }
         if !state.element.is_empty() {
@@ -302,6 +425,9 @@ impl Browser {
             #[cfg(feature = "visual")]
             if self.sample {
                 assert_eq!(self.picked.as_ref().unwrap().selector, "#shipment");
+                if self.finding {
+                    web.act("find", &self.query);
+                }
                 if self.tools && self.tab == inspect::Tab::Console {
                     self.comment = "A row without a weight shows NaN and drops out of the total. Show “—” and count it as missing.".into();
                 } else if self.tab != inspect::Tab::Elements {
@@ -332,20 +458,6 @@ impl Browser {
                 }
             }
         }
-        let title = row(pane, pane.top());
-        self.tabs(&ui, title, &state);
-        if !self.open {
-            if let Some(ssh) = &mut self.ssh {
-                ssh.close();
-            }
-            let ssh = self.ssh.take();
-            *self = Self {
-                ssh,
-                ..Default::default()
-            };
-            out.push(WireCommand::BrowserTaken(false));
-            return 0.;
-        }
         let toolbar = row(pane, title.bottom());
         self.toolbar(&mut ui, toolbar, &state, &web, was_editing);
         let mut page = pane;
@@ -355,7 +467,34 @@ impl Browser {
             self.driving(&ui, bar, &web, out);
             page.min.y = bar.bottom();
         }
-        let status = if !self.note.is_empty() {
+        if self.options {
+            let bar = row(pane, page.top());
+            self.options_bar(&ui, bar, &web);
+            page.min.y = bar.bottom();
+        }
+        if self.finding {
+            let bar = row(pane, page.top());
+            self.find_bar(&mut ui, bar, &web, &state);
+            page.min.y = bar.bottom();
+        }
+        if !state.download.is_empty() {
+            let bar = row(pane, page.top());
+            label(
+                &ui,
+                strip(bar, 12., bar.width() - 52.),
+                &state.download,
+                text(&ui),
+            );
+            let x = strip(bar, bar.width() - 35., 30.);
+            if press(&ui, x, "Dismiss download", false) {
+                web.act("dismiss", "");
+            }
+            crate::chrome::draw(&ui, x.center(), crate::chrome::Icon::Close, dim(&ui));
+            page.min.y = bar.bottom();
+        }
+        let status = if self.failed {
+            ""
+        } else if !self.note.is_empty() {
             &self.note
         } else if self.requested.is_some() && self.ssh.is_some() {
             "Forwarding the port over SSH…"
@@ -371,7 +510,14 @@ impl Browser {
         }
         if self.tools && page.height() > 180. {
             let mut dock = page;
-            dock.min.y = page.bottom() - 150.;
+            // Keep the next table row legible above a comment card. Elements
+            // needs four lines for the selection, the Console scrolls.
+            dock.min.y = page.bottom()
+                - if self.tab == inspect::Tab::Console {
+                    130.
+                } else {
+                    150.
+                };
             self.dock(&mut ui, dock, &state, &web);
             page.max.y = dock.top();
         }
@@ -381,7 +527,13 @@ impl Browser {
                 web.act("unfocus", "");
             }
             let frozen = self.composing && self.preview.is_some();
-            if !frozen && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) {
+            if self.failed {
+                self.error_page(&ui, page);
+                #[cfg(feature = "visual")]
+                if self.error_sample {
+                    crate::visual::browser_capture(ui.ctx());
+                }
+            } else if !frozen && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) {
                 web.place(ui.ctx(), page);
             }
             if let Some(preview) = &self.preview {
@@ -395,7 +547,10 @@ impl Browser {
                     self.card(&mut ui, page, out);
                 }
                 #[cfg(feature = "visual")]
-                if self.sample && (!self.tools || !state.diagnostics.is_empty()) {
+                if self.sample
+                    && (!self.tools || !state.diagnostics.is_empty())
+                    && (!self.finding || state.found == Some(true))
+                {
                     crate::visual::browser_capture(ui.ctx());
                 }
             }
@@ -434,6 +589,35 @@ pub(crate) mod tests {
         ] {
             assert!(address(bad).is_none());
         }
+    }
+
+    pub(crate) fn check_tabs() {
+        let mut b = Browser::default();
+        b.request("https://fruit.example/one".into(), None);
+        b.comment = "Add units".into();
+        b.request("https://fruit.example/two".into(), None);
+        assert!(
+            b.comment.is_empty(),
+            "the second page inherited the first page's draft"
+        );
+        assert_eq!(b.address, "https://fruit.example/two");
+        let second = b.id;
+        b.toggle();
+        assert!(!b.open);
+        b.toggle();
+        b.select(0);
+        assert_eq!(b.comment, "Add units");
+        assert_eq!(b.address, "https://fruit.example/one");
+        assert_ne!(b.id, second);
+        let mut out = Vec::new();
+        b.close_tab(0, &mut out);
+        assert_eq!(b.id, second);
+        assert!(out.is_empty());
+        b.new_tab();
+        assert!(b.id > second && b.address.is_empty());
+        b.close_tab(0, &mut out);
+        b.close_tab(0, &mut out);
+        assert!(!b.open);
     }
 
     #[test]
@@ -507,14 +691,14 @@ pub(crate) mod tests {
         use egui::{Context, Event, Pos2, RawInput, pos2};
         let ctx = Context::default();
         crate::style::install(&ctx);
-        let mut b=Browser {
+        let mut b=Browser {open:true, page:Page {
             picked:serde_json::from_str(r##"{"selector":"#weight","label":"Bramley 3","x":0.04,"y":0.20,"w":0.92,"h":0.08,"box":"406 × 33","font":"14px Inter","color":"black","background":"white"}"##).ok(),
             url:"http://localhost:5173/harvest".into(),
             driver:Some("Claude Code".into()),
             composing:true,
             focus_comment:true,
             ..Default::default()
-        };
+        }, ..Default::default()};
         let page = Rect::from_min_size(Pos2::ZERO, vec2(440., 400.));
         let mut out = Vec::new();
         let frame = |b: &mut Browser, out: &mut Vec<WireCommand>, events| {
