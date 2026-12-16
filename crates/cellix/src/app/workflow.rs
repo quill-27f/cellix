@@ -257,9 +257,21 @@ impl App {
         true
     }
 
+    pub(super) fn shortcuts(&self) -> Vec<crate::keys::Shortcut> {
+        let mut list = crate::keys::shortcuts(&self.settings.keybindings);
+        if self.view.mac_keys {
+            for shortcut in &mut list {
+                for key in &mut shortcut.keys {
+                    *key = crate::keys::label(std::mem::take(key), true);
+                }
+            }
+        }
+        list
+    }
+
     /// Lists every command's keys again on the Settings page, as they stand now.
     pub(super) fn refresh_shortcuts(&mut self) {
-        let list = crate::keys::shortcuts(&self.settings.keybindings);
+        let list = self.shortcuts();
         if let Some(page) = &mut self.settings_page {
             page.shortcuts = list;
         }
@@ -288,7 +300,7 @@ impl App {
             .iter()
             .map(|(name, keys)| (name.clone(), keys.clone().into()))
             .collect();
-        self.store_setting("keybindings", all.into())
+        self.store_keyboard("keybindings", all.into())
     }
 
     /// While a command's new keys are pressed, every key is taken as one of them, even those
@@ -321,7 +333,7 @@ impl App {
             }
             _ => {
                 let name = crate::keys::name(crate::keys::normal(key));
-                page.recording = Some((index, Some(name)));
+                page.recording = Some((index, Some(crate::keys::label(name, self.view.mac_keys))));
             }
         }
         true

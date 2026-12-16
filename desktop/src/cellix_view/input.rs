@@ -202,7 +202,7 @@ impl CellixView {
                     asked.push(Asked::Pressed);
                     if let Some(input) = key_input(*key, *modifiers, *repeat) {
                         self.restart_blink();
-                        self.send(&ClientMsg::Input(input));
+                        self.press(input);
                     }
                 }
                 egui::Event::PointerButton {
@@ -295,17 +295,52 @@ impl CellixView {
         asked
     }
 
+    /// Explicit assignments take precedence over Desktop's own defaults
+    /// while this editor has focus. A recorder takes even reserved keys.
+    pub(crate) fn claims(&self, event: &egui::Event) -> bool {
+        let egui::Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            ..
+        } = event
+        else {
+            return false;
+        };
+        self.claims_key(*key, *modifiers)
+    }
+
+    pub(crate) fn claims_key(&self, key: egui::Key, modifiers: egui::Modifiers) -> bool {
+        self.recording_shortcut
+            || (self.shortcut_actions
+                && matches!(key_input(key,modifiers,false),
+            Some(Input::Key{key,mods,..}) if self.bindings.custom(cellix_wire::key_event(key,mods))))
+    }
+
+    fn press(&mut self, input: Input) {
+        if self.shortcut_actions
+            && let Input::Key { key, mods, .. } = &input
+            && let Some(name) = self.bindings.action(cellix_wire::key_event(*key, *mods))
+        {
+            self.send(&ClientMsg::Command(cellix_wire::WireCommand::Shortcut(
+                name.into(),
+            )));
+        } else {
+            self.send(&ClientMsg::Input(input));
+        }
+    }
+
     /// Command and a letter, which the server takes as Ctrl and the letter: Copy and Cut,
     /// which egui hands over as events of their own.
     pub(crate) fn shortcut(&mut self, letter: char) {
-        self.send(&ClientMsg::Input(Input::Key {
+        self.press(Input::Key {
             key: Key::Char(letter),
             mods: Mods {
                 cmd: true,
                 ..Mods::default()
             },
             repeat: false,
-        }));
+        });
     }
 }
 
@@ -524,6 +559,48 @@ mod tests {
                     mods: Mods::default()
                 })
             );
+        }
+        // The same key becomes a named action once the editor has the
+        // keyboard, and goes back to a raw key inside a running program.
+        view.set_keyboard(&cellix_wire::Keyboard {
+            mac: true,
+            keybindings: [("Preferences: Open Settings".into(), vec!["Cmd+J".into()])].into(),
+            ..Default::default()
+        });
+        assert!(matches!(
+            next(),
+            ClientMsg::Command(cellix_wire::WireCommand::Keyboard(_))
+        ));
+        for shortcut_actions in [true, false] {
+            (&server)
+                .write_all(&fake::bytes(&[cellix_wire::ServerMsg::View(
+                    cellix_wire::ViewFacts {
+                        shortcut_actions,
+                        ..Default::default()
+                    },
+                )]))
+                .unwrap();
+            fake::until(&mut view, &ctx, |v, _| {
+                v.shortcut_actions == shortcut_actions
+            });
+            send(&mut view, &key, true);
+            assert_eq!(view.claims(&key), shortcut_actions);
+            if shortcut_actions {
+                assert_eq!(
+                    next(),
+                    ClientMsg::Command(cellix_wire::WireCommand::Shortcut(
+                        "Preferences: Open Settings".into()
+                    ))
+                );
+            } else {
+                assert!(matches!(
+                    next(),
+                    ClientMsg::Input(Input::Key {
+                        key: Key::Char('j'),
+                        ..
+                    })
+                ));
+            }
         }
         for minor in [4, 3] {
             view.welcome.as_mut().unwrap().minor = minor;

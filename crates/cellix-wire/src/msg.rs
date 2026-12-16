@@ -119,6 +119,18 @@ pub enum Link {
     Unknown,
 }
 
+/// Keyboard supplied at attach. Only the converted bindings travel, never
+/// a client's VS Code files or the path to its home directory. (1.9)
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keyboard {
+    pub keybindings: std::collections::HashMap<String, Vec<String>>,
+    pub keymap: Option<String>,
+    pub vscode_imported: Option<bool>,
+    pub vscode_found: bool,
+    pub mac: bool,
+}
+
 /// A client's display: what the server lays its view out for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Display {
@@ -137,6 +149,8 @@ pub struct Display {
     pub interface_size: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_blink: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<Keyboard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +181,7 @@ impl Default for Display {
             interface_size: 100,
             smooth: None,
             cursor_blink: None,
+            keyboard: None,
             motion: None,
             font: None,
             rows_tall: 1.0,
@@ -424,6 +439,12 @@ pub enum WireCommand {
     KeepKeysInFile,
     /// Open a particular Settings scope, even when Settings is already visible. (1.8)
     OpenSettings(SettingsScope),
+    /// A named action resolved by the window. (1.9)
+    Shortcut(String),
+    /// Another tab in this client changed its keyboard. (1.9)
+    Keyboard(Keyboard),
+    /// Only preferences Cellix recognizes, converted on the client. (1.9)
+    Imported(Option<String>),
     #[serde(other)]
     Unknown,
 }
@@ -589,6 +610,12 @@ pub struct StatusItems {
 /// around the frame. Sent just before the frame it goes with, and only when it changed. (1.1)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewFacts {
+    /// The editor can take named shortcuts. A program or prompt needs keys.
+    #[serde(default)]
+    pub shortcut_actions: bool,
+    /// Capture even shortcuts normally reserved by the client.
+    #[serde(default)]
+    pub recording_shortcut: bool,
     /// The range of the frame's paint that is the status bar's.
     #[serde(default)]
     pub status_paint: (u32, u32),
@@ -617,6 +644,10 @@ pub struct ViewFacts {
 /// A display setting changed in the workspace, for the client to act on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DisplayChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<Keyboard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_vscode: Option<bool>,
     pub smooth: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<bool>,
@@ -677,4 +708,43 @@ pub enum ServerMsg {
     },
     #[serde(other)]
     Unknown,
+}
+
+fn key(key: Key) -> cellix_input::Key {
+    match key {
+        Key::Char(c) => cellix_input::Key::Char(c),
+        Key::Enter => cellix_input::Key::Enter,
+        Key::Tab => cellix_input::Key::Tab,
+        Key::BackTab => cellix_input::Key::BackTab,
+        Key::Backspace => cellix_input::Key::Backspace,
+        Key::Delete => cellix_input::Key::Delete,
+        Key::Esc => cellix_input::Key::Esc,
+        Key::Left => cellix_input::Key::Left,
+        Key::Right => cellix_input::Key::Right,
+        Key::Up => cellix_input::Key::Up,
+        Key::Down => cellix_input::Key::Down,
+        Key::Home => cellix_input::Key::Home,
+        Key::End => cellix_input::Key::End,
+        Key::PageUp => cellix_input::Key::PageUp,
+        Key::PageDown => cellix_input::Key::PageDown,
+        Key::F(n) => cellix_input::Key::F(n),
+    }
+}
+
+/// Interpret Command the same way before client shortcut lookup and
+/// when handling a contextual key on the server.
+pub fn key_event(k: Key, mods: Mods) -> cellix_input::KeyEvent {
+    let press = cellix_input::KeyEvent {
+        key: key(k),
+        mods: cellix_input::Mods {
+            ctrl: mods.ctrl,
+            alt: mods.alt,
+            shift: mods.shift,
+        },
+    };
+    if mods.cmd {
+        press.with_command()
+    } else {
+        press
+    }
 }

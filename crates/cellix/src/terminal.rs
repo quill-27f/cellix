@@ -1508,6 +1508,7 @@ impl Display {
             interface_size: self.size,
             smooth: None,
             cursor_blink: None,
+            keyboard: None,
             motion: None,
             font: Some(self.font.clone()),
             rows_tall,
@@ -2303,16 +2304,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 backend = display.backend();
                 let measure = display.measure();
                 look.borrow_mut().measure = measure.clone();
-                let wire = display.wire(spaces.size(), wheel_lines);
+                let wire = display.wire(display.grid_size(lines), wheel_lines);
                 look.borrow_mut().wire = wire.clone();
-                for workspace in &mut spaces.list {
-                    workspace.space.set_measure(measure.clone());
-                    workspace.space.set_display(&wire);
-                }
-                let now = display.grid_size(lines);
-                if now != spaces.size() {
-                    spaces.handle(Event::Resize(now.0, now.1));
-                }
+                spaces.resize_display(measure, wire);
                 backend.invalidate();
                 shown = None;
                 redraw = true;

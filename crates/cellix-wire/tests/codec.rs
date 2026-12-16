@@ -31,6 +31,10 @@ fn hello() -> Hello {
             interface_size: 110,
             smooth: Some(true),
             cursor_blink: Some(false),
+            keyboard: Some(cellix_wire::Keyboard {
+                mac: true,
+                ..Default::default()
+            }),
             motion: Some(false),
             font: Some(Default::default()),
             rows_tall: 1.5,
@@ -136,6 +140,9 @@ fn client_messages() -> Vec<ClientMsg> {
             front: true,
         }),
         ClientMsg::Command(WireCommand::ShowCompass(true)),
+        ClientMsg::Command(WireCommand::Shortcut("Edit: Copy".into())),
+        ClientMsg::Command(WireCommand::Keyboard(Default::default())),
+        ClientMsg::Command(WireCommand::Imported(None)),
         ClientMsg::Command(WireCommand::OpenSettings(
             cellix_wire::SettingsScope::Machine,
         )),
@@ -239,9 +246,13 @@ fn server_messages() -> Vec<ServerMsg> {
             rows_tall: Some(1.25),
             interface_size: None,
             open_settings: Some(true),
+            keyboard: Some(Default::default()),
+            import_vscode: Some(true),
             font: Some(Default::default()),
         }),
         ServerMsg::View(ViewFacts {
+            shortcut_actions: true,
+            recording_shortcut: false,
             status_paint: (10, 24),
             status_items: StatusItems {
                 workspaces: Some((0, 30)),

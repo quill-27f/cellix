@@ -816,18 +816,21 @@ impl Desktop {
         );
         draw(ui, r.left_center() + vec2(16., 0.), Icon::Search, muted);
         caption(ui, r, vec2(32., 0.), "Quick search", 13., muted);
-        let keys = if ui.ctx().os().is_mac() {
-            "⌘ K"
-        } else {
-            "Ctrl Shift K"
-        };
-        ui.painter().text(
-            r.right_center() - vec2(10., 0.),
-            Align2::RIGHT_CENTER,
-            keys,
-            FontId::proportional(11.),
-            muted,
-        );
+        let mac = ui.ctx().os().is_mac();
+        let claimed = self.page == Page::Session
+            && self
+                .tabs
+                .get_mut(self.current)
+                .is_some_and(|t| t.active().claims_search_key(mac));
+        if !claimed {
+            ui.painter().text(
+                r.right_center() - vec2(10., 0.),
+                Align2::RIGHT_CENTER,
+                if mac { "⌘ K" } else { "Ctrl Shift K" },
+                FontId::proportional(11.),
+                muted,
+            );
+        }
         if response.clicked() {
             self.search_workspaces();
         }

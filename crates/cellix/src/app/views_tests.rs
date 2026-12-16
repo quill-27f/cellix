@@ -476,3 +476,102 @@ fn output_visible_in_only_the_other_window_is_foreground_output() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn shortcuts_and_editing_mode_follow_the_client_across_a_shared_workspace() {
+    let (_dir, mut app) = project(6);
+    let first = attach(&mut app, (130, 45));
+    let second = attach(&mut app, (130, 45));
+    let bind = "Preferences: Open Settings";
+    let chord = |n| KeyEvent::plain(Key::F(n));
+    for (id, number) in [(first, 7), (second, 8)] {
+        app.with_view(id, |app| {
+            assert_eq!(app.set_keys(bind, Some(format!("F{number}"))), "");
+        });
+    }
+    for (id, number) in [(first, 7), (second, 8)] {
+        key(&mut app, id, Key::F(number));
+        let text = draw(&mut app, id).text();
+        assert!(
+            text.contains("This window"),
+            "F{number} should open Settings here\n{text}"
+        );
+        app.with_view(id, |app| {
+            assert_ne!(
+                app.command_for(chord(15 - number)),
+                Some(Command::OpenSettings)
+            );
+            assert_eq!(app.command_for(chord(number)), Some(Command::OpenSettings));
+            if id == first {
+                app.use_control(crate::settings_page::Control::Keymap("vim"));
+            } else {
+                assert!(app.vim.is_none());
+            }
+        });
+    }
+    app.with_view(first, |app| assert!(app.vim.is_some()));
+}
+
+#[test]
+fn vscode_import_and_recorded_bindings_return_to_the_requesting_window_only() {
+    let (dir, mut app) = project(6);
+    let server = dir.path().join("server.json");
+    app.settings_file = Some(server.clone());
+    let attach = |app: &mut App, mac| {
+        app.add_view(&cellix_wire::Display {
+            cols: 130,
+            rows: 45,
+            keyboard: Some(cellix_wire::Keyboard {
+                mac,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+    let mac = attach(&mut app, true);
+    let term = attach(&mut app, false);
+    app.with_view(mac, |app| app.import_vscode());
+    assert_eq!(app.take_outgoing(mac).display.import_vscode, Some(true));
+    assert_eq!(app.take_outgoing(term).display.import_vscode, None);
+    let name = "Preferences: Open Settings";
+    let import = serde_json::json!({
+        "keybindings": { (name): ["Ctrl+K"] },
+        "settings": { "agents": {"unsafe":"test"}, "cursor_blink":false },
+        "left": 0
+    });
+    app.with_view(mac, |app| {
+        app.client_import(Some(import.to_string()));
+        assert_eq!(
+            app.shortcuts()
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap()
+                .keys,
+            ["Cmd+K"]
+        );
+        app.shortcut(name);
+    });
+    assert!(draw(&mut app, mac).text().contains("This window"));
+    let keys = app.take_outgoing(mac).display.keyboard.unwrap();
+    assert_eq!(keys.keybindings[name], ["Ctrl+K"]);
+    assert_eq!(keys.vscode_imported, Some(true));
+    app.with_view(term, |app| {
+        assert_ne!(
+            app.command_for(KeyEvent::ctrl('k')),
+            Some(Command::OpenSettings)
+        );
+        assert_eq!(app.settings.vscode_imported, None);
+        assert!(app.set_keys(name, Some("F7".into())).is_empty());
+    });
+    assert_eq!(
+        app.take_outgoing(term)
+            .display
+            .keyboard
+            .unwrap()
+            .keybindings[name],
+        ["F7"]
+    );
+    assert!(app.take_outgoing(mac).display.keyboard.is_none());
+    assert!(!server.exists());
+    assert!(!dir.path().join(".cellix/settings.json").exists());
+}

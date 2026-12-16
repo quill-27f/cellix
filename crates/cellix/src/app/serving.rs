@@ -18,6 +18,21 @@ impl App {
             .find(|row| self.layout_session_active(&row.session))
             .map(|row| row.session);
         cellix_wire::ViewFacts {
+            recording_shortcut: self
+                .settings_page
+                .as_ref()
+                .is_some_and(|page| page.recording.is_some()),
+            shortcut_actions: self.view.client_keyboard
+                && self.nothing_over()
+                && !self.pane_has_keyboard()
+                && self
+                    .settings_page
+                    .as_ref()
+                    .is_none_or(|page| page.recording.is_none())
+                && self.asking.is_none()
+                && self.search.focus.is_none()
+                && self.vim.is_none()
+                && self.neovim.is_none(),
             status_paint: (start as u32, end as u32),
             status_items: cellix_wire::StatusItems {
                 workspaces: self.status_workspaces(),
@@ -65,6 +80,8 @@ impl App {
     pub(crate) fn display_settings(&self) -> cellix_wire::DisplayChange {
         cellix_wire::DisplayChange {
             open_settings: None,
+            keyboard: None,
+            import_vscode: None,
             smooth: Some(self.settings.smooth_scroll != Some(false)),
             motion: Some(self.settings.motion != Some(false)),
             font: Some(self.settings.code_font()),

@@ -533,6 +533,9 @@ impl Desktop {
                     return;
                 }
             };
+            if self.library.keyboard == self.saved.keyboard {
+                self.library.keyboard = latest.keyboard;
+            }
             self.library.tabs = latest.tabs;
             self.library.selected = latest.selected;
             self.library.split = latest.split;
@@ -856,6 +859,14 @@ impl Desktop {
         if matches!(self.page, Page::Close | Page::Diagnostics) {
             return;
         }
+        if self.page == Page::Session
+            && self
+                .tabs
+                .get_mut(self.current)
+                .is_some_and(|t| t.active().claims_shortcut(ctx))
+        {
+            return;
+        }
         if key(desktop, Key::K) {
             self.search_workspaces();
             return;
@@ -1175,6 +1186,7 @@ impl eframe::App for Desktop {
                 shell.configure(&self.library);
             }
             tab.tick(ctx);
+            tab.client.update_keyboard(&mut self.library);
         }
         self.reopen_ended();
         self.accept_guest_folders();

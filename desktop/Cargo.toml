@@ -34,6 +34,8 @@ png = "0.18"
 # Cellix's grid and the protocol it comes over: Desktop draws a workspace's grid itself, with
 # the rasterizer and fonts the server measured with.
 cellix-render = { path = "../crates/cellix-render", features = ["serde"] }
+cellix-components = { path = "../crates/cellix-components" }
+cellix-input = { path = "../crates/cellix-input" }
 cellix-wire = { path = "../crates/cellix-wire" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

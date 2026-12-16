@@ -4250,8 +4250,10 @@ impl App {
             self.agents.look_for_agents(added, disabled, &path);
             // And whether a harness is approved, for its step to show as done.
             self.refresh_roles();
-            self.vscode_found = crate::settings::home()
-                .is_some_and(|home| crate::vscode_import::find(&home).is_some());
+            if !self.view.client_keyboard {
+                self.vscode_found = crate::settings::home()
+                    .is_some_and(|home| crate::vscode_import::find(&home).is_some());
+            }
         }
         self.poll_transfer();
         let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
@@ -6237,6 +6239,16 @@ impl App {
     }
 
     pub fn handle(&mut self, event: Event) {
+        self.handle_input(event, None);
+    }
+
+    pub(crate) fn shortcut(&mut self, name: &str) {
+        if let Some((action, key)) = self.workflow.keys.resolve(name) {
+            self.handle_input(Event::Key(key), Some(action));
+        }
+    }
+
+    fn handle_input(&mut self, event: Event, action: Option<Command>) {
         self.blink_on(&event);
         if self.desktop_page_input(&event) {
             return;
@@ -6334,7 +6346,7 @@ impl App {
                 if self.workflow.keys.command(key) != Some(Command::Copy) {
                     self.view.card_selection = None;
                 }
-                self.key(key);
+                self.key(key, action);
             }
             Event::Mouse(mouse) => {
                 self.mouse(mouse);
@@ -7293,7 +7305,7 @@ impl App {
         self.clipboard.clone_from(&text);
         self.view.outgoing_clipboard = Some(text);
         if command == Some(Command::Cut) {
-            self.key(KeyEvent::plain(Key::Delete));
+            self.key(KeyEvent::plain(Key::Delete), None);
         }
         true
     }
@@ -7806,7 +7818,7 @@ impl App {
     /// What the two buttons by a file's selection say: what each does and, in brackets, the
     /// keys that do the same, as they're set now.
     fn selection_labels(&self) -> (String, String) {
-        let keys = crate::keys::shortcuts(&self.settings.keybindings);
+        let keys = self.shortcuts();
         let named = |name: &str, command: Command| {
             let key = keys
                 .iter()
@@ -9029,7 +9041,10 @@ impl App {
         self.dock.draft = Some(draft);
     }
 
-    fn key(&mut self, key: KeyEvent) {
+    fn key(&mut self, key: KeyEvent, action: Option<Command>) {
+        if self.recording_keys(key) {
+            return;
+        }
         if key.key == Key::Esc
             && (self.offering_browser()
                 || self
@@ -9048,6 +9063,7 @@ impl App {
             && !key.mods.alt
             && !key.mods.shift
             && key.key == Key::Char(',')
+            && !self.workflow.keys.custom(key)
         {
             if self.nothing_over() {
                 self.run(Command::OpenSettings);
@@ -9196,9 +9212,6 @@ impl App {
                 return;
             }
         }
-        if self.recording_keys(key) {
-            return;
-        }
         // These two work from anywhere, even with a palette or prompt open. But in a box being
         // written in, Ctrl+W takes the word before the caret, as it does in a shell and in a
         // comment, and leaves the tab under the box be.
@@ -9263,7 +9276,7 @@ impl App {
                 VimAction::Passthrough => {}
             }
         }
-        if let Some(command) = self.workflow.keys.command(key) {
+        if let Some(command) = action.or_else(|| self.workflow.keys.command(key)) {
             let open = self.view.suggest.is_some();
             self.run(command);
             match command {
@@ -11159,7 +11172,7 @@ impl App {
                 .skip(3)
                 .map(|(i, name)| Item::SavedLayout(format!("Layout: {name}"), i)),
         );
-        let keys = crate::keys::shortcuts(&self.settings.keybindings);
+        let keys = self.shortcuts();
         self.view.overlay = Overlay::Palette(Palette::new(items).with_keys(&keys));
     }
 
@@ -22978,6 +22991,15 @@ impl App {
         self.match_terminal_background(background);
     }
 
+    fn store_keyboard(&mut self, key: &str, value: serde_json::Value) -> String {
+        if self.view.client_keyboard {
+            self.view.keyboard_changed = true;
+            String::new()
+        } else {
+            self.store_setting(key, value)
+        }
+    }
+
     fn store_setting(&self, key: &str, value: serde_json::Value) -> String {
         let Some(user) = &self.settings_file else {
             return if cfg!(test) {
@@ -23238,7 +23260,7 @@ impl App {
                     note = "Neovim wasn't found, so the keymap stayed as it was".to_string();
                 } else {
                     self.settings.keymap = Some(name.to_string());
-                    note = self.store_setting("keymap", name.into());
+                    note = self.store_keyboard("keymap", name.into());
                 }
             }
             Control::ClaudeCode => {
@@ -24402,7 +24424,14 @@ impl App {
             let theme = &side;
             match self.view.sidebar_view {
                 SidebarView::Explorer => {
-                    let header = (name.as_str(), self.branch.as_deref());
+                    let new_keys = if self.explorer.entries.is_empty() {
+                        self.workflow
+                            .keys
+                            .hint(Command::NewDocument, "Ctrl+N", self.view.mac_keys)
+                    } else {
+                        None
+                    };
+                    let header = (name.as_str(), self.branch.as_deref(), new_keys.as_deref());
                     let measure = &*self.view.measure;
                     let (tree, below) = self.timeline.split(area);
                     self.explorer
@@ -28376,7 +28405,7 @@ impl App {
         let mut rows = vec![
             ("Open a File", Some("Ctrl+P"), Command::QuickOpen),
             ("Open Folder…", None, Command::OpenWorkspace),
-            ("New Document", None, Command::NewDocument),
+            ("New Document", Some("Ctrl+N"), Command::NewDocument),
         ];
         if !has_agent {
             rows.push(("Start an Agent", None, Command::ShowAgents));
@@ -28644,11 +28673,14 @@ impl App {
                 grid.panel(wash, 16, Some(theme.row_hover), None);
             }
         };
-        for (line, name, keys, _) in self.welcome_rows() {
+        for (line, name, keys, command) in self.welcome_rows() {
             wash(grid, (area.x, area.right()), line);
             grid.label_at(x as f32, x, line, name, link, area.right(), 95);
-            if let Some(keys) = keys {
-                grid.label_right(area.right(), line, keys, quiet, 90);
+            if let Some(keys) =
+                keys.and_then(|k| self.workflow.keys.hint(command, k, self.view.mac_keys))
+                && name.len() + keys.len() + 2 <= usize::from(area.w)
+            {
+                grid.label_right(area.right(), line, &keys, quiet, 90);
             }
         }
         let walk = self.welcome_walk();
@@ -28686,8 +28718,13 @@ impl App {
             let style = if row.done || guide { quiet } else { link };
             let words = &row.words;
             grid.label_at(words_at as f32, words_at, row.y, words, style, right, 95);
-            if let Some(keys) = row.keys {
-                grid.label_right(right, row.y, keys, quiet, 90);
+            if let Some(keys) = row.keys.and_then(|k| {
+                self.workflow
+                    .keys
+                    .hint(Command::AddComment, k, self.view.mac_keys)
+            }) && words.len() + keys.len() + 2 <= usize::from(right.saturating_sub(words_at))
+            {
+                grid.label_right(right, row.y, &keys, quiet, 90);
             }
         }
     }
@@ -28750,6 +28787,7 @@ impl App {
         let browser = self
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty());
+        let hints;
         let left = if let Some(landing) = &landing {
             landing.as_str()
         } else if !self.neovim_line.is_empty() {
@@ -28768,13 +28806,29 @@ impl App {
             proposed.as_str()
         } else if self.editors.is_empty() && self.review.is_none() {
             // Hints only help a window with nothing in it yet.
-            if self.compact() {
-                "Ctrl+P open"
+            let count = if self.compact() {
+                1
             } else if self.view.desktop {
-                "Ctrl+P open  Ctrl+G review"
+                2
             } else {
-                "Ctrl+P open  Ctrl+G review  Ctrl+Q quit"
-            }
+                3
+            };
+            hints = [
+                (Command::QuickOpen, "Ctrl+P", "open"),
+                (Command::OpenDiff, "Ctrl+G", "review"),
+                (Command::Quit, "Ctrl+Q", "quit"),
+            ]
+            .into_iter()
+            .take(count)
+            .filter_map(|(command, default, verb)| {
+                self.workflow
+                    .keys
+                    .hint(command, default, self.view.mac_keys)
+                    .map(|key| format!("{key} {verb}"))
+            })
+            .collect::<Vec<_>>()
+            .join("  ");
+            &hints
         } else {
             reviewing.as_str()
         };
@@ -29615,11 +29669,22 @@ impl App {
     /// column a letter, "rust-analyzer: fetching" left "Spaces: 4" no room with 600 px of the
     /// bar free (0.11.0's release check, P9 and R6).
     pub(crate) fn status_span(&self, words: &str) -> u16 {
-        if self.view.measure.in_cells() {
+        Self::measured_status_span(self.view.measure.as_ref(), words)
+    }
+
+    fn measured_status_span(measure: &dyn Measure, words: &str) -> u16 {
+        if measure.in_cells() {
             words.chars().count() as u16
         } else {
-            self.view.measure.width(words, STATUS_FONT).ceil() as u16
+            measure.width(words, STATUS_FONT).ceil() as u16
         }
+    }
+
+    /// The part of the shared row that must be measured again when the
+    /// terminal changes its font, before the next server frame can arrive.
+    pub(crate) fn status_text_room(measure: &dyn Measure) -> u16 {
+        Self::measured_status_span(measure, FULL_WAIT)
+            + Self::measured_status_span(measure, FULL_DETAILS)
     }
 
     /// The columns the status bar needs on a row it shares with the workspaces, measured as
@@ -29629,7 +29694,7 @@ impl App {
     /// figure after them. The machine's name and the button that quits are the bar's to count.
     pub(crate) fn status_full_room(&self) -> u16 {
         let branch = 1 + 2 + 4 + 1 + 1;
-        let wait = self.status_span(FULL_WAIT) + WAIT_ROOM;
+        let text = Self::status_text_room(self.view.measure.as_ref());
         let bell = 1 + BELL_WIDTH + 2;
         // Settings, after the bell.
         let settings = self.status_settings().map_or(0, |(at, end)| end - at + 1);
@@ -29638,7 +29703,7 @@ impl App {
         let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
         // And the button that opens the layer on every workspace.
         let workspaces = self.status_workspaces().map_or(0, |(at, end)| end - at + 1);
-        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell + settings + compass + workspaces
+        branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where

@@ -262,3 +262,24 @@ fn an_empty_folders_sidebar_says_what_to_press_next() {
     press(&mut app, 4, y_agent);
     assert!(app.dock.open, "the row starts what it says");
 }
+
+#[test]
+fn the_welcome_page_and_explorer_share_the_windows_custom_shortcuts() {
+    let (_dir, mut app) = empty_app();
+    app.use_keyboard(cellix_wire::Keyboard {
+        mac: true,
+        keybindings: [
+            ("File: New Document".into(), vec!["Ctrl+K".into()]),
+            ("Comments: Add Comment".into(), Vec::new()),
+        ]
+        .into(),
+        ..Default::default()
+    });
+    let text = screen(&app).text();
+    assert_eq!(text.matches("Cmd+K").count(), 2, "{text}");
+    assert!(
+        !text.contains("Ctrl+N") && !text.contains("Alt+C"),
+        "{text}"
+    );
+    assert!(text.contains("Cmd+P"), "{text}");
+}

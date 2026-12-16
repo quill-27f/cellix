@@ -686,6 +686,19 @@ mod tests {
             }
         }
         let mut view = CellixView::new(Some("dark".into()), family.is_some());
+        // The window has VS Code on the Mac. The workspace account has
+        // neither its files nor its bindings.
+        let local = dir.path().join("client");
+        let code = local.join("Library/Application Support/Code/User");
+        std::fs::create_dir_all(&code).unwrap();
+        std::fs::write(
+            code.join("keybindings.json"),
+            r#"[{"key":"cmd+shift+8","command":"workbench.action.openSettings"}]"#,
+        )
+        .unwrap();
+        let profile = local.join("desktop.json");
+        let mut library = cellix_desktop::Library::open(&profile, Some(&local)).unwrap();
+        view.set_keyboard(&library.keyboard);
         if let Some(family) = family {
             let font = cellix_render::CodeFont::new(Some(family), Some(18));
             assert_eq!(font.resolved(), family);
@@ -779,6 +792,56 @@ mod tests {
                 assert!(
                     Instant::now() < until,
                     "hidden workspace not resized: {heard:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            view.focus(true);
+            assert!(view.send(&ClientMsg::Command(WireCommand::Run(
+                "Preferences: Import VS Code Settings and Keybindings".into()
+            ))));
+            while library.keyboard.vscode_imported != Some(true) {
+                let heard = view.poll(&ctx);
+                view.update_keyboard(&mut library);
+                assert!(
+                    Instant::now() < until,
+                    "local import {heard:?} {:?}",
+                    view.grid().map(|g| g.text())
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            library.save(&profile).unwrap();
+            let saved = cellix_desktop::Library::open(&profile, Some(&local)).unwrap();
+            assert_eq!(
+                saved.keyboard.keybindings["Preferences: Open Settings"],
+                ["Ctrl+Shift+8"]
+            );
+            assert!(saved.keyboard.mac);
+            view.events(
+                &[egui::Event::Key {
+                    key: egui::Key::Num8,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers {
+                        mac_cmd: true,
+                        command: true,
+                        shift: true,
+                        ..Default::default()
+                    },
+                }],
+                true,
+                true,
+                (false, egui::Modifiers::NONE),
+            );
+            while !view
+                .grid()
+                .is_some_and(|g| g.text().contains("This window"))
+            {
+                let heard = view.poll(&ctx);
+                assert!(
+                    Instant::now() < until,
+                    "Mac shortcut {heard:?} {:?}",
+                    view.grid().map(|g| g.text())
                 );
                 std::thread::sleep(Duration::from_millis(10));
             }

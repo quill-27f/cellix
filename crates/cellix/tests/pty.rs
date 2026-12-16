@@ -10894,7 +10894,18 @@ fn a_fresh_desktop_start_does_not_claim_a_session_ended() {
 #[test]
 fn pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = project();
+    // A repeatable tile width at the one/two-row threshold. With this
+    // font the available 82.35 columns fall between the old and new
+    // status measures (82 and 83). A random folder name hid the extra resize.
+    let parent = project();
+    let dir = tempfile::Builder::new()
+        .prefix(".tmpiiwwii")
+        .rand_bytes(0)
+        .tempdir_in(parent.path())
+        .unwrap();
+    for file in ["hello.txt", "other.txt"] {
+        std::fs::copy(parent.path().join(file), dir.path().join(file)).unwrap();
+    }
     let scratch = tempfile::tempdir_in("/tmp").unwrap();
     let home = scratch.path();
     let program = r#"#!/usr/bin/env python3
@@ -10985,6 +10996,14 @@ while True: signal.pause()
     );
     for kind in ["shell", "agent"] {
         let log = std::fs::read_to_string(dir.path().join(format!("{kind}.sizes"))).unwrap();
+        // A second SIGWINCH can interrupt the first signal handler.
+        // Every report for the new grid must agree, in either order.
+        let mut reports = log.lines().filter(|line| line.starts_with("interface "));
+        let last = reports.next_back().unwrap();
+        assert!(
+            reports.all(|line| line == last),
+            "{kind} intermediate resize: {log}"
+        );
         let size = |stage: &str| {
             let line = log
                 .lines()

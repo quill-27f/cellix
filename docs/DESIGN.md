@@ -6884,3 +6884,23 @@ document in one tab. Persistent approvals live under the user’s
 workspace. Click the browser status at the foot of the window to cancel
 or take over. Click Site access there to reset permissions or return
 control. The globe still shows and hides the pane.
+
+### A window's keyboard (#104)
+
+Each terminal reads its own settings.json. Desktop takes an initial copy of
+that account's shortcuts, editing mode and VS Code import flag, then saves
+changes in the Desktop profile. Tabs in that client share these preferences.
+A Mac window shows Command even on a Linux workspace. A terminal shows Ctrl.
+The parser, command names and VS Code converter live in cellix-components.
+
+Wire 1.9 adds an optional keyboard to the greeting. A view keeps its bindings,
+pending Vim input and Neovim mirror when another window takes focus. When the
+editor has focus the client resolves primary shortcuts to named actions. A
+program, prompt or recorder receives its keys unchanged. If focus moved while
+an action was travelling, the contextual handlers can take the equivalent
+primary key. Older peers keep their existing key event path.
+
+The client reads its own VS Code folder on request. Only converted preferences
+cross the connection. The workspace accepts a fixed list of editor preferences.
+Cursor blink, editing mode and bindings are saved by the client. A changed
+keyboard goes back only to its window, which can update its other tabs.

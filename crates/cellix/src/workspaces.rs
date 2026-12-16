@@ -443,6 +443,28 @@ impl Workspaces {
         std::mem::take(&mut self.switched)
     }
 
+    /// Send a new font and the grid that fits it together. Sending the
+    /// new cell with the old grid first resized live PTYs twice, and
+    /// measuring the status bar with the old cell could cost another row.
+    pub(crate) fn resize_display(
+        &mut self,
+        measure: Rc<dyn Measure>,
+        mut display: cellix_wire::Display,
+    ) {
+        self.size = (display.cols, display.rows);
+        for workspace in &mut self.list {
+            workspace.space.set_measure(measure.clone());
+        }
+        (display.cols, display.rows) = self.app_size();
+        for workspace in &mut self.list {
+            if let Space::Remote(remote) = &mut workspace.space {
+                remote.set_display(display.clone());
+            }
+        }
+        self.fit();
+        self.share_row();
+    }
+
     /// Gives every app the size it has now. Says whether any changed.
     fn fit(&mut self) -> bool {
         let (width, height) = self.app_size();

@@ -35,10 +35,33 @@ impl Appearance {
     }
 }
 
+/// Bindings, pending Vim commands and the Neovim mirror belong to the
+/// window typing them. Park the parsed map as well as its source so that
+/// switching views for every event never rebuilds it.
+#[derive(Default)]
+struct Keyboard {
+    map: Option<String>,
+    bindings: HashMap<String, Vec<String>>,
+    parsed: crate::keys::Bindings,
+    imported: Option<bool>,
+    found: bool,
+    vim: Option<Vim>,
+    neovim: Option<Neovim>,
+    file: Option<(PathBuf, u64, usize)>,
+    mode: String,
+    line: String,
+}
+
 /// One window's own state. The `App` holds the view it draws and handles for in `App::view`.
 pub struct View {
     // The display.
     appearance: Appearance,
+    keyboard: Keyboard,
+    pub(super) client_keyboard: bool,
+    pub(super) mac_keys: bool,
+    pub(super) keyboard_changed: bool,
+    pub(super) request_import: bool,
+    pub(super) awaiting_import: bool,
     pub(super) open_settings: bool,
     pub(super) program_zoom: u16,
     pub(super) size: (u16, u16),
@@ -244,6 +267,12 @@ impl View {
             terminal_look: (None, None),
             desktop: false,
             appearance: Default::default(),
+            keyboard: Default::default(),
+            client_keyboard: false,
+            mac_keys: false,
+            keyboard_changed: false,
+            request_import: false,
+            awaiting_import: false,
             open_settings: false,
             program_zoom: crate::zoom::NORMAL,
             over_ssh: !cfg!(test) && crate::pane::over_ssh(),
@@ -393,13 +422,40 @@ impl App {
 
     /// A window attached at `size`: a view of its own, arranged as the workspace is now and
     /// drawn steady for a client that keeps its own clock.
+    #[cfg(test)]
     pub(crate) fn add_view_sized(&mut self, size: (u16, u16)) -> ViewId {
+        self.new_view(size, None)
+    }
+
+    fn new_view(&mut self, size: (u16, u16), keyboard: Option<&cellix_wire::Keyboard>) -> ViewId {
         let id = self.views.next;
         self.views.next += 1;
         let mut view = View::new(size, self.view.theme);
         view.measure = self.view.measure.clone();
         let mut settings = self.settings.clone();
         view.appearance.swap(&mut settings, &mut None);
+        // Start at most one editing engine, using the attaching keyboard
+        // even if the last view used Neovim.
+        let mut found = self.vscode_found;
+        if let Some(keys) = keyboard {
+            settings.keybindings.clone_from(&keys.keybindings);
+            settings.keymap.clone_from(&keys.keymap);
+            settings.vscode_imported = keys.vscode_imported;
+            found = keys.vscode_found;
+            view.client_keyboard = true;
+            view.mac_keys = keys.mac;
+        }
+        let (vim, neovim) = keymap_engines(settings.keymap.as_deref());
+        view.keyboard = Keyboard {
+            map: settings.keymap,
+            parsed: crate::keys::Bindings::new(&settings.keybindings),
+            bindings: settings.keybindings,
+            found,
+            imported: settings.vscode_imported,
+            vim,
+            neovim,
+            ..Default::default()
+        };
         view.focus = self.view.focus;
         view.show_sidebar = self.view.show_sidebar;
         view.sidebar_view = self.view.sidebar_view;
@@ -471,11 +527,27 @@ impl App {
         self.enter_view();
     }
 
+    fn swap_keyboard(&mut self) {
+        use std::mem::swap;
+        let parked = &mut self.view.keyboard;
+        swap(&mut parked.map, &mut self.settings.keymap);
+        swap(&mut parked.bindings, &mut self.settings.keybindings);
+        swap(&mut parked.parsed, &mut self.workflow.keys);
+        swap(&mut parked.imported, &mut self.settings.vscode_imported);
+        swap(&mut parked.found, &mut self.vscode_found);
+        swap(&mut parked.vim, &mut self.vim);
+        swap(&mut parked.neovim, &mut self.neovim);
+        swap(&mut parked.file, &mut self.neovim_file);
+        swap(&mut parked.mode, &mut self.neovim_mode);
+        swap(&mut parked.line, &mut self.neovim_line);
+    }
+
     /// What the shared state holds of the view leaving `App::view`.
     fn leave_view(&mut self) {
         self.view
             .appearance
             .swap(&mut self.settings, &mut self.settings_page);
+        self.swap_keyboard();
         self.view.dock_open = self.dock.open;
         self.view.dock_focused = self.dock.focused;
     }
@@ -486,6 +558,7 @@ impl App {
         self.view
             .appearance
             .swap(&mut self.settings, &mut self.settings_page);
+        self.swap_keyboard();
         // Another window may have closed the split this one had the keys in.
         self.view.focus = self.view.focus.min(self.panes.len().saturating_sub(1));
         self.update_settings_client();
@@ -575,6 +648,9 @@ impl App {
             transfer: app.transfer_waiting(),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),
             display: cellix_wire::DisplayChange {
+                keyboard: std::mem::take(&mut app.view.keyboard_changed)
+                    .then(|| app.current_keyboard()),
+                import_vscode: std::mem::take(&mut app.view.request_import).then_some(true),
                 smooth: app.take_smooth_change(),
                 motion: app.view.motion_change.take(),
                 rows_tall: app.take_row_height_change(),
@@ -589,7 +665,7 @@ impl App {
     /// A window attached: it gets a view of its own at its own size, arranged as the
     /// workspace is now.
     pub fn add_view(&mut self, display: &cellix_wire::Display) -> ViewId {
-        let id = self.add_view_sized((display.cols, display.rows));
+        let id = self.new_view((display.cols, display.rows), display.keyboard.as_ref());
         // A terminal opens on the machine that runs its workspace. Read its
         // preferences at attach, even if the last active view was Desktop.
         if display.tier != cellix_wire::Tier::Desktop {
@@ -605,6 +681,35 @@ impl App {
         }
         self.set_display(id, display);
         id
+    }
+
+    fn current_keyboard(&self) -> cellix_wire::Keyboard {
+        cellix_wire::Keyboard {
+            mac: self.view.mac_keys,
+            keybindings: self.settings.keybindings.clone(),
+            keymap: self.settings.keymap.clone(),
+            vscode_found: self.vscode_found,
+            vscode_imported: self.settings.vscode_imported,
+        }
+    }
+
+    pub(crate) fn use_keyboard(&mut self, keys: cellix_wire::Keyboard) {
+        self.view.client_keyboard = true;
+        self.view.mac_keys = keys.mac;
+        self.vscode_found = keys.vscode_found;
+        self.settings.vscode_imported = keys.vscode_imported;
+        if self.settings.keymap != keys.keymap {
+            self.settings.keymap = keys.keymap;
+            (self.vim, self.neovim) = keymap_engines(self.settings.keymap.as_deref());
+            self.neovim_file = None;
+            self.neovim_mode = Default::default();
+            self.neovim_line.clear();
+        }
+        self.settings.keybindings = keys.keybindings;
+        self.workflow.keys = crate::keys::Bindings::new(&self.settings.keybindings);
+        if self.settings_page.is_some() {
+            self.refresh_shortcuts();
+        }
     }
 
     /// The client's display changed: its size, cell, look, link or wheel.

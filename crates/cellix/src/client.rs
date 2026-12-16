@@ -176,11 +176,20 @@ impl Space {
         }
     }
 
-    /// How text is measured in the window now. A remote workspace measures by its display
-    /// (`set_display`), as its server does.
+    /// The window needs the new status width before it can decide how
+    /// many rows to give the workspace. Keep the server's button widths.
     pub fn set_measure(&mut self, measure: Rc<dyn Measure>) {
-        if let Self::Local(app) = self {
-            app.set_measure(measure);
+        match self {
+            Self::Local(app) => app.set_measure(measure),
+            Self::Remote(remote) => {
+                let full = &mut remote.facts.status_items.full;
+                if let Some(buttons) =
+                    full.checked_sub(App::status_text_room(remote.measure.as_ref()))
+                {
+                    *full = buttons.saturating_add(App::status_text_room(measure.as_ref()));
+                }
+                remote.measure = measure;
+            }
         }
     }
 
@@ -188,6 +197,8 @@ impl Space {
     /// cell, row height, interface size and tier. A local `App` takes it as a measure.
     pub fn set_display(&mut self, display: &wire::Display) {
         if let Self::Remote(remote) = self {
+            let mut display = display.clone();
+            (display.cols, display.rows) = remote.size();
             remote.set_display(display);
         }
     }
@@ -1103,16 +1114,25 @@ impl Remote {
         display: wire::Display,
         runtime: Option<&str>,
     ) -> Remote {
-        let mut remote = Remote::over_unsaid(conn, root, display.clone());
+        let mut remote = Remote::over_unsaid(
+            conn,
+            crate::settings::Settings::load(&root),
+            root,
+            display.clone(),
+        );
         remote.runtime = runtime.map(str::to_string);
-        remote.send(hello(display, runtime));
+        remote.send(hello(display, runtime, &remote.settings));
         remote
     }
 
     /// The same, where the hello has been said already.
-    fn over_unsaid(conn: ClientConn, root: PathBuf, display: wire::Display) -> Remote {
+    fn over_unsaid(
+        conn: ClientConn,
+        settings: crate::settings::Settings,
+        root: PathBuf,
+        display: wire::Display,
+    ) -> Remote {
         let measure = measure_for(&display);
-        let settings = crate::settings::Settings::load(&root);
         let keys = crate::keys::Bindings::new(&settings.keybindings);
         let desktop = display.theme.is_some();
         let theme = look(
@@ -1187,9 +1207,10 @@ impl Remote {
     ) -> io::Result<Remote> {
         if let Some(preparing) = preparing {
             let mut said = Vec::new();
-            wire::write(&mut said, &hello(display.clone(), None), false)?;
+            let settings = crate::settings::Settings::load(root);
+            wire::write(&mut said, &hello(display.clone(), None, &settings), false)?;
             if let Some(reached) = preparing.finish(root, &said) {
-                return Self::from_answer(root, display, None, reached);
+                return Self::from_answer(root, display, None, reached, settings);
             }
         }
         Self::connect(root, display, None)
@@ -1204,9 +1225,14 @@ impl Remote {
         runtime: Option<&str>,
     ) -> io::Result<Remote> {
         let mut said = Vec::new();
-        wire::write(&mut said, &hello(display.clone(), runtime), false)?;
+        let settings = crate::settings::Settings::load(root);
+        wire::write(
+            &mut said,
+            &hello(display.clone(), runtime, &settings),
+            false,
+        )?;
         let reached = crate::server::reach(root, &said, runtime)?;
-        Self::from_answer(root, display, runtime, reached)
+        Self::from_answer(root, display, runtime, reached, settings)
     }
 
     #[cfg(unix)]
@@ -1215,6 +1241,7 @@ impl Remote {
         display: &wire::Display,
         runtime: Option<&str>,
         reached: crate::server::Reached,
+        settings: crate::settings::Settings,
     ) -> io::Result<Remote> {
         let reader = reached.socket.try_clone()?;
         let conn: ClientConn = Box::new(wire::Stream::<ClientMsg, ServerMsg>::waking(
@@ -1223,7 +1250,7 @@ impl Remote {
             wire::StreamOptions::default(),
             crate::wake::poke,
         ));
-        let mut remote = Remote::over_unsaid(conn, root.to_path_buf(), display.clone());
+        let mut remote = Remote::over_unsaid(conn, settings, root.to_path_buf(), display.clone());
         remote.runtime = runtime.map(str::to_string);
         remote.take(reached.said);
         Ok(remote)
@@ -1296,12 +1323,21 @@ impl Remote {
         match event {
             // Quit asked here is this window's: with other windows on the workspace it goes
             // alone, and only the last asks what Quit asks of the workspace.
-            Event::Key(key) if self.keys.command(key) == Some(Command::Quit) => {
+            Event::Key(key)
+                if !self.facts.recording_shortcut
+                    && self.keys.command(key) == Some(Command::Quit) =>
+            {
                 self.run(Command::Quit);
             }
             Event::Key(key) => {
                 self.last_press = Some(Instant::now());
                 self.blink.restart();
+                if self.facts.shortcut_actions
+                    && let Some(name) = self.keys.action(key)
+                {
+                    self.send(ClientMsg::Command(wire::WireCommand::Shortcut(name.into())));
+                    return;
+                }
                 self.send(ClientMsg::Input(wire::Input::Key {
                     key: key_out(key.key),
                     mods: wire::Mods {
@@ -1551,7 +1587,7 @@ impl Remote {
     fn reconnect(&mut self, replace: bool) {
         let root = self.root.clone();
         let runtime = self.runtime.clone();
-        let greeting = hello(self.display.clone(), runtime.as_deref());
+        let greeting = hello(self.display.clone(), runtime.as_deref(), &self.settings);
         let (send, receive) = std::sync::mpsc::channel();
         self.connecting = Some(receive);
         self.notice = Some(Notice::Connecting);
@@ -1587,7 +1623,13 @@ impl Remote {
         };
         self.connecting = None;
         let fresh = answer.and_then(|answer| {
-            Self::from_answer(&self.root, &self.display, self.runtime.as_deref(), answer)
+            Self::from_answer(
+                &self.root,
+                &self.display,
+                self.runtime.as_deref(),
+                answer,
+                self.settings.clone(),
+            )
         });
         match fresh {
             Ok(mut fresh) => {
@@ -1723,18 +1765,15 @@ impl Remote {
         std::mem::take(&mut self.changed)
     }
 
-    /// The window's display changed: another cell, row height or interface size, another
-    /// look. The size stays what the window gave this workspace last.
-    fn set_display(&mut self, display: &wire::Display) {
-        let mut display = display.clone();
-        display.cols = self.display.cols;
-        display.rows = self.display.rows;
+    pub(crate) fn set_display(&mut self, display: wire::Display) {
         if display == self.display {
             return;
         }
-        self.measure = measure_for(&display);
         self.display = display.clone();
         self.send(ClientMsg::Resize(display));
+        if self.core.is_some() {
+            self.next = Some(Instant::now());
+        }
     }
 
     fn take(&mut self, msg: ServerMsg) {
@@ -1804,6 +1843,21 @@ impl Remote {
                 }
             }
             ServerMsg::Display(change) => {
+                if let Some(keys) = change.keyboard {
+                    self.save_keyboard(keys);
+                }
+                if change.import_vscode == Some(true) {
+                    let data = crate::settings::home()
+                        .and_then(|h| crate::vscode_import::find(&h))
+                        .map(|p| crate::vscode_import::read_folder(&p))
+                        .and_then(|import| {
+                            if let Some(value) = import.settings.get("cursor_blink") {
+                                self.save_window_setting("cursor_blink", value.clone());
+                            }
+                            serde_json::to_string(&import).ok()
+                        });
+                    self.send(ClientMsg::Command(wire::WireCommand::Imported(data)));
+                }
                 if change.open_settings == Some(true) {
                     self.change.open_settings = Some(true);
                 }
@@ -1836,6 +1890,37 @@ impl Remote {
             | ServerMsg::Title(_)
             | ServerMsg::Said(_)
             | ServerMsg::Unknown => {}
+        }
+    }
+
+    fn save_window_setting(&mut self, name: &str, value: serde_json::Value) {
+        #[cfg(test)]
+        if crate::settings::TEST_HOME.with(|h| h.borrow().is_none()) {
+            return;
+        }
+        if let Some(path) = crate::settings::Settings::user_file()
+            && let Err(error) =
+                crate::settings::Settings::store_scoped(&path, &self.root, name, value)
+        {
+            self.send(ClientMsg::Command(wire::WireCommand::Say(format!(
+                "Couldn't save: {error}"
+            ))));
+        }
+    }
+
+    fn save_keyboard(&mut self, keys: wire::Keyboard) {
+        if self.settings.keybindings != keys.keybindings {
+            self.keys = crate::keys::Bindings::new(&keys.keybindings);
+            self.save_window_setting("keybindings", serde_json::json!(keys.keybindings));
+            self.settings.keybindings = keys.keybindings;
+        }
+        if self.settings.keymap != keys.keymap {
+            self.save_window_setting("keymap", keys.keymap.clone().into());
+            self.settings.keymap = keys.keymap;
+        }
+        if self.settings.vscode_imported != keys.vscode_imported {
+            self.save_window_setting("vscode_imported", keys.vscode_imported.into());
+            self.settings.vscode_imported = keys.vscode_imported;
         }
     }
 
@@ -2172,7 +2257,19 @@ impl Remote {
 }
 
 /// What a terminal client says first.
-fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
+fn hello(
+    mut display: wire::Display,
+    runtime: Option<&str>,
+    settings: &crate::settings::Settings,
+) -> ClientMsg {
+    display.keyboard = Some(wire::Keyboard {
+        keybindings: settings.keybindings.clone(),
+        keymap: settings.keymap.clone(),
+        vscode_imported: settings.vscode_imported,
+        vscode_found: crate::settings::home()
+            .is_some_and(|h| crate::vscode_import::find(&h).is_some()),
+        mac: false,
+    });
     // Only the embedded Desktop terminal hands over its picture on request.
     // Other terminals still offer pictures in response to a paste.
     let clipboard_read = display.tier == wire::Tier::Desktop;
@@ -2423,6 +2520,58 @@ mod tests {
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         assert!(!space.poll());
         (dir, server, space)
+    }
+
+    #[test]
+    fn terminal_shortcuts_are_actions_only_in_the_editor_and_save_on_the_client() {
+        let home = tempfile::tempdir().unwrap();
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = Some(home.path().to_path_buf()));
+        let (dir, mut server, mut window) = terminal_link();
+        let name = "Preferences: Open Settings";
+        let keys = wire::Keyboard {
+            keybindings: [(name.to_owned(), vec!["Ctrl+K".into()])].into(),
+            ..Default::default()
+        };
+        server
+            .send(&ServerMsg::Display(wire::DisplayChange {
+                keyboard: Some(keys.clone()),
+                ..Default::default()
+            }))
+            .unwrap();
+        for shortcut_actions in [true, false] {
+            server
+                .send(&ServerMsg::View(wire::ViewFacts {
+                    shortcut_actions,
+                    ..Default::default()
+                }))
+                .unwrap();
+            window.poll();
+            let key = KeyEvent::ctrl('k');
+            assert_eq!(window.command_for(key), Some(Command::OpenSettings));
+            window.handle(Event::Key(key));
+            let message = server.try_recv().unwrap();
+            if shortcut_actions {
+                assert_eq!(
+                    message,
+                    ClientMsg::Command(wire::WireCommand::Shortcut(name.into()))
+                );
+            } else {
+                assert!(matches!(
+                    message,
+                    ClientMsg::Input(wire::Input::Key {
+                        key: wire::Key::Char('k'),
+                        ..
+                    })
+                ));
+            }
+        }
+        let stored = crate::settings::Settings::load_with(
+            Some(&home.path().join(".config/cellix/settings.json")),
+            dir.path(),
+        );
+        assert_eq!(stored.keybindings, keys.keybindings);
+        assert!(!dir.path().join(".cellix/settings.json").exists());
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = None);
     }
 
     #[test]

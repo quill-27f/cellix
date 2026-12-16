@@ -10,8 +10,7 @@ use crate::theme::Theme;
 const HEADER_ROWS: u16 = 1;
 const BRANCH_SIZE: u8 = 90;
 /// What an empty folder offers under its name: what to press next, each a row that does it.
-pub const EMPTY_ACTIONS: [(&str, Option<&str>); 2] =
-    [("New Document", Some("Ctrl+N")), ("Start an Agent", None)];
+const EMPTY_ACTIONS: [&str; 2] = ["New Document", "Start an Agent"];
 
 /// The file tree sidebar.
 #[derive(Default)]
@@ -137,7 +136,14 @@ impl Explorer {
     }
 
     /// A folder with nothing in it says so, and offers what to press next.
-    fn draw_empty(&self, grid: &mut Grid, area: Rect, hover: Option<(u16, u16)>, theme: &Theme) {
+    fn draw_empty(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        hover: Option<(u16, u16)>,
+        theme: &Theme,
+        new_keys: Option<&str>,
+    ) {
         let quiet = Style {
             fg: theme.status.fg,
             ..theme.sidebar
@@ -157,7 +163,7 @@ impl Explorer {
             area.right(),
             95,
         );
-        for (i, (name, keys)) in EMPTY_ACTIONS.iter().enumerate() {
+        for (i, name) in EMPTY_ACTIONS.iter().enumerate() {
             let y = first + 2 + i as u16;
             if y >= area.bottom() {
                 break;
@@ -172,7 +178,10 @@ impl Explorer {
                 );
             }
             grid.label_at(x as f32, x, y, name, link, area.right(), 95);
-            if let Some(keys) = keys {
+            if i == 0
+                && let Some(keys) = new_keys
+                && name.len() + keys.len() + 5 <= usize::from(area.w)
+            {
                 grid.label_right(area.right().saturating_sub(1), y, keys, quiet, 90);
             }
         }
@@ -197,7 +206,7 @@ impl Explorer {
         &self,
         grid: &mut Grid,
         area: Rect,
-        (root_name, branch): (&str, Option<&str>),
+        (root_name, branch, new_keys): (&str, Option<&str>, Option<&str>),
         measure: &dyn Measure,
         hover: Option<(u16, u16)>,
         theme: &Theme,
@@ -243,7 +252,7 @@ impl Explorer {
             });
         }
         if self.entries.is_empty() {
-            self.draw_empty(grid, area, hover, theme);
+            self.draw_empty(grid, area, hover, theme, new_keys);
         }
         // The selection's wash, joined across rows chosen side by side, as VS Code's tree
         // joins them, so they read as one block and not a stack of chips. Each row is the

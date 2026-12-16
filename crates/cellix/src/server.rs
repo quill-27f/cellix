@@ -793,6 +793,12 @@ impl Core {
                 self.app.set_branch(&_branch);
             }
             WireCommand::Unpoint => self.app.with_view(view, App::unpoint),
+            WireCommand::Shortcut(name) => {
+                self.clients[index].echo = true;
+                self.app.with_view(view, |app| app.shortcut(&name));
+            }
+            WireCommand::Keyboard(keys) => self.app.with_view(view, |app| app.use_keyboard(keys)),
+            WireCommand::Imported(data) => self.app.with_view(view, |app| app.client_import(data)),
             WireCommand::Run(name) => {
                 if let Some((_, cmd)) = crate::palette::COMMANDS
                     .iter()

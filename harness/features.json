@@ -13418,5 +13418,41 @@
     "title": "Offer discovered runners for addition and only show an enable switch after adding them",
     "test": "discovered_runners_only_gain_a_switch_once_added",
     "passes": true
+  },
+  {
+    "id": "keyboard-per-view",
+    "milestone": 17,
+    "title": "Keep separate shortcuts and editing modes in two windows on one workspace",
+    "test": "shortcuts_and_editing_mode_follow_the_client_across_a_shared_workspace",
+    "passes": true
+  },
+  {
+    "id": "keyboard-import-owner",
+    "milestone": 17,
+    "title": "Apply converted VS Code keys and recorded shortcuts only to the client that requested them",
+    "test": "vscode_import_and_recorded_bindings_return_to_the_requesting_window_only",
+    "passes": true
+  },
+  {
+    "id": "keyboard-terminal-actions",
+    "milestone": 17,
+    "title": "Send editor shortcuts as actions and keep keys intact for programs and prompts",
+    "test": "terminal_shortcuts_are_actions_only_in_the_editor_and_save_on_the_client",
+    "passes": true
+  },
+  {
+    "id": "keyboard-welcome",
+    "milestone": 17,
+    "title": "Show the same shortcuts in Start, the Explorer and the walkthrough",
+    "test": "the_welcome_page_and_explorer_share_the_windows_custom_shortcuts",
+    "passes": true
+  },
+  {
+    "id": "desktop-keyboard-migration",
+    "milestone": 17,
+    "title": "Move keyboard settings into Desktop once, even for an existing profile",
+    "test": "desktop_migrates_local_keys_once_even_after_appearance_was_imported",
+    "passes": true,
+    "where": "desktop"
   }
 ]

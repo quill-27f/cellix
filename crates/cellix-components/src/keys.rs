@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use cellix_input::{Command, Key, KeyEvent, Mods, simple_keymap};
 
-use crate::palette::{COMMANDS, bare, goes_by, keys_of};
+use crate::commands::{COMMANDS, bare, goes_by, keys_of};
 
 /// Commands that have keys but no row in the palette, which the page lists too.
 const KEYS_ONLY: [(&str, Command); 17] = [
@@ -258,12 +258,17 @@ pub struct Bindings {
     bound: HashMap<KeyEvent, Command>,
     /// Commands whose defaults the person replaced.
     replaced: Vec<Command>,
+    primary: HashMap<Command, KeyEvent>,
 }
 
 impl Bindings {
     pub fn new(set: &HashMap<String, Vec<String>>) -> Self {
         let mut bindings = Self::default();
-        for (name, keys) in set {
+        // The client and server have different hash seeds. Pick a stable
+        // winner if two saved entries use the same shortcut.
+        let mut entries: Vec<_> = set.iter().collect();
+        entries.sort_by_key(|(name, _)| *name);
+        for (name, keys) in entries {
             let known = named().chain(DROPPED.iter());
             let Some((_, command)) = known.into_iter().find(|(title, _)| goes_by(title, name))
             else {
@@ -271,10 +276,53 @@ impl Bindings {
             };
             bindings.replaced.push(*command);
             for key in keys.iter().filter_map(|k| parse(k)) {
+                bindings.primary.entry(*command).or_insert(normal(key));
                 bindings.bound.insert(normal(key), *command);
             }
         }
         bindings
+    }
+
+    /// A hint beside an action, omitted when another binding took its key.
+    pub fn hint(&self, command: Command, default: &str, mac: bool) -> Option<String> {
+        let event = if self.replaced.contains(&command) {
+            self.primary(command)?
+        } else {
+            parse(default)?
+        };
+        (self.command(event) == Some(command)).then(|| label(name(event), mac))
+    }
+
+    pub fn custom(&self, event: KeyEvent) -> bool {
+        self.bound.contains_key(&normal(event))
+    }
+
+    /// The client sends an action for a command's primary shortcut. Keep
+    /// aliases and plain typing verbatim so prompts, shell programs and
+    /// shortcut recording receive the exact key that was pressed.
+    pub fn action(&self, event: KeyEvent) -> Option<&'static str> {
+        if !(event.mods.ctrl || event.mods.alt || matches!(event.key, Key::F(_))) {
+            return None;
+        }
+        let cmd = self.command(event)?;
+        if self.primary(cmd)? != event {
+            return None;
+        }
+        named().find(|(_, c)| *c == cmd).map(|(name, _)| *name)
+    }
+
+    fn primary(&self, cmd: Command) -> Option<KeyEvent> {
+        if self.replaced.contains(&cmd) {
+            return self.primary.get(&cmd).copied();
+        }
+        parse(defaults().get(&cmd)?.first()?)
+    }
+
+    /// The focus may have moved while a named action was in flight. Keep
+    /// its equivalent key for the contextual handlers (including a PTY).
+    pub fn resolve(&self, name: &str) -> Option<(Command, KeyEvent)> {
+        let (_, cmd) = named().find(|(title, _)| *title == name)?;
+        Some((*cmd, self.primary(*cmd)?))
     }
 
     /// What a key does: the person's binding first, then the default unless replaced.
@@ -286,6 +334,17 @@ impl Bindings {
         // Keys that edit text aren't on the page, so they can't have been replaced.
         (!self.replaced.contains(&command)).then_some(command)
     }
+}
+
+/// The keyboard of the client decides the modifier on the label.
+pub fn label(key: String, mac: bool) -> String {
+    if mac && let Some(rest) = key.strip_prefix("Ctrl+") {
+        let cmd = format!("Cmd+{rest}");
+        if parse(&cmd) == parse(&key) {
+            return cmd;
+        }
+    }
+    key
 }
 
 /// Every command, with the keys it has now.

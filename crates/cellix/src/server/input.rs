@@ -12,27 +12,6 @@ fn mods(mods: wire::Mods) -> Mods {
     }
 }
 
-fn key(key: wire::Key) -> Key {
-    match key {
-        wire::Key::Char(c) => Key::Char(c),
-        wire::Key::Enter => Key::Enter,
-        wire::Key::Tab => Key::Tab,
-        wire::Key::BackTab => Key::BackTab,
-        wire::Key::Backspace => Key::Backspace,
-        wire::Key::Delete => Key::Delete,
-        wire::Key::Esc => Key::Esc,
-        wire::Key::Left => Key::Left,
-        wire::Key::Right => Key::Right,
-        wire::Key::Up => Key::Up,
-        wire::Key::Down => Key::Down,
-        wire::Key::Home => Key::Home,
-        wire::Key::End => Key::End,
-        wire::Key::PageUp => Key::PageUp,
-        wire::Key::PageDown => Key::PageDown,
-        wire::Key::F(n) => Key::F(n),
-    }
-}
-
 fn mouse_kind(kind: wire::MouseKind) -> MouseKind {
     match kind {
         wire::MouseKind::Left => MouseKind::Left,
@@ -64,13 +43,7 @@ pub fn events(input: wire::Input, size: (u16, u16)) -> Vec<Event> {
     match input {
         wire::Input::Key {
             key: k, mods: m, ..
-        } => {
-            let press = KeyEvent {
-                key: key(k),
-                mods: mods(m),
-            };
-            vec![Event::Key(if m.cmd { press.with_command() } else { press })]
-        }
+        } => vec![Event::Key(wire::key_event(k, m))],
         wire::Input::Text(text) => text
             .chars()
             .filter_map(|c| {

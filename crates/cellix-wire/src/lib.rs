@@ -25,9 +25,9 @@ pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use history::{Decoder, Encoder};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
-    FileItem, Hello, Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pointer,
-    RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier, ViewFacts, Welcome,
-    WireCommand, WorkspaceAsk,
+    FileItem, Hello, Input, Key, Keyboard, Link, Mods, MouseKind, NotifyKind, Paste, Picture,
+    Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier, ViewFacts,
+    Welcome, WireCommand, WorkspaceAsk, key_event,
 };
 pub use summary::{
     AboveTab, AgentRow, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState, StatusRoom,
@@ -38,7 +38,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 8;
+pub const MINOR: u16 = 9;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.

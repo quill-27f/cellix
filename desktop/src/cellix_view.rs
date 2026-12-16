@@ -121,6 +121,12 @@ pub struct CellixView {
     last_area: Option<(Rect, f32, egui::Vec2)>,
     /// The display last sent.
     sent: Option<Display>,
+    keyboard: cellix_wire::Keyboard,
+    bindings: cellix_components::keys::Bindings,
+    shortcut_actions: bool,
+    recording_shortcut: bool,
+    keyboard_changed: bool,
+    import_vscode: bool,
     settings: Settings,
     welcome: Option<Welcome>,
     summary: Option<Summary>,
@@ -155,6 +161,15 @@ impl CellixView {
             layout: None,
             last_area: None,
             sent: None,
+            keyboard: cellix_wire::Keyboard {
+                mac: cfg!(target_os = "macos"),
+                ..Default::default()
+            },
+            bindings: Default::default(),
+            shortcut_actions: false,
+            recording_shortcut: false,
+            keyboard_changed: false,
+            import_vscode: false,
             settings: Settings::default(),
             welcome: None,
             summary: None,
@@ -213,6 +228,7 @@ impl CellixView {
             motion: Some(self.settings.motion),
             smooth: Some(self.settings.smooth),
             cursor_blink: Some(self.settings.cursor_blink),
+            keyboard: None,
             rows_tall: layout.cell.row as f32 / layout.cell.line as f32,
             tier: Tier::Desktop,
             light: Some(self.light),
@@ -235,6 +251,8 @@ impl CellixView {
         self.restart_blink();
         self.link = Some(link);
         self.welcome = None;
+        self.shortcut_actions = false;
+        self.recording_shortcut = false;
         self.stale = true;
         self.summary = None;
         self.pointer = Pointer::Default;
@@ -249,7 +267,10 @@ impl CellixView {
             version: env!("CARGO_PKG_VERSION").into(),
             client: ClientKind::Desktop,
             runtime: identity.map(str::to_owned),
-            display: self.display(),
+            display: Display {
+                keyboard: Some(self.keyboard.clone()),
+                ..self.display()
+            },
             caps: Caps {
                 grid_history: true,
                 regions: true,
@@ -383,10 +404,11 @@ impl CellixView {
                 ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),
                 ServerMsg::Display(change) => self.settle(change),
                 ServerMsg::Bye { reason } => self.heard.push(Heard::Bye(reason)),
-                ServerMsg::View(_)
-                | ServerMsg::Transfer(_)
-                | ServerMsg::Workspace(_)
-                | ServerMsg::Unknown => {}
+                ServerMsg::View(facts) => {
+                    self.shortcut_actions = facts.shortcut_actions;
+                    self.recording_shortcut = facts.recording_shortcut;
+                }
+                ServerMsg::Transfer(_) | ServerMsg::Workspace(_) | ServerMsg::Unknown => {}
             }
         }
         // The last frame taken is acknowledged: the server sends the next as it is then.
@@ -422,6 +444,52 @@ impl CellixView {
     /// settings, or be an older version that broadcasts changes.
     fn settle(&mut self, change: DisplayChange) {
         self.open_settings |= change.open_settings == Some(true);
+        self.import_vscode |= change.import_vscode == Some(true);
+        if let Some(keys) = change.keyboard {
+            self.keyboard.keybindings = keys.keybindings;
+            self.keyboard.keymap = keys.keymap;
+            self.keyboard.vscode_imported = keys.vscode_imported;
+            self.bindings = cellix_components::keys::Bindings::new(&self.keyboard.keybindings);
+            self.keyboard_changed = true;
+        }
+    }
+
+    pub(crate) fn set_keyboard(&mut self, keys: &cellix_wire::Keyboard) {
+        if self.keyboard_changed || self.keyboard == *keys {
+            return;
+        }
+        self.keyboard = keys.clone();
+        self.bindings = cellix_components::keys::Bindings::new(&keys.keybindings);
+        if self.link.is_some() && self.welcome().is_none_or(|w| w.minor >= 9) {
+            self.send(&ClientMsg::Command(cellix_wire::WireCommand::Keyboard(
+                keys.clone(),
+            )));
+        }
+    }
+
+    pub(crate) fn update_keyboard(&mut self, library: &mut cellix_desktop::Library) {
+        if std::mem::take(&mut self.keyboard_changed) {
+            library.keyboard = self.keyboard.clone();
+        }
+        if std::mem::take(&mut self.import_vscode) {
+            let data = library
+                .vscode_folder
+                .as_deref()
+                .map(cellix_components::vscode_import::read_folder)
+                .and_then(|import| {
+                    if let Some(blink) = import
+                        .settings
+                        .get("cursor_blink")
+                        .and_then(|v| v.as_bool())
+                    {
+                        library.appearance.cursor_blink = blink;
+                    }
+                    serde_json::to_string(&import).ok()
+                });
+            self.send(&ClientMsg::Command(cellix_wire::WireCommand::Imported(
+                data,
+            )));
+        }
     }
 
     pub fn configure(&mut self, settings: &Settings, theme: cellix_desktop::Theme) {

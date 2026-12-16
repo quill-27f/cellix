@@ -2173,6 +2173,9 @@ fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let mut main = Library::load(&path).unwrap();
         main.tabs[0].1 = Some("b".repeat(32));
+        main.keyboard
+            .keybindings
+            .insert("Edit: Copy".into(), vec!["Cmd+K".into()]);
         main.save(&path).unwrap();
         app.library.appearance.font.points = 19;
         app.save_changes();

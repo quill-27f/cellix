@@ -679,6 +679,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cellix-components"
+version = "0.38.3"
+dependencies = [
+ "cellix-input",
+ "cellix-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cellix-desktop"
 version = "0.38.3"
 dependencies = [
@@ -686,6 +696,8 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "cc",
+ "cellix-components",
+ "cellix-input",
  "cellix-render",
  "cellix-wire",
  "directories",
@@ -717,6 +729,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cellix-input"
+version = "0.38.3"
+
+[[package]]
 name = "cellix-render"
 version = "0.38.3"
 dependencies = [
@@ -733,6 +749,7 @@ name = "cellix-wire"
 version = "0.38.3"
 dependencies = [
  "base64 0.22.1",
+ "cellix-input",
  "cellix-render",
  "compact_str",
  "flate2",

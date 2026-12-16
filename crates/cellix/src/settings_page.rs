@@ -2956,7 +2956,7 @@ impl SettingsPage {
             grid,
             page,
             "Keyboard",
-            if self.client == Client::Cell {
+            if self.desktop || self.client == Client::Cell {
                 "Click a command's keys to change them."
             } else {
                 "Click a command's keys to change them. Cmd works as Ctrl where the terminal passes it."

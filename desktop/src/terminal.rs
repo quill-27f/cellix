@@ -435,6 +435,7 @@ pub struct Terminal {
     /// The workspace drawn by Desktop itself, over the protocol, where the connection speaks
     /// it (`Recovery::wire`).
     appearance: Option<(cellix_desktop::Appearance, cellix_desktop::Theme)>,
+    keyboard: cellix_wire::Keyboard,
     shell_area: Option<egui::Vec2>,
     shell_zoom: u16,
     view: Option<crate::cellix_view::CellixView>,
@@ -499,7 +500,9 @@ impl Terminal {
             Profile::Local { theme, .. } | Profile::Ssh { theme, .. } => Some(theme.clone()),
             _ => None,
         };
-        self.view = Some(crate::cellix_view::CellixView::new(theme, !self.local));
+        let mut view = crate::cellix_view::CellixView::new(theme, !self.local);
+        view.set_keyboard(&self.keyboard);
+        self.view = Some(view);
         self.recovery.wire = true;
     }
 
@@ -567,6 +570,7 @@ impl Terminal {
             direct_console: false,
             stream_channel: None,
             appearance: None,
+            keyboard: Default::default(),
             shell_area: None,
             shell_zoom: 100,
             view,
@@ -733,6 +737,7 @@ impl Terminal {
         if let Some((settings, theme)) = &self.appearance {
             view.configure(settings, *theme);
         }
+        view.set_keyboard(&self.keyboard);
         self.stream_channel = Some(console::StreamChannel::connect(
             channel,
             &mut view,
@@ -918,10 +923,33 @@ impl Terminal {
             })
     }
 
+    pub(super) fn claims_search_key(&self, mac: bool) -> bool {
+        let modifiers = if mac {
+            egui::Modifiers::MAC_CMD
+        } else {
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT
+        };
+        self.view
+            .as_ref()
+            .is_some_and(|view| !view.stale() && view.claims_key(egui::Key::K, modifiers))
+    }
+
+    pub(super) fn claims_shortcut(&self, ctx: &Context) -> bool {
+        self.view.as_ref().is_some_and(|view| {
+            !view.stale() && ctx.input(|i| i.events.iter().any(|e| view.claims(e)))
+        })
+    }
+
     pub(super) fn open_settings(&mut self) {
         if let Some(view) = &mut self.view {
             if !view.stale() {
-                view.shortcut(',');
+                if view.welcome().is_some_and(|w| w.minor >= 9) {
+                    view.send(&cellix_wire::ClientMsg::Command(
+                        cellix_wire::WireCommand::Run("Preferences: Open Settings".into()),
+                    ));
+                } else {
+                    view.shortcut(',');
+                }
             }
         } else {
             self.send(b"\x1b[44;5u".to_vec());
@@ -1269,7 +1297,16 @@ impl Terminal {
         let bracket = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
         self.input(paste_bytes(text, bracket));
     }
+    pub(super) fn update_keyboard(&mut self, library: &mut crate::Library) {
+        if let Some(view) = &mut self.view {
+            view.update_keyboard(library);
+        }
+    }
+
     pub(super) fn configure(&mut self, library: &crate::Library) -> bool {
+        if self.keyboard != library.keyboard {
+            self.keyboard = library.keyboard.clone();
+        }
         if self
             .appearance
             .as_ref()
@@ -1285,6 +1322,7 @@ impl Terminal {
             }
         }
         if let Some(view) = &mut self.view {
+            view.set_keyboard(&library.keyboard);
             view.configure(&library.appearance, library.theme);
             return std::mem::take(&mut view.open_settings);
         }

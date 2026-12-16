@@ -898,6 +898,8 @@ version = "0.38.3"
 dependencies = [
  "cellix-input",
  "cellix-render",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1021,6 +1023,7 @@ name = "cellix-wire"
 version = "0.38.3"
 dependencies = [
  "base64 0.22.1",
+ "cellix-input",
  "cellix-render",
  "compact_str",
  "flate2",

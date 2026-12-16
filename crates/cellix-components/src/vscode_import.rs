@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 /// What was found in a VS Code user folder, in Cellix's own terms.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Imported {
     /// Settings by their Cellix key, as `settings.json` has them.
     pub settings: Map<String, Value>,
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn every_mapped_command_is_a_real_palette_command() {
-        let known = crate::palette::COMMANDS
+        let known = crate::commands::COMMANDS
             .iter()
             .map(|(name, _)| *name)
             .chain(crate::keys::key_only_names());

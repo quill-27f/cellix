@@ -239,6 +239,9 @@ pub struct Library {
     pub hidden_local: std::collections::BTreeSet<String>,
     pub theme: Theme,
     pub appearance: Appearance,
+    pub keyboard: cellix_wire::Keyboard,
+    #[serde(skip)]
+    pub vscode_folder: Option<std::path::PathBuf>,
     #[serde(rename = "font", skip_serializing)]
     pub legacy_font: Option<f32>,
     pub restore: bool,
@@ -273,6 +276,9 @@ impl Library {
                 entry.directory = "~".into();
             }
         }
+        // The current OS decides the modifier, including on a plain load
+        // while a second Desktop window is saving its own preferences.
+        data.keyboard.mac = cfg!(target_os = "macos");
         data.appearance.font.points = data.appearance.font.points.clamp(10, 32);
         data.appearance.interface_size = data.appearance.interface_size.clamp(80, 200);
         Ok(data)
@@ -282,11 +288,25 @@ impl Library {
     /// SSH workspace restored before the first window opens.
     pub fn open(path: &Path, home: Option<&Path>) -> io::Result<Self> {
         let mut library = Self::load(path)?;
-        if std::fs::read(path)
+        let saved = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .is_some_and(|v| v.get("appearance").is_some())
-        {
+            .unwrap_or_default();
+        library.vscode_folder = home.and_then(cellix_components::vscode_import::find);
+        if saved.get("keyboard").is_none() {
+            let local: cellix_wire::Keyboard = home
+                .and_then(|h| std::fs::read(h.join(".config/cellix/settings.json")).ok())
+                .and_then(|raw| serde_json::from_slice(&raw).ok())
+                .unwrap_or_default();
+            library.keyboard.keybindings = local.keybindings;
+            library.keyboard.vscode_imported = local.vscode_imported;
+            library.keyboard.keymap = local.keymap;
+        }
+        library.keyboard.vscode_found = library.vscode_folder.is_some();
+        if saved.get("appearance").is_some() {
+            if saved.get("keyboard").is_none() {
+                library.save(path)?;
+            }
             return Ok(library);
         }
         #[derive(Default, Deserialize)]
@@ -488,4 +508,26 @@ fn desktop_imports_appearance_once_from_the_local_machine() {
     assert!(!lib.appearance.motion && !lib.appearance.smooth);
     std::fs::write(old, "{}").unwrap();
     assert!(lib == load());
+}
+
+#[test]
+fn desktop_migrates_local_keys_once_even_after_appearance_was_imported() {
+    let home = tempfile::tempdir().unwrap();
+    let old = home.path().join(".config/cellix/settings.json");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(
+        &old,
+        r#"{"keybindings":{"Edit: Copy":["Cmd+K"]},"keymap":"vim","vscode_imported":true}"#,
+    )
+    .unwrap();
+    let profile = home.path().join("desktop.json");
+    std::fs::write(&profile, r#"{"appearance":{"interface_size":125}}"#).unwrap();
+    let load = || Library::open(&profile, Some(home.path())).unwrap();
+    let lib = load();
+    assert_eq!(lib.keyboard.keymap.as_deref(), Some("vim"));
+    assert_eq!(lib.keyboard.keybindings["Edit: Copy"], ["Cmd+K"]);
+    assert_eq!(lib.keyboard.vscode_imported, Some(true));
+    assert_eq!(lib.appearance.interface_size, 125);
+    std::fs::write(&old, "{}").unwrap();
+    assert_eq!(load().keyboard, lib.keyboard);
 }

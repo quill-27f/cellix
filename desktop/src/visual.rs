@@ -320,6 +320,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "scope-machine"
         | "scope-workspace"
         | "scope-window"
+        | "window-keyboard"
         | "workspace-font-light"
         | "native-menu"
         | "native-palette"
@@ -373,6 +374,13 @@ if __name__ == "__main__":
                 app.library.appearance.font = cellix_render::CodeFont::new(Some("Menlo"), Some(18));
                 crate::style::fonts_for(ctx, app.library.appearance.font.resolved());
             }
+            if scene == "window-keyboard" {
+                app.library.keyboard.mac = true;
+                app.library
+                    .keyboard
+                    .keybindings
+                    .insert("Agent: Ask Agent".into(), vec!["Cmd+K".into()]);
+            }
             let mut client = Terminal::configured(profile, None, true, Some(&app.library));
             ready(ctx, &mut client);
             if let Some(view) = client.visual_view() {
@@ -403,6 +411,33 @@ if __name__ == "__main__":
                         "{}",
                         grid.text()
                     );
+                }
+                if scene == "window-keyboard" {
+                    use cellix_wire::{Input, Key};
+                    client.open_settings();
+                    settle(ctx, &mut client);
+                    let view = client.visual_view().unwrap();
+                    for key in [Key::Tab, Key::Tab, Key::Tab, Key::Tab, Key::Enter] {
+                        assert!(view.send(&ClientMsg::Input(Input::Key {
+                            key,
+                            mods: Default::default(),
+                            repeat: false
+                        })));
+                    }
+                    settle(ctx, &mut client);
+                    #[cfg(target_os = "macos")]
+                    assert!(client.claims_search_key(true));
+                    let grid = client.visual_view().unwrap().grid().unwrap();
+                    for label in ["Click a command's keys to change them.", "Cmd+K"] {
+                        assert!(
+                            grid.text().contains(label)
+                                || grid.paint.iter().any(|paint| matches!(paint,
+                                    cellix_render::Paint::Text { text, .. } if text == label
+                                )),
+                            "{}",
+                            grid.text()
+                        );
+                    }
                 }
                 if scene == "workspace-appearance" {
                     client.open_settings();
