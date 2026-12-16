@@ -13530,5 +13530,12 @@
     "test": "a_saved_ssh_folder_keeps_its_spelling_when_the_old_bridge_reports_it_expired",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "server-permission-tile",
+    "milestone": 17,
+    "title": "The terminal receives the new workspace tile by the frame that shows or clears an agent’s permission request",
+    "test": "the_kiro_permission_and_its_workspace_tile_change_together",
+    "passes": true
   }
 ]

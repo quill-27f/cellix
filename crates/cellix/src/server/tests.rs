@@ -1172,3 +1172,81 @@ fn only_the_last_window_to_act_hears_a_notification_and_a_disconnect_falls_back(
     assert!(messages(&mut second).is_empty());
     assert!(messages(&mut idle).is_empty());
 }
+
+/// A permission can follow its prompt in well under half a second. At the
+/// exact frame that shows the question, check the last tile received so
+/// far. Reading only the final summary would hide an out-of-order update.
+#[test]
+fn the_kiro_permission_and_its_workspace_tile_change_together() {
+    use cellix_agent::{AgentEvent, AgentState, Request};
+    use cellix_wire::TileState;
+    let (_dir, mut core) = core();
+    let mut client = attach(&mut core, (112, 35));
+    let now = Instant::now();
+    core.app_mut().tab_for("Kiro", "k");
+    let mut mirror = grid::Mirror::default();
+    let held = ledger::Held::default();
+    let mut tile = TileState::Nothing;
+    client
+        .send(&ClientMsg::Command(WireCommand::Run(
+            "Agent: List Agents".into(),
+        )))
+        .unwrap();
+    let mut step = |core: &mut Core, now, state, detail: &str, expected| {
+        core.app_mut().serve(Request::Agent(AgentEvent {
+            session: "k".into(),
+            agent: "Kiro".into(),
+            state,
+            detail: detail.into(),
+            folder: String::new(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: None,
+        }));
+        core.stale_all();
+        core.step(now);
+        let mut frame = false;
+        while let Some(message) = client.try_recv() {
+            match message {
+                ServerMsg::Summary(summary) => tile = summary.tile,
+                ServerMsg::Frame(change) => {
+                    frame = true;
+                    let seq = mirror.apply(change, &held).unwrap();
+                    client.send(&ClientMsg::Ack { seq }).unwrap();
+                    let text = mirror.grid().text();
+                    let asking = expected == TileState::NeedsYou;
+                    assert_eq!(text.contains("NEEDS YOU"), asking, "{text}");
+                    if asking {
+                        assert!(text.contains("Kiro asks to run"), "{text}");
+                    }
+                    assert_eq!(tile, expected, "{text}");
+                }
+                _ => {}
+            }
+        }
+        assert!(frame);
+    };
+    step(
+        &mut core,
+        now,
+        AgentState::Working,
+        "Working",
+        TileState::Working,
+    );
+    step(
+        &mut core,
+        now + FRAME_GAP,
+        AgentState::NeedsYou,
+        "Kiro asks to run cargo publish",
+        TileState::NeedsYou,
+    );
+    step(
+        &mut core,
+        now + FRAME_GAP * 2,
+        AgentState::Working,
+        "Working",
+        TileState::Working,
+    );
+}

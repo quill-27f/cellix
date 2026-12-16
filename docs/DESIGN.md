@@ -4222,7 +4222,9 @@ wheel input can echo inside the usual 16 ms interval. A program visible in any w
 the server when it prints. Output hidden from every window waits for the half-second tick
 to draw. The broker drains its own copy independently. Changes to the window's layout and
 transfer state go ahead of the frame.
-Ordinary summaries go at most twice a second. Elapsed time alone sends no update.
+Ordinary summaries go at most twice a second. Entering or leaving Needs You
+updates the workspace tile before the corresponding frame, so the Agents
+list and the tile agree. Elapsed time alone sends no update.
 
 For a named workspace the terminal can connect to the folder while it learns its cell size.
 The route greeting lets the server start loading files. The client sends Hello once it knows

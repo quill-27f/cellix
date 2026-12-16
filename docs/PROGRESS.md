@@ -4774,3 +4774,8 @@ given out, which Doing then lists one after the other.
 - A 0.38.3 peer reaps an idle server and answers the old identity with Mismatch. Explain that the server stopped. Retry checks the pin once with visible progress, then leaves Start again to open the same folder and restore its saved working state. Launch recovery also accepts ~, home-relative and alias routes.
 - Cut a real Linux SSH transport to 0.38.3 (41c4c23b) for five seconds and removed the alias. The old server exited. Pressed Retry and Start again in Desktop, then typed into the restored dirty file and checked that disk still held the original. Six Mac scenes passed air. Recovery relies on the peer’s stored edits. A hard crash before those edits reach storage remains unverified.
 - Next is #120, then #117.
+
+## 2026-12-16 · Keep the workspace tile in step with an agent’s permission
+
+- During #119 verification the Kiro PTY saw Working while the Agents list already showed NEEDS YOU. The PTY reads whole synchronized updates. A deterministic server test reproduced the disagreement at the frame boundary because the ordinary summary could wait 500 ms. Send changes into and out of Needs You before the corresponding frame. Ordinary summaries keep their pace.
+- The new test went red to green on the real frame stream. The original Kiro PTY passed five consecutive runs with no change to the test or its waits. A physical terminal over a slow network remains unverified. Next is #120.

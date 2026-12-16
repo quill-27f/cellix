@@ -1113,17 +1113,20 @@ impl Core {
         None
     }
 
-    /// The workspace's summary, for each client whose last one differs, at most twice a
-    /// second. Gives when the next may go, if one waits.
+    /// Pace ordinary changes, but send a transition into or out of NeedsYou
+    /// before the frame that shows it. Otherwise a permission can be on the
+    /// Agents list while its workspace tile still says Working.
     fn summarize(&mut self, now: Instant) -> Option<Instant> {
         let mut next = None;
+        let mut needs_you = None;
         for client in &mut self.clients {
             if let Some(at) = client.summary_at
                 && now < at + SUMMARY_GAP
-                && client
-                    .summary
-                    .as_ref()
-                    .is_some_and(|s| s.quit.result == client.quit)
+                && let Some(previous) = &client.summary
+                && previous.quit.result == client.quit
+                && (!client.stale
+                    || (previous.tile == cellix_wire::TileState::NeedsYou)
+                        == *needs_you.get_or_insert_with(|| self.app.needing_you() > 0))
             {
                 let due = at + SUMMARY_GAP;
                 next = Some(next.map_or(due, |previous: Instant| previous.min(due)));
