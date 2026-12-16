@@ -2343,6 +2343,14 @@ selection's colour behind the words (`palette::box_selection`), and the caret wh
 to. A table test sends the same keys to a one-line file and to each kind of box and compares
 words, caret and selection (`every_key_does_in_every_box_what_it_does_in_the_file`).
 
+Desktop and terminals that report Command tell it apart from Control for
+navigation. Cmd+Left goes to column zero, Cmd+Right to the line’s end and
+Cmd+Up and Cmd+Down to the document’s ends. Shift extends the selection.
+Home keeps its first stop at the indent. Option+Left and Option+Right move
+by word. Cmd+Backspace deletes to column zero. An agent’s terminal gets Home
+and End, or Ctrl+Home and Ctrl+End for the whole document, with Shift carried
+through. At a shell prompt the plain line motions use Ctrl+A and Ctrl+E.
+
 The mouse in a box is the file's too (`App::box_mouse`): a press puts the caret at the nearer
 edge of the letter painted under the pointer, a drag selects from it, a second press selects the
 word and a third the line, all of a box of one line, and Shift with a press selects from the

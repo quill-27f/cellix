@@ -1,14 +1,12 @@
-//! What a client sends as input, made into the events the `App` takes: Cmd with a key or a
-//! press counts as Ctrl, as the terminal loop's `mods` has it, so VS Code's habits work on
-//! either key; Ctrl+J is Ctrl+J, never a line feed; typed text is typing, one character after
-//! another.
+//! Interpret Command with a key as in the terminal. With a mouse press it
+//! counts as Control. Typed text arrives one character at a time.
 
 use cellix_input::{Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
 use cellix_wire as wire;
 
 fn mods(mods: wire::Mods) -> Mods {
     Mods {
-        ctrl: mods.ctrl || mods.cmd,
+        ctrl: mods.ctrl,
         alt: mods.alt,
         shift: mods.shift,
     }
@@ -66,10 +64,13 @@ pub fn events(input: wire::Input, size: (u16, u16)) -> Vec<Event> {
     match input {
         wire::Input::Key {
             key: k, mods: m, ..
-        } => vec![Event::Key(KeyEvent {
-            key: key(k),
-            mods: mods(m),
-        })],
+        } => {
+            let press = KeyEvent {
+                key: key(k),
+                mods: mods(m),
+            };
+            vec![Event::Key(if m.cmd { press.with_command() } else { press })]
+        }
         wire::Input::Text(text) => text
             .chars()
             .filter_map(|c| {
@@ -95,7 +96,10 @@ pub fn events(input: wire::Input, size: (u16, u16)) -> Vec<Event> {
                 y,
                 fine_x,
                 fine_y,
-                mods: mods(m),
+                mods: Mods {
+                    ctrl: m.ctrl || m.cmd,
+                    ..mods(m)
+                },
             })]
         }
     }

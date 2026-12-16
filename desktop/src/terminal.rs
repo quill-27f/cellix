@@ -2179,6 +2179,32 @@ fn terminal_key(key: Key, m: Modifiers, mode: TermMode, client: bool) -> Option<
     if key == Key::Backspace && m.mac_cmd && !m.ctrl && !m.alt && !m.shift {
         return Some(vec![0x15]);
     }
+    if m.mac_cmd && !m.ctrl && !m.alt {
+        let (arrow, end, ctrl) = match key {
+            Key::ArrowLeft => ('D', Key::Home, false),
+            Key::ArrowRight => ('C', Key::End, false),
+            Key::ArrowUp => ('A', Key::Home, true),
+            Key::ArrowDown => ('B', Key::End, true),
+            _ => return None,
+        };
+        if client {
+            // Kitty's Super bit keeps Command distinct from Ctrl+arrow.
+            let number = 9 + u8::from(m.shift);
+            return Some(format!("\x1b[1;{number}{arrow}").into_bytes());
+        }
+        if !ctrl && !m.shift && !mode.contains(TermMode::ALT_SCREEN) {
+            return Some(vec![if end == Key::Home { 1 } else { 5 }]);
+        }
+        return key_bytes(
+            end,
+            Modifiers {
+                ctrl,
+                shift: m.shift,
+                ..Modifiers::NONE
+            },
+            mode.contains(TermMode::APP_CURSOR),
+        );
+    }
     // Let Cellix route the physical chord to its editor or inner terminal. In
     // particular, ESC b/f here would look like an editor shortcut instead.
     if client && !m.mac_cmd && key == Key::Backspace && (m.alt || m.ctrl) {
@@ -3153,6 +3179,18 @@ fn option_word_keys_edit_a_real_interactive_shell_command() {
             term.event(&ctx, event, Rect::EVERYTHING, vec2(8., 18.), true, false);
         }
         wait(&mut term, "EDIT<red>|<green>|<blue>");
+        let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        for event in [
+            Event::Text("red".into()),
+            key(Key::ArrowLeft, cmd),
+            Event::Text("printf 'START<%s>|<%s>\\n' ".into()),
+            key(Key::ArrowRight, cmd),
+            Event::Text(" blue".into()),
+            key(Key::Enter, Modifiers::NONE),
+        ] {
+            term.event(&ctx, event, Rect::EVERYTHING, vec2(8., 18.), true, false);
+        }
+        wait(&mut term, "START<red>|<blue>");
         term.disconnect();
     }
 }
@@ -3199,6 +3237,19 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
             Modifiers::MAC_CMD | Modifiers::COMMAND
         )]),
         " blue"
+    );
+    let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    assert_eq!(
+        frame(vec![
+            key(Key::ArrowLeft, cmd),
+            Event::Text("red".into()),
+            key(Key::ArrowRight, cmd | Modifiers::SHIFT),
+            Event::Text(" green".into()),
+            key(Key::ArrowUp, cmd),
+            key(Key::ArrowDown, cmd | Modifiers::SHIFT),
+            Event::Text("edited".into()),
+        ]),
+        "edited"
     );
 }
 
@@ -4640,4 +4691,33 @@ exec '{cli}' "$@""#,
     std::fs::write(home.join("done"), "").unwrap();
     client.disconnect();
     TEST_CLI.with(|cli| *cli.borrow_mut() = None);
+}
+
+#[test]
+fn command_arrows_reach_the_client_and_the_shell_on_desktop() {
+    let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    for (key, arrow, end, ctrl) in [
+        (Key::ArrowLeft, 'D', 'H', false),
+        (Key::ArrowRight, 'C', 'F', false),
+        (Key::ArrowUp, 'A', 'H', true),
+        (Key::ArrowDown, 'B', 'F', true),
+    ] {
+        for shift in [false, true] {
+            let m = if shift { cmd | Modifiers::SHIFT } else { cmd };
+            let mode = TermMode::ALT_SCREEN;
+            let client = terminal_key(key, m, mode, true);
+            let number = if shift { 10 } else { 9 };
+            assert_eq!(client, Some(format!("\x1b[1;{number}{arrow}").into_bytes()));
+            let target = if end == 'H' { Key::Home } else { Key::End };
+            let modifiers = Modifiers {
+                ctrl,
+                shift,
+                ..Modifiers::NONE
+            };
+            assert_eq!(
+                terminal_key(key, m, mode, false),
+                key_bytes(target, modifiers, false)
+            );
+        }
+    }
 }

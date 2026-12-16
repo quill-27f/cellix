@@ -1861,6 +1861,15 @@ impl Session {
                 other => other,
             };
         }
+        if self.shell && !self.keeps_own_screen() && sent.mods == cellix_input::Mods::default() {
+            // A bare zsh need not bind Home or End. Readline and ZLE both
+            // understand the corresponding line motions.
+            sent = match sent.key {
+                Key::LineStart | Key::Home => KeyEvent::ctrl('a'),
+                Key::End => KeyEvent::ctrl('e'),
+                _ => sent,
+            };
+        }
         let bytes = key_bytes(sent, application);
         self.term.scroll_display(Scroll::Bottom);
         self.selection = None;
@@ -2803,7 +2812,7 @@ fn key_bytes(key: KeyEvent, application: bool) -> Vec<u8> {
         Key::Down => csi('B'),
         Key::Right => csi('C'),
         Key::Left => csi('D'),
-        Key::Home => csi('H'),
+        Key::Home | Key::LineStart => csi('H'),
         Key::End => csi('F'),
         Key::Delete => tilde(3),
         Key::PageUp => tilde(5),

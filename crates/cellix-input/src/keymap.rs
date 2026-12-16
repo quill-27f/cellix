@@ -18,6 +18,7 @@ pub fn simple_keymap(event: KeyEvent) -> Option<Command> {
         Key::Down if mods.alt => MoveLineDown,
         Key::Up => Move(Direction::Up, shift),
         Key::Down => Move(Direction::Down, shift),
+        Key::LineStart => Move(Direction::LineColumnZero, shift),
         Key::Home if mods.ctrl => Move(Direction::Top, shift),
         Key::End if mods.ctrl => Move(Direction::Bottom, shift),
         Key::Home => Move(Direction::LineStart, shift),

@@ -12986,5 +12986,41 @@
     "test": "the_update_dialog_can_wait_and_launches_only_after_a_click",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "command-arrows-fields",
+    "milestone": 16,
+    "title": "Move and select to line and document edges in the file and every text box",
+    "test": "command_arrows_reach_the_file_and_every_text_box_from_desktop",
+    "passes": true
+  },
+  {
+    "id": "command-arrows-terminal",
+    "milestone": 16,
+    "title": "Use Command with arrows and Backspace in a terminal editor",
+    "test": "pty_command_arrows_edit_whole_lines_and_the_document",
+    "passes": true
+  },
+  {
+    "id": "command-arrows-pane",
+    "milestone": 16,
+    "title": "Send Home and End with selection to a program in a terminal pane",
+    "test": "pty_command_arrows_send_home_and_end_to_the_program_in_the_pane",
+    "passes": true
+  },
+  {
+    "id": "desktop-command-arrows",
+    "milestone": 16,
+    "title": "Preserve Command arrows for Cellix and send line motions to a shell",
+    "test": "command_arrows_reach_the_client_and_the_shell_on_desktop",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "command-arrows-acp",
+    "milestone": 16,
+    "title": "Show selected text while editing a message in an agent conversation",
+    "test": "command_arrows_show_the_selection_in_an_agent_message",
+    "passes": true
   }
 ]

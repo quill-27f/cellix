@@ -51,6 +51,9 @@ fn named() -> impl Iterator<Item = &'static (&'static str, Command)> {
 /// A key as settings and the page write it: `Ctrl+Shift+B`, `F12`, `Alt+Up`.
 pub fn name(event: KeyEvent) -> String {
     let mut parts: Vec<String> = Vec::new();
+    if event.key == Key::LineStart {
+        parts.push("Cmd".into());
+    }
     if event.mods.ctrl {
         parts.push("Ctrl".into());
     }
@@ -68,7 +71,7 @@ pub fn name(event: KeyEvent) -> String {
         Key::Backspace => "Backspace".into(),
         Key::Delete => "Delete".into(),
         Key::Esc => "Escape".into(),
-        Key::Left => "Left".into(),
+        Key::LineStart | Key::Left => "Left".into(),
         Key::Right => "Right".into(),
         Key::Up => "Up".into(),
         Key::Down => "Down".into(),
@@ -92,9 +95,11 @@ pub fn parse(text: &str) -> Option<KeyEvent> {
         let (last, rest) = parts.split_last()?;
         (last, rest)
     };
+    let mut cmd = false;
     for part in rest {
         match part.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" | "cmd" | "meta" => mods.ctrl = true,
+            "ctrl" | "control" => mods.ctrl = true,
+            "cmd" | "meta" => cmd = true,
             "alt" | "option" | "opt" => mods.alt = true,
             "shift" => mods.shift = true,
             _ => return None,
@@ -126,7 +131,8 @@ pub fn parse(text: &str) -> Option<KeyEvent> {
             Key::Char(c)
         }
     };
-    Some(KeyEvent { key, mods })
+    let event = KeyEvent { key, mods };
+    Some(if cmd { event.with_command() } else { event })
 }
 
 /// How a key arrives, made one form, so `Ctrl+Shift+P` matches however the terminal
@@ -342,6 +348,7 @@ mod tests {
     #[test]
     fn names_go_both_ways() {
         for text in [
+            "Cmd+Shift+Left",
             "Ctrl+Shift+B",
             "F12",
             "Alt+Up",

@@ -10627,3 +10627,59 @@ fn pty_browser_button_owns_its_terminal_and_retries_locally() {
 fn pty_browser_button_owns_its_terminal_and_retries_on_the_server() {
     click_browser_in_terminal("process");
 }
+
+#[test]
+#[cfg(unix)]
+fn pty_command_arrows_edit_whole_lines_and_the_document() {
+    let dir = project();
+    let path = dir.path().join("hello.txt");
+    std::fs::write(&path, "first row\n    middle words\nlast row").unwrap();
+    let mut screen = Screen::start_with(
+        dir.path(),
+        &["hello.txt"],
+        &[("TERM", Path::new("xterm-ghostty"))],
+    );
+    screen.wait_for("middle words");
+    // Kitty keyboard protocol, Super (9) and Super+Shift (10).
+    screen.send(b"\x1b[B\x1b[1;9C!\x1b[1;9D>");
+    screen.wait_for(">    middle words!");
+    screen.send(b"\x1b[1;10Creplacement");
+    screen.wait_for(">replacement");
+    // Ghostty's default bindings send Ctrl+A and Ctrl+E.
+    screen.send(b"\x01prefix\x05suffix");
+    screen.wait_for("prefix>replacementsuffix");
+    screen.send(b"\x1b[1;9B\x1b[127;9ufinal");
+    screen.wait_for("final");
+    screen.send(b"\x1b[1;9A\x1b[1;10Bwhole");
+    screen.wait_for("whole");
+    screen.send(b"\x13");
+    screen.wait_for("Saved hello.txt");
+    screen.send(b"\x11");
+    screen.wait_exit();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "whole");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_command_arrows_send_home_and_end_to_the_program_in_the_pane() {
+    let dir = project();
+    let root = dir.path();
+    let heard = root.join("heard");
+    let stand_in = r"stty raw -echo
+printf '\033[?1049hlistening for keys\r\n'
+dd bs=1 count=17 of=heard 2>/dev/null
+printf '\033[?1049l'
+";
+    std::fs::write(root.join("stand-in"), stand_in).unwrap();
+    let mut screen = Screen::start_with(root, &["hello.txt"], &[("SHELL", Path::new("/bin/sh"))]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x0ash stand-in; exit\r");
+    screen.wait_for("listening for keys");
+    screen.send(b"\x1b[1;9D\x1b[1;9C\x1b[1;10D\x1b[127;9udone");
+    let keys = wait_file(&heard, |s| s.len() >= 17);
+    assert_eq!(keys, "\x1b[H\x1b[F\x1b[1;2H\x15done");
+    // The shell may still be exiting after it leaves the alternate screen.
+    screen.wait_gone("listening for keys");
+    screen.close();
+    screen.wait_exit();
+}

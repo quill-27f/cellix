@@ -1253,7 +1253,10 @@ impl Remote {
                 self.blink.restart();
                 self.send(ClientMsg::Input(wire::Input::Key {
                     key: key_out(key.key),
-                    mods: mods_out(key.mods),
+                    mods: wire::Mods {
+                        cmd: key.key == Key::LineStart,
+                        ..mods_out(key.mods)
+                    },
                     repeat: false,
                 }));
             }
@@ -2165,7 +2168,7 @@ fn key_out(key: Key) -> wire::Key {
         Key::Backspace => wire::Key::Backspace,
         Key::Delete => wire::Key::Delete,
         Key::Esc => wire::Key::Esc,
-        Key::Left => wire::Key::Left,
+        Key::Left | Key::LineStart => wire::Key::Left,
         Key::Right => wire::Key::Right,
         Key::Up => wire::Key::Up,
         Key::Down => wire::Key::Down,

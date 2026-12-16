@@ -595,8 +595,7 @@ impl Drop for Session {
 
 fn mods(m: KeyModifiers) -> Mods {
     Mods {
-        // Cmd on macOS behaves as Ctrl, so VS Code habits work on either key.
-        ctrl: m.intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER),
+        ctrl: m.contains(KeyModifiers::CONTROL),
         alt: m.contains(KeyModifiers::ALT),
         shift: m.contains(KeyModifiers::SHIFT),
     }
@@ -625,9 +624,14 @@ fn translate(event: ct::Event, pixels: Option<(usize, usize)>) -> Option<Event> 
                 KeyCode::F(n) => Key::F(n),
                 _ => return None,
             };
-            Event::Key(KeyEvent {
+            let press = KeyEvent {
                 key,
                 mods: mods(k.modifiers),
+            };
+            Event::Key(if k.modifiers.contains(KeyModifiers::SUPER) {
+                press.with_command()
+            } else {
+                press
             })
         }
         ct::Event::Mouse(m) => {
@@ -657,7 +661,12 @@ fn translate(event: ct::Event, pixels: Option<(usize, usize)>) -> Option<Event> 
                 y,
                 fine_x,
                 fine_y,
-                mods: mods(m.modifiers),
+                mods: Mods {
+                    ctrl: m
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER),
+                    ..mods(m.modifiers)
+                },
             })
         }
         ct::Event::Paste(text) => Event::Paste(text),
@@ -1045,7 +1054,7 @@ fn pasted_keys(events: Vec<ct::Event>, pasting: &mut Pasting, now: Instant) -> V
 fn cmd_left(event: Event, ghostty: bool) -> Event {
     match event {
         Event::Key(key) if ghostty && key == KeyEvent::ctrl('a') => {
-            Event::Key(KeyEvent::plain(Key::Home))
+            Event::Key(KeyEvent::plain(Key::LineStart))
         }
         other => other,
     }

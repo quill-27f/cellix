@@ -21,6 +21,8 @@ pub enum Key {
     Up,
     Down,
     Home,
+    /// Command+Left goes straight to column zero, even on an indented line.
+    LineStart,
     End,
     PageUp,
     PageDown,
@@ -46,6 +48,26 @@ impl KeyEvent {
             key,
             mods: Mods::default(),
         }
+    }
+
+    /// Interpret Command before it becomes indistinguishable from Control.
+    /// The rest of the shortcuts share their Control bindings.
+    pub fn with_command(mut self) -> Self {
+        match (self.mods.alt || self.mods.ctrl, self.key) {
+            (false, Key::Left) => self.key = Key::LineStart,
+            (false, Key::Right) => self.key = Key::End,
+            (false, Key::Up | Key::Down) => {
+                self.mods.ctrl = true;
+                self.key = if self.key == Key::Up {
+                    Key::Home
+                } else {
+                    Key::End
+                };
+            }
+            (false, Key::Backspace) if !self.mods.shift => return Self::ctrl('u'),
+            _ => self.mods.ctrl = true,
+        }
+        self
     }
 
     pub fn ctrl(c: char) -> Self {

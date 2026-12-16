@@ -359,6 +359,21 @@ mod tests {
             );
         }
         let cmd = M::MAC_CMD | M::COMMAND;
+        for (egui, wire) in [
+            (egui::Key::ArrowLeft, Key::Left),
+            (egui::Key::ArrowRight, Key::Right),
+            (egui::Key::ArrowUp, Key::Up),
+            (egui::Key::ArrowDown, Key::Down),
+        ] {
+            assert_eq!(
+                key_input(egui, cmd, false),
+                key(wire, mods(false, false, false, true))
+            );
+            assert_eq!(
+                key_input(egui, cmd | M::SHIFT, false),
+                key(wire, mods(false, false, true, true))
+            );
+        }
         assert_eq!(
             key_input(egui::Key::Backspace, cmd, false),
             key(Key::Char('u'), mods(true, false, false, false))

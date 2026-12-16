@@ -811,5 +811,27 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
         wait(client, "Done.");
         click(client, "+ File");
         wait(client, "harvest.py ×");
+        let draft = "Check the harvest totals.";
+        send(client, ClientMsg::Input(Input::Text(draft.into())));
+        wait(client, draft);
+        let before = client.visual_view().unwrap().grid().unwrap().caret;
+        send(
+            client,
+            ClientMsg::Input(Input::Key {
+                key: Key::Left,
+                mods: Mods {
+                    cmd: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            }),
+        );
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while client.visual_view().unwrap().grid().unwrap().caret == before {
+            assert!(std::time::Instant::now() < end, "message selection missing");
+            client.tick(ctx);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
     }
 }
