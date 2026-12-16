@@ -350,6 +350,8 @@ impl CellixView {
         while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
             match msg {
                 ServerMsg::Welcome(welcome) => {
+                    #[cfg(target_os = "macos")]
+                    self.browser.bind_project(&welcome.folder);
                     // A replacement connection has a fresh view. Keep the
                     // person's decision about this window's page in effect.
                     #[cfg(target_os = "macos")]

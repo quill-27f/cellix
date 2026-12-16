@@ -1301,12 +1301,17 @@ def install_card(scratch):
         with open(f"{tools}/terminal-browser", "w") as f:
             f.write("#!/bin/sh\nif [ \"$1\" = ls ]; then echo '{\"browsers\":[]}'; exit 0; fi\n"
                     "echo 'Orchard preview'\nexec /bin/sleep 30\n")
-        asking = [*globe, ["until", "Orchard preview"],
-                  ["run", f"{shlex.quote(binary)} browser open https://orchard.example/ "
-                          "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
+        def access_prompt(url):
+            return [*globe, ["until", "Orchard preview"],
+                    ["run", f"{shlex.quote(binary)} browser open {shlex.quote(url)} "
+                            "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
+        asking = access_prompt("https://orchard.example/")
+        project = access_prompt("http://localhost:5173/harvest")
         connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
         takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
         for name, steps, words, background in [
+            ("browser-project-approval", project, "Allow for this project", DARK),
+            ("browser-project-approval-light", project, "Allow for this project", "eff1f5"),
             ("browser-site-approval", asking, "https://orchard.example", DARK),
             ("browser-site-approval-light", asking, "https://orchard.example", "eff1f5"),
             ("browser-connecting", connecting, "Connecting to the browser", DARK),

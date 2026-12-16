@@ -126,7 +126,11 @@ exec {exe} "$@" 2>>{log}
                 t.pump(0.02)
                 if choice and "Allow browser access?" in t.said():
                     print("ASK", choice, flush=True)
-                    os.write(t.master, choice)
+                    if choice == "project":
+                        x, y = t.painted_at("Allow for this project")
+                        os.write(t.master, t.click((x + 1, int(y))))
+                    else:
+                        os.write(t.master, choice)
                     choice = None
             if p.poll() is None:
                 p.kill()
@@ -157,6 +161,13 @@ exec {exe} "$@" 2>>{log}
             from browser_input import prove
 
             prove(action, base / "p")
+            # Once covered only the last document. Click the new permission
+            # and verify the next tab opens without another decision.
+            assert "Tab 3" in action("open", url + "/Galas", choice="project")
+            assert "Tab 4" in action("open", url + "/Galas")
+            sites = base / "h/.config/cellix/browser-sites"
+            assert len(list(sites.glob("projects/*/*"))) == 1
+            assert not any(p.is_file() for p in sites.iterdir())
             assert t.until(
                 lambda s: any("Take over" in words for _, _, words in t.painted()), 2
             ), [(x, y, s) for x, y, s in t.painted() if "driv" in s]

@@ -6985,7 +6985,13 @@ input go through Chromium’s input domain. The older selector commands resolve 
 position and use the same input path. File paths stay in the calling CLI.
 
 The site prompt defaults to refusal. A one-time approval follows one
-document in one tab. Persistent approvals live under the user’s
+document in one tab. For a loopback address, Allow for this project
+remembers the scheme, host and effective port for this workspace folder.
+SSH uses the machine profile and the original address before forwarding.
+Changing ports, projects or machines requires a new decision. Always allow
+remains available across workspaces on the same machine profile. Reset
+access removes both saved choices. Desktop stores the decisions outside
+the project in its own profile. Terminal approvals live under the user’s
 `~/.config/cellix/browser-sites` on the machine running the terminal
 workspace. Click the browser status at the foot of the window to cancel
 or take over. Click Site access there to reset permissions or return

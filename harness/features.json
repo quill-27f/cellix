@@ -13604,5 +13604,12 @@
     "test": "only_local_browser_options_open_the_chromium_extension_manager",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "browser-project-access",
+    "milestone": 17,
+    "title": "A project browser permission covers only one local development origin in one workspace on one machine",
+    "test": "project_browser_grants_cover_only_the_chosen_dev_origin_folder_and_machine",
+    "passes": true
   }
 ]

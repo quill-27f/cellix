@@ -100,6 +100,7 @@ pub struct Browser {
     serial: u64,
     ssh: Option<forward::Tunnel>,
     profile: String,
+    project: std::path::PathBuf,
     open: bool,
     expanded: bool,
     options: bool,
@@ -209,7 +210,7 @@ impl Browser {
     #[cfg(feature = "visual")]
     pub fn sample(&mut self, scene: &str) {
         self.sample = true;
-        if scene != "browser-approval" && scene != "browser-approval-light" {
+        if !scene.contains("-approval") {
             self.pending = None;
             self.activity = "· opened a tab".into();
         }
@@ -472,6 +473,12 @@ impl Browser {
         }
         #[cfg(feature = "visual")]
         if self.sample {
+            // The offline Orchard fixture stands in for the pending site.
+            // Keep the address and trust indicator on the requested origin.
+            if self.asking() && self.address.starts_with("http://localhost:") {
+                state.url = self.address.clone();
+                state.secure = false;
+            }
             ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
         if ui.input(|i| i.pointer.any_pressed()) {
