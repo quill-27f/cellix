@@ -1,6 +1,7 @@
 //! A browser belongs to one workspace window. WebKit draws only the page.
 //! Cellix owns the address, control of the page, comments and evidence.
 mod controls;
+pub(crate) mod drive;
 mod forward;
 mod inspect;
 mod mac;
@@ -15,6 +16,8 @@ use std::time::Duration;
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct State {
+    generation: u64,
+    answer: Option<drive::Answer>,
     url: String,
     title: String,
     back: bool,
@@ -79,6 +82,8 @@ fn address(text: &str) -> Option<String> {
 
 #[derive(Default)]
 pub struct Browser {
+    pending: Option<drive::Pending>,
+    answers: Vec<WireCommand>,
     page: Page,
     others: Vec<Page>,
     index: usize,
@@ -94,6 +99,9 @@ pub struct Browser {
 
 #[derive(Default)]
 pub struct Page {
+    generation: u64,
+    once: Option<String>,
+    activity: String,
     id: u64,
     web: Option<mac::Web>,
     title: String,
@@ -189,6 +197,10 @@ impl Browser {
     #[cfg(feature = "visual")]
     pub fn sample(&mut self, scene: &str) {
         self.sample = true;
+        if scene != "browser-approval" && scene != "browser-approval-light" {
+            self.pending = None;
+            self.activity = "· opened a tab".into();
+        }
         self.error_sample = scene == "browser-error";
         if self.error_sample {
             self.address = "http://127.0.0.1:1/".into();
@@ -211,7 +223,8 @@ impl Browser {
     }
 
     pub fn request(&mut self, url: String, driver: Option<String>) {
-        if driver.is_some() && self.taken {
+        if let Some(name) = driver {
+            self.legacy_open(url, name);
             return;
         }
         if url == "about:blank" && self.id != 0 {
@@ -232,12 +245,13 @@ impl Browser {
         } else {
             url.clone()
         };
-        self.driver = driver;
+        self.driver = None;
         self.focus_address = url == "about:blank";
         self.requested = Some(url);
     }
 
     fn take(&mut self, out: &mut Vec<WireCommand>) {
+        self.interrupt("The person took over the browser");
         for page in self.others.iter_mut().chain([&mut self.page]) {
             if page.driver.take().is_some() {
                 page.requested = None;
@@ -258,6 +272,7 @@ impl Browser {
     }
 
     fn go(&mut self) {
+        self.interrupt("The person changed the address");
         match address(&self.address) {
             Some(url) => {
                 self.note.clear();
@@ -350,8 +365,11 @@ impl Browser {
                 std::process::exit(1);
             });
         }
-        self.navigate(&web);
+        if !self.asking() {
+            self.navigate(&web);
+        }
         let mut state = web.read();
+        let actual = state.url.clone();
         if state.closed || state.shortcut == "close" {
             self.close_tab(self.index, out);
             return if self.open { width } else { 0. };
@@ -420,6 +438,13 @@ impl Browser {
             self.failed = true;
             self.note = state.error.clone();
         }
+        self.drive(&web, &state, &actual);
+        if std::mem::take(&mut self.closing) {
+            // Complete a requested close before accepting another tab ID.
+            self.close_tab(self.index, out);
+            ui.ctx().request_repaint();
+            return if self.open { width } else { 0. };
+        }
         if !state.element.is_empty() {
             self.picked = serde_json::from_str(&state.element).ok();
             #[cfg(feature = "visual")]
@@ -462,7 +487,7 @@ impl Browser {
         self.toolbar(&mut ui, toolbar, &state, &web, was_editing);
         let mut page = pane;
         page.min.y = toolbar.bottom();
-        if self.taken || self.driver.is_some() {
+        if self.taken || (self.driver.is_some() && !self.asking()) {
             let bar = row(pane, page.top());
             self.driving(&ui, bar, &web, out);
             page.min.y = bar.bottom();
@@ -471,6 +496,16 @@ impl Browser {
             let bar = row(pane, page.top());
             self.options_bar(&ui, bar, &web);
             page.min.y = bar.bottom();
+        }
+        if self.asking() {
+            self.approval(&mut ui, page);
+            #[cfg(feature = "visual")]
+            if self.sample && self.preview.is_some() {
+                crate::visual::browser_capture(ui.ctx());
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            self.web = Some(web);
+            return width;
         }
         if self.finding {
             let bar = row(pane, page.top());
@@ -556,7 +591,7 @@ impl Browser {
             }
         }
         ui.ctx().request_repaint_after(Duration::from_millis(
-            if state.busy || state.picking || self.requested.is_some() {
+            if state.busy || state.picking || self.requested.is_some() || self.pending.is_some() {
                 50
             } else {
                 500
@@ -663,8 +698,14 @@ pub(crate) mod tests {
                         url: url.clone(),
                         driver: Some("Codex".into()),
                     },
-                    fake::frame(&fake::grid("code"), 1),
                 ]))
+                .unwrap();
+            if generation == 1 {
+                fake::until(&mut view, &ctx, |v, _| v.browser.open);
+                assert!(view.stale() && view.browser.asking());
+            }
+            server
+                .write_all(&fake::bytes(&[fake::frame(&fake::grid("code"), 1)]))
                 .unwrap();
             fake::until(&mut view, &ctx, |v, _| !v.stale());
             let mut next = || {

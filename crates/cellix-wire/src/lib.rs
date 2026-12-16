@@ -11,6 +11,7 @@ use std::io::{self, Read, Write};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub mod browser;
 mod conn;
 mod frames;
 pub mod grid;
@@ -37,7 +38,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 5;
+pub const MINOR: u16 = 6;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.

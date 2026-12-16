@@ -46,6 +46,9 @@ static CellixPage *makePage(WKWebViewConfiguration *config);
 @property(nonatomic) BOOL querying;
 @property(nonatomic) BOOL saving;
 @property(nonatomic) BOOL preview;
+@property(nonatomic,strong) NSNumber *actionID;
+@property(nonatomic,strong) NSNumber *captureID;
+@property(nonatomic,strong) NSDictionary *answer;
 @property(nonatomic) BOOL tools;
 @property(nonatomic) BOOL readingTools;
 @property(nonatomic) NSTimeInterval lastRead;
@@ -306,14 +309,21 @@ static NSString *const readTools =
         CellixPage *page=owner;
         if(!page)return;
         page.saving=NO;
+        NSNumber *capture=page.captureID;
+        page.captureID=nil;
+        if(capture && capture!=page.actionID)return;
         if (error || gen!=page.generation) {
-            page.failure=error.localizedDescription ?: @"The page changed while taking the screenshot.";
+            if(capture) page.answer=@{@"id":capture,@"error":@"The page changed during the screenshot."};
+            else page.failure=error.localizedDescription ?: @"The page changed while taking the screenshot.";
             return;
         }
         NSBitmapImageRep *bitmap=[NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
         NSData *bytes=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         if (!bytes.length || bytes.length>8*1024*1024) {
-            page.failure=@"Could not capture this page in 8 MiB.";
+            if(capture) page.answer=@{@"id":capture,@"error":@"Could not capture this page in 8 MiB."};
+            else page.failure=@"Could not capture this page in 8 MiB.";
+        } else if(capture) {
+            page.answer=@{@"id":capture,@"output":[bytes base64EncodedStringWithOptions:0]};
         } else {
             page.image=[bytes base64EncodedStringWithOptions:0];
         }
@@ -393,6 +403,57 @@ void cellix_page_finish(void) {
     frame++;
 }
 
+// Only the application calls this entry point. User-supplied values go
+// through WebKit arguments, never through the source text.
+void cellix_page_command(void *ptr,const char *script,const char *request) {
+    CellixPage *page=(__bridge CellixPage *)ptr;
+    NSData *data=[NSData dataWithBytes:request length:strlen(request)];
+    NSDictionary *args=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSNumber *tag=args[@"id"];
+    NSString *op=args[@"operation"][@"op"];
+    if(!tag || !op) return;
+    page.actionID=tag;
+    page.answer=nil;
+    NSUInteger generation=page.generation;
+    __weak CellixPage *owner=page;
+    void (^done)(id,NSError *)=^(id value,NSError *error) {
+        CellixPage *current=owner;
+        if(!current || current.actionID!=tag) return;
+        NSString *failure=@"Could not perform the browser action.";
+        NSString *output=nil;
+        if(current.generation!=generation) {
+            failure=@"The page changed. Ask again on the current page.";
+        } else if(!error && [value isKindOfClass:NSDictionary.class]) {
+            if([value[@"output"] isKindOfClass:NSString.class]) output=value[@"output"];
+            if([value[@"error"] isKindOfClass:NSString.class]) failure=value[@"error"];
+        }
+        if([op isEqual:@"screenshot"] && [output isEqual:@"ready"] && !current.saving) {
+            current.captureID=tag;
+            [current snapshot];
+            return;
+        }
+        if([op isEqual:@"screenshot"]) output=nil;
+        current.answer=output && output.length<=150000 ?
+            @{@"id":tag,@"output":output} : @{@"id":tag,@"error":failure};
+    };
+    if(page.web.loading || ![page.web.URL.absoluteString isEqual:args[@"expected"]]) {
+        done(@{@"error":@"The page changed. Try again when it finishes loading."},nil);
+        return;
+    }
+    if([op isEqual:@"network"] || [op isEqual:@"console"]) {
+        // The console observer lives in the page world. Treat its reply
+        // as untrusted text, separate from the isolated DOM operations.
+        [page.web evaluateJavaScript:readTools completionHandler:^(id reply,NSError *error){
+            done([reply isKindOfClass:NSString.class]?@{@"output":reply}:nil,error);
+        }];
+    } else if (@available(macOS 11.0,*)) {
+        NSString *body=[NSString stringWithFormat:@"return (%s)(operation,expected);",script];
+        [page.web callAsyncJavaScript:body arguments:@{@"operation":args[@"operation"],@"expected":args[@"expected"]}
+            inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:done];
+    } else done(@{@"error":@"Browser actions need macOS 11 or later."},nil);
+}
+
+
 void cellix_page_act(void *ptr,const char *op,const char *text){
     CellixPage *page=(__bridge CellixPage *)ptr;
     NSString *arg=[NSString stringWithUTF8String:text];
@@ -412,7 +473,7 @@ void cellix_page_act(void *ptr,const char *op,const char *text){
     }else if(!strcmp(op,"back"))[web goBack];
     else if(!strcmp(op,"forward"))[web goForward];
     else if(!strcmp(op,"reload"))[web reload];
-    else if(!strcmp(op,"stop"))[web stopLoading];
+    else if(!strcmp(op,"stop")){page.actionID=nil;page.answer=nil;[web stopLoading];}
     else if(!strcmp(op,"pick")){
         page.picking=YES;
         [page script:choose];
@@ -442,7 +503,7 @@ char *cellix_page_read(void *ptr){
     if(page.picking&&!page.querying)[page script:@"globalThis.cellixPicked ?? null"];
     WKWebView *web=page.web;
     [page readTools];
-    NSDictionary *state=@{@"progress":@(web.estimatedProgress),@"secure":(web.hasOnlySecureContent && web.serverTrust!=NULL ? @YES : @NO),
+    NSDictionary *state=@{@"generation":@(page.generation),@"answer":page.answer?:NSNull.null,@"progress":@(web.estimatedProgress),@"secure":(web.hasOnlySecureContent && web.serverTrust!=NULL ? @YES : @NO),
         @"shortcut":page.web.shortcut?:@"",@"popup":(page.popup ? @YES : @NO),@"closed":@(page.closed),
         @"found":page.found?:NSNull.null,@"download":page.download?:@"",
         @"diagnostics":page.diagnostics?:@"",@"preview":@(page.preview),@"url":web.URL.absoluteString?:@"",@"title":web.title?:@"",
@@ -450,6 +511,7 @@ char *cellix_page_read(void *ptr){
         @"picking":@(page.picking),@"error":page.failure?:@"",@"element":page.element?:@"",
         @"image":page.image?:@"",@"source":page.imageURL?:@"",@"redirect":page.redirect?:@""};
     page.web.shortcut=nil;
+    page.answer=nil;
     page.redirect=nil;
     page.image=nil;
     page.failure=nil;

@@ -17,7 +17,13 @@ class Orchard(BaseHTTPRequestHandler):
         self.end_headers()
         title = "Returning" if returning else "Fresh"
         self.wfile.write(f"""<title>{title}</title><h1>Bramley</h1>
-            <script>console.info("harvest")</script>""".encode())
+            <label for="kg">Weight</label><input id="kg">
+            <input id="secret" type="password" value="unreadable">
+            <button id="logout">Sign out</button>
+            <button id="apply" onclick="document.getElementById('secret').remove();
+                this.textContent='Packed '+document.getElementById('kg').value+' kg'">Apply</button>
+            <div style="height:1800px"></div>
+            <script>console.info("harvest");fetch("/fruit?q=private-query")</script>""".encode())
 
 
 with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), Orchard) as server:

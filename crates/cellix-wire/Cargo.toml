@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 base64 = "0.22"
+url = "2"
 cellix-render = { path = "../cellix-render", version = "0.38.1", features = ["serde"] }
 compact_str = { version = "0.9", features = ["serde"] }
 flate2 = "1"

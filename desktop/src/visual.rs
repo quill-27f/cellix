@@ -294,12 +294,37 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "browser" | "browser-light" | "browser-error" | "browser-find-light"
-        | "browser-inspect" | "browser-elements" | "browser-network" | "conversation"
-        | "restart-dark" | "restart-light" | "conversation-ask" | "native-dialog"
-        | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair" | "cellix"
-        | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close" | "machine"
-        | "exit" | "remove" => {
+        "browser"
+        | "browser-flow"
+        | "browser-light"
+        | "browser-error"
+        | "browser-find-light"
+        | "browser-approval"
+        | "browser-approval-light"
+        | "browser-inspect"
+        | "browser-elements"
+        | "browser-network"
+        | "conversation"
+        | "restart-dark"
+        | "restart-light"
+        | "conversation-ask"
+        | "native-dialog"
+        | "native-menu"
+        | "native-palette"
+        | "local-agents"
+        | "agents"
+        | "pair"
+        | "cellix"
+        | "shell"
+        | "compass"
+        | "split"
+        | "focus"
+        | "dock"
+        | "details"
+        | "close"
+        | "machine"
+        | "exit"
+        | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -362,12 +387,26 @@ if __name__ == "__main__":
                 );
             }
             #[cfg(target_os = "macos")]
+            if scene == "browser-flow" {
+                // The live proof owns the loopback server and this private
+                // project. Never grant a site in the person's own profile.
+                let port: u16 = std::env::var("CELLIX_FIXTURE_PORT")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let view = client.visual_view().expect("direct connection");
+                view.browser.fixture(port);
+                std::fs::write(home.join("ready"), dir.to_string_lossy().as_bytes())?;
+            }
+            #[cfg(target_os = "macos")]
             if matches!(
                 scene,
                 "browser"
                     | "browser-light"
                     | "browser-error"
                     | "browser-find-light"
+                    | "browser-approval"
+                    | "browser-approval-light"
                     | "browser-inspect"
                     | "browser-elements"
                     | "browser-network"

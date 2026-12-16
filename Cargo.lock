@@ -868,6 +868,7 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "unicode-width",
+ "url",
  "vt100",
  "windows-sys 0.61.2",
  "zip 7.4.0",
@@ -1014,6 +1015,7 @@ dependencies = [
  "rmpv",
  "serde",
  "serde_bytes",
+ "url",
 ]
 
 [[package]]

@@ -124,6 +124,8 @@ pub struct View {
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
     pub(crate) native_browser: bool,
+    pub(crate) browser_actions: bool,
+    pub(super) browser_calls: browser_actions::Calls,
     pub(crate) browser_taken: bool,
     pub(super) page_request: Option<(String, Option<String>)>,
     pub(crate) page: Option<crate::above::Layer>,
@@ -249,6 +251,8 @@ impl View {
             status_zoom: std::cell::Cell::new(None),
             direct_desktop: false,
             native_browser: false,
+            browser_actions: false,
+            browser_calls: Default::default(),
             browser_taken: false,
             page_request: None,
             page: None,
@@ -315,6 +319,7 @@ pub struct Outgoing {
     /// This window quit while another was using the same workspace.
     pub detach: bool,
     pub page_request: Option<(String, Option<String>)>,
+    pub browser_action: Option<cellix_wire::browser::Task>,
     /// Text for the person's clipboard (`ServerMsg::Clipboard`).
     pub clipboard: Option<String>,
     /// Kitty's OSC 5113 packets and OSC 5522 clipboard reads, for a terminal client
@@ -502,6 +507,7 @@ impl App {
             detach: std::mem::take(&mut app.view.detach),
             clipboard: app.view.outgoing_clipboard.take(),
             page_request: app.view.page_request.take(),
+            browser_action: app.view.browser_calls.outgoing.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
             transfer: app.transfer_waiting(),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),

@@ -21,6 +21,58 @@ static void waitFor(NSString *what, BOOL (^ready)(void)) {
     }
 }
 
+static NSDictionary *action(void *page, NSDictionary *operation,NSString *expected) {
+    static NSUInteger serial=0;
+    serial++;
+    NSString *source=[NSString stringWithContentsOfFile:@"crates/cellix-wire/src/page.js"
+        encoding:NSUTF8StringEncoding error:nil];
+    if(!source.length) exit(1);
+    NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"id":@(serial),@"operation":operation,@"expected":expected}
+        options:0 error:nil];
+    NSString *json=[[NSString alloc] initWithData:request encoding:NSUTF8StringEncoding];
+    cellix_page_command(page,source.UTF8String,json.UTF8String);
+    __block NSDictionary *response=nil;
+    waitFor(operation[@"op"],^BOOL{
+        NSDictionary *state=readState(page);
+        if([state[@"image"] length]) { NSLog(@"Agent capture escaped into evidence");exit(1); }
+        if(![state[@"answer"] isKindOfClass:NSDictionary.class]) return NO;
+        response=state[@"answer"];
+        return [response[@"id"] unsignedIntegerValue]==serial;
+    });
+    return response;
+}
+
+static void checkActions(void *page, NSString *url){
+    cellix_page_act(page,"tools","0");
+    NSString *(^run)(NSDictionary *)=^NSString *(NSDictionary *op){
+        NSDictionary *reply=action(page,op,url);
+        if(!reply[@"output"]){NSLog(@"%@ failed: %@",op,reply);exit(1);}
+        return reply[@"output"];
+    };
+    NSString *tree=run(@{@"op":@"tree"});
+    if(![tree containsString:@"heading \"Bramley\""] ||
+       ![tree containsString:@"textbox \"Weight\" #kg"] ||
+       ![tree containsString:@"button \"Apply\" #apply"] || [tree containsString:@"unreadable"]) {
+        NSLog(@"Bad tree: %@",tree);exit(1);
+    }
+    if(![run(@{@"op":@"find",@"text":@"weight"}) containsString:@"#kg"])exit(1);
+    if([run(@{@"op":@"read"}) containsString:@"unreadable"])exit(1);
+    if(!action(page,@{@"op":@"read"},@"https://changed.example/")[@"error"])exit(1);
+    if(!action(page,@{@"op":@"type",@"selector":@"#secret",@"text":@"x"},url)[@"error"])exit(1);
+    if(!action(page,@{@"op":@"click",@"selector":@"#logout"},url)[@"error"])exit(1);
+    if(!action(page,@{@"op":@"screenshot"},url)[@"error"])exit(1);
+    run(@{@"op":@"fill",@"selector":@"#kg",@"text":@"3"});
+    run(@{@"op":@"type",@"selector":@"#kg",@"text":@"2"});
+    run(@{@"op":@"click",@"selector":@"#apply"});
+    if(![run(@{@"op":@"read"}) containsString:@"Packed 32 kg"])exit(1);
+    if(![run(@{@"op":@"scroll",@"pixels":@150}) isEqual:@"Scrolled to 150"])exit(1);
+    if(![run(@{@"op":@"screenshot"}) hasPrefix:@"iVBOR"])exit(1);
+    if(![run(@{@"op":@"console"}) containsString:@"harvest"])exit(1);
+    NSString *network=run(@{@"op":@"network"});
+    if(![network containsString:@"/fruit"] || [network containsString:@"private-query"]) exit(1);
+    puts("Agent reads, roles, find, fill, type, click, scroll, screenshot, diagnostics and refusal passed");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -62,6 +114,8 @@ int main(int argc, char **argv) {
             for(NSHTTPCookie *cookie in cookies) if ([cookie.name isEqual:@"test_orchard"]) saved=YES;
         }];
         waitFor(@"the test cookie",^BOOL{return saved;});
+        cellix_page_act(ptr,"zoom","100");
+        checkActions(ptr,[NSString stringWithUTF8String:argv[2]]);
         // A popup created by the page gets a separate tab with its opener
         // and the same store. Only this fixture can open one without a click.
         owner.web.configuration.preferences.javaScriptCanOpenWindowsAutomatically=YES;

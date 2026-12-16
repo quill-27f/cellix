@@ -159,7 +159,11 @@ case $task in
     code=$?
     [ ! -d "$marked" ] || echo "air: findings marked in red in $marked"
     exit $code ;;
-  browser) harness/guard.sh --gpu --label browser -- python3 -I harness/live/browser.py ;;
+  browser)
+    guard build cargo build -q -p cellix || exit $?
+    guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
+    harness/guard.sh --gpu --label browser -- python3 -I harness/live/browser.py || exit $?
+    harness/guard.sh --gpu --label browser-flow -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_flow.py ;;
   scenes)
     # Desktop's scenes, each a window of its own that eframe pictures and closes: real
     # processes on an isolated sample project, no network.
@@ -172,7 +176,7 @@ case $task in
       connecting reconnecting connect-failed
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       restart-dark restart-light quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark}
-    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-find-light browser-inspect browser-network browser-elements"; fi
+    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-find-light browser-approval browser-approval-light browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"

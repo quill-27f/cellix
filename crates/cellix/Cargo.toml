@@ -37,6 +37,7 @@ cellix-review = { path = "../cellix-review", version = "0.38.1" }
 cellix-term = { path = "../cellix-term", version = "0.38.1" }
 cellix-wire = { path = "../cellix-wire", version = "0.38.1" }
 base64 = "0.22"
+url = "2"
 dunce = "1"
 emojis = "0.9"
 flate2 = "1"

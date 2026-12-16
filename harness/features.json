@@ -13059,5 +13059,34 @@
     "test": "command_shift_b_hides_and_restores_the_same_browser_tabs",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "browser-site-access",
+    "milestone": 16,
+    "title": "Check the requested origin and block restricted sites before an agent can drive",
+    "test": "browser_permissions_use_the_exact_origin_and_reject_restricted_sites",
+    "passes": true
+  },
+  {
+    "id": "browser-commands",
+    "milestone": 16,
+    "title": "Keep screenshot paths and preview commands on the calling machine",
+    "test": "browser_commands_keep_file_paths_and_programs_off_the_wire",
+    "passes": true
+  },
+  {
+    "id": "browser-action-replies",
+    "milestone": 16,
+    "title": "Send typed page actions and replies only through the browser’s own window",
+    "test": "browser_actions_and_replies_belong_only_to_the_requesting_window",
+    "passes": true
+  },
+  {
+    "id": "desktop-site-approval",
+    "milestone": 16,
+    "title": "Allow an agent on a site once or always, deny it or reset access",
+    "test": "site_approval_is_explicit_scoped_to_the_origin_and_machine_and_revocable",
+    "passes": true,
+    "where": "desktop"
   }
 ]

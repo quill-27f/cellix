@@ -348,6 +348,15 @@ impl Browser {
         ) {
             web.act("clear", "");
         }
+        if item(
+            311.,
+            (bar.width() - 314.).clamp(0., 148.),
+            "Reset access",
+            "Forget all site permissions for this profile",
+        ) {
+            self.forget_grants();
+            self.options = false;
+        }
         rule(ui, bar, line(ui));
     }
 
@@ -464,6 +473,7 @@ impl Browser {
         }
         if state.busy || self.requested.is_some() {
             if tool(2., "Stop loading", Glyph::Cancel, true, false) {
+                self.interrupt("The person stopped loading");
                 self.requested = None;
                 if let Some(t) = &mut self.ssh {
                     t.cancel();
@@ -649,10 +659,14 @@ impl Browser {
             label(
                 ui,
                 space,
-                if self.requested.is_some() {
+                if !self.activity.is_empty() {
+                    &self.activity
+                } else if self.requested.is_some() && self.ssh.is_some() {
                     "· forwarding port"
                 } else if web_busy(self) {
                     "· opening page"
+                } else if self.pending.is_some() {
+                    "· working"
                 } else {
                     "· opened page"
                 },

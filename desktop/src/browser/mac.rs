@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 
 unsafe extern "C" {
+    fn cellix_page_command(page: *mut c_void, script: *const c_char, request: *const c_char);
     fn cellix_page_profile(profile: *const c_char) -> *mut c_void;
     fn cellix_page_popup(page: *mut c_void) -> *mut c_void;
     #[cfg(feature = "visual")]
@@ -69,6 +70,17 @@ impl Web {
                 (rect.width() * ratio) as f64,
                 (rect.height() * ratio) as f64,
             );
+        }
+    }
+    pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {
+        let request =
+            serde_json::json!({"id":task.id,"expected":expected,"operation":task.action.verb});
+        let script =
+            CString::new(cellix_wire::browser::PAGE_SCRIPT).expect("fixed browser operations");
+        let args = CString::new(request.to_string()).expect("JSON escapes control characters");
+        // SAFETY: the WebKit bridge copies both values before returning.
+        unsafe {
+            cellix_page_command(self.0, script.as_ptr(), args.as_ptr());
         }
     }
     pub fn act(&self, op: &str, arg: &str) {

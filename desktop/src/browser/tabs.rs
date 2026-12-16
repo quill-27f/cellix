@@ -27,6 +27,7 @@ impl Browser {
     }
 
     fn leave_tab(&mut self) {
+        self.interrupt("The person left the tab");
         self.editing = false;
         self.focus_address = false;
         if let Some(ssh) = self.ssh.as_mut() {

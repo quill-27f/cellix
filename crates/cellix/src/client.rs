@@ -1812,6 +1812,7 @@ impl Remote {
                 self.changed = true;
             }
             ServerMsg::Browser { .. }
+            | ServerMsg::BrowserAction(_)
             | ServerMsg::Title(_)
             | ServerMsg::Said(_)
             | ServerMsg::Unknown => {}

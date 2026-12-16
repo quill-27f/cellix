@@ -129,6 +129,11 @@ pub fn plan_answer(reply: &str) -> (String, Option<String>, Option<String>) {
 /// Requests that need the app itself, drained on its next tick.
 #[derive(Debug)]
 pub enum Request {
+    Browser {
+        json: String,
+        deadline: std::time::Instant,
+        reply: Sender<String>,
+    },
     /// An agent showing the person a file. `opened` has what came of it, for the agent to
     /// read: it said "ok" before the app had even tried, and an agent took that as "on screen".
     Open {
@@ -354,10 +359,41 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
             }
             Ok(json)
         }
+        (Some("browser"), Some(json)) => {
+            if json.len() > 64 * 1024 {
+                return Ok("error: Browser request too large".into());
+            }
+            let (reply, answer) = channel();
+            let wait = Duration::from_secs(60);
+            ask(
+                requests,
+                Request::Browser {
+                    json: json.into(),
+                    deadline: std::time::Instant::now() + wait,
+                    reply,
+                },
+            );
+            Ok(answer
+                .recv_timeout(wait)
+                .unwrap_or_else(|_| "error: Browser closed or did not answer in time".into()))
+        }
         (Some("open"), Some(path)) => {
             let (opened, answer) = channel();
+            let web = path.starts_with("https://") || path.starts_with("http://");
             let path = PathBuf::from(path);
             ask(requests, Request::Open { path, opened });
+            if web {
+                let said = answer
+                    .recv_timeout(Duration::from_secs(60))
+                    .unwrap_or_else(|_| "error: Browser did not answer in time".into());
+                return Ok(
+                    match serde_json::from_str::<Result<String, String>>(&said) {
+                        Ok(Ok(page)) => format!("Opened {page} in Cellix's browser"),
+                        Ok(Err(reason)) => format!("error: {}", reason.replace(['\n', '\r'], " ")),
+                        Err(_) => said,
+                    },
+                );
+            }
             // A Cellix too busy to answer in time still opens it when it gets to it.
             Ok(answer
                 .recv_timeout(ANSWER_TIME)
@@ -894,6 +930,12 @@ pub fn request(root: &Path, line: &str) -> io::Result<String> {
 /// take, and an agent's call for its own deadline, which the app keeps; anything else is
 /// answered at once or not at all, and a hook mustn't hang on it.
 fn patience(line: &str) -> Option<Duration> {
+    if line.starts_with("browser ")
+        || line.starts_with("open http://")
+        || line.starts_with("open https://")
+    {
+        return Some(Duration::from_secs(65));
+    }
     (!line.starts_with("plan ") && !line.starts_with("agent ")).then_some(REPLY_TIME)
 }
 

@@ -740,6 +740,7 @@ dependencies = [
  "rmpv",
  "serde",
  "serde_bytes",
+ "url",
 ]
 
 [[package]]

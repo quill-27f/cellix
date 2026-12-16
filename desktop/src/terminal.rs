@@ -1702,6 +1702,7 @@ impl Terminal {
             let area = ui.available_rect_before_wrap();
             let mut messages = Vec::new();
             let width = view.browser.show(ui, area, &mut messages);
+            messages.extend(view.browser.replies());
             for command in messages {
                 view.send(&cellix_wire::ClientMsg::Command(command));
             }

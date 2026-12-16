@@ -962,3 +962,94 @@ fn remote_typing_stays_under_one_kilobyte_per_letter() {
     });
     assert!(sizes.iter().all(|n| *n < 1000), "{sizes:?} bytes");
 }
+
+#[test]
+fn browser_actions_and_replies_belong_only_to_the_requesting_window() {
+    use cellix_wire::browser::{Action, Verb};
+    let (_dir, mut core) = core();
+    let mut other = attach(&mut core, (100, 30));
+    let (server, mut desktop) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
+        unreachable!()
+    };
+    greeting.client = ClientKind::Desktop;
+    greeting.caps.browser = true;
+    desktop.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    let now = Instant::now();
+    core.step(now);
+    let mut window = Held::default();
+    let mut terminal = Held::default();
+    window.take(&mut desktop, true);
+    terminal.take(&mut other, true);
+    let id = core.clients.iter().find(|c| c.caps.browser).unwrap().view;
+    let ask = |core: &mut Core, action: Action| {
+        let (reply, got) = std::sync::mpsc::channel();
+        core.app.with_view(id, |app| {
+            app.serve(cellix_agent::Request::Browser {
+                json: serde_json::to_string(&action).unwrap(),
+                deadline: Instant::now() + Duration::from_secs(60),
+                reply,
+            })
+        });
+        got
+    };
+    let action = Action {
+        tab: Some(3),
+        verb: Verb::Fill {
+            selector: "#fruit".into(),
+            text: "Bramley".into(),
+        },
+    };
+    let got = ask(&mut core, action.clone());
+    assert!(
+        ask(&mut core, action.clone())
+            .recv()
+            .unwrap()
+            .contains("waiting")
+    );
+    core.step(now + FRAME_GAP);
+    window.take(&mut desktop, true);
+    terminal.take(&mut other, true);
+    let task = window
+        .said
+        .iter()
+        .find_map(|msg| match msg {
+            ServerMsg::BrowserAction(task) => Some(task),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(task.action, action);
+    assert!(
+        !terminal
+            .said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::BrowserAction(_)))
+    );
+    let reply = |id, text: &str| {
+        ClientMsg::Command(WireCommand::BrowserAnswer {
+            id,
+            result: Ok(text.into()),
+        })
+    };
+    other.send(&reply(task.id, "wrong window")).unwrap();
+    desktop.send(&reply(task.id + 1, "wrong id")).unwrap();
+    core.step(now + FRAME_GAP * 2);
+    assert!(got.try_recv().is_err());
+    desktop.send(&reply(task.id, "filled\nOK")).unwrap();
+    core.step(now + FRAME_GAP * 3);
+    assert_eq!(
+        serde_json::from_str::<Result<String, String>>(&got.recv().unwrap()).unwrap(),
+        Ok("filled\nOK".into())
+    );
+    desktop
+        .send(&ClientMsg::Command(WireCommand::BrowserTaken(true)))
+        .unwrap();
+    core.step(now + FRAME_GAP * 4);
+    assert!(
+        ask(&mut core, action)
+            .recv()
+            .unwrap()
+            .contains("taken over")
+    );
+}

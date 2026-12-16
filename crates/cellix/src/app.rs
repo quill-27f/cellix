@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 use crate::agents::{Agents, Hit as AgentHit};
 mod acp_tab;
 mod agent_task;
+mod browser_actions;
 mod browser_page;
 pub use agent_task::Act as TaskAct;
 
@@ -18709,10 +18710,26 @@ impl App {
     /// Runs requests from the socket thread.
     pub fn serve(&mut self, request: Request) {
         match request {
+            Request::Browser {
+                json,
+                deadline,
+                reply,
+            } => self.browser_action(&json, deadline, reply),
             // A web page an agent shows the person: in the side pane's browser, as the
             // person's own "open in browser" does, or else the system's.
             Request::Open { path, opened } if is_web_address(&path) => {
                 let url = path.to_string_lossy().into_owned();
+                if self.view.browser_actions && self.settings.browser.is_none() {
+                    let action = cellix_wire::browser::Action {
+                        tab: None,
+                        verb: cellix_wire::browser::Verb::Open { url },
+                    };
+                    return self.browser_action(
+                        &json!(action).to_string(),
+                        std::time::Instant::now() + std::time::Duration::from_secs(60),
+                        opened,
+                    );
+                }
                 let answer = if self.view.native_browser && self.settings.browser.is_none() {
                     if self.view.browser_taken {
                         "The person has taken over this browser tab".to_owned()

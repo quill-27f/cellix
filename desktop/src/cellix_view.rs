@@ -233,6 +233,8 @@ impl CellixView {
     /// Takes on a new link for `generation`, letting the old one go, and says hello on it:
     /// to `identity`'s server only, where one is named.
     pub fn connect(&mut self, link: Link, identity: Option<&str>) {
+        #[cfg(target_os = "macos")]
+        self.browser.reset_actions();
         self.restart_blink();
         self.link = Some(link);
         self.welcome = None;
@@ -368,6 +370,13 @@ impl CellixView {
                     self.browser.request(url, driver)
                 }
                 ServerMsg::Browser { .. } => {}
+                #[cfg(target_os = "macos")]
+                ServerMsg::BrowserAction(task) if self.native_browser() => {
+                    if let Some(answer) = self.browser.start(task) {
+                        self.send(&ClientMsg::Command(answer));
+                    }
+                }
+                ServerMsg::BrowserAction(_) => {}
                 ServerMsg::Clipboard(text) => self.heard.push(Heard::Clipboard(text)),
                 ServerMsg::ReadClipboard { id } => self.heard.push(Heard::ReadClipboard(id)),
                 ServerMsg::Notify { title, body, .. } => {
@@ -398,6 +407,16 @@ impl CellixView {
         } else if self.link.as_ref().is_some_and(Link::closed) {
             self.stale = true;
             ctx.request_repaint_after(Duration::from_millis(20));
+        }
+        #[cfg(target_os = "macos")]
+        // Browser requests can precede the first grid. Only dropping
+        // the connection invalidates them.
+        if self.link.as_ref().is_none_or(Link::closed) {
+            self.browser.reset_actions();
+        } else {
+            for reply in self.browser.replies() {
+                self.send(&ClientMsg::Command(reply));
+            }
         }
         std::mem::take(&mut self.heard)
     }

@@ -1,3 +1,4 @@
+mod browser_cli;
 mod harness_cli;
 mod mcp;
 
@@ -214,6 +215,7 @@ Usage: cellix [--wait] [files]
   cellix comments --waiting Everything no agent has had yet, a document's comments too
   cellix open <file>        Opens a file in the running Cellix
   cellix open <url>         Shows a web page in the side pane's browser
+  cellix browser --help     Drive a browser tab or start a local preview
   cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active TEXT]
                             A to-do on the workspace's shared list; prints its number
   cellix todo set <N|id|text> <todo|doing|done>
@@ -1803,6 +1805,7 @@ fn main() -> ExitCode {
             });
             return client(&format!("suggest {json}"), None);
         }
+        ["browser", args @ ..] => return browser_cli::run(args),
         // A web page's address goes as it is, to the side pane's browser.
         ["open", url, rest @ ..] if url.starts_with("http://") || url.starts_with("https://") => {
             return client(&format!("open {url}"), rest.first().copied());
