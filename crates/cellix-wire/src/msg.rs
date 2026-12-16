@@ -211,6 +211,20 @@ pub enum MouseKind {
     ScrollRight,
 }
 
+impl Welcome {
+    /// Earlier servers read each mouse message as a single event.
+    pub fn wheel_steps(&self) -> bool {
+        self.minor >= 4
+    }
+}
+
+fn one_step() -> u8 {
+    1
+}
+fn single_step(steps: &u8) -> bool {
+    *steps == 1
+}
+
 /// What the person did, as the client saw it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Input {
@@ -224,6 +238,10 @@ pub enum Input {
     Text(String),
     Mouse {
         kind: MouseKind,
+        /// Consecutive identical wheel events, up to 64 per message.
+        /// Ignored on other mouse events. Since 1.4.
+        #[serde(default = "one_step", skip_serializing_if = "single_step")]
+        steps: u8,
         /// Columns and rows from the grid's top left, with their fractions.
         x: f32,
         y: f32,

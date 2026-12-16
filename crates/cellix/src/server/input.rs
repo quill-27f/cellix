@@ -84,23 +84,35 @@ pub fn events(input: wire::Input, size: (u16, u16)) -> Vec<Event> {
             })
             .collect(),
         wire::Input::Mouse {
+            steps,
             kind,
             x,
             y,
             mods: m,
         } => {
             let (x, y, fine_x, fine_y) = place(x, y, size);
-            vec![Event::Mouse(MouseEvent {
-                kind: mouse_kind(kind),
-                x,
-                y,
-                fine_x,
-                fine_y,
-                mods: Mods {
-                    ctrl: m.ctrl || m.cmd,
-                    ..mods(m)
-                },
-            })]
+            let kind = mouse_kind(kind);
+            let steps = match kind {
+                MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight => steps.clamp(1, wire::MAX_WHEEL_STEPS),
+                _ => 1,
+            };
+            vec![
+                Event::Mouse(MouseEvent {
+                    kind,
+                    x,
+                    y,
+                    fine_x,
+                    fine_y,
+                    mods: Mods {
+                        ctrl: m.ctrl || m.cmd,
+                        ..mods(m)
+                    },
+                });
+                usize::from(steps)
+            ]
         }
     }
 }
@@ -158,6 +170,7 @@ mod tests {
     #[test]
     fn a_press_lands_on_the_cell_its_fractions_are_in() {
         let press = |x, y| wire::Input::Mouse {
+            steps: 1,
             kind: wire::MouseKind::Left,
             x,
             y,
@@ -171,5 +184,25 @@ mod tests {
             panic!("one press");
         };
         assert_eq!((m.x, m.y), (79, 0));
+    }
+
+    #[test]
+    fn wheel_steps_are_bounded_and_never_repeat_a_click() {
+        let count = |kind, steps| {
+            events(
+                wire::Input::Mouse {
+                    kind,
+                    x: 1.,
+                    y: 2.,
+                    mods: Default::default(),
+                    steps,
+                },
+                (80, 24),
+            )
+            .len()
+        };
+        assert_eq!(count(wire::MouseKind::ScrollRight, 255), 64);
+        assert_eq!(count(wire::MouseKind::ScrollDown, 0), 1);
+        assert_eq!(count(wire::MouseKind::Left, 5), 1);
     }
 }

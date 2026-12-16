@@ -83,6 +83,7 @@ fn client_messages() -> Vec<ClientMsg> {
         }),
         ClientMsg::Input(Input::Text("héllo 👋".into())),
         ClientMsg::Input(Input::Mouse {
+            steps: 1,
             kind: MouseKind::ScrollDown,
             x: 12.25,
             y: 3.5,

@@ -162,6 +162,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(&held, true);
     replay(include_bytes!("golden/wire-1.1.bin"), false);
     replay(include_bytes!("golden/wire-1.2.bin"), true);
+    replay(include_bytes!("golden/wire-1.3.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {

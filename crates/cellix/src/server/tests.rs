@@ -180,6 +180,7 @@ fn the_wheel_moves_the_page_even_just_after_a_frame() {
     assert!(first.contains("Evidence line 01"), "{first}");
     client
         .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+            steps: 1,
             kind: cellix_wire::MouseKind::ScrollDown,
             x: 50.0,
             y: 12.0,
@@ -761,6 +762,7 @@ fn a_clipboard_picture_belongs_to_one_view_and_one_request() {
     };
     let click = |x: u16, y: u16| {
         ClientMsg::Input(wire::Input::Mouse {
+            steps: 1,
             kind: wire::MouseKind::Left,
             x: f32::from(x),
             y: f32::from(y) + 0.5,

@@ -4032,6 +4032,13 @@ space draws the grid it receives, uses the server's view data to position the ba
 reads the workspace summary for cards and notifications. Both paths use the same
 layout for the cards.
 
+A wheel burst already read by a terminal can travel together. From wire 1.4
+a mouse message can count up to 64 identical steps. A change of direction,
+position or modifiers starts another message. Any other input and the next
+poll flush the count. Desktop uses the same count for each axis of a wheel
+gesture. Older servers still receive one message per step. The server applies
+each step in order before drawing, so the first frame shows the whole burst.
+
 With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window's
 process. The two sides exchange encoded messages through a pipe and share the wake
 for each half-second tick. When the workspace bar takes or gives a row, the window

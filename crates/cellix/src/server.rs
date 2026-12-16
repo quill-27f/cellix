@@ -641,6 +641,7 @@ impl Core {
             ClientMsg::Drop { x, y, items } => {
                 let size = self.app.with_view(view, |app| app.size());
                 let to = cellix_wire::Input::Mouse {
+                    steps: 1,
                     kind: cellix_wire::MouseKind::Move,
                     x,
                     y,

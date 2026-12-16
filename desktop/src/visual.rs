@@ -403,6 +403,7 @@ if __name__ == "__main__":
                         let y =
                             (tab.bounds.y + tab.bounds.h / 2) as f32 / cellix_render::UNIT as f32;
                         assert!(view.send(&ClientMsg::Input(Input::Mouse {
+                            steps: 1,
                             kind: MouseKind::Right,
                             x,
                             y,
@@ -780,6 +781,7 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
             send(
                 client,
                 ClientMsg::Input(Input::Mouse {
+                    steps: 1,
                     kind,
                     x,
                     y,

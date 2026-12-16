@@ -502,6 +502,7 @@ while IFS= read -r line; do echo "answered-$$-$line"; done"#,
         .unwrap();
     for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
         client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
             kind,
             x,
             y,

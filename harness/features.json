@@ -13022,5 +13022,12 @@
     "title": "Show selected text while editing a message in an agent conversation",
     "test": "command_arrows_show_the_selection_in_an_agent_message",
     "passes": true
+  },
+  {
+    "id": "whole-wheel-burst",
+    "milestone": 16,
+    "title": "Send one terminal wheel burst together without reordering a press or losing steps on older servers",
+    "test": "a_terminal_wheel_burst_reaches_the_server_whole_before_the_next_press",
+    "passes": true
   }
 ]
