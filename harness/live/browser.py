@@ -79,6 +79,13 @@ class Orchard(BaseHTTPRequestHandler):
     def do_GET(self):
         returning = "test_orchard=yes" in self.headers.get("Cookie", "")
         self.send_response(200)
+        if self.path == "/icon.svg":
+            self.send_header("Content-Type", "image/svg+xml")
+            self.end_headers()
+            self.wfile.write(
+                b"""<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="13" fill="green"/></svg>"""
+            )
+            return
         if self.path.startswith("/fruit"):
             self.end_headers()
             self.wfile.write(b"test cookie sent" if returning else b"no cookie")
@@ -91,7 +98,7 @@ class Orchard(BaseHTTPRequestHandler):
         self.end_headers()
         title = "Returning" if returning else "Fresh"
         self.wfile.write(
-            f"""<title>{title}</title><h1>Bramley</h1>
+            f"""<title>{title}</title><link rel="icon" href="/icon.svg"><h1>Bramley</h1>
             <label for="kg">Weight</label><input id="kg">
             <input id="secret" type="password" value="unreadable">
             <button id="logout">Sign out</button>

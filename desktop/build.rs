@@ -7,6 +7,7 @@ fn main() {
             "src/browser/helper.cc",
             "src/browser/runtime.mm",
             "src/browser/page.mm",
+            "src/browser/cursor.h",
         ] {
             println!("cargo:rerun-if-changed={source}");
         }
@@ -52,6 +53,7 @@ fn main() {
         );
         println!("cargo:rustc-link-lib=static=cef_dll_wrapper");
         println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=QuartzCore");
     }
     println!("cargo:rerun-if-changed=assets/cellix.ico");
     #[cfg(windows)]

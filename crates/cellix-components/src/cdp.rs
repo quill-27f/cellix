@@ -17,6 +17,8 @@ pub trait Transport {
     /// Check cancellation before every command, including after a wait.
     fn request(&mut self, method: &'static str, params: Value) -> Result<Value, String>;
     fn console(&mut self) -> &mut Console;
+    /// Notify the host of the focused field without exposing its value.
+    fn highlight(&mut self, _bounds: [f64; 4]) {}
     fn cancelled(&self) -> bool;
 }
 
@@ -163,7 +165,10 @@ impl<'a, T: Transport> Page<'a, T> {
     }
 
     fn insert(&mut self, text: &str) -> Result<String, String> {
-        self.inspect(json!({"edit":true}))?;
+        let focused = self.inspect(json!({"edit":true}))?;
+        if let Ok(bounds) = serde_json::from_value(focused["box"].clone()) {
+            self.transport.highlight(bounds);
+        }
         self.send("Input.insertText", json!({"text":text}))?;
         Ok("Typed".into())
     }

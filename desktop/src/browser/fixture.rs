@@ -9,10 +9,17 @@ unsafe extern "C" {
     fn cellix_page_test_place(tab: *mut c_void);
     fn cellix_page_test_pump();
     fn cellix_page_live() -> i32;
+    fn cellix_page_test_feedback(page: *mut c_void) -> bool;
+    fn cellix_page_test_overlay(
+        page: *mut c_void,
+        png: *const std::ffi::c_char,
+        output: *const std::ffi::c_char,
+    ) -> bool;
+    fn cellix_page_test_press(page: *mut c_void) -> bool;
     fn cellix_page_test_zoom(tab: *mut c_void) -> f64;
 }
 
-fn until(web: &Web, label: &str, check: impl Fn(&State) -> bool) -> State {
+fn until(web: &Web, label: &str, mut check: impl FnMut(&State) -> bool) -> State {
     let end = Instant::now() + Duration::from_secs(8);
     loop {
         // SAFETY: this test is running on the main AppKit thread.
@@ -84,12 +91,20 @@ fn run(web: &Web, args: &[String]) {
     }
     web.act("tools", "1");
     web.act("go", url);
+    let mut icon = false;
     until(web, expected, |s| {
-        s.title == *expected && s.diagnostics.contains("harvest") && !s.busy
+        icon |= s.icon.as_ref().is_some_and(|png| png.starts_with("iVBOR"));
+        icon && s.title == *expected && s.diagnostics.contains("harvest") && !s.busy
     });
     for (text, found) in [("Bramley", true), ("missing text", false)] {
         web.act("find", text);
-        until(web, "find", |s| s.found == Some(found));
+        let result = until(web, "find", |s| s.found == Some(found));
+        assert_eq!(result.matches, u32::from(found));
+        if found {
+            web.act("next", text);
+            let result = until(web, "next", |s| s.found == Some(true));
+            assert_eq!(result.ordinal, 1);
+        }
     }
     for percent in [140, 100] {
         web.act("zoom", &percent.to_string());
@@ -130,6 +145,7 @@ fn run(web: &Web, args: &[String]) {
     ] {
         assert!(action(web, url, blocked).is_err());
     }
+    web.act("driving", "motion");
     command(Verb::Fill {
         selector: "#kg".into(),
         text: "3".into(),
@@ -138,8 +154,24 @@ fn run(web: &Web, args: &[String]) {
         selector: "#kg".into(),
         text: "2".into(),
     });
+    // SAFETY: this test is running on the main AppKit thread.
+    assert!(
+        unsafe { cellix_page_test_feedback(web.handle()) },
+        "the cursor must point into the actual highlighted field after typing"
+    );
     command(click("#apply"));
     assert!(command(Verb::Read).contains("Packed 32 kg"));
+    if let Some(output) = std::env::var_os("CELLIX_CURSOR_CAPTURE") {
+        let path = CString::new(output.as_encoded_bytes()).unwrap();
+        command(Verb::Fill {
+            selector: "#kg".into(),
+            text: "32".into(),
+        });
+        let image = CString::new(command(Verb::Screenshot)).unwrap();
+        // SAFETY: the two owned strings live through the synchronous
+        // capture on this disposable browser's main thread.
+        assert!(unsafe { cellix_page_test_overlay(web.handle(), image.as_ptr(), path.as_ptr()) });
+    }
     command(Verb::Scroll { pixels: 150 });
     until(web, "scroll by 150", |_| {
         command(Verb::Read).contains("Scrolled to 150")
@@ -165,6 +197,51 @@ fn run(web: &Web, args: &[String]) {
     until(&popup, "popup closes", |s| s.closed);
     drop(popup);
     assert_eq!(web.read().title, *expected);
+    web.act("go", &format!("{url}#harvest"));
+    until(web, "history entry", |s| {
+        s.url.ends_with("#harvest") && s.back
+    });
+    web.act("back", "");
+    until(web, "history back", |s| s.url == *url && s.forward);
+    web.act("forward", "");
+    let entry = until(web, "history forward", |s| {
+        s.url.ends_with("#harvest") && s.back
+    });
+    web.act("hard-reload", "");
+    until(web, "hard reload", |s| {
+        s.generation != entry.generation && !s.busy && s.title == "Returning"
+    });
+    web.act("back", "");
+    until(web, "original history entry", |s| s.url == *url && !s.busy);
+    use cellix_wire::browser::computer::Input;
+    web.command(
+        &Task {
+            id: 18,
+            driver: "Orchard".into(),
+            action: Action {
+                tab: None,
+                verb: Verb::Computer {
+                    input: Input::Wait { millis: 2000 },
+                },
+            },
+        },
+        url,
+    );
+    // SAFETY: send a real AppKit event into this fixture's own window.
+    assert!(
+        unsafe { cellix_page_test_press(web.handle()) },
+        "the person's click must cancel automation before the page receives it"
+    );
+    let mut paused = false;
+    let mut cancelled = false;
+    until(web, "person takes over", |s| {
+        paused |= s.human;
+        cancelled |= s
+            .answer
+            .as_ref()
+            .is_some_and(|a| a.id == 18 && a.error.contains("cancelled"));
+        paused && cancelled
+    });
     println!(
         "Passed {expected} profile, find, zoom, screenshot, input, diagnostics, refusal and popup"
     );

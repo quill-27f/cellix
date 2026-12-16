@@ -6859,7 +6859,9 @@ View › Show Browser and Cmd+Shift+B reveal the browser beside the editor.
 Hiding it keeps its tabs, including each page’s history, zoom, unfinished
 comment and inspection state. A web link opens a new tab. Cmd+T adds a
 tab, Cmd+L edits the address and Ctrl+Tab cycles through tabs. Chromium
-handles page search, context menus and sign-in popups. A download waits
+handles page search, context menus and sign-in popups. Find shows the match
+count. Secondary-click Back or Forward to choose a history entry. Shift
+Reload bypasses the cache. Cmd+P prints from the page. A download waits
 for the person to choose a destination.
 
 Local tabs share Desktop’s persistent Chromium profile. Each SSH machine
@@ -6867,8 +6869,15 @@ alias gets its own request context and storage directory. Desktop leaves
 WebKit profiles untouched. The first Chromium visit needs a new sign-in. Clear browsing data asks before
 removing that profile’s cookies and site storage. Visual tests use temporary
 storage. Only web addresses and a blank page are accepted. When an agent uses `cellix open` the window identifies
-who is driving. Take over stops the load and blocks later agent requests
-until the person gives control back or closes the pane.
+who is driving. The active tab shows a mark next to its site icon. A native
+layer over Chromium follows each agent action with a pointer, click ring
+and outline of the field being edited. It ignores pointer hits and stays
+out of page captures. Motion off removes the movement and fades.
+A person’s click, scroll or key in the page cancels queued input before
+AppKit delivers the event to Chromium. Take over stops the load and blocks
+later agent requests until the person gives control back or closes the pane.
+Stop also ends the document grants. Persistent approvals remain available
+until the person resets access.
 
 In an SSH workspace a localhost page lives on the other machine. The SSH
 process carrying the workspace owns a private control socket. Desktop asks

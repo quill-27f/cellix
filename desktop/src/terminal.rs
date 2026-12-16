@@ -1936,6 +1936,7 @@ impl Terminal {
         {
             let area = ui.available_rect_before_wrap();
             let mut messages = Vec::new();
+            view.browser.reduce_motion = self.appearance.as_ref().is_some_and(|(a, _)| !a.motion);
             let width = view.browser.show(ui, area, &mut messages);
             messages.extend(view.browser.replies());
             for command in messages {

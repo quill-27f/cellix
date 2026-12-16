@@ -2320,3 +2320,13 @@ fn chromium_replies_belong_to_the_approved_document_even_after_a_same_url_reload
     #[cfg(target_os = "macos")]
     crate::browser::drive::check_document_reply();
 }
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn stop_and_take_over_pause_the_browser_until_the_person_hands_it_back() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::check_stop();
+}

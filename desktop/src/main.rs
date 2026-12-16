@@ -1204,15 +1204,22 @@ impl eframe::App for Desktop {
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(all(feature = "visual", target_os = "macos"))]
-        if let Some(path) = std::env::var_os("CELLIX_VISUAL_CLOSE") {
-            if std::path::Path::new(&path).exists() {
+        {
+            let close = std::env::var_os("CELLIX_VISUAL_CLOSE");
+            if visual::CAPTURE_READY.load(std::sync::atomic::Ordering::Acquire)
+                || close
+                    .as_ref()
+                    .is_some_and(|path| std::path::Path::new(path).exists())
+            {
                 self.tabs.clear();
                 self.split = None;
                 self.page = Page::Home;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            if close.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
         }
         self.watch_quit(ctx);
         for tab in &mut self.tabs {

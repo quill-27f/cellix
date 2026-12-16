@@ -18,7 +18,15 @@ unsafe extern "C" {
     #[cfg(feature = "visual")]
     fn cellix_page_sample(page: *mut c_void);
     fn cellix_page_drop(page: *mut c_void);
-    fn cellix_page_place(page: *mut c_void, host: *mut c_void, x: f64, y: f64, w: f64, h: f64);
+    fn cellix_page_place(
+        page: *mut c_void,
+        host: *mut c_void,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        radius: f64,
+    );
     fn cellix_page_finish();
     fn cellix_page_act(page: *mut c_void, op: *const c_char, arg: *const c_char);
     fn cellix_page_read(page: *mut c_void) -> *mut c_char;
@@ -158,7 +166,7 @@ impl Web {
         let ptr = unsafe { cellix_page_popup(self.0) };
         (!ptr.is_null()).then(|| Self(ptr, Default::default()))
     }
-    pub fn place(&self, ctx: &egui::Context, rect: egui::Rect) {
+    pub fn place(&self, ctx: &egui::Context, rect: egui::Rect, radius: f32) {
         let ratio = ctx.pixels_per_point() / ctx.native_pixels_per_point().unwrap_or(1.);
         // SAFETY: both the retained Chromium tab and the borrowed NSView
         // live through the synchronous call. Coordinates are AppKit points.
@@ -170,6 +178,7 @@ impl Web {
                 (rect.top() * ratio) as f64,
                 (rect.width() * ratio) as f64,
                 (rect.height() * ratio) as f64,
+                (radius * ratio) as f64,
             );
         }
     }

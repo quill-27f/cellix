@@ -1,6 +1,5 @@
 // An embedded Chromium view belongs to one Rust tab. Only the AppKit thread
 // touches Chromium and AppKit. A client survives the tab until OnBeforeClose.
-#import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <algorithm>
 #include <atomic>
@@ -8,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#import "cursor.h"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_devtools_message_observer.h"
@@ -15,6 +15,15 @@
 #include "include/cef_parser.h"
 #include "include/cef_request_context.h"
 #include "include/cef_request_context_handler.h"
+
+@interface CellixHistoryChoice : NSObject
+@property(nonatomic) NSInteger entry;
+@end
+@implementation CellixHistoryChoice
+- (void)choose:(NSMenuItem *)item {
+  self.entry = item.tag;
+}
+@end
 
 namespace {
 NSString *Text(const CefString &s) { return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @""; }
@@ -45,6 +54,24 @@ bool Local(NSURL *url) {
 bool Allowed(NSURL *url) {
   return url && !url.user && !url.password && ([url.scheme isEqual:@"https"] || [url.scheme isEqual:@"http"]);
 }
+class Favicon final : public CefDownloadImageCallback {
+ public:
+  explicit Favicon(void (^done)(NSString *)) : done_(done) {}
+  void OnDownloadImageFinished(const CefString &, int, CefRefPtr<CefImage> image) override {
+    if (!image || image->IsEmpty()) return;
+    int width = 0, height = 0;
+    auto icon = image->GetAsPNG(2.f, true, width, height);
+    if (!icon || icon->GetSize() > 65536 || width > 128 || height > 128) return;
+    NSMutableData *png = [NSMutableData dataWithLength:icon->GetSize()];
+    if (icon->GetData(png.mutableBytes, png.length, 0) == png.length)
+      done_([png base64EncodedStringWithOptions:0]);
+  }
+
+ private:
+  void (^done_)(NSString *);
+  IMPLEMENT_REFCOUNTING(Favicon);
+};
+
 class Tab;
 std::set<Tab *> pages;
 size_t frameNumber = 1;
@@ -121,14 +148,48 @@ class Tab final : public CefClient,
   CefRefPtr<CefRegistration> observer;
   CefRefPtr<CefRequestContext> context;
   NSView *container = nil;
+  CellixAgentCursor *cursor = nil;
+  bool driving = false, human = false, motion = true;
+
+  void ClearCursor() {
+    [cursor removeFromSuperview];
+    cursor = nil;
+  }
+
+  void Indicate(NSString *method, NSDictionary *args) {
+    if (!driving || human || !browser || !container) return;
+    bool mouse = [method isEqual:@"Input.dispatchMouseEvent"];
+    bool field = [method isEqual:@"Cellix.field"];
+    if (!mouse && !field) return;
+    if (!cursor) {
+      cursor = [[CellixAgentCursor alloc] initWithFrame:container.bounds];
+      [container addSubview:cursor positioned:NSWindowAbove relativeTo:nil];
+    }
+    cursor.motion = motion;
+    // CDP input uses CSS pixels. NSView coordinates are points, independent
+    // of the display's backing scale and Desktop's own UI size.
+    double scale = std::pow(1.2, browser->GetHost()->GetZoomLevel());
+    if (mouse) {
+      NSPoint point = NSMakePoint([args[@"x"] doubleValue] * scale, [args[@"y"] doubleValue] * scale);
+      [cursor moveTo:point click:[args[@"type"] isEqual:@"mousePressed"]];
+    } else {
+      NSArray *box = args[@"box"];
+      if (box.count != 4) return;
+      double x = [box[0] doubleValue], y = [box[1] doubleValue];
+      [cursor highlight:NSMakeRect(x * scale, y * scale, ([box[2] doubleValue] - x) * scale,
+                                   ([box[3] doubleValue] - y) * scale)];
+    }
+  }
   NSString *title = nil, *url = nil, *next = nil, *failure = nil, *shortcut = nil, *popup = nil,
            *redirect = nil;
   NSString *bridge = nil;
   bool installed = false, firstDocument = false;
   bool UpdateProxy();
+  NSString *iconURL = nil, *icon = nil;
   NSString *image = nil, *imageURL = nil, *element = nil, *download = nil, *profile = nil;
   NSMutableArray *lines = [NSMutableArray array], *network = [NSMutableArray array];
   NSNumber *found = nil;
+  int matches = 0, ordinal = 0;
   int generation = 0, serial = 0;
   size_t seen = 0;
   double progress = 0;
@@ -242,6 +303,7 @@ class Tab final : public CefClient,
   }
   void Close() {
     closing = true;
+    ClearCursor();
     if (child) {
       pages.erase(child);
       child->Close();
@@ -312,6 +374,22 @@ class Tab final : public CefClient,
   void OnAddressChange(Browser, Frame f, const CefString &location) override {
     if (f->IsMain()) url = sample ? @"https://orchard.example/harvest" : Text(location);
   }
+  void OnFaviconURLChange(Browser b, const std::vector<CefString> &urls) override {
+    if (closing || urls.empty()) return;
+    NSString *source = Text(urls.front());
+    if ([iconURL isEqual:source]) return;
+    NSURL *target = [NSURL URLWithString:source];
+    if (![source hasPrefix:@"data:image/"] &&
+        (!Allowed(target) || (remote && Local(target) && !Forwarded(target))))
+      return;
+    iconURL = source;
+    int stamp = generation;
+    CefRefPtr<Tab> hold = this;
+    b->GetHost()->DownloadImage(
+        urls.front(), true, 32, false, new Favicon(^(NSString *png) {
+          if (!hold->closing && stamp == hold->generation && [source isEqual:hold->iconURL]) hold->icon = png;
+        }));
+  }
   void OnTitleChange(Browser, const CefString &value) override { title = Text(value); }
   void OnLoadingProgressChange(Browser, double value) override { progress = value; }
   void OnLoadingStateChange(Browser, bool busy, bool canBack, bool canForward) override {
@@ -323,7 +401,10 @@ class Tab final : public CefClient,
     if (!f->IsMain()) return;
     Cancel();
     if (f->GetURL() != "about:blank") firstDocument = false;
+    ClearCursor();
     generation++;
+    iconURL = nil;
+    icon = @"";
     found = nil;
     picking = false;
     element = nil;
@@ -354,8 +435,38 @@ class Tab final : public CefClient,
     Cancel();
     failure = @"The page stopped responding. Reload it to continue.";
   }
-  void OnFindResult(Browser, int, int count, const CefRect &, int, bool final) override {
-    if (final) found = @(count > 0);
+  void OnFindResult(Browser, int, int count, const CefRect &, int active, bool final) override {
+    if (count >= 0) matches = count;
+    if (active >= 0) ordinal = active;
+    if (final) found = @(matches > 0);
+  }
+
+  void History(int direction) {
+    NSPoint location = NSEvent.mouseLocation;
+    int stamp = generation;
+    Request(@"Page.getNavigationHistory", @{}, ^(NSDictionary *history) {
+      if (!history || generation != stamp || !browser || container.hidden) return;
+      NSMenu *menu = [NSMenu new];
+      CellixHistoryChoice *choice = [CellixHistoryChoice new];
+      choice.entry = -1;
+      NSArray *entries = history[@"entries"];
+      int index = [history[@"currentIndex"] intValue] + direction;
+      for (; index >= 0 && index < (int)entries.count && menu.numberOfItems < 20; index += direction) {
+        NSDictionary *entry = entries[index];
+        NSURL *address = [NSURL URLWithString:entry[@"url"]];
+        if (!Allowed(address)) continue;
+        NSString *name = entry[@"title"];
+        if (!name.length) name = address.host;
+        if (name.length > 60) name = [[name substringToIndex:59] stringByAppendingString:@"…"];
+        NSMenuItem *item = [menu addItemWithTitle:name action:@selector(choose:) keyEquivalent:@""];
+        item.target = choice;
+        item.tag = [entry[@"id"] integerValue];
+      }
+      if (!menu.numberOfItems) return;
+      [menu popUpMenuPositioningItem:nil atLocation:location inView:nil];
+      if (!closing && browser && generation == stamp && choice.entry >= 0)
+        Request(@"Page.navigateToHistoryEntry", @{@"entryId" : @(choice.entry)}, nil);
+    });
   }
   bool OnConsoleMessage(Browser, cef_log_severity_t level, const CefString &message, const CefString &,
                         int) override {
@@ -379,7 +490,26 @@ class Tab final : public CefClient,
       return false;
     NSString *letter = e.charactersIgnoringModifiers.lowercaseString;
     if ([letter isEqual:@"r"]) {
-      b->Reload();
+      if (mods & NSEventModifierFlagShift)
+        b->ReloadIgnoreCache();
+      else
+        b->Reload();
+      return true;
+    }
+    if ([letter isEqual:@"p"]) {
+      b->GetHost()->Print();
+      return true;
+    }
+    if ([letter isEqual:@"["]) {
+      b->GoBack();
+      return true;
+    }
+    if ([letter isEqual:@"]"]) {
+      b->GoForward();
+      return true;
+    }
+    if ([letter isEqual:@"g"] && (mods & NSEventModifierFlagShift)) {
+      shortcut = @"previous";
       return true;
     }
     NSDictionary *keys = @{
@@ -633,6 +763,39 @@ void Place(Tab *p, NSView *host, NSRect rect) {
   }
 }
 }  // namespace
+// AppKit only delivers the person's own input here. CDP input goes
+// directly to the renderer. Cancel queued commands before forwarding the
+// native event, and leave the event itself entirely to the page.
+extern "C" void cellix_page_user_event(NSEvent *event) {
+  switch (event.type) {
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeOtherMouseDown:
+    case NSEventTypeScrollWheel:
+    case NSEventTypeKeyDown:
+      break;
+    default:
+      return;
+  }
+  for (auto *p : pages) {
+    NSView *container = p->container;
+    if (!p->driving || !container.window || container.window != event.window ||
+        container.isHiddenOrHasHiddenAncestor)
+      continue;
+    if (event.type == NSEventTypeKeyDown) {
+      NSResponder *responder = container.window.firstResponder;
+      if (![responder isKindOfClass:NSView.class] || ![(NSView *)responder isDescendantOf:container])
+        continue;
+    } else if (!NSPointInRect([container convertPoint:event.locationInWindow fromView:nil], container.bounds))
+      continue;
+    p->human = true;
+    p->driving = false;
+    p->Cancel();
+    p->ClearCursor();
+    return;
+  }
+}
+
 extern "C" int cellix_page_live() { return live; }
 
 extern "C" void *cellix_page_profile(const char *profile, const char *root, uint16_t blocked) {
@@ -676,11 +839,17 @@ extern "C" void cellix_page_drop(Tab *p) {
     p->Release();
   }
 }
-extern "C" void cellix_page_place(Tab *p, void *parent, double x, double top, double w, double h) {
+extern "C" void cellix_page_place(Tab *p, void *parent, double x, double top, double w, double h,
+                                  double radius) {
   NSView *host = (__bridge NSView *)parent;
   if (!host || w < 10 || h < 10) return;
   p->seen = frameNumber;
   Place(p, host, NSMakeRect(x, host.isFlipped ? top : host.bounds.size.height - top - h, w, h));
+  p->container.wantsLayer = YES;
+  CALayer *layer = p->container.layer;
+  layer.masksToBounds = YES;
+  layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+  layer.cornerRadius = radius;
 }
 extern "C" void cellix_page_finish() {
   for (Tab *p : pages)
@@ -689,7 +858,7 @@ extern "C" void cellix_page_finish() {
 }
 
 extern "C" Link *cellix_page_channel(Tab *p) {
-  if (!p->browser || p->closing) return nullptr;
+  if (!p->browser || p->closing || p->human) return nullptr;
   p->Cancel();
   p->channel = std::make_shared<Channel>(p);
   return new Link(p->channel);
@@ -709,6 +878,12 @@ extern "C" char *cellix_channel_request(Link *link, const char *name, const char
     auto reply = std::make_shared<Waiting>();
     dispatch_async(dispatch_get_main_queue(), ^{
       if (ch->stopped) {
+        dispatch_semaphore_signal(reply->ready);
+        return;
+      }
+      ch->page->Indicate(method, args);
+      if ([method isEqual:@"Cellix.field"]) {
+        reply->answer = @"{\"result\":{}}";
         dispatch_semaphore_signal(reply->ready);
         return;
       }
@@ -748,12 +923,16 @@ extern "C" char *cellix_page_read(Tab *p) {
       @"shortcut" : p->shortcut ?: @"",
       @"popup" : @(p->popup != nil || (p->child && p->child->browser)),
       @"closed" : @(p->closed),
+      @"human" : @(p->human),
       @"found" : p->found ?: NSNull.null,
+      @"matches" : @(p->matches),
+      @"ordinal" : @(p->ordinal),
       @"download" : p->download ?: @"",
       @"diagnostics" : report,
       @"preview" : @(p->preview),
       @"url" : url,
       @"title" : p->title ?: @"",
+      @"icon" : p->icon ?: NSNull.null,
       @"back" : @(p->back),
       @"forward" : @(p->forward),
       @"busy" : @(p->loading || p->pending || p->saving || p->next || p->firstDocument),
@@ -765,6 +944,8 @@ extern "C" char *cellix_page_read(Tab *p) {
       @"redirect" : p->redirect ?: @"",
       @"resource" : p->resources.firstObject[@"origin"] ?: @""
     };
+    p->human = false;
+    p->icon = nil;
     p->shortcut = nil;
     p->failure = nil;
     p->image = nil;
@@ -777,7 +958,11 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
   @autoreleasepool {
     NSString *arg = [NSString stringWithUTF8String:text];
     Browser b = p->browser;
-    if (!strcmp(op, "ssh"))
+    if (!strcmp(op, "driving")) {
+      p->driving = arg.length > 0;
+      p->motion = [arg isEqual:@"motion"];
+      if (!p->driving) p->ClearCursor();
+    } else if (!strcmp(op, "ssh"))
       p->bridge = arg;
     else if (!strcmp(op, "ports")) {
       p->ports = [NSSet setWithArray:[arg componentsSeparatedByString:@","]];
@@ -805,10 +990,15 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
       b->GoBack();
     else if (!strcmp(op, "forward"))
       b->GoForward();
+    else if (!strcmp(op, "history"))
+      p->History(arg.intValue < 0 ? -1 : 1);
+    else if (!strcmp(op, "hard-reload"))
+      b->ReloadIgnoreCache();
     else if (!strcmp(op, "reload"))
       b->Reload();
     else if (!strcmp(op, "find") || !strcmp(op, "next") || !strcmp(op, "previous")) {
       p->found = nil;
+      if (!strcmp(op, "find")) p->matches = p->ordinal = 0;
       if (!arg.length)
         b->GetHost()->StopFinding(true);
       else
@@ -870,6 +1060,52 @@ extern "C" void cellix_page_test_pump() {
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
   }
 }
+extern "C" bool cellix_page_test_feedback(Tab *p) {
+  CellixAgentCursor *cursor = p->cursor;
+  return cursor && cursor.superview == p->container && !cursor.pointer.hidden &&
+         cursor.field.frame.size.width > 0 && [cursor hitTest:NSMakePoint(10, 10)] == nil &&
+         NSPointInRect(cursor.pointer.position, cursor.field.frame);
+}
+// CDP omits native UI by design. Composite the current AppKit presentation
+// layer over the real page capture in the visual harness only.
+extern "C" bool cellix_page_test_overlay(Tab *p, const char *png, const char *output) {
+  @autoreleasepool {
+    NSData *image = [[NSData alloc] initWithBase64EncodedString:[NSString stringWithUTF8String:png]
+                                                        options:0];
+    NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image];
+    CALayer *layer = p->cursor.layer.presentationLayer;
+    if (!layer || !bitmap) return false;
+    NSGraphicsContext *graphics = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    CGContextRef ctx = graphics.CGContext;
+    if (!ctx) return false;
+    CGContextTranslateCTM(ctx, 0, bitmap.pixelsHigh);
+    CGContextScaleCTM(ctx, bitmap.pixelsWide / layer.bounds.size.width,
+                      -bitmap.pixelsHigh / layer.bounds.size.height);
+    [layer renderInContext:ctx];
+    NSData *result = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    return [result writeToFile:[NSString stringWithUTF8String:output] atomically:YES];
+  }
+}
+
+extern "C" bool cellix_page_test_press(Tab *p) {
+  NSView *view = p->container;
+  NSWindow *window = view.window;
+  NSPoint point = [view convertPoint:NSMakePoint(600, 180) toView:nil];
+  for (auto type : {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp}) {
+    NSEvent *event = [NSEvent mouseEventWithType:type
+                                        location:point
+                                   modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:window.windowNumber
+                                         context:nil
+                                     eventNumber:1
+                                      clickCount:1
+                                        pressure:1.0];
+    [NSApp sendEvent:event];
+  }
+  return p->human && !p->cursor && !p->channel;
+}
+
 extern "C" double cellix_page_test_zoom(Tab *p) {
   return p->browser ? std::pow(1.2, p->browser->GetHost()->GetZoomLevel()) : 0;
 }
@@ -880,6 +1116,9 @@ extern "C" void cellix_page_sample(Tab *p) {
   p->sample = true;
   NSString *html =
       @"<meta charset=utf-8><title>Orchard · harvest</title>"
+       "<link rel=icon href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 "
+       "32'%3E%3Cpath fill='%237cc181' d='M16 10 Q16 0 27 1 Q26 10 16 10'/%3E%3Ccircle cx='16' cy='20' "
+       "r='11' fill='%23f47952'/%3E%3C/svg%3E\">"
        "<style>body{font:14px/1.5 system-ui;color:#1d2230;background:#fbfbfd;margin:22px 18px}"
        "header{display:flex;align-items:center;gap:12px}b{font-size:18px}span,p{color:#6a7080}"
        "button{margin-left:auto;background:#1a5ae0;color:white;padding:7px "

@@ -14,6 +14,9 @@ pub(super) fn colour(ui: &Ui, dark: u32, light: u32) -> Color32 {
 pub(super) fn text(ui: &Ui) -> Color32 {
     colour(ui, 0xeeeeef, 0x2a2d42)
 }
+pub(super) fn agent_ink(ui: &Ui) -> Color32 {
+    colour(ui, 0xc39afa, 0x7937b4)
+}
 pub(super) fn dim(ui: &Ui) -> Color32 {
     colour(ui, 0x98999b, 0x585c76)
 }
@@ -169,7 +172,19 @@ impl Browser {
         let clipped = count > capacity;
         let visible = count.min(capacity);
         let start = (self.index + 1).saturating_sub(visible);
-        let width = ((room - if clipped { 48. } else { 0. }) / visible as f32).min(202.);
+        let available = room - if clipped { 48. } else { 0. };
+        let equal = (available / visible as f32).min(202.);
+        // Prefer a complete active title. Take only the space it needs
+        // and leave a usable close target on every other visible tab.
+        let desired = ui
+            .painter()
+            .layout_no_wrap(self.title.clone(), FontId::proportional(13.), text(ui))
+            .size()
+            .x
+            + 56.;
+        let spare = (equal - 106.).max(0.) * (visible - 1) as f32;
+        let active = desired.min(202.).clamp(equal, equal + spare);
+        let inactive = ((available - active) / (visible - 1).max(1) as f32).min(202.);
         let mut x = 5.;
         let mut select = None;
         let mut close = None;
@@ -183,6 +198,7 @@ impl Browser {
         }
         for (i, p) in self.pages().enumerate().skip(start).take(visible) {
             let selected = i == self.index;
+            let width = if selected { active } else { inactive };
             let name = if !p.title.is_empty() {
                 p.title.as_str()
             } else if !p.address.is_empty() {
@@ -194,7 +210,7 @@ impl Browser {
             } else {
                 "New tab"
             };
-            let rect = strip(bar, x, width).shrink2(vec2(1., 4.));
+            let rect = strip(bar, x, width).shrink2(vec2(1., 2.));
             let hit = ui
                 .interact(
                     strip(bar, x, width - 24.),
@@ -226,15 +242,30 @@ impl Browser {
             }
             let ink = if selected { text(ui) } else { dim(ui) };
             let mark = bar.left_center() + vec2(x + 15., 0.);
-            let pen = Stroke::new(1.1, dim(ui));
-            ui.painter().circle_stroke(mark, 5.7, pen);
-            ui.painter()
-                .line_segment([mark - vec2(5., 0.), mark + vec2(5., 0.)], pen);
-            ui.painter().add(egui::epaint::EllipseShape::stroke(
-                mark,
-                vec2(2.6, 5.6),
-                pen,
-            ));
+            if let Some(icon) = &p.icon {
+                ui.painter().image(
+                    icon.id(),
+                    Rect::from_center_size(mark, vec2(15., 15.)),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            } else {
+                let pen = Stroke::new(1.1, dim(ui));
+                ui.painter().circle_stroke(mark, 5.7, pen);
+                ui.painter()
+                    .line_segment([mark - vec2(5., 0.), mark + vec2(5., 0.)], pen);
+                ui.painter().add(egui::epaint::EllipseShape::stroke(
+                    mark,
+                    vec2(2.6, 5.6),
+                    pen,
+                ));
+            }
+            if p.driver.is_some() && !self.taken {
+                let badge = mark + vec2(4.5, 4.5);
+                ui.painter()
+                    .circle_filled(badge, 4.5, colour(ui, 0x27292d, 0xf2f3f8));
+                ui.painter().circle_filled(badge, 3.2, agent_ink(ui));
+            }
             label(ui, strip(bar, x + 28., width - 54.), name, ink);
             let r = strip(bar, x + width - 25., 24.);
             if press(ui, r, &format!("Close tab {}", p.id), false) {
@@ -380,12 +411,13 @@ impl Browser {
         if let Some(found) = state.found
             && !self.query.is_empty()
         {
-            label(
-                ui,
-                strip(bar, w - 164., 70.),
-                if found { "Found" } else { "No match" },
-                dim(ui),
-            );
+            let summary = match (found, state.ordinal, state.matches) {
+                (false, _, _) => "No match".into(),
+                (true, 0, 1) => "1 match".into(),
+                (true, 0, n) => format!("{n} matches"),
+                (true, i, n) => format!("{i} of {n}"),
+            };
+            label(ui, strip(bar, w - 164., 70.), &summary, dim(ui));
         }
         for (j, name, icon) in [
             (3, "Previous match", Icon::Back),
@@ -476,6 +508,18 @@ impl Browser {
             clicked
         };
         let loaded = self.url.starts_with("https://") || self.url.starts_with("http://");
+        let history = ui.input(|i| {
+            i.pointer
+                .interact_pos()
+                .filter(|_| i.pointer.secondary_clicked())
+        });
+        if let Some(point) = history {
+            for (enabled, offset, step) in [(state.back, 0., "-1"), (state.forward, 1., "1")] {
+                if enabled && strip(bar, 5. + w * offset, w).contains(point) {
+                    web.act("history", step);
+                }
+            }
+        }
         if tool(0., "Back", Glyph::Back, state.back, false) {
             web.act("back", "");
         }
@@ -493,7 +537,14 @@ impl Browser {
             }
         } else if tool(2., "Reload", Glyph::Reload, true, false) {
             if loaded && !self.failed {
-                web.act("reload", "");
+                web.act(
+                    if ui.input(|i| i.modifiers.shift) {
+                        "hard-reload"
+                    } else {
+                        "reload"
+                    },
+                    "",
+                );
             } else {
                 self.go();
             }
@@ -633,27 +684,30 @@ impl Browser {
         }
     }
 
-    pub(super) fn driving(
-        &mut self,
-        ui: &Ui,
-        bar: Rect,
-        web: &mac::Web,
-        out: &mut Vec<WireCommand>,
-    ) {
-        ui.painter()
-            .rect_filled(bar, 0., colour(ui, 0x2a2828, 0xfff4da));
+    pub(super) fn driving(&mut self, ui: &Ui, bar: Rect, out: &mut Vec<WireCommand>) -> bool {
+        let driving = !self.taken;
+        let ink = if driving { agent_ink(ui) } else { dim(ui) };
+        ui.painter().rect_filled(
+            bar,
+            0.,
+            if driving {
+                colour(ui, 0x282334, 0xf5effe)
+            } else {
+                colour(ui, 0x25282c, 0xf2f4f8)
+            },
+        );
         let (action, owner) = if self.taken {
             ("Let agent drive", "You have control".into())
         } else {
             (
                 "Take over",
                 format!(
-                    "{} is driving this page",
+                    "{} is driving",
                     self.driver.as_deref().unwrap_or("An agent")
                 ),
             )
         };
-        let width = if self.taken { 116. } else { 90. };
+        let width = if self.taken { 116. } else { 82. };
         let button = strip(bar, bar.width() - width - 6., width);
         let pressed = press(ui, button, action, false);
         ui.painter().text(
@@ -663,8 +717,25 @@ impl Browser {
             FontId::proportional(13.),
             text(ui),
         );
-        star(ui, bar.left_center() + vec2(17., 0.), gold(ui));
-        let mut space = strip(bar, 32., bar.width() - width - 44.);
+        let stop = strip(bar, button.left() - bar.left() - 60., 56.);
+        let stopped = driving && press(ui, stop, "Stop", false);
+        if driving {
+            let square = Rect::from_center_size(stop.center() - vec2(17., 0.), vec2(8., 8.));
+            ui.painter().rect_filled(square, 1.5, ink);
+            ui.painter().text(
+                stop.center() + vec2(6., 0.),
+                Align2::CENTER_CENTER,
+                "Stop",
+                FontId::proportional(13.),
+                ink,
+            );
+        }
+        star(ui, bar.left_center() + vec2(16., 0.), ink);
+        let mut space = strip(
+            bar,
+            30.,
+            bar.width() - width - if driving { 102. } else { 42. },
+        );
         space.min.x += label(ui, space, &owner, text(ui)) + 8.;
         if !self.taken && space.width() > 48. {
             label(
@@ -684,19 +755,104 @@ impl Browser {
                 dim(ui),
             );
         }
-        if pressed {
-            if self.taken {
-                self.taken = false;
-                out.push(WireCommand::BrowserTaken(false));
-            } else {
-                self.take(out);
-                web.act("stop", "");
+        let halt = driving && (pressed || stopped);
+        if halt {
+            self.take(out);
+            if stopped {
+                for page in self.others.iter_mut().chain([&mut self.page]) {
+                    page.once = None;
+                }
             }
+        } else if pressed {
+            self.taken = false;
+            out.push(WireCommand::BrowserTaken(false));
         }
         rule(ui, bar, line(ui));
+        halt
     }
 }
 
 fn web_busy(browser: &Browser) -> bool {
     browser.url.is_empty() || browser.url == "about:blank"
+}
+
+#[cfg(test)]
+pub(crate) fn check_stop() {
+    use cellix_wire::browser::{Action, Task, Verb};
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
+    let ctx = Context::default();
+    crate::style::install(&ctx);
+    let mut b = Browser::default();
+    b.new_tab();
+    b.url = "http://localhost:5173/".into();
+    b.once = Some(cellix_wire::browser::site(&b.url).unwrap());
+    let mut sent = Vec::new();
+    let task = Task {
+        id: 1,
+        driver: "Test".into(),
+        action: Action {
+            tab: None,
+            verb: Verb::Read,
+        },
+    };
+    let press = |b: &mut Browser, sent: &mut Vec<WireCommand>, label: &str| {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));
+        let paint = |b: &mut Browser, sent: &mut Vec<WireCommand>, events| {
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(area),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    b.driving(ui, area, sent);
+                },
+            );
+            frame.textures_delta.clear();
+            frame.shapes
+        };
+        paint(b, sent, vec![]);
+        let pos = paint(b, sent, vec![])
+            .into_iter()
+            .find_map(|s| match s.shape {
+                Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label} missing"));
+        paint(b, sent, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            paint(
+                b,
+                sent,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    for action in ["Take over", "Stop"] {
+        assert!(b.start(task.clone()).is_none());
+        assert!(!b.asking());
+        press(&mut b, &mut sent, action);
+        assert!(b.taken());
+        assert!(matches!(sent.pop(), Some(WireCommand::BrowserTaken(true))));
+        assert!(matches!(
+            b.replies().as_slice(),
+            [WireCommand::BrowserAnswer { result: Err(_), .. }]
+        ));
+        assert!(matches!(
+            b.start(task.clone()),
+            Some(WireCommand::BrowserAnswer { result: Err(_), .. })
+        ));
+        press(&mut b, &mut sent, "Let agent drive");
+        assert!(!b.taken());
+        assert!(matches!(sent.pop(), Some(WireCommand::BrowserTaken(false))));
+    }
+    assert!(b.start(task).is_none());
+    assert!(b.asking(), "Stop must also end a one-document grant");
 }

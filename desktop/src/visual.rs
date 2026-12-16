@@ -887,11 +887,20 @@ fn settle(ctx: &Context, term: &mut Terminal) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) static CAPTURE_READY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// A native page needs several frames to finish loading and return its
 /// snapshot, so the usual second-frame screenshot would miss it.
 #[cfg(target_os = "macos")]
 pub(crate) fn browser_capture(ctx: &Context) {
+    static REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if REQUESTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let target = std::env::var_os("CELLIX_SCENE_CAPTURE").unwrap();
+    let repaint = ctx.clone();
     ctx.request_screenshot(move |image| {
         let file = std::fs::File::create(target).unwrap();
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
@@ -904,9 +913,10 @@ pub(crate) fn browser_capture(ctx: &Context) {
         let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
         writer.write_image_data(&bytes).unwrap();
         writer.finish().unwrap();
-        // Match eframe's screenshot exit. A normal window close opens
-        // the Keep Running dialog and waits for a person.
-        std::process::exit(0);
+        // Close through the visual app's normal shutdown so browser views
+        // and helpers release their profile before its temporary home goes.
+        CAPTURE_READY.store(true, std::sync::atomic::Ordering::Release);
+        repaint.request_repaint();
     });
 }
 

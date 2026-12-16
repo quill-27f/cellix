@@ -13588,5 +13588,13 @@
     "test": "chromium_replies_belong_to_the_approved_document_even_after_a_same_url_reload",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-browser-human-input",
+    "milestone": 17,
+    "title": "Stop and Take over pause the browser until handback, and Stop ends one-document grants",
+    "test": "stop_and_take_over_pause_the_browser_until_the_person_hands_it_back",
+    "passes": true,
+    "where": "desktop"
   }
 ]

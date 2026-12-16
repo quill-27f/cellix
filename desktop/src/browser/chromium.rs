@@ -64,6 +64,9 @@ impl Transport for Channel {
         // SAFETY: the endpoint lives for this borrow.
         unsafe { cellix_channel_stopped(self.handle) }
     }
+    fn highlight(&mut self, bounds: [f64; 4]) {
+        let _ = self.request("Cellix.field", serde_json::json!({"box":bounds}));
+    }
     fn console(&mut self) -> &mut Console {
         &mut self.console
     }

@@ -1,7 +1,7 @@
 //! A browser belongs to one workspace window. Chromium draws the page.
 //! Cellix owns the address, control of the page, comments and evidence.
 mod chromium;
-mod controls;
+pub(crate) mod controls;
 pub(crate) mod drive;
 #[cfg(feature = "visual")]
 pub(crate) mod fixture;
@@ -25,6 +25,7 @@ struct State {
     answer: Option<drive::Answer>,
     url: String,
     title: String,
+    icon: Option<String>,
     back: bool,
     forward: bool,
     busy: bool,
@@ -32,9 +33,12 @@ struct State {
     secure: bool,
     shortcut: String,
     found: Option<bool>,
+    matches: u32,
+    ordinal: u32,
     download: String,
     popup: bool,
     closed: bool,
+    human: bool,
     picking: bool,
     error: String,
     element: String,
@@ -101,6 +105,7 @@ pub struct Browser {
     options: bool,
     closing: bool,
     taken: bool,
+    pub(super) reduce_motion: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +116,7 @@ pub struct Page {
     id: u64,
     web: Option<mac::Web>,
     title: String,
+    icon: Option<egui::TextureHandle>,
     zoom: i32,
     finding: bool,
     focus_find: bool,
@@ -329,18 +335,35 @@ impl Browser {
         }
         let mut ui = parent.new_child(UiBuilder::new().id_salt("browser").max_rect(pane));
         ui.set_clip_rect(pane.intersect(parent.clip_rect()));
+        let driving = self.driver.is_some() && !self.taken && !self.asking();
+        if driving {
+            let ink = agent_ink(&ui);
+            for (offset, alpha) in [(4., 0.06), (2.5, 0.10), (1., 0.16)] {
+                parent.painter().rect_filled(
+                    pane.expand(offset),
+                    8. + offset,
+                    ink.gamma_multiply(alpha),
+                );
+            }
+        }
+        let edge = if driving {
+            agent_ink(&ui).gamma_multiply(0.52)
+        } else {
+            line(&ui)
+        };
         ui.painter().rect(
             pane,
             8.,
             colour(&ui, 0x17191d, 0xffffff),
-            egui::Stroke::new(1., line(&ui)),
+            egui::Stroke::new(1., edge),
             egui::StrokeKind::Inside,
         );
         pane = pane.shrink(1.);
         ui.spacing_mut().interact_size.y = 24.;
         ui.spacing_mut().button_padding = vec2(8., 6.);
         ui.spacing_mut().item_spacing = vec2(8., 8.);
-        let title = row(pane, pane.top());
+        let mut title = row(pane, pane.top());
+        title.set_height(27.);
         self.tabs(&ui, title, out);
         if !self.open {
             return 0.;
@@ -376,6 +399,11 @@ impl Browser {
         }
         let mut state = web.read();
         let actual = state.url.clone();
+        if state.human && !self.taken {
+            // The native handler has already cancelled queued CDP input.
+            // Leave the person's click (and any navigation it started) alone.
+            self.take(out);
+        }
         if state.closed || state.shortcut == "close" {
             self.close_tab(self.index, out);
             return if self.open { width } else { 0. };
@@ -394,6 +422,13 @@ impl Browser {
             self.toggle();
             return 0.;
         }
+        if let Some(icon) = &state.icon {
+            use base64::Engine;
+            self.icon = base64::engine::general_purpose::STANDARD
+                .decode(icon)
+                .ok()
+                .and_then(|png| mac::Web::preview(ui.ctx(), &png));
+        }
         if !state.title.is_empty() {
             self.title = state.title.clone();
         }
@@ -403,7 +438,7 @@ impl Browser {
             "plus" => self.zoom_by(&web, 1),
             "minus" => self.zoom_by(&web, -1),
             "reset" => self.zoom_by(&web, 0),
-            "next" => web.act("next", &self.query),
+            "next" | "previous" => web.act(&state.shortcut, &self.query),
             _ => {}
         }
         if self.focus_find || self.focus_address {
@@ -506,13 +541,29 @@ impl Browser {
                 }
             }
         }
-        let toolbar = row(pane, title.bottom());
+        let mut toolbar = row(pane, title.bottom());
+        toolbar.set_height(30.);
+        if self.driver.is_some()
+            && !self.asking()
+            && ui.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| toolbar.contains(p))
+            })
+        {
+            self.take(out);
+            web.act("cancel-action", "");
+        }
         self.toolbar(&mut ui, toolbar, &state, &web, was_editing);
         let mut page = pane;
         page.min.y = toolbar.bottom();
         if self.taken || (self.driver.is_some() && !self.asking()) {
-            let bar = row(pane, page.top());
-            self.driving(&ui, bar, &web, out);
+            let mut bar = row(pane, page.top());
+            bar.set_height(28.);
+            if self.driving(&ui, bar, out) {
+                web.act("stop", "");
+            }
             page.min.y = bar.bottom();
         }
         if self.options {
@@ -527,7 +578,7 @@ impl Browser {
                 // Start the embedded fixture at the actual viewport size,
                 // then hide the native child before picturing the prompt.
                 if start_sample {
-                    web.place(ui.ctx(), page);
+                    web.place(ui.ctx(), page, 7.);
                 }
                 if self.preview.is_some() {
                     crate::visual::browser_capture(ui.ctx());
@@ -591,6 +642,7 @@ impl Browser {
             if self.focus_comment {
                 web.act("unfocus", "");
             }
+            let radius = if page.bottom() == pane.bottom() { 7 } else { 0 };
             let frozen = self.composing && self.preview.is_some();
             if self.failed {
                 self.error_page(&ui, page);
@@ -599,15 +651,16 @@ impl Browser {
                     crate::visual::browser_capture(ui.ctx());
                 }
             } else if !frozen && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) {
-                web.place(ui.ctx(), page);
+                web.place(ui.ctx(), page, radius as f32);
             }
             if let Some(preview) = &self.preview {
-                ui.painter().image(
-                    preview.id(),
-                    page,
-                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                    egui::Color32::WHITE,
-                );
+                egui::Image::new((preview.id(), page.size()))
+                    .corner_radius(egui::CornerRadius {
+                        sw: radius,
+                        se: radius,
+                        ..Default::default()
+                    })
+                    .paint_at(&ui, page);
                 if self.composing && page.height() > 30. {
                     self.card(&mut ui, page, out);
                 }
@@ -627,6 +680,14 @@ impl Browser {
                 500
             },
         ));
+        let state = if self.driver.is_none() || self.asking() || self.taken {
+            ""
+        } else if self.reduce_motion {
+            "still"
+        } else {
+            "motion"
+        };
+        web.act("driving", state);
         self.web = Some(web);
         width
     }

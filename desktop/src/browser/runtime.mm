@@ -11,6 +11,7 @@
 #include "include/cef_client.h"
 #include "include/wrapper/cef_library_loader.h"
 
+extern "C" void cellix_page_user_event(NSEvent *);
 namespace {
 bool running;
 bool pumping;
@@ -38,6 +39,7 @@ void InstallEventProtocol() {
   original = method_getImplementation(method);
   class_addMethod(app, send, imp_implementationWithBlock(^(id receiver, NSEvent *event) {
     CefScopedSendingEvent scope;
+    cellix_page_user_event(event);
     reinterpret_cast<void(*)(id,SEL,NSEvent*)>(original)(receiver, @selector(sendEvent:), event);
   }), method_getTypeEncoding(method));
   objc_registerClassPair(app);
