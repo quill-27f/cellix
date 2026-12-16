@@ -4039,6 +4039,13 @@ poll flush the count. Desktop uses the same count for each axis of a wheel
 gesture. Older servers still receive one message per step. The server applies
 each step in order before drawing, so the first frame shows the whole burst.
 
+On a remote link, a client can opt in to sharing compression history across
+grid frames from wire 1.5. Each connection has its own zlib stream. The server
+flushes it at every frame so a keystroke can appear before the next one.
+The reader checks the expanded length, limited to 1 MiB. Larger frames,
+other messages and traffic to older clients keep their independent encoding.
+A reconnect starts a fresh stream.
+
 With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window's
 process. The two sides exchange encoded messages through a pipe and share the wake
 for each half-second tick. When the workspace bar takes or gives a row, the window

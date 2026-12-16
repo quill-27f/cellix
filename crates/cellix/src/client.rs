@@ -2163,6 +2163,7 @@ fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
         runtime: runtime.map(str::to_string),
         display,
         caps: wire::Caps {
+            grid_history: true,
             regions: false,
             browser: false,
             bitmaps: true,

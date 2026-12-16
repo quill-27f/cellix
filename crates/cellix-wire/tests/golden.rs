@@ -86,6 +86,7 @@ fn golden_bytes() -> Vec<u8> {
         runtime: None,
         display: Display::default(),
         caps: Caps {
+            grid_history: true,
             regions: true,
             browser: true,
             ..Caps::default()
@@ -163,6 +164,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.1.bin"), false);
     replay(include_bytes!("golden/wire-1.2.bin"), true);
     replay(include_bytes!("golden/wire-1.3.bin"), true);
+    replay(include_bytes!("golden/wire-1.4.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -301,4 +303,5 @@ fn an_older_hello_never_opts_a_window_into_web_pages() {
     assert_eq!(hello.minor, 2);
     assert!(hello.caps.regions);
     assert!(!hello.caps.browser);
+    assert!(!hello.caps.grid_history);
 }

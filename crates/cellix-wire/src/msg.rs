@@ -24,6 +24,9 @@ pub enum ClientKind {
 /// What a client can take, so a newer server sends nothing an older client can't read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Caps {
+    /// A zlib stream across grid frames on remote links, since wire 1.5.
+    #[serde(default)]
+    pub grid_history: bool,
     /// `Frame::regions` (#80).
     pub regions: bool,
     /// This window can open web pages in its own browser pane.

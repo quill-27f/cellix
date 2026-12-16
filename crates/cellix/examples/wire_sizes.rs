@@ -36,6 +36,8 @@ struct Wire {
     sender: Sender,
     sent: Sent,
     deflate: bool,
+    encoder: cellix_wire::Encoder,
+    decoder: cellix_wire::Decoder,
     mirror: Mirror,
     held: Held,
     /// Just the current step, including bitmap bytes.
@@ -44,7 +46,11 @@ struct Wire {
 
 impl Wire {
     fn new(link: Link) -> Self {
+        let mut encoder = cellix_wire::Encoder::default();
+        encoder.enable_grid_history();
         Self {
+            encoder,
+            decoder: cellix_wire::Decoder::default(),
             sender: Sender::new(),
             sent: Sent::new(link),
             deflate: link == Link::Remote,
@@ -81,11 +87,13 @@ impl Wire {
             if frame.meta.is_some() { "yes" } else { "no" },
             if frame.base == 0 { ", whole" } else { "" },
         );
-        cellix_wire::write(&mut out, &ServerMsg::Frame(frame), self.deflate).unwrap();
+        self.encoder
+            .write(&mut out, &ServerMsg::Frame(frame), self.deflate)
+            .unwrap();
         // Count only frames which actually reproduce the App's grid on this link.
         let mut rest = out.as_slice();
         while !rest.is_empty() {
-            let Incoming::Msg(payload) = cellix_wire::read(&mut rest).unwrap() else {
+            let Incoming::Msg(payload) = self.decoder.read(&mut rest).unwrap() else {
                 panic!("unexpected bitmap data");
             };
             match cellix_wire::decode::<ServerMsg>(&payload).unwrap() {

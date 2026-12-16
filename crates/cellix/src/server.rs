@@ -452,6 +452,9 @@ impl Core {
     /// A client said who it is and may talk: it's given a view of its own, at its size.
     fn attach(&mut self, mut conn: ServerConn, hello: Hello, mut welcome: Welcome) {
         conn.set_deflate(hello.display.link == cellix_wire::Link::Remote);
+        if hello.caps.grid_history {
+            conn.enable_grid_history();
+        }
         let previous = self.app.sizing_view();
         let view = self.app.add_view(&hello.display);
         self.app.with_view(view, |app| {

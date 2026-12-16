@@ -252,6 +252,7 @@ impl CellixView {
             runtime: identity.map(str::to_owned),
             display: self.display(),
             caps: Caps {
+                grid_history: true,
                 regions: true,
                 browser: self.native_browser(),
                 bitmaps: true,

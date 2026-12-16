@@ -13029,5 +13029,12 @@
     "title": "Send one terminal wheel burst together without reordering a press or losing steps on older servers",
     "test": "a_terminal_wheel_burst_reaches_the_server_whole_before_the_next_press",
     "passes": true
+  },
+  {
+    "id": "remote-typing-bytes",
+    "milestone": 16,
+    "title": "Send each letter in the remote code editing sample in under 1 KB and reproduce the grid exactly",
+    "test": "remote_typing_stays_under_one_kilobyte_per_letter",
+    "passes": true
   }
 ]
