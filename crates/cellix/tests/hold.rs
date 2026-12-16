@@ -44,15 +44,21 @@ fn wait_running(folder: &Path) {
     }
 }
 
+#[track_caller]
 fn read_until(seen: &Receiver<Vec<u8>>, wanted: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut text = String::new();
     while Instant::now() < deadline {
-        if let Ok(bytes) = seen.recv_timeout(Duration::from_millis(100)) {
-            text.push_str(&String::from_utf8_lossy(&bytes));
-            if text.contains(wanted) {
-                return text;
+        let bytes = match seen.recv_timeout(Duration::from_millis(100)) {
+            Ok(bytes) => bytes,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("stream ended before {wanted} in: {text}")
             }
+        };
+        text.push_str(&String::from_utf8_lossy(&bytes));
+        if text.contains(wanted) {
+            return text;
         }
     }
     panic!("no {wanted} in: {text}");
@@ -523,9 +529,8 @@ fn a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end() {
     // The person's Cellix goes, as when a connection drops, and the program ends with only
     // the watcher there: it hears the end, but the host stays for the person to see it.
     // A dropped receiver only closes its connection when the next output reaches it, so the
-    // watcher types a line first and hears it back: by then the person's side has gone. The
-    // program ends 100 ms after `end`, and a person still counted as there would have heard
-    // it and let the host go: that was the flake on a loaded machine.
+    // watcher types a line first and hears it back. The next line is
+    // the program's last, with no pause before it exits.
     drop(person);
     drop(held);
     broker.keys().unwrap().write_all(b"ping\n").unwrap();
@@ -627,5 +632,42 @@ fn a_held_program_runs_in_a_launchd_job_of_its_own_and_stopping_takes_it_away_on
     while job_loaded(&theirs) {
         assert!(Instant::now() < deadline, "{theirs} was left loaded");
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A broker which starts after the program ended also gets a replay. The
+/// host used to count a successful write into the socket as somebody
+/// seeing the end, before it could even read WATCH on that socket.
+#[test]
+fn a_late_watcher_and_a_socket_probe_cannot_consume_the_final_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let script = "echo ready; read line; printf 'last %s' \"$line\"";
+    let first = start(&folder, &job("Watched", script, dir.path()));
+    first.watch().unwrap();
+    let (output, ended) = attach(&first);
+    read_until(&output, "ready");
+    first.keys().unwrap().write_all(b"message\n").unwrap();
+    ended.recv_timeout(Duration::from_secs(5)).unwrap();
+    read_until(&output, "last message");
+
+    // A liveness probe can be descheduled between connect and close.
+    // Leave it open until the host has handled the next connection.
+    let probe = std::os::unix::net::UnixStream::connect(&first.socket).unwrap();
+    let broker = Held::connect(&first.socket).unwrap();
+    broker.watch().unwrap();
+    let (watched, over) = attach(&broker);
+    over.recv_timeout(Duration::from_secs(5)).unwrap();
+    read_until(&watched, "last message");
+    drop(probe);
+
+    let person = Held::connect(&first.socket).unwrap();
+    let (seen, end) = attach(&person);
+    end.recv_timeout(Duration::from_secs(5)).unwrap();
+    read_until(&seen, "last message");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while first.socket.exists() {
+        assert!(Instant::now() < deadline, "the viewer saw the end");
+        std::thread::sleep(Duration::from_millis(10));
     }
 }

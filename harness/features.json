@@ -13246,5 +13246,19 @@
     "title": "Apply the same client rules to submenus, the toolbar and the command palette",
     "test": "nested_menus_offer_only_commands_the_client_can_use",
     "passes": true
+  },
+  {
+    "id": "host-replay-ack",
+    "milestone": 17,
+    "title": "Keep the final line for the next person when a broker or socket probe connects first",
+    "test": "a_late_watcher_and_a_socket_probe_cannot_consume_the_final_line",
+    "passes": true
+  },
+  {
+    "id": "host-exit-drain",
+    "milestone": 17,
+    "title": "Deliver all pending output before announcing that a held program ended",
+    "test": "child_exit_drains_pending_output_without_waiting_for_a_descendant",
+    "passes": true
   }
 ]

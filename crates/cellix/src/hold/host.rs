@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,6 +35,9 @@ const LAST_WORDS: Duration = Duration::from_secs(2);
 
 const OUTPUT: u8 = b'o';
 const EXITED: u8 = b'x';
+/// Sent only after the listener has accepted all output up to EXITED.
+/// A liveness probe never reads it, and a watcher doesn't count.
+const SEEN: u8 = b'a';
 const AT_PROMPT: u8 = b'p';
 /// The name of the program in front of the one held, as a shell's command: empty when the
 /// held program is in front again. Sent when it changes; a Cellix from before ignores it.
@@ -323,6 +327,7 @@ impl Held {
         let foreground = self.foreground.clone();
         let size = self.size.clone();
         let replayed = self.replayed.clone();
+        let mut replies = self.out.clone();
         let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::spawn(move || {
             let mut past = true;
@@ -341,7 +346,11 @@ impl Held {
                             return;
                         }
                     }
-                    EXITED => break,
+                    EXITED => {
+                        // Use the same queue as WATCH so the host sees the role first.
+                        let _ = send_frame(&mut replies, SEEN, &[]);
+                        break;
+                    }
                     AT_PROMPT => {
                         past = false;
                         if let Ok(mut flag) = at_prompt.lock() {
@@ -541,13 +550,13 @@ impl Shared {
         far.map(|c| (c.visit, c.out.clone())).collect()
     }
 
-    /// Whether anyone heard what was last told: each viewer's queue is waited on, and those
-    /// it couldn't reach are let go. The host is about to end, which would take with it
-    /// what its viewers' queues hold.
-    fn heard(&mut self) -> bool {
-        self.clients
-            .retain(|client| client.out.delivered(LAST_WORDS));
-        self.clients.iter().any(|client| !client.watching)
+    /// Acknowledgement from one listener lets the host go. Give the
+    /// other viewers their queued output before the process disappears.
+    fn finish(&self, socket: &Path) -> ! {
+        for client in &self.clients {
+            client.out.delivered(LAST_WORDS);
+        }
+        finish(socket)
     }
 
     /// Tells those that only watch the program's size.
@@ -734,12 +743,60 @@ fn resize(master: &Arc<Mutex<Box<dyn MasterPty + Send>>>, payload: &[u8]) {
     }
 }
 
+/// Wait for PTY output or child exit. Read everything already queued
+/// before returning, even when both descriptors wake together. Waiting
+/// for EOF alone would hang if a descendant inherited the slave.
+fn drain_program(
+    mut reader: impl Read,
+    fd: RawFd,
+    exit: UnixStream,
+    mut output: impl FnMut(&[u8]),
+) {
+    let watch = |fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut fds = [watch(fd), watch(exit.as_raw_fd())];
+    let mut buffer = [0; 8192];
+    let mut after_exit = 0;
+    loop {
+        // SAFETY: the two descriptors and the array stay live until poll returns.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if fds[0].revents == 0 {
+            break;
+        }
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                output(&buffer[..n]);
+                // A background descendant may keep writing indefinitely.
+                // A full replay buffer more than covers pending PTY data.
+                if fds[1].revents != 0 {
+                    after_exit += n;
+                    if after_exit >= KEPT {
+                        break;
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
 fn serve_client(
     mut stream: UnixStream,
     (shared, visit): (&Arc<Mutex<Shared>>, u64),
     writer: &Outbox,
     master: &Arc<Mutex<Box<dyn MasterPty + Send>>>,
     pid: Option<u32>,
+    socket: &Path,
 ) {
     while let Ok((kind, payload)) = read_frame(&mut stream) {
         match kind {
@@ -770,8 +827,22 @@ fn serve_client(
                     resize(master, &size);
                 }
             }
+            SEEN => {
+                if let Ok(shared) = shared.lock()
+                    && shared.exited
+                    && shared
+                        .clients
+                        .iter()
+                        .any(|c| c.visit == visit && !c.watching)
+                {
+                    shared.finish(socket);
+                }
+            }
             KILL => {
                 if let Ok(mut shared) = shared.lock() {
+                    if shared.exited {
+                        shared.finish(socket);
+                    }
                     shared.stopping = true;
                 }
                 if let Some(pid) = pid {
@@ -826,7 +897,9 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     if let Some(pid) = pid {
         let _ = std::fs::write(socket.with_extension("pid"), pid.to_string());
     }
-    let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
+    let reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
+    let fd = pair.master.as_raw_fd().ok_or(io::ErrorKind::Unsupported)?;
+    let (exit, notify) = UnixStream::pair()?;
     let writer = Outbox::new(pair.master.take_writer().map_err(io::Error::other)?);
     let master = Arc::new(Mutex::new(pair.master));
     // With the job read, its environment needn't sit on disk.
@@ -848,14 +921,10 @@ pub fn serve(socket: &Path) -> io::Result<()> {
 
     let from_program = shared.clone();
     let mut trace = PtyTrace::start(socket, "pty");
-    std::thread::spawn(move || {
-        let mut buffer = [0; 8192];
-        while let Ok(count) = reader.read(&mut buffer) {
-            if count == 0 {
-                break;
-            }
-            take_output(&from_program, &buffer[..count], trace.as_mut());
-        }
+    let output = std::thread::spawn(move || {
+        drain_program(reader, fd, exit, |bytes| {
+            take_output(&from_program, bytes, trace.as_mut());
+        });
     });
 
     let looking = shared.clone();
@@ -898,15 +967,15 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     let place = socket.to_path_buf();
     std::thread::spawn(move || {
         let _ = child.wait();
-        // What it printed last may still be on its way.
-        std::thread::sleep(Duration::from_millis(100));
+        // A child can exit before the reader has run. Wake the reader
+        // and wait for its last call to take_output, however long that takes.
+        drop(notify);
+        let _ = output.join();
         if let Ok(mut shared) = ended.lock() {
             shared.exited = true;
-            // Only someone who really heard it lets the host go, or the one who asked for it
-            // to stop. Otherwise it waits to say so.
             shared.tell(EXITED, &[]);
-            if shared.stopping || shared.heard() {
-                finish(&place);
+            if shared.stopping {
+                shared.finish(&place);
             }
         }
     });
@@ -927,7 +996,7 @@ pub fn serve(socket: &Path) -> io::Result<()> {
                 .and_then(|()| send_frame(&mut out, OUTPUT, back))
                 .and_then(|()| send_frame(&mut out, AT_PROMPT, &[u8::from(shared.at_prompt)]))
                 .and_then(|()| send_frame(&mut out, FOREGROUND, &shared.foreground));
-            if sent.is_err() {
+            if sent.is_err() || (shared.exited && send_frame(&mut out, EXITED, &[]).is_err()) {
                 continue;
             }
             shared.visit += 1;
@@ -939,16 +1008,11 @@ pub fn serve(socket: &Path) -> io::Result<()> {
                 size: None,
                 watching: false,
             });
-            if shared.exited {
-                shared.tell(EXITED, &[]);
-                if shared.heard() {
-                    finish(socket);
-                }
-            }
         }
         let (writer, master, leaving) = (writer.clone(), master.clone(), shared.clone());
+        let place = socket.to_path_buf();
         std::thread::spawn(move || {
-            serve_client(stream, (&leaving, visit), &writer, &master, pid);
+            serve_client(stream, (&leaving, visit), &writer, &master, pid, &place);
             if let Ok(mut shared) = leaving.lock() {
                 shared.clients.retain(|c| c.visit != visit);
             }
@@ -1020,6 +1084,28 @@ mod tests {
         );
         modes.follow(b"\x1b[?1049l\x1bc");
         assert!(modes.prelude().is_empty(), "a full reset forgets them");
+    }
+
+    /// Waiting for the child can complete before the PTY thread gets a
+    /// turn. Model the PTY with both descriptors already readable, and
+    /// keep the writer open as a background child would.
+    #[test]
+    fn child_exit_drains_pending_output_without_waiting_for_a_descendant() {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        let (exit, notify) = UnixStream::pair().unwrap();
+        writer.write_all(b"last line").unwrap();
+        drop(notify);
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            drain_program(&reader, reader.as_raw_fd(), exit, |chunk| {
+                bytes.extend_from_slice(chunk)
+            });
+            done.send(bytes).unwrap();
+        });
+        let bytes = ended.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(bytes, b"last line");
+        drop(writer);
     }
 
     fn client(visit: u64, stream: UnixStream) -> Client {

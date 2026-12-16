@@ -4473,6 +4473,13 @@ the bridge. On Windows the bridge runs the workspace itself for the life of the 
 An editing window must speak attach protocol 2. A passive protocol 1 probe can still
 learn the workspace identity for Desktop discovery. Windows attached through the broker
 keep one connection each. The most recent active window answers requests.
+When a held program exits, its PTY reader drains queued bytes before the host
+sends `EXITED`. The reader wakes on child exit too, since a background child
+may have kept the terminal open. A listener sends `SEEN` on the same queue as
+`WATCH` after accepting all output through `EXITED`. Only a viewer's acknowledgement
+or an explicit stop releases the host. A broker and a socket probe can both join
+after exit without consuming the person's replay.
+
 A pane inside Claude Code attaches as a window does (`pane`
 in `Attach`), and `pane` requests, its input from the mod, go to it whichever window is in front.
 An editor for another program (`--wait`), a folder a Cellix from before brokers has open,
