@@ -276,7 +276,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 647
+SCENES_IN_ALL = 652
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1255,6 +1255,20 @@ def install_card(scratch):
     os.chmod(f"{tools}/terminal-browser", 0o755)
     shoot("browser-stopped", globe, "notes.txt", size="170x44", cwd=browser,
           env=local, expect="Browser stopped")
+    with open(f"{tools}/terminal-browser", "w") as f:
+        f.write("#!/missing/browser/interpreter\n")
+    shoot("browser-broken", globe, "notes.txt", size="170x44", cwd=browser,
+          env=local, expect="Could not start terminal-browser")
+    for name, why, background in [
+        ("browser-older", "unknown command: open", DARK),
+        ("browser-profile-light", "The browser profile is locked", "eff1f5"),
+        ("browser-port", "Port 9222 is already in use", DARK),
+        ("browser-silent", "", DARK),
+    ]:
+        with open(f"{tools}/terminal-browser", "w") as f:
+            f.write(f"#!/bin/sh\necho '{why}' >&2\nexit 6\n")
+        shoot(name, [*globe, ["until", "Browser stopped"]], "notes.txt", size="170x44",
+              cwd=browser, env=local, expect=why or "exit code 6", background=background)
     # Stay in discovery until the person cancels. No page or profile outside
     # the scene is needed for either the approval or the takeover.
     with open(f"{tools}/terminal-browser", "w") as f:

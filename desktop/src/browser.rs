@@ -626,6 +626,12 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn check_handoff(browser: &Browser, url: &str) {
+        assert!(browser.open);
+        assert!(browser.driver.is_none());
+        assert_eq!(browser.requested.as_deref(), Some(url));
+    }
+
     pub(crate) fn check_tabs() {
         let mut b = Browser::default();
         b.request("https://fruit.example/one".into(), None);

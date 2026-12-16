@@ -43,6 +43,7 @@ mod acp_tab;
 mod agent_task;
 mod browser_actions;
 mod browser_page;
+mod browser_recovery;
 pub use agent_task::Act as TaskAct;
 
 use crate::agent_task::TaskPage;
@@ -977,6 +978,8 @@ const BROWSER_INSTALL: &str =
     "bash -o pipefail -c 'curl -fsSL https://terminal-browser.sh/install | bash'";
 
 struct BrowserInstall {
+    /// A closed or replaced tab should stay closed when the installer finishes.
+    retry_tab: Option<u64>,
     cancel: std::sync::mpsc::Sender<()>,
     result: std::sync::mpsc::Receiver<String>,
 }
@@ -1004,7 +1007,11 @@ impl BrowserInstall {
             };
             let _ = done.send(note);
         });
-        Self { cancel, result }
+        Self {
+            cancel,
+            result,
+            retry_tab: None,
+        }
     }
 }
 
@@ -2183,6 +2190,7 @@ pub struct App {
     /// terminal-browser's installer, running, and what it said.
     browser_install: Option<BrowserInstall>,
     browser_failure: Option<String>,
+    desktop_browser_launch: Option<std::sync::mpsc::Receiver<bool>>,
     /// Saving on its own, and saving after formatting.
     workflow: workflow::State,
     /// Set when the user asks to leave.
@@ -2331,6 +2339,7 @@ impl App {
             browser_offer: false,
             browser_install: None,
             browser_failure: None,
+            desktop_browser_launch: None,
             missing_servers: HashMap::new(),
             not_now: Vec::new(),
             offer_install: None,
@@ -3310,7 +3319,14 @@ impl App {
             return;
         }
         self.browser_failure = None;
-        self.browser_install = Some(BrowserInstall::start(self.machine.clone()));
+        let mut install = BrowserInstall::start(self.machine.clone());
+        install.retry_tab = self
+            .dock
+            .sessions
+            .iter()
+            .find(|s| s.browser_failure.is_some())
+            .map(Session::serial);
+        self.browser_install = Some(install);
     }
 
     fn cancel_browser_install(&self) {
@@ -6084,6 +6100,13 @@ impl App {
                 self.dock.open = true;
                 self.dock.front = Front::Session;
                 self.dock.focused = true;
+            }
+            None if self.pane_browser().is_some() => {
+                let target = self
+                    .failed_browser_target()
+                    .or_else(|| self.browser_target())
+                    .unwrap_or_else(|| "about:blank".into());
+                self.launch_browser_tab(&target);
             }
             None if self.browser_target().is_some() => self.open_in_browser(),
             None if self.open_in_pane("about:blank") => {}
@@ -8934,7 +8957,14 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
-        if key.key == Key::Esc && self.offering_browser() && self.browser_install.is_some() {
+        if key.key == Key::Esc
+            && (self.offering_browser()
+                || self
+                    .dock
+                    .session()
+                    .is_some_and(|s| s.browser_failure.is_some()))
+            && self.browser_install.is_some()
+        {
             self.cancel_browser_install();
             return;
         }
@@ -12417,6 +12447,8 @@ impl App {
             self.dock.close(index);
         }
         let root = self.workspace.root().to_path_buf();
+        self.browser_failure = None;
+        self.browser_offer = false;
         self.start_session(BROWSER, &argv, &[], &root);
         self.dock.front == Front::Session
             && self.dock.session().is_some_and(|session| session.browser)
@@ -12501,7 +12533,7 @@ impl App {
                 let root = self.workspace.root().to_path_buf();
                 self.start_session(BROWSER, &command, &[], &root);
                 match self.dock.session() {
-                    Some(session) if session.browser => Ok(json!({})),
+                    Some(session) if session.browser && !session.exited => Ok(json!({})),
                     _ => Err("Cellix couldn't start terminal-browser in its side pane".into()),
                 }
             }
@@ -12535,6 +12567,19 @@ impl App {
 
     /// Says how a page's opening went, once it's known.
     fn poll_browser(&mut self) -> bool {
+        if let Some(ok) = self
+            .desktop_browser_launch
+            .as_ref()
+            .and_then(|r| r.try_recv().ok())
+        {
+            self.desktop_browser_launch = None;
+            self.say(if ok {
+                "Opened the workspace in Cellix Desktop"
+            } else {
+                "Could not open Cellix Desktop. Check that the app is installed."
+            });
+            return true;
+        }
         if let Some(install) = &self.browser_install {
             use std::sync::mpsc::TryRecvError;
             let note = match install.result.try_recv() {
@@ -12544,13 +12589,24 @@ impl App {
                     "The installer stopped unexpectedly.".to_string()
                 }
             };
+            let retry_tab = install.retry_tab;
             self.browser_install = None;
+            self.say(note.clone());
+            if let Some(serial) = retry_tab
+                && !self.dock.sessions.iter().any(|s| s.serial() == serial)
+            {
+                return true;
+            }
             let installed = note.starts_with("Installed");
-            self.browser_offer = !installed;
-            self.browser_failure = (!installed).then(|| note.clone());
-            self.say(note);
+            let retry = self.failed_browser_target();
+            self.browser_offer = !installed && retry.is_none();
+            self.browser_failure = (!installed).then_some(note);
             if installed {
-                self.show_browser();
+                if let Some(target) = retry {
+                    self.launch_browser_tab(&target);
+                } else {
+                    self.show_browser();
+                }
             }
             return true;
         }
@@ -12748,6 +12804,13 @@ impl App {
         let member = self.member_for(name, argv);
         match self.spawn_session(name, argv, env, folder, member) {
             Ok(index) => self.show_started_session(name, index),
+            Err(e) if name == BROWSER => {
+                let address = argv.last().map(String::as_str).unwrap_or("about:blank");
+                self.keep_browser_failure(
+                    address,
+                    crate::dock::BrowserFailure::Start(e.to_string()),
+                );
+            }
             Err(e) => self.say(format!("Could not start {name}: {e}")),
         }
     }
@@ -14301,7 +14364,9 @@ impl App {
     /// The card over a session that stopped without finishing, when one is showing.
     fn stopped_card(&self) -> Option<Rect> {
         let session = self.dock.session().filter(|_| !self.dock.listing())?;
-        session.stopped.as_ref()?;
+        if session.stopped.is_none() && session.browser_failure.is_none() {
+            return None;
+        }
         if self.dock.front != Front::Session {
             return None;
         }
@@ -14343,7 +14408,11 @@ impl App {
 
     /// What the card says, and the buttons it has, for the session showing.
     fn stopped_offer(&self) -> Option<(String, String, Vec<Offer>)> {
-        let stopped = self.dock.session()?.stopped.as_ref()?;
+        let session = self.dock.session()?;
+        if session.browser_failure.is_some() {
+            return self.browser_recovery_offer(session);
+        }
+        let stopped = session.stopped.as_ref()?;
         let title = if stopped.by_quit {
             "Stopped when you quit".to_string()
         } else if stopped.by_restart() {
@@ -14562,6 +14631,10 @@ impl App {
     /// Acts on the card of the session showing: resumes it, starts it fresh, or closes it.
     /// The record is forgotten either way, and what starts takes the stopped tab's place.
     fn revive(&mut self, choice: Revive) {
+        if let Revive::Browser(action) = choice {
+            self.recover_browser(action);
+            return;
+        }
         if choice == Revive::All {
             let count = self.revive_all();
             let what = if count == 1 { "session" } else { "sessions" };
@@ -16362,7 +16435,7 @@ impl App {
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
                     self.draw_asking_line(grid, screen, &line);
                 }
-                if session.stopped.is_some() {
+                if session.stopped.is_some() || session.browser_failure.is_some() {
                     self.draw_stopped(grid);
                 } else if session.exited {
                     let another = self.dock.another(self.title_of(area));
@@ -22950,7 +23023,7 @@ impl App {
             return;
         }
         if control == Control::InstallBrowser {
-            let BrowserInstall { cancel, result } = BrowserInstall::start(self.machine.clone());
+            let BrowserInstall { cancel, result, .. } = BrowserInstall::start(self.machine.clone());
             page.cancel_browser = Some(cancel);
             page.installing = Some(result);
             page.installing_what = Some(control);
@@ -29185,6 +29258,9 @@ impl App {
             return HAND;
         }
         if dock.is_some() {
+            if self.stopped_hit(self.view.pointer).is_some() {
+                return HAND;
+            }
             let writing = self.dock.front == Front::Session && self.dock.session().is_some();
             return if writing { TEXT } else { ARROW };
         }
@@ -29633,6 +29709,7 @@ type Offer = (&'static str, Revive);
 /// What the card on a session that stopped without finishing offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Revive {
+    Browser(browser_recovery::Action),
     Resume,
     Fresh,
     Close,
@@ -34096,6 +34173,63 @@ mod tests {
         let install = BrowserInstall::start(machine);
         let note = install.result.recv_timeout(BACKGROUND).unwrap();
         assert!(note.contains("without a runnable browser"), "{note}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_failed_browser_can_send_its_original_page_to_an_attached_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (170, 44));
+        let (_bin, machine) = stand_in_linux(&[(
+            "terminal-browser",
+            "echo 'Browser profile is locked'; exit 3",
+        )]);
+        app.machine = machine;
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+
+        let desktop = app.add_view_sized((170, 44));
+        app.with_view(desktop, |app| app.view.native_browser = true);
+        let url = "http://localhost:5173/fruit";
+        assert!(app.open_in_pane(url));
+        shows(&mut app, "Browser stopped");
+        let (x, y) = find(&screen(&app), "Open in Desktop");
+        click(&mut app, x + 3, y);
+        assert_eq!(
+            app.take_outgoing(desktop).page_request,
+            Some((url.to_string(), None))
+        );
+        assert!(app.take_outgoing(0).page_request.is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_missing_terminal_browser_can_be_installed_from_the_globe() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (170, 44));
+        let (bin, machine) = stand_in_linux(&[(
+            "bash",
+            r#"cd "${0%/*}" || exit 1
+printf '#!/bin/sh\necho ORCHARD\nexec /bin/sleep 30\n' >terminal-browser
+chmod +x terminal-browser"#,
+        )]);
+        app.machine = machine;
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+
+        app.run(Command::ShowBrowser);
+        let grid = screen(&app);
+        assert!(grid.text().contains("Install terminal-browser?"));
+        assert!(grid.text().contains("not found"), "{}", grid.text());
+        let (x, y) = (0..grid.height())
+            .rev()
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                row.find("Install")
+                    .map(|i| (row[..i].chars().count() as u16, y))
+            })
+            .unwrap();
+        click(&mut app, x + 2, y);
+        shows(&mut app, "ORCHARD");
+        assert!(wait_for_file(&bin.path().join("asked.log")).starts_with("bash "));
     }
 
     #[test]

@@ -340,6 +340,19 @@ pub struct Outgoing {
 }
 
 impl App {
+    /// A native Desktop window attached to this very workspace can
+    /// take the page, including over its existing SSH connection.
+    pub(super) fn desktop_for_browser(&self) -> Option<ViewId> {
+        if self.view.native_browser {
+            return Some(self.views.current);
+        }
+        self.views
+            .parked
+            .iter()
+            .find(|(_, v)| v.native_browser)
+            .map(|(id, _)| *id)
+    }
+
     /// A window attached at `size`: a view of its own, arranged as the workspace is now and
     /// drawn steady for a client that keeps its own clock.
     pub(crate) fn add_view_sized(&mut self, size: (u16, u16)) -> ViewId {

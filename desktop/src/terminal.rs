@@ -999,7 +999,14 @@ impl Terminal {
         self.recovery.diagnostics()
     }
 
-    #[cfg(feature = "visual")]
+    #[cfg(target_os = "macos")]
+    pub(super) fn open_browser(&mut self, url: &str) {
+        if let Some(view) = &mut self.view {
+            view.browser.request(url.to_owned(), None);
+        }
+    }
+
+    #[cfg(any(feature = "visual", all(test, target_os = "macos")))]
     pub(super) fn visual_view(&mut self) -> Option<&mut crate::cellix_view::CellixView> {
         self.view.as_mut()
     }

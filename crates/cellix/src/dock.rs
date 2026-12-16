@@ -362,6 +362,13 @@ fn mouse_report(
     format!("\x1b[<{button};{};{}{end}", x + 1, y + 1)
 }
 
+/// A renderer can fail even after painting its splash screen.
+pub(crate) enum BrowserFailure {
+    Missing,
+    Start(String),
+    Exit(Option<u32>),
+}
+
 pub struct Session {
     pub name: String,
     /// A plain shell, which runs what it's sent. Comments must never reach one.
@@ -370,6 +377,8 @@ pub struct Session {
     pub browser: bool,
     /// Once a page has painted, quitting the browser should remove its tab.
     browser_painted: bool,
+    pub(crate) browser_target: Option<String>,
+    pub(crate) browser_failure: Option<BrowserFailure>,
     pub local_id: usize,
     term: Term<Events>,
     parser: Processor,
@@ -380,7 +389,7 @@ pub struct Session {
     keep: bool,
     output: crate::wake::Fed,
     output_trace: Option<crate::prof::PtyTrace>,
-    finished: Receiver<()>,
+    finished: Receiver<Option<u32>>,
     pub exited: bool,
     /// When it last wrote anything, which says when it's settled.
     wrote: Option<std::time::Instant>,
@@ -761,7 +770,17 @@ impl Session {
             .openpty(pty_size(size, cell))
             .map_err(failed)?;
         let (program, args) = argv.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut command = CommandBuilder::new(program);
+        // The PTY child can lose its exec-error pipe. On a bad shebang
+        // that left only a Rust assertion on screen. Let env exec the
+        // browser in place so the OS diagnostic goes to the pane instead.
+        // A path containing '=' would be an assignment to env.
+        let mut command = if cfg!(unix) && name == BROWSER && !program.contains('=') {
+            let mut env = CommandBuilder::new("/usr/bin/env");
+            env.args(["--", program]);
+            env
+        } else {
+            CommandBuilder::new(program)
+        };
         command.args(args);
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
@@ -798,8 +817,8 @@ impl Session {
         });
         let (done, finished) = crate::wake::channel();
         std::thread::spawn(move || {
-            let _ = child.wait();
-            let _ = done.send(());
+            let code = child.wait().ok().map(|status| status.exit_code());
+            let _ = done.send(code);
         });
         let link = Link::Own {
             master: pair.master,
@@ -808,6 +827,9 @@ impl Session {
         };
         let mut session = Self::around(name, link, writer, (output, finished), (size, cell));
         session.folder = Some(folder.to_path_buf());
+        if session.browser {
+            session.browser_target = argv.last().cloned();
+        }
         Ok(session)
     }
 
@@ -826,7 +848,7 @@ impl Session {
         let writer = Box::new(held.keys()?);
         let (done, finished) = crate::wake::channel();
         held.listen(feed, move || {
-            let _ = done.send(());
+            let _ = done.send(None);
         })?;
         held.resize(
             size,
@@ -864,7 +886,7 @@ impl Session {
         name: &str,
         link: Link,
         writer: Box<dyn Write + Send>,
-        (output, finished): (crate::wake::Fed, Receiver<()>),
+        (output, finished): (crate::wake::Fed, Receiver<Option<u32>>),
         (size, cell): ((u16, u16), CellPixels),
     ) -> Self {
         let events = Events::default();
@@ -876,6 +898,8 @@ impl Session {
             shell: name == crate::agents::SHELL.0,
             browser: name == BROWSER,
             browser_painted: false,
+            browser_target: None,
+            browser_failure: None,
             name: name.to_string(),
             local_id: {
                 static NEXT: std::sync::atomic::AtomicUsize =
@@ -1317,6 +1341,57 @@ impl Session {
         session
     }
 
+    /// A missing or unlaunchable executable never gets a child or PTY.
+    pub(crate) fn failed_browser(
+        target: &str,
+        failure: BrowserFailure,
+        size: (u16, u16),
+        cell: CellPixels,
+    ) -> Self {
+        let (_, output) = crate::wake::feed();
+        let (_, finished) = mpsc::channel();
+        let mut session = Self::around(
+            BROWSER,
+            Link::Gone,
+            Box::new(io::sink()),
+            (output, finished),
+            (size, cell),
+        );
+        session.exited = true;
+        session.browser_target = Some(target.to_owned());
+        session.browser_failure = Some(failure);
+        session
+    }
+
+    /// The emulator has already removed escape codes. Keep the rest of
+    /// the program's output in the tab so long diagnostics can be read.
+    pub(crate) fn browser_reason(&self) -> Option<String> {
+        match self.browser_failure.as_ref()? {
+            BrowserFailure::Missing => Some(
+                "terminal-browser was not found. Install it here or retry after fixing your PATH."
+                    .into(),
+            ),
+            BrowserFailure::Start(reason) => {
+                Some(format!("Could not start terminal-browser. {reason}"))
+            }
+            BrowserFailure::Exit(Some(126 | 127)) => Some(
+                "Could not start terminal-browser. Check the launcher and its interpreter.".into(),
+            ),
+            BrowserFailure::Exit(code) => {
+                let top = self.term.grid().history_size();
+                let last = (top..top + self.term.screen_lines())
+                    .rev()
+                    .filter_map(|line| self.line_text(line))
+                    .find(|text| !text.trim().is_empty());
+                Some(last.unwrap_or_else(|| match code {
+                    Some(0) => "terminal-browser closed during startup. Try again.".into(),
+                    Some(n) => format!("Stopped with exit code {n}. Try starting it again."),
+                    None => "The browser process ended without reporting a reason.".into(),
+                }))
+            }
+        }
+    }
+
     /// A program that stopped without finishing, showing what it last showed.
     pub fn stopped(stopped: crate::hold::Stopped, size: (u16, u16), cell: CellPixels) -> Self {
         // Nothing can arrive: both senders are gone.
@@ -1539,6 +1614,9 @@ impl Session {
 
     /// Puts a picture at the cursor, in place of the one it updates.
     fn place(&mut self, shown: Shown) {
+        if self.browser_failure.is_some() {
+            return;
+        }
         self.browser_painted |= self.browser;
         let (width, height) = (self.cell.0.max(1) as f32, self.cell.1.max(1) as f32);
         let columns = shown
@@ -1779,7 +1857,19 @@ impl Session {
                 _ => {}
             }
         }
-        if !self.exited && self.finished.try_recv().is_ok() {
+        if !self.exited
+            && let Ok(code) = self.finished.try_recv()
+        {
+            // Even an exit status of zero can just be a launcher that
+            // drew a splash and quit before anyone could use the page.
+            if self.browser
+                && (!self.browser_painted
+                    || code != Some(0)
+                    || (self.pressed.is_none() && self.born.elapsed() < FAILED_START))
+            {
+                self.browser_failure = Some(BrowserFailure::Exit(code));
+                self.pictures.clear();
+            }
             self.exited = true;
             changed = true;
         }
@@ -2630,15 +2720,6 @@ impl Session {
             ..theme.tab
         };
         grid.fill(row, theme.tab);
-        if self.browser {
-            let text = if row.w >= 44 {
-                "Browser stopped. Click the globe to retry."
-            } else {
-                "Browser stopped. Try the globe."
-            };
-            grid.label(row.x + 1, row.y, text, note, row.right());
-            return;
-        }
         let whole = format!("{} has ended. Close this tab, or {another}.", self.name);
         // In a pane too narrow for all of it, what to do next is the part that stays.
         let room = f32::from(row.w.saturating_sub(2));
@@ -3154,8 +3235,7 @@ impl Dock {
         // from, and it's what the user looks at to see how the build went.
         let done = |s: &Session| {
             let agent = !s.shell && !s.browser && !s.task();
-            let failed =
-                (agent && s.born.elapsed() < FAILED_START) || (s.browser && !s.browser_painted);
+            let failed = (agent && s.born.elapsed() < FAILED_START) || s.browser_failure.is_some();
             s.exited && s.stopped.is_none() && !failed && (agent || s.shell || s.browser)
         };
         while let Some(index) = self.sessions.iter().position(done) {

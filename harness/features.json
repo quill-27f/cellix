@@ -13109,5 +13109,34 @@
     "title": "Return console messages from the approved top document and stop on takeover",
     "test": "the_browser_console_only_replays_the_approved_main_document",
     "passes": true
+  },
+  {
+    "id": "browser-terminal-recovery",
+    "milestone": 16,
+    "title": "Keep a failed browser in its pane with the reason and retry from the toolbar or the card",
+    "test": "pty_browser_startup_failures_keep_the_reason_and_retry_in_the_pane",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-install",
+    "milestone": 16,
+    "title": "Install a missing browser from its tab and reopen the page when it is ready",
+    "test": "a_missing_terminal_browser_can_be_installed_from_the_globe",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-handoff",
+    "milestone": 16,
+    "title": "Send the original page to Desktop attached to this workspace",
+    "test": "a_failed_browser_can_send_its_original_page_to_an_attached_desktop",
+    "passes": true
+  },
+  {
+    "id": "desktop-browser-handoff",
+    "milestone": 16,
+    "title": "Open the terminal’s page in a new Mac window and preserve the main window’s saved tabs",
+    "test": "a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs",
+    "passes": true,
+    "where": "desktop"
   }
 ]

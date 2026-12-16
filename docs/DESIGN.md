@@ -4004,10 +4004,22 @@ training run shows in a shell. Frames become bitmaps on the `Grid`'s paint list 
 image, so a terminal without pictures falls back to the system browser.
 
 The browser button starts a fresh terminal. It drops a parent pane’s Pixel address
-and requests a separate page through the environment. If the launcher exits before
-the first picture, the tab keeps its output and the globe tries again. Closing a
-page after it has painted still closes the tab. The terminal-browser installer
-can be cancelled from its card or from Settings and stops after three minutes.
+and requests a separate page through the environment. The browser tab stays
+open if the launcher is missing, fails to start or reports an error.
+An immediate exit before interaction also stays visible,
+even if the launcher drew a splash and reported success. The card shows the
+reason, falling back to the exit status if there is no output. Retry and the
+globe reopen the original target. Install tries it again when the installer
+succeeds, unless the person closed the tab.
+
+Open in Desktop sends a web address or a blank page to a native window attached
+to the same workspace, including over SSH. On a local Mac without one it opens
+the folder and page in a new Desktop window. That window leaves the main
+window's saved tabs and Keep Running state alone. A path to a local preview
+file stays on the machine that created it.
+
+The terminal-browser installer can be cancelled from its card or from Settings
+and stops after three minutes.
 The card keeps the reason if it fails.
 
 terminal-browser opens its own panes by asking the terminal it runs in, and a terminal can
