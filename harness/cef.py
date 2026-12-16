@@ -132,6 +132,18 @@ def prepare(target, development=False):
         print(folder)
 
 
+def skip_files(folder, names):
+    # Cellix ships in English. CEF's default en-US strings live in en.lproj.
+    # Keep ICU, both image scales and ANGLE's Metal shader cache. Neither
+    # supported Mac architecture uses SwANGLE's optional Vulkan renderer.
+    if Path(folder).name == "Resources":
+        return {name for name in names if name.endswith(".lproj") and name != "en.lproj"}
+    if Path(folder).name == "Libraries":
+        return set(names).intersection({"libvk_swiftshader.dylib", "vk_swiftshader_icd.json",
+                                        "libvulkan.dylib"})
+    return set()
+
+
 def sign(path):
     run("codesign", "--force", "--sign", "-", path)
 
@@ -143,7 +155,11 @@ def bundle(root, target, version):
     frameworks = root / "Contents/Frameworks"
     framework = frameworks / (FRAMEWORK + ".framework")
     current = framework / "Versions/A"
-    shutil.copytree(source / "Release" / framework.name, current, symlinks=True)
+    shutil.copytree(source / "Release" / framework.name, current, symlinks=True, ignore=skip_files)
+    if not (current / "Resources/en.lproj/locale.pak").is_file():
+        raise RuntimeError("Missing Chromium English resources")
+    if not (current / "Libraries/libcef_sandbox.dylib").is_file():
+        raise RuntimeError("Missing Chromium helper sandbox")
     (framework / "Versions/Current").symlink_to("A")
     for item in (FRAMEWORK, "Libraries", "Resources"):
         (framework / item).symlink_to("Versions/Current/" + item)
@@ -156,6 +172,7 @@ def bundle(root, target, version):
         binary = app / "Contents/MacOS" / name
         binary.parent.mkdir(parents=True)
         shutil.copy2(folder / "helper", binary)
+        run("xcrun", "strip", "-x", "-S", binary)
         with (app / "Contents/Info.plist").open("wb") as file:
             plistlib.dump({
                 "CFBundleName": name,

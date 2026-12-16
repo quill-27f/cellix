@@ -40,6 +40,7 @@ def package(cli_target, desktop_target, version, native):
             with (root / "Contents/Info.plist").open("wb") as file:
                 plistlib.dump({
                     "CFBundleName": "Cellix",
+                    "CFBundleDevelopmentRegion": "en",
                     "CFBundleIconFile": "Cellix.icns",
                     "CFBundleIdentifier": "com.quill27f.cellix",
                     "CFBundleExecutable": gui.name,
@@ -48,6 +49,9 @@ def package(cli_target, desktop_target, version, native):
                     "CFBundleVersion": version,
                     "NSHighResolutionCapable": True,
                 }, file)
+            # The workspace already strips the CLI. Desktop builds in a
+            # separate Cargo workspace. Strip the copy before signing.
+            subprocess.run(["xcrun", "strip", "-x", "-S", gui], check=True)
             cef = runpy.run_path("harness/cef.py")
             cef["check"]()
             cef["bundle"](root, desktop_target, version)

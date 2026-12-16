@@ -6843,6 +6843,12 @@ architecture a fresh temporary profile must load a page and run JavaScript
 in a renderer, then close cleanly. The Chromium release check compares the
 pinned build with the latest stable Mac patch and warns on a gap over four weeks.
 
+The Mac package carries English browser controls, ICU for multilingual
+page content and the Metal shader cache. The packager strips symbols from
+Desktop and the helpers before signing. It omits the optional Vulkan and
+SwiftShader files. Canvas 2D still works without GPU acceleration. WebGL
+requires a supported GPU in this configuration.
+
 CEF uses the Chrome runtime. Its macOS API requires Alloy style when the
 application supplies a parent view or renders off screen. Desktop keeps the
 AppKit event loop. Browser work runs on the main thread.
