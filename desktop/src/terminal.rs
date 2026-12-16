@@ -4502,3 +4502,142 @@ fn the_folder_in_an_ssh_welcome_survives_retry_and_keep_running() {
     assert_eq!(saved.tabs[0].0.directory, folder);
     assert_eq!(saved.tabs[0].1.as_deref(), Some(id.as_str()));
 }
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn restart_saves_before_launch_and_rejoins_the_same_running_agent() {
+    use crate::{Bookmark, Desktop, Library, TEST_CLI};
+    use cellix_wire::{ClientMsg, Input, Key, Mods};
+    let _serial = crate::quit::SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("project");
+    let bin = home.join("bin");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let cli = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    crate::bootstrap::tests::executable(
+        &bin,
+        "codex",
+        r#"
+echo "$$" >> "$HOME/starts"
+echo "restart-agent-$$"
+while [ -d "$HOME" ] && [ ! -e "$HOME/done" ]; do sleep 0.1; done"#,
+    );
+    crate::bootstrap::tests::executable(
+        &bin,
+        "cellix",
+        &format!(
+            r#"
+export HOME='{home}' PATH='{home}/bin:/usr/bin:/bin' TMPDIR='{home}'
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/cache" CELLIX_SHELL_PATH=read CELLIX_APART=session
+exec '{cli}' "$@""#,
+            home = home.display(),
+            cli = cli.display()
+        ),
+    );
+    crate::bootstrap::tests::executable(
+        &bin,
+        "desktop",
+        &format!(
+            "cp '{0}/desktop.json' '{0}/launch.tmp' && mv '{0}/launch.tmp' '{0}/launch.json'",
+            home.display()
+        ),
+    );
+    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(bin.join("cellix")));
+    let path = home.join("desktop.json");
+    let ctx = Context::default();
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    app.updates.launch = Some(bin.join("desktop"));
+    app.open(
+        Bookmark {
+            name: "Orchard".into(),
+            space: "Personal".into(),
+            directory: project.display().to_string(),
+            ..Default::default()
+        },
+        None,
+    );
+    let wait = |t: &mut Terminal, want: &str| {
+        let until = std::time::Instant::now() + Duration::from_secs(12);
+        loop {
+            t.tick(&ctx);
+            let text = t
+                .view
+                .as_ref()
+                .and_then(|v| v.grid())
+                .map(|g| g.text())
+                .unwrap_or_default();
+            if t.live() && t.client_state().is_some() && text.contains(want) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "missing {want} {} {text}",
+                t.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let t = &mut app.tabs[0].client;
+    wait(t, "");
+    let id = t.identity().unwrap().to_owned();
+    let send = |t: &mut Terminal, i| assert!(t.view.as_mut().unwrap().send(&ClientMsg::Input(i)));
+    send(
+        t,
+        Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        },
+    );
+    wait(t, "Type to search");
+    send(t, Input::Text("Open Codex".into()));
+    wait(t, "Open Codex");
+    send(
+        t,
+        Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        },
+    );
+    wait(t, "restart-agent-");
+    let started = std::fs::read_to_string(home.join("starts")).unwrap();
+    app.restart_now(&ctx);
+    let record = home.join("launch.json");
+    for _ in 0..600 {
+        for t in &mut app.tabs {
+            t.tick(&ctx);
+        }
+        app.advance_close(&ctx);
+        if record.is_file() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(app.tabs.is_empty() && record.is_file(), "{}", app.error);
+    let saved = Library::load(&record).unwrap();
+    assert!(saved.kept && saved.tabs[0].1.as_deref() == Some(&id));
+    drop(app);
+    let mut next = Desktop::load(path, &ctx).unwrap();
+    let client = &mut next.tabs[0].client;
+    wait(client, &format!("restart-agent-{}", started.trim()));
+    assert_eq!(client.identity(), Some(id.as_str()));
+    assert_eq!(
+        std::fs::read_to_string(home.join("starts")).unwrap(),
+        started
+    );
+    std::fs::write(home.join("done"), "").unwrap();
+    client.disconnect();
+    TEST_CLI.with(|cli| *cli.borrow_mut() = None);
+}

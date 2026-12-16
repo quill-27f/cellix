@@ -17,6 +17,7 @@ pub(super) struct Closing {
     pub scope: Scope,
     pub targets: Vec<Bookmark>,
     keep: bool,
+    restart: bool,
     waiting: Option<Instant>,
     // What to reopen after a Keep Running quit of the whole window.
     kept: Option<Kept>,
@@ -30,6 +31,42 @@ struct Kept {
 }
 
 impl Desktop {
+    pub(super) fn restarting_allowed(&self) -> bool {
+        self.closing.targets.is_empty() && !self.system_quit
+    }
+
+    pub(super) fn restart_now(&mut self, ctx: &Context) {
+        self.save_changes();
+        if self.saved != self.library {
+            return;
+        }
+        if self.tabs.is_empty() {
+            self.finish_restart(ctx);
+        } else {
+            self.closing.scope = Scope::Window;
+            self.closing.restart = true;
+            self.confirm_close(ctx, true);
+        }
+    }
+
+    fn finish_restart(&mut self, ctx: &Context) {
+        // Persist Keep Running before another process reads desktop.json.
+        self.save_changes();
+        let launch = if self.saved == self.library {
+            self.updates.relaunch()
+        } else {
+            Err(std::io::Error::other("Could not save the open workspaces."))
+        };
+        match launch {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(error) => {
+                self.library.kept = false;
+                self.restore();
+                self.error = format!("Could not restart Desktop. {error}");
+            }
+        }
+    }
+
     pub(super) fn ask_close(&mut self, scope: Scope) {
         if self.tabs.is_empty() || !self.closing.targets.is_empty() {
             return;
@@ -215,6 +252,7 @@ impl Desktop {
             self.closing.targets.pop();
             self.drop_tab(i);
         }
+        let restart = self.closing.restart;
         let window = self.closing.scope == Scope::Window;
         let kept = self.closing.kept.take().filter(|_| self.tabs.is_empty());
         self.closing = Default::default();
@@ -231,7 +269,9 @@ impl Desktop {
         if self.tabs.is_empty() {
             self.focus = false;
             self.back();
-            if window {
+            if restart {
+                self.finish_restart(ctx);
+            } else if window {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         } else {

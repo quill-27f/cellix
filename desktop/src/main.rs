@@ -370,8 +370,11 @@ impl Desktop {
         };
         style::install(ctx);
         app.appearance(ctx);
-        if !cfg!(any(test, feature = "visual")) && !app.library.disable_updates {
-            app.updates.check();
+        if !cfg!(any(test, feature = "visual")) {
+            app.updates.watch(ctx);
+            if !app.library.disable_updates {
+                app.updates.check();
+            }
         }
         // Workspaces left running by Keep Running come back attached to them.
         if app.library.restore || std::mem::take(&mut app.library.kept) {
@@ -840,7 +843,14 @@ impl Desktop {
             self.tabs.get(self.current).map(|t| t.in_shell),
         );
         let removing = self.removing.is_some();
-        if removing {
+        let restart = self.updates.prompt().is_some()
+            && self.restarting_allowed()
+            && !removing
+            && self.picker.is_none()
+            && !matches!(self.page, Page::Close | Page::Diagnostics | Page::Edit);
+        if restart {
+            self.restart_dialog(ui.ctx());
+        } else if removing {
             self.removal_dialog(ui.ctx());
         } else if self.picker.is_none() {
             self.shortcuts(ui.ctx());
@@ -866,7 +876,7 @@ impl Desktop {
         }
         // Split panes also read raw pointer presses to transfer terminal focus.
         // They must not receive the click that confirms or dismisses a modal.
-        let pointer = (modal || removing).then(|| {
+        let pointer = (modal || removing || restart).then(|| {
             ui.disable();
             ui.set_opacity(1.);
             ui.ctx().input_mut(|input| {

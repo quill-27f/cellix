@@ -12962,5 +12962,29 @@
     "test": "only_a_saved_ssh_launch_can_reopen_an_expired_folder_after_checking_identity",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-restart-prompt",
+    "milestone": 16,
+    "title": "Offer Restart now and Later when Desktop has installed an update",
+    "test": "an_installed_update_offers_restart_now_or_later",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-restart-cli",
+    "milestone": 16,
+    "title": "Detect a newer Desktop or CLI installed outside the running window",
+    "test": "replacing_the_bundled_cli_or_desktop_offers_the_version_that_was_installed",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-restart-choice",
+    "milestone": 16,
+    "title": "Later dismisses the update and Restart now launches Desktop once",
+    "test": "the_update_dialog_can_wait_and_launches_only_after_a_click",
+    "passes": true,
+    "where": "desktop"
   }
 ]

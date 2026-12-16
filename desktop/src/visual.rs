@@ -295,9 +295,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.directory = "/srv/orchard".into();
         }
         "browser" | "browser-inspect" | "browser-elements" | "browser-network" | "conversation"
-        | "conversation-ask" | "native-dialog" | "native-menu" | "native-palette"
-        | "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split"
-        | "focus" | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
+        | "restart-dark" | "restart-light" | "conversation-ask" | "native-dialog"
+        | "native-menu" | "native-palette" | "local-agents" | "agents" | "pair" | "cellix"
+        | "shell" | "compass" | "split" | "focus" | "dock" | "details" | "close" | "machine"
+        | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -468,6 +469,16 @@ if __name__ == "__main__":
                 app.tabs[0].client.show_notices();
             }
             match scene {
+                "restart-dark" | "restart-light" => {
+                    app.updates.installed(
+                        if scene.ends_with("-light") {
+                            "Cellix CLI"
+                        } else {
+                            "Cellix Desktop"
+                        },
+                        semver::Version::new(0, 38, 1),
+                    );
+                }
                 "compass" => {
                     // Show the machine switcher using a second isolated local CLI.
                     let other = dir.join("research");
@@ -645,6 +656,7 @@ if __name__ == "__main__":
     }
     if matches!(scene, "close" | "details" | "remove" | "local-folder")
         || scene.starts_with("quit-")
+        || scene.starts_with("restart-")
     {
         // Glow reads the first presented frame. Measure the floating area
         // in a scratch context so that frame already contains the dialog.
@@ -662,6 +674,8 @@ if __name__ == "__main__":
             |_| {
                 if scene == "local-folder" {
                     app.picker.as_mut().unwrap().show(&scratch);
+                } else if scene.starts_with("restart-") {
+                    app.restart_dialog(&scratch);
                 } else if scene == "remove" {
                     app.removal_dialog(&scratch);
                 } else {

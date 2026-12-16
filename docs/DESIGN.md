@@ -6543,6 +6543,13 @@ console, as a Vitrine workspace opens, not by its identity, which would take SSH
 command connection a guest may not have; the Cellix the console starts joins the
 session still running in the folder.
 
+After installing an update, Desktop offers Restart now or Later. A background
+worker also watches the local CLI and Desktop executable for replacement and
+checks the version of a changed file, even when automatic downloads are off.
+Later dismisses the prompt for that version. Restart now uses Keep Running,
+saves the session and starts the installed Desktop. The prompt warns about
+separate terminals and disables restart while a job cannot be kept.
+
 ### Desktop draws the workspace grid (#79)
 
 Desktop uses the server's grid and the same software rasterizer as the terminal's

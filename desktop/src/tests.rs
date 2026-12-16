@@ -2038,3 +2038,57 @@ fn a_pinned_comment_sends_its_text_and_selector_only_on_click() {
     #[cfg(target_os = "macos")]
     crate::browser::tests::check_card();
 }
+
+#[test]
+#[cfg(unix)]
+fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    let marker = dir.path().join("restarted");
+    bootstrap::tests::executable(
+        dir.path(),
+        "desktop",
+        &format!("echo yes >> '{}'", marker.display()),
+    );
+    app.updates.launch = Some(dir.path().join("desktop"));
+    let button = |app: &mut Desktop, label: &str| {
+        painted(app, &ctx, vec![]);
+        let shown = painted(app, &ctx, vec![]);
+        shown
+            .iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("no {label} {shown:?}"))
+            .1
+    };
+    let version = semver::Version::new(99, 1, 0);
+    app.updates.installed("Cellix CLI", version.clone());
+    let pos = button(&mut app, "Later");
+    press(&mut app, &ctx, pos);
+    assert!(app.updates.prompt().is_none());
+    app.updates.installed("Cellix Desktop", version);
+    assert!(app.updates.prompt().is_none(), "one offer per version");
+    assert!(!marker.exists());
+    app.updates
+        .installed("Cellix Desktop", semver::Version::new(99, 2, 0));
+    let pos = button(&mut app, "Restart now");
+    press(&mut app, &ctx, pos);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !marker.is_file() {
+        assert!(std::time::Instant::now() < deadline, "{}", app.error);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "yes\n");
+    assert!(app.updates.prompt().is_none());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_restart_keeps_desktop_open_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    app.updates.launch = Some(dir.path().join("gone"));
+    app.restart_now(&ctx);
+    assert!(frame(&mut app, &ctx, None).contains("Could not restart Desktop"));
+}
