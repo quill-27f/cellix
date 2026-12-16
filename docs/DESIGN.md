@@ -6879,11 +6879,21 @@ the Web Store requires Google Chrome for installation.
 
 Local tabs use Chromium’s persistent default profile. Desktop leaves out
 the spare renderer and built-in background apps. A user extension’s service
-worker can still run when a page calls it. Each SSH machine
-alias gets its own request context and storage directory. Desktop leaves
-WebKit profiles untouched. The first Chromium visit needs a new sign-in. Clear browsing data asks before
-removing that profile’s cookies and site storage. Visual tests use temporary
-storage. Only web addresses and a blank page are accepted. When an agent uses `cellix open` the window identifies
+worker can still run when a page calls it. Remote tabs never load the
+local profile’s extensions. A console transport without a native browser
+keeps browsing on the guest. Its Desktop shortcuts cannot open a local
+browser pane. Visual tests use temporary storage.
+
+An SSH destination uses its own in-memory Chromium request context.
+Desktop requests its snapshot over the authenticated workspace connection
+before opening the first page. Only the random installation ID persists
+on the Mac. The destination contributes to the derived key. An older
+server without private storage gets a temporary session and a notice.
+At first launch Desktop removes the previous named SSH WebKit stores,
+development Chromium stores, old Chromium log and remote approval files.
+It keeps the default local stores and Keychain SSH credentials.
+
+Only web addresses and a blank page are accepted. When an agent uses `cellix open` the window identifies
 who is driving. The active tab shows a mark next to its site icon. A native
 layer over Chromium follows each agent action with a pointer, click ring
 and outline of the field being edited. It ignores pointer hits and stays
@@ -6947,6 +6957,26 @@ overwrite a newer one. Clearing removes the file. The snapshot limit is
 16 MiB. Downloads use separate acknowledged chunks of up to 256 KiB,
 with a single filename in the remote user’s Downloads folder. Only a
 complete transfer publishes the file and it never replaces another one.
+
+The in-memory profile is shared across windows for one SSH destination.
+Desktop batches changes and flushes before the connection closes. It
+keeps up to 500 navigation addresses, origin and project permissions,
+session and persistent cookies, local storage and JSON-compatible
+IndexedDB databases. Cookie requests target the page’s Network domain
+because the browser-wide Storage default can refer to the local profile.
+An isolated main-frame script copies storage. For localhost it keys the
+snapshot by the original address and checks the actual forwarded origin
+before restoring. Service worker caches and non-JSON structured clones
+remain in memory. The embedding has no password or autofill export.
+
+Clear site data on a remote machine closes that machine’s tabs and
+removes its snapshot, including permissions. Reset access alone leaves
+sign-ins intact. For an attachment response the default save choice
+streams the original body to the remote machine. Only an explicit Save
+to this Mac opens the local save panel. A response that cannot be
+streamed fails closed. Agent screenshots travel back to the requesting
+CLI on its machine. The shared runtime disables Chromium logging and
+crash reporting to keep private addresses out of local output.
 
 ### Browser actions and permission
 

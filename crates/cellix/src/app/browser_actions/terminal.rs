@@ -355,7 +355,7 @@ impl App {
                             ("Allow for this project", Choice::Browser(Decision::Project)),
                         );
                         question.detail.push_str(
-                            " Project access covers this site and port in this workspace only.",
+                            " Project access saves this site and port for this workspace until reset.",
                         );
                     }
                     // Never ask for a decision on a cut-off origin.

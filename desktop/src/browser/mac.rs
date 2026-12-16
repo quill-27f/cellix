@@ -18,6 +18,8 @@ unsafe extern "C" {
     #[cfg(feature = "visual")]
     fn cellix_page_sample(page: *mut c_void);
     fn cellix_page_drop(page: *mut c_void);
+    fn cellix_page_transfer(page: *mut c_void) -> *mut c_char;
+    fn cellix_page_cookies(page: *mut c_void, closing: bool) -> *mut c_char;
     fn cellix_page_place(
         page: *mut c_void,
         host: *mut c_void,
@@ -45,12 +47,7 @@ pub(crate) fn check_package() {
     // SAFETY: Runs on the AppKit thread before eframe starts. The profile
     // and its C string live until the last Chromium helper has closed.
     let ok = unsafe { cellix_chromium_check(path.as_ptr()) };
-    if !ok {
-        if let Ok(log) = std::fs::read_to_string(profile.path().join("chromium.log")) {
-            eprintln!("{log}");
-        }
-        panic!("Chromium did not complete the packaged page check");
-    }
+    assert!(ok, "Chromium did not complete the packaged page check");
     println!("Cellix renderer ready");
 }
 
@@ -74,6 +71,18 @@ pub fn in_window(frame: &eframe::Frame, draw: impl FnOnce()) {
     unsafe {
         cellix_page_finish();
     }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct Record {
+    pub url: String,
+    pub data: serde_json::Value,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct Sample {
+    pub cookies: Vec<serde_json::Value>,
+    pub storage: Option<Record>,
 }
 
 pub struct Web(
@@ -132,6 +141,7 @@ impl Web {
         // Install the bridge before the very first navigation.
         if !profile.to_bytes().is_empty() {
             page.act("ssh", include_str!("forward.js"));
+            page.act("storage", include_str!("storage.js"));
         }
         page
     }
@@ -215,6 +225,59 @@ impl Web {
         };
         Some(ctx.load_texture("selected page", image, Default::default()))
     }
+    pub(super) fn transfer(&self) -> Option<cellix_wire::profile::Request> {
+        use base64::Engine;
+        use cellix_wire::profile::Request;
+        // SAFETY: the owner thread takes one private allocation from the live tab.
+        let record: serde_json::Value = unsafe {
+            let raw = cellix_page_transfer(self.0);
+            if raw.is_null() {
+                return None;
+            }
+            let parsed = serde_json::from_slice(CStr::from_ptr(raw).to_bytes());
+            libc::free(raw.cast());
+            parsed.unwrap_or_default()
+        };
+        Some(if let Some(name) = record["name"].as_str() {
+            Request::Begin { name: name.into() }
+        } else if let Some(chunk) = record["chunk"].as_str()
+            && let Ok(data) = base64::engine::general_purpose::STANDARD.decode(chunk)
+        {
+            Request::Chunk(data)
+        } else if record["finish"] == true {
+            Request::Finish
+        } else {
+            Request::Cancel
+        })
+    }
+
+    pub(super) fn seed(&self, target: &str, data: &serde_json::Value) {
+        if let Ok(origin) = cellix_wire::browser::site(target) {
+            let args = serde_json::json!({"origin":origin, "data":data});
+            let script = include_str!("storage.js");
+            self.act(
+                "seed",
+                &format!(
+                    "{script}(JSON.parse({}))",
+                    serde_json::Value::String(args.to_string())
+                ),
+            );
+        }
+    }
+
+    pub(super) fn cookies(&self, closing: bool) -> Option<Sample> {
+        // SAFETY: AppKit owns the live tab and transfers one strdup allocation.
+        unsafe {
+            let raw = cellix_page_cookies(self.0, closing);
+            if raw.is_null() {
+                return None;
+            }
+            let data = serde_json::from_slice(CStr::from_ptr(raw).to_bytes()).ok();
+            libc::free(raw.cast());
+            data
+        }
+    }
+
     pub fn read(&self) -> State {
         // SAFETY: this transfers one strdup allocation. Deserialize into
         // owned strings before releasing the temporary buffer.

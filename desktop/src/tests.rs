@@ -2340,3 +2340,23 @@ fn only_local_browser_options_open_the_chromium_extension_manager() {
     #[cfg(target_os = "macos")]
     crate::browser::controls::check_extensions();
 }
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn legacy_browser_cleanup_keeps_local_data_and_does_not_follow_links() {
+    #[cfg(target_os = "macos")]
+    crate::browser::migration::check_cleanup();
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn remote_profile_reloads_grants_history_and_session_cookies_and_shared_clear_revokes_them() {
+    #[cfg(target_os = "macos")]
+    crate::browser::remote::check_restore();
+}

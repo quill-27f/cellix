@@ -8,6 +8,9 @@ pub(crate) mod fixture;
 mod forward;
 mod inspect;
 mod mac;
+#[cfg(any(test, not(feature = "visual")))]
+pub(crate) mod migration;
+pub(crate) mod remote;
 pub(crate) mod tabs;
 use cellix_wire::WireCommand;
 use controls::*;
@@ -38,6 +41,7 @@ struct State {
     download: String,
     popup: bool,
     closed: bool,
+    cleared: bool,
     human: bool,
     picking: bool,
     error: String,
@@ -99,6 +103,7 @@ pub struct Browser {
     index: usize,
     serial: u64,
     ssh: Option<forward::Tunnel>,
+    remote: Option<remote::Remote>,
     profile: String,
     project: std::path::PathBuf,
     open: bool,
@@ -179,7 +184,20 @@ impl Browser {
             &hash[17..20],
             &hash[20..32]
         );
+        let machine = destination.to_string_lossy();
+        self.use_remote_profile(machine.rsplit('@').next().unwrap_or(&machine));
         self.ssh = Some(forward::Tunnel::attach(command));
+    }
+
+    fn use_remote_profile(&mut self, machine: &str) {
+        let mut remote = remote::Remote::new(&self.profile);
+        if !machine.is_empty()
+            && machine.chars().count() <= 24
+            && !machine.contains(char::is_control)
+        {
+            remote.notice = format!("Nothing from {machine}’s browsing is saved on this Mac.");
+        }
+        self.remote = Some(remote);
     }
 
     fn navigate(&mut self, web: &mac::Web) {
@@ -203,6 +221,9 @@ impl Browser {
         } else {
             address.to_string()
         };
+        if let Some(remote) = &self.remote {
+            remote.seed(web, address, &target);
+        }
         self.requested = None;
         web.act("go", &target);
     }
@@ -210,6 +231,10 @@ impl Browser {
     #[cfg(feature = "visual")]
     pub fn sample(&mut self, scene: &str) {
         self.sample = true;
+        if scene.starts_with("browser-remote") {
+            self.profile = "43c39ea5-1c0c-4138-8325-9119085b5136".into();
+            self.use_remote_profile("dev");
+        }
         if !scene.contains("-approval") {
             self.pending = None;
             self.activity = "· opened a tab".into();
@@ -373,7 +398,19 @@ impl Browser {
         let mut ui = ui.new_child(UiBuilder::new().id_salt(self.id).max_rect(pane));
         #[cfg(feature = "visual")]
         let start_sample = self.sample && self.web.is_none();
-        let Some(web) = self.web.take().or_else(|| mac::Web::new(&self.profile)) else {
+        if let Some(remote) = &self.remote
+            && remote.loading()
+        {
+            ui.label(remote.status());
+            return width;
+        }
+        let Some(web) = self.web.take().or_else(|| {
+            let web = mac::Web::new(&self.profile)?;
+            if let Some(remote) = &self.remote {
+                remote.restore(&web);
+            }
+            Some(web)
+        }) else {
             ui.label("The browser needs a Desktop window.");
             if ui.button("Close").clicked() {
                 self.open = false;
@@ -400,6 +437,13 @@ impl Browser {
             self.navigate(&web);
         }
         let mut state = web.read();
+        if state.cleared
+            && let Some(remote) = &self.remote
+        {
+            remote.clear();
+            ui.ctx().request_repaint();
+            return width;
+        }
         let actual = state.url.clone();
         if state.human && !self.taken {
             // The native handler has already cancelled queued CDP input.
@@ -491,6 +535,9 @@ impl Browser {
             self.failed = false;
             self.url = state.url.clone();
             if !self.url.is_empty() && self.url != "about:blank" {
+                if let Some(remote) = &self.remote {
+                    remote.visit(&self.url);
+                }
                 self.address = self.url.clone();
             }
             self.picked = None;
@@ -621,6 +668,8 @@ impl Browser {
             &self.note
         } else if self.requested.is_some() && self.ssh.is_some() {
             "Forwarding the port over SSH…"
+        } else if let Some(remote) = &self.remote {
+            remote.status()
         } else {
             ""
         };

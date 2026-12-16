@@ -235,6 +235,15 @@ class Tab final : public CefClient,
         (method == "Runtime.executionContextCreated" || method == "Runtime.consoleAPICalled")) {
       [channel->events addObject:@{@"method" : Text(method), @"params" : Object(bytes, size) ?: @{}}];
     }
+    if (remote && (method.ToString().starts_with("DOMStorage.") || method == "Storage.indexedDBContentUpdated" ||
+                   method == "Storage.indexedDBListUpdated")) storageChanged = true;
+    if (remote && method == "Fetch.requestPaused") {
+      NSDictionary *event = Object(bytes, size);
+      CefRefPtr<Tab> hold = this;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (!hold->closing) hold->Response(event);
+      });
+    }
     if (method == "Network.responseReceived") {
       NSDictionary *r = Object(bytes, size)[@"response"];
       NSURL *address = [NSURL URLWithString:r[@"url"]];
@@ -243,6 +252,115 @@ class Tab final : public CefClient,
       [network addObject:[NSString stringWithFormat:@"%@  %@", r[@"status"], address.path ?: @"/"]];
     }
   }
+  // Private DevTools requests only. The agent input channel cannot read
+  // or set a profile. Restore before loading even the first real URL.
+  NSArray *initialCookies = nil, *savedCookies = nil;
+  bool freshContext = false, readingCookies = false, cleared = false;
+
+  void Ready() {
+    installed = true;
+    if (next) {
+      auto address = next;
+      next = nil;
+      Navigate(address);
+    }
+  }
+
+  void Restore() {
+    if (!initialCookies.count) {
+      Ready();
+      return;
+    }
+    NSMutableArray *cookies = [NSMutableArray array];
+    for (id value in initialCookies) {
+      if (![value isKindOfClass:NSDictionary.class]) continue;
+      NSMutableDictionary *cookie = [value mutableCopy];
+      // CDP returns -1 for session cookies. Omitting expires recreates
+      // them as session cookies instead of expiring them on arrival.
+      if ([cookie[@"session"] respondsToSelector:@selector(boolValue)] && [cookie[@"session"] boolValue])
+        [cookie removeObjectForKey:@"expires"];
+      [cookie removeObjectsForKeys:@[@"size", @"session", @"partitionKeyOpaque", @"sourcePort"]];
+      [cookies addObject:cookie];
+    }
+    initialCookies = nil;
+    Request(@"Network.setCookies", @{@"cookies" : cookies}, ^(NSDictionary *result) {
+      if (!result) {
+        failure = @"Could not restore remote cookies. Clear browsing data to start again.";
+        return;
+      }
+      Ready();
+    });
+  }
+
+  void ReadCookies() {
+    // Storage.getCookies without a browserContextId reads the global
+    // profile in CEF. The Network domain follows the actual target.
+    if (!remote || !installed || !browser || closing || readingCookies || cleared) return;
+    readingCookies = true;
+    Request(@"Network.getAllCookies", @{}, ^(NSDictionary *result) {
+      if ([result[@"cookies"] isKindOfClass:NSArray.class]) savedCookies = result[@"cookies"];
+      ReadStorage();
+    });
+  }
+
+  // Page-local storage is sampled in a separate world. The website cannot
+  // replace our IndexedDB methods or inspect the restore program.
+  NSString *storageScript = nil, *storageSeed = nil, *seedID = nil;
+  NSDictionary *savedStorage = nil;
+  bool storageChanged = true;
+
+  void ReadStorage() {
+    if (!storageScript || !storageChanged || !Allowed([NSURL URLWithString:url])) {
+      readingCookies = false;
+      return;
+    }
+    int stamp = generation;
+    storageChanged = false;
+    NSString *source = url;
+    Request(@"Page.getFrameTree", @{}, ^(NSDictionary *tree) {
+      NSString *frame = tree[@"frameTree"][@"frame"][@"id"];
+      if (!frame || stamp != generation) {
+        readingCookies = false;
+        return;
+      }
+      Request(@"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : @"Cellix session"},
+              ^(NSDictionary *world) {
+        NSNumber *cid = world[@"executionContextId"];
+        if (!cid || stamp != generation) {
+          readingCookies = false;
+          return;
+        }
+        Request(@"Runtime.evaluate",
+                @{@"expression" : [storageScript stringByAppendingString:@"()"],
+                  @"contextId" : cid, @"awaitPromise" : @YES, @"returnByValue" : @YES},
+                ^(NSDictionary *result) {
+          id value = result[@"result"][@"value"];
+          if (stamp == generation && [value isKindOfClass:NSDictionary.class])
+            savedStorage = @{@"url" : source, @"data" : value};
+          readingCookies = false;
+        });
+      });
+    });
+  }
+
+  void Load(NSString *address) {
+    if (!storageSeed || !remote) {
+      browser->GetMainFrame()->LoadURL(address.UTF8String);
+      return;
+    }
+    NSString *seed = storageSeed;
+    storageSeed = nil;
+    Request(@"Page.addScriptToEvaluateOnNewDocument",
+            @{@"source" : seed, @"worldName" : @"Cellix session"}, ^(NSDictionary *reply) {
+      seedID = reply[@"identifier"];
+      if (!seedID) {
+        failure = @"Could not restore remote site storage";
+        return;
+      }
+      browser->GetMainFrame()->LoadURL(address.UTF8String);
+    });
+  }
+
   void Navigate(NSString *address) {
     Cancel();
     loading = true;
@@ -255,7 +373,7 @@ class Tab final : public CefClient,
     // The initial about:blank can still finish after LoadURL is queued.
     // It isn't the page for which the agent requested permission.
     firstDocument = !url.length || [url isEqual:@"about:blank"];
-    browser->GetMainFrame()->LoadURL(address.UTF8String);
+    Load(address);
   }
   void OnAfterCreated(Browser b) override {
     browser = b;
@@ -276,16 +394,17 @@ class Tab final : public CefClient,
         return;
       }
       Request(@"Page.enable", @{}, nil);
+      Request(@"DOMStorage.enable", @{}, nil);
+      Request(@"Fetch.enable", @{@"patterns" : @[
+        @{@"resourceType" : @"Document", @"requestStage" : @"Response"},
+        @{@"resourceType" : @"Other", @"requestStage" : @"Response"}
+      ]}, nil);
       Request(@"Page.addScriptToEvaluateOnNewDocument", @{@"source" : bridge}, ^(NSDictionary *result) {
         if (!result) {
           failure = @"Could not isolate SSH preview ports.";
           return;
         }
-        installed = true;
-        if (next) {
-          Navigate(next);
-          next = nil;
-        }
+        Restore();
       });
     } else if (next) {
       Navigate(next);
@@ -404,6 +523,17 @@ class Tab final : public CefClient,
     if (f->GetURL() != "about:blank") firstDocument = false;
     ClearCursor();
     generation++;
+    if (remote) {
+      storageChanged = true;
+      if (seedID && f->GetURL() != "about:blank") {
+        Request(@"Page.removeScriptToEvaluateOnNewDocument", @{@"identifier" : seedID}, nil);
+        seedID = nil;
+      }
+      NSURL *address = [NSURL URLWithString:Text(f->GetURL())];
+      if (Allowed(address)) {
+        Request(@"Storage.trackIndexedDBForOrigin", @{@"origin" : Origin(address)}, nil);
+      }
+    }
     iconURL = nil;
     icon = @"";
     found = nil;
@@ -527,8 +657,116 @@ class Tab final : public CefClient,
     shortcut = (mods & NSEventModifierFlagShift) && [letter isEqual:@"b"] ? @"hide" : keys[letter];
     return shortcut != nil;
   }
-  bool OnBeforeDownload(Browser, CefRefPtr<CefDownloadItem>, const CefString &name,
+  // Intercept the original response before Chromium hands it to its
+  // on-disk download manager. Never reissue a signed URL or repeat a POST.
+  NSString *pausedDownload = nil, *bodyStream = nil, *macDownload = nil;
+  NSDictionary *transfer = nil;
+  bool endOfFile = false;
+
+  void FinishDownload(NSString *message) {
+    if (bodyStream) Request(@"IO.close", @{@"handle" : bodyStream}, nil);
+    if (pausedDownload)
+      Request(@"Fetch.failRequest", @{@"requestId" : pausedDownload, @"errorReason" : @"Aborted"}, nil);
+    bodyStream = nil;
+    pausedDownload = nil;
+    transfer = nil;
+    endOfFile = false;
+    download = message;
+  }
+
+  void ReadDownload() {
+    if (!bodyStream) return;
+    if (endOfFile) {
+      transfer = @{@"finish" : @YES};
+      return;
+    }
+    Request(@"IO.read", @{@"handle" : bodyStream, @"size" : @(128 * 1024)}, ^(NSDictionary *part) {
+      NSString *data = part[@"data"];
+      if (!data) {
+        transfer = @{@"cancel" : @YES};
+        return;
+      }
+      endOfFile = [part[@"eof"] boolValue];
+      if (!data.length) {
+        ReadDownload();
+        return;
+      }
+      if (![part[@"base64Encoded"] boolValue])
+        data = [[data dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+      transfer = @{@"chunk" : data};
+    });
+  }
+
+  void Response(NSDictionary *event) {
+    NSString *requestID = event[@"requestId"];
+    if (!requestID) return;
+    NSString *url = event[@"request"][@"url"];
+    NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+    for (NSDictionary *entry in event[@"responseHeaders"])
+      headers[[entry[@"name"] lowercaseString]] = entry[@"value"];
+    NSString *disposition = [headers[@"content-disposition"] lowercaseString];
+    NSString *type = [headers[@"content-type"] lowercaseString];
+    if (![disposition hasPrefix:@"attachment"] && ![type hasPrefix:@"application/octet-stream"]) {
+      Request(@"Fetch.continueRequest", @{@"requestId" : requestID}, nil);
+      return;
+    }
+    if (pausedDownload || !container.window || container.hidden) {
+      Request(@"Fetch.failRequest", @{@"requestId" : requestID, @"errorReason" : @"Aborted"}, nil);
+      download = @"Open the tab and retry the download";
+      return;
+    }
+    pausedDownload = requestID;
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:url]
+        statusCode:[event[@"responseStatusCode"] integerValue] HTTPVersion:@"HTTP/1.1" headerFields:headers];
+    NSString *name = response.suggestedFilename.lastPathComponent ?: @"download";
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Save to Downloads on the remote machine?";
+    alert.informativeText = name;
+    [alert addButtonWithTitle:@"Save on remote"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Save to this Mac"];
+    CefRefPtr<Tab> hold = this;
+    void (^choose)(NSModalResponse) = ^(NSModalResponse result) {
+      if (hold->closing) return;
+      if (result == NSAlertThirdButtonReturn) {
+        hold->macDownload = url;
+        hold->pausedDownload = nil;
+        hold->Request(@"Fetch.continueRequest", @{@"requestId" : requestID}, nil);
+      } else if (result == NSAlertFirstButtonReturn) {
+        hold->download = @"Saving on the remote machine…";
+        hold->Request(@"Fetch.takeResponseBodyAsStream", @{@"requestId" : requestID}, ^(NSDictionary *reply) {
+          hold->bodyStream = reply[@"stream"];
+          if (hold->bodyStream)
+            hold->transfer = @{@"name" : name};
+          else
+            hold->FinishDownload(@"Could not read the download");
+        });
+      } else {
+        hold->FinishDownload(@"Download cancelled");
+      }
+    };
+#ifdef CELLIX_VISUAL
+    if (autoSaveFixture) {
+      choose(NSAlertFirstButtonReturn);
+      return;
+    }
+#endif
+    [alert beginSheetModalForWindow:container.window completionHandler:choose];
+  }
+
+#ifdef CELLIX_VISUAL
+  bool autoSaveFixture = false;
+#endif
+
+  bool OnBeforeDownload(Browser, CefRefPtr<CefDownloadItem> item, const CefString &name,
                         CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    if (remote) {
+      if (![macDownload isEqual:Text(item->GetURL())]) {
+        download = @"This file could not be transferred to the remote machine.";
+        return true;
+      }
+      macDownload = nil;
+    }
     if (container.hidden || !container.window || closing) return false;
     download = @"Starting download…";
     callback->Continue(Text(name).lastPathComponent.UTF8String, true);
@@ -799,19 +1037,21 @@ extern "C" void cellix_page_user_event(NSEvent *event) {
 
 extern "C" int cellix_page_live() { return live + Extensions::Active(); }
 
-extern "C" void *cellix_page_profile(const char *profile, const char *root, uint16_t blocked) {
+extern "C" void *cellix_page_profile(const char *profile, const char *, uint16_t blocked) {
   NSString *key = [NSString stringWithUTF8String:profile];
   if (!key.length) return New(key, CefRequestContext::GetGlobalContext());
   if (![[NSUUID alloc] initWithUUIDString:key]) return nullptr;
   for (auto *other : pages)
     if ([key isEqual:other->profile]) return New(key, other->context);
-  NSString *path = [[NSString stringWithUTF8String:root] stringByAppendingPathComponent:key];
+  // Empty cache_path makes this an off-the-record Chromium context.
+  // Never fall back to the local, persistent global context on failure.
   CefRequestContextSettings settings;
-  CefString(&settings.cache_path) = path.fileSystemRepresentation;
-  settings.persist_session_cookies = true;
   if (!blocked) return nullptr;
   auto context = CefRequestContext::CreateContext(settings, new RemoteNetwork(blocked));
-  return context ? New(key, context) : nullptr;
+  if (!context || !context->GetCachePath().empty()) return nullptr;
+  auto *page = New(key, context);
+  page->freshContext = true;
+  return page;
 }
 
 extern "C" void *cellix_page_popup(Tab *p) {
@@ -911,6 +1151,41 @@ extern "C" char *cellix_channel_request(Link *link, const char *name, const char
 // AppKit can autorelease a reference to the browser view when resuming a
 // prompt. Drain native temporaries within each call, including in the
 // stand-alone harness where there isn't an enclosing NSApplication loop.
+// Called on the AppKit thread. A periodic sample never waits for a CDP
+// reply. On close, drain the last sample while the context still exists.
+extern "C" char *cellix_page_transfer(Tab *p) {
+  @autoreleasepool {
+    if (!p->remote || !p->transfer) return nullptr;
+    auto reply = strdup(JSON(p->transfer).UTF8String);
+    p->transfer = nil;
+    return reply;
+  }
+}
+extern "C" char *cellix_page_cookies(Tab *p, bool closing) {
+  @autoreleasepool {
+    if (!p->remote || !p->installed || !p->browser || p->closing || p->cleared) return nullptr;
+    if (closing) {
+      NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:.5];
+      auto drain = [&] {
+        while (p->readingCookies && limit.timeIntervalSinceNow > 0) {
+          [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.003]];
+        }
+      };
+      drain();
+      p->storageChanged = true;
+      p->ReadCookies();
+      drain();
+    }
+    auto cookies = p->savedCookies;
+    p->savedCookies = nil;
+    if (!closing) p->ReadCookies();
+    if (!cookies) return nullptr;
+    auto storage = p->savedStorage;
+    p->savedStorage = nil;
+    return strdup(JSON(@{@"cookies" : cookies, @"storage" : storage ?: NSNull.null}).UTF8String);
+  }
+}
+
 extern "C" char *cellix_page_read(Tab *p) {
   @autoreleasepool {
     if (p->picking && !p->querying) p->Pick(@"globalThis.cellixPicked ?? null");
@@ -923,6 +1198,7 @@ extern "C" char *cellix_page_read(Tab *p) {
       @"shortcut" : p->shortcut ?: @"",
       @"popup" : @(p->popup != nil || (p->child && p->child->browser)),
       @"closed" : @(p->closed),
+      @"cleared" : @(p->cleared),
       @"human" : @(p->human),
       @"found" : p->found ?: NSNull.null,
       @"matches" : @(p->matches),
@@ -958,12 +1234,27 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
   @autoreleasepool {
     NSString *arg = [NSString stringWithUTF8String:text];
     Browser b = p->browser;
-    if (!strcmp(op, "extensions") && !p->remote) {
+    if (!strcmp(op, "storage") && p->remote) {
+      p->storageScript = arg;
+    } else if (!strcmp(op, "seed") && p->remote) {
+      p->storageSeed = arg;
+    } else if (!strcmp(op, "download-next") && p->remote) {
+      p->ReadDownload();
+    } else if (!strcmp(op, "download-finish") && p->remote) {
+      p->FinishDownload(arg);
+#ifdef CELLIX_VISUAL
+    } else if (!strcmp(op, "test-download") && p->remote) {
+      p->autoSaveFixture = true;
+#endif
+    } else if (!strcmp(op, "extensions") && !p->remote) {
       Extensions::Open();
     } else if (!strcmp(op, "driving")) {
       p->driving = arg.length > 0;
       p->motion = [arg isEqual:@"motion"];
       if (!p->driving) p->ClearCursor();
+    } else if (!strcmp(op, "restore") && p->freshContext && !p->browser && !p->pending) {
+      NSArray *cookies = Object(text, strlen(text))[@"cookies"];
+      if ([cookies isKindOfClass:NSArray.class]) p->initialCookies = cookies;
     } else if (!strcmp(op, "ssh"))
       p->bridge = arg;
     else if (!strcmp(op, "ports")) {
@@ -1024,13 +1315,19 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
     } else if (!strcmp(op, "clear") && p->container.window) {
       NSAlert *alert = [NSAlert new];
       alert.messageText = @"Clear browser data for this profile?";
-      alert.informativeText = @"This signs you out of sites in all tabs using this profile.";
+      alert.informativeText = p->remote
+          ? @"This closes browser tabs on this machine and deletes its saved sign-ins, history, site data and approvals."
+          : @"This signs you out of sites in all tabs using this profile.";
       [alert addButtonWithTitle:@"Cancel"];
       [alert addButtonWithTitle:@"Clear data"];
       CefRefPtr<Tab> hold = p;
       [alert beginSheetModalForWindow:p->container.window
                     completionHandler:^(NSModalResponse result) {
                       if (result == NSAlertSecondButtonReturn && !hold->closing) {
+                        if (hold->remote) {
+                          hold->cleared = true;
+                          return;
+                        }
                         hold->context->ClearHttpCache(nullptr);
                         hold->context->ClearHttpAuthCredentials(nullptr);
                         hold->context->GetCookieManager(nullptr)->DeleteCookies("", "", nullptr);
@@ -1043,6 +1340,32 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
 }
 
 #ifdef CELLIX_VISUAL
+// Exercise the late first-open path. An existing window may already
+// observe AppKit before Chromium registers its own observers.
+@interface CellixAppearanceObserver : NSObject
+@end
+@implementation CellixAppearanceObserver
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change
+                      context:(void *)context {}
+@end
+static CellixAppearanceObserver *appearanceObserver;
+static Class observedClass;
+extern "C" bool cellix_page_test_observation(bool start) {
+  @autoreleasepool {
+    if (start) {
+      [NSApplication sharedApplication];
+      appearanceObserver = [CellixAppearanceObserver new];
+      [NSApp addObserver:appearanceObserver forKeyPath:@"appearance" options:0 context:nil];
+      observedClass = object_getClass(NSApp);
+      return true;
+    }
+    bool unchanged = object_getClass(NSApp) == observedClass;
+    [NSApp removeObserver:appearanceObserver forKeyPath:@"appearance"];
+    appearanceObserver = nil;
+    return unchanged;
+  }
+}
+
 // Test-only window with the same child NSView used in a real workspace.
 extern "C" void cellix_page_test_place(Tab *p) {
   @autoreleasepool {

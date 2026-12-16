@@ -66,6 +66,7 @@ impl Browser {
         if index > self.others.len() {
             return;
         }
+        self.checkpoint_tab(index);
         if index != self.index {
             let before = index < self.index;
             self.others.remove(if before { index } else { index - 1 });

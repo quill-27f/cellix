@@ -64,13 +64,19 @@ impl SiteGrant {
             .any(|p| p.is_file())
     }
 
-    pub fn save(&self, scope: Scope) -> Result<(), String> {
-        let path = match scope {
-            Scope::Project => &self.project,
-            Scope::Profile => &self.profile,
+    /// An opaque key relative to the supplied base. An empty base lets
+    /// the remote browser keep the same scope rules entirely in memory.
+    pub fn key(&self, scope: Scope) -> Option<&Path> {
+        match scope {
+            Scope::Project => self.project.as_deref(),
+            Scope::Profile => self.profile.as_deref(),
         }
-        .as_deref()
-        .ok_or("Cannot store browser permissions here")?;
+    }
+
+    pub fn save(&self, scope: Scope) -> Result<(), String> {
+        let path = self
+            .key(scope)
+            .ok_or("Cannot store browser permissions here")?;
         let parent = path.parent().ok_or("Missing permissions folder")?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         match std::fs::File::create_new(path) {

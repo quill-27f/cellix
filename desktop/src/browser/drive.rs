@@ -87,24 +87,54 @@ impl Browser {
     }
 
     fn grant(&self, origin: &str) -> SiteGrant {
-        SiteGrant::new(profile_dir(&self.profile).as_deref(), &self.project, origin)
+        let dir = if self.remote.is_some() {
+            Some(std::path::PathBuf::new())
+        } else {
+            profile_dir(&self.profile)
+        };
+        SiteGrant::new(dir.as_deref(), &self.project, origin)
     }
 
     #[cfg(feature = "visual")]
     pub(crate) fn fixture(&self, port: u16) {
-        self.grant(&format!("http://127.0.0.1:{port}"))
-            .save(Scope::Profile)
+        self.save_grant(&format!("http://127.0.0.1:{port}"), Scope::Profile)
             .unwrap();
     }
 
     fn permitted(&self, origin: &str) -> bool {
-        self.grant(origin).allowed()
+        let grant = self.grant(origin);
+        match &self.remote {
+            Some(profile) => profile.allowed(&grant),
+            None => grant.allowed(),
+        }
+    }
+
+    fn save_grant(&self, origin: &str, scope: Scope) -> Result<(), String> {
+        let grant = self.grant(origin);
+        match &self.remote {
+            Some(profile) => profile.grant(&grant, scope),
+            None => grant.save(scope),
+        }
+    }
+
+    pub(super) fn recheck_approval(&mut self) {
+        if let Some(p) = &self.pending
+            && p.stage == Stage::Ask
+            && self.permitted(&p.origin)
+        {
+            self.pending.as_mut().unwrap().stage = Stage::Ready;
+        }
     }
 
     pub(super) fn forget_grants(&mut self) {
         self.interrupt("Browser permissions were reset");
         for page in self.others.iter_mut().chain([&mut self.page]) {
             page.once = None;
+        }
+        if let Some(profile) = &self.remote {
+            profile.forget();
+            self.note = "Site approvals cleared".into();
+            return;
         }
         let ok = profile_dir(&self.profile).is_some_and(|dir| match std::fs::remove_dir_all(dir) {
             Ok(()) => true,
@@ -280,18 +310,14 @@ impl Browser {
     }
 
     fn allow(&mut self, scope: Option<Scope>) {
-        let Some(p) = &mut self.pending else { return };
-        if let Some(scope) = scope {
-            let grant = SiteGrant::new(
-                profile_dir(&self.profile).as_deref(),
-                &self.project,
-                &p.origin,
-            );
-            if grant.save(scope).is_err() {
-                self.interrupt("Could not save site permission");
-                return;
-            }
+        let Some(p) = &self.pending else { return };
+        if let Some(choice) = scope
+            && self.save_grant(&p.origin, choice).is_err()
+        {
+            self.interrupt("Could not save site permission");
+            return;
         }
+        let p = self.pending.as_mut().unwrap();
         p.once = scope.is_none();
         p.stage = Stage::Ready;
     }
@@ -317,7 +343,7 @@ impl Browser {
             p.task.action.verb.description()
         ));
         let scope = if project {
-            "“Allow once” lasts until the page changes. Project access covers this site and port in this workspace. “Always allow” covers this site across workspaces on this machine."
+            "“Allow once” lasts until the page changes. Project access saves this site and port for this workspace until reset. “Always allow” covers this site across workspaces on this machine."
         } else {
             "“Allow once” lasts until the page changes. “Always allow” lets agents use this site on this machine until you reset access."
         };

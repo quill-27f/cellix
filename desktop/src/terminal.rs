@@ -1708,9 +1708,9 @@ impl Terminal {
 
     #[cfg(target_os = "macos")]
     pub(super) fn browser_shortcuts(&mut self, ctx: &Context) -> bool {
-        self.view
-            .as_mut()
-            .is_some_and(|view| !view.stale() && view.browser.shortcuts(ctx))
+        self.view.as_mut().is_some_and(|view| {
+            view.native_browser() && !view.stale() && view.browser.shortcuts(ctx)
+        })
     }
 
     pub(super) fn takes_paste(&self) -> bool {
@@ -1930,6 +1930,7 @@ impl Terminal {
         let size = ui.available_size();
         #[cfg(target_os = "macos")]
         let (size, browser_input) = if let Some(view) = &mut self.view
+            && view.native_browser()
             && !view.stale()
             && !finding
             && !self.inbox.state.is_some_and(|s| s.compass == Some(true))
