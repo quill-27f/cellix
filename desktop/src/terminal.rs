@@ -1475,6 +1475,13 @@ impl Terminal {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn browser_shortcuts(&mut self, ctx: &Context) -> bool {
+        self.view
+            .as_mut()
+            .is_some_and(|view| !view.stale() && view.browser.shortcuts(ctx))
+    }
+
     pub(super) fn takes_paste(&self) -> bool {
         #[cfg(target_os = "macos")]
         if self.view.as_ref().is_some_and(|v| v.browser.editing()) {
@@ -1695,6 +1702,7 @@ impl Terminal {
             let area = ui.available_rect_before_wrap();
             let mut messages = Vec::new();
             let width = view.browser.show(ui, area, &mut messages);
+            messages.extend(view.browser.replies());
             for command in messages {
                 view.send(&cellix_wire::ClientMsg::Command(command));
             }

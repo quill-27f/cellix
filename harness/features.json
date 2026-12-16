@@ -13043,5 +13043,71 @@
     "title": "Leave at least eight pixels under the tails of Keep Running on the default quit dialog",
     "test": "keep_running_has_eight_pixels_under_its_tails",
     "passes": true
+  },
+  {
+    "id": "desktop-browser-tabs",
+    "milestone": 16,
+    "title": "Keep each Desktop page and its comment in its own tab",
+    "test": "opening_a_second_page_keeps_the_first_tabs_comment_and_address",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-browser-toggle",
+    "milestone": 16,
+    "title": "Hide and restore Desktop browser tabs with Command Shift B",
+    "test": "command_shift_b_hides_and_restores_the_same_browser_tabs",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-site-access",
+    "milestone": 16,
+    "title": "Check the requested origin and block restricted sites before an agent can drive",
+    "test": "browser_permissions_use_the_exact_origin_and_reject_restricted_sites",
+    "passes": true
+  },
+  {
+    "id": "browser-commands",
+    "milestone": 16,
+    "title": "Keep screenshot paths and preview commands on the calling machine",
+    "test": "browser_commands_keep_file_paths_and_programs_off_the_wire",
+    "passes": true
+  },
+  {
+    "id": "browser-action-replies",
+    "milestone": 16,
+    "title": "Send typed page actions and replies only through the browser’s own window",
+    "test": "browser_actions_and_replies_belong_only_to_the_requesting_window",
+    "passes": true
+  },
+  {
+    "id": "desktop-site-approval",
+    "milestone": 16,
+    "title": "Allow an agent on a site once or always, deny it or reset access",
+    "test": "site_approval_is_explicit_scoped_to_the_origin_and_machine_and_revocable",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-terminal-actions",
+    "milestone": 16,
+    "title": "Approve or refuse a site and cancel terminal browser requests from the status bar",
+    "test": "pty_terminal_browser_refuses_and_cancels_agent_requests",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-ownership",
+    "milestone": 16,
+    "title": "Target only the side pane’s own terminal when workspaces share a browser daemon",
+    "test": "the_shared_browser_daemon_must_match_the_exact_terminal",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-console",
+    "milestone": 16,
+    "title": "Return console messages from the approved top document and stop on takeover",
+    "test": "the_browser_console_only_replays_the_approved_main_document",
+    "passes": true
   }
 ]

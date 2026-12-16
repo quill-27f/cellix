@@ -2,6 +2,13 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.38.2] - 2026-12-16
+
+### Added
+- **A full browser in Cellix Desktop.** Tabs, back and forward, a loading bar and the connection's security state, find in page, zoom, downloads, pop-up windows and clear error pages, in light and dark. **Cmd+Shift+B** shows or hides it, and its tabs stay open while it's hidden. Sign-ins persist across restarts in a browser profile of Cellix's own for each machine. On an SSH machine, `localhost` is that machine's.
+- **Agents use the browser, with your approval.** `cellix browser` lets an agent open pages and tabs, read a page as text or by its structure, find elements, click, type, fill forms, scroll, take a screenshot and read the console and network requests, in Desktop and in the terminal's browser. The first time an agent acts on a site, you approve it once, always or not at all, and you can revoke it later. While an agent drives a page, **Take over** hands it back to you.
+- **Previews:** `cellix browser preview <url> -- <command>` starts the project's dev server and opens it in a tab; a port already in use is named.
+
 ## [0.38.1] - 2026-12-16
 
 ### Added

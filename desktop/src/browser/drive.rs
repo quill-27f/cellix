@@ -1,0 +1,505 @@
+//! Site consent lives in the same window and profile as the page. A task
+//! never follows a change of tab, connection or document.
+use super::{Browser, State, controls::*, mac};
+use cellix_wire::{
+    WireCommand,
+    browser::{Action, Task, Verb, site},
+};
+use egui::{Rect, Ui, vec2};
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Answer {
+    id: u64,
+    output: String,
+    error: String,
+}
+
+#[derive(PartialEq)]
+enum Stage {
+    Ask,
+    Ready,
+    Loading,
+    Script,
+}
+
+pub(super) struct Pending {
+    task: Task,
+    tab: u64,
+    origin: String,
+    generation: u64,
+    deadline: Instant,
+    stage: Stage,
+    once: bool,
+}
+
+fn profile_dir(profile: &str) -> Option<std::path::PathBuf> {
+    #[cfg(any(test, feature = "visual"))]
+    let base = {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| tempfile::tempdir().unwrap())
+            .path()
+            .to_owned()
+    };
+    #[cfg(not(any(test, feature = "visual")))]
+    let base = directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop")?
+        .config_dir()
+        .join("browser-approval");
+    Some(base.join(format!("{:x}", Sha256::digest(profile.as_bytes()))))
+}
+
+fn grant(profile: &str, origin: &str) -> Option<std::path::PathBuf> {
+    Some(profile_dir(profile)?.join(format!("{:x}", Sha256::digest(origin.as_bytes()))))
+}
+
+impl Browser {
+    #[cfg(feature = "visual")]
+    pub(crate) fn fixture(&self, port: u16) {
+        let path = grant(&self.profile, &format!("http://127.0.0.1:{port}")).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create_new(path).unwrap();
+    }
+
+    fn permitted(&self, origin: &str) -> bool {
+        grant(&self.profile, origin).is_some_and(|p| p.is_file())
+    }
+
+    pub(super) fn forget_grants(&mut self) {
+        self.interrupt("Browser permissions were reset");
+        for page in self.others.iter_mut().chain([&mut self.page]) {
+            page.once = None;
+        }
+        let ok = profile_dir(&self.profile).is_some_and(|dir| match std::fs::remove_dir_all(dir) {
+            Ok(()) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        });
+        self.note = if ok {
+            "Site approvals cleared"
+        } else {
+            "Could not clear site approvals"
+        }
+        .into();
+    }
+
+    pub(crate) fn start(&mut self, task: Task) -> Option<WireCommand> {
+        let id = task.id;
+        self.begin(task)
+            .map(|result| WireCommand::BrowserAnswer { id, result })
+    }
+
+    fn begin(&mut self, task: Task) -> Option<Result<String, String>> {
+        let error = |s: &str| Some(Err(s.into()));
+        if self.taken {
+            return error("The person took over the browser");
+        }
+        if self.pending.is_some() {
+            return error("Another request is waiting");
+        }
+        if let Err(why) = task.action.validate() {
+            return error(why);
+        }
+        if task.action.verb == Verb::Tabs {
+            // A list needs identifiers, never the addresses or titles of
+            // personal pages the agent has no permission to read.
+            let tabs: Vec<_> = self
+                .pages()
+                .filter(|p| p.id != 0)
+                .map(|p| {
+                    let mut row = serde_json::json!({"id":p.id,"active":p.id==self.id});
+                    if let Ok(origin) = site(&p.url)
+                        && (self.permitted(&origin) || p.once.as_deref() == Some(&origin))
+                    {
+                        row["site"] = origin.into();
+                    }
+                    row
+                })
+                .collect();
+            return Some(Ok(serde_json::json!(tabs).to_string()));
+        }
+        let opening = matches!(task.action.verb, Verb::Open { .. });
+        if opening {
+            self.new_tab();
+        } else {
+            let id = task.action.tab.unwrap_or(self.id);
+            let index = self.pages().position(|p| p.id == id && id != 0);
+            let Some(index) = index else {
+                return error("Choose an existing tab from cellix browser tabs");
+            };
+            self.select(index);
+        }
+        let target = task.action.verb.destination();
+        let origin = match site(target.unwrap_or(&self.url)) {
+            Ok(origin) => origin,
+            Err(why) => return error(why),
+        };
+        if !opening && (self.composing || self.editing || self.requested.is_some()) {
+            return error("The person is editing or loading this tab");
+        }
+        self.open = true;
+        self.focus_address = false;
+        self.driver = Some(task.driver.clone());
+        self.activity.clear();
+        self.note.clear();
+        // An allow-once applies only to the current document. A navigation
+        // needs a new grant even when it stays within that same origin.
+        let allowed =
+            self.permitted(&origin) || (target.is_none() && self.once.as_ref() == Some(&origin));
+        if let Some(url) = target {
+            self.failed = false;
+            if opening {
+                self.address = url.to_owned();
+            }
+            self.requested = Some(url.to_owned());
+        }
+        self.pending = Some(Pending {
+            task,
+            tab: self.id,
+            origin,
+            generation: self.generation,
+            deadline: Instant::now() + Duration::from_secs(45),
+            stage: if allowed { Stage::Ready } else { Stage::Ask },
+            once: false,
+        });
+        None
+    }
+
+    pub(super) fn legacy_open(&mut self, url: String, driver: String) {
+        if let Some(Err(why)) = self.begin(Task {
+            id: 0,
+            driver,
+            action: Action {
+                tab: None,
+                verb: Verb::Open { url },
+            },
+        }) {
+            self.note = why;
+        }
+    }
+
+    pub(super) fn finish_action(&mut self, result: Result<String, String>) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if let Err(reason) = &result {
+            self.note = reason.clone();
+            self.driver = None;
+            self.requested = None;
+        } else {
+            self.activity = match pending.task.action.verb {
+                Verb::Open { .. } => "· opened a tab",
+                Verb::Navigate { .. } => "· opened page",
+                Verb::Select => "· switched tabs",
+                Verb::Read | Verb::Tree => "· read page",
+                Verb::Find { .. } => "· searched page",
+                Verb::Click { .. } => "· clicked",
+                Verb::Fill { .. } | Verb::Type { .. } => "· edited field",
+                Verb::Scroll { .. } => "· scrolled",
+                Verb::Screenshot => "· took screenshot",
+                Verb::Console => "· read console",
+                Verb::Network => "· read requests",
+                Verb::Tabs | Verb::Close => "",
+            }
+            .into();
+        }
+        if pending.task.id != 0 {
+            self.answers.push(WireCommand::BrowserAnswer {
+                id: pending.task.id,
+                result,
+            });
+        }
+    }
+
+    pub(super) fn interrupt(&mut self, reason: &str) {
+        if self.pending.is_some() {
+            if let Some(web) = &self.web {
+                web.act("stop", "");
+            }
+            if let Some(ssh) = &mut self.ssh {
+                ssh.cancel();
+            }
+            self.finish_action(Err(reason.into()));
+        }
+    }
+
+    pub(crate) fn reset_actions(&mut self) {
+        self.interrupt("Browser connection changed");
+        self.answers.clear();
+    }
+
+    pub(crate) fn replies(&mut self) -> Vec<WireCommand> {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| Instant::now() >= p.deadline)
+        {
+            self.interrupt("The browser request timed out");
+        }
+        std::mem::take(&mut self.answers)
+    }
+
+    pub(super) fn asking(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.stage == Stage::Ask)
+    }
+
+    fn allow(&mut self, always: bool) {
+        let Some(p) = &mut self.pending else { return };
+        if always {
+            let saved = grant(&self.profile, &p.origin).is_some_and(|path| {
+                path.parent()
+                    .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+                    && std::fs::File::create_new(&path).is_ok()
+            });
+            if !saved && !grant(&self.profile, &p.origin).is_some_and(|path| path.is_file()) {
+                self.interrupt("Could not save site permission");
+                return;
+            }
+        }
+        p.once = !always;
+        p.stage = Stage::Ready;
+    }
+
+    pub(super) fn approval(&mut self, ui: &mut Ui, area: Rect) {
+        let Some(p) = self.pending.as_ref() else {
+            return;
+        };
+        let card = area.shrink2(vec2(18., 18.));
+        let mut ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("approve", p.task.id))
+                .max_rect(card),
+        );
+        ui.set_clip_rect(card.intersect(ui.clip_rect()));
+        ui.add_space((card.height() * 0.22).max(0.));
+        ui.heading(format!("Allow {} to use this site?", p.task.driver));
+        ui.add_space(4.);
+        ui.label(egui::RichText::new(&p.origin).strong().color(accent(&ui)));
+        ui.label(format!(
+            "{} · The agent can read and interact with this page. Only you should sign in.",
+            p.task.action.verb.description()
+        ));
+        ui.label(egui::RichText::new("“Allow once” lasts until the page changes. “Always allow” lets agents use this site on this machine until you reset access.").color(dim(&ui)));
+        ui.add_space(8.);
+        let enabled = ui.min_rect().bottom() + 36. < card.bottom();
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Don’t allow").clicked() {
+                    self.interrupt("The person declined site access. Do not retry");
+                }
+                if ui
+                    .button("Allow once")
+                    .on_hover_text("Until this document changes")
+                    .clicked()
+                {
+                    self.allow(false);
+                }
+                if ui
+                    .button("Always allow")
+                    .on_hover_text("Reset approvals from Browser options")
+                    .clicked()
+                {
+                    self.allow(true);
+                }
+            });
+        });
+    }
+
+    pub(super) fn drive(&mut self, web: &mac::Web, state: &State, actual: &str) {
+        if self.generation != state.generation {
+            self.once = None;
+            self.generation = state.generation;
+        }
+        let Some(p) = self.pending.as_ref() else {
+            return;
+        };
+        if p.tab != self.id || Instant::now() >= p.deadline || self.taken {
+            self.interrupt("Browser request cancelled");
+            return;
+        }
+        if p.stage == Stage::Ask {
+            return;
+        }
+        if p.stage == Stage::Ready && p.task.action.verb.destination().is_some() {
+            if self.failed && self.requested.is_none() {
+                self.finish_action(Err(self.note.clone()));
+            } else if self.requested.is_none() {
+                self.pending.as_mut().unwrap().stage = Stage::Loading;
+            }
+            return;
+        }
+        if self.failed {
+            self.finish_action(Err(self.note.clone()));
+            return;
+        }
+        if p.stage == Stage::Loading {
+            // Moving within a document to a fragment need not start a
+            // provisional navigation. WebKit still reports the final URL.
+            let fragment = p
+                .task
+                .action
+                .verb
+                .destination()
+                .is_some_and(|url| url.contains('#') && url == state.url);
+            if state.busy || (state.generation == p.generation && !fragment) {
+                return;
+            }
+            if site(&state.url).as_ref() != Ok(&p.origin) {
+                self.finish_action(Err(
+                    "Navigation ended on another site. Request access there before continuing."
+                        .into(),
+                ));
+                return;
+            }
+            if p.once {
+                self.once = Some(p.origin.clone());
+            }
+            self.finish_action(Ok(format!("Tab {}", self.id)));
+            return;
+        }
+        if p.generation != state.generation || site(&state.url).as_ref() != Ok(&p.origin) {
+            self.finish_action(Err("The page changed. Request permission again".into()));
+            return;
+        }
+        if p.stage == Stage::Script {
+            let Some(answer) = state.answer.as_ref().filter(|a| a.id == p.task.id) else {
+                return;
+            };
+            let result = if !answer.error.is_empty() {
+                Err(answer.error.clone())
+            } else if matches!(p.task.action.verb, Verb::Console | Verb::Network) {
+                super::inspect::output(&answer.output, p.task.action.verb == Verb::Network)
+            } else {
+                Ok(answer.output.clone())
+            };
+            self.finish_action(result);
+            return;
+        }
+        if state.busy {
+            return;
+        }
+        let task = p.task.clone();
+        if p.once {
+            self.once = Some(p.origin.clone());
+        }
+        match task.action.verb {
+            Verb::Select => self.finish_action(Ok(format!("Tab {}", self.id))),
+            Verb::Close => {
+                self.finish_action(Ok(format!("Closed tab {}", self.id)));
+                self.closing = true;
+            }
+            _ => {
+                web.command(&task, actual);
+                self.pending.as_mut().unwrap().stage = Stage::Script;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn check_approvals() {
+    use egui::{Context, Event, Pos2, RawInput, Shape};
+    let ctx = Context::default();
+    crate::style::install(&ctx);
+    let click = |b: &mut Browser, button: &str| {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(425., 410.));
+        let paint = |b: &mut Browser, events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(area),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    b.approval(ui, area);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        paint(b, vec![]);
+        let pos = paint(b, vec![])
+            .into_iter()
+            .find_map(|s| match s.shape {
+                Shape::Text(t) if t.galley.text() == button => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{button} was missing"));
+        paint(b, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            paint(
+                b,
+                vec![Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    let task = |id, url: &str| Task {
+        id,
+        driver: "Codex".into(),
+        action: Action {
+            tab: None,
+            verb: Verb::Open { url: url.into() },
+        },
+    };
+    let url = "http://localhost:5173/harvest?token=hidden";
+    let profile = || Browser {
+        profile: "approval-test".into(),
+        ..Default::default()
+    };
+    let mut b = profile();
+    assert!(matches!(
+        b.start(task(1, "https://login.example.com")),
+        Some(WireCommand::BrowserAnswer { result: Err(_), .. })
+    ));
+    assert!(!b.open);
+    assert!(b.start(task(2, url)).is_none());
+    assert!(b.asking());
+    click(&mut b, "Don’t allow");
+    assert!(b.requested.is_none());
+    assert!(
+        matches!(&b.replies()[..],[WireCommand::BrowserAnswer{id:2,result:Err(why)}] if why.contains("declined"))
+    );
+    assert!(b.start(task(3, url)).is_none());
+    click(&mut b, "Allow once");
+    assert!(!b.asking() && b.pending.as_ref().unwrap().once);
+    b.toggle();
+    assert!(matches!(
+        &b.replies()[..],
+        [WireCommand::BrowserAnswer {
+            id: 3,
+            result: Err(_)
+        }]
+    ));
+    assert!(b.start(task(4, url)).is_none());
+    assert!(b.asking());
+    click(&mut b, "Always allow");
+    assert!(!b.asking());
+    let mut next = profile();
+    assert!(next.start(task(5, url)).is_none());
+    assert!(!next.asking());
+    next.interrupt("cancel");
+    assert!(next.start(task(6, "http://localhost:5174/")).is_none());
+    assert!(next.asking());
+    let mut remote = Browser {
+        profile: "another-machine".into(),
+        ..Default::default()
+    };
+    remote.request(url.into(), Some("Codex".into()));
+    assert!(remote.asking());
+    next.forget_grants();
+    let mut later = profile();
+    later.request(url.into(), Some("Codex".into()));
+    assert!(later.asking());
+    later.take(&mut vec![]);
+    assert!(later.requested.is_none());
+    assert!(
+        matches!(later.start(task(7,url)),Some(WireCommand::BrowserAnswer{result:Err(why),..}) if why.contains("took over"))
+    );
+}

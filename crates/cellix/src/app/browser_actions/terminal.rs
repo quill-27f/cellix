@@ -1,0 +1,390 @@
+//! The side pane owns one terminal-browser. Its control socket selects
+//! a tab, and page operations go to that tab's own document.
+use super::{App, Task, answer};
+use crate::app::{Choice, Confirm};
+use crate::dock::Front;
+use cellix_wire::browser::{Verb, site};
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, Sender},
+};
+use std::time::{Duration, Instant};
+
+mod page;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Decision {
+    Deny,
+    Once,
+    Always,
+    Resume,
+    Reset,
+}
+
+#[derive(Default)]
+pub(crate) struct Driver {
+    running: Option<Job>,
+    stopped: bool,
+    status: String,
+    once: Vec<Document>,
+}
+
+struct Job {
+    pane: u64,
+    notices: Receiver<Notice>,
+    permission: Option<Sender<Decision>>,
+    previous: String,
+    cancelled: Arc<AtomicBool>,
+    reply: Sender<String>,
+    deadline: Instant,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Document {
+    origin: String,
+    target: String,
+    stamp: String,
+    loader: String,
+}
+
+enum Notice {
+    Ask(String, Sender<Decision>),
+    Driving(String),
+    Done(Result<String, String>, Vec<Document>),
+}
+
+struct Work {
+    pane: u64,
+    pid: u32,
+    program: PathBuf,
+    socket: PathBuf,
+    grants: Option<PathBuf>,
+    once: Vec<Document>,
+    task: Task,
+    events: crate::wake::Sender<Notice>,
+    cancelled: Arc<AtomicBool>,
+    deadline: Instant,
+}
+
+impl Work {
+    fn driver(&self) -> String {
+        self.task
+            .driver
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(32)
+            .collect()
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline {
+            Err("Browser action cancelled or timed out".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn approve(&self, origin: &str, doc: Option<&Document>) -> Result<bool, String> {
+        self.check()?;
+        let grant = self
+            .grants
+            .as_ref()
+            .map(|d| d.join(format!("{:x}", Sha256::digest(origin.as_bytes()))));
+        if grant.as_ref().is_some_and(|p| p.is_file()) {
+            return Ok(false);
+        }
+        if doc.is_some_and(|d| self.once.contains(d)) {
+            return Ok(true);
+        }
+        let (choice, reply) = mpsc::channel();
+        let reason = format!(
+            "{origin}\n{} wants to {}. Agents with access can read and interact with the page. Only you should sign in. “Allow once” lasts until the page changes. “Always allow” saves access to this site on this machine.",
+            self.driver(),
+            self.task.action.verb.description().to_ascii_lowercase()
+        );
+        self.events
+            .send(Notice::Ask(reason, choice))
+            .map_err(|_| "Browser closed")?;
+        let decision = reply
+            .recv_timeout(self.deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| "Site access was not approved in time")?;
+        self.check()?;
+        match decision {
+            Decision::Once => Ok(true),
+            Decision::Always => {
+                let path = grant.ok_or("Cannot store browser permissions here")?;
+                let parent = path.parent().ok_or("Missing permissions folder")?;
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                if !path.is_file() {
+                    std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+                }
+                Ok(false)
+            }
+            _ => Err("The person declined site access. Do not retry".into()),
+        }
+    }
+
+    fn driving(&self) -> Result<(), String> {
+        self.check()?;
+        self.events
+            .send(Notice::Driving(format!(
+                "{} is driving this page · {} · Take over",
+                self.driver(),
+                self.task.action.verb.description()
+            )))
+            .map_err(|_| "The browser closed".into())
+    }
+}
+
+fn grants() -> Option<PathBuf> {
+    crate::settings::home().map(|root| root.join(".config/cellix/browser-sites"))
+}
+
+impl App {
+    pub(super) fn terminal_action(&mut self, task: Task, deadline: Instant, reply: Sender<String>) {
+        let fail = |why: &str| answer(reply.clone(), Err(why.into()));
+        if self.terminal_driver.stopped {
+            return fail("The person took over the browser");
+        }
+        if self.terminal_driver.running.is_some() {
+            return fail("Another browser request is waiting");
+        }
+        let current = |app: &App| {
+            app.dock
+                .sessions
+                .iter()
+                .position(|s| s.browser && !s.exited)
+        };
+        if current(self).is_none() {
+            if task.action.verb == Verb::Tabs {
+                return answer(reply, Ok("[]".into()));
+            }
+            if !matches!(task.action.verb, Verb::Open { .. }) {
+                return fail("Open a browser tab first");
+            }
+            if !self.open_in_pane("about:blank") {
+                return fail(
+                    "The side pane needs terminal-browser and a terminal that shows pictures. See Settings › Integrations",
+                );
+            }
+        }
+        let Some(index) = current(self) else {
+            return fail("The browser exited");
+        };
+        let session = &self.dock.sessions[index];
+        let Some(pid) = session.program_pid() else {
+            return fail("Could not identify the browser process");
+        };
+        let Some(program) = self
+            .pane_browser()
+            .and_then(|args| self.machine.executable(&args[0]))
+        else {
+            return fail("Could not locate terminal-browser");
+        };
+        let Some(socket) = self.browser_socket.as_ref().map(|l| l.path().to_owned()) else {
+            return fail("This workspace does not own the browser socket");
+        };
+        let pane = session.serial();
+        let previous = self.terminal_driver.status.clone();
+        if task.action.verb != Verb::Tabs && previous.is_empty() {
+            self.terminal_driver.status = "Connecting to the browser · Cancel".into();
+        }
+        if task.action.verb != Verb::Tabs {
+            self.dock.active = Some(index);
+            self.dock.open = true;
+            self.dock.front = Front::Session;
+        }
+        let (events, notices) = crate::wake::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let deadline = deadline.min(Instant::now() + Duration::from_secs(50));
+        let mut work = Work {
+            task,
+            events,
+            deadline,
+            pid,
+            pane,
+            socket,
+            program,
+            grants: grants(),
+            once: self.terminal_driver.once.clone(),
+            cancelled: cancelled.clone(),
+        };
+        self.terminal_driver.running = Some(Job {
+            pane,
+            reply,
+            notices,
+            cancelled,
+            permission: None,
+            previous,
+            deadline,
+        });
+        std::thread::spawn(move || {
+            let result = work.execute();
+            let _ = work.events.send(Notice::Done(result, work.once));
+        });
+    }
+
+    pub(crate) fn browser_question(&mut self, decision: Decision) {
+        match decision {
+            Decision::Resume => {
+                self.terminal_driver.stopped = false;
+                self.terminal_driver.status.clear();
+                self.say("Browser control returned to agents");
+            }
+            Decision::Reset => {
+                self.terminal_driver.once.clear();
+                let ok = grants().is_some_and(|dir| match std::fs::remove_dir_all(dir) {
+                    Ok(()) => true,
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                });
+                self.terminal_driver.status = if ok {
+                    "Approvals cleared · Site access".into()
+                } else {
+                    "Could not reset browser access · Site access".into()
+                };
+            }
+            _ => {
+                if let Some(job) = self.terminal_driver.running.as_mut()
+                    && let Some(sender) = job.permission.take()
+                {
+                    let _ = sender.send(decision);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn take_terminal_browser(&mut self) -> bool {
+        if self.terminal_driver.stopped {
+            self.put_question(Confirm {
+                title: "You control the browser".into(),
+                detail: "Return control or clear saved site approvals on this machine.".into(),
+                buttons: vec![
+                    ("Let agent drive", Choice::Browser(Decision::Resume)),
+                    ("Keep control", Choice::Cancel),
+                    ("Reset access", Choice::Browser(Decision::Reset)),
+                ],
+                selected: 1,
+            });
+            return true;
+        }
+        if self.terminal_driver.status.is_empty() && self.terminal_driver.running.is_none() {
+            return false;
+        }
+        if let Some(job) = self.terminal_driver.running.take() {
+            answer(
+                job.reply.clone(),
+                Err("The person took over the browser".into()),
+            );
+        }
+        self.terminal_driver.stopped = true;
+        self.terminal_driver.status = "You control this page · Site access".into();
+        true
+    }
+
+    pub(crate) fn browser_status(&self) -> Option<&str> {
+        if self
+            .terminal_driver
+            .running
+            .as_ref()
+            .is_some_and(|job| job.permission.is_some())
+        {
+            return Some("Waiting for site approval");
+        }
+        (!self.terminal_driver.status.is_empty()
+            && (self.terminal_driver.running.is_some()
+                || (self.dock.showing(Front::Session)
+                    && self.dock.session().is_some_and(|s| s.browser))))
+        .then_some(self.terminal_driver.status.as_str())
+    }
+
+    pub(crate) fn poll_terminal_action(&mut self) -> bool {
+        let state = &mut self.terminal_driver;
+        if state.running.is_none() {
+            if !state.stopped
+                && (!state.status.is_empty() || !state.once.is_empty())
+                && !self.dock.sessions.iter().any(|s| s.browser && !s.exited)
+            {
+                *state = Driver::default();
+                return true;
+            }
+            return false;
+        }
+        let job = state.running.as_mut().unwrap();
+        let end = if !self
+            .dock
+            .sessions
+            .iter()
+            .any(|s| s.browser && !s.exited && s.serial() == job.pane)
+        {
+            Some("The browser closed")
+        } else if Instant::now() >= job.deadline {
+            Some("The browser action timed out")
+        } else {
+            None
+        };
+        let notice = if let Some(reason) = end {
+            Notice::Done(Err(reason.into()), state.once.clone())
+        } else {
+            match job.notices.try_recv() {
+                Ok(event) => event,
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(_) => Notice::Done(Err("Browser stopped".into()), state.once.clone()),
+            }
+        };
+        match notice {
+            Notice::Ask(detail, sender) => {
+                if self.asking.is_some() {
+                    let _ = sender.send(Decision::Deny);
+                } else {
+                    let question = Confirm {
+                        title: "Allow browser access?".into(),
+                        detail,
+                        buttons: vec![
+                            ("Allow once", Choice::Browser(Decision::Once)),
+                            ("Don’t allow", Choice::Browser(Decision::Deny)),
+                            ("Always allow", Choice::Browser(Decision::Always)),
+                        ],
+                        selected: 1,
+                    };
+                    // Never ask for a decision on a cut-off origin.
+                    if self.confirm_area(&question).h > self.view.size.1 || self.view.size.0 < 44 {
+                        let _ = sender.send(Decision::Deny);
+                        self.say("Widen the window to review site access");
+                    } else {
+                        self.terminal_driver.running.as_mut().unwrap().permission = Some(sender);
+                        self.put_question(question);
+                    }
+                }
+            }
+            Notice::Driving(status) => state.status = status,
+            Notice::Done(result, once) => {
+                if job.permission.is_some()
+                    && self.asking.as_ref().is_some_and(|a| {
+                        matches!(
+                            a.buttons.first(),
+                            Some((_, Choice::Browser(Decision::Once)))
+                        )
+                    })
+                {
+                    self.asking = None;
+                }
+                if result.is_err() {
+                    state.status = std::mem::take(&mut job.previous);
+                }
+                state.once = once;
+                answer(job.reply.clone(), result);
+                state.running = None;
+            }
+        }
+        true
+    }
+}

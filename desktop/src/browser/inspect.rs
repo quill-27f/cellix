@@ -1,5 +1,5 @@
 use super::controls::*;
-use super::{Browser, State, mac};
+use super::{Page, State, mac};
 use cellix_wire::WireCommand;
 use egui::{Align2, FontId, Key, Rect, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
 use serde::Deserialize;
@@ -24,7 +24,22 @@ pub(super) enum Tab {
     Elements,
 }
 
-impl Browser {
+pub(super) fn output(json: &str, network: bool) -> Result<String, String> {
+    let report: Diagnostics =
+        serde_json::from_str(json).map_err(|_| "Could not read diagnostics")?;
+    Ok(if network {
+        report.network.join("\n")
+    } else {
+        report
+            .lines
+            .iter()
+            .map(|line| format!("{}  {}", line.level, line.text))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+impl Page {
     pub(super) fn dismiss_comment(&mut self) {
         self.comment.clear();
         self.preview = None;
@@ -69,6 +84,8 @@ impl Browser {
         if self.tab == Tab::Elements {
             let button = if state.picking {
                 "Cancel pick"
+            } else if self.picked.is_some() {
+                "Inspect another element"
             } else {
                 "Inspect element"
             };

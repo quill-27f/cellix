@@ -5,7 +5,7 @@ use crate::chrome::{Icon, draw};
 use cellix_wire::WireCommand;
 use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-pub(super) const ROW: f32 = 30.;
+pub(super) const ROW: f32 = 34.;
 
 pub(super) fn colour(ui: &Ui, dark: u32, light: u32) -> Color32 {
     let [_, r, g, b] = if ui.visuals().dark_mode { dark } else { light }.to_be_bytes();
@@ -64,7 +64,7 @@ pub(super) fn press(ui: &Ui, area: Rect, name: &str, selected: bool) -> bool {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     if response.hovered() || response.has_focus() || selected {
         ui.painter().rect_filled(
-            area.shrink2(vec2(3., 4.)),
+            area.shrink2(vec2(3., 5.5)),
             5.,
             colour(ui, 0x2c2e31, 0xe1e5ef),
         );
@@ -162,23 +162,279 @@ fn glyph(ui: &Ui, center: Pos2, kind: Glyph, ink: Color32) {
 }
 
 impl Browser {
-    pub(super) fn tabs(&mut self, ui: &Ui, bar: Rect, state: &State) {
-        let title = if !state.title.is_empty() {
-            state.title.as_str()
-        } else if !self.url.is_empty() && self.url != "about:blank" {
-            &self.url
-        } else {
-            "Browser"
-        };
-        draw(ui, bar.left_center() + vec2(17., 0.), Icon::Search, dim(ui));
-        let w = label(ui, strip(bar, 33., bar.width() - 75.), title, text(ui));
-        let close = strip(bar, w + 39., 28.);
-        if press(ui, close, "Close browser", false) {
-            self.open = false;
+    pub(super) fn tabs(&mut self, ui: &Ui, bar: Rect, out: &mut Vec<WireCommand>) {
+        let room = (bar.width() - 128.).max(60.);
+        let count = self.others.len() + 1;
+        let capacity = ((room / 112.) as usize).max(1);
+        let clipped = count > capacity;
+        let visible = count.min(capacity);
+        let start = (self.index + 1).saturating_sub(visible);
+        let width = ((room - if clipped { 48. } else { 0. }) / visible as f32).min(202.);
+        let mut x = 5.;
+        let mut select = None;
+        let mut close = None;
+        if clipped {
+            let r = strip(bar, x, 24.);
+            if press(ui, r, "Previous tab", false) {
+                select = Some((self.index + count - 1) % count);
+            }
+            draw(ui, r.center(), Icon::Back, dim(ui));
+            x += 24.;
         }
-        draw(ui, close.center(), Icon::Close, dim(ui));
+        for (i, p) in self.pages().enumerate().skip(start).take(visible) {
+            let selected = i == self.index;
+            let name = if !p.title.is_empty() {
+                p.title.as_str()
+            } else if !p.address.is_empty() {
+                p.address
+                    .split_once("://")
+                    .map_or(p.address.as_str(), |(_, s)| {
+                        s.split('/').next().unwrap_or(s)
+                    })
+            } else {
+                "New tab"
+            };
+            let rect = strip(bar, x, width).shrink2(vec2(1., 4.));
+            let hit = ui
+                .interact(
+                    strip(bar, x, width - 24.),
+                    ui.scope_id().with(("select", p.id)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(if p.address.is_empty() {
+                    name
+                } else {
+                    &p.address
+                });
+            if hit.clicked() {
+                select = Some(i);
+            }
+            if hit.middle_clicked() {
+                close = Some(i);
+            }
+            if selected || hit.hovered() {
+                ui.painter().rect_filled(
+                    rect,
+                    6.,
+                    if selected {
+                        colour(ui, 0x37393e, 0xe5e8f0)
+                    } else {
+                        colour(ui, 0x27292d, 0xf2f3f8)
+                    },
+                );
+            }
+            let ink = if selected { text(ui) } else { dim(ui) };
+            let mark = bar.left_center() + vec2(x + 15., 0.);
+            let pen = Stroke::new(1.1, dim(ui));
+            ui.painter().circle_stroke(mark, 5.7, pen);
+            ui.painter()
+                .line_segment([mark - vec2(5., 0.), mark + vec2(5., 0.)], pen);
+            ui.painter().add(egui::epaint::EllipseShape::stroke(
+                mark,
+                vec2(2.6, 5.6),
+                pen,
+            ));
+            label(ui, strip(bar, x + 28., width - 54.), name, ink);
+            let r = strip(bar, x + width - 25., 24.);
+            if press(ui, r, &format!("Close tab {}", p.id), false) {
+                close = Some(i);
+            }
+            draw(ui, r.center(), Icon::Close, dim(ui));
+            x += width;
+        }
+        if clipped {
+            let r = strip(bar, x, 24.);
+            if press(ui, r, "Next tab", false) {
+                select = Some((self.index + 1) % count);
+            }
+            draw(ui, r.center(), Icon::Next, dim(ui));
+            x += 24.;
+        }
+        let add = strip(bar, x, 28.);
+        let right = bar.width();
+        let menu = strip(bar, right - 91., 29.);
+        let expand = strip(bar, right - 62., 29.);
+        let hide = strip(bar, right - 33., 29.);
+        if press(ui, add, "New tab  ⌘T", false) {
+            self.new_tab();
+        }
+        draw(ui, add.center(), Icon::Plus, dim(ui));
+        if press(ui, menu, "Browser options", self.options) {
+            self.options = !self.options;
+        }
+        for y in [-4., 0., 4.] {
+            ui.painter()
+                .circle_filled(menu.center() + vec2(0., y), 1.25, dim(ui));
+        }
+        if press(
+            ui,
+            expand,
+            if self.expanded {
+                "Restore split"
+            } else {
+                "Expand browser"
+            },
+            false,
+        ) {
+            self.expanded = !self.expanded;
+        }
+        draw(
+            ui,
+            expand.center(),
+            if self.expanded {
+                Icon::Split
+            } else {
+                Icon::Focus
+            },
+            dim(ui),
+        );
+        if press(ui, hide, "Hide browser  ⇧⌘B", false) {
+            self.toggle();
+        }
+        draw(ui, hide.center(), Icon::Close, dim(ui));
+        if let Some(i) = close {
+            self.close_tab(i, out);
+        } else if let Some(i) = select {
+            self.select(i);
+        }
+    }
+
+    pub(super) fn zoom_by(&mut self, web: &mac::Web, step: i32) {
+        self.zoom = if step == 0 {
+            0
+        } else {
+            (self.zoom + step).clamp(-5, 10)
+        };
+        web.act("zoom", &(100 + 10 * self.zoom).to_string());
+    }
+
+    pub(super) fn options_bar(&mut self, ui: &Ui, bar: Rect, web: &mac::Web) {
+        let item = |x, w, title: &str, hint: &str| {
+            let r = strip(bar, x, w);
+            let hit = press(ui, r, hint, false);
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                title,
+                FontId::proportional(13.),
+                text(ui),
+            );
+            hit
+        };
+        if item(4., 62., "Find", "Find in page  ⌘F") {
+            self.start_find();
+            self.options = false;
+        }
+        if item(68., 32., "−", "Zoom out  ⌘−") {
+            self.zoom_by(web, -1);
+        }
+        if item(
+            100.,
+            55.,
+            &format!("{}%", 100 + 10 * self.zoom),
+            "Actual size  ⌘0",
+        ) {
+            self.zoom_by(web, 0);
+        }
+        if item(155., 32., "+", "Zoom in  ⌘+") {
+            self.zoom_by(web, 1);
+        }
+        if item(
+            193.,
+            118.,
+            "Clear site data",
+            "Clear this profile’s browsing data…",
+        ) {
+            web.act("clear", "");
+        }
+        if item(
+            311.,
+            (bar.width() - 314.).clamp(0., 148.),
+            "Reset access",
+            "Forget all site permissions for this profile",
+        ) {
+            self.forget_grants();
+            self.options = false;
+        }
         rule(ui, bar, line(ui));
-        rule(ui, strip(bar, 0., w + 71.), accent(ui));
+    }
+
+    pub(super) fn find_bar(&mut self, ui: &mut Ui, bar: Rect, web: &mac::Web, state: &State) {
+        let w = bar.width();
+        let field = strip(bar, 10., w - 184.).shrink2(vec2(0., 4.));
+        let edit = ui.place(
+            field,
+            crate::style::single_line(&mut self.query)
+                .desired_width(field.width())
+                .hint_text("Find in page"),
+        );
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if std::mem::take(&mut self.focus_find) || enter {
+            edit.request_focus();
+        }
+        self.editing |= edit.has_focus() || enter;
+        if edit.changed() {
+            web.act("find", &self.query);
+        }
+        if let Some(found) = state.found
+            && !self.query.is_empty()
+        {
+            label(
+                ui,
+                strip(bar, w - 164., 70.),
+                if found { "Found" } else { "No match" },
+                dim(ui),
+            );
+        }
+        for (j, name, icon) in [
+            (3, "Previous match", Icon::Back),
+            (2, "Next match", Icon::Next),
+            (1, "Close find", Icon::Close),
+        ] {
+            let r = strip(bar, w - 5. - j as f32 * 29., 29.);
+            let keyboard = if j == 1 {
+                ui.input(|i| i.key_pressed(Key::Escape))
+            } else {
+                enter && ui.input(|i| i.modifiers.shift) == (j == 3)
+            };
+            if press(ui, r, name, false) || keyboard {
+                if j == 1 {
+                    self.finding = false;
+                    web.act("find", "");
+                } else {
+                    web.act(if j == 2 { "next" } else { "previous" }, &self.query);
+                }
+            }
+            if j == 3 {
+                glyph(ui, r.center(), Glyph::Back, dim(ui));
+            } else {
+                draw(ui, r.center(), icon, dim(ui));
+            }
+        }
+        rule(ui, bar, line(ui));
+    }
+
+    pub(super) fn error_page(&mut self, ui: &Ui, page: Rect) {
+        let top = page.top() + (page.height() - 120.).max(0.) * 0.39;
+        let wide = page.shrink2(vec2(24., 0.));
+        let title = row(wide, top);
+        label(ui, title, "Couldn’t open this page", text(ui));
+        let reason = row(wide, title.bottom());
+        label(ui, reason, &self.note, dim(ui));
+        ui.interact(reason, ui.scope_id().with("reason"), Sense::hover())
+            .on_hover_text(&self.note);
+        let retry = strip(row(wide, reason.bottom() + 10.), 0., 90.);
+        if press(ui, retry, "Try again", true) {
+            self.go();
+        }
+        ui.painter().text(
+            retry.center(),
+            Align2::CENTER_CENTER,
+            "Try again",
+            FontId::proportional(13.),
+            text(ui),
+        );
     }
 
     pub(super) fn toolbar(
@@ -217,6 +473,7 @@ impl Browser {
         }
         if state.busy || self.requested.is_some() {
             if tool(2., "Stop loading", Glyph::Cancel, true, false) {
+                self.interrupt("The person stopped loading");
                 self.requested = None;
                 if let Some(t) = &mut self.ssh {
                     t.cancel();
@@ -224,7 +481,7 @@ impl Browser {
                 web.act("stop", "");
             }
         } else if tool(2., "Reload", Glyph::Reload, true, false) {
-            if loaded {
+            if loaded && !self.failed {
                 web.act("reload", "");
             } else {
                 self.go();
@@ -267,24 +524,31 @@ impl Browser {
                     gold(ui),
                 );
             } else {
-                self.address_field(ui, field, was_editing);
+                self.address_field(ui, field, was_editing, state);
+                if state.busy && state.progress > 0. {
+                    ui.painter().hline(
+                        field.left()..=field.left() + field.width() * state.progress.min(1.),
+                        field.bottom(),
+                        Stroke::new(1.7, accent(ui)),
+                    );
+                }
             }
         }
         rule(ui, bar, line(ui));
     }
 
-    fn address_field(&mut self, ui: &mut Ui, field: Rect, was_editing: bool) {
+    fn address_field(&mut self, ui: &mut Ui, field: Rect, was_editing: bool, state: &State) {
         let id = ui.scope_id().with("page-address");
         let focused = self.focus_address || ui.memory(|m| m.has_focus(id));
         let border = if focused {
             accent(ui)
         } else {
-            colour(ui, 0x383a3d, 0xc3c8d6)
+            colour(ui, 0x303236, 0xedf0f3)
         };
         ui.painter().rect(
             field,
-            6.,
-            colour(ui, 0x0d0e11, 0xffffff),
+            14.,
+            colour(ui, 0x2c2e31, 0xf2f3f6),
             Stroke::new(1., border),
             StrokeKind::Inside,
         );
@@ -299,7 +563,14 @@ impl Browser {
                     .hint_text("Enter a page address"),
             );
             if std::mem::take(&mut self.focus_address) {
+                use egui::text::{CCursor, CCursorRange};
                 edit.request_focus();
+                let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(0),
+                    CCursor::new(self.address.chars().count()),
+                )));
+                state.store(ui.ctx(), id);
             }
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             self.editing = edit.has_focus() || (was_editing && enter);
@@ -321,8 +592,17 @@ impl Browser {
                 label(ui, inner, "Enter a page address", dim(ui));
                 return;
             }
-            if self.address.starts_with("https://") {
+            if state.secure
+                && self.address.starts_with("https://")
+                && self.address == state.url
+                && !state.busy
+                && !self.failed
+            {
+                hit.clone().on_hover_text("Secure connection");
                 glyph(ui, inner.left_center() + vec2(5., 0.), Glyph::Lock, dim(ui));
+                inner.min.x += 18.;
+            } else {
+                draw(ui, inner.left_center() + vec2(6., 0.), Icon::Info, dim(ui));
                 inner.min.x += 18.;
             }
             let shown = self
@@ -330,9 +610,14 @@ impl Browser {
                 .split_once("://")
                 .map_or(self.address.as_str(), |(_, s)| s);
             let (host, path) = shown.split_at(shown.find(['/', '?', '#']).unwrap_or(shown.len()));
-            let length = label(ui, inner, host, dim(ui));
-            inner.min.x += length + 4.;
-            label(ui, inner, path, text(ui));
+            let size = ui
+                .painter()
+                .layout_no_wrap(shown.to_string(), FontId::proportional(13.), text(ui))
+                .size();
+            inner.min.x += ((inner.width() - size.x) / 2.).max(0.);
+            let length = label(ui, inner, host, text(ui));
+            inner.min.x += length;
+            label(ui, inner, path, dim(ui));
             hit.on_hover_text(&self.address);
         }
     }
@@ -374,10 +659,14 @@ impl Browser {
             label(
                 ui,
                 space,
-                if self.requested.is_some() {
+                if !self.activity.is_empty() {
+                    &self.activity
+                } else if self.requested.is_some() && self.ssh.is_some() {
                     "· forwarding port"
                 } else if web_busy(self) {
                     "· opening page"
+                } else if self.pending.is_some() {
+                    "· working"
                 } else {
                     "· opened page"
                 },

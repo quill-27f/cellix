@@ -12,6 +12,7 @@
 #                              then the air check on the scenes it took
 #   harness/x air <png|dir>... what stands closer than 8 px to a line or edge, against
 #                              harness/air-baseline.json; AIR_ACCEPT=1 makes these the baseline
+#   harness/x browser          check the WebKit profile, navigation and actions on macOS 14+
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
 #   harness/x mux              real tmux and Zellij tests (slower, ignored by check)
@@ -158,6 +159,11 @@ case $task in
     code=$?
     [ ! -d "$marked" ] || echo "air: findings marked in red in $marked"
     exit $code ;;
+  browser)
+    guard build cargo build -q -p cellix || exit $?
+    guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
+    harness/guard.sh --gpu --label browser -- python3 -I harness/live/browser.py || exit $?
+    harness/guard.sh --gpu --label browser-flow -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_flow.py ;;
   scenes)
     # Desktop's scenes, each a window of its own that eframe pictures and closes: real
     # processes on an isolated sample project, no network.
@@ -170,13 +176,13 @@ case $task in
       connecting reconnecting connect-failed
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       restart-dark restart-light quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark}
-    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-inspect browser-network browser-elements"; fi
+    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-find-light browser-approval browser-approval-light browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"
       # Compass reads and updates the user's tracking file as soon as its page opens.
       capture=EFRAME_SCREENSHOT_TO
-      case "$scene" in browser|browser-inspect|browser-network|browser-elements) capture=CELLIX_SCENE_CAPTURE ;; esac
+      case "$scene" in browser|browser-*) capture=CELLIX_SCENE_CAPTURE ;; esac
       env "$capture=$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
         python3 -I harness/live/scene_home.py \
         desktop/target/debug/cellix-desktop --visual="$scene" > "$out/desktop-$scene.log" 2>&1

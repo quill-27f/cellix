@@ -2092,3 +2092,24 @@ fn a_failed_restart_keeps_desktop_open_and_says_why() {
     app.restart_now(&ctx);
     assert!(frame(&mut app, &ctx, None).contains("Could not restart Desktop"));
 }
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn opening_a_second_page_keeps_the_first_tabs_comment_and_address() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tests::check_tabs();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn command_shift_b_hides_and_restores_the_same_browser_tabs() {
+    #[cfg(target_os = "macos")]
+    crate::browser::tabs::tests::check_shortcuts();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "WKWebView belongs to macOS")]
+fn site_approval_is_explicit_scoped_to_the_origin_and_machine_and_revocable() {
+    #[cfg(target_os = "macos")]
+    crate::browser::drive::check_approvals();
+}

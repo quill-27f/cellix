@@ -460,6 +460,7 @@ impl Core {
         self.app.with_view(view, |app| {
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
+            app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;
@@ -744,6 +745,9 @@ impl Core {
                     Err(e) => app.say(format!("Could not open {}: {e}", path.display())),
                 });
             }
+            WireCommand::BrowserAnswer { id, result } => self
+                .app
+                .with_view(view, |app| app.browser_answer(id, result)),
             WireCommand::BrowserTaken(taken) => self
                 .app
                 .with_view(view, |app| app.view.browser_taken = taken),
@@ -881,6 +885,11 @@ impl Core {
         for (client, out) in self.clients.iter_mut().zip(outs) {
             if out.detach {
                 client.quit = QuitResult::Kept;
+            }
+            if let Some(task) = out.browser_action
+                && client.caps.browser
+            {
+                client.send(&ServerMsg::BrowserAction(task));
             }
             if let Some((url, driver)) = out.page_request
                 && client.caps.browser

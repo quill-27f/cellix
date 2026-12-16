@@ -116,6 +116,8 @@ pub struct View {
     /// What the status bar painted, as a run of the grid's paint: the bar of workspaces
     /// raises it with its own where the two share a row.
     pub(crate) status_paint: std::cell::Cell<(usize, usize)>,
+    /// The browser status line is also its takeover button.
+    pub(super) status_browser: std::cell::Cell<Option<(u16, u16)>>,
     /// Where the status bar last drew its "Zoom 125%", its words' left and right edges in
     /// columns with their fractions, for a press on it to open its menu. Where it goes is
     /// the bar's to work out as it lays its details out, beside a message or not.
@@ -124,6 +126,8 @@ pub struct View {
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
     pub(crate) native_browser: bool,
+    pub(crate) browser_actions: bool,
+    pub(super) browser_calls: browser_actions::Calls,
     pub(crate) browser_taken: bool,
     pub(super) page_request: Option<(String, Option<String>)>,
     pub(crate) page: Option<crate::above::Layer>,
@@ -246,9 +250,12 @@ impl View {
             strip_first: std::cell::Cell::new(None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
+            status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
             direct_desktop: false,
             native_browser: false,
+            browser_actions: false,
+            browser_calls: Default::default(),
             browser_taken: false,
             page_request: None,
             page: None,
@@ -315,6 +322,7 @@ pub struct Outgoing {
     /// This window quit while another was using the same workspace.
     pub detach: bool,
     pub page_request: Option<(String, Option<String>)>,
+    pub browser_action: Option<cellix_wire::browser::Task>,
     /// Text for the person's clipboard (`ServerMsg::Clipboard`).
     pub clipboard: Option<String>,
     /// Kitty's OSC 5113 packets and OSC 5522 clipboard reads, for a terminal client
@@ -502,6 +510,7 @@ impl App {
             detach: std::mem::take(&mut app.view.detach),
             clipboard: app.view.outgoing_clipboard.take(),
             page_request: app.view.page_request.take(),
+            browser_action: app.view.browser_calls.outgoing.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
             transfer: app.transfer_waiting(),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),

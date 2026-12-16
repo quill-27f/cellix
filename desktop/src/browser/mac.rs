@@ -6,7 +6,9 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 
 unsafe extern "C" {
-    fn cellix_page_new() -> *mut c_void;
+    fn cellix_page_command(page: *mut c_void, script: *const c_char, request: *const c_char);
+    fn cellix_page_profile(profile: *const c_char) -> *mut c_void;
+    fn cellix_page_popup(page: *mut c_void) -> *mut c_void;
     #[cfg(feature = "visual")]
     fn cellix_page_sample(page: *mut c_void);
     fn cellix_page_drop(page: *mut c_void);
@@ -41,13 +43,19 @@ pub fn in_window(frame: &eframe::Frame, draw: impl FnOnce()) {
 pub struct Web(*mut c_void);
 
 impl Web {
-    pub fn new() -> Option<Self> {
+    pub fn new(profile: &str) -> Option<Self> {
         if HOST.get().is_null() {
             return None;
         }
         // SAFETY: only called from the main-thread draw callback.
-        let ptr = unsafe { cellix_page_new() };
-        (!ptr.is_null()).then_some(Self(ptr))
+        let profile = CString::new(profile).ok()?;
+        let ptr = unsafe { cellix_page_profile(profile.as_ptr()) };
+        (!ptr.is_null()).then(|| Self(ptr))
+    }
+    pub fn popup(&self) -> Option<Self> {
+        // SAFETY: Takes ownership of the child retained by its opener.
+        let ptr = unsafe { cellix_page_popup(self.0) };
+        (!ptr.is_null()).then(|| Self(ptr))
     }
     pub fn place(&self, ctx: &egui::Context, rect: egui::Rect) {
         let ratio = ctx.pixels_per_point() / ctx.native_pixels_per_point().unwrap_or(1.);
@@ -62,6 +70,17 @@ impl Web {
                 (rect.width() * ratio) as f64,
                 (rect.height() * ratio) as f64,
             );
+        }
+    }
+    pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {
+        let request =
+            serde_json::json!({"id":task.id,"expected":expected,"operation":task.action.verb});
+        let script =
+            CString::new(cellix_wire::browser::PAGE_SCRIPT).expect("fixed browser operations");
+        let args = CString::new(request.to_string()).expect("JSON escapes control characters");
+        // SAFETY: the WebKit bridge copies both values before returning.
+        unsafe {
+            cellix_page_command(self.0, script.as_ptr(), args.as_ptr());
         }
     }
     pub fn act(&self, op: &str, arg: &str) {

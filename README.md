@@ -121,8 +121,9 @@ Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Qu
 Kept workspaces reopen attached to their running agents at the next launch. Agents run apart from the
 app or terminal that started them, so quitting a terminal leaves them for Desktop to pick up, and the other way round.
 Desktop draws workspaces itself, on this Mac and over SSH, with native buttons, menus and
-dialogs. On a Mac, a browser pane opens a web page beside your file, on an SSH machine's `localhost` too: comment on an element and send
-it to an agent, or attach a screenshot as evidence. An ACP agent's conversation can sit beside the
+dialogs. On a Mac, Desktop has a full browser beside your file (**Cmd+Shift+B**): tabs, sign-ins that persist,
+find, zoom and downloads, on an SSH machine's `localhost` too. Comment on an element and send it to an agent, or attach a
+screenshot as evidence; agents open, read and click through pages with `cellix browser` once you approve the site. An ACP agent's conversation can sit beside the
 file, with its edits shown inline to keep or discard.
 Desktop checks for updates on launch and, after one, offers to restart with your workspaces and agents still running. Manage updates in **Settings**.
 

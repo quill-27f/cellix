@@ -4643,3 +4643,27 @@ given out, which Doing then lists one after the other.
 - Merged `codex-server` at 9680d517 (verified twice at 1858/1858, Linux PTY suites in both modes, live Linux SSH test host) and bumped to 0.38.1.
 - Perf against installed 0.38.0, 100 trials: scroll p95 15.8 → 10.9 ms visible, 10.8 → 7.7 hidden; visible key p95 within spread (pooled 200: 16.5 → 17.0 ms, round ranges overlap); remote typing 2.2–2.5 KB → 640–870 B a letter.
 - Unverified: the person's other Mac, physical keys and trackpad, physical sleep, a real installer relaunch, cross-port JS and dev certificates over SSH. Next: #97, the browser at Claude Desktop's quality, for 0.38.2.
+
+## 2026-12-16 · Keep the browser’s pages in Desktop (#97, tabs and controls)
+
+- Opening a second page inherited the first page’s comment. Each tab now owns its WebKit page, history, zoom, drafts and tools. Hiding keeps tabs. Added tab shortcuts, progress and connection status, Find, zoom, download destination, popup tabs and retry. Local sign-ins persist. SSH has its own profile per alias on macOS 14+, with temporary storage on older systems.
+- The tab regression and keyboard test pass. `harness/x browser` drove a fresh named WebKit store through two processes, a shared sign-in cookie, a popup with its opener, search, zoom and capture, then removed the store. All seven scenes passed visual review. Faster PNG encoding finished under the original timeout. Air drops two old findings and records the reviewed lower edge of WebKit’s yellow Find highlight. The table divider has 13 px of space.
+- The interactive save sheet and a third-party sign-in were not tried. Next are site approvals and browser commands in Desktop and the terminal.
+
+## 2026-12-16 · Ask before an agent drives a Desktop browser tab (#97)
+
+- The old CLI tried to start the editor for `cellix browser open` on a blocked address. It now refuses before opening anything. Wire 1.6 routes typed browser actions and answers to one view. Added document and persistent origin approvals, reset, takeover and a deadline. Fixed a reconnect race where a request arriving before the first grid was dropped. The test now deliberately separates those messages.
+- The CLI starts previews in its own directory, targets tabs by ID and saves PNGs locally. Real WebKit read text and the semantic tree, found elements, filled, typed, clicked, scrolled and captured, refused private fields and returned console and network output. The live CLI proof ran through Desktop and again over SSH to Linux with a different server on the same Mac port. Only the remote server received requests. The two Linux toolbar PTY checks passed.
+- Nine scenes including both approval themes were reviewed. The driving line describes the last action and the prompt explains how long access lasts. Third-party sites, physical input and older macOS remain unverified. Next is the terminal-browser implementation of the same commands.
+
+## 2026-12-16 · Drive the terminal’s own browser tab (#97)
+
+- The process client used to answer that it had no Desktop browser. The terminal now routes the same approved actions through terminal-browser using its pane, tty and tab ID. A shared daemon can report a generic pane ID, so the exact tty matters. Site access defaults to refusal. The status bar offers Cancel, Take over and Site access. The globe still toggles the pane.
+- The PTY test clicks the globe in local and process modes, declines a new tab, cancels discovery during a legacy open, blocks further reads and returns control. The first test click hit the explanation and then the button’s lower margin. It now hits the raised button. The Linux and Mac tests passed. Seven tour scenes passed air and visual review. The revised approval text explains read and interaction access. The console test excludes subframes and earlier documents.
+- Real terminal-browser 0.16.3 handled multiple tabs, targeted actions, navigation, controls, diagnostics and PNG capture in both modes. Electron waited for Keychain authorization on this locked Mac, so the isolated fixture used a mock keychain. The Linux browser fixture used a disposable network-disconnected container with Electron’s sandbox off because Docker denied namespace creation. Neither changes how Cellix launches the installed browser. The Desktop browser check passed again. Physical input, third-party sign-in and the user’s keychain remain untested. Next are the final checks and performance comparison.
+
+## 2026-12-16 · Release 0.38.2: the browser at Claude Desktop's quality (#97)
+
+- Merged `codex-server` at ba232d49 (verified twice at 1867/1867, Linux workspace/PTY/Desktop suites, real WebKit and terminal-browser 0.16.3 locally and over Linux SSH) and bumped to 0.38.2. Studied from public docs and screenshots only (.handover/browser-study.md in Codex's worktree).
+- Perf against 0.38.1, p95 over 100 trials: every case within 4.1%, resampled intervals all include zero; warm startup 212 → 210 ms.
+- Unverified: physical input, the person's own keychain and third-party sign-ins, the interactive save sheet, older macOS, Linux's native WebKit UI.

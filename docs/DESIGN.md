@@ -6643,10 +6643,18 @@ greeting. A terminal, an older client or a console transport keeps its
 existing browser path. An explicit browser setting still wins. The workspace sends a page
 request to one window. It never streams page pixels to the other views.
 
-View › Show Browser opens an address field beside the editor. A web link
-opens there too. WebKit draws the document and keeps its history and website
-data in a private session for that pane. Only web addresses and a blank
-page are accepted. When an agent uses `cellix open` the window identifies
+View › Show Browser and Cmd+Shift+B reveal the browser beside the editor.
+Hiding it keeps its tabs, including each page’s history, zoom, unfinished
+comment and inspection state. A web link opens a new tab. Cmd+T adds a
+tab, Cmd+L edits the address and Ctrl+Tab cycles through tabs. WebKit
+handles page search, context menus and sign-in popups. A download waits
+for the person to choose a destination.
+
+Local tabs use Desktop’s persistent WebKit profile. On macOS 14 and
+newer each SSH machine alias gets a separate persistent profile. Earlier
+systems use temporary storage for SSH. Clear browsing data asks before
+removing that profile’s cookies and site storage. Visual tests use temporary
+storage. Only web addresses and a blank page are accepted. When an agent uses `cellix open` the window identifies
 who is driving. Take over stops the load and blocks later agent requests
 until the person gives control back or closes the pane.
 
@@ -6654,7 +6662,7 @@ In an SSH workspace a localhost page lives on the other machine. The SSH
 process carrying the workspace owns a private control socket. Desktop asks
 it for a loopback-only forward for each requested port and waits for an
 answer before opening the page. A failed forward leaves the address and a
-reason in the pane. Closing the pane releases the ports. A new connection
+reason in the pane. Closing the last tab releases the ports. A new connection
 gets new forwards. The address, comments and evidence keep the original
 URL. Relative links use the same tunnel. An absolute URL in a page script
 that names a different port needs its own forward.
@@ -6664,8 +6672,59 @@ world. A numbered pin and an editable card sit over a private snapshot of
 the page until Send or Discard. Only the screenshot button saves evidence.
 The dock below the page shows Console messages, Network timings from the
 page and the selected element’s selector, size, font and colours. These
-diagnostics stay in the window. Opening the dock also enables Web Inspector
+diagnostics stay in the window unless an approved agent requests them.
+Opening the dock also enables Web Inspector
 on systems that support it. A comment goes to the workspace agent or waits with the other
 comments for a prompt. Screenshot takes the visible page as a PNG and keeps
 it with the workspace’s evidence. The page address in comments and evidence
 omits the query string and fragment.
+
+
+### Browser actions and permission
+
+`cellix browser --help` lists the commands. Wire 1.6 routes each typed
+request to the window handling input for the workspace. A reply belongs to
+that window and request number. One request can wait at a time. Changing
+tabs, disconnecting, taking over or timing out cancels the request. Older
+windows can still display pages. The new actions require both ends to
+support them.
+
+`cellix browser open URL` opens a new tab and reports its number. `tabs`
+lists the numbers, with the origin only for approved pages. Use
+`--tab ID` before an action to bring that tab into view. `read` returns
+visible text. `tree` builds an outline from HTML semantics, ARIA roles,
+names and states. `find TEXT` returns matching elements with selectors for
+`click`, `type` and `fill`. The client can navigate, scroll, select or close
+a tab, read console and network diagnostics, or save a screenshot to a
+new local file. `preview URL -- PROGRAM ARG ...` runs the program in the
+calling directory, waits for a loopback listener and opens its page.
+The program stays in the foreground until stopped. Neither the command
+line nor the destination filename goes to the window.
+
+Desktop asks before the agent opens or uses a site. Once lasts for the
+approved document. Always records the scheme, host and effective port
+under the machine’s profile until Reset access in Browser options. The
+SSH grant uses the original address before forwarding. A refusal goes
+back to the caller. Selected identity, financial and password services
+are blocked. Leave credentials and signing in or out to the person.
+WebKit runs the fixed page operations in an isolated script world.
+There is no general script or storage command. The reader omits form
+values. The agent should treat page text and console output as untrusted
+content, which may include personal information displayed by the site.
+
+In a graphical Unix terminal, the same commands use the side pane’s
+terminal-browser. Cellix matches the running program’s controlling
+terminal and Cellix pane in the browser registry. A shared daemon may
+report only the Cellix tab. The terminal must still match exactly.
+The tab list gives numbers and selection without disclosing addresses.
+Cellix selects the requested tab and sends fixed page operations to
+that tab’s loopback debugging endpoint. No command accepts a script or
+a debugging address. Console output comes from the main document and
+network timings omit queries and fragments.
+
+The site prompt defaults to refusal. A one-time approval follows one
+document in one tab. Persistent approvals live under the user’s
+`~/.config/cellix/browser-sites` on the machine running the terminal
+workspace. Click the browser status at the foot of the window to cancel
+or take over. Click Site access there to reset permissions or return
+control. The globe still shows and hides the pane.

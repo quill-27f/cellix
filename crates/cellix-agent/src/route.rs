@@ -296,6 +296,9 @@ impl State {
 /// What a request gets when its window leaves before answering: what that window's own socket
 /// gave when it closed.
 fn unanswered(line: &str) -> Option<String> {
+    if line.starts_with("browser ") {
+        return Some("error: The browser window closed".into());
+    }
     if line.starts_with("agent ") {
         let fail = team::Answer::fail(team::code::FAILED, "Cellix closed before it answered");
         return Some(fail.line());

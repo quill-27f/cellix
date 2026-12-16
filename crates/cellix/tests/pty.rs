@@ -10628,6 +10628,95 @@ fn pty_browser_button_owns_its_terminal_and_retries_on_the_server() {
     click_browser_in_terminal("process");
 }
 
+/// Exercise both ends of a request. No approved URL can be handed to the
+/// launcher on refusal, and a slow discovery must leave the person in control.
+#[test]
+#[cfg(unix)]
+fn pty_terminal_browser_refuses_and_cancels_agent_requests() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in ["local", "process"] {
+        let dir = project();
+        let scratch = tempfile::tempdir_in("/tmp").unwrap();
+        let base = scratch.path();
+        let launcher = base.join("terminal-browser");
+        std::fs::write(
+            &launcher,
+            r#"#!/bin/sh
+echo "$@" >> "$HOME/launches"
+if [ "$1" = ls ]; then echo '{"browsers":[]}'; exit 0; fi
+echo 'TEST BROWSER'
+exec sleep 30
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", base.display());
+        let request = |command: &str, log: &str| {
+            serde_json::json!([
+                "run",
+                format!(r#""$TEST_CLI" {command} >"$HOME/{log}" 2>&1 </dev/null &"#)
+            ])
+            .to_string()
+        };
+        let steps = [
+            r#"["until","hello from a file"]"#.into(),
+            r#"["click",155,0]"#.into(),
+            r#"["until","TEST BROWSER"]"#.into(),
+            request("browser open https://orchard.example/deny", "refused"),
+            r#"["until","Allow browser access?"]"#.into(),
+            r#"["until","https://orchard.example"]"#.into(),
+            r#"["until","Waiting for site approval"]"#.into(),
+            r#"["keys","\r"]"#.into(),
+            r#"["gone","Allow browser access?"]"#.into(),
+            r#"["gone","Waiting for site approval"]"#.into(),
+            r#"["gone","Connecting to the browser"]"#.into(),
+            request("open https://orchard.example/slow", "cancelled"),
+            r#"["until","Allow browser access?"]"#.into(),
+            r#"["click",["Allow once", 4, -0.5, -1]]"#.into(),
+            r#"["gone","Allow browser access?"]"#.into(),
+            r#"["until","Connecting to the browser"]"#.into(),
+            r#"["click",["Connecting"]]"#.into(),
+            r#"["until","You control this page"]"#.into(),
+            request("browser read", "blocked"),
+            r#"["click",["You control"]]"#.into(),
+            r#"["until","You control the browser"]"#.into(),
+            r#"["click",["Let agent drive", 4, -0.5]]"#.into(),
+            r#"["until","Browser control returned to agents"]"#.into(),
+        ];
+        headless(
+            dir.path(),
+            &steps,
+            &[
+                ("TERM_SIZE", Path::new("170x44")),
+                ("CELLIX_SCREEN_TEXT", &base.join("screen")),
+                ("CELLIX_SERVER", Path::new(mode)),
+                ("CELLIX_APART", Path::new("session")),
+                ("CELLIX_SHELL_PATH", Path::new("read")),
+                ("TEST_CLI", Path::new(env!("CARGO_BIN_EXE_cellix"))),
+                ("PATH", Path::new(&path)),
+                ("HOME", base),
+                ("TMPDIR", base),
+                ("XDG_CACHE_HOME", base),
+            ],
+        );
+        let log = |name| std::fs::read_to_string(base.join(name)).unwrap();
+        for (file, reason) in [
+            ("refused", "declined"),
+            ("cancelled", "took over"),
+            ("blocked", "took over"),
+        ] {
+            let said = log(file);
+            assert!(said.contains(reason), "{mode} {file}: {said}");
+        }
+        let launches = log("launches");
+        assert_eq!(launches.lines().next(), Some("open about:blank"));
+        assert!(
+            launches.lines().skip(1).all(|s| s == "ls --json"),
+            "{launches}"
+        );
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn pty_command_arrows_edit_whole_lines_and_the_document() {

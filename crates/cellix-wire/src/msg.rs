@@ -321,6 +321,10 @@ pub enum WireCommand {
     ShowCompass(bool),
     /// The person took control of the browser, or handed it back.
     BrowserTaken(bool),
+    BrowserAnswer {
+        id: u64,
+        result: Result<String, String>,
+    },
     ElementComment {
         url: String,
         selector: String,
@@ -603,6 +607,7 @@ pub enum ServerMsg {
         url: String,
         driver: Option<String>,
     },
+    BrowserAction(crate::browser::Task),
     /// A picture's header; its bytes follow in a frame of their own.
     Bitmap(BitmapHead),
     /// Pictures the client may let go of: no frame names them any more.
