@@ -866,6 +866,7 @@ dependencies = [
  "sha2",
  "signal-hook-registry",
  "tempfile",
+ "tungstenite",
  "unicode-segmentation",
  "unicode-width",
  "url",

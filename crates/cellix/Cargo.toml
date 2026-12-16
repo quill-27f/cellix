@@ -52,6 +52,7 @@ alacritty_terminal = "0.26"
 portable-pty = "0.9"
 
 [target.'cfg(unix)'.dependencies]
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 sha2 = "0.10.9"
 libc = "0.2.191"
 # A resize wakes the loop as well as crossterm, which keeps its own action in the registry.

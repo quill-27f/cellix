@@ -116,6 +116,8 @@ pub struct View {
     /// What the status bar painted, as a run of the grid's paint: the bar of workspaces
     /// raises it with its own where the two share a row.
     pub(crate) status_paint: std::cell::Cell<(usize, usize)>,
+    /// The browser status line is also its takeover button.
+    pub(super) status_browser: std::cell::Cell<Option<(u16, u16)>>,
     /// Where the status bar last drew its "Zoom 125%", its words' left and right edges in
     /// columns with their fractions, for a press on it to open its menu. Where it goes is
     /// the bar's to work out as it lays its details out, beside a message or not.
@@ -248,6 +250,7 @@ impl View {
             strip_first: std::cell::Cell::new(None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
+            status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
             direct_desktop: false,
             native_browser: false,

@@ -276,7 +276,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 642
+SCENES_IN_ALL = 647
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1255,6 +1255,25 @@ def install_card(scratch):
     os.chmod(f"{tools}/terminal-browser", 0o755)
     shoot("browser-stopped", globe, "notes.txt", size="170x44", cwd=browser,
           env=local, expect="Browser stopped")
+    # Stay in discovery until the person cancels. No page or profile outside
+    # the scene is needed for either the approval or the takeover.
+    with open(f"{tools}/terminal-browser", "w") as f:
+        f.write("#!/bin/sh\nif [ \"$1\" = ls ]; then echo '{\"browsers\":[]}'; exit 0; fi\n"
+                "echo 'Orchard preview'\nexec /bin/sleep 30\n")
+    asking = [*globe, ["until", "Orchard preview"],
+              ["run", f"{shlex.quote(binary)} browser open https://orchard.example/ "
+                      "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
+    connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
+    takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
+    for name, steps, words, background in [
+        ("browser-site-approval", asking, "https://orchard.example", DARK),
+        ("browser-site-approval-light", asking, "https://orchard.example", "eff1f5"),
+        ("browser-connecting", connecting, "Connecting to the browser", DARK),
+        ("browser-takeover", takeover, "Site access", DARK),
+        ("browser-resume", [*takeover, ["click", ["You control"]]], "Let agent drive", DARK),
+    ]:
+        shoot(name, steps, "notes.txt", size="170x44", cwd=browser,
+              env={"PATH": tools + ":/usr/bin:/bin"}, expect=words, background=background)
     shoot("108-install-card", [["wait", 1.0]], "main.tf", cwd=root, env=bare)
     # Not Now, under the pointer.
     shoot("108-install-card-hover", [["move", *INSTALL_NOT_NOW], ["wait", 0.4]],

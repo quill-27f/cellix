@@ -13088,5 +13088,26 @@
     "test": "site_approval_is_explicit_scoped_to_the_origin_and_machine_and_revocable",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "browser-terminal-actions",
+    "milestone": 16,
+    "title": "Approve or refuse a site and cancel terminal browser requests from the status bar",
+    "test": "pty_terminal_browser_refuses_and_cancels_agent_requests",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-ownership",
+    "milestone": 16,
+    "title": "Target only the side pane’s own terminal when workspaces share a browser daemon",
+    "test": "the_shared_browser_daemon_must_match_the_exact_terminal",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-console",
+    "milestone": 16,
+    "title": "Return console messages from the approved top document and stop on takeover",
+    "test": "the_browser_console_only_replays_the_approved_main_document",
+    "passes": true
   }
 ]

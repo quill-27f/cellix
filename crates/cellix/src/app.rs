@@ -896,6 +896,8 @@ enum ProblemRow {
 #[derive(Clone)]
 enum Choice {
     Cancel,
+    #[cfg(unix)]
+    Browser(browser_actions::terminal::Decision),
     /// Merge, split or colour cells, having said a Markdown table may become HTML.
     Cells(CellEdit),
     Save(Leaving),
@@ -2174,6 +2176,8 @@ pub struct App {
     /// terminal-browser's terminal socket, which this window answers for its side pane.
     #[cfg(unix)]
     browser_socket: Option<crate::browser_socket::Listener>,
+    #[cfg(unix)]
+    terminal_driver: browser_actions::terminal::Driver,
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
     browser_offer: bool,
     /// terminal-browser's installer, running, and what it said.
@@ -2322,6 +2326,8 @@ impl App {
             browser_result: None,
             #[cfg(unix)]
             browser_socket: None,
+            #[cfg(unix)]
+            terminal_driver: Default::default(),
             browser_offer: false,
             browser_install: None,
             browser_failure: None,
@@ -4305,6 +4311,7 @@ impl App {
         let installed = self.poll_install()
             | self.poll_browser()
             | self.poll_browser_socket()
+            | self.poll_terminal_action()
             | self.poll_offer()
             | self.poll_linger()
             | built
@@ -9602,7 +9609,12 @@ impl App {
 
     fn choose(&mut self, choice: Choice) {
         match choice {
-            Choice::Cancel => {}
+            Choice::Cancel => {
+                #[cfg(unix)]
+                self.browser_question(browser_actions::terminal::Decision::Deny);
+            }
+            #[cfg(unix)]
+            Choice::Browser(decision) => self.browser_question(decision),
             Choice::Cells(edit) => self.edit_cells(edit, true),
             Choice::Overwrite => self.write_file(),
             Choice::Reload => {
@@ -9786,6 +9798,33 @@ impl App {
     /// The dialog's detail in the lines it takes in the dialog's width, a row each.
     fn confirm_lines(&self, confirm: &Confirm, width: u16) -> Vec<String> {
         let room = f32::from(width.saturating_sub(4));
+        #[cfg(unix)]
+        if matches!(
+            confirm.buttons.first(),
+            Some((
+                _,
+                Choice::Browser(browser_actions::terminal::Decision::Once)
+            ))
+        ) && let Some((origin, detail)) = confirm.detail.split_once('\n')
+        {
+            // The final labels of a long host matter. Keep the entire
+            // origin on its own lines even when it has no word breaks.
+            let mut lines = Vec::new();
+            let mut line = String::new();
+            for c in origin.chars() {
+                let next = format!("{line}{c}");
+                if !line.is_empty()
+                    && (next.len() > room as usize
+                        || self.view.measure.width(&next, Font::default()) > room)
+                {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push(c);
+            }
+            lines.push(line);
+            lines.extend(self.wrap(detail, room));
+            return lines;
+        }
         self.wrap(&confirm.detail, room)
     }
 
@@ -18719,7 +18758,17 @@ impl App {
             // person's own "open in browser" does, or else the system's.
             Request::Open { path, opened } if is_web_address(&path) => {
                 let url = path.to_string_lossy().into_owned();
-                if self.view.browser_actions && self.settings.browser.is_none() {
+                #[cfg(unix)]
+                let agent_pane = self.browser_socket.is_some()
+                    && self
+                        .pane_browser()
+                        .and_then(|args| self.machine.executable(&args[0]))
+                        .is_some();
+                #[cfg(not(unix))]
+                let agent_pane = false;
+                if (self.view.browser_actions && self.settings.browser.is_none())
+                    || (!self.view.native_browser && agent_pane)
+                {
                     let action = cellix_wire::browser::Action {
                         tab: None,
                         verb: cellix_wire::browser::Verb::Open { url },
@@ -21003,6 +21052,17 @@ impl App {
         }
         let status_row = self.view.size.1.saturating_sub(1);
         if y == status_row {
+            #[cfg(unix)]
+            if mouse.kind == MouseKind::Left
+                && self
+                    .view
+                    .status_browser
+                    .get()
+                    .is_some_and(|(start, end)| x >= start && x < end)
+                && self.take_terminal_browser()
+            {
+                return;
+            }
             let on_branch = self
                 .status_branch()
                 .is_some_and(|(at, end)| x >= at && x < end);
@@ -28281,10 +28341,16 @@ impl App {
             .tab_drag
             .filter(|d| d.moving)
             .map(|d| self.landing_said(&d));
+        self.view.status_browser.set(None);
+        let browser = self
+            .browser_status()
+            .filter(|_| landing.is_none() && self.neovim_line.is_empty());
         let left = if let Some(landing) = &landing {
             landing.as_str()
         } else if !self.neovim_line.is_empty() {
             typed.as_str()
+        } else if let Some(status) = browser {
+            status
         } else if !message.is_empty() {
             message.as_str()
         } else if let Some(hidden) = &hidden {
@@ -28408,7 +28474,8 @@ impl App {
             std::ptr::eq(left.as_ptr(), attention.as_ptr()) && left.len() == attention.len();
         // A drop target and the way back from a maximized view are
         // instructions. Keep them ahead of the optional file details too.
-        let priority = !message.is_empty() || landing.is_some() || hidden.is_some();
+        let priority =
+            browser.is_some() || !message.is_empty() || landing.is_some() || hidden.is_some();
         let kept = if !priority && !asking { 24 } else { usize::MAX };
         let start = self
             .status_branch()
@@ -28619,14 +28686,23 @@ impl App {
             x = end + 2;
             grid.row_bands = Some((y, vec![from, x.saturating_sub(1)]));
         }
-        let needs_you = waiting > 0 && message.is_empty() && self.neovim_line.is_empty();
+        let needs_you =
+            browser.is_none() && waiting > 0 && message.is_empty() && self.neovim_line.is_empty();
         // Only what says an agent needs you takes the attention colour: the file's details
         // at the other end stay the bar's own.
         // Its dot is the one an asking tab has, at the size the bar's spinner is, with 9 px
         // between its ink and the words: a dot half that size stood there (0.11.0's final
         // review). The words are painted that much sooner than their cells.
         let mut sooner = 0.0;
-        let said = if needs_you {
+        let said = if browser.is_some() {
+            self.view
+                .status_browser
+                .set(Some((x, (x + span(left)).min(right_x))));
+            Style {
+                fg: self.view.theme.accent,
+                ..bar
+            }
+        } else if needs_you {
             let spin = crate::measures::WAIT_SPIN;
             grid.dot(x as f32 + 0.1, y, spin, self.view.theme.attention, bar);
             x += 2;
@@ -29092,6 +29168,11 @@ impl App {
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
                     .status_zoom()
+                    .is_some_and(|(at, end)| x >= at && x < end)
+                || self
+                    .view
+                    .status_browser
+                    .get()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
         let dock = self.dock_area().filter(|a| a.contains(x, y));

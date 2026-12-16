@@ -4,6 +4,19 @@ use super::{App, Sender};
 use cellix_wire::browser::{Action, Task};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+pub(super) mod terminal;
+
+#[cfg(not(unix))]
+impl App {
+    pub(super) fn poll_terminal_action(&mut self) -> bool {
+        false
+    }
+    pub(super) fn browser_status(&self) -> Option<&str> {
+        None
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Calls {
     pub(super) outgoing: Option<Task>,
@@ -47,7 +60,9 @@ impl App {
         {
             return refuse(reply, "Another browser request is waiting");
         }
-        if self.settings.browser.is_some() {
+        if self.settings.browser.is_some()
+            && (self.view.native_browser || self.pane_browser().is_none())
+        {
             return refuse(
                 reply,
                 "The configured external browser does not support Cellix actions",
@@ -67,7 +82,13 @@ impl App {
             action,
         };
         if !self.view.native_browser {
-            return refuse(reply, "This view has no active Desktop browser");
+            #[cfg(unix)]
+            return self.terminal_action(task, deadline, reply);
+            #[cfg(not(unix))]
+            return refuse(
+                reply,
+                "Browser actions need Desktop on macOS or terminal-browser on Unix",
+            );
         }
         if !self.view.browser_actions {
             return refuse(reply, "Update Desktop to support browser actions");

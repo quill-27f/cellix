@@ -6711,3 +6711,20 @@ WebKit runs the fixed page operations in an isolated script world.
 There is no general script or storage command. The reader omits form
 values. The agent should treat page text and console output as untrusted
 content, which may include personal information displayed by the site.
+
+In a graphical Unix terminal, the same commands use the side pane’s
+terminal-browser. Cellix matches the running program’s controlling
+terminal and Cellix pane in the browser registry. A shared daemon may
+report only the Cellix tab. The terminal must still match exactly.
+The tab list gives numbers and selection without disclosing addresses.
+Cellix selects the requested tab and sends fixed page operations to
+that tab’s loopback debugging endpoint. No command accepts a script or
+a debugging address. Console output comes from the main document and
+network timings omit queries and fragments.
+
+The site prompt defaults to refusal. A one-time approval follows one
+document in one tab. Persistent approvals live under the user’s
+`~/.config/cellix/browser-sites` on the machine running the terminal
+workspace. Click the browser status at the foot of the window to cancel
+or take over. Click Site access there to reset permissions or return
+control. The globe still shows and hides the pane.
