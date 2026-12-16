@@ -1101,6 +1101,7 @@ impl Desktop {
         if self.page != Page::Compass {
             self.leave_compass();
         }
+        window::hand_over_presses(ui.ctx());
         self.save_changes();
     }
 }

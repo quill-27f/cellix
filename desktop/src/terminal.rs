@@ -4,6 +4,8 @@ mod console;
 #[cfg(all(test, unix))]
 mod lead;
 mod pictures;
+#[cfg(all(test, unix, feature = "cli-smoke"))]
+mod pointer_tests;
 #[cfg(all(test, unix))]
 mod reconnect;
 mod wire;
@@ -230,6 +232,34 @@ struct Snapshot {
     partial: Vec<u8>,
     items: Vec<crate::alerts::Item>,
     at: Option<std::time::Instant>,
+    /// The pointer Cellix asks the terminal for (OSC 22), as Ghostty and kitty show it.
+    pointer: PointerAsked,
+}
+
+#[derive(Default)]
+struct PointerAsked {
+    parser: alacritty_terminal::vte::Parser,
+    shape: Shape,
+}
+
+#[derive(Default)]
+struct Shape(Option<egui::CursorIcon>);
+
+impl alacritty_terminal::vte::Perform for Shape {
+    fn osc_dispatch(&mut self, fields: &[&[u8]], _: bool) {
+        use egui::CursorIcon as C;
+        if let [b"22", name, ..] = fields {
+            self.0 = Some(match *name {
+                b"pointer" => C::PointingHand,
+                b"text" => C::Text,
+                b"grab" => C::Grab,
+                b"grabbing" => C::Grabbing,
+                b"ew-resize" | b"col-resize" => C::ResizeHorizontal,
+                b"ns-resize" | b"row-resize" => C::ResizeVertical,
+                _ => C::Default,
+            });
+        }
+    }
 }
 
 /// The quit state a workspace's Summary carries, as Desktop's quit flow reads it.
@@ -285,6 +315,8 @@ impl Snapshot {
     // Limit both the number of items and the wire size. Preserve partial
     // reports across PTY reads, but never across a reconnect.
     fn receive(&mut self, data: &[u8]) {
+        let PointerAsked { parser, shape } = &mut self.pointer;
+        parser.advance(shape, data);
         const PREFIX: &[u8] = b"\x1b]777;cellix;1;";
         for &byte in data {
             if self.partial.len() < PREFIX.len() {
@@ -599,6 +631,7 @@ impl Terminal {
         self.requested_copy = None;
         self.paste_events.pressed = None;
         self.inbox.state = None;
+        self.inbox.pointer = Default::default();
         #[cfg(target_os = "macos")]
         let command = if matches!(self.recovery.profile, Profile::Ssh { .. })
             && command.get_program() == "ssh"
@@ -739,6 +772,7 @@ impl Terminal {
         };
         self.recovery.wire = true;
         self.inbox.state = None;
+        self.inbox.pointer = Default::default();
         self.fresh = false;
         self.paste_events.pressed = None;
         let mut view = crate::cellix_view::CellixView::new(Some(theme.clone()), true);
@@ -887,6 +921,7 @@ impl Terminal {
         self.fresh = false;
         self.inbox.partial.clear();
         self.inbox.state = None;
+        self.inbox.pointer = Default::default();
         self.offered = None;
         self.requested_copy = None;
         self.warning = None;
@@ -2088,6 +2123,13 @@ impl Terminal {
                 self.event(ui.ctx(), e, painted, cell, keyboard, response.hovered());
             }
         }
+        // The pointer Cellix asked for, over the grid it draws.
+        if self.client
+            && response.hovered()
+            && let Some(icon) = self.inbox.pointer.shape.0
+        {
+            ui.ctx().set_cursor_icon(icon);
+        }
         let base = palette(257, self.light);
         ui.painter_at(rect).rect_filled(rect, 0., base);
         if self
@@ -2211,16 +2253,16 @@ impl Terminal {
             (x, y)
         };
         let graphical = self.graphics.visible();
+        // Modifiers go with every report, as xterm sends them: Cellix's Ctrl+click opens what
+        // an agent names. Cmd is Ctrl to Cellix, as in its own Desktop view.
+        let cellix = self.client;
         let report = |pos, button, down| {
             let mods = ctx.input(|i| i.modifiers);
-            let button = if graphical {
-                button
-                    | (i32::from(mods.shift) * 4)
-                    | (i32::from(mods.alt) * 8)
-                    | (i32::from(mods.ctrl) * 16)
-            } else {
-                button
-            };
+            let ctrl = mods.ctrl || (cellix && mods.mac_cmd);
+            let button = button
+                | (i32::from(mods.shift) * 4)
+                | (i32::from(mods.alt) * 8)
+                | (i32::from(ctrl) * 16);
             let (x, y) = if graphical {
                 let pos: egui::Pos2 = pos;
                 let local = (pos - rect.min) * (16. / cell.x);
@@ -2351,6 +2393,21 @@ impl Terminal {
                     if let Some(selection) = &mut self.screen.selection {
                         selection.update(p, Side::Right);
                     }
+                }
+            }
+            // Ctrl or Cmd held or let go where the pointer stands: Cellix hears it with the
+            // pointer, so a link under it takes the hand without a move.
+            Event::ModifiersChanged(_)
+                if hovered
+                    && self.client
+                    && mouse
+                    && mode.contains(TermMode::MOUSE_MOTION)
+                    && self.recovery.input_enabled() =>
+            {
+                if let Some(pos) = ctx.input(|i| i.pointer.hover_pos())
+                    && rect.contains(pos)
+                {
+                    self.send(report(pos, 35, true));
                 }
             }
             Event::MouseWheel {

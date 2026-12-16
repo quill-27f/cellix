@@ -14,6 +14,9 @@ lands in them, so this runs only when asked (`harness/x hand`), through the guar
                           next launch reopens the workspace attached, Stop and Quit ends it
     desktop-drag          two workspaces split side by side; a held drag of the divider moves
                           it to where the pointer let go
+    desktop-pointer       the system's pointer is the hand over a sidebar row and a file row, the
+                          bar over an agent's words and the hand there with Ctrl or Cmd; Ctrl+click
+                          and Cmd+click open the file it names, a right press gives the menu
 
 Every check runs on a throwaway project, home, cache and TMPDIR under /tmp, so nothing of the
 person's (their Cellix settings, their Desktop's workspaces, their sockets) is read or changed.
@@ -28,7 +31,8 @@ import json, os, random, shutil, signal, socket, subprocess, sys, tempfile, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 GHOSTTY = "/Applications/Ghostty.app"
-CHECKS = ["ghostty-force-quit", "ghostty-quit", "browser-socket", "desktop-keep-running", "desktop-drag"]
+CHECKS = ["ghostty-force-quit", "ghostty-quit", "browser-socket", "desktop-keep-running", "desktop-drag",
+          "desktop-pointer"]
 
 
 def usage():
@@ -208,8 +212,16 @@ class Scratch:
         return pid
 
     def desktop(self):
-        """The packaged Desktop with this home, so its workspaces are this check's. Its pid."""
+        """The packaged Desktop with this home, so its workspaces are this check's. Its pid.
+        A Desktop binary built here (HAND_DESKTOP=desktop/target/debug/cellix-desktop) starts
+        as it is, and runs the CLI on this check's PATH."""
         before = pids("cellix-desktop")
+        if os.path.isfile(desktop_app):
+            subprocess.Popen([desktop_app], env={**self.env, "USER": os.environ.get("USER", "")},
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            pid = wait("Desktop to start", lambda: next(iter(pids("cellix-desktop") - before), None), 20)
+            self.started.append(pid)
+            return pid
         env = []
         for k in ("HOME", "XDG_CACHE_HOME", "TMPDIR"):
             env += ["--env", f"{k}={self.env[k]}"]
@@ -443,12 +455,126 @@ def desktop_drag():
         s.close()
 
 
+def desktop_pointer():
+    need_hands()
+    if not capture:
+        raise NotRun("needs Screen Recording for the terminal this runs in, to read Cellix's words")
+    s = Scratch("desktop-pointer")
+    bundled = cellix if os.path.isfile(desktop_app) else f"{desktop_app}/Contents/MacOS/cellix"
+    try:
+        os.makedirs(f"{s.project}/docs")
+        for path, words in (("docs/plan.md", "# Plan\nplant the rows\n"),
+                            ("report.md", "# Report\ncounted baskets\n")):
+            with open(f"{s.project}/{path}", "w") as f:
+                f.write(words)
+        desktop_config(s, ["Pointer check"])
+        pid = s.desktop()
+        drive("window", pid)
+        seen = []
+
+        def shape(what, want, at, *held):
+            drive("move", *at, *held)
+            # The server's answer comes back over the link, and the pointer changes after it.
+            got = None
+            until = time.time() + 3
+            while time.time() < until:
+                got = drive("cursor")
+                if got == want:
+                    break
+                time.sleep(0.1)
+            seen.append(f"{what}: {got}" + ("" if got == want else f" (WANTED {want})"))
+            if got != want:
+                s.shot(pid, what.replace(" ", "-").replace("'", ""))
+
+        def label(text):
+            """The middle of a line read that is just `text`, as a tab's label is."""
+            for said in drive("read", pid).splitlines():
+                box, words = said.split("|", 1)
+                # A tab's icon, or the + after the last tab, can be read as a mark beside it.
+                said = words.strip()
+                if text in said.split() and len(said) <= len(text) + 5:
+                    x, y, w, h = map(float, box.split())
+                    at = said.index(text) + len(text) / 2
+                    return (x + w * at / len(said), y + h / 2)
+            return None
+
+        def word(text, line=None):
+            """The middle of `text` on the first line read that has `line` (or `text`), and not
+            in the status bar's note of the command that started the stand-in."""
+            for said in drive("read", pid).splitlines():
+                box, words = said.split("|", 1)
+                if (line or text) in words and text in words and "echo" not in words:
+                    x, y, w, h = map(float, box.split())
+                    at = words.index(text) + len(text) / 2
+                    return (x + w * at / len(words), y + h / 2)
+            return None
+
+        def opened(what, text):
+            try:
+                wait(what, lambda: word(text), 15, 0.5)
+            except Failure:
+                s.shot(pid, "not-" + text.replace(" ", "-"))
+                raise Failure(f"timed out: {what}; the pointer: {'; '.join(seen)}")
+
+        row = wait("Desktop's window with the workspace's row", lambda: word("Pointer check"), 40, 0.5)
+        drive("front", pid)
+        time.sleep(0.5)
+        shape("a bookmark's row", "hand", row)
+        drive("click", *row)
+        s.window_up(binary=bundled)
+        hello = wait("hello.txt in the explorer", lambda: word("hello.txt"), 30, 0.5)
+        shape("a file row", "hand", hello)
+        script = f"echo 'Write(docs/plan.md)'; echo 'Wrote 2 lines to report.md'; exec sleep {s.mark}"
+        s.cli("agent", "run", "--name", "stand-in", "sh", "-c", script, binary=bundled, timeout=90)
+        # The stand-in runs in the side pane, which may be closed: All Commands opens it.
+        try:
+            plan = wait("the agent's path", lambda: word("docs/plan.md", "Write("), 8, 0.5)
+        except Failure:
+            drive("key", pid, "ctrl+shift+p")
+            time.sleep(0.6)
+            drive("type", pid, "Toggle Side Pane")
+            time.sleep(0.6)
+            drive("key", pid, "return")
+            try:
+                tab = wait("the stand-in's tab", lambda: label("stand-in"), 10, 0.5)
+            except Failure:
+                log(f"{s.name}: read:\n" + drive("read", pid))
+                raise
+            drive("click", *tab)
+            try:
+                plan = wait("the agent's path", lambda: word("docs/plan.md", "Write("), 20, 0.5)
+            except Failure:
+                s.shot(pid, "agent-hidden")
+                raise
+        s.shot(pid, "agent")
+        shape("an agent's path", "ibeam", plan)
+        shape("an agent's path with Ctrl", "hand", plan, "ctrl")
+        drive("click", *plan, "ctrl")
+        opened("Ctrl+click to open docs/plan.md", "plant the rows")
+        report = wait("report.md", lambda: word("report.md", "Wrote"), 15, 0.5)
+        shape("an agent's path with Cmd", "hand", report, "cmd")
+        drive("click", *report, "cmd")
+        opened("Cmd+click to open report.md", "counted baskets")
+        drive("click", *plan, "right")
+        opened("a right press to give the path's menu", "Copy Path")
+        s.shot(pid, "menu")
+        drive("key", pid, "escape")
+        ask_quit(pid, "Stop and Quit")
+        drive("press", pid, "Stop and Quit")
+        if any("WANTED" in said for said in seen):
+            raise Failure("the pointer: " + "; ".join(seen))
+        return "; ".join(seen) + "; Ctrl+click and Cmd+click opened the files, a right press gave the menu"
+    finally:
+        s.close()
+
+
 RUN = {
     "ghostty-force-quit": lambda: ghostty_quit(True),
     "ghostty-quit": lambda: ghostty_quit(False),
     "browser-socket": browser_socket,
     "desktop-keep-running": desktop_keep_running,
     "desktop-drag": desktop_drag,
+    "desktop-pointer": desktop_pointer,
 }
 
 lines = []

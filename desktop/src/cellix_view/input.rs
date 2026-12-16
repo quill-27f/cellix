@@ -134,6 +134,7 @@ impl CellixView {
     }
 
     fn mouse(&mut self, kind: MouseKind, (x, y): (f32, f32), m: egui::Modifiers) {
+        self.pointer_mods = wire_mods(m);
         self.send(&ClientMsg::Input(Input::Mouse {
             steps: 1,
             kind,
@@ -249,6 +250,15 @@ impl CellixView {
                     if moved || down {
                         self.last_pointer = Some(at);
                         self.mouse(kind, at, modifiers);
+                    }
+                }
+                // Ctrl or Command held or let go where the pointer stands: the server hears
+                // it with the pointer, so a link under it takes the hand at once.
+                egui::Event::ModifiersChanged(m)
+                    if hovered && !self.held_button && wire_mods(*m) != self.pointer_mods =>
+                {
+                    if let Some(at) = self.last_pointer {
+                        self.mouse(MouseKind::Move, at, *m);
                     }
                 }
                 egui::Event::PointerGone => {

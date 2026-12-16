@@ -6,17 +6,24 @@
 //   drive locked                        whether the screen is locked
 //   drive quit <pid>                    asks the app to quit, as the Dock's Quit does
 //   drive key <pid> cmd+q               the keys, to that app
+//   drive type <pid> <words>            types the words into that app
 //   drive find <pid> <words>            prints "x y w h" of the first element saying them
 //   drive press <pid> <words>           presses it
 //   drive window <pid>                  prints "x y w h" of the app's first window
 //   drive front <pid>                   brings the app to the front
 //   drive drag x0 y0 x1 y1 [ms]         a held drag, over ms milliseconds (300)
+//   drive move x y [ctrl|cmd]           the pointer to x y, with Ctrl or Command held
+//   drive click x y [ctrl|cmd|right]    a press there: with Ctrl or Command, or the right button
+//   drive cursor                        the pointer's shape now: arrow, hand, ibeam or other
+//   drive read <pid>                    the words a picture of the app's first window shows, read
+//                                       as a person reads them: "x y w h|words" a line, on screen
 //   drive shot <pid> <out.png>          a picture of the app's first window
 //   drive said <pid>                    every element with its frame and words, one a line
 import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import Vision
 
 func fail(_ s: String) -> Never {
     FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
@@ -81,9 +88,33 @@ func find(_ pid: String, _ wanted: String) -> AXUIElement? {
     return nil
 }
 
-func post(_ type: CGEventType, _ at: CGPoint) {
-    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?
-        .post(tap: .cghidEventTap)
+func post(_ type: CGEventType, _ at: CGPoint, _ flags: CGEventFlags = [],
+          _ button: CGMouseButton = .left) {
+    let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at,
+                    mouseButton: button)
+    e?.flags = flags
+    e?.post(tap: .cghidEventTap)
+}
+
+/// The point and modifier a move or click names: `x y [ctrl|cmd|right]`.
+func spot(_ usage: String) -> (CGPoint, CGEventFlags, Bool) {
+    guard args.count >= 4, let x = Double(args[2]), let y = Double(args[3]) else { fail(usage) }
+    var flags: CGEventFlags = []
+    var right = false
+    for word in args.dropFirst(4) {
+        switch word {
+        case "ctrl": flags.insert(.maskControl)
+        case "cmd": flags.insert(.maskCommand)
+        case "right": right = true
+        default: fail(usage)
+        }
+    }
+    return (CGPoint(x: x, y: y), flags, right)
+}
+
+/// Each of the system's cursors by its hot spot and size, which tell them apart.
+func shape(_ c: NSCursor) -> String {
+    "\(c.hotSpot.x),\(c.hotSpot.y),\(c.image.size.width),\(c.image.size.height)"
 }
 
 switch args[1] {
@@ -116,7 +147,7 @@ case "key":
         default: fail("drive: unknown modifier \(m)")
         }
     }
-    let codes: [String: CGKeyCode] = ["q": 12, "w": 13, "return": 36, "escape": 53, "n": 45]
+    let codes: [String: CGKeyCode] = ["q": 12, "w": 13, "return": 36, "escape": 53, "n": 45, "p": 35]
     guard let key = parts.last, let code = codes[String(key)] else { fail("drive: unknown key") }
     NSRunningApplication(processIdentifier: p)?.activate()
     usleep(300_000)
@@ -127,6 +158,18 @@ case "key":
         usleep(30_000)
     }
     print("sent")
+case "type":
+    guard args.count == 4, let p = Int32(args[2]) else { fail("drive: type <pid> <words>") }
+    for c in args[3].utf16 {
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            var unit = c
+            e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            e?.postToPid(p)
+            usleep(15_000)
+        }
+    }
+    print("typed")
 case "find", "press":
     guard args.count == 4 else { fail("drive: \(args[1]) <pid> <words>") }
     guard let e = find(args[2], args[3]) else { fail("drive: nothing says \(args[3])") }
@@ -177,6 +220,36 @@ case "drag":
     usleep(60_000)
     post(.leftMouseUp, CGPoint(x: x1, y: y1))
     print("dragged")
+case "move":
+    let (at, flags, _) = spot("drive: move x y [ctrl|cmd]")
+    if !flags.isEmpty {
+        // A modifier pressed where the pointer stands, as a person's hand does first.
+        let e = CGEvent(source: nil)
+        e?.type = .flagsChanged
+        e?.flags = flags
+        e?.location = at
+        e?.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+    post(.mouseMoved, at, flags)
+    print("moved")
+case "click":
+    let (at, flags, right) = spot("drive: click x y [ctrl|cmd|right]")
+    post(.mouseMoved, at, flags)
+    usleep(80_000)
+    post(right ? .rightMouseDown : .leftMouseDown, at, flags, right ? .right : .left)
+    usleep(60_000)
+    post(right ? .rightMouseUp : .leftMouseUp, at, flags, right ? .right : .left)
+    print("clicked")
+case "cursor":
+    // The system's cursors have their shapes only once the process is an app.
+    _ = NSApplication.shared
+    guard let now = NSCursor.currentSystem else { fail("drive: no system cursor") }
+    let known: [(String, NSCursor)] = [
+        ("arrow", .arrow), ("hand", .pointingHand), ("ibeam", .iBeam),
+        ("resize-lr", .resizeLeftRight), ("resize-ud", .resizeUpDown),
+    ]
+    print(known.first(where: { shape($0.1) == shape(now) })?.0 ?? "other \(shape(now))")
 case "shot":
     guard args.count == 4, let p = Int(args[2]) else { fail("drive: shot <pid> <out.png>") }
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -189,6 +262,38 @@ case "shot":
     try task.run()
     task.waitUntilExit()
     print(task.terminationStatus == 0 ? "taken" : "failed")
+case "read":
+    // Cellix's grid is drawn, not described to accessibility, so its words are read off a
+    // picture of the window, as a person reads them.
+    guard args.count == 3, let p = Int(args[2]) else { fail("drive: read <pid>") }
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    guard let w = list.first(where: {
+        ($0[kCGWindowOwnerPID as String] as? Int) == p && ($0[kCGWindowLayer as String] as? Int) == 0
+    }), let id = w[kCGWindowNumber as String] as? Int,
+        let bounds = w[kCGWindowBounds as String] as? [String: Double]
+    else { fail("drive: no window to read") }
+    let png = NSTemporaryDirectory() + "drive-read-\(getpid()).png"
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    task.arguments = ["-x", "-o", "-l\(id)", png]
+    try task.run()
+    task.waitUntilExit()
+    defer { try? FileManager.default.removeItem(atPath: png) }
+    guard let image = NSImage(contentsOfFile: png)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    else { fail("drive: no picture to read") }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    let (x0, y0) = (bounds["X"] ?? 0, bounds["Y"] ?? 0)
+    let (width, height) = (bounds["Width"] ?? 0, bounds["Height"] ?? 0)
+    for seen in request.results ?? [] {
+        guard let text = seen.topCandidates(1).first?.string else { continue }
+        // Vision's box is a fraction of the picture, from its bottom left.
+        let b = seen.boundingBox
+        let x = x0 + b.minX * width, y = y0 + (1 - b.maxY) * height
+        print(String(format: "%.0f %.0f %.0f %.0f|%@", x, y, b.width * width, b.height * height, text))
+    }
 case "said":
     // Every element with its frame, "role x y w h | words": what can be found, and where.
     guard args.count == 3 else { fail("drive: said <pid>") }

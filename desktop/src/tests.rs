@@ -2340,3 +2340,101 @@ fn only_local_browser_options_open_the_chromium_extension_manager() {
     #[cfg(target_os = "macos")]
     crate::browser::controls::check_extensions();
 }
+
+/// Desktop's pointer after the pointer moves to `pos`, two frames on.
+#[cfg(unix)]
+fn pointer_over(app: &mut Desktop, ctx: &Context, pos: egui::Pos2) -> egui::CursorIcon {
+    let screen = Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.)));
+    let mut events = vec![Event::PointerMoved(pos)];
+    let mut icon = egui::CursorIcon::Default;
+    for _ in 0..2 {
+        let input = RawInput {
+            screen_rect: screen,
+            events: std::mem::take(&mut events),
+            ..Default::default()
+        };
+        icon = headless(ctx, input, |ui| app.draw(ui))
+            .platform_output
+            .cursor_icon;
+    }
+    icon
+}
+
+/// Whatever Desktop draws to be pressed shows the hand, as in VS Code and in Cellix itself:
+/// the launcher's choices and the sidebar's workspaces. Where nothing is pressed, no hand
+/// (#118).
+#[test]
+#[cfg(unix)]
+fn the_pointer_is_the_hand_over_what_desktop_draws_to_press() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let check = |app: &mut Desktop, words: &[&str]| {
+        let painted = painted(app, &ctx, Vec::new());
+        for word in words {
+            // The last painted, which stands over the rest: the pane's Retry, not the row's.
+            let Some((_, pos)) = painted.iter().rev().find(|(w, _)| w == word) else {
+                panic!("no {word} in {painted:?}");
+            };
+            assert_eq!(
+                pointer_over(app, &ctx, *pos),
+                egui::CursorIcon::PointingHand,
+                "over {word}"
+            );
+        }
+    };
+    check(
+        &mut app,
+        &[
+            "Local folder",
+            "SSH connection",
+            "Custom command",
+            "Vitrine",
+        ],
+    );
+    let painted_home = painted(&mut app, &ctx, Vec::new());
+    let (_, heading) = painted_home
+        .iter()
+        .find(|(w, _)| w == "Welcome to Cellix")
+        .expect("the welcome");
+    assert_ne!(
+        pointer_over(&mut app, &ctx, *heading),
+        egui::CursorIcon::PointingHand,
+        "nothing to press in a heading"
+    );
+    app.open(
+        Bookmark {
+            name: "Orchard".into(),
+            space: "Personal".into(),
+            kind: Kind::Ssh,
+            host: "orchard".into(),
+            directory: "~".into(),
+            ..Default::default()
+        },
+        Some("invalid".into()),
+    );
+    let rows = painted(&mut app, &ctx, Vec::new());
+    let row = rows
+        .iter()
+        .filter(|(w, _)| w == "Orchard")
+        .map(|(_, p)| *p)
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap_or_else(|| panic!("no Orchard row in {rows:?}"));
+    assert_eq!(
+        pointer_over(&mut app, &ctx, row),
+        egui::CursorIcon::PointingHand,
+        "over the workspace's row in the sidebar: {rows:?}"
+    );
+    // The pane's buttons, and Settings' tabs, choices and boxes, are egui's own widgets.
+    check(&mut app, &["Retry", "Details"]);
+    let desktop = if ctx.os().is_mac() {
+        Modifiers::COMMAND
+    } else {
+        Modifiers::CTRL | Modifiers::SHIFT
+    };
+    frame(&mut app, &ctx, Some((desktop, Key::Comma)));
+    check(
+        &mut app,
+        &["This window", "Dark", "Motion", "Check and install", "Done"],
+    );
+}

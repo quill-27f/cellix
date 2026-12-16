@@ -202,9 +202,16 @@ impl Client {
 
     fn receive(&mut self, left: Duration) {
         let msg = self.said.recv_timeout(left).unwrap_or_else(|e| {
+            let status = self.child.try_wait();
+            // What the bridge said when it ended, which says why.
+            let mut said = String::new();
+            if matches!(status, Ok(Some(_)))
+                && let Some(mut stderr) = self.child.stderr.take()
+            {
+                let _ = stderr.read_to_string(&mut said);
+            }
             panic!(
-                "bridge {e}, status {:?}, heard {:?}, screen {:#?}",
-                self.child.try_wait(),
+                "bridge {e}, status {status:?}, said {said:?}, heard {:?}, screen {:#?}",
                 self.heard,
                 self.text()
             )
