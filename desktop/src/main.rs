@@ -349,7 +349,12 @@ impl Desktop {
         ctx: &Context,
         browser: Option<(&str, &str)>,
     ) -> std::io::Result<Self> {
-        let library = Library::load(&path)?;
+        let home = if cfg!(test) {
+            None
+        } else {
+            std::env::var_os("HOME").map(PathBuf::from)
+        };
+        let library = Library::open(&path, home.as_deref())?;
         let icon = app_icon();
         let mark = ctx.load_texture(
             "Cellix",
@@ -393,6 +398,9 @@ impl Desktop {
             error: String::new(),
         };
         style::install(ctx);
+        if app.library.appearance.font.resolved() != cellix_render::typeface::DEFAULT_FAMILY {
+            style::fonts_for(ctx, app.library.appearance.font.resolved());
+        }
         app.appearance(ctx);
         if !app.browser_window && !cfg!(any(test, feature = "visual")) {
             app.updates.watch(ctx);
@@ -413,7 +421,12 @@ impl Desktop {
                 ..Default::default()
             };
             entry.validate().map_err(std::io::Error::other)?;
-            let mut client = Terminal::workspace(profile(&entry, app.library.theme), None, true);
+            let mut client = Terminal::configured(
+                profile(&entry, app.library.theme),
+                None,
+                true,
+                Some(&app.library),
+            );
             client.open_browser(url);
             app.open_client(entry, client);
             return Ok(app);
@@ -591,7 +604,12 @@ impl Desktop {
                 !self.library.terminal_workspaces,
             );
         }
-        Terminal::workspace(profile, id, !self.library.terminal_workspaces)
+        Terminal::configured(
+            profile,
+            id,
+            !self.library.terminal_workspaces,
+            Some(&self.library),
+        )
     }
 
     fn open(&mut self, mut b: Bookmark, id: Option<String>) {
@@ -1008,7 +1026,7 @@ impl Desktop {
                         })
                     });
                 }
-                let size = self.library.font.unwrap_or(15.);
+                let size = self.library.appearance.terminal_size();
                 self.workspace(ui, size);
             } else if self.page == Page::Compass {
                 self.compass(ui);
@@ -1150,6 +1168,12 @@ impl eframe::App for Desktop {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.watch_quit(ctx);
         for tab in &mut self.tabs {
+            if tab.client.configure(&self.library) {
+                self.page = Page::Settings;
+            }
+            if let Some(shell) = &mut tab.shell {
+                shell.configure(&self.library);
+            }
             tab.tick(ctx);
         }
         self.reopen_ended();

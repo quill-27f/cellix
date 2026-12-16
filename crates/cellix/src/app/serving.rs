@@ -64,8 +64,10 @@ impl App {
     /// machine can't read them, and lays itself out by them.
     pub(crate) fn display_settings(&self) -> cellix_wire::DisplayChange {
         cellix_wire::DisplayChange {
+            open_settings: None,
             smooth: Some(self.settings.smooth_scroll != Some(false)),
             motion: Some(self.settings.motion != Some(false)),
+            font: Some(self.settings.code_font()),
             rows_tall: Some(crate::settings::row_height_times(
                 self.settings.row_height.as_deref(),
             )),

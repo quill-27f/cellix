@@ -1899,7 +1899,6 @@ impl Session {
     }
 
     /// The columns and rows the program was last given.
-    #[cfg(test)]
     pub(crate) fn size(&self) -> (u16, u16) {
         self.size
     }

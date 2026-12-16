@@ -56,6 +56,31 @@ class GPU(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing job"):
                 measure({os.getpid()})
 
+    def test_ghostty_privileged_login_is_charged_without_losing_its_children(self):
+        # The macOS login process is root. footprint rejects the entire
+        # request if asked to inspect it. The shell still belongs to the job.
+        sample = "11 S 501 900 /Applications/Ghostty.app/Contents/MacOS/ghostty\n" \
+                 "12 Ss+ 0 2048 /usr/bin/login\n13 S 501 800 /bin/sh\n14 S 501 1024 /usr/bin/login\n"
+        def inspect(args, **kw):
+            if args[0] == "/bin/ps":
+                return subprocess.CompletedProcess(args, 0, stdout=sample)
+            if "12" not in args[3:]:
+                self.assertEqual(set(args[3:]), {"11", "13", "14"})
+                with open(args[2], "w") as out:
+                    import json
+                    json.dump({"bytes per unit": 1, "summary": mappings(30, 0),
+                               "processes": [{"pid": p, "name": "client",
+                                              "categories": mappings(10, 0)}
+                                             for p in (11, 13, 14)]}, out)
+            return subprocess.CompletedProcess(args, 1, stderr=b"unable to find pid 12")
+        with mock.patch("subprocess.run", side_effect=inspect), mock.patch("gpu.alive", return_value=True):
+            pids = {11, 12, 13, 14}
+            report = measure(pids)
+            self.assertFalse(assess(report, pids, 32)[0])
+            over, evidence = assess(report, pids, 31)
+            self.assertTrue(over)
+            self.assertIn("12(login RSS)=2097152B", evidence)
+
     def test_only_the_guarded_tree_can_exceed_the_budget(self):
         report = {"bytes per unit": 1, "processes": [
             {"pid": 20, "name": "launcher", "categories": mappings(0, 0)},

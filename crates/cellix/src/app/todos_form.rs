@@ -412,6 +412,21 @@ impl App {
         Rect::new(frame.x, frame.y + 1, frame.w, DESCRIPTION_ROWS)
     }
 
+    /// A lifted dialog puts the first line of the description across a
+    /// row boundary. Start the panel just below that line so it leaves
+    /// descenders intact. Keep an upward-opening menu where it fits.
+    fn show_todo_tool_menu(&mut self, at: (u16, u16), items: Vec<MenuItem>) {
+        self.show_menu(at, items);
+        let (lift, _) = self.todo_form_lifts();
+        if lift > 0.0
+            && let Overlay::Menu(menu) = &mut self.view.overlay
+            && menu.top() == at.1
+        {
+            let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+            menu.level(1.0 - lift, &*self.view.measure, screen);
+        }
+    }
+
     /// Uses a tool of the description's toolbar on the description, as the page's toolbar
     /// uses it on a page's source: a mark round the selection or the word at the caret, a
     /// list or a quote on its lines, a rule under its line; and the heading menu, the link's
@@ -461,7 +476,7 @@ impl App {
                 } else {
                     below
                 };
-                self.show_menu(at, items);
+                self.show_todo_tool_menu(at, items);
             }
             Tool::Table => {
                 self.view.todo_under = Some(form);
@@ -480,7 +495,7 @@ impl App {
                     MenuItem::new("Type a Path…", MenuAction::TypeImagePath),
                 ];
                 self.view.todo_under = Some(form);
-                self.show_menu(below, items);
+                self.show_todo_tool_menu(below, items);
             }
             Tool::Diagram => {
                 let templates = cellix_doc::diagram::TEMPLATES.iter().enumerate();
@@ -488,7 +503,7 @@ impl App {
                     .map(|(index, (name, ..))| MenuItem::new(*name, MenuAction::Diagram(index)))
                     .collect();
                 self.view.todo_under = Some(form);
-                self.show_menu(below, items);
+                self.show_todo_tool_menu(below, items);
             }
             Tool::More => {
                 let items = toolbar::overflow(row, Bar::Description)
@@ -496,7 +511,7 @@ impl App {
                     .map(|(name, tool)| MenuItem::new(name, MenuAction::Tool(tool)))
                     .collect();
                 self.view.todo_under = Some(form);
-                self.show_menu(below, items);
+                self.show_todo_tool_menu(below, items);
             }
             _ => self.view.overlay = Overlay::TodoForm(form),
         }

@@ -120,6 +120,7 @@ impl OwnRows {
 
 struct Tile {
     id: u32,
+    span: (u16, u16),
     bytes: usize,
     last_used: u64,
 }
@@ -535,6 +536,7 @@ impl<R: Rasterizer> PixelBackend<R> {
                 self.used += part.rgb.len();
                 let tile = Tile {
                     id,
+                    span: (from, to),
                     bytes: part.rgb.len(),
                     last_used: self.frame,
                 };
@@ -575,17 +577,33 @@ impl<R: Rasterizer> PixelBackend<R> {
         id
     }
 
-    /// Frees the least recently used tiles that aren't on screen.
+    /// Reclaim inactive tiles, starting with the oldest in each band.
+    /// A stream of new terminal lines can otherwise flush a recent edit
+    /// or scroll from a neighbouring pane. Weight age by how much of the
+    /// cache a band occupies off screen. A quarter quota of base weight
+    /// keeps even a single old tile eligible as it ages.
     fn evict(&mut self, out: &mut Vec<u8>, on_screen: &HashSet<u32>) {
+        if self.used <= self.quota {
+            return;
+        }
+        let mut inactive = BTreeMap::new();
+        for t in self.tiles.values().filter(|t| !on_screen.contains(&t.id)) {
+            *inactive.entry(t.span).or_insert(0usize) += t.bytes;
+        }
         while self.used > self.quota {
             let oldest = self
                 .tiles
                 .iter()
                 .filter(|(_, t)| !on_screen.contains(&t.id))
-                .min_by_key(|(_, t)| t.last_used)
+                .max_by_key(|(_, t)| {
+                    let age = self.frame - t.last_used;
+                    let weight = self.quota / 4 + inactive[&t.span];
+                    u128::from(age) * weight as u128
+                })
                 .map(|(key, _)| *key);
             let Some(key) = oldest else { return };
             let tile = self.tiles.remove(&key).expect("key came from the map");
+            *inactive.get_mut(&tile.span).unwrap() -= tile.bytes;
             self.used -= tile.bytes;
             self.apc(out, &format!("a=d,d=I,i={},q=2", tile.id), b"");
         }
@@ -1937,6 +1955,39 @@ mod tests {
         b.next_id = 0x01_02_03;
         let out = present(&mut b, &page(0));
         assert!(out.contains("\x1b[38;2;1;2;3m\u{10EEEE}"));
+    }
+
+    #[test]
+    fn printing_in_one_pane_keeps_recent_edits_in_the_other() {
+        // Six half rows on screen. Eight more fit, shared by the two panes.
+        let mut b = PixelBackend::new(Flat, Placement::Direct, 30 * 14);
+        let mut grid = Grid::new(20, 3, Style::default());
+        grid.bands = vec![10];
+        grid.put_str(0, 0, "edit", Style::default(), 10);
+        present(&mut b, &grid);
+        grid.put_str(0, 0, "next", Style::default(), 10);
+        let print = |b: &mut PixelBackend<Flat>, grid: &mut Grid, n| {
+            grid.put_str(10, 0, &format!("line {n:04}"), Style::default(), 20);
+            present(b, grid);
+            assert!(b.used_bytes() <= 30 * 14);
+        };
+        for n in 1..=10 {
+            print(&mut b, &mut grid, n);
+        }
+        grid.put_str(0, 0, "edit", Style::default(), 10);
+        let undo = present(&mut b, &grid);
+        assert!(undo.contains("a=p"), "undo puts the previous line back");
+        assert_eq!(
+            count(&undo, "a=t,"),
+            0,
+            "the terminal already has that line"
+        );
+        // Quiet panes must not pin stale tiles forever.
+        for n in 11..=80 {
+            print(&mut b, &mut grid, n);
+        }
+        grid.put_str(0, 0, "next", Style::default(), 10);
+        assert_eq!(count(&present(&mut b, &grid), "a=t,"), 1);
     }
 
     #[test]

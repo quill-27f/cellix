@@ -116,7 +116,15 @@ impl App {
         if !screen.contains(x, y) {
             return false;
         }
-        self.session_ctrl_link(index, (x - screen.x, y - screen.y))
+        self.session_ctrl_link(
+            index,
+            self.program_pointer(
+                screen,
+                self.dock.sessions[index].size(),
+                (f32::from(x) + 0.5, f32::from(y) + 0.5),
+            )
+            .0,
+        )
     }
 
     pub(super) fn close_peek(&mut self) {
@@ -169,7 +177,8 @@ impl App {
             return;
         };
         let cell = self.cell_size();
-        self.dock.sessions[index].resize((screen.w, screen.h), cell);
+        let size = Self::program_size((screen.w, screen.h), self.program_zoom());
+        self.dock.sessions[index].resize(size, cell);
     }
 
     /// The header's Keep as Tab and ×, as (cells, x) and the ×'s column.
@@ -381,11 +390,12 @@ impl App {
         };
         grid.glyph(self.peek_close(card), y, Icon::Close, shut.fg, "×", shut);
         // Its cursor shows while the keys are its, as a tab's does.
-        session.draw_on(
+        self.draw_program(
             grid,
             screen,
-            theme,
-            (self.has_keys(Some(index)), theme.popup),
+            session,
+            self.has_keys(Some(index)),
+            theme.popup,
         );
         // The line under the header, the card's width, and the card's own line round it with
         // its corners, painted over the cells' square ones in what stands behind.
@@ -437,7 +447,11 @@ impl App {
             return true;
         }
         if screen.contains(mouse.x, mouse.y) {
-            let spot = (mouse.x - screen.x, mouse.y - screen.y);
+            let (spot, fine) = self.program_pointer(
+                screen,
+                self.dock.sessions[index].size(),
+                (mouse.fine_x, mouse.fine_y),
+            );
             // A right click on a link has its menu, over the card.
             if mouse.kind == MouseKind::Right
                 && self.session_link_menu(index, spot, (mouse.x, mouse.y))
@@ -462,10 +476,6 @@ impl App {
                 }
                 return true;
             }
-            let fine = (
-                (mouse.fine_x - f32::from(screen.x)).max(0.0),
-                (mouse.fine_y - f32::from(screen.y)).max(0.0),
-            );
             let session = &mut self.dock.sessions[index];
             match mouse.kind {
                 MouseKind::ScrollUp => session.wheel(true, spot, fine),

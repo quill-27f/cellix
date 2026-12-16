@@ -471,7 +471,7 @@ impl Menu {
     /// Its panel starts `drop` down its first row and its rows `PADDING` under that, so its
     /// first row is where `drop` puts it; what whole rows leave over stays under its last row,
     /// off the panel, so the air round its rows is every menu's. Painted menus only.
-    fn level(&mut self, drop: f32, measure: &dyn Measure, screen: Rect) {
+    pub(crate) fn level(&mut self, drop: f32, measure: &dyn Measure, screen: Rect) {
         if !self.fine || drop <= 0.0 {
             return;
         }

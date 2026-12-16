@@ -113,7 +113,7 @@ const MOTION: (&str, &str) = (
 );
 const NOTIFY: (&str, &str) = (
     "Notifications",
-    "When something needs you and Cellix isn't the window in front, the terminal says so.",
+    "Get alerts when Cellix is in the background.",
 );
 const FORMAT: (&str, &str) = (
     "Format on save",
@@ -158,7 +158,9 @@ const SIDE_PANES: [(&str, &str); 2] = [("left", "Left"), ("right", "Right")];
 const CARDS_ROW: u16 = 3;
 const ROW_HEIGHT_ROW: u16 = CARDS_ROW + CARD_HEIGHT + 2;
 const SIZE_ROW: u16 = ROW_HEIGHT_ROW + 3;
-const SIDE_ROW: u16 = SIZE_ROW + 3;
+const FAMILY_ROW: u16 = SIZE_ROW + 3;
+const POINTS_ROW: u16 = FAMILY_ROW + 3;
+const SIDE_ROW: u16 = POINTS_ROW + 3;
 const SWITCHES_ROW: u16 = SIDE_ROW + 3;
 /// Smooth scrolling, motion, the minimap, the view's four and notifications.
 const APPEARANCE_SWITCHES: u16 = 8;
@@ -251,8 +253,11 @@ pub enum Control {
     Section(Section),
     Theme(&'static str),
     RowHeight(&'static str),
-    /// How large everything is drawn, in per cent of the terminal's size.
+    /// How large everything is drawn, as a percentage of the default size.
     InterfaceSize(u16),
+    FontFamily,
+    FontSize,
+    DesktopSettings,
     /// Which side of the window the side pane stands at, as `side_pane` names it.
     SidePane(&'static str),
     LayoutDefault(usize),
@@ -318,6 +323,7 @@ pub struct Values<'a> {
     pub row_height: &'a str,
     /// Interface size, in per cent.
     pub interface_size: u16,
+    pub font: cellix_render::CodeFont,
     /// Where the side pane stands, `right` or `left`.
     pub side_pane: &'a str,
     pub keymap: &'a str,
@@ -364,6 +370,7 @@ enum Row {
     Height,
     /// How large everything is drawn.
     Size,
+    Font(Control),
     /// Which side the side pane stands at.
     Side,
     Layouts,
@@ -443,9 +450,13 @@ fn draw_category(
 impl Row {
     fn section(&self) -> Section {
         match self {
-            Row::Theme | Row::Height | Row::Size | Row::Side | Row::Layouts | Row::Layout(_) => {
-                Section::Appearance
-            }
+            Row::Theme
+            | Row::Height
+            | Row::Size
+            | Row::Font(_)
+            | Row::Side
+            | Row::Layouts
+            | Row::Layout(_) => Section::Appearance,
             Row::Switch(Control::FormatOnSave | Control::ReadingWidth | Control::CursorBlink) => {
                 Section::Editor
             }
@@ -758,15 +769,47 @@ impl SettingsPage {
         if !self.desktop && (pair(THEME) || fits(&["dark", "light"])) {
             rows.push(Row::Theme);
         }
-        if self.disabled(Feature::RowHeight).is_none()
-            && (pair(ROW_HEIGHT) || ROW_HEIGHTS.iter().any(|r| fits(&[r.1])))
-        {
-            rows.push(Row::Height);
-        }
-        if self.disabled(Feature::TextSize).is_none()
-            && (pair(INTERFACE_SIZE) || fits(&["zoom", "scale", "font", "larger", "smaller"]))
-        {
-            rows.push(Row::Size);
+        if self.desktop {
+            if pair(ROW_HEIGHT)
+                || pair(INTERFACE_SIZE)
+                || pair(THEME)
+                || pair(SMOOTH)
+                || pair(MOTION)
+                || fits(&[
+                    "font",
+                    "size",
+                    "scale",
+                    "dark",
+                    "light",
+                    "desktop",
+                    "appearance",
+                ])
+            {
+                rows.push(Row::Font(Control::DesktopSettings));
+            }
+        } else if self.disabled(Feature::TextSize).is_none() {
+            if self.disabled(Feature::RowHeight).is_none()
+                && (pair(ROW_HEIGHT) || ROW_HEIGHTS.iter().any(|r| fits(&[r.1])))
+            {
+                rows.push(Row::Height);
+            }
+            if self.disabled(Feature::TextSize).is_none()
+                && (pair(INTERFACE_SIZE) || fits(&["zoom", "scale", "font", "larger", "smaller"]))
+            {
+                rows.push(Row::Size);
+            }
+            if fits(&[
+                "font family",
+                "monospace",
+                "code",
+                "terminal",
+                "JetBrainsMono Nerd Font",
+            ]) {
+                rows.push(Row::Font(Control::FontFamily));
+            }
+            if fits(&["font size", "points", "code", "terminal"]) {
+                rows.push(Row::Font(Control::FontSize));
+            }
         }
         let sides = ["left", "right", "layout", "agents", "secondary side bar"];
         if pair(SIDE_PANE) || fits(&sides) {
@@ -778,7 +821,11 @@ impl SettingsPage {
         }
         let switches = |section: Section, rows: &mut Vec<Row>| {
             for (control, words) in SWITCHES {
-                if self.desktop && control == Control::Notify
+                if self.desktop
+                    && matches!(
+                        control,
+                        Control::Notify | Control::Motion | Control::SmoothScroll
+                    )
                     || control == Control::SmoothScroll
                         && self.disabled(Feature::SmoothScroll).is_some()
                 {
@@ -958,6 +1005,17 @@ impl SettingsPage {
         let controls = match row {
             Row::Theme => THEMES.map(|t| Control::Theme(t.0)).to_vec(),
             Row::Height => ROW_HEIGHTS.map(|t| Control::RowHeight(t.0)).to_vec(),
+            Row::Font(control) => {
+                let rect = font_field(page, y.unwrap_or_default(), control);
+                spots.push((
+                    Rect {
+                        h: if y.is_some() { 1 } else { 0 },
+                        ..rect
+                    },
+                    control.clone(),
+                ));
+                return;
+            }
             Row::Size => INTERFACE_SIZES.map(Control::InterfaceSize).to_vec(),
             Row::Side => SIDE_PANES.map(|t| Control::SidePane(t.0)).to_vec(),
             Row::Keymap => KEYMAPS.map(|t| Control::Keymap(t.0)).to_vec(),
@@ -1013,11 +1071,14 @@ impl SettingsPage {
         }
     }
 
-    fn appearance_switches() -> Vec<Control> {
+    fn appearance_switches(&self) -> Vec<Control> {
         let mut all = vec![Control::SmoothScroll, Control::Motion, Control::Minimap];
         all.extend(VIEW_SWITCHES);
         all.push(Control::Notify);
         debug_assert_eq!(all.len(), APPEARANCE_SWITCHES as usize);
+        if self.desktop {
+            all.retain(|c| !matches!(c, Control::Notify | Control::Motion | Control::SmoothScroll));
+        }
         all
     }
 
@@ -1221,7 +1282,7 @@ impl SettingsPage {
 
     fn theme_saving(&self, page: Rect) -> u16 {
         if self.desktop {
-            ROW_HEIGHT_ROW - CARDS_ROW
+            POINTS_ROW - CARDS_ROW
         } else if compact(page) {
             COMPACT_SAVING
         } else {
@@ -1231,12 +1292,14 @@ impl SettingsPage {
 
     fn appearance_rows(&self, page: Rect) -> u16 {
         APPEARANCE_ROWS - self.theme_saving(page) + self.layout_height()
-            - 3 * u16::from(self.desktop)
+            - 3 * u16::from(self.client == Client::Cell)
+            - 9 * u16::from(self.desktop)
     }
 
     fn appearance_part(&self, page: Rect, y: u16, rows: u16) -> (u16, u16) {
         let top = if y > CARDS_ROW {
-            y - self.theme_saving(page)
+            y.saturating_sub(self.theme_saving(page))
+                - 3 * u16::from(y > POINTS_ROW && self.client == Client::Cell)
         } else {
             y
         };
@@ -1251,6 +1314,9 @@ impl SettingsPage {
     }
 
     fn appearance_row(&self, page: Rect, y: u16, rows: u16) -> Option<u16> {
+        if self.desktop && (CARDS_ROW..POINTS_ROW).contains(&y) {
+            return None;
+        }
         self.scrolled_place(
             page,
             self.appearance_part(page, y, rows),
@@ -1663,9 +1729,20 @@ impl SettingsPage {
                 for (row, top) in [
                     (Row::Height, ROW_HEIGHT_ROW),
                     (Row::Size, SIZE_ROW),
+                    (Row::Font(Control::FontFamily), FAMILY_ROW),
+                    (
+                        Row::Font(if self.desktop {
+                            Control::DesktopSettings
+                        } else {
+                            Control::FontSize
+                        }),
+                        POINTS_ROW,
+                    ),
                     (Row::Side, SIDE_ROW),
                 ] {
-                    if (top != SIZE_ROW || self.disabled(Feature::TextSize).is_none())
+                    if (!self.desktop || top >= POINTS_ROW)
+                        && (!matches!(top, SIZE_ROW | FAMILY_ROW | POINTS_ROW)
+                            || self.disabled(Feature::TextSize).is_none())
                         && (top != ROW_HEIGHT_ROW || self.disabled(Feature::RowHeight).is_none())
                     {
                         self.choices(&row, page, self.appearance_row(page, top, 2), &mut spots);
@@ -1679,8 +1756,12 @@ impl SettingsPage {
                         &mut spots,
                     );
                 }
-                for (i, control) in Self::appearance_switches().into_iter().enumerate() {
-                    if self.desktop && control == Control::Notify
+                for (i, control) in self.appearance_switches().into_iter().enumerate() {
+                    if self.desktop
+                        && matches!(
+                            control,
+                            Control::Notify | Control::Motion | Control::SmoothScroll
+                        )
                         || control == Control::SmoothScroll
                             && self.disabled(Feature::SmoothScroll).is_some()
                     {
@@ -1783,6 +1864,7 @@ impl SettingsPage {
                 Row::Theme
                 | Row::Height
                 | Row::Size
+                | Row::Font(_)
                 | Row::Side
                 | Row::AutoSave
                 | Row::Keymap
@@ -1958,12 +2040,14 @@ impl SettingsPage {
             Control::Theme(_) => Some((CARDS_ROW, self.theme_card_rows())),
             Control::RowHeight(_) => Some((ROW_HEIGHT_ROW, 2)),
             Control::InterfaceSize(_) => Some((SIZE_ROW, 2)),
+            Control::FontFamily => Some((FAMILY_ROW, 2)),
+            Control::FontSize | Control::DesktopSettings => Some((POINTS_ROW, 2)),
             Control::LayoutDefault(i) | Control::LayoutRename(i) | Control::LayoutDelete(i) => {
                 Some((SWITCHES_ROW + 1 + i as u16, 1))
             }
             Control::SidePane(_) => Some((SIDE_ROW, 2)),
             other => {
-                let switches = Self::appearance_switches();
+                let switches = self.appearance_switches();
                 let at = switches.iter().position(|switch| *switch == other)?;
                 Some((SWITCHES_ROW + self.layout_height() + 3 * at as u16, 2))
             }
@@ -2067,6 +2151,17 @@ impl SettingsPage {
                         draw_choice(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
                     }
                 }
+                if self.disabled(Feature::TextSize).is_some()
+                    && let Some(y) = self.appearance_row(page, FAMILY_ROW, 2)
+                {
+                    draw_choice(
+                        grid,
+                        page,
+                        (y, page.right(), page.right()),
+                        ("Font", "Your terminal sets the font and its size."),
+                        (measure, theme),
+                    );
+                }
                 if let Some(y) = self.appearance_row(page, SIDE_ROW, 2) {
                     let room = Self::side_start(page).saturating_sub(1);
                     let rooms = (y, room, page.right());
@@ -2104,6 +2199,17 @@ impl SettingsPage {
                             }
                             let on = values.theme == *name;
                             draw_card(grid, *rect, name, (on, hovered(control.clone())), theme);
+                        }
+                        Control::FontFamily | Control::FontSize | Control::DesktopSettings => {
+                            draw_font_setting(
+                                grid,
+                                page,
+                                rect.y,
+                                control,
+                                values,
+                                (hover, measure),
+                                theme,
+                            )
                         }
                         // Drawn together, as one track each, after this.
                         Control::RowHeight(_)
@@ -2507,6 +2613,10 @@ impl SettingsPage {
                         }
                         _ => None,
                     });
+                }
+                Row::Font(control) => {
+                    rule(grid, y);
+                    draw_font_setting(grid, page, y, &control, values, (hover, measure), theme);
                 }
                 Row::Size => {
                     rule(grid, y);
@@ -3496,6 +3606,63 @@ fn draw_agent_choice(grid: &mut Grid, page: Rect, y: u16, room: u16, look: (&dyn
 }
 
 /// A stacked track uses the note's line.
+fn font_field(page: Rect, y: u16, control: &Control) -> Rect {
+    let wanted = match control {
+        Control::FontFamily => 32,
+        Control::DesktopSettings => 24,
+        _ => 11,
+    };
+    let w = wanted.min(page.w.saturating_sub(13));
+    Rect::new(page.right() - w, y, w, 1)
+}
+
+fn draw_font_setting(
+    grid: &mut Grid,
+    page: Rect,
+    y: u16,
+    control: &Control,
+    values: &Values,
+    (hover, measure): (Option<(u16, u16)>, &dyn Measure),
+    theme: &Theme,
+) {
+    let font = &values.font;
+    let (title, detail, label) = match control {
+        Control::FontFamily => {
+            let detail = if measure.in_cells() {
+                "Your terminal supplies the font here.".into()
+            } else if !font.resolved().eq_ignore_ascii_case(&font.family) {
+                format!("Unavailable here. Using {}.", font.resolved())
+            } else {
+                "Code, diffs and terminal panes.".into()
+            };
+            ("Font family", detail, font.family.clone())
+        }
+        Control::FontSize => (
+            "Font size",
+            "Code and terminals, in points.".to_string(),
+            format!("{} pt", font.points),
+        ),
+        _ => (
+            "Appearance",
+            "Theme, fonts, size, scrolling and motion.".to_string(),
+            "Desktop Settings".to_string(),
+        ),
+    };
+    let field = font_field(page, y, control);
+    let room = field.x.saturating_sub(1);
+    draw_text_over(
+        grid,
+        page,
+        (y, room, page.right()),
+        (title, &detail),
+        (measure, theme),
+    );
+    if field.w > 2 {
+        let word = crate::context::elide(&label, f32::from(field.w - 2), measure);
+        draw_button(grid, field, &word, false, (hover, measure), theme);
+    }
+}
+
 fn draw_choice(
     grid: &mut Grid,
     page: Rect,
@@ -4071,6 +4238,7 @@ mod tests {
             theme: "dark",
             row_height: "airy",
             interface_size: 100,
+            font: Default::default(),
             side_pane: "right",
 
             keymap: "default",
@@ -4162,8 +4330,8 @@ mod tests {
     #[test]
     fn every_control_can_be_reached_by_both_mouse_and_keys() {
         // Tall enough for all of Appearance, whose last switch a short window scrolls to
-        // (`row_height_is_chosen_in_settings` has that): 47 rows since Side pane joined it.
-        let area = Rect { h: 50, ..AREA };
+        // including both font fields and all the switches below them.
+        let area = Rect { h: 56, ..AREA };
         let mut settings = page(Section::Appearance);
         let spots = settings.controls(area);
         assert!(spots.contains(&(spots[4].0, Control::Theme("auto"))));
@@ -4261,6 +4429,7 @@ mod tests {
             theme: "dark",
             row_height: "airy",
             interface_size: 100,
+            font: Default::default(),
             side_pane: "right",
 
             keymap: "default",

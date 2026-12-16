@@ -29,6 +29,9 @@ fn hello() -> Hello {
             cell: Some((18, 36)),
             scale: 2.0,
             interface_size: 110,
+            smooth: Some(true),
+            motion: Some(false),
+            font: Some(Default::default()),
             rows_tall: 1.5,
             tier: Tier::Desktop,
             light: Some(false),
@@ -231,6 +234,8 @@ fn server_messages() -> Vec<ServerMsg> {
             motion: Some(true),
             rows_tall: Some(1.25),
             interface_size: None,
+            open_settings: Some(true),
+            font: Some(Default::default()),
         }),
         ServerMsg::View(ViewFacts {
             status_paint: (10, 24),

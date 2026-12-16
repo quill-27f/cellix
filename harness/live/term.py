@@ -24,6 +24,7 @@ The script is a list of steps:
     ["sync", "stage"]            Keeps drawing until the other terminal reaches the same stage.
     ["until", "text"]            Waits until the screen says it, and fails the script if it never does.
     ["gone", "text"]             Waits until the screen no longer says it.
+    ["gone-painted", "text"]     Likewise for a proportional label in pixels.
     ["until", "text", seconds]   Either, giving up after that long rather than 20 seconds.
     ["settled", "what", seconds] Waits until Cellix no longer says it's still to come in for the
                                  screen, as "spelling" for a page's marks, which come a moment
@@ -65,6 +66,13 @@ COLS, ROWS = pair("TERM_SIZE", "170x46")
 CW, CH = pair("TERM_CELL", "17x36")
 PAD_X, PAD_Y = pair("TERM_PADDING", "10x8")
 ROW = int(os.environ.get("TERM_ROW", CH))
+COLUMN = int(os.environ.get("TERM_COLUMN", CW))
+
+def columns(cols):
+    """Physical terminal columns for a script in Cellix's default columns."""
+    return -(-cols * COLUMN // CW)
+
+COLS = columns(COLS)
 
 
 def lines(rows):
@@ -81,6 +89,15 @@ def said():
             return f.read()
     except (OSError, TypeError):
         return ""
+
+
+def painted_text():
+    """The actual text of proportional labels, with their positions."""
+    try:
+        with open(os.path.splitext(TEXT)[0] + ".paint", encoding="utf8") as f:
+            return f.read()
+    except (OSError, TypeError):
+        return None
 
 
 def settling():
@@ -311,7 +328,9 @@ def column_width():
         with open(os.path.splitext(TEXT)[0] + ".cols", encoding="utf8") as f:
             return int(f.read().strip())
     except (OSError, TypeError, ValueError):
-        return CW
+        # No sidecar means the physical terminal column. This happens at
+        # 90% when the 110% base rounds back to the terminal's own cell.
+        return CW if TEXT else COLUMN
 
 
 def across(col):
@@ -392,18 +411,24 @@ def main():
     def has_content(_):
         return True
 
-    def find(words, right=1, down=0, which=0):
+    def find(words, right=1, down=0, which=0, painted=False):
         """The column and row of a place named by what the screen says there."""
         deadline = time.time() + 20
         while alive[0]:
-            rows = said().split("\n")
-            # Every place the words are, by row and along it.
             hits = []
-            for y, line in enumerate(rows):
-                at = line.find(words)
-                while at >= 0:
-                    hits.append((at, y))
-                    at = line.find(words, at + 1)
+            if painted:
+                # A page may fit several letters in a cell. In this case
+                # measure the offset from the painted run's left edge.
+                for line in (painted_text() or "").splitlines():
+                    fields = line.split("\t", 2)
+                    if len(fields) == 3 and words in fields[2]:
+                        hits.append((float(fields[0]), round(float(fields[1]))))
+            else:
+                for y, line in enumerate(said().split("\n")):
+                    at = line.find(words)
+                    while at >= 0:
+                        hits.append((at, y))
+                        at = line.find(words, at + 1)
             if hits:
                 col, row = hits[which]
                 # Fine clicks reach into a painted button. A console has
@@ -456,6 +481,21 @@ def main():
                     missed.append("other terminal missed " + step[1])
                     return
                 pump(0.05)
+        elif kind == "until-file":
+            # A hidden program can report a resize before the window redraws.
+            deadline = time.monotonic() + 10
+            while alive[0]:
+                try:
+                    with open(step[1], encoding="utf-8") as f:
+                        contents = f.read()
+                except FileNotFoundError:
+                    contents = ""
+                if step[2] in contents:
+                    break
+                if time.monotonic() >= deadline:
+                    missed.append(f"{step[1]} missing {step[2]!r} in {contents!r}")
+                    return
+                pump(0.05)
         elif kind in ("until", "gone"):
             deadline = time.time() + (step[2] if len(step) > 2 else 20)
             while (step[1] in said()) == (kind == "gone") and alive[0]:
@@ -465,10 +505,10 @@ def main():
                 pump(0.05)
             # The frame that says it is on its way to the terminal as well.
             pump(0.1)
-        elif kind == "settled":
+        elif kind in ("settled", "gone-painted"):
             deadline = time.time() + (step[2] if len(step) > 2 else 20)
             while alive[0]:
-                still = settling()
+                still = settling() if kind == "settled" else painted_text()
                 if still is not None and step[1] not in still:
                     break
                 if time.time() > deadline or not TEXT:
@@ -541,7 +581,7 @@ def main():
             # it took more than the 0.4 s pumped, and an "until" for words already on the
             # screen passed on the old frame: a shot then had the old size, and "bytes" none.
             frames = screen.frames
-            cols, screen_rows = step[1], step[2]
+            cols, screen_rows = columns(step[1]), step[2]
             # CellBackend invalidates the screen on resize.
             stream.clear()
             set_size(cols, screen_rows)

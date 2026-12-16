@@ -28,10 +28,13 @@ pub struct Settings {
     /// `terminal` for the terminal's own line, which is what a row is everywhere else.
     pub row_height: Option<String>,
     /// How large Cellix draws everything, words, icons, code and rows, in per cent of the
-    /// terminal's own size: one of `INTERFACE_SIZES`, 100 unless set. Where Cellix can't lay
+    /// new base size: one of `INTERFACE_SIZES`, 100 unless set. Where Cellix can't lay
     /// out a cell of its own (tmux, the cell tier) it changes nothing, and the terminal's zoom
     /// is the one.
     pub interface_size: Option<u16>,
+    pub interface_base: Option<u16>,
+    pub font_family: Option<String>,
+    pub font_size: Option<u16>,
     /// Where the side pane stands beside the file: `right` (the default) or `left`, where it
     /// comes first, before the sidebar, for someone used to the chat on the left.
     pub side_pane: Option<String>,
@@ -199,7 +202,7 @@ pub fn side_pane_name(setting: Option<&str>) -> &'static str {
 
 /// The sizes Settings' Interface size offers, in per cent of the terminal's: steps a browser
 /// and VS Code also take, from a little smaller to twice as large.
-pub const INTERFACE_SIZES: [u16; 7] = [80, 90, 100, 110, 125, 150, 200];
+pub use cellix_render::typeface::INTERFACE_SIZES;
 
 /// The size an `interface_size` setting asks for, as the nearest of `INTERFACE_SIZES`:
 /// 100 unless set.
@@ -251,6 +254,9 @@ impl Settings {
         self.cursor_blink = other.cursor_blink.or(self.cursor_blink.take());
         self.row_height = other.row_height.or(self.row_height.take());
         self.interface_size = other.interface_size.or(self.interface_size.take());
+        self.interface_base = other.interface_base.or(self.interface_base);
+        self.font_family = other.font_family.or(self.font_family.take());
+        self.font_size = other.font_size.or(self.font_size);
         self.side_pane = other.side_pane.or(self.side_pane.take());
         self.minimap = other.minimap.or(self.minimap.take());
         self.inlay_hints = other.inlay_hints.or(self.inlay_hints.take());
@@ -285,6 +291,10 @@ impl Settings {
         self.vscode_imported = other.vscode_imported.or(self.vscode_imported.take());
     }
 
+    pub fn code_font(&self) -> cellix_render::CodeFont {
+        cellix_render::CodeFont::new(self.font_family.as_deref(), self.font_size)
+    }
+
     /// The words the user has said are right.
     pub fn words_file() -> Option<PathBuf> {
         if cfg!(test) {
@@ -316,6 +326,9 @@ impl Settings {
     ) -> std::io::Result<()> {
         crate::integrations::with_settings_lock(file, || {
             let mut settings = crate::integrations::read_settings(file)?;
+            if key == "interface_size" {
+                settings.insert("interface_base".into(), 110.into());
+            }
             settings.insert(key.to_string(), value);
             crate::integrations::write_settings_raw(file, &settings)
         })
@@ -331,7 +344,29 @@ impl Settings {
     /// The same, with the user's own file at `user`, if there's one.
     pub(crate) fn load_with(user: Option<&Path>, root: &Path) -> Self {
         let mut settings = Self::default();
-        if let Some(found) = user.and_then(read) {
+        if let Some(path) = user
+            && let Some(mut found) = read(path)
+        {
+            if found.interface_base.is_none()
+                && let Some(old) = found.interface_size
+            {
+                // A concurrent client may already have converted or changed it.
+                // Keep the conversion in memory even in a read-only home.
+                let convert = cellix_render::typeface::from_legacy_percent;
+                found.interface_size = Some(convert(old));
+                found.interface_base = Some(110);
+                let _ = crate::integrations::with_settings_lock(path, || {
+                    let mut data = crate::integrations::read_settings(path)?;
+                    if !data.contains_key("interface_base")
+                        && data.get("interface_size").and_then(|v| v.as_u64()) == Some(old.into())
+                    {
+                        data.insert("interface_base".into(), 110.into());
+                        data.insert("interface_size".into(), convert(old).into());
+                        crate::integrations::write_settings_raw(path, &data)?;
+                    }
+                    Ok(())
+                });
+            }
             settings.merge(found);
         }
         if let Some(found) = read(&root.join(".cellix/settings.json")) {

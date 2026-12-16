@@ -4611,6 +4611,19 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };
+        // The two Timeline readers finish independently. Freezing the
+        // reference on “Reading…” can leave the server permanently ahead
+        // of it. Compare the full grids once the local git lookup returns.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            local.poll();
+            let text = drawn(&local).text();
+            if text.contains("Not committed yet") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "local Timeline: {text}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         same(&mut local, &mut remote, "opening the file");
         for spaces in [&mut local, &mut remote] {
             key(spaces, Key::Down, Mods::default());

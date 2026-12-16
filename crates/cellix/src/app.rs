@@ -9079,8 +9079,13 @@ impl App {
             return;
         }
         if self.nothing_over()
-            && let Some(cmd @ (Command::NextLayout | Command::PreviousLayout)) =
-                self.workflow.keys.command(key)
+            && let Some(
+                cmd @ (Command::NextLayout
+                | Command::PreviousLayout
+                | Command::ZoomIn
+                | Command::ZoomOut
+                | Command::ResetZoom),
+            ) = self.workflow.keys.command(key)
         {
             self.run(cmd);
             return;
@@ -11034,6 +11039,22 @@ impl App {
                     self.say(format!("Could not open: {e}"));
                 }
             }
+            Some(Item::FontFamily(name)) => {
+                self.settings.font_family = Some(name.clone());
+                self.view.font_change = Some(self.settings.code_font());
+                let note = store("font_family", name.into());
+                if !note.is_empty() {
+                    self.say(note);
+                }
+            }
+            Some(Item::FontSize(_, pt)) => {
+                self.settings.font_size = Some(pt);
+                self.view.font_change = Some(self.settings.code_font());
+                let note = store("font_size", pt.into());
+                if !note.is_empty() {
+                    self.say(note);
+                }
+            }
             Some(Item::SavedLayout(_, i)) => self.select_layout(i),
             Some(Item::Command(_, command)) => {
                 self.commands_used.retain(|used| *used != command);
@@ -12396,7 +12417,11 @@ impl App {
             Command::ManageProjectHarness => self.open_manage_page(),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom(command),
             Command::LargerInterface | Command::SmallerInterface | Command::ResetInterfaceSize => {
-                self.step_interface_size(command)
+                if self.view.desktop {
+                    self.view.open_settings = true;
+                } else {
+                    self.step_interface_size(command)
+                }
             }
             // Every page, as the reading width is, and kept for the next time.
             Command::TogglePageLineNumbers => {
@@ -12777,6 +12802,24 @@ impl App {
         }
     }
 
+    /// Rows occupied by the pane under the editor, including its tabs.
+    fn stacked_rows(&self, height: u16) -> u16 {
+        // A conversation needs its tab, five rows for a permission card,
+        // and four for Stop and the composer. Leave that space before the
+        // first request so the transcript doesn't jump when it arrives.
+        let least = if self.dock.session().is_some_and(|s| s.acp.is_some()) {
+            10 + self.card_gap()
+        } else {
+            STACK_LEAST
+        };
+        let room = height.saturating_sub(STACK_LEAST);
+        self.dock
+            .height
+            .unwrap_or(height * STACK_SHARE / 100)
+            .max(least)
+            .min(room)
+    }
+
     /// The side pane's rectangle, title row included.
     fn dock_area(&self) -> Option<Rect> {
         if self.agents_layout() {
@@ -12803,8 +12846,7 @@ impl App {
             _ => {}
         }
         if self.dock_under() {
-            let rows = self.dock.height.unwrap_or(height * STACK_SHARE / 100);
-            let rows = rows.clamp(STACK_LEAST, height - STACK_LEAST);
+            let rows = self.stacked_rows(height);
             let room = self.view.size.0.saturating_sub(left);
             return Some(Rect::new(left, height - rows, room, rows));
         }
@@ -15050,10 +15092,53 @@ impl App {
         self.view.overlay = Overlay::Palette(picker.palette());
     }
 
+    fn program_zoom(&self) -> u16 {
+        if self.view.measure.in_cells() {
+            return crate::zoom::NORMAL;
+        }
+        self.editors
+            .get(self.active())
+            .filter(|e| e.pdf.is_none())
+            .map_or(self.view.program_zoom, Editor::zoom_shown)
+    }
+
+    fn program_size((cols, rows): (u16, u16), zoom: u16) -> (u16, u16) {
+        let fit =
+            |n: u16| (u32::from(n) * 100 / u32::from(zoom)).clamp(1, u32::from(u16::MAX)) as u16;
+        (fit(cols), fit(rows))
+    }
+
+    fn draw_program(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        session: &Session,
+        keys: bool,
+        ground: cellix_render::Rgb,
+    ) {
+        let zoom = self.program_zoom();
+        let theme = &self.view.theme;
+        if zoom == crate::zoom::NORMAL || area.w == 0 || area.h == 0 {
+            session.draw_on(grid, area, theme, (keys, ground));
+            return;
+        }
+        let (w, h) = Self::program_size((area.w, area.h), zoom);
+        let style = Style {
+            bg: ground,
+            ..theme.text
+        };
+        grid.fill(area, style);
+        let mut source = Grid::new(w, h, style);
+        session.draw_on(&mut source, Rect::new(0, 0, w, h), theme, (keys, ground));
+        crate::zoom::program(grid, &source, area, zoom, &*self.view.measure, ground);
+    }
+
     /// Pixels in a cell, for programs that draw pictures.
     fn cell_size(&self) -> CellPixels {
         let cell = self.view.measure.cell_pixels().unwrap_or_default();
-        (cell.0 as u16, cell.1 as u16)
+        let zoom = u32::from(self.program_zoom());
+        let px = |n: u32| ((n * zoom + 50) / 100).min(u32::from(u16::MAX)) as u16;
+        (px(cell.0), px(cell.1))
     }
 
     /// The columns and rows a program in the pane has. With pictures the sheet's edge
@@ -15065,7 +15150,10 @@ impl App {
         // window's right it is from the corner.
         let edge = screen.right() >= self.view.size.0 || self.pane_on_left();
         let air = u16::from(!self.view.measure.in_cells() && edge);
-        Some((screen.w.saturating_sub(air).max(1), screen.h))
+        Some(Self::program_size(
+            (screen.w.saturating_sub(air).max(1), screen.h),
+            self.program_zoom(),
+        ))
     }
 
     /// Keeps each session as big as the pane it's in.
@@ -15077,6 +15165,7 @@ impl App {
         if let (Some(screen), Some(size)) = (self.dock_screen(), self.session_size()) {
             let cell = self.cell_size();
             // A helper with no tab has the size peek gives it, not the pane's.
+            let zoom = self.program_zoom();
             let groups = self.group_rects();
             let air = !self.view.measure.in_cells();
             let agents = self.agents_layout();
@@ -15089,12 +15178,17 @@ impl App {
                     .map_or(size, |at| {
                         let r = &groups[at].1;
                         if agents {
-                            return (inside[at].w.max(1), inside[at].h);
+                            return Self::program_size((inside[at].w.max(1), inside[at].h), zoom);
                         }
-                        (
-                            r.w.saturating_sub(1 + u16::from(air && r.right() >= self.view.size.0))
+                        Self::program_size(
+                            (
+                                r.w.saturating_sub(
+                                    1 + u16::from(air && r.right() >= self.view.size.0),
+                                )
                                 .max(1),
-                            r.h.saturating_sub(1),
+                                r.h.saturating_sub(1),
+                            ),
+                            zoom,
                         )
                     });
                 session.resize(actual, cell);
@@ -15614,12 +15708,7 @@ impl App {
         match mouse.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let up = mouse.kind == MouseKind::ScrollUp;
-                let spot = self.session_spot(x, y);
-                let screen = self.dock_screen().unwrap_or_default();
-                let fine = (
-                    (mouse.fine_x - f32::from(screen.x)).max(0.0),
-                    (mouse.fine_y - f32::from(screen.y)).max(0.0),
-                );
+                let (spot, fine) = self.dock_pointer(mouse);
                 let dragging = self.view.drag == Drag::Session;
                 if let Some(session) = self.dock.session_mut() {
                     session.wheel(up, spot, fine);
@@ -15630,9 +15719,11 @@ impl App {
                     }
                 }
             }
-            MouseKind::Left if mouse.mods.ctrl => self.open_session_path(x, y),
+            MouseKind::Left if mouse.mods.ctrl => {
+                self.open_session_path(self.dock_pointer(mouse).0)
+            }
             MouseKind::Right => {
-                let spot = self.session_spot(x, y);
+                let spot = self.dock_pointer(mouse).0;
                 if let Some(index) = self.dock.active {
                     self.session_link_menu(index, spot, (x, y));
                 }
@@ -16248,8 +16339,7 @@ impl App {
 
     /// Opens what a Ctrl+click in a session is on: a web address opens as a link does, another
     /// live agent's name looks at that agent, and a `file:line` opens it.
-    fn open_session_path(&mut self, x: u16, y: u16) {
-        let spot = self.session_spot(x, y);
+    fn open_session_path(&mut self, spot: (u16, u16)) {
         if let Some(address) = self.dock.session().and_then(|s| s.link_at(spot)) {
             self.open_page(address);
             return;
@@ -16294,21 +16384,44 @@ impl App {
         self.open_file_at(&path, line);
     }
 
+    /// Map the pointer back through the same scaling used by draw_program.
+    /// Keep the fraction for pixel mouse reports and clamp the blank strip
+    /// after the last complete program column or row.
+    fn program_pointer(
+        &self,
+        screen: Rect,
+        size: (u16, u16),
+        (x, y): (f32, f32),
+    ) -> ((u16, u16), (f32, f32)) {
+        let scale = 100.0 / f32::from(self.program_zoom());
+        let local = |v: f32, origin: u16, cells: u16| {
+            ((v - f32::from(origin)) * scale).clamp(0.0, f32::from(cells.max(1)).next_down())
+        };
+        let fine = (local(x, screen.x, size.0), local(y, screen.y, size.1));
+        ((fine.0 as u16, fine.1 as u16), fine)
+    }
+
+    fn dock_pointer(&self, mouse: MouseEvent) -> ((u16, u16), (f32, f32)) {
+        let screen = self.dock_screen().unwrap_or_default();
+        let size = self
+            .dock
+            .session()
+            .map_or((screen.w, screen.h), Session::size);
+        self.program_pointer(screen, size, (mouse.fine_x, mouse.fine_y))
+    }
+
     fn session_spot(&self, x: u16, y: u16) -> (u16, u16) {
         let screen = self.dock_screen().unwrap_or_default();
-        (
-            x.saturating_sub(screen.x).min(screen.w.saturating_sub(1)),
-            y.saturating_sub(screen.y).min(screen.h.saturating_sub(1)),
-        )
+        let size = self
+            .dock
+            .session()
+            .map_or((screen.w, screen.h), Session::size);
+        self.program_pointer(screen, size, (f32::from(x) + 0.5, f32::from(y) + 0.5))
+            .0
     }
 
     fn dock_session_mouse(&mut self, mouse: MouseEvent) {
-        let spot = self.session_spot(mouse.x, mouse.y);
-        let screen = self.dock_screen().unwrap_or_default();
-        let fine = (
-            (mouse.fine_x - f32::from(screen.x)).max(0.0),
-            (mouse.fine_y - f32::from(screen.y)).max(0.0),
-        );
+        let (spot, fine) = self.dock_pointer(mouse);
         let copied = self
             .dock
             .session_mut()
@@ -16550,7 +16663,13 @@ impl App {
             }
             Some(session) => {
                 let from = grid.painted_so_far();
-                session.draw(grid, screen, theme, self.has_keys(self.dock.active));
+                self.draw_program(
+                    grid,
+                    screen,
+                    session,
+                    self.has_keys(self.dock.active),
+                    theme.sidebar.bg,
+                );
                 self.inset_program(grid, screen, from);
                 self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
@@ -22894,6 +23013,27 @@ impl App {
                 self.view.row_height_change = Some(crate::settings::row_height_times(Some(name)));
                 note = store("row_height", name.into());
             }
+            Control::DesktopSettings => self.view.open_settings = true,
+            Control::FontFamily => {
+                let families = cellix_render::typeface::families();
+                let font = self.settings.code_font();
+                let picked = families
+                    .iter()
+                    .position(|name| name == font.resolved())
+                    .unwrap_or_default();
+                let items = families.iter().cloned().map(Item::FontFamily).collect();
+                let mut picker = Palette::asking(items, "Choose a monospace font");
+                picker.move_by(picked as isize);
+                self.view.overlay = Overlay::Palette(picker);
+            }
+            Control::FontSize => {
+                let items = (10..=32)
+                    .map(|pt| Item::FontSize(format!("{pt} pt"), pt))
+                    .collect();
+                let mut picker = Palette::asking(items, "Font size in points");
+                picker.move_by((self.settings.code_font().points - 10) as isize);
+                self.view.overlay = Overlay::Palette(picker);
+            }
             Control::InterfaceSize(size) => {
                 note = self.set_interface_size(size);
             }
@@ -23264,7 +23404,15 @@ impl App {
         self.view.interface_size_change.take()
     }
 
+    pub fn take_font_change(&mut self) -> Option<cellix_render::CodeFont> {
+        self.view.font_change.take()
+    }
+
     /// The new smooth scrolling setting, once, for the terminal loop to act on.
+    pub fn take_desktop_settings(&mut self) -> bool {
+        std::mem::take(&mut self.view.open_settings)
+    }
+
     pub fn take_smooth_change(&mut self) -> Option<bool> {
         self.view.smooth_change.take()
     }
@@ -24311,6 +24459,7 @@ impl App {
             let values = Values {
                 theme: &chosen,
                 row_height: crate::settings::row_height_name(self.settings.row_height.as_deref()),
+                font: self.settings.code_font(),
                 interface_size: crate::settings::interface_size_percent(
                     self.settings.interface_size,
                 ),
@@ -25368,8 +25517,7 @@ impl App {
                 // Where the pane will stand: under the file and across where it stands now.
                 let left = self.main_left();
                 let height = self.view.size.1.saturating_sub(1);
-                let rows = self.dock.height.unwrap_or(height * STACK_SHARE / 100);
-                let rows = rows.clamp(STACK_LEAST, height.saturating_sub(STACK_LEAST));
+                let rows = self.stacked_rows(height);
                 let zone = Rect::new(left, height - rows, self.view.size.0 - left, rows);
                 self.drop_zone(grid, zone);
             }
@@ -45383,6 +45531,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let pixel = app.add_view_sized((170, 70));
         app.with_view(pixel, |app| {
             app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+            assert!(app.settings_page.is_none());
+            app.run(Command::OpenSettings);
             assert!(visible(app, Command::ShowBrowser));
             assert!(visible(app, Command::ZoomIn));
             assert!(settings_spot(app, Control::InterfaceSize(125)).is_some());
@@ -45393,6 +45543,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.with_view(desktop, |app| {
             app.view.native_browser = true;
             app.use_desktop("dark".into());
+            assert!(app.settings_page.is_none());
+            app.run(Command::OpenSettings);
+            app.settings_page.as_mut().unwrap().section =
+                crate::settings_page::Section::Integrations;
             assert!(visible(app, Command::ShowBrowser));
             assert!(!visible(app, Command::OpenWorkspace));
             assert!(screen(app).text().contains("Built into Desktop"));
@@ -53734,7 +53888,8 @@ while True:
         app.run(Command::Layout(0));
         app.run(Command::OpenSettings);
         let text = screen(&app).text();
-        assert!(text.contains("Row height"), "{text}");
+        assert!(text.contains("Desktop Settings"), "{text}");
+        assert!(!text.contains("Row height"), "{text}");
         assert!(!text.contains("Follow terminal"));
         let page = app.settings_page.as_ref().unwrap();
         assert!(
@@ -53886,6 +54041,8 @@ while True:
     #[test]
     fn a_row_of_choices_is_one_track_that_shows_the_pointer() {
         let (_dir, mut app) = project();
+        // Keep Side pane and the new font controls on screen together.
+        app.handle(Event::Resize(120, 50));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         app.run(Command::OpenSettings);
         let area = app.sheet_area();

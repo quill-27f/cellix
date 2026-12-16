@@ -5,9 +5,40 @@
 
 use super::*;
 
+/// The active view's choices live in App.settings for the duration of a
+/// draw or input. Only these keys move when a different client takes a turn.
+#[derive(Default)]
+struct Appearance {
+    theme: Option<String>,
+    family: Option<String>,
+    points: Option<u16>,
+    size: Option<u16>,
+    row: Option<String>,
+    motion: Option<bool>,
+    smooth: Option<bool>,
+    page: Option<SettingsPage>,
+}
+
+impl Appearance {
+    fn swap(&mut self, settings: &mut crate::settings::Settings, page: &mut Option<SettingsPage>) {
+        use std::mem::swap;
+        swap(&mut self.theme, &mut settings.theme);
+        swap(&mut self.family, &mut settings.font_family);
+        swap(&mut self.points, &mut settings.font_size);
+        swap(&mut self.size, &mut settings.interface_size);
+        swap(&mut self.row, &mut settings.row_height);
+        swap(&mut self.motion, &mut settings.motion);
+        swap(&mut self.smooth, &mut settings.smooth_scroll);
+        swap(&mut self.page, page);
+    }
+}
+
 /// One window's own state. The `App` holds the view it draws and handles for in `App::view`.
 pub struct View {
     // The display.
+    appearance: Appearance,
+    pub(super) open_settings: bool,
+    pub(super) program_zoom: u16,
     pub(super) size: (u16, u16),
     pub(super) measure: Rc<dyn Measure>,
     pub(super) theme: Theme,
@@ -166,6 +197,7 @@ pub struct View {
     /// tall, for the terminal's loop to act on.
     pub(super) row_height_change: Option<f32>,
     /// An Interface size chosen, in per cent, for the terminal loop to lay everything out at.
+    pub(super) font_change: Option<cellix_render::CodeFont>,
     pub(super) interface_size_change: Option<u16>,
     /// Why a pane should come forward, for the mod.
     pub(super) attention: Option<&'static str>,
@@ -209,6 +241,9 @@ impl View {
             theme,
             terminal_look: (None, None),
             desktop: false,
+            appearance: Default::default(),
+            open_settings: false,
+            program_zoom: crate::zoom::NORMAL,
             over_ssh: !cfg!(test) && crate::pane::over_ssh(),
             wheel_lines: WHEEL_LINES,
             compact_width: COMPACT_WIDTH,
@@ -272,6 +307,7 @@ impl View {
             smooth_change: None,
             motion_change: None,
             row_height_change: None,
+            font_change: None,
             interface_size_change: None,
             attention: None,
             outgoing_prompt: None,
@@ -360,6 +396,8 @@ impl App {
         self.views.next += 1;
         let mut view = View::new(size, self.view.theme);
         view.measure = self.view.measure.clone();
+        let mut settings = self.settings.clone();
+        view.appearance.swap(&mut settings, &mut None);
         view.focus = self.view.focus;
         view.show_sidebar = self.view.show_sidebar;
         view.sidebar_view = self.view.sidebar_view;
@@ -433,6 +471,9 @@ impl App {
 
     /// What the shared state holds of the view leaving `App::view`.
     fn leave_view(&mut self) {
+        self.view
+            .appearance
+            .swap(&mut self.settings, &mut self.settings_page);
         self.view.dock_open = self.dock.open;
         self.view.dock_focused = self.dock.focused;
     }
@@ -440,6 +481,9 @@ impl App {
     /// The shared state put as the view coming into `App::view` sees it: the pane shown or
     /// hidden, laid out at its width, measured by its fonts, in its theme.
     fn enter_view(&mut self) {
+        self.view
+            .appearance
+            .swap(&mut self.settings, &mut self.settings_page);
         // Another window may have closed the split this one had the keys in.
         self.view.focus = self.view.focus.min(self.panes.len().saturating_sub(1));
         self.update_settings_client();
@@ -533,6 +577,8 @@ impl App {
                 motion: app.view.motion_change.take(),
                 rows_tall: app.take_row_height_change(),
                 interface_size: app.take_interface_size_change(),
+                font: app.take_font_change(),
+                open_settings: std::mem::take(&mut app.view.open_settings).then_some(true),
             },
             attention: app.take_attention(),
         })
@@ -542,6 +588,19 @@ impl App {
     /// workspace is now.
     pub fn add_view(&mut self, display: &cellix_wire::Display) -> ViewId {
         let id = self.add_view_sized((display.cols, display.rows));
+        // A terminal opens on the machine that runs its workspace. Read its
+        // preferences at attach, even if the last active view was Desktop.
+        if display.tier != cellix_wire::Tier::Desktop {
+            let mut local =
+                Settings::load_with(self.settings_file.as_deref(), self.workspace.root());
+            self.with_view(id, |app| {
+                let mut appearance = Appearance::default();
+                appearance.swap(&mut local, &mut None);
+                appearance.swap(&mut app.settings, &mut None);
+                app.settings.motion = display.motion.or(app.settings.motion);
+                app.settings.smooth_scroll = display.smooth.or(app.settings.smooth_scroll);
+            });
+        }
         self.set_display(id, display);
         id
     }
@@ -562,6 +621,7 @@ impl App {
             m.in_cells() == measure.in_cells()
                 && m.cell_pixels() == measure.cell_pixels()
                 && m.row_air() == measure.row_air()
+                && m.code_family() == measure.code_family()
         };
         let measure = std::iter::once(&self.view.measure)
             .chain(self.views.parked.iter().map(|(_, v)| &v.measure))
@@ -576,6 +636,26 @@ impl App {
         self.view.desktop = display.tier == cellix_wire::Tier::Desktop;
         self.update_settings_client();
         self.view.chosen_theme = display.theme.clone();
+        if let Some(font) = &display.font {
+            self.settings.font_family = Some(font.family.clone());
+            self.settings.font_size = Some(font.points);
+            self.settings.interface_size = Some(display.interface_size);
+        }
+        if self.view.desktop {
+            self.settings.theme = display.theme.clone();
+            self.settings.smooth_scroll = Some(display.smooth.unwrap_or(true));
+            self.settings.motion = Some(display.motion.unwrap_or(true));
+            self.settings.row_height = Some(
+                if display.rows_tall < 1.1 {
+                    "terminal"
+                } else if display.rows_tall < 1.3 {
+                    "comfortable"
+                } else {
+                    "airy"
+                }
+                .into(),
+            );
+        }
         self.view.terminal_look = (
             display.light,
             display.background.map(|rgb| (rgb.0, rgb.1, rgb.2)),
@@ -804,8 +884,17 @@ pub(crate) fn measure_for(display: &cellix_wire::Display) -> Rc<dyn Measure> {
             };
             let type_row = (f32::from(row) / tall).round() as usize;
             Rc::new(
-                cellix_render::FontMeasure::new(usize::from(width), usize::from(row))
-                    .with_type_row(type_row.max(1)),
+                cellix_render::FontMeasure::for_family(
+                    usize::from(width),
+                    usize::from(row),
+                    display
+                        .font
+                        .as_ref()
+                        .map_or(cellix_render::typeface::DEFAULT_FAMILY, |f| {
+                            f.family.as_str()
+                        }),
+                )
+                .with_type_row(type_row.max(1)),
             )
         }
         _ => Rc::new(CellMeasure),

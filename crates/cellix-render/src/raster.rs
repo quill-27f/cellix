@@ -50,6 +50,7 @@ struct TextKey {
 
 /// A line of interface text, drawn once and blended wherever it's used.
 struct TextMask {
+    padding: usize,
     width: usize,
     height: usize,
     alpha: Vec<u8>,
@@ -132,28 +133,20 @@ impl Fallback for WiderFallback {
     }
 }
 
-fn system_fonts() -> fontdb::Database {
-    let mut db = fontdb::Database::new();
-    db.load_system_fonts();
-    db
-}
-
-/// The fonts text is drawn with: the ones in the binary, and behind them whatever the
-/// machine has, for the scripts those don't hold and for emoji in the machine's own style.
-fn drawing_fonts() -> FontSystem {
+/// Keep the bundled faces ahead of other fallbacks, including for private-use
+/// icons. The same chosen family is used when measuring on the server.
+fn drawing_fonts(family: &str) -> FontSystem {
+    let mut db = crate::typeface::bundled().clone();
+    for face in crate::typeface::installed().faces() {
+        db.push_face_info(face.clone());
+    }
+    db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(EMOJI)));
+    db.set_monospace_family(crate::typeface::resolve(family));
     let mut fonts = FontSystem::new_with_locale_and_db_and_fallback(
         "en-US".to_string(),
-        system_fonts(),
+        db,
         WiderFallback(PlatformFallback),
     );
-    let db = fonts.db_mut();
-    db.load_font_data(INTER.to_vec());
-    db.load_font_data(INTER_ITALIC.to_vec());
-    db.load_font_data(MONO.to_vec());
-    db.load_font_data(MONO_ITALIC.to_vec());
-    db.load_font_data(EMOJI.to_vec());
-    db.set_monospace_family("JetBrains Mono");
-    db.set_sans_serif_family("Inter Variable");
     if EMOJI_FONT.get().is_none() {
         let found = find_emoji_font(&mut fonts);
         EMOJI_FONT.get_or_init(|| found);
@@ -255,7 +248,7 @@ fn find_emoji_font(fonts: &mut FontSystem) -> Option<(String, fontdb::Source)> {
 /// caret after an emoji stands in the wrong place.
 pub(crate) fn emoji_font() -> Option<&'static (String, fontdb::Source)> {
     if EMOJI_FONT.get().is_none() {
-        drop(drawing_fonts());
+        drop(drawing_fonts(crate::typeface::DEFAULT_FAMILY));
     }
     EMOJI_FONT.get().and_then(Option::as_ref)
 }
@@ -272,8 +265,6 @@ const MAX_TEXT_MASKS: usize = 4096;
 
 pub(crate) const INTER: &[u8] = include_bytes!("../fonts/InterVariable.ttf");
 pub(crate) const INTER_ITALIC: &[u8] = include_bytes!("../fonts/InterVariable-Italic.ttf");
-pub(crate) const MONO: &[u8] = include_bytes!("../fonts/JetBrainsMonoVariable.ttf");
-pub(crate) const MONO_ITALIC: &[u8] = include_bytes!("../fonts/JetBrainsMonoVariable-Italic.ttf");
 /// Twemoji, for emoji on a machine with no emoji font of its own.
 pub(crate) const EMOJI: &[u8] = include_bytes!("../fonts/TwemojiMozilla.ttf");
 
@@ -351,10 +342,14 @@ impl SoftwareRasterizer {
     /// The fonts ship in the binary, because pixels are drawn on the remote host over SSH
     /// and servers rarely have any. Returns None only when the cell size is unknown.
     pub fn new(cell_width: usize, cell_height: usize) -> Option<Self> {
+        Self::for_family(cell_width, cell_height, crate::typeface::DEFAULT_FAMILY)
+    }
+
+    pub fn for_family(cell_width: usize, cell_height: usize, family: &str) -> Option<Self> {
         if cell_width == 0 || cell_height == 0 {
             return None;
         }
-        let mut fonts = drawing_fonts();
+        let mut fonts = drawing_fonts(family);
         let metrics = fit_font(&mut fonts, cell_width, cell_height)?;
         let emoji = emoji_font().map(|(family, _)| family.clone());
         Some(Self {
@@ -464,7 +459,11 @@ impl SoftwareRasterizer {
 
     /// A line of painted text, tall enough for its size.
     fn text_mask(&mut self, text: &str, font: Font) -> Rc<TextMask> {
-        self.text_mask_with_padding(text, font, 0)
+        // A patched terminal icon can have ink on either side of its
+        // advance. Keep that ink without moving the next column or row.
+        let private = |c: char| matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}');
+        let extra = font.mono && (text.starts_with(private) || text.ends_with(private));
+        self.text_mask_with_padding(text, font, if extra { self.cell.0 } else { 0 })
     }
 
     /// Let an initial's overhang extend beyond the font's advance so its full ink can be measured.
@@ -538,6 +537,7 @@ impl SoftwareRasterizer {
         });
         let ink = ink_rows(&alpha, width);
         let mask = Rc::new(TextMask {
+            padding,
             width,
             height,
             alpha,
@@ -641,10 +641,11 @@ impl SoftwareRasterizer {
             } => {
                 let mask = self.text_mask(text, *font);
                 let mut left = scale(*x, cw).round() as i32;
+                let advance = mask.width - 2 * mask.padding;
                 if *align_right {
-                    left -= mask.width as i32;
+                    left -= advance as i32;
                 } else if *centred {
-                    left -= mask.width as i32 / 2;
+                    left -= advance as i32 / 2;
                 }
                 // Tall text stays centred on its row, and a button's words with their font's
                 // span in its middle (`SPAN`): the span's last row is a whole pixel, so it
@@ -659,14 +660,20 @@ impl SoftwareRasterizer {
                     None => scale(*y, ch).round() as i32 - lift,
                 };
                 let limit = scale(*max_width, cw).max(0.0) as usize;
-                target.blit(&mask, left, top, limit, *color);
+                target.blit(
+                    &mask,
+                    left - mask.padding as i32,
+                    top,
+                    limit + mask.padding,
+                    *color,
+                );
                 if *underline {
                     let thickness = (th / 24.0).ceil().max(1.0);
                     let shape = Shape {
                         x: left as f32,
                         // Under the words, which stand in the middle of the row.
                         y: scale(*y, ch) + (ch - th) / 2.0 + th * 0.78,
-                        w: mask.width.saturating_sub(2).min(limit) as f32,
+                        w: advance.saturating_sub(2).min(limit) as f32,
                         h: thickness,
                         radius: 0.0,
                     };
@@ -1640,7 +1647,7 @@ mod tests {
     #[test]
     fn han_characters_are_drawn_in_the_cells() {
         let Some(mut r) = rasterizer() else { return };
-        let fonts = system_fonts();
+        let fonts = crate::typeface::installed();
         let has_han = fonts.faces().any(|face| {
             let name = &face.families[0].0;
             CJK_FONTS.iter().any(|font| font == name)
@@ -1665,6 +1672,50 @@ mod tests {
             lit(&image, 2, 10) > 10,
             "the next cell's colour didn't cover it"
         );
+    }
+
+    #[test]
+    fn terminal_nerd_symbols_draw_distinct_ink_and_reuse_the_masks() {
+        let mut raster = SoftwareRasterizer::new(19, 56).unwrap().with_type_row(40);
+        let mut grid = Grid::new(5, 1, style());
+        grid.put_str(0, 0, "\u{e0b0} \u{e7a8} M", style(), 5);
+        let image = raster.row(&grid, 0);
+        let ink = |column| {
+            image
+                .rgb
+                .as_chunks::<{ 5 * 19 * 3 }>()
+                .0
+                .iter()
+                .flat_map(|row| &row[column * 19 * 3..(column + 1) * 19 * 3])
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        assert!(lit(&image, 0, 19) > 20 && lit(&image, 2, 19) > 20);
+        assert_ne!(
+            ink(0usize),
+            ink(2usize),
+            "both symbols drew the same missing glyph"
+        );
+        let count = raster.masks.len();
+        assert!(count >= 3);
+        assert_eq!(image.rgb, raster.row(&grid, 0).rgb);
+        assert_eq!(raster.masks.len(), count);
+    }
+
+    #[test]
+    fn zoomed_terminal_icons_keep_their_overhang() {
+        let mut raster = SoftwareRasterizer::new(19, 56).unwrap().with_type_row(40);
+        let font = Font {
+            mono: true,
+            size: 124,
+            ..Font::default()
+        };
+        for glyph in ["\u{e0b0}", "\u{e7a8}"] {
+            let padded = raster.text_mask_with_padding(glyph, font, 40);
+            let regular = raster.text_mask(glyph, font);
+            let sum = |mask: &TextMask| mask.alpha.iter().map(|a| u64::from(*a)).sum::<u64>();
+            assert_eq!(sum(&regular), sum(&padded), "{glyph}");
+        }
     }
 
     #[test]
@@ -2242,12 +2293,8 @@ mod tests {
     /// comment being written.
     #[test]
     fn the_emoji_font_in_the_binary_draws_in_colour_by_itself() {
-        let mut db = fontdb::Database::new();
-        for data in [INTER, INTER_ITALIC, MONO, MONO_ITALIC, EMOJI] {
-            db.load_font_data(data.to_vec());
-        }
-        db.set_monospace_family("JetBrains Mono");
-        db.set_sans_serif_family("Inter Variable");
+        let mut db = crate::typeface::bundled().clone();
+        db.load_font_data(EMOJI.to_vec());
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
         assert!(draws_colour(&mut fonts, BUILT_IN_EMOJI));
         let found = find_emoji_font(&mut fonts).map(|(family, _)| family);

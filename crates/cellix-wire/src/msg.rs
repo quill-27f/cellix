@@ -135,6 +135,12 @@ pub struct Display {
     pub scale: f32,
     /// Settings' Interface size, in percent.
     pub interface_size: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<cellix_render::CodeFont>,
     /// The exact ratio of a row to the terminal's line that the client used for `cell`, not the
     /// nominal Row height setting; 1.0 where rows are the terminal's lines.
     pub rows_tall: f32,
@@ -157,6 +163,9 @@ impl Default for Display {
             cell: None,
             scale: 1.0,
             interface_size: 100,
+            smooth: None,
+            motion: None,
+            font: None,
             rows_tall: 1.0,
             tier: Tier::Cells,
             light: None,
@@ -590,6 +599,11 @@ pub struct DisplayChange {
     pub motion: Option<bool>,
     pub rows_tall: Option<f32>,
     pub interface_size: Option<u16>,
+    /// A press on Desktop Settings in the workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_settings: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<cellix_render::CodeFont>,
 }
 
 /// Server to client.

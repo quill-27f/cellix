@@ -114,6 +114,7 @@ fn golden_bytes() -> Vec<u8> {
     let mut sent = Sent::with_budget(1 << 20, false);
     let setting = ServerMsg::Display(cellix_wire::DisplayChange {
         motion: Some(false),
+        font: Some(Default::default()),
         ..Default::default()
     });
     cellix_wire::write(&mut out, &setting, false).unwrap();

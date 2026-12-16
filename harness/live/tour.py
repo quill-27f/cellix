@@ -764,7 +764,14 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     if os.environ.get("TOUR_LIST"):
         print(name, flush=True)
         return
-    if name in ("54-paper-pdf", "109-problem-ask"):
+    # Even the top of the paper requests drawings in the background.
+    # Seed this scene's isolated home before that first request, including
+    # when only the algorithm or the tracked changes are retaken.
+    if name in ("54-paper-pdf", "109-problem-ask") or (
+        not CELLS and name.startswith(("77-paper-", "78-paper-", "79-paper-",
+                                       "80-paper-drawn", "82-paper-"))
+        and name != "80-paper-drawn-no-latex"
+    ):
         scene_home.seed_tex(package_cache, HOME)
     expect = expect or EXPECT.get(name)
     if CELLS and name == "64-transcript-tab-hover":
@@ -820,16 +827,15 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         "USER": "dev",
         "LOGNAME": "dev",
         "TERM_SIZE": size,
-        # Rows are Cellix's own, 1.4 lines of 36 pixels, as Settings has them until it's told
-        # otherwise. A scene on cells has the terminal's lines. A press here counts in rows
-        # of that height, so Cellix is told not to fit a row's height to the window, as it
-        # does for a person. TOUR_ROW=52 takes scenes with rows fitted, for a window where
-        # 52 is the height that fits (40 rows are 58 lines, and 52 px leaves 8 of them).
+        # At 14 pt and the new 100%, a 17 x 36 terminal cell becomes
+        # 19 x 40. An airy row is 56 px. The terminal still reports its
+        # physical cell, and the script names columns and rows in Cellix.
         **(
             {}
             if "CELLIX_TIER" in extra
             else {
-                "TERM_ROW": os.environ.get("TOUR_ROW", "50"),
+                "TERM_COLUMN": "19",
+                "TERM_ROW": os.environ.get("TOUR_ROW", "56"),
                 "CELLIX_ROW_FIT": "1" if "TOUR_ROW" in os.environ else "0",
             }
         ),
@@ -4305,6 +4311,16 @@ with scene_home.tour_root(binary) as made:
     agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
+    if not CELLS:
+        shoot("font-picker", [*settings, ["click", ["JetBrainsMono"]]], CODE_FILE,
+              size="165x53", expect="JetBrainsMono Nerd Font")
+        shoot("font-points-light", [*settings, ["click", ["14 pt"]]], CODE_FILE,
+              size="165x53", background="eff1f5", expect="18 pt")
+        os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
+        with open(f"{ROOT}/.cellix/settings.json", "w") as f:
+            json.dump({"font_family": "Missing Mono", "font_size": 18}, f)
+        shoot("font-fallback", settings, CODE_FILE, size="185x65", cellix=True,
+              expect="Unavailable here")
     # Interface size: everything Cellix draws a step larger or smaller than the terminal's.
     # Chosen on Appearance, the window is laid out again at once at that size, Settings with
     # it; it's kept for the machine, so it's taken out of the stand-in home after.
@@ -4341,10 +4357,12 @@ with scene_home.tour_root(binary) as made:
     os.makedirs(scale_bin, exist_ok=True)
     with open(f"{scale_bin}/claude", "w") as f:
         f.write("#!/bin/sh\ncat <<'SAMPLE'\n" + "\n".join(CODE.splitlines()[:8])
-                + "\n\nClaude Code (stand-in)\nSAMPLE\nexec sleep 300\n")
+                + "\n\nClaude Code (stand-in)\n"
+                + ("" if CELLS else "\ue0b0 \ue7a8  fn push(&mut self, item: T) -> Result<(), Full>\n")
+                + "SAMPLE\nexec sleep 300\n")
     os.chmod(f"{scale_bin}/claude", 0o755)
-    for percent, window in [(150, "195x68"), (200, "254x76")]:
-        for sheet in ("editor", "settings"):
+    for percent, window in [(100, "160x50"), (150, "195x68"), (200, "254x76")]:
+        for sheet in (("editor", "settings", "zoom") if percent == 100 and not CELLS else ("editor", "settings")):
             os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
             with open(sized, "w") as f:
                 json.dump({"interface_size": percent}, f)
@@ -4352,11 +4370,13 @@ with scene_home.tour_root(binary) as made:
             if sheet == "settings":
                 steps.extend(command("Preferences: Open Settings"))
                 steps.append(["until", "200%"])
+            elif sheet == "zoom":
+                steps.extend([["keys", "\\e[61;5u"], ["until", "110%"]])
             with tempfile.TemporaryDirectory(prefix="cx") as cache:
                 env = {"XDG_CACHE_HOME": cache, "PATH": f"{scale_bin}:{os.environ['PATH']}"}
                 try:
                     shoot(f"scale-three-{sheet}-{percent}", steps, CODE_FILE, size=window,
-                          env=env, cellix=True, expect="stand-in")
+                          env=env, cellix=True, expect="110%" if sheet == "zoom" else "stand-in")
                 finally:
                     subprocess.run(["pkill", "-TERM", "-f", cache])
     # Settings' pages, by their names in the list at its left.
@@ -4767,9 +4787,10 @@ with scene_home.tour_root(binary) as made:
     if os.path.exists(f"{ROOT}/review.md"):
         os.unlink(f"{ROOT}/review.md")
     # The pointer resting on commented words with the pane shut: their comment on a card
-    # under them. The page's words overlap in the screen's text, so the pointer goes by "sum"
-    # of "the weights sum to one", the first the screen says.
-    glance = [["wait", 1.5], ["move", *ON("weights sum" if CELLS else "sum", 1)], ["until", "Open in Comments"], ["wait", 0.6]]
+    # under them. The first "weights" in the page is in the quote. The
+    # proportional label's narrow letters share cells at the new base.
+    quote = ON("weights sum") if CELLS else [["weights", 5, 0, 0, True]]
+    glance = [["wait", 1.5], ["move", *quote], ["until", "Open in Comments"], ["wait", 0.6]]
     shoot("50-comment-glance", glance, NOTE_FILE, size="150x44", cellix=True)
     shoot("50-comment-glance-light", glance, NOTE_FILE, size="150x44", background="eff1f5", cellix=True)
     # A press on the card opens the Comments on that comment.
@@ -5206,7 +5227,10 @@ with scene_home.tour_root(binary) as made:
             shoot(f"{78 + number}-paper-{name}", [["wait", 1.0]],
                   os.path.join(samples, "paper", "results.tex"), **light)
             continue
-        shoot(f"{78 + number}-paper-{name}", to_line(line_of(PAPER, start)), PAPER, **light)
+        steps = to_line(line_of(PAPER, start))
+        if not CELLS and name in ("drawn", "changes"):
+            steps.append(["gone-painted", "Drawing with LaTeX", 60])
+        shoot(f"{78 + number}-paper-{name}", steps, PAPER, **light)
     # With no LaTeX on the PATH the drawings say so under their source, 16 px under its box,
     # where they said "Drawing with LaTeX…" for ever (0.11.0's release check, P4). The note
     # is small proportional words, whose letters the screen's text loses, so a pause.

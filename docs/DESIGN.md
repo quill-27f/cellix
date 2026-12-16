@@ -443,8 +443,8 @@ since one before may be an earlier question's.
 - The placeholder seams from the spike are gone at the screenshot's zoom. The spike
   guessed the cell size and Cellix rasterizes at the exact size, which is the likely
   cause, but this has not been checked at other font sizes.
-- Pixel tiers draw with the first system monospace font, not the terminal's own font,
-  so text changes appearance between tiers. The font should be a setting.
+- Pixel tiers use the code font from Appearance. The cell tier uses the font of
+  the terminal hosting Cellix.
 - A tmux tile stream costs more than direct placement, because each cell is written
   as a placeholder. This has not been measured.
 
@@ -515,8 +515,9 @@ Paint positions are in 64ths of a cell, so they can sit between cells. A row's t
 the paint that touches it, so caching and reuse work as before. Cell text marked `painted`
 is skipped on pixel tiers and kept for the cell tier and tests.
 
-Fonts are embedded (Inter, JetBrains Mono, and Twemoji for emoji), because pixels are drawn
-on the remote host over SSH and servers rarely have fonts.
+Cellix embeds Inter, JetBrainsMono Nerd Font and Twemoji. Desktop draws text on
+the computer displaying the workspace, including when the server is over SSH.
+A pixel terminal running inside SSH draws on the host running the terminal client.
 Inter is set with its contextual alternates off, so what it shows of code and of what people
 and agents wrote is quoted as written: they drew "->" as "→", and a hunk's header and Search's
 results misquoted a function's signature (0.11.0's final review). A row of a list too long for
@@ -1798,6 +1799,49 @@ that doesn't fit whole isn't drawn, and nothing is drawn over the bars under the
 control keeps its turn under Tab, in view or not, and the page goes to the one the keyboard
 is on.
 
+## Code and terminal type
+
+Appearance starts at JetBrainsMono Nerd Font, 14 pt. Four bundled faces cover
+regular, italic, bold and bold italic, including Powerline and developer symbols.
+To keep first launch fast, the build stores byte ranges common to the four
+faces once. The process reassembles them once and shares the buffers across
+sizes. A test compares each face to the original font file byte for byte.
+
+Larger rows put more pressure on the terminal's 64 MiB image cache. A
+printing terminal pane generates rows that may never be used again.
+Among tiles off screen, eviction weighs the time since last use by the
+number of bytes cached for the same horizontal span. This keeps recent
+editor rows available beside a busy shell. Visible tiles and rows used
+by an active scroll stay protected.
+A missing choice stays in the preference file. Settings names the bundled face
+in use until the choice is available. Font family lists installed monospaced
+faces. Interface words keep Inter. Choosing another point size also scales
+interface words and controls to keep the same proportions.
+
+Desktop imports local appearance preferences once, before reconnecting to
+workspaces. After that the gear owns the theme, code family, points, interface
+size, row height, smooth scrolling and Motion. In the workspace a single button
+opens those settings. The terminal client keeps its choices in settings.json.
+The cell tier explains that the host terminal sets the type.
+
+Each Desktop view sends its preferences during the greeting and on resize.
+It keeps the previous pane bounds while another tab or Settings covers it.
+Changing the font invalidates glyphs and tiles in that client. The wire carries
+the family name, point size and grid dimensions. The font files stay on the
+computer drawing the text. A server without the chosen family can still lay
+out the fixed-pitch cells using the dimensions from the client.
+
+On the Linux SSH fixture, opening shipment.txt from a Mac set to Menlo
+18 pt at 110% produced a 1,326-byte initial frame, a 598-byte update for
+the file and a 1,141-byte frame after changing the theme and size. Including
+the greeting and metadata, Desktop received 4,040 bytes. In this development
+run the first frame arrived after 352 ms including SSH startup. The host
+had no Menlo. The editor row matched a locally rasterized Menlo row pixel
+for pixel and differed from the bundled face. This check measures one
+connection, separate from the paired release timings. Glyph masks stay in
+the client's rasterizer across frames. Switching the family or changing
+the cell dimensions replaces the rasterizer and the affected tiles.
+
 ## Interface size
 
 **Interface size**, on Settings' Appearance page under Row height, sets everything Cellix
@@ -1814,7 +1858,11 @@ through the same sizes and say where they stop. It's the machine's, `interface_s
 `~/.config/cellix/settings.json` (a workspace's own settings can set it too), and 100 unless
 set; a number between the steps is read as the nearest of them.
 
-It's a cell of Cellix's own, the terminal's times the size (`Display::own_cell`): columns
+At 14 pt, 100% now has the dimensions of the previous 110%. For a saved
+percentage without an interface_base marker the client divides by 1.1 and
+chooses the nearest step. A marker of 110 prevents a second conversion.
+The client multiplies its base cell by 1.1, the percentage and the ratio of
+the chosen point size to 14 before rounding to physical pixels (`Display::own_cell`): columns
 that many pixels wide and lines that many tall, which Row height's rows are then 1.4 or 1.2
 of. Code, agent terminal text and interface labels share the same base font size from
 the scaled line. Monospaced letters also have to fit a column. Box drawing keeps its full
@@ -1837,7 +1885,10 @@ changes nothing and says the terminal's own zoom (Cmd or Ctrl with +) is the one
 everything. Past 150% or under 80% the terminal's zoom is the better way: a column of 13 or
 14 pixels at 80% is as small as Cellix's letters are still read at.
 
-Zoom (below) is something else: the words of the file in front, in its own tab.
+The current tab's zoom also scales running shells and agents. Each pane
+fits a whole number of the new columns and rows, sends its PTY the updated
+dimensions and maps pointer positions back into program coordinates. When
+several windows share a PTY, the last window to interact sets its dimensions.
 
 ## Zoom
 
@@ -1906,11 +1957,11 @@ each as wide as a letter at the zoomed size (`zoom::code_scale`), as many as fit
 (`Editor::text_area`). Its rows, wrapping, scrolling, folds, pinned headers, hints and the
 caret's moves are worked out as they always are, in those columns. It's drawn as it would be in
 a grid of them, which is then moved onto the screen's (`zoom::blit`): each column's ground as
-an exact fill, its letters as runs of JetBrains Mono at the zoomed size, a guide's line as a
+an exact fill, its letters as runs of the chosen code font at the zoomed size, a guide's line as a
 hairline the row's height, and what's painted (a fold's chip, a hint's chip, the caret's
 bracket, a problem's dots, a change's bar, Find's ring, the pinned headers' shadow) with its
 places and widths multiplied and its words as much larger; a mark or an icon grows about its
-middle as far as its row has room. Painted JetBrains Mono, here and in a page's code, is set
+middle as far as its row has room. The chosen code font, here and in a page's code, is set
 with its contextual alternates off, as Inter is: on, it drew "->" as an arrow and "==" as a
 bar, which code in cells, a letter a cell, never shows. What's asked of it from outside, where
 a press lands, where a popup or a bar stands (`position_at`, `cell_of`, `fold_spot`,
@@ -6644,6 +6695,14 @@ Later dismisses the prompt for that version. Restart now uses Keep Running,
 saves the session and starts the installed Desktop. The prompt warns about
 separate terminals and disables restart while a job cannot be kept.
 
+### What a client owns (#102)
+
+A window owns its appearance, keyboard, clipboard, screen and notifications.
+The workspace owns files and unsaved edits, undo, agents, terminals, Review,
+comments, to-dos and Compass. All attached windows share those. The machine
+running the server owns installed agents and their logins, toolchains,
+language servers and git. A client on another computer uses the same boundary.
+
 ### Desktop draws the workspace grid (#79)
 
 Desktop uses the server's grid and the same software rasterizer as the terminal's
@@ -6660,15 +6719,17 @@ The grid sets the geometry, wording, type, colours and input targets. For
 a control it recognises, Desktop paints the shape with egui in its original
 place among the layers of ink. Cards, menus and dialogs have progressively
 deeper shadows. Buttons have a radius of about seven points and menus and
-cards twelve. The server’s text rasterizer draws the label into a transparent
+cards twelve. Desktop’s local rasterizer draws the label into a transparent
 texture. The area below the first such control on each row stays in the band
 cache. Rows of code, terminal output, pages and minimaps keep their ink.
 
 Desktop can highlight controls under its pointer and show a press on the
 current frame. Scrolling stays immediate. Each menu takes 100 ms to appear
-unless Motion is off. Protocol 1.2 carries Motion with the workspace’s display
-settings. Changing it reaches every attached window. An older client can
-still present the original drawing of every control.
+unless Motion is off. Since protocol 1.7 each view supplies its own appearance.
+The old broadcast of Motion meant that one person changing a preference
+could start animations on another person's screen. Only the window making
+a change now receives that change. Older clients can still present the
+original drawing of every control.
 
 ### Desktop connections
 

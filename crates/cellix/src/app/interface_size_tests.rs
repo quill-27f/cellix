@@ -136,7 +136,7 @@ fn the_palette_steps_the_interface_size() {
 
     app.run(Command::ResetInterfaceSize);
     assert_eq!(app.take_interface_size_change(), Some(100));
-    assert!(screen(&app).text().contains("terminal's own size again"));
+    assert!(screen(&app).text().contains("Interface size is 100% again"));
     app.run(Command::SmallerInterface);
     app.run(Command::SmallerInterface);
     assert_eq!(app.take_interface_size_change(), Some(80));
@@ -241,4 +241,93 @@ fn interface_size_keeps_settings_inside_the_sheet() {
             }
         }
     }
+}
+
+#[test]
+fn the_old_110_percent_is_the_new_default_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    for (old, new) in [
+        (80, 80),
+        (100, 90),
+        (110, 100),
+        (125, 110),
+        (150, 125),
+        (200, 200),
+    ] {
+        fs::write(
+            &path,
+            format!(r#"{{"interface_size":{old},"theme":"light"}}"#),
+        )
+        .unwrap();
+        let load = || crate::settings::Settings::load_with(Some(&path), dir.path());
+        assert_eq!(load().interface_size, Some(new));
+        assert_eq!(load().interface_size, Some(new));
+        assert_eq!(load().theme.as_deref(), Some("light"));
+        crate::settings::Settings::store_in(&path, "interface_size", 110.into()).unwrap();
+        assert_eq!(load().interface_size, Some(110));
+    }
+}
+
+#[test]
+fn font_picker_opens_on_the_current_choice() {
+    use cellix_input::Key;
+    let (_dir, mut app) = project();
+    app.run(Command::OpenSettings);
+    for expected in [14, 15, 15] {
+        let field = place(&app, Control::FontSize);
+        click(&mut app, field);
+        if app.settings.code_font().points != expected {
+            app.handle(Event::Key(KeyEvent::plain(Key::Down)));
+        }
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        assert_eq!(app.take_font_change().unwrap().points, expected);
+        assert!(screen(&app).text().contains(&format!("{expected} pt")));
+    }
+}
+
+#[test]
+fn appearance_explains_the_fonts_on_cells_and_the_pixel_fallback() {
+    let (dir, mut app) = project();
+    app.run(Command::OpenSettings);
+    let grid = screen(&app);
+    let text = grid.text();
+    assert!(
+        text.contains("Font family") && text.contains("Font size") && text.contains("14 pt"),
+        "{text}"
+    );
+    assert!(grid.paint.iter().any(|paint| matches!(paint, cellix_render::Paint::Text { text,.. } if text=="JetBrainsMono Nerd Font")));
+    app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Your terminal sets the font and its size."),
+        "{text}"
+    );
+    assert!(
+        !app.settings_page
+            .as_ref()
+            .unwrap()
+            .controls(app.sheet_area())
+            .iter()
+            .any(|(_, c)| matches!(c, Control::FontFamily | Control::FontSize))
+    );
+    fs::create_dir_all(dir.path().join(".cellix")).unwrap();
+    fs::write(
+        dir.path().join(".cellix/settings.json"),
+        r#"{"font_family":"Missing Mono 1234","font_size":18}"#,
+    )
+    .unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (140, 48));
+    app.set_measure(std::rc::Rc::new(
+        cellix_render::FontMeasure::new(19, 56).with_type_row(40),
+    ));
+    app.run(Command::OpenSettings);
+    let grid = screen(&app);
+    let text = grid.text();
+    assert!(
+        grid.paint.iter().any(|paint| matches!(paint, cellix_render::Paint::Text { text,.. } if text=="Missing Mono 1234"))
+            && text.contains("JetBrainsMono Nerd Font")
+            && text.contains("18 pt"),
+        "{text}"
+    );
 }

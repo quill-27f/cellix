@@ -90,7 +90,6 @@ pub fn blit(grid: &mut Grid, from: &Grid, text: Rect, (columns, scale): (u16, f3
     let left = f32::from(text.x);
     let at = |column: u16| left + f32::from(column - text.x) * scale;
     let end = (text.x + columns).min(from.width());
-    let right = f32::from(text.right());
     for y in text.y..text.bottom().min(from.height()).min(grid.height()) {
         let row = from.row(y);
         let ground = row[text.x as usize].style.bg;
@@ -109,83 +108,15 @@ pub fn blit(grid: &mut Grid, from: &Grid, text: Rect, (columns, scale): (u16, f3
             };
             grid.fill(Rect::new(x, y, 1, 1), style);
         }
-        // Grounds other than the row's: a selection, a match, the caret's bracket.
-        let mut column = text.x;
-        while column < end {
-            let bg = row[column as usize].style.bg;
-            let mut stop = column + 1;
-            while stop < end && row[stop as usize].style.bg == bg {
-                stop += 1;
-            }
-            if bg != ground {
-                let wide = (at(stop) - at(column)).min(right - at(column));
-                grid.exact_fill(Bounds::cells(at(column), f32::from(y), wide, 1.0), bg);
-            }
-            column = stop;
-        }
-        // The letters, a run for each look, spaces going with the run they're in.
-        let mut column = text.x;
-        while column < end {
-            let cell = &row[column as usize];
-            let symbol = cell.symbol.as_str();
-            if symbol.is_empty() || symbol == " " || cell.style.painted {
-                column += 1;
-                continue;
-            }
-            let x = at(column);
-            // A guide's line runs the row's height, as the terminal's box-drawing does.
-            if symbol == "│" {
-                let line = Bounds::cells(x + scale / 2.0, f32::from(y), 0.0, 1.0);
-                grid.hairline(line, cell.style.fg);
-                column += 1;
-                continue;
-            }
-            let look = |c: &cellix_render::Cell| {
-                let s = c.style;
-                (s.fg, s.bold, s.italic, s.underline)
-            };
-            let plain = |c: &cellix_render::Cell| {
-                c.symbol.len() == 1 && c.symbol.as_bytes()[0].is_ascii_graphic() && !c.style.painted
-            };
-            let mut run = symbol.to_string();
-            let mut stop = column + 1;
-            if plain(cell) {
-                let mut spaces: u16 = 0;
-                while stop < end {
-                    let next = &row[stop as usize];
-                    if next.symbol == " " && !next.style.underline {
-                        spaces += 1;
-                    } else if plain(next) && look(next) == look(cell) {
-                        run.extend(std::iter::repeat_n(" ", usize::from(spaces)));
-                        run.push_str(&next.symbol);
-                        spaces = 0;
-                    } else {
-                        break;
-                    }
-                    stop += 1;
-                }
-                stop -= spaces;
-            }
-            let (fg, bold, italic, underline) = look(cell);
-            grid.paint.push(Paint::Text {
-                x: cellix_render::units(x),
-                y: i32::from(y) * UNIT,
-                max_width: cellix_render::units(right - x),
-                text: run,
-                color: fg,
-                font: Font {
-                    mono: true,
-                    bold,
-                    italic,
-                    size,
-                },
-                align_right: false,
-                centred: false,
-                underline,
-                span_centred: false,
-            });
-            column = stop;
-        }
+        line(
+            grid,
+            row,
+            text,
+            (text.x, end),
+            (f32::from(y), 1.),
+            (scale, size),
+            ground,
+        );
     }
     blit_paint(grid, from, text, scale);
     if let Some((x, y)) = from.cursor {
@@ -198,6 +129,143 @@ pub fn blit(grid: &mut Grid, from: &Grid, text: Rect, (columns, scale): (u16, f3
             0.0,
             height,
         ));
+    }
+}
+
+/// A row of code or terminal output. A terminal's rows grow along
+/// with its columns, so their centres can fall between grid lines.
+fn line(
+    grid: &mut Grid,
+    row: &[cellix_render::Cell],
+    text: Rect,
+    (start, end): (u16, u16),
+    (y, height): (f32, f32),
+    (scale, size): (f32, u8),
+    ground: cellix_render::Rgb,
+) {
+    let left = f32::from(text.x);
+    let at = |column: u16| left + f32::from(column - start) * scale;
+    let right = f32::from(text.right());
+    // Grounds other than the row's: a selection, a match, the caret's bracket.
+    let mut column = start;
+    while column < end {
+        let bg = row[column as usize].style.bg;
+        let mut stop = column + 1;
+        while stop < end && row[stop as usize].style.bg == bg {
+            stop += 1;
+        }
+        if bg != ground {
+            let wide = (at(stop) - at(column)).min(right - at(column));
+            grid.exact_fill(Bounds::cells(at(column), y, wide, height), bg);
+        }
+        column = stop;
+    }
+    // The letters, a run for each look, spaces going with the run they're in.
+    let mut column = start;
+    while column < end {
+        let cell = &row[column as usize];
+        let symbol = cell.symbol.as_str();
+        if symbol.is_empty() || symbol == " " || cell.style.painted {
+            column += 1;
+            continue;
+        }
+        let x = at(column);
+        // A guide's line runs the row's height, as the terminal's box-drawing does.
+        if symbol == "│" {
+            let line = Bounds::cells(x + scale / 2.0, y, 0.0, height);
+            grid.hairline(line, cell.style.fg);
+            column += 1;
+            continue;
+        }
+        let look = |c: &cellix_render::Cell| {
+            let s = c.style;
+            (s.fg, s.bold, s.italic, s.underline)
+        };
+        let plain = |c: &cellix_render::Cell| {
+            c.symbol.len() == 1 && c.symbol.as_bytes()[0].is_ascii_graphic() && !c.style.painted
+        };
+        let mut run = symbol.to_string();
+        let mut stop = column + 1;
+        if plain(cell) {
+            let mut spaces: u16 = 0;
+            while stop < end {
+                let next = &row[stop as usize];
+                if next.symbol == " " && !next.style.underline {
+                    spaces += 1;
+                } else if plain(next) && look(next) == look(cell) {
+                    run.extend(std::iter::repeat_n(" ", usize::from(spaces)));
+                    run.push_str(&next.symbol);
+                    spaces = 0;
+                } else {
+                    break;
+                }
+                stop += 1;
+            }
+            stop -= spaces;
+        }
+        let (fg, bold, italic, underline) = look(cell);
+        grid.paint.push(Paint::Text {
+            x: cellix_render::units(x),
+            y: cellix_render::units(y + (height - 1.) / 2.),
+            max_width: cellix_render::units(right - x),
+            text: run,
+            color: fg,
+            font: Font {
+                mono: true,
+                bold,
+                italic,
+                size,
+            },
+            align_right: false,
+            centred: false,
+            underline,
+            span_centred: false,
+        });
+        column = stop;
+    }
+}
+
+/// The PTY's own lattice, including pictures and the Find ring. All coordinates
+/// here are in terminal cells until they are placed on the enclosing grid.
+pub fn program(
+    grid: &mut Grid,
+    from: &Grid,
+    area: Rect,
+    percent: u16,
+    measure: &dyn Measure,
+    ground: cellix_render::Rgb,
+) {
+    let scale = f32::from(percent) / 100.;
+    let size = code_size(percent, measure);
+    for y in 0..from.height() {
+        let top = f32::from(area.y) + f32::from(y) * scale;
+        line(
+            grid,
+            from.row(y),
+            area,
+            (0, from.width()),
+            (top, scale),
+            (scale, size),
+            ground,
+        );
+    }
+    let place = |b: &mut Bounds| {
+        let at = |v: i32| (v as f32 * scale).round() as i32;
+        b.x = i32::from(area.x) * UNIT + at(b.x);
+        b.y = i32::from(area.y) * UNIT + at(b.y);
+        b.w = at(b.w);
+        b.h = at(b.h);
+    };
+    for mut item in from.paint.iter().cloned() {
+        match &mut item {
+            Paint::Image { bounds, clip, .. } => {
+                place(bounds);
+                place(clip);
+            }
+            Paint::Panel { bounds, .. } => place(bounds),
+            _ => continue,
+        }
+        grid.paint.push(item);
     }
 }
 

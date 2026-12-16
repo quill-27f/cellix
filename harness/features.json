@@ -12622,8 +12622,8 @@
   {
     "id": "motion-across-clients",
     "milestone": 16,
-    "title": "Changing Motion in Settings reaches all windows on a workspace",
-    "test": "switching_motion_off_in_one_view_reaches_both_clients",
+    "title": "Appearance and Motion stay with each window on a shared workspace",
+    "test": "switching_motion_off_is_local_to_the_client",
     "passes": true
   },
   {
@@ -13259,6 +13259,122 @@
     "milestone": 17,
     "title": "Deliver all pending output before announcing that a held program ended",
     "test": "child_exit_drains_pending_output_without_waiting_for_a_descendant",
+    "passes": true
+  },
+  {
+    "id": "bundled-code-font",
+    "milestone": 17,
+    "title": "Bundle all four JetBrainsMono Nerd Font faces at 14 pt for code and terminal panes",
+    "test": "four_nerd_faces_work_without_system_fonts",
+    "passes": true
+  },
+  {
+    "id": "terminal-symbols",
+    "milestone": 17,
+    "title": "Keep Powerline and developer symbols distinct in a terminal and reuse their glyphs",
+    "test": "terminal_nerd_symbols_draw_distinct_ink_and_reuse_the_masks",
+    "passes": true
+  },
+  {
+    "id": "terminal-symbol-overhang",
+    "milestone": 17,
+    "title": "Preserve the overhang of wide terminal symbols at 110% zoom",
+    "test": "zoomed_terminal_icons_keep_their_overhang",
+    "passes": true
+  },
+  {
+    "id": "appearance-font-fallback",
+    "milestone": 17,
+    "title": "Show the fallback for a missing family and explain terminal fonts on cells",
+    "test": "appearance_explains_the_fonts_on_cells_and_the_pixel_fallback",
+    "passes": true
+  },
+  {
+    "id": "appearance-font-picked",
+    "milestone": 17,
+    "title": "Open the font size picker with the current point size selected",
+    "test": "font_picker_opens_on_the_current_choice",
+    "passes": true
+  },
+  {
+    "id": "scale-migration",
+    "milestone": 17,
+    "title": "Migrate existing interface percentages once and preserve other preferences",
+    "test": "the_old_110_percent_is_the_new_default_once",
+    "passes": true
+  },
+  {
+    "id": "scale-physical-grid",
+    "milestone": 17,
+    "title": "Match the former 110% in physical pixels at the new 100%",
+    "test": "migrating_110_keeps_the_same_physical_grid_as_0383",
+    "passes": true
+  },
+  {
+    "id": "program-live-resize",
+    "milestone": 17,
+    "title": "Resize live shells and agents on changes to font size, interface size and zoom",
+    "test": "pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs",
+    "passes": true
+  },
+  {
+    "id": "program-zoom-selection",
+    "milestone": 17,
+    "title": "Select zoomed terminal text at its painted coordinates",
+    "test": "zoom_resizes_and_selects_the_painted_terminal_columns",
+    "passes": true
+  },
+  {
+    "id": "conversation-short-pane",
+    "milestone": 17,
+    "title": "Leave room for Stop and the status line below an agent's permission card",
+    "test": "a_stacked_permission_card_leaves_the_stop_button_clear",
+    "passes": true
+  },
+  {
+    "id": "desktop-appearance-import",
+    "milestone": 17,
+    "title": "Import appearance from the local terminal once before opening workspaces",
+    "test": "desktop_imports_appearance_once_from_the_local_machine",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-appearance-base",
+    "milestone": 17,
+    "title": "Preserve the dimensions of the former 110% scale in Desktop",
+    "test": "desktop_import_of_110_keeps_the_0383_pixel_dimensions",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-appearance-raster",
+    "milestone": 17,
+    "title": "Use the Mac's own code font for a workspace that has different settings",
+    "test": "desktop_rasterizes_code_with_its_own_font",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-appearance-live-shell",
+    "milestone": 17,
+    "title": "Resize the live shell even while the Desktop Settings page covers it",
+    "test": "a_hidden_shell_takes_font_and_interface_changes_live",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "todo-heading-menu-clearance",
+    "milestone": 17,
+    "title": "Leave the first line of the to-do description intact when the heading menu opens",
+    "test": "the_heading_menu_clears_the_first_lines_descenders",
+    "passes": true
+  },
+  {
+    "id": "tile-reuse-beside-output",
+    "milestone": 17,
+    "title": "Keep recent edits available for reuse while a neighbouring terminal streams new lines",
+    "test": "printing_in_one_pane_keeps_recent_edits_in_the_other",
     "passes": true
   }
 ]

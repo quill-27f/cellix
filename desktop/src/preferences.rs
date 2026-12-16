@@ -464,21 +464,54 @@ impl Desktop {
             if previous != self.library.theme {
                 self.appearance(ui.ctx());
             }
-            caption(
-                ui,
-                "The desktop controls the theme for embedded Cellix sessions.",
-            );
-            field(ui, "Terminal font size");
+            let appearance = &mut self.library.appearance;
+            field(ui, "Font family");
+            let font = &mut appearance.font;
+            let previous = font.family.clone();
+            egui::ComboBox::from_id_salt("code_family")
+                .selected_text(&font.family)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for name in cellix_render::typeface::families() {
+                        ui.selectable_value(&mut font.family, name.clone(), name);
+                    }
+                });
+            if font.family != previous {
+                crate::style::fonts_for(ui.ctx(), font.resolved());
+            }
+            if !font.family.eq_ignore_ascii_case(font.resolved()) {
+                caption(ui, format!("Unavailable here. Using {}.", font.resolved()));
+            }
+            field(ui, "Font size");
             ui.scope(|ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 78.).max(80.);
                 ui.visuals_mut().widgets.inactive.bg_fill =
                     ui.visuals().widgets.noninteractive.bg_stroke.color;
                 ui.add(
-                    egui::Slider::new(self.library.font.get_or_insert(15.), 10.0..=32.0)
+                    egui::Slider::new(&mut font.points, 10..=32)
                         .suffix(" pt")
                         .trailing_fill(true),
                 );
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Interface size");
+                egui::ComboBox::from_id_salt("interface_size")
+                    .selected_text(format!("{}%", appearance.interface_size))
+                    .width(75.)
+                    .show_ui(ui, |ui| {
+                        for n in cellix_render::typeface::INTERFACE_SIZES {
+                            ui.selectable_value(&mut appearance.interface_size, n, format!("{n}%"));
+                        }
+                    });
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Row height");
+                for (value, label) in [(1., "Compact"), (1.2, "Comfortable"), (1.4, "Airy")] {
+                    ui.selectable_value(&mut appearance.rows_tall, value, label);
+                }
+            });
+            ui.checkbox(&mut appearance.smooth, "Smooth scrolling");
+            ui.checkbox(&mut appearance.motion, "Motion");
             ui.separator();
             #[cfg(unix)]
             {

@@ -431,15 +431,16 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
                 _ => None,
             })
             .collect();
-        if settings.contains("Appearance") && settings.contains("Rowheight") {
+        if settings.contains("Appearance") && settings.contains("DesktopSettings") {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(
-        settings.contains("Appearance") && settings.contains("Rowheight"),
+        settings.contains("Appearance") && settings.contains("DesktopSettings"),
         "{settings}"
     );
+    assert!(!settings.contains("Rowheight") && !settings.contains("Followterminal"));
     term.disconnect();
     assert!(!term.live());
 }
@@ -2163,9 +2164,9 @@ fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs
         let mut main = Library::load(&path).unwrap();
         main.tabs[0].1 = Some("b".repeat(32));
         main.save(&path).unwrap();
-        app.library.font = Some(19.);
+        app.library.appearance.font.points = 19;
         app.save_changes();
-        main.font = Some(19.);
+        main.appearance.font.points = 19;
         assert!(Library::load(&path).unwrap() == main);
     }
 }

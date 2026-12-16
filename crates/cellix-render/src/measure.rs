@@ -7,12 +7,12 @@ use std::rc::Rc;
 
 use cosmic_text::{
     Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping,
-    Style as FontStyle, Weight, fontdb,
+    Style as FontStyle, Weight,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::raster::{INTER, INTER_ITALIC, MONO, MONO_ITALIC, emoji_font, text_pixels};
+use crate::raster::{emoji_font, text_pixels};
 
 /// How a run of painted text is set.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -56,7 +56,11 @@ pub(crate) fn attrs(font: Font) -> Attrs<'static> {
     plain.disable(FeatureTag::CONTEXTUAL_ALTERNATES);
     attrs = attrs.font_features(plain);
     if font.bold {
-        attrs = attrs.weight(Weight::SEMIBOLD);
+        attrs = attrs.weight(if font.mono {
+            Weight::BOLD
+        } else {
+            Weight::SEMIBOLD
+        });
     }
     if font.italic {
         attrs = attrs.style(FontStyle::Italic);
@@ -117,6 +121,10 @@ pub(crate) fn runs<'a>(
 
 /// Measures text, in cells, one advance per char.
 pub trait Measure {
+    fn code_family(&self) -> &str {
+        crate::typeface::DEFAULT_FAMILY
+    }
+
     fn advances(&self, text: &str, font: Font) -> Rc<Vec<f32>>;
 
     /// True when text sits in whole cells, so cell positions are exact.
@@ -180,6 +188,7 @@ type Advances = Rc<Vec<f32>>;
 
 /// The pixel tiers: the same fonts and sizes the rasterizer draws with.
 pub struct FontMeasure {
+    family: String,
     fonts: RefCell<FontSystem>,
     /// The built-in fonts with the machine's emoji font beside them, and that font's name,
     /// for text that holds emoji: the rasterizer draws those in it, so they're measured
@@ -191,22 +200,17 @@ pub struct FontMeasure {
     cache: RefCell<HashMap<(String, Font), Advances>>,
 }
 
-fn built_in() -> fontdb::Database {
-    let mut db = fontdb::Database::new();
-    for data in [INTER, INTER_ITALIC, MONO, MONO_ITALIC] {
-        db.load_font_data(data.to_vec());
-    }
-    db.set_monospace_family("JetBrains Mono");
-    db.set_sans_serif_family("Inter Variable");
-    db
-}
-
 impl FontMeasure {
     pub fn new(cell_width: usize, cell_height: usize) -> Self {
+        Self::for_family(cell_width, cell_height, crate::typeface::DEFAULT_FAMILY)
+    }
+
+    pub fn for_family(cell_width: usize, cell_height: usize, family: &str) -> Self {
         Self {
+            family: family.into(),
             fonts: RefCell::new(FontSystem::new_with_locale_and_db(
                 "en-US".into(),
-                built_in(),
+                crate::typeface::measuring(family),
             )),
             with_emoji: RefCell::new(None),
             cell: (cell_width, cell_height),
@@ -253,7 +257,7 @@ impl FontMeasure {
     fn shape_with_emoji(&self, text: &str, font: Font) -> Vec<f32> {
         let mut with_emoji = self.with_emoji.borrow_mut();
         let (fonts, emoji) = with_emoji.get_or_insert_with(|| {
-            let mut db = built_in();
+            let mut db = self.fonts.borrow().db().clone();
             let family = emoji_font().map(|(family, source)| {
                 db.load_font_source(source.clone());
                 family.clone()
@@ -266,6 +270,9 @@ impl FontMeasure {
 }
 
 impl Measure for FontMeasure {
+    fn code_family(&self) -> &str {
+        &self.family
+    }
     fn advances(&self, text: &str, font: Font) -> Rc<Vec<f32>> {
         let key = (text.to_string(), font);
         if let Some(found) = self.cache.borrow().get(&key) {

@@ -19,5 +19,8 @@ unicode-script = "0.5"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 
+[dev-dependencies]
+ttf-parser = "0.25"
+
 [lints]
 workspace = true

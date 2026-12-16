@@ -206,7 +206,13 @@ class Terminal:
             y = int(centers[row])
         except (IndexError, OSError, ValueError):
             y = int((row + 0.5) * CH)
-        x = int((col + 0.5) * CW)
+        # The two binaries can lay out the same PTY at different scales.
+        # Use the width reported for this frame, just as for its row centres.
+        try:
+            width = int(Path(self.text).with_suffix(".cols").read_text())
+        except (OSError, ValueError):
+            width = CW
+        x = int((col + 0.5) * width)
         return f"\x1b[<{button};{x + 1};{y + 1}{'M' if press else 'm'}".encode()
 
     def click(self, place, button=0):

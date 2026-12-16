@@ -677,6 +677,21 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
     assert!(screen(&app).text().contains("Say why first"));
     assert!(History::read(&root).unwrap().pause_record().is_none());
     typed(&mut app, "Waiting on the ledger export");
+    // The descender of the g needs the same space here as in Objective.
+    {
+        use cellix_render::{FontMeasure, RegionKind, UNIT};
+        let cells = app.view.measure.clone();
+        app.set_measure(std::rc::Rc::new(FontMeasure::new(19, 56).with_type_row(40)));
+        let grid = screen(&app);
+        let (_, row) = place(&grid, "Waiting on the ledger export");
+        let reason = grid
+            .regions()
+            .iter()
+            .find(|r| r.kind == RegionKind::Field && r.bounds.y / UNIT == i32::from(row))
+            .expect("Why field");
+        assert_eq!(reason.bounds.h, UNIT);
+        app.set_measure(cells);
+    }
     key(&mut app, Key::Enter);
     let paused = History::read(&root).unwrap();
     let record = paused.pause_record().expect("paused");

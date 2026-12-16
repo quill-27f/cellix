@@ -2835,3 +2835,34 @@ fn a_narrow_to_do_dialog_keeps_every_foot_button() {
         "the narrowest still deletes"
     );
 }
+
+#[test]
+fn the_heading_menu_clears_the_first_lines_descenders() {
+    use cellix_render::{RegionKind, UNIT};
+    let (_dir, mut app) = seeded();
+    app.set_measure(Rc::new(FontMeasure::new(19, 56).with_type_row(40)));
+    let row = row_of(&screen(&app), "+ Add a To-do");
+    let left = app.sidebar_area().unwrap().x;
+    click(&mut app, left + 5, row);
+    key(&mut app, Key::Tab);
+    typed(&mut app, "The lists disagree");
+    let Overlay::TodoForm(form) = &app.view.overlay else {
+        panic!("new to-do")
+    };
+    let first = app.todo_form_text(form).y as f32 - app.todo_form_lifts().0;
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::Enter);
+    let grid = screen(&app);
+    let top = grid
+        .regions()
+        .iter()
+        .find(|r| r.kind == RegionKind::Menu)
+        .expect("heading menu")
+        .bounds
+        .y;
+    assert!(
+        (top - cellix_render::units(first + 1.)).abs() <= 1,
+        "panel at {}, first line starts at {first}",
+        top as f32 / UNIT as f32
+    );
+}

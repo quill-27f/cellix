@@ -102,21 +102,37 @@ fn motion_is_a_switch_in_settings() {
 }
 
 #[test]
-fn switching_motion_off_in_one_view_reaches_both_clients() {
+fn switching_motion_off_is_local_to_the_client() {
     use cellix_wire::{ClientKind, ClientMsg, Display, Hello, Pipe, ServerMsg};
     use std::time::Instant;
     let (_dir, app) = project();
     let mut core = crate::server::Core::new(app, None);
-    let mut connect = || {
+    let mut connect = |desktop: bool| {
         let (server, mut client) = Pipe::pair();
         client
             .send(&ClientMsg::Hello(Hello {
                 major: cellix_wire::MAJOR,
                 minor: cellix_wire::MINOR,
-                client: ClientKind::Desktop,
+                client: if desktop {
+                    ClientKind::Desktop
+                } else {
+                    ClientKind::Terminal
+                },
                 version: "test".into(),
                 runtime: None,
                 display: Display {
+                    tier: if desktop {
+                        cellix_wire::Tier::Desktop
+                    } else {
+                        cellix_wire::Tier::Cells
+                    },
+                    theme: Some(if desktop { "light" } else { "dark" }.into()),
+                    font: Some(cellix_render::CodeFont::new(
+                        Some(if desktop { "Menlo" } else { "Monaco" }),
+                        Some(if desktop { 17 } else { 12 }),
+                    )),
+                    interface_size: if desktop { 125 } else { 90 },
+                    motion: Some(true),
                     cols: 120,
                     rows: 42,
                     ..Display::default()
@@ -134,8 +150,8 @@ fn switching_motion_off_in_one_view_reaches_both_clients() {
         assert_eq!(d.motion, Some(true));
         (w.view, client)
     };
-    let (a, mut first) = connect();
-    let (_, mut second) = connect();
+    let (a, mut first) = connect(false);
+    let (b, mut second) = connect(true);
     core.app_mut().with_view(a, |app| {
         app.run(Command::OpenSettings);
         let area = app.sheet_area();
@@ -150,13 +166,58 @@ fn switching_motion_off_in_one_view_reaches_both_clients() {
         click(app, rect.x + 1, rect.y);
     });
     core.step(Instant::now());
-    for window in [&mut first, &mut second] {
+    for (window, expected) in [(&mut first, Some(false)), (&mut second, None)] {
         let mut motion = None;
         while let Some(message) = window.try_recv() {
             if let ServerMsg::Display(d) = message {
                 motion = d.motion;
             }
         }
-        assert_eq!(motion, Some(false));
+        assert_eq!(motion, expected);
     }
+    for (id, desktop) in [(b, true), (a, false)] {
+        core.app_mut().with_view(id, |app| {
+            assert_eq!(app.settings.motion != Some(false), desktop);
+            assert_eq!(
+                app.settings.code_font().family,
+                if desktop { "Menlo" } else { "Monaco" }
+            );
+            assert_eq!(
+                app.settings.code_font().points,
+                if desktop { 17 } else { 12 }
+            );
+            assert_eq!(
+                app.settings.interface_size,
+                Some(if desktop { 125 } else { 90 })
+            );
+            assert_eq!(app.theme().is_light(), desktop);
+            if desktop {
+                assert!(app.settings_page.is_none());
+                app.run(Command::OpenSettings);
+                let places = app
+                    .settings_page
+                    .as_ref()
+                    .unwrap()
+                    .controls(app.sheet_area());
+                assert!(!places.iter().any(|(_, c)| matches!(
+                    c,
+                    Control::FontFamily
+                        | Control::SmoothScroll
+                        | Control::Motion
+                        | Control::InterfaceSize(_)
+                        | Control::RowHeight(_)
+                )));
+                let (r, _) = places
+                    .iter()
+                    .find(|(_, c)| *c == Control::DesktopSettings)
+                    .unwrap();
+                click(app, r.x + 1, r.y);
+            }
+        });
+    }
+    core.step(Instant::now());
+    assert!(
+        std::iter::from_fn(|| second.try_recv())
+            .any(|m| matches!(m,ServerMsg::Display(d) if d.open_settings==Some(true)))
+    );
 }

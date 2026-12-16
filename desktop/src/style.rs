@@ -7,7 +7,18 @@ pub(super) fn single_line(value: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER)
 }
 
-pub fn install(ctx: &Context) {
+pub fn terminal_face(bold: bool, italic: bool) -> FontFamily {
+    match (bold, italic) {
+        (false, false) => FontFamily::Monospace,
+        (true, false) => FontFamily::Name("Code Bold".into()),
+        (false, true) => FontFamily::Name("Code Italic".into()),
+        (true, true) => FontFamily::Name("Code Bold Italic".into()),
+    }
+}
+
+pub fn fonts_for(ctx: &Context, chosen: &str) {
+    use cellix_render::typeface;
+    let [regular, bold, italic, both] = typeface::faces();
     let mut fonts = FontDefinitions::default();
     for (family, name, data) in [
         (
@@ -17,8 +28,8 @@ pub fn install(ctx: &Context) {
         ),
         (
             FontFamily::Monospace,
-            "JetBrains Mono",
-            &include_bytes!("../../crates/cellix-render/fonts/JetBrainsMonoVariable.ttf")[..],
+            cellix_render::typeface::DEFAULT_FAMILY,
+            regular,
         ),
     ] {
         fonts
@@ -30,7 +41,37 @@ pub fn install(ctx: &Context) {
             .or_default()
             .insert(0, name.into());
     }
+    for (bold, italic, data) in [
+        (false, false, regular),
+        (true, false, bold),
+        (false, true, italic),
+        (true, true, both),
+    ] {
+        let face = terminal_face(bold, italic);
+        let mut fallbacks = fonts.families[&FontFamily::Monospace].clone();
+        if bold || italic {
+            let name = format!("Bundled {bold} {italic}");
+            fonts
+                .font_data
+                .insert(name.clone(), FontData::from_static(data).into());
+            fallbacks.insert(0, name);
+        }
+        if let Some((bytes, index)) = typeface::installed_face(chosen, bold, italic) {
+            let name = format!("Code {bold} {italic}");
+            let mut file = FontData::from_owned(bytes);
+            file.index = index;
+            fonts.font_data.insert(name.clone(), file.into());
+            fallbacks.insert(0, name);
+        }
+        fonts.families.insert(face, fallbacks);
+    }
     ctx.set_fonts(fonts);
+}
+
+pub fn install(ctx: &Context) {
+    // Let the focused editor or shell handle Cmd/Ctrl +/- and reset.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    fonts_for(ctx, cellix_render::typeface::DEFAULT_FAMILY);
     for theme in [Theme::Dark, Theme::Light] {
         ctx.style_mut_of(theme, |s| {
             let color = |dark: u32, light: u32| {

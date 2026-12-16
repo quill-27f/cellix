@@ -189,6 +189,35 @@ impl Bookmark {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub font: cellix_render::CodeFont,
+    pub interface_size: u16,
+    pub rows_tall: f32,
+    pub motion: bool,
+    pub smooth: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            font: Default::default(),
+            interface_size: 100,
+            rows_tall: 1.4,
+            motion: true,
+            smooth: true,
+        }
+    }
+}
+
+impl Appearance {
+    /// Desktop's original virtual terminal is 8 by 18 points at 15.
+    pub fn terminal_size(&self) -> f32 {
+        15. * self.font.scale(self.interface_size)
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
@@ -207,7 +236,9 @@ pub struct Library {
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub hidden_local: std::collections::BTreeSet<String>,
     pub theme: Theme,
-    pub font: Option<f32>,
+    pub appearance: Appearance,
+    #[serde(rename = "font", skip_serializing)]
+    pub legacy_font: Option<f32>,
     pub restore: bool,
     // The last quit chose Keep Running: reopen those workspaces, attached.
     pub kept: bool,
@@ -240,8 +271,71 @@ impl Library {
                 entry.directory = "~".into();
             }
         }
-        data.font = Some(data.font.unwrap_or(15.).clamp(10., 32.));
+        data.appearance.font.points = data.appearance.font.points.clamp(10, 32);
+        data.appearance.interface_size = data.appearance.interface_size.clamp(80, 200);
         Ok(data)
+    }
+
+    /// One local import. A server's HOME is never consulted, even for an
+    /// SSH workspace restored before the first window opens.
+    pub fn open(path: &Path, home: Option<&Path>) -> io::Result<Self> {
+        let mut library = Self::load(path)?;
+        if std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v.get("appearance").is_some())
+        {
+            return Ok(library);
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Local {
+            theme: Option<String>,
+            font_family: Option<String>,
+            font_size: Option<u16>,
+            interface_size: Option<u16>,
+            interface_base: Option<u16>,
+            row_height: Option<String>,
+            smooth_scroll: Option<bool>,
+            motion: Option<bool>,
+        }
+        let local: Local = home
+            .and_then(|h| std::fs::read(h.join(".config/cellix/settings.json")).ok())
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        library.theme = match local.theme.as_deref() {
+            Some("dark") => Theme::Dark,
+            Some("light") => Theme::Light,
+            Some("auto") => Theme::Auto,
+            _ => library.theme,
+        };
+        let old = library
+            .legacy_font
+            .take()
+            .filter(|n| *n != 15.)
+            .map(|n| n.round() as u16);
+        library.appearance = Appearance {
+            font: cellix_render::CodeFont::new(
+                local.font_family.as_deref(),
+                local.font_size.or(old),
+            ),
+            interface_size: match local.interface_size {
+                None => 100,
+                Some(n) if local.interface_base.is_none() => {
+                    cellix_render::typeface::from_legacy_percent(n)
+                }
+                Some(n) => n.clamp(80, 200),
+            },
+            rows_tall: match local.row_height.as_deref() {
+                Some("terminal") => 1.,
+                Some("comfortable") => 1.2,
+                _ => 1.4,
+            },
+            motion: local.motion.unwrap_or(true),
+            smooth: local.smooth_scroll.unwrap_or(true),
+        };
+        library.save(path)?;
+        Ok(library)
     }
 
     pub fn machine_index(&self, b: &Bookmark) -> Option<usize> {
@@ -371,4 +465,23 @@ mod tests {
         std::fs::write(&sibling, []).unwrap();
         assert_eq!(cli(Some(&binary)), sibling);
     }
+}
+
+#[test]
+fn desktop_imports_appearance_once_from_the_local_machine() {
+    let home = tempfile::tempdir().unwrap();
+    let old = home.path().join(".config/cellix/settings.json");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old,r#"{"theme":"light","font_family":"Menlo","font_size":18,"interface_size":110,"motion":false,"smooth_scroll":false,"row_height":"comfortable"}"#).unwrap();
+    let path = home.path().join("desktop.json");
+    let load = || Library::open(&path, Some(home.path())).unwrap();
+    let lib = load();
+    assert_eq!(lib.theme, Theme::Light);
+    assert_eq!(lib.appearance.font.family, "Menlo");
+    assert_eq!(lib.appearance.font.points, 18);
+    assert_eq!(lib.appearance.interface_size, 100);
+    assert_eq!(lib.appearance.rows_tall, 1.2);
+    assert!(!lib.appearance.motion && !lib.appearance.smooth);
+    std::fs::write(old, "{}").unwrap();
+    assert!(lib == load());
 }

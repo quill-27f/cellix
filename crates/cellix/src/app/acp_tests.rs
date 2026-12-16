@@ -191,6 +191,24 @@ fn an_acp_agent_added_by_its_command_line_opens_as_a_conversation_tab_and_stream
 
 #[test]
 #[cfg(unix)]
+fn a_stacked_permission_card_leaves_the_stop_button_clear() {
+    let (_dir, mut app) = project();
+    app.view.direct_desktop = true;
+    app.set_measure(std::rc::Rc::new(
+        cellix_render::FontMeasure::new(18, 56).with_type_row(40),
+    ));
+    app.handle(Event::Resize(106, 21));
+    app.dock.under = true;
+    start(&mut app);
+    send(&mut app, "please edit the notes");
+    let grid = until_shown(&mut app, "Fake ACP wants to edit notes.txt");
+    let (_, allow) = place_of(&grid, "Allow");
+    let (_, stop) = place_of(&grid, "Stop");
+    assert!(stop >= allow + 2, "Stop touches the card: {}", grid.text());
+}
+
+#[test]
+#[cfg(unix)]
 fn an_acp_permission_is_answered_on_its_card_and_the_edit_goes_through_cellix() {
     let (dir, mut app) = project();
     let index = start(&mut app);

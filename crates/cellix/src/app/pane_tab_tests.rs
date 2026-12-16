@@ -1648,6 +1648,46 @@ fn start_printing(dir: &Path, app: &mut App, text: &str, shows: char) -> usize {
     }
 }
 
+/// The same click on the zoomed letters must select what the person saw,
+/// even though the program's columns now straddle the editor's grid.
+#[test]
+#[cfg(unix)]
+fn zoom_resizes_and_selects_the_painted_terminal_columns() {
+    let (dir, mut app) = project((160, 48));
+    app.set_measure(Rc::new(
+        cellix_render::FontMeasure::new(19, 56).with_type_row(40),
+    ));
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    // Wait for a letter unique to the PTY, not the 'a' in alpha.txt.
+    let index = start_printing(dir.path(), &mut app, "APPLE orange pear", 'A');
+    app.dock.focused = true;
+    let before = app.dock.sessions[index].size();
+    app.run(Command::ZoomIn);
+    let area = app.dock_screen().unwrap();
+    let grid = screen(&app);
+    let after = app.dock.sessions[index].size();
+    assert!(
+        after.0 < before.0 && after.1 < before.1,
+        "{before:?} -> {after:?}"
+    );
+    let size = crate::zoom::code_size(110, &*app.view.measure);
+    for label in ["first line", "APPLE orange pear"] {
+        assert!(
+            grid.paint
+                .iter()
+                .any(|p| matches!(p, Paint::Text {text,font,..}
+            if text.contains(label) && font.mono && font.size==size)),
+            "expected {label} at font size {size}"
+        );
+    }
+    mouse(&mut app, MouseKind::Left, area.x + 7, area.y);
+    mouse(&mut app, MouseKind::Drag, area.x + 13, area.y);
+    mouse(&mut app, MouseKind::Up, area.x + 13, area.y);
+    assert_eq!(app.dock.sessions[index].selection().unwrap().0, "orange");
+    app.run(Command::ResetZoom);
+    assert_eq!(app.dock.sessions[index].size(), before);
+}
+
 /// The tour's terminal, rows of 50 px with words set for 36.
 fn tour_rows(app: &mut App) {
     app.set_measure(Rc::new(

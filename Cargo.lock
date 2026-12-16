@@ -986,6 +986,7 @@ dependencies = [
  "compact_str",
  "cosmic-text",
  "serde",
+ "ttf-parser",
  "unicode-script",
  "unicode-segmentation",
  "unicode-width",

@@ -26,3 +26,6 @@ pub use paint::{
 pub use raster::{
     INTERFACE_SIZE, Image, Rasterizer, SoftwareRasterizer, built_in_emoji_holds, inset, stood,
 };
+
+pub mod typeface;
+pub use typeface::CodeFont;

@@ -10,17 +10,21 @@ use super::*;
 use crate::zoom;
 
 impl App {
-    /// Sets everything Cellix draws to `size` per cent of the terminal's size, saves it for
+    /// Sets everything Cellix draws to `size` per cent of the default size, saves it for
     /// the machine, and hands it to the terminal loop to lay out again. Returns what to say
     /// if saving failed.
     pub(super) fn set_interface_size(&mut self, size: u16) -> String {
+        if self.view.desktop {
+            self.view.open_settings = true;
+            return "Choose Interface size in Desktop Settings".into();
+        }
         let size = crate::settings::interface_size_percent(Some(size));
         self.settings.interface_size = Some(size);
         self.view.interface_size_change = Some(size);
         store("interface_size", size.into())
     }
 
-    /// A step larger or smaller, or back to the terminal's size, from the palette.
+    /// A step larger or smaller, or back to the default size, from the palette.
     pub(super) fn step_interface_size(&mut self, command: Command) {
         let now = crate::settings::interface_size_percent(self.settings.interface_size);
         let next = match command {
@@ -31,7 +35,7 @@ impl App {
             let said = match command {
                 Command::LargerInterface => format!("{now}% is the largest Cellix is drawn"),
                 Command::SmallerInterface => format!("{now}% is the smallest Cellix is drawn"),
-                _ => "Cellix is at the terminal's own size".to_string(),
+                _ => "Interface size is 100%".to_string(),
             };
             self.say(said);
             return;
@@ -40,7 +44,7 @@ impl App {
         let said = if !failed.is_empty() {
             failed
         } else if next == 100 {
-            "Cellix is at the terminal's own size again".to_string()
+            "Interface size is 100% again".to_string()
         } else {
             format!("Interface size {next}%: Settings, Appearance has it too")
         };
@@ -59,6 +63,15 @@ impl App {
             return;
         }
         let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
+            if self.dock.open {
+                let current = self.view.program_zoom;
+                self.view.program_zoom = if command == Command::ResetZoom {
+                    zoom::NORMAL
+                } else {
+                    zoom::step(current, command == Command::ZoomIn, 200).unwrap_or(current)
+                };
+                self.fit_dock();
+            }
             return;
         };
         let shown = editor.zoom_shown();
@@ -105,6 +118,7 @@ impl App {
             return;
         };
         editor.set_zoom(area, size);
+        self.fit_dock();
         // The bar says the size beside the caret's place; this says how to undo it.
         let said = if size == zoom::NORMAL {
             "The file is at its own size again"

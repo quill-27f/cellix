@@ -160,6 +160,12 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         }
         "search" => app.page = Page::Search,
         "settings" => app.page = Page::Settings,
+        "settings-font" => {
+            app.library.appearance.font =
+                cellix_render::CodeFont::new(Some("Missing Mono"), Some(18));
+            app.library.appearance.interface_size = 125;
+            app.page = Page::Settings;
+        }
         "local-folder" => {
             for name in ["development", "design", "documents", "projects"] {
                 std::fs::create_dir_all(dir.join(name))?;
@@ -310,6 +316,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "restart-light"
         | "conversation-ask"
         | "native-dialog"
+        | "workspace-appearance"
+        | "workspace-font-light"
         | "native-menu"
         | "native-palette"
         | "local-agents"
@@ -358,7 +366,11 @@ if __name__ == "__main__":
                     directory: dir.clone(),
                 }
             };
-            let mut client = Terminal::new(profile, None);
+            if scene == "workspace-font-light" {
+                app.library.appearance.font = cellix_render::CodeFont::new(Some("Menlo"), Some(18));
+                crate::style::fonts_for(ctx, app.library.appearance.font.resolved());
+            }
+            let mut client = Terminal::configured(profile, None, true, Some(&app.library));
             ready(ctx, &mut client);
             if let Some(view) = client.visual_view() {
                 use cellix_wire::{ClientMsg, WireCommand};
@@ -370,6 +382,20 @@ if __name__ == "__main__":
                 assert!(view.send(&ClientMsg::Command(action)));
                 if scene != "compass" {
                     settle(ctx, &mut client);
+                }
+                if scene == "workspace-appearance" {
+                    client.open_settings();
+                    settle(ctx, &mut client);
+                    let grid = client.visual_view().unwrap().grid().unwrap();
+                    // The cells under a proportional button only hold as
+                    // many characters as it spans. Check the painted label.
+                    assert!(
+                        grid.paint.iter().any(|paint| matches!(paint,
+                            cellix_render::Paint::Text { text, .. } if text == "Desktop Settings"
+                        )),
+                        "{}",
+                        grid.text()
+                    );
                 }
             } else if scene == "local-agents" {
                 client.send(b"\x1b[112;6u".to_vec());
@@ -562,13 +588,19 @@ if __name__ == "__main__":
                                     .client
                                     .visual_view()
                                     .and_then(|v| v.grid())
-                                    .is_some_and(|grid| grid.text().contains("1 needs you"))
+                                    .is_some_and(|grid| grid.paint.iter().any(|paint| matches!(paint,
+                                        cellix_render::Paint::Text { text, .. } if text.contains("1 needs you")
+                                    )) && grid.text().contains("1 decision or change"))
                             {
                                 break;
                             }
                             assert!(
                                 std::time::Instant::now() < until,
-                                "All projects did not show the sample note"
+                                "All projects did not show the sample note: {:?}",
+                                tab.client
+                                    .visual_view()
+                                    .and_then(|v| v.grid())
+                                    .map(|g| g.text())
                             );
                             std::thread::sleep(std::time::Duration::from_millis(20));
                         }

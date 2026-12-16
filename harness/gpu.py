@@ -28,6 +28,10 @@ def assess(report, pids, limit):
              else sum(amounts.values()))
     evidence = " ".join(f"{pid}({processes[pid]['name']})={amounts[pid]}B"
                         for pid in sorted(measured))
+    for pid, resident in report.get("login_rss", {}).items():
+        if pid in pids and pid not in measured:
+            total += resident
+            evidence += f" {pid}(login RSS)={resident}B"
     return total > limit * MIB, f"{total} bytes, limit {limit} MiB, pids {evidence}"
 
 
@@ -39,17 +43,29 @@ def alive(pid):
     return True
 
 
-def unsampled_live(pids):
+def unsampled_live(pids, login_rss=None):
     # kill(pid, 0) also succeeds for a child waiting to be reaped. Only pay
     # for ps when footprint misses a process, and require proof of exit.
     if not pids:
         return set()
-    states = subprocess.run(["/bin/ps", "-o", "pid=,state=", "-p", ",".join(map(str, pids))],
+    states = subprocess.run(["/bin/ps", "-o", "pid=,state=,uid=,rss=,comm=", "-p", ",".join(map(str, pids))],
                             capture_output=True, text=True, timeout=3)
     # On macOS an exiting task can already have lost its address space
     # ("?NEs" for the session leader) before it becomes a zombie.
-    gone = {int(pid) for pid, state in map(str.split, states.stdout.splitlines())
-            if state.startswith("Z") or (state.startswith("?") and "E" in state)}
+    gone = set()
+    for line in states.stdout.splitlines():
+        pid, state, *info = line.split(None, 4)
+        pid = int(pid)
+        if state.startswith("Z") or (state.startswith("?") and "E" in state):
+            gone.add(pid)
+        # macOS Ghostty starts shells through a root-owned /usr/bin/login.
+        # footprint refuses this PID even when the shell is ours. Charge
+        # its entire resident set and still measure both parent and child.
+        elif (login_rss is not None and pid in pids and len(info) == 3
+              and info[0] == "0" and info[2] == "/usr/bin/login" and int(info[1]) > 0):
+            login_rss[pid] = int(info[1]) * 1024
+    if login_rss:
+        pids = pids.difference(login_rss)
     return {pid for pid in pids - gone if alive(pid)}
 
 
@@ -57,23 +73,31 @@ def measure(pids):
     # Sampling the tree and asking the kernel for its mappings can't be atomic.
     # A short-lived helper can disappear between them. Never pass an empty pid
     # list to footprint, nor silently charge a live, unmeasured process zero.
+    login_rss = {}
+    def only_login():
+        if login_rss:
+            return {"processes": [], "summary": {}, "bytes per unit": 1, "login_rss": login_rss}
+        return None
+
     for _ in range(2):
         pids = {p for p in pids if alive(p)}
         if not pids:
-            return None
+            return only_login()
         with tempfile.NamedTemporaryFile() as output:
             result = subprocess.run(["/usr/bin/footprint", "-j", output.name, *map(str, sorted(pids))],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=3)
             try:
                 report = json.load(output)
             except ValueError:
-                pids = unsampled_live(pids)
+                pids = unsampled_live(pids, login_rss)
                 if not pids:
-                    return None
+                    return only_login()
                 continue
         missing = pids.difference(p["pid"] for p in report["processes"])
-        live = unsampled_live(missing)
+        live = unsampled_live(missing, login_rss)
         if not live:
+            if login_rss:
+                report["login_rss"] = login_rss
             return report
         pids -= missing - live
     raise RuntimeError(f"cannot measure GPU mappings for {sorted(pids)}: {result.stderr[:150]!r}")

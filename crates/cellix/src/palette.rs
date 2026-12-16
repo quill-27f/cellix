@@ -76,6 +76,8 @@ pub enum Press {
 pub enum Item {
     File(PathBuf, String),
     Command(&'static str, Command),
+    FontFamily(String),
+    FontSize(String, u16),
     SavedLayout(String, usize),
     /// A branch to switch to, and when it last moved.
     Branch(String, String),
@@ -214,7 +216,9 @@ impl Item {
             | Self::NewFolder(_, label, _) => label,
             Self::NewOption(option, _) => option.words().0,
             Self::Note(text) => text,
-            Self::SavedLayout(label, _) => label,
+            Self::FontFamily(label) | Self::FontSize(label, _) | Self::SavedLayout(label, _) => {
+                label
+            }
             Self::Command(label, _) => label,
             Self::Task(task) => &task.label,
             Self::Header(name) => name,
@@ -256,7 +260,7 @@ impl Item {
             | Self::Gap
             | Self::Line(..)
             | Self::Recent(..) => None,
-            Self::SavedLayout(..) => None,
+            Self::FontFamily(..) | Self::FontSize(..) | Self::SavedLayout(..) => None,
             Self::Command(_, command) => keys_of(*command),
             Self::Branch(_, when) | Self::Citation(_, when) | Self::Git(_, when, _) => Some(when),
             Self::Todo(_, _, owner) => Some(owner),

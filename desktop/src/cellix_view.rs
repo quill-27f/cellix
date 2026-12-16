@@ -49,24 +49,7 @@ pub enum Heard {
     Said(String),
 }
 
-/// Settings of the workspace's that change how Desktop lays its grid out, as the server last
-/// said them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Settings {
-    /// Settings' Row height, in lines.
-    rows_tall: f32,
-    /// Settings' Interface size, in percent.
-    interface_size: u16,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            rows_tall: 1.0,
-            interface_size: 100,
-        }
-    }
-}
+use cellix_desktop::Appearance as Settings;
 
 /// Where the grid stands in the pane and how big its cells are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,8 +77,8 @@ fn fitted(nominal: usize, least: usize, tall: usize) -> usize {
 
 /// Lays a grid out in `outer` (points) at `scale` device pixels a point, with cells of
 /// `base` points before the workspace's own Interface size and Row height.
-fn lay_out(outer: Rect, scale: f32, base: egui::Vec2, settings: Settings) -> Layout {
-    let size = f32::from(settings.interface_size.clamp(50, 200)) / 100.;
+fn lay_out(outer: Rect, scale: f32, base: egui::Vec2, settings: &Settings) -> Layout {
+    let size = settings.font.scale(settings.interface_size);
     let pixels = |points: f32| ((points * scale * size).round() as usize).max(2);
     let (col, line) = (pixels(base.x), pixels(base.y));
     // Rows may reach down to FOOT over the pane's foot; columns stand GAP off each side.
@@ -133,7 +116,9 @@ pub struct CellixView {
     held: ledger::Held,
     paint: GridPaint,
     motion: bool,
+    pub open_settings: bool,
     layout: Option<Layout>,
+    last_area: Option<(Rect, f32, egui::Vec2)>,
     /// The display last sent.
     sent: Option<Display>,
     settings: Settings,
@@ -166,7 +151,9 @@ impl CellixView {
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
             motion: true,
+            open_settings: false,
             layout: None,
+            last_area: None,
             sent: None,
             settings: Settings::default(),
             welcome: None,
@@ -202,9 +189,15 @@ impl CellixView {
 
     /// The display a server lays this view out for.
     fn display(&self) -> Display {
+        let size = self.settings.font.scale(self.settings.interface_size);
+        let line = (36. * size).round() as usize;
         let layout = self.layout.unwrap_or(Layout {
             origin: Pos2::ZERO,
-            cell: CellPixels::new(16, 36, 36),
+            cell: CellPixels::new(
+                (16. * size).round() as usize,
+                (line as f32 * self.settings.rows_tall).round() as usize,
+                line,
+            ),
             cols: 100,
             rows: 32,
             under: 0,
@@ -216,6 +209,9 @@ impl CellixView {
             cell: Some((layout.cell.width as u16, layout.cell.row as u16)),
             scale: layout.scale,
             interface_size: self.settings.interface_size,
+            font: Some(self.settings.font.clone()),
+            motion: Some(self.settings.motion),
+            smooth: Some(self.settings.smooth),
             rows_tall: layout.cell.row as f32 / layout.cell.line as f32,
             tier: Tier::Desktop,
             light: Some(self.light),
@@ -421,16 +417,27 @@ impl CellixView {
         std::mem::take(&mut self.heard)
     }
 
-    /// The workspace's Row height or Interface size changed: laid out again at the next show.
+    /// The server may be on another machine with completely different
+    /// settings, or be an older version that broadcasts changes.
     fn settle(&mut self, change: DisplayChange) {
-        if let Some(on) = change.motion {
-            self.motion = on;
+        self.open_settings |= change.open_settings == Some(true);
+    }
+
+    pub fn configure(&mut self, settings: &Settings, theme: cellix_desktop::Theme) {
+        let theme = theme.argument();
+        if self.settings == *settings && self.theme.as_ref() == Some(&theme) {
+            return;
         }
-        if let Some(rows_tall) = change.rows_tall {
-            self.settings.rows_tall = rows_tall;
+        if self.settings != *settings {
+            self.settings = settings.clone();
+            self.motion = settings.motion;
+            self.paint.set_family(settings.font.resolved());
         }
-        if let Some(size) = change.interface_size {
-            self.settings.interface_size = size;
+        self.theme = Some(theme);
+        // The Settings page covers the workspace. Its live programs still need
+        // their new dimensions before this view is painted again.
+        if let Some((outer, scale, base)) = self.last_area {
+            self.fit(outer, scale, base);
         }
     }
 
@@ -439,7 +446,12 @@ impl CellixView {
         self.light = !ui.visuals().dark_mode;
 
         let scale = ui.ctx().pixels_per_point();
-        let layout = lay_out(outer, scale, base, self.settings);
+        self.fit(outer, scale, base)
+    }
+
+    fn fit(&mut self, outer: Rect, scale: f32, base: egui::Vec2) -> Layout {
+        self.last_area = Some((outer, scale, base));
+        let layout = lay_out(outer, scale, base, &self.settings);
         self.layout = Some(layout);
         self.paint.set_cell(layout.cell);
         let display = self.display();
@@ -541,13 +553,13 @@ mod tests {
     fn a_pane_is_laid_out_in_whole_device_pixels_at_any_scale() {
         let outer = Rect::from_min_size(pos2(200.5, 40.25), vec2(900., 600.));
         for scale in [1.0, 1.5, 2.0, 2.25] {
-            let layout = lay_out(outer, scale, vec2(8., 18.), Settings::default());
+            let layout = lay_out(outer, scale, vec2(8., 18.), &Settings::default());
             let x = layout.origin.x * scale;
             let y = layout.origin.y * scale;
             assert!((x - x.round()).abs() < 0.01 && (y - y.round()).abs() < 0.01);
             assert_eq!(
                 layout.cell.width,
-                (8. * scale).round() as usize,
+                (8. * scale * 1.1).round() as usize,
                 "a column at {scale}x"
             );
             let right = x + (layout.cols as usize * layout.cell.width) as f32;
@@ -558,16 +570,34 @@ mod tests {
     }
 
     #[test]
+    fn desktop_import_of_110_keeps_the_0383_pixel_dimensions() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".config/cellix/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, r#"{"interface_size":110}"#).unwrap();
+        let library =
+            crate::Library::open(&home.path().join("desktop.json"), Some(home.path())).unwrap();
+        assert_eq!(library.appearance, Settings::default());
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(1024., 680.));
+        for scale in [1., 1.5, 2., 2.25] {
+            let layout = lay_out(outer, scale, vec2(8., 18.), &library.appearance);
+            let old = |points: f32| (points * scale * (110_f32 / 100.)).round() as usize;
+            assert_eq!((layout.cell.width, layout.cell.line), (old(8.), old(18.)));
+        }
+    }
+
+    #[test]
     fn taller_rows_fit_the_pane() {
         let outer = Rect::from_min_size(Pos2::ZERO, vec2(900., 600.));
         let settings = Settings {
             rows_tall: 1.3,
             interface_size: 100,
+            ..Default::default()
         };
-        let layout = lay_out(outer, 2.0, vec2(8., 18.), settings);
-        assert_eq!(layout.cell.line, 36);
-        assert!(layout.cell.row > 36);
-        let nominal = (36. * 1.3f32).round() as usize;
+        let layout = lay_out(outer, 2.0, vec2(8., 18.), &settings);
+        assert_eq!(layout.cell.line, 40);
+        assert!(layout.cell.row > 40);
+        let nominal = (40. * 1.3f32).round() as usize;
         assert!(layout.cell.row.abs_diff(nominal) <= 3, "{layout:?}");
     }
 
@@ -584,6 +614,7 @@ mod tests {
             motion: Some(false),
             rows_tall: Some(1.3),
             interface_size: Some(100),
+            ..Default::default()
         });
         let said = fake::bytes(&[
             fake::welcome(&"a".repeat(32)),
@@ -609,13 +640,25 @@ mod tests {
         );
         assert_eq!(view.grid(), Some(&grid));
         assert!(!view.stale());
-        assert_eq!(view.settings.rows_tall, 1.3);
-        assert!(!view.motion);
+        assert_eq!(view.settings.rows_tall, 1.4);
+        assert!(view.motion);
+        let base = vec2(8., 18.);
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(1060., 680.));
+        let first = view.fit(outer, 2., base);
+        let mut changed = Settings::default();
+        changed.font.points = 18;
+        changed.interface_size = 125;
+        changed.motion = false;
+        changed.smooth = false;
+        view.configure(&changed, cellix_desktop::Theme::Light);
+        let next = view.layout.unwrap();
+        assert!(next.cols < first.cols && next.rows < first.rows);
+        assert_eq!(view.paint.cell(), next.cell);
         let deadline = Instant::now() + Duration::from_secs(10);
         let words = loop {
             let heard = std::fs::read(dir.path().join("heard")).unwrap_or_default();
             let words = fake::heard(&heard);
-            if words.len() >= 2 || Instant::now() > deadline {
+            if words.len() >= 4 || Instant::now() > deadline {
                 break words;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -628,6 +671,14 @@ mod tests {
         assert_eq!(hello.display.tier, Tier::Desktop);
         assert_eq!(hello.display.theme.as_deref(), Some("dark"));
         assert_eq!(words[1], ClientMsg::Ack { seq: 1 });
+        let Some(ClientMsg::Resize(display)) = words.get(3) else {
+            panic!("the covered view did not resize: {words:?}")
+        };
+        assert_eq!(display.theme.as_deref(), Some("light"));
+        assert_eq!(display.font.as_ref(), Some(&changed.font));
+        assert_eq!(display.interface_size, 125);
+        assert_eq!((display.cols, display.rows), (next.cols, next.rows));
+        assert_eq!((display.motion, display.smooth), (Some(false), Some(false)));
     }
 
     #[cfg(unix)]

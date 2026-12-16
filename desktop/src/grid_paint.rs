@@ -197,6 +197,7 @@ fn band_image(
 /// Draws grids at one cell size, keeping a texture for each band it has drawn.
 pub struct GridPaint {
     cell: CellPixels,
+    family: String,
     rasterizer: Option<SoftwareRasterizer>,
     native: Native,
     pub motion: bool,
@@ -212,6 +213,7 @@ impl GridPaint {
     pub fn new(cell: CellPixels) -> Self {
         Self {
             cell,
+            family: cellix_render::typeface::DEFAULT_FAMILY.into(),
             rasterizer: None,
             native: Native::default(),
             motion: true,
@@ -231,7 +233,16 @@ impl GridPaint {
     /// Draws at another cell size from now on: every tile is made again.
     pub fn set_cell(&mut self, cell: CellPixels) {
         if cell != self.cell {
+            let family = std::mem::take(&mut self.family);
             *self = Self::new(cell);
+            self.family = family;
+        }
+    }
+
+    pub fn set_family(&mut self, family: &str) {
+        if self.family != family {
+            *self = Self::new(self.cell);
+            self.family = family.to_string();
         }
     }
 
@@ -250,7 +261,7 @@ impl GridPaint {
     fn rasterizer(&mut self) -> Option<&mut SoftwareRasterizer> {
         if self.rasterizer.is_none() {
             let CellPixels { width, row, line } = self.cell;
-            self.rasterizer = SoftwareRasterizer::new(width, row)
+            self.rasterizer = SoftwareRasterizer::for_family(width, row, &self.family)
                 .map(|rasterizer| rasterizer.with_type_row(line));
         }
         self.rasterizer.as_mut()
@@ -631,81 +642,147 @@ mod tests {
     #[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
     fn desktop_draws_the_grid_the_server_sent() {
         #[cfg(feature = "cli-smoke")]
-        {
-            use crate::{cellix_view::CellixView, wire_link::Link};
-            use cellix_wire::{ClientMsg, WireCommand};
-            use std::time::{Duration, Instant};
-            let dir = tempfile::tempdir().unwrap();
-            let folder = dir.path().join("orchard");
-            std::fs::create_dir(&folder).unwrap();
-            let words = "Gather 27 baskets by noon";
-            std::fs::write(folder.join("shipment.txt"), words).unwrap();
-            let mut command = std::process::Command::new(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
+        check_workspace_pixels(None);
+    }
+
+    /// The server has a different font, size and theme. The optional helper
+    /// starts the same fixture over SSH on a host without Menlo.
+    #[test]
+    #[cfg_attr(
+        not(all(feature = "cli-smoke", target_os = "macos")),
+        ignore = "needs the built CLI and Menlo"
+    )]
+    fn desktop_rasterizes_code_with_its_own_font() {
+        #[cfg(all(feature = "cli-smoke", target_os = "macos"))]
+        check_workspace_pixels(Some("Menlo"));
+    }
+
+    #[cfg(all(unix, feature = "cli-smoke"))]
+    fn check_workspace_pixels(family: Option<&str>) {
+        use crate::{cellix_view::CellixView, wire_link::Link};
+        use cellix_wire::{ClientMsg, WireCommand};
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("orchard");
+        std::fs::create_dir(&folder).unwrap();
+        let words = "Gather 27 baskets by noon";
+        std::fs::write(folder.join("shipment.txt"), words).unwrap();
+        let mut command = std::process::Command::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
+        );
+        command
+            .args(["attach", "--stdio", "--theme", "dark"])
+            .arg(&folder)
+            .env("HOME", dir.path())
+            .env("XDG_CACHE_HOME", dir.path());
+        if family.is_some() {
+            let config = dir.path().join(".config/cellix");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::write(config.join("settings.json"),
+                    r#"{"theme":"light","font_family":"Missing Mono","font_size":32,"interface_size":200}"#).unwrap();
+            if let Some(helper) = std::env::var_os("CELLIX_TEST_FONT_SSH") {
+                command = std::process::Command::new(helper);
+                command.arg(words);
+            }
+        }
+        let mut view = CellixView::new(Some("dark".into()), family.is_some());
+        if let Some(family) = family {
+            let font = cellix_render::CodeFont::new(Some(family), Some(18));
+            assert_eq!(font.resolved(), family);
+            view.configure(
+                &cellix_desktop::Appearance {
+                    font,
+                    interface_size: 110,
+                    ..Default::default()
+                },
+                cellix_desktop::Theme::Dark,
             );
-            command
-                .args(["attach", "--stdio", "--theme", "dark"])
-                .arg(&folder)
-                .env("HOME", dir.path())
-                .env("XDG_CACHE_HOME", dir.path());
-            let mut view = CellixView::new(Some("dark".into()), false);
-            let ctx = egui::Context::default();
-            let outer = Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.));
-            let base = vec2(8., 18.);
+        }
+        let ctx = egui::Context::default();
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.));
+        let base = vec2(8., 18.);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            view.arrange(ui, outer, base);
+        });
+        out.textures_delta.clear();
+        let started = Instant::now();
+        let link = Link::spawn(command, 1, view.options(false), view.waker()).unwrap();
+        view.connect(link, None);
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut opened = false;
+        let row = loop {
+            let heard = view.poll(&ctx);
+            assert!(
+                Instant::now() < until,
+                "missing editor row, last events {heard:?}"
+            );
+            if !view.stale() && !opened {
+                eprintln!("first frame after {:?}", started.elapsed());
+                view.focus(false);
+                assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(
+                    "shipment.txt".into()
+                ))));
+                opened = true;
+            }
             let mut out = ctx.run_ui(Default::default(), |ui| {
                 view.arrange(ui, outer, base);
             });
             out.textures_delta.clear();
-            let link = Link::spawn(command, 1, view.options(false), view.waker()).unwrap();
-            view.connect(link, None);
-            let until = Instant::now() + Duration::from_secs(20);
-            let mut opened = false;
-            let row = loop {
+            let layout = view.layout().unwrap();
+            if let Some(grid) = view.grid()
+                && (grid.width(), grid.height()) == (layout.cols, layout.rows)
+                && let Some(y) = (0..grid.height()).find(|y| grid.row_text(*y).contains(words))
+            {
+                break y;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let layout = view.layout().unwrap();
+        let cell = layout.cell;
+        let (width, _, want) = snapshot(view.grid().unwrap(), cell);
+        let (stride, _, drawn, rect) = render_screen(1., |ui| {
+            view.show(ui, outer, base);
+            Rect::from_min_size(
+                layout.origin,
+                vec2(width as f32, (cell.row * layout.rows as usize) as f32),
+            )
+        });
+        let top = row as usize * cell.row;
+        let got = crop((stride, &drawn), [rect[0], rect[1] + top, width, cell.row]);
+        let expected = &want[top * width * 3..(top + cell.row) * width * 3];
+        assert!(
+            expected
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .any(|p| p != &expected[..3])
+        );
+        if let Some(family) = family {
+            assert_eq!(cell.width, 12);
+            let mut raster = SoftwareRasterizer::for_family(cell.width, cell.row, family)
+                .unwrap()
+                .with_type_row(cell.line);
+            let client = raster.row(view.grid().unwrap(), row);
+            assert_ne!(client.rgb.as_slice(), expected, "client face had no effect");
+            assert_same_pixels(words, width, &got, &client.rgb);
+            let ground = view.grid().unwrap().cell(0, row).style.bg;
+            assert!(ground.0 < 128, "the client's dark theme was lost");
+            // Settings covers the editor. Without showing the view again
+            // the new size still has to make the round trip to the host.
+            view.configure(&Default::default(), cellix_desktop::Theme::Light);
+            let next = view.layout().unwrap();
+            assert!(next.cols > layout.cols && next.rows > layout.rows);
+            while !view.grid().is_some_and(|g| {
+                g.width() == next.cols && g.height() == next.rows && g.cell(0, 0).style.bg.0 > 128
+            }) {
                 let heard = view.poll(&ctx);
                 assert!(
                     Instant::now() < until,
-                    "missing editor row, last events {heard:?}"
+                    "hidden workspace not resized: {heard:?}"
                 );
-                if !view.stale() && !opened {
-                    view.focus(false);
-                    assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(
-                        "shipment.txt".into()
-                    ))));
-                    opened = true;
-                }
-                let mut out = ctx.run_ui(Default::default(), |ui| {
-                    view.arrange(ui, outer, base);
-                });
-                out.textures_delta.clear();
-                let layout = view.layout().unwrap();
-                if let Some(grid) = view.grid()
-                    && (grid.width(), grid.height()) == (layout.cols, layout.rows)
-                    && let Some(y) = (0..grid.height()).find(|y| grid.row_text(*y).contains(words))
-                {
-                    break y;
-                }
                 std::thread::sleep(Duration::from_millis(10));
-            };
-            let layout = view.layout().unwrap();
-            let cell = layout.cell;
-            let (width, _, want) = snapshot(view.grid().unwrap(), cell);
-            let (stride, _, drawn, rect) = render_screen(1., |ui| {
-                view.show(ui, outer, base);
-                Rect::from_min_size(
-                    layout.origin,
-                    vec2(width as f32, (cell.row * layout.rows as usize) as f32),
-                )
-            });
-            let top = row as usize * cell.row;
-            let got = crop((stride, &drawn), [rect[0], rect[1] + top, width, cell.row]);
-            let expected = &want[top * width * 3..(top + cell.row) * width * 3];
-            assert!(
-                expected
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .any(|p| p != &expected[..3])
-            );
+            }
+        } else {
             assert_same_pixels(words, width, &got, expected);
         }
     }

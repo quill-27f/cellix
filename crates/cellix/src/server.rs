@@ -465,9 +465,9 @@ impl Core {
         });
         welcome.view = view;
         welcome.folder = self.root.display().to_string();
-        // Then the workspace's display settings, which a client elsewhere can't read: it lays
-        // itself out by them and says its size again.
-        let settings = ServerMsg::Display(self.app.display_settings());
+        // Acknowledge this view's own settings. The previous window may be a
+        // different client, on a machine with a different theme and font.
+        let settings = ServerMsg::Display(self.app.with_view(view, |app| app.display_settings()));
         if conn.send(&ServerMsg::Welcome(welcome)).is_err() || conn.send(&settings).is_err() {
             self.app.remove_view(view);
             self.uncount();
@@ -877,11 +877,7 @@ impl Core {
         let outs: Vec<Outgoing> = (views.into_iter())
             .map(|view| self.app.take_outgoing(view))
             .collect();
-        // A display setting chosen in any view is the workspace's: every client hears all of
-        // them as they stand now.
         let none = cellix_wire::DisplayChange::default();
-        let settings = (outs.iter().any(|out| out.display != none))
-            .then(|| ServerMsg::Display(self.app.display_settings()));
         for (client, out) in self.clients.iter_mut().zip(outs) {
             if out.detach {
                 client.quit = QuitResult::Kept;
@@ -924,8 +920,8 @@ impl Core {
                 client.pointer = Some(out.pointer);
                 client.send(&ServerMsg::Pointer(out.pointer));
             }
-            if let Some(settings) = &settings {
-                client.send(settings);
+            if out.display != none {
+                client.send(&ServerMsg::Display(out.display));
             }
             if client.view == sizing
                 && let Some(ask) = ask.clone()

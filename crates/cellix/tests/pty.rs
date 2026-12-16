@@ -3787,7 +3787,10 @@ fn headless(dir: &Path, steps: &[String], env: &[(&str, &Path)]) -> String {
         // the same only if both caught the caret in the same half of its blink.
         .env("CELLIX_CURSOR_BLINK", "0")
         .env("TERM_SIZE", "100x26")
-        .env("TERM_ROW", "50")
+        .env("TERM_ROW", "56")
+        .env("TERM_COLUMN", "19")
+        .env("HOME", scratch.path())
+        .env("XDG_CACHE_HOME", scratch.path())
         .env("CELLIX_ROW_FIT", "0");
     for (name, value) in env {
         command.env(name, value);
@@ -10883,4 +10886,132 @@ fn a_fresh_desktop_start_does_not_claim_a_session_ended() {
     );
     wait_written(&mut screen, b"777;cellix;1;server-socket");
     assert_eq!(screen.wait_end().exit_code(), 78);
+}
+
+/// A full screen program and a running agent, both on their original
+/// PTYs. Wait for each SIGWINCH instead of guessing when a repaint ran.
+#[cfg(unix)]
+#[test]
+fn pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let home = scratch.path();
+    let program = r#"#!/usr/bin/env python3
+import os, signal, sys
+from pathlib import Path
+signal.alarm(90)
+kind = 'agent' if Path(sys.argv[0]).name == 'claude' else 'shell'
+def report(*_):
+    cols, rows = os.get_terminal_size(0)
+    stage = Path('stage').read_text().strip()
+    with open(kind+'.sizes','a') as f:
+        print(stage,os.getpid(),cols,rows,file=f)
+    print('\033[2J\033[H'+kind+' stand-in',cols,rows,flush=True)
+signal.signal(signal.SIGWINCH, report)
+print('\033[?1049h',end='')
+report()
+while True: signal.pause()
+"#;
+    let claude = home.join("claude");
+    std::fs::write(&claude, program).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path().join("full.py"), program).unwrap();
+    std::fs::write(dir.path().join("stage"), "start").unwrap();
+    let path = format!("{}:/usr/bin:/bin", home.display());
+    let mut steps = vec![r#"["until","hello from a file"]"#.to_owned()];
+    let command = |name: &str| {
+        [
+            r#"["keys","\\eOP"]"#.into(),
+            r#"["until","Type to search"]"#.into(),
+            format!(r#"["keys","{name}"]"#),
+            format!(r#"["until","{name}"]"#),
+            r#"["keys","\r"]"#.into(),
+            format!(r#"["gone","{name}"]"#),
+        ]
+    };
+    let changed = |stage: &str| {
+        ["shell", "agent"].map(|kind| format!(r#"["until-file","{kind}.sizes","{stage} "]"#))
+    };
+    steps.extend(command("Open Claude Code"));
+    steps.push(r#"["until","agent stand-in"]"#.into());
+    steps.extend(command("New Terminal"));
+    steps.extend([
+        r#"["keys","python3 full.py\r"]"#.into(),
+        r#"["until","shell stand-in"]"#.into(),
+        r#"["click",["hello from a file"]]"#.into(),
+    ]);
+    steps.extend(command("Open Settings"));
+    steps.extend([
+        r#"["until","Font size"]"#.into(),
+        r#"["run","echo font >stage"]"#.into(),
+        r#"["click",["14 pt"]]"#.into(),
+        r#"["until","Font size in points"]"#.into(),
+        r#"["keys","18"]"#.into(),
+        r#"["keys","\r"]"#.into(),
+        r#"["until","18 pt"]"#.into(),
+    ]);
+    steps.extend(changed("font"));
+    steps.extend([
+        r#"["run","echo interface >stage"]"#.into(),
+        r#"["click",["125%"]]"#.into(),
+    ]);
+    steps.extend(changed("interface"));
+    steps.extend([
+        r#"["keys","\\e"]"#.into(),
+        r#"["until","hello from a file"]"#.into(),
+        r#"["run","echo zoom >stage"]"#.into(),
+        r#"["keys","\\e[61;5u"]"#.into(),
+    ]);
+    steps.extend(changed("zoom"));
+    steps.extend([
+        r#"["run","echo reset >stage"]"#.into(),
+        r#"["keys","\\e[48;5u"]"#.into(),
+    ]);
+    steps.extend(changed("reset"));
+    headless(
+        dir.path(),
+        &steps,
+        &[
+            ("TERM_SIZE", Path::new("196x56")),
+            ("CELLIX_SCREEN_TEXT", &home.join("screen")),
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SHELL_PATH", Path::new("read")),
+            ("PATH", Path::new(&path)),
+            ("HOME", home),
+            ("TMPDIR", home),
+            ("XDG_CACHE_HOME", home),
+        ],
+    );
+    for kind in ["shell", "agent"] {
+        let log = std::fs::read_to_string(dir.path().join(format!("{kind}.sizes"))).unwrap();
+        let size = |stage: &str| {
+            let line = log
+                .lines()
+                .rev()
+                .find(|line| line.starts_with(stage))
+                .unwrap();
+            let mut numbers = line
+                .split_whitespace()
+                .skip(1)
+                .map(|w| w.parse::<u32>().unwrap());
+            (
+                numbers.next().unwrap(),
+                numbers.next().unwrap(),
+                numbers.next().unwrap(),
+            )
+        };
+        let sizes = ["start", "font", "interface", "zoom", "reset"].map(size);
+        for pair in sizes[..4].windows(2) {
+            let [before, after] = pair else {
+                unreachable!()
+            };
+            assert_eq!(before.0, after.0, "{kind} restarted: {log}");
+            assert!(
+                before.1 > after.1 && before.2 > after.2,
+                "{kind} failed to resize: {log}"
+            );
+        }
+        assert_eq!(sizes[2], sizes[4], "{kind} reset: {log}");
+    }
 }

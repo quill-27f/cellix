@@ -583,7 +583,7 @@ impl Desktop {
             pending.take();
         }
         tab.client.focus_on_entry(true);
-        tab.client.show(ui, self.library.font.unwrap_or(15.));
+        tab.client.show(ui, self.library.appearance.terminal_size());
     }
 }
 

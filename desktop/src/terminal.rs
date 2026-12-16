@@ -222,6 +222,7 @@ pub(super) struct ClientState {
 #[derive(Default)]
 struct Snapshot {
     state: Option<ClientState>,
+    open_settings: bool,
     partial: Vec<u8>,
     items: Vec<crate::alerts::Item>,
     at: Option<std::time::Instant>,
@@ -294,6 +295,8 @@ impl Snapshot {
                     && let Ok(state) = serde_json::from_slice(data)
                 {
                     self.state = Some(state);
+                } else if byte == b'\\' && &self.partial[PREFIX.len()..] == b"settings" {
+                    self.open_settings = true;
                 } else if byte == b'\\'
                     && let Some(data) = self.partial[PREFIX.len()..].strip_prefix(b"inbox;")
                     && let Ok(items) = serde_json::from_slice::<Vec<crate::alerts::Item>>(data)
@@ -431,6 +434,9 @@ pub struct Terminal {
     pub(super) reopened: bool,
     /// The workspace drawn by Desktop itself, over the protocol, where the connection speaks
     /// it (`Recovery::wire`).
+    appearance: Option<(cellix_desktop::Appearance, cellix_desktop::Theme)>,
+    shell_area: Option<egui::Vec2>,
+    shell_zoom: u16,
     view: Option<crate::cellix_view::CellixView>,
     direct_console: bool,
     stream_channel: Option<console::StreamChannel>,
@@ -443,13 +449,28 @@ impl Terminal {
     }
 
     pub(super) fn workspace(profile: Profile, identity: Option<String>, direct: bool) -> Self {
+        Self::configured(profile, identity, direct, None)
+    }
+
+    pub(super) fn configured(
+        profile: Profile,
+        identity: Option<String>,
+        direct: bool,
+        library: Option<&crate::Library>,
+    ) -> Self {
         if !cfg!(unix) || !direct || !profile.speaks_wire() {
             let mut term = Self::with_pixels(profile, identity, cfg!(unix));
             term.direct_console = cfg!(unix) && direct;
+            if let Some(library) = library {
+                term.configure(library);
+            }
             return term;
         }
         let mut this = Self::pending(profile, identity, true);
         this.prepare_view();
+        if let Some(library) = library {
+            this.configure(library);
+        }
         let action = this.recovery.connect();
         this.act(action);
         this
@@ -545,6 +566,9 @@ impl Terminal {
             reopened: false,
             direct_console: false,
             stream_channel: None,
+            appearance: None,
+            shell_area: None,
+            shell_zoom: 100,
             view,
         }
     }
@@ -706,6 +730,9 @@ impl Terminal {
         self.fresh = false;
         self.paste_events.pressed = None;
         let mut view = crate::cellix_view::CellixView::new(Some(theme.clone()), true);
+        if let Some((settings, theme)) = &self.appearance {
+            view.configure(settings, *theme);
+        }
         self.stream_channel = Some(console::StreamChannel::connect(
             channel,
             &mut view,
@@ -1227,6 +1254,45 @@ impl Terminal {
         let bracket = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
         self.input(paste_bytes(text, bracket));
     }
+    pub(super) fn configure(&mut self, library: &crate::Library) -> bool {
+        if self
+            .appearance
+            .as_ref()
+            .is_none_or(|(a, t)| a != &library.appearance || *t != library.theme)
+        {
+            self.appearance = Some((library.appearance.clone(), library.theme));
+            if let Some(area) = self.shell_area {
+                let cell = cell_size(self.shell_size(library.appearance.terminal_size()));
+                let next = shell_geometry(area, cell);
+                if self.size != next {
+                    self.resize_pty(next);
+                }
+            }
+        }
+        if let Some(view) = &mut self.view {
+            view.configure(&library.appearance, library.theme);
+            return std::mem::take(&mut view.open_settings);
+        }
+        self.client && std::mem::take(&mut self.inbox.open_settings)
+    }
+
+    fn shell_size(&self, size: f32) -> f32 {
+        size * f32::from(self.shell_zoom) / 100.
+    }
+
+    fn resize_pty(&mut self, next: PtySize) -> bool {
+        if let Some(p) = &self.session
+            && let Err(e) = p.resize(next)
+        {
+            self.warning = Some(format!("Terminal resize failed · {e}"));
+            return false;
+        }
+        self.screen
+            .resize(TermSize::new(next.cols.into(), next.rows.into()));
+        self.size = next;
+        true
+    }
+
     pub fn tick(&mut self, ctx: &Context) {
         self.light = !ctx.global_style().visuals.dark_mode;
         if self.session.is_none() {
@@ -1660,7 +1726,11 @@ impl Terminal {
         let finding = self.find.is_some();
         let dark = ui.visuals().dark_mode;
         let client = self.client && self.recovery.state() != State::Console;
-        let (font, cell) = workspace_metrics(ui, font_size);
+        let (font, mut cell) = workspace_metrics(ui, self.shell_size(font_size));
+        if self.view.is_some() {
+            // The direct view applies its client's scale exactly once.
+            cell = cell_size(15.);
+        }
         // Notices share one look and one gap: BANNER_GAP above the first (the
         // login row brings its own margin), between each pair, and below the
         // last, unless a Cellix client's CLIENT_GAP already gives that space.
@@ -1847,8 +1917,9 @@ impl Terminal {
                 .rect_filled(outer, 0., palette(257, self.light));
             outer.shrink2(SHELL_PAD)
         };
-        let cols = (area.width() / cell.x).clamp(2., 1000.) as u16;
-        let rows = (area.height() / cell.y).clamp(1., 500.) as u16;
+        self.shell_area = (!self.client).then_some(area.size());
+        let next = shell_geometry(area.size(), cell);
+        let (cols, rows) = (next.cols, next.rows);
         // A client's grid is exactly its cells, so nothing of the terminal's
         // own ground shows round what Cellix paints.
         let rect = if client {
@@ -1876,23 +1947,12 @@ impl Terminal {
             };
             (painted, size)
         } else {
-            let size = PtySize {
-                rows,
-                cols,
-                pixel_width: rect.width() as u16,
-                pixel_height: rect.height() as u16,
-            };
-            (rect, size)
+            (rect, next)
         };
         if self.size != next {
-            self.screen.resize(TermSize::new(cols.into(), rows.into()));
-            if let Some(p) = &self.session
-                && let Err(e) = p.resize(next)
-            {
-                self.warning = Some(format!("Terminal resize failed · {e}"));
+            if !self.resize_pty(next) {
                 return;
             }
-            self.size = next;
             // A one-frame native capture must wait for the CLI's actual redraw.
             #[cfg(all(feature = "visual", unix))]
             if self.client && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
@@ -1981,7 +2041,13 @@ impl Terminal {
                     bounds.left_center(),
                     egui::Align2::LEFT_CENTER,
                     text,
-                    font.clone(),
+                    egui::FontId::new(
+                        font.size,
+                        crate::style::terminal_face(
+                            c.flags.contains(Flags::BOLD),
+                            c.flags.contains(Flags::ITALIC),
+                        ),
+                    ),
                     fg,
                 );
             }
@@ -2109,6 +2175,19 @@ impl Terminal {
                 pressed: true,
                 ..
             } if focused => {
+                if !self.client && (modifiers.command || modifiers.ctrl || modifiers.mac_cmd) {
+                    let zoom = match key {
+                        Key::Plus | Key::Equals => Some((self.shell_zoom + 10).min(300)),
+                        Key::Minus => Some((self.shell_zoom - 10).max(50)),
+                        Key::Num0 => Some(100),
+                        _ => None,
+                    };
+                    if let Some(zoom) = zoom {
+                        self.shell_zoom = zoom;
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
                 if let Some(data) = terminal_key(
                     key,
                     modifiers,
@@ -2205,6 +2284,15 @@ impl Terminal {
 // The graphical client renders 16 by 36 physical pixels per cell at 2x.
 // Fit the same JetBrains Mono advance in the dock, including at fractional zoom.
 /// A terminal cell's size in points at font `size`.
+fn shell_geometry(area: egui::Vec2, cell: egui::Vec2) -> PtySize {
+    PtySize {
+        cols: (area.x / cell.x).clamp(2., 1000.) as u16,
+        rows: (area.y / cell.y).clamp(1., 500.) as u16,
+        pixel_width: area.x as u16,
+        pixel_height: area.y as u16,
+    }
+}
+
 fn cell_size(size: f32) -> egui::Vec2 {
     vec2(8., 18.) * (size.clamp(8., 64.) / 15.)
 }
@@ -2214,6 +2302,96 @@ fn workspace_metrics(ui: &Ui, size: f32) -> (egui::FontId, egui::Vec2) {
     let probe = egui::FontId::monospace(30.);
     let width = ui.fonts_mut(|f| f.glyph_width(&probe, 'M')).max(1.);
     (egui::FontId::monospace(cell.x * probe.size / width), cell)
+}
+
+/// A live PTY has to resize when Settings covers it. Waiting for the
+/// terminal widget's next draw leaves a running program at the old width.
+#[test]
+#[cfg_attr(not(unix), ignore = "uses a Unix PTY")]
+fn a_hidden_shell_takes_font_and_interface_changes_live() {
+    #[cfg(unix)]
+    {
+        let home = tempfile::tempdir().unwrap();
+        let log = home.path().join("sizes");
+        let mut term = Terminal::new(Profile::Custom {
+            executable: "/bin/sh".into(),
+            args: vec!["-c".into(),
+                r#"report() { echo "$$ $(stty size)" >> "$1"; }; trap 'report "$1"' WINCH; report "$1"; while :; do read line || :; done"#.into(),
+                "shell".into(), log.to_string_lossy().into_owned()],
+        }, None);
+        term.recovery.confirm_custom();
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        let mut library = crate::Library::default();
+        let paint = |term: &mut Terminal, library: &crate::Library| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1080., 640.))),
+                    ..Default::default()
+                },
+                |ui| term.show(ui, library.appearance.terminal_size()),
+            );
+            out.textures_delta.clear();
+        };
+        let wait = |term: &mut Terminal| {
+            let want = format!(" {} {}", term.size.rows, term.size.cols);
+            let until = std::time::Instant::now() + Duration::from_secs(8);
+            loop {
+                term.tick(&ctx);
+                let lines = std::fs::read_to_string(&log).unwrap_or_default();
+                if let Some(pid) = lines
+                    .lines()
+                    .last()
+                    .and_then(|line| line.strip_suffix(&want))
+                {
+                    break pid.to_owned();
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "expected {want}, saw {lines:?}"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        term.configure(&library);
+        paint(&mut term, &library);
+        let pid = wait(&mut term);
+        let first = term.size;
+        library.appearance.font.points = 18;
+        term.configure(&library);
+        assert!(term.size.cols < first.cols && term.size.rows < first.rows);
+        assert_eq!(wait(&mut term), pid);
+        let second = term.size;
+        library.appearance.interface_size = 125;
+        term.configure(&library);
+        assert!(term.size.cols < second.cols && term.size.rows < second.rows);
+        assert_eq!(wait(&mut term), pid);
+        let third = term.size;
+        for key in [Key::Plus, Key::Num0] {
+            term.event(
+                &ctx,
+                Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::CTRL,
+                },
+                Rect::EVERYTHING,
+                vec2(8., 18.),
+                true,
+                false,
+            );
+            paint(&mut term, &library);
+            assert_eq!(wait(&mut term), pid);
+            if key == Key::Plus {
+                assert!(term.size.cols < third.cols && term.size.rows < third.rows);
+            } else {
+                assert_eq!(term.size, third);
+            }
+        }
+        term.disconnect();
+    }
 }
 
 #[test]

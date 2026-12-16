@@ -725,6 +725,13 @@ impl Space {
         }
     }
 
+    pub fn take_desktop_settings(&mut self) -> bool {
+        match self {
+            Self::Local(app) => app.take_desktop_settings(),
+            Self::Remote(remote) => remote.change.open_settings.take() == Some(true),
+        }
+    }
+
     pub fn take_smooth_change(&mut self) -> Option<bool> {
         match self {
             Self::Local(app) => app.take_smooth_change(),
@@ -736,6 +743,13 @@ impl Space {
         match self {
             Self::Local(app) => app.take_interface_size_change(),
             Self::Remote(remote) => remote.change.interface_size.take(),
+        }
+    }
+
+    pub fn take_font_change(&mut self) -> Option<cellix_render::CodeFont> {
+        match self {
+            Self::Local(app) => app.take_font_change(),
+            Self::Remote(remote) => remote.change.font.take(),
         }
     }
 
@@ -1790,6 +1804,12 @@ impl Remote {
                 }
             }
             ServerMsg::Display(change) => {
+                if change.open_settings == Some(true) {
+                    self.change.open_settings = Some(true);
+                }
+                if change.font.is_some() {
+                    self.change.font = change.font;
+                }
                 if change.smooth.is_some() {
                     self.change.smooth = change.smooth;
                 }

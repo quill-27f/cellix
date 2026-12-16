@@ -608,7 +608,13 @@ impl App {
                     self.draw_pane_view(grid, (r, screen, screen));
                 } else {
                     let from = grid.painted_so_far();
-                    self.dock.sessions[i].draw(grid, screen, theme, false);
+                    self.draw_program(
+                        grid,
+                        screen,
+                        &self.dock.sessions[i],
+                        false,
+                        theme.sidebar.bg,
+                    );
                     self.inset_program(grid, screen, from);
                 }
             }
