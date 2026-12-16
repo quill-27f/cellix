@@ -126,6 +126,8 @@ struct Client {
     announce: Vec<String>,
     summary_at: Option<Instant>,
     disconnected: bool,
+    /// A remote Desktop may return after its transport vanishes.
+    recoverable: bool,
     pointer: Option<Pointer>,
     /// Its window is in front of the person.
     focused: bool,
@@ -167,6 +169,7 @@ pub struct Core {
     /// Since when no client has been attached, and whether the language servers rest.
     alone_since: Option<Instant>,
     resting: bool,
+    waiting_for_remote: bool,
     /// The last window went away. The next one finds out what survived.
     returning: bool,
     /// Why it ended, once it has.
@@ -205,6 +208,7 @@ impl Core {
             drawn_mark: None,
             alone_since: Some(Instant::now()),
             resting: false,
+            waiting_for_remote: false,
             returning: false,
             ended: None,
             count: None,
@@ -248,10 +252,11 @@ impl Core {
         self.clients.len()
     }
 
-    /// Whether anything in the workspace runs that a server ending would end or leave: a
-    /// session in its side pane.
+    /// Keep a lost remote workspace addressable by its original runtime.
+    /// The route otherwise reaps an idle folder after just two seconds,
+    /// often before even the first SSH retry reaches it.
     pub fn running(&self) -> bool {
-        self.app.has_session()
+        self.app.has_session() || self.waiting_for_remote
     }
 
     #[cfg(not(unix))]
@@ -499,7 +504,13 @@ impl Core {
             self.app.wake_language_servers();
         }
         self.alone_since = None;
+        let recoverable =
+            hello.client == ClientKind::Desktop && hello.display.link == cellix_wire::Link::Remote;
+        if recoverable {
+            self.waiting_for_remote = false;
+        }
         self.clients.push(Client {
+            recoverable,
             conn,
             view,
             kind: hello.client,
@@ -557,6 +568,12 @@ impl Core {
         while index < self.clients.len() {
             if self.clients[index].disconnected || self.clients[index].conn.closed() {
                 let gone = self.clients.remove(index);
+                if gone.recoverable
+                    && !matches!(gone.quit, QuitResult::Kept | QuitResult::Stopped)
+                    && !self.clients.iter().any(|client| client.recoverable)
+                {
+                    self.waiting_for_remote = true;
+                }
                 self.tell_showing();
                 self.app.remove_view(gone.view);
                 self.uncount();
@@ -754,7 +771,10 @@ impl Core {
     fn command(&mut self, index: usize, command: WireCommand) {
         let view = self.clients[index].view;
         match command {
-            WireCommand::Detach => self.clients[index].disconnected = true,
+            WireCommand::Detach => {
+                self.clients[index].recoverable = false;
+                self.clients[index].disconnected = true;
+            }
             WireCommand::RequestQuit
             | WireCommand::Quit
             | WireCommand::KeepRunning

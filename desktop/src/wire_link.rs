@@ -137,6 +137,11 @@ impl Link {
         }
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn kill_child(&mut self) {
+        self.child.as_mut().unwrap().kill().unwrap();
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }

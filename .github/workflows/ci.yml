@@ -59,6 +59,14 @@ jobs:
         run: cargo fmt --manifest-path desktop/Cargo.toml --all --check
       - run: cargo test --manifest-path desktop/Cargo.toml --locked 2>&1 | tee desktop-test.log
         shell: bash -o pipefail {0}
+      - name: Recover SSH workspaces with the real workspace server
+        if: runner.os == 'Linux'
+        shell: bash -o pipefail {0}
+        run: |
+          cargo build --locked -p cellix --bin cellix
+          cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke \
+            dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents 2>&1 | tee -a desktop-test.log
+          grep -Eq '^test .*::dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents \.\.\. ok' desktop-test.log
       - name: Every Desktop feature marked passing passed
         if: runner.os == 'Linux'
         shell: bash

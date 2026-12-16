@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 #[cfg(test)]
 thread_local! {
+    pub static TEST_SSH_PATH: std::cell::RefCell<Option<std::ffi::OsString>> =
+        const { std::cell::RefCell::new(None) };
     /// The Vitrine a test's guests are reached through: never the person's own.
     pub static TEST_VITRINE: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
@@ -202,6 +204,10 @@ fn transport_via(
         }
         Command::new("ssh")
     };
+    #[cfg(test)]
+    if !guest && let Some(path) = TEST_SSH_PATH.with(|path| path.borrow().clone()) {
+        cmd.env("PATH", path);
+    }
     if matches!(purpose, Purpose::Folders) {
         cmd.args(["-T", "-o", "ConnectTimeout=8"]);
     } else {

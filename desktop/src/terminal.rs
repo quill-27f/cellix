@@ -2,6 +2,8 @@
 //! messages or input from a previous connection generation.
 mod console;
 mod pictures;
+#[cfg(all(test, unix))]
+mod reconnect;
 mod wire;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
 use alacritty_terminal::{

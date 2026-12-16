@@ -376,6 +376,44 @@ fn a_client_that_goes_leaves_the_workspace_as_it_was() {
     assert!(!step.ended);
 }
 
+#[test]
+fn an_idle_remote_workspace_survives_transport_loss_but_releases_on_detach() {
+    let (_dir, mut core) = core();
+    let remote = |core: &mut Core, runtime| {
+        let (server, mut client) = Pipe::pair();
+        let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, runtime, (80, 24)) else {
+            unreachable!()
+        };
+        greeting.client = ClientKind::Desktop;
+        greeting.display.link = cellix_wire::Link::Remote;
+        client.send(&ClientMsg::Hello(greeting)).unwrap();
+        core.connect(server).unwrap();
+        client
+    };
+    let id = core.runtime().to_owned();
+    let local = attach(&mut core, (80, 24));
+    let now = Instant::now();
+    core.step(now);
+    drop(local);
+    core.step(now);
+    assert!(!core.running());
+    let first = remote(&mut core, None);
+    core.step(now);
+    drop(first);
+    core.step(now);
+    assert!(core.running());
+    let later = now + REST_AFTER;
+    core.step(later);
+    assert!(core.resting && core.running());
+    let mut back = remote(&mut core, Some(&id));
+    core.step(later);
+    assert_eq!(core.clients(), 1);
+    back.send(&ClientMsg::Command(WireCommand::Detach)).unwrap();
+    core.step(later);
+    assert_eq!(core.clients(), 0);
+    assert!(!core.running());
+}
+
 fn ctrl(c: char, shift: bool) -> ClientMsg {
     ClientMsg::Input(cellix_wire::Input::Key {
         key: cellix_wire::Key::Char(c),

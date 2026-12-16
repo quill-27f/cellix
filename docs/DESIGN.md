@@ -6676,6 +6676,15 @@ Retry and launch restore open the same folder again. A fresh launch failure
 reports the failing setup step, folder access or server error. It cannot
 establish that a previous session ended.
 
+Losing the last remote Desktop transport unexpectedly keeps the workspace
+server available even with no jobs. It releases language servers as usual
+after ten minutes. A returning remote Desktop takes responsibility for the
+session again. Explicit Detach, Stop and Keep Running retain their usual
+behaviour. Each SSH tab retries with the physical folder and runtime from
+its own Welcome. A signal that kills a live SSH process, an expired
+unattended connection attempt and temporary network failures all allow a
+retry. Host key and authentication failures still need attention.
+
 Keep Running saves the open workspaces with their session identities, and the next
 launch opens them again. A local or SSH workspace asks for that identity. A local one
 whose session ended meanwhile (nothing was left running in it, so its broker stopped

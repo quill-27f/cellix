@@ -13491,5 +13491,28 @@
     "test": "only_a_forwarded_document_can_open_another_preview_port_and_https_keeps_the_host",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "server-remote-reconnect",
+    "milestone": 17,
+    "title": "An idle remote workspace survives an interrupted Desktop connection and releases after Detach",
+    "test": "an_idle_remote_workspace_survives_transport_loss_but_releases_on_detach",
+    "passes": true
+  },
+  {
+    "id": "desktop-ssh-transport-recovery",
+    "milestone": 17,
+    "title": "After an SSH interruption Git, plain and symlinked folders rejoin their own workspaces with the original agents",
+    "test": "dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-ssh-retry-sleep",
+    "milestone": 17,
+    "title": "Sleeping through a retry keeps the original SSH folder and identity and still blocks a failed host check",
+    "test": "a_sleep_during_ssh_retry_preserves_the_pinned_runtime",
+    "passes": true,
+    "where": "desktop"
   }
 ]

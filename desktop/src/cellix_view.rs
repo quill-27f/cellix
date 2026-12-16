@@ -297,6 +297,11 @@ impl CellixView {
         }
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn cut_transport(&mut self) {
+        self.link.as_mut().unwrap().kill_child();
+    }
+
     pub fn generation(&self) -> Option<u64> {
         self.link.as_ref().map(Link::generation)
     }

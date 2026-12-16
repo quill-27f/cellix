@@ -694,6 +694,10 @@ fn batch_failure(bytes: &[u8]) -> Failure {
             ": Network is unreachable",
             ": Connection refused",
             ": Temporary failure in name resolution",
+            ": nodename nor servname provided, or not known",
+            ": Network is down",
+            ": Connection reset by peer",
+            ": Host is down",
         ]
         .iter()
         .any(|message| line.ends_with(message))
@@ -1258,6 +1262,13 @@ impl Recovery {
         None
     }
 
+    fn retryable_stream(&self) -> bool {
+        self.wire
+            && matches!(self.profile, Profile::Ssh { .. })
+            && self.identity.is_some()
+            && (self.input_enabled() || self.slot.is_some())
+    }
+
     /// 255 alone cannot distinguish authentication, policy and network errors.
     /// An isolated SSH diagnostic can narrow an unattended failure, but
     /// terminal output alone must never authenticate a host or enable input.
@@ -1285,6 +1296,10 @@ impl Recovery {
                 Failure::Unsupported
             } else if status == 0 {
                 Failure::Ended
+            } else if status < 0 && self.retryable_stream() {
+                // ssh can die by signal, including when its pipe closed
+                // but the child never delivered an exit status.
+                Failure::Network
             } else if status == 255 && self.profile.ssh() {
                 if self.input_enabled() {
                     Failure::Network
@@ -1355,6 +1370,10 @@ impl Recovery {
         }
         if self.state == State::Retrying {
             self.start(true)
+        } else if self.retryable_stream() {
+            // The unattended attempt's deadline can elapse during a sleep
+            // or an outage. Cancel this generation and retain the runtime.
+            self.fail(Failure::Network, true)
         } else if self.setup == Some(STARTING) {
             self.setup_failed()
         } else {
@@ -1547,6 +1566,38 @@ mod tests {
             panic!("expected launch")
         };
         (generation, command)
+    }
+
+    #[test]
+    fn a_sleep_during_ssh_retry_preserves_the_pinned_runtime() {
+        let mut r = Recovery::new(ssh(), None);
+        r.wire = true;
+        let (first, _) = launch(r.connect());
+        r.welcomed(first, TOKEN, "/physical");
+        r.terminated(first, 255);
+        let (second, _) = launch(r.tick_at(r.deadline.unwrap()));
+        r.received(second, b"ssh: Could not resolve hostname work: nodename nor servname provided, or not known\r\n");
+        r.terminated(second, 255);
+        assert_eq!(r.state(), State::Retrying);
+        let (stalled, _) = launch(r.tick_at(r.deadline.unwrap()));
+        r.network(false);
+        let wake = r.deadline.unwrap() + Duration::from_secs(3600);
+        assert!(
+            matches!(r.tick_at(wake), Some(Action::Cancel { generation }) if generation == stalled)
+        );
+        assert_eq!(r.state(), State::WaitingForNetwork);
+        let (new, command) = launch(r.network(true));
+        let script = command.get_args().last().unwrap().to_string_lossy();
+        assert!(script.contains("/physical") && script.contains(TOKEN));
+        r.welcomed(stalled, TOKEN, "/stale");
+        assert!(!r.input_enabled());
+        r.welcomed(new, TOKEN, "/physical");
+        assert_eq!(r.state(), State::Restored);
+        r.terminated(new, 255);
+        let (denied, _) = launch(r.tick_at(r.deadline.unwrap()));
+        r.received(denied, b"Host key verification failed.\r\n");
+        r.terminated(denied, 255);
+        assert_eq!(r.state(), State::Blocked(Failure::HostKey));
     }
 
     #[test]
