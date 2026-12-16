@@ -1000,6 +1000,25 @@ impl Workspaces {
             spans.push(Span { start, end: x });
             x += round(BETWEEN);
         }
+        // Whole cells make the words longer. Leave Resume and the
+        // small New Workspace button reachable even with many folders.
+        // Share the same shortened spans with drawing and hit testing.
+        if plain && !spans.is_empty() {
+            let resume = self
+                .resume_label()
+                .map_or(0.0, |label| self.resume_width(&label) + BETWEEN);
+            let limit = f32::from(self.size.0) - 1.0 - resume - self.new_width(false);
+            if x > limit {
+                let slot = ((limit - 1.0) / spans.len() as f32).floor().max(0.0);
+                x = 1.0;
+                for span in &mut spans {
+                    let width = (span.end - span.start).min((slot - BETWEEN).max(0.0));
+                    span.start = x;
+                    span.end = x + width;
+                    x += (width + BETWEEN).min(slot);
+                }
+            }
+        }
         (spans, x)
     }
 
@@ -1290,7 +1309,8 @@ impl Workspaces {
                     bold: true,
                     ..base
                 };
-                grid.put_str(2, y, &initial.to_string(), letter, 4);
+                let column = if measure.in_cells() { 3 } else { 2 };
+                grid.put_str(column, y, &initial.to_string(), letter, 4);
                 if active {
                     grid.put_str(
                         1,
@@ -1415,14 +1435,14 @@ impl Workspaces {
 
     fn draw_terminal(&self, grid: &mut Grid) {
         if self.choosing {
-            self.draw_choice(grid);
+            grid.with_cells(self.measure().in_cells(), |grid| self.draw_choice(grid));
             return;
         }
         self.tell_chrome();
         if self.layer.is_some() {
             // Under the layer only the foot shows, so only the foot is drawn.
             self.space().draw_foot(grid);
-            self.draw_layer(grid);
+            grid.with_cells(self.measure().in_cells(), |grid| self.draw_layer(grid));
         } else {
             self.space().draw(grid);
             if self.space().agents_layout() {
@@ -1444,7 +1464,7 @@ impl Workspaces {
             // the pixel tiers can place it. On a row with room, a chip is tall enough for its
             // words to stand in its middle and the row has air under it: nothing is lifted.
             let from = grid.painted_so_far();
-            self.draw_bar(grid);
+            grid.with_cells(self.measure().in_cells(), |grid| self.draw_bar(grid));
             if crate::measures::roomy(self.measure().as_ref()) {
                 if !self.one_bar() {
                     // Two rows at the foot read as a pair: as much between what's drawn in
@@ -1506,6 +1526,9 @@ impl Workspaces {
         let right = self.size.0.saturating_sub(1);
         for (index, (workspace, span)) in self.list.iter().zip(&spans).enumerate() {
             let active = index == self.active;
+            if span.end <= span.start {
+                continue;
+            }
             let hovered = self.hovered(span);
             let chip = Bounds::cells(
                 span.start,
@@ -1529,8 +1552,32 @@ impl Workspaces {
             } else if hovered {
                 grid.panel(chip, CHIP_RADIUS, Some(theme.row_hover), None);
             }
+            let base = if !pictures && (active || hovered) {
+                let bg = if active { theme.tint } else { theme.row_hover };
+                let style = Style { bg, ..base };
+                grid.fill(
+                    Rect::new(span.start as u16, y, (span.end - span.start) as u16, 1),
+                    style,
+                );
+                style
+            } else {
+                base
+            };
             let (mark, word, color) = self.word(&workspace.space);
+            let close = if active {
+                self.room(CLOSE)
+            } else {
+                self.room(PAD)
+            };
+            let right = if pictures {
+                right
+            } else {
+                (span.end - close).max(0.) as u16
+            };
             let mut x = span.start + self.room(PAD);
+            if !pictures && x >= f32::from(right) {
+                continue;
+            }
             // On the accent the spinner is in the chip's ink, and every dot keeps its own
             // colour in a ring of the ink 2 px wide, so it reads as what it says: plain, the
             // needs-you dot stood on the accent at 1.23:1 (1.09:1 light), and the others were
@@ -1543,6 +1590,15 @@ impl Workspaces {
             self.draw_mark(grid, (x, y), shown, base);
             x += self.mark_room(mark);
             let name = name_of(&workspace.space);
+            let name = if pictures {
+                name
+            } else {
+                crate::context::elide(
+                    &name,
+                    (f32::from(right) - x).max(0.),
+                    self.measure().as_ref(),
+                )
+            };
             let bright = if active {
                 theme.text.fg
             } else if dimmed {
@@ -1556,7 +1612,10 @@ impl Workspaces {
             };
             label(grid, (x, y), &name, name_style, right);
             x += self.text_width(&name);
-            if !word.is_empty() {
+            if !word.is_empty()
+                && (pictures
+                    || x + self.room(WORD_GAP) + self.text_width(&word) <= f32::from(right))
+            {
                 x += self.room(WORD_GAP);
                 let color = if dimmed {
                     crate::theme::mix(color, base.bg, 0.5)
@@ -1570,7 +1629,10 @@ impl Workspaces {
                 label(grid, (x, y), &word, said, right);
             }
             if active {
-                let close = span.end - self.room(CLOSE) + 0.3;
+                // A glyph stands on its column in a console. Centre the
+                // close in its three-column hit area, clear of the name.
+                let inset = if self.measure().in_cells() { 1.0 } else { 0.3 };
+                let close = span.end - self.room(CLOSE) + inset;
                 let quiet = Style {
                     fg: ink.unwrap_or(theme.gutter.fg),
                     ..base
@@ -1611,6 +1673,13 @@ impl Workspaces {
             // A quiet button, as every one that isn't the main action is.
             let fill = theme.secondary(base.bg, on_it);
             grid.panel(chip, CHIP_RADIUS, Some(fill), None);
+            let base = if pictures {
+                base
+            } else {
+                let style = Style { bg: fill, ..base };
+                grid.fill(Rect::new(start as u16, y, width as u16, 1), style);
+                style
+            };
             let style = Style {
                 fg: theme.text.fg,
                 ..base
@@ -1656,6 +1725,13 @@ impl Workspaces {
         let fill = theme.secondary(base.bg, on_it);
         grid.panel(chip, CHIP_RADIUS, Some(fill), None);
         let right = self.size.0.saturating_sub(1);
+        let base = if self.measure().in_cells() {
+            let style = Style { bg: fill, ..base };
+            grid.fill(Rect::new(start as u16, y, (end - start) as u16, 1), style);
+            style
+        } else {
+            base
+        };
         let mark = start + self.room(PAD);
         let plus = Style {
             fg: theme.accent,
@@ -1916,6 +1992,19 @@ impl Workspaces {
             } else if hovered {
                 grid.panel(chip, CHIP_RADIUS, Some(theme.row_hover), None);
             }
+            let base = if self.measure().in_cells() && (index == self.active || hovered) {
+                let bg = if index == self.active {
+                    theme.tint
+                } else {
+                    theme.row_hover
+                };
+                let style = Style { bg, ..base };
+                grid.fill(row, style);
+                style
+            } else {
+                base
+            };
+            let dim = Style { bg: base.bg, ..dim };
             // The marks a tile and a tab show: a spinner while it works, where this was a
             // still blue dot.
             let (mark, word, color) = self.word(&workspace.space);
@@ -3151,7 +3240,11 @@ mod tests {
                 } if bounds.x == at => Some(*fill),
                 _ => None,
             });
-            fills.last().expect("New Workspace's chip")
+            let fill = fills.last().expect("New Workspace's chip");
+            if spaces.measure().in_cells() {
+                assert_eq!(grid.cell(start as u16 + 1, 29).style.bg, fill);
+            }
+            fill
         };
         let theme = *spaces.theme();
         let bar = theme.workspaces.bg;
@@ -4187,6 +4280,18 @@ mod tests {
         key(&mut spaces, Key::Esc, Mods::default());
         let (resume, _) = spaces.resume_button().unwrap();
         assert!(spaces.new_button().1 + BETWEEN <= resume);
+        // Force even the small plus into the space the uncut names took.
+        spaces.handle(Event::Resize(68, 30));
+        let narrow = bar(&spaces);
+        assert!(
+            narrow.contains("Resume 1 Session") && narrow.contains('+'),
+            "{narrow}"
+        );
+        assert!(
+            spaces.new_button().1 + BETWEEN <= spaces.resume_button().unwrap().0,
+            "{narrow}"
+        );
+        spaces.handle(Event::Resize(100, 30));
         click(&mut spaces, MouseKind::Left, (resume as u16, 29));
         assert_eq!(spaces.stopped(), 0);
         assert!(bar(&spaces).contains("New Workspace"));

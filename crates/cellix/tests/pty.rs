@@ -1876,7 +1876,7 @@ fn every_open_workspace_comes_back_next_time() {
     let column = loop {
         let line = bar(&again);
         let at = line.find("gamma").unwrap();
-        if let Some(close) = line[at..].find('×') {
+        if let Some(close) = line[at..].find('x') {
             break line[..at + close].chars().count() + 1;
         }
         assert!(
@@ -2174,7 +2174,7 @@ fn pty_an_answer_that_comes_late_is_never_typed() {
         assert!(
             contents.lines().any(|row| row
                 .split_once("hello.txt")
-                .is_some_and(|(_, tail)| tail.trim_start().starts_with('×'))),
+                .is_some_and(|(_, tail)| tail.trim_start().starts_with('x'))),
             "expected the clean hello.txt tab:\n{contents}"
         );
     };
@@ -4665,7 +4665,7 @@ fn pty_new_workspace_harness_previews_in_its_folder_and_can_cancel() {
     screen.wait_for("Set up a project harness");
     // Tick the harness's choice (Enter on it), then go up to the offer and make the folder.
     screen.send(b"\x1b[B\x1b[B\r");
-    screen.wait_for("\u{2611} Set up a project harness");
+    screen.wait_for("V Set up a project harness");
     screen.send(b"\x1b[A\x1b[A\r");
     // The new workspace's Project setup page; Cancel leaves it, writing nothing.
     screen.wait_for("Set up new-study");
@@ -9356,7 +9356,7 @@ fn scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness() {
         std::thread::sleep(Duration::from_millis(30));
     }
     screen.wait_for("[Give to");
-    click_on(&mut screen, "▾]");
+    click_on(&mut screen, "v]");
     screen.wait_for("picks the role");
     click_on(&mut screen, "picks the role");
     screen.wait_for("TO ASSIGN");
@@ -10066,7 +10066,7 @@ fn pty_an_agent_in_its_own_worktree_reports_to_the_workspace() {
     std::thread::sleep(Duration::from_millis(200));
     screen.send(b"\r");
     screen.wait_for("Each in its own worktree");
-    screen.wait_for("☑");
+    screen.wait_for("V Each in its own worktree");
     // START's row for Codex: under it, the box.
     let (_, box_row) = place_of(&screen, "Each in its own worktree");
     let contents = screen.contents();

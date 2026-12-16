@@ -678,7 +678,7 @@ pub fn read(project: &Project) -> Brief {
     }
     if project.todos.open > 0 {
         let path = vec![".cellix/todos.jsonl".into()];
-        brief.finding("Work remaining", format!("The shared list records {} open items, including {} urgent. Individual tasks still need evidence against their acceptance criteria.", project.todos.open, project.todos.urgent), "recorded", path);
+        brief.finding("Work remaining", format!("The shared list records {}, including {} urgent. Individual tasks still need evidence against their acceptance criteria.", plural(project.todos.open, "open item", "open items"), project.todos.urgent), "recorded", path);
     }
     if let Some(flag) = project
         .flags

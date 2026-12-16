@@ -557,6 +557,34 @@ impl Pen<'_> {
         on
     }
 
+    /// On a console a panel has no paint. Fill the space between
+    /// words too, clipping to the visible part of this scrolled page.
+    fn card_background(&mut self, left: u16, right: u16, row: u16, rows: u16, bg: Rgb) {
+        if !self.cells() {
+            return;
+        }
+        let start = row.saturating_sub(self.top).min(self.area.h);
+        let end = row
+            .saturating_add(rows)
+            .saturating_sub(self.top)
+            .min(self.area.h);
+        let style = Style {
+            bg,
+            ..self.theme.text
+        };
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.fill(
+                Rect::new(
+                    left,
+                    self.area.y + start,
+                    right.saturating_sub(left),
+                    end - start,
+                ),
+                style,
+            );
+        }
+    }
+
     /// The band behind a row or block under the pointer.
     fn band(&mut self, (x, r): (u16, u16), (w, rows): (u16, u16), fill: Rgb) {
         let Some(grid) = self.grid.as_deref_mut() else {
@@ -1595,6 +1623,7 @@ fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, even
     let buttons = if both { 1 } else { 2 };
     let rows = 1 + said + why + by_rows + buttons;
     // The card: the sheet's colour on the frame, with its line.
+    pen.card_background(left, right, r, rows, theme.text.bg);
     if pen.y(r).is_some() || pen.y(r + rows - 1).is_some() {
         let ground = theme.text.bg;
         let line = theme.border;
@@ -1715,6 +1744,7 @@ fn card(pen: &mut Pen, (left, r, right): (u16, u16, u16), card: &Card) -> u16 {
         lead.push(String::new());
     }
     let rows = lead.len() as u16 + title + lines + buttons;
+    pen.card_background(left, right, r, rows, theme.text.bg);
     if pen.y(r).is_some() || pen.y(r + rows - 1).is_some() {
         let ground = theme.text.bg;
         let line = theme.border;
@@ -2424,8 +2454,21 @@ fn project_row(
     // The dot says it needs the person; the words are plain.
     let color = if needs { text } else { quiet };
     if next > 0 {
-        // Two lines at most, in the column it has.
-        let lines = pen.wrap(&said, right - words_at, NOTE);
+        // The third row is the project's status. Don't silently cut
+        // a sentence in the column above it.
+        let mut lines = pen.wrap(&said, right - words_at, NOTE);
+        if lines.len() > 2 {
+            let rest = lines[1..].join(" ");
+            lines[1] = crate::context::elide_in(
+                &rest,
+                f32::from(right - words_at),
+                Font {
+                    size: NOTE,
+                    ..Font::default()
+                },
+                pen.measure,
+            );
+        }
         for (i, words) in lines.iter().take(2).enumerate() {
             pen.words(
                 (words_at, line + i as u16),
@@ -2792,6 +2835,16 @@ fn decisions(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16,
                 list_right.saturating_sub(wide + 2),
             );
             pen.words_right((list_right, r), &meta, (quiet, NOTE));
+            // The console has no panel behind the words. Apply the
+            // highlight after drawing so the title keeps its ink.
+            if (picked || on)
+                && pen.cells()
+                && let Some(y) = pen.y(r)
+                && let Some(grid) = pen.grid.as_deref_mut()
+            {
+                let bg = if picked { theme.tint } else { theme.page_hover };
+                grid.set_style(Rect::new(x, y, list_right - x, 1), |s| Style { bg, ..s });
+            }
             r += 1;
             if picked && under {
                 r = detail_under(pen, page, project, (x, r, right));
@@ -3033,6 +3086,7 @@ fn detail(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u1
     let inset = if pen.cells() { 1 } else { 2 };
     let (left, inner) = (x + inset, right.saturating_sub(inset));
     let rows = detail_rows(pen, page, project, (x, right));
+    pen.card_background(x, right, r, rows, theme.popup);
     if let Some(grid) = pen.grid.as_deref_mut() {
         let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
         // As much under its last words as over its first.
@@ -3539,6 +3593,7 @@ fn boxed(pen: &mut Pen, (x, r, right): (u16, u16, u16), body: Body) -> u16 {
         };
         body(&mut ghost, (left, 1, inner)) - 1
     };
+    pen.card_background(x, right, r, rows + 2, theme.popup);
     if let Some(grid) = pen.grid.as_deref_mut() {
         let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
         let panel = Bounds::cells(

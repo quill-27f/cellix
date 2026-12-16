@@ -475,8 +475,12 @@ impl App {
             } else {
                 theme.tab_behind()
             },
-            underline: front && measure.in_cells(),
             ..theme.sidebar
+        };
+        let style = if front && measure.in_cells() {
+            cellix_components::console::selected(style, theme.accent)
+        } else {
+            style
         };
         if front {
             crate::dock::front_tab(grid, t, theme, measure.in_cells());
@@ -501,7 +505,24 @@ impl App {
             t.y,
             style,
         );
-        let mut stop = end.saturating_sub(if mark.is_some() { 3 } else { 0 });
+        let idle = mark.is_none()
+            && t.w >= 6
+            && !session.exited
+            && matches!(
+                icon,
+                Icon::AgentClaude
+                    | Icon::AgentCodex
+                    | Icon::AgentGemini
+                    | Icon::AgentOpenCode
+                    | Icon::AgentCopilot
+                    | Icon::AgentCursor
+                    | Icon::AgentKiro
+            );
+        let mut stop = end.saturating_sub(if mark.is_some() || (idle && measure.in_cells()) {
+            3
+        } else {
+            0
+        });
         let mut next = icon_cell as f32 + 2.;
         let mut next_cell = icon_cell + 2;
         if t.w >= 8 && stop > start {
@@ -536,22 +557,15 @@ impl App {
                 next += measure.width(&percent, small) + 0.65;
             }
         }
-        let idle = mark.is_none()
-            && t.w >= 6
-            && !session.exited
-            && matches!(
-                icon,
-                Icon::AgentClaude
-                    | Icon::AgentCodex
-                    | Icon::AgentGemini
-                    | Icon::AgentOpenCode
-                    | Icon::AgentCopilot
-                    | Icon::AgentCursor
-                    | Icon::AgentKiro
-            );
         if idle {
             let at = next.min((end - 2) as f32);
-            grid.dot(at, t.y, crate::dock::MARK_SIZE, theme.disabled, style);
+            grid.dot_in(
+                (at, next_cell.min(end - 2)),
+                t.y,
+                crate::dock::MARK_SIZE,
+                theme.disabled,
+                style,
+            );
         }
         if let Some(mark) = mark {
             let at = next.min((end - 2) as f32);
@@ -917,6 +931,12 @@ impl App {
                     r.h /= 2
                 }
                 _ => {}
+            }
+            if self.view.measure.in_cells() {
+                grid.set_style(r, |style| Style {
+                    bg: self.view.theme.selection,
+                    ..style
+                });
             }
             grid.wash(
                 Bounds::cells(r.x as f32, r.y as f32, r.w as f32, r.h as f32),

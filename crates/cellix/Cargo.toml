@@ -25,6 +25,7 @@ pkg-url = "{ repo }/releases/download/v{ version }/cellix-{ target }.zip"
 pkg-fmt = "zip"
 
 [dependencies]
+cellix-components = { path = "../cellix-components", version = "0.38.3" }
 png = "0.18.1"
 cellix-agent = { path = "../cellix-agent", version = "0.38.3" }
 cellix-core = { path = "../cellix-core", version = "0.38.3" }
@@ -71,6 +72,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 cellix-doc = { path = "../cellix-doc", features = ["fixtures"] }
 vt100 = "0.16"
+ttf-parser = "0.25"
 zip = "7.4.0"
 
 [lints]

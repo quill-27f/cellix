@@ -3567,6 +3567,10 @@ fn a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view() {
     let text = grid.text();
     // The row stays where it was pressed, and its detail is beside it.
     assert!(grid.row_text(y).contains("note 01"), "{text}");
+    assert_eq!(grid.cell(x, y).style.bg, app.view.theme.tint);
+    let (body, line) = place(&grid, "Each brand keeps its own customers.", false);
+    assert_eq!(grid.cell(body - 1, line).style.bg, app.view.theme.popup);
+
     for words in [
         "Each brand keeps its own customers.",
         "Not on the record until you say yes.",

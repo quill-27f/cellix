@@ -916,7 +916,9 @@ impl SettingsPage {
     fn key_columns(page: Rect) -> (u16, u16) {
         let source = page.right().saturating_sub(SOURCE_WIDTH + RESET_WIDTH);
         let keys = page.x + (page.w / 2).clamp(16, 40);
-        (keys, source)
+        // Preserve the last key in Ctrl+Alt+Shift+L at the compact
+        // width. The title already elides where its column ends.
+        (keys.min(source.saturating_sub(17).max(page.x + 12)), source)
     }
 
     /// A command as its row shows it: its name under its category's heading, or its whole
@@ -1175,7 +1177,11 @@ impl SettingsPage {
                 row.x as f32,
                 row.x,
                 y + 1,
-                "Kept in ~/.config/cellix/layouts.json, for every project",
+                if measure.in_cells() {
+                    "Kept in ~/.config/cellix/layouts.json"
+                } else {
+                    "Kept in ~/.config/cellix/layouts.json, for every project"
+                },
                 quiet,
                 row.right(),
                 NOTE_SIZE,
@@ -1444,7 +1450,7 @@ impl SettingsPage {
                 name: "Remote docs",
                 state: "Read through one of Claude Code's MCP servers",
                 tone: Tone::Quiet,
-                detail: "Review Remote Doc… reads a doc there, and posts each comment you write.",
+                detail: "Review Remote Doc… reads a doc and posts your comments.",
                 action: Some(("Pick Server", false, Control::RemoteDocs)),
             });
         }
@@ -1453,7 +1459,7 @@ impl SettingsPage {
                 name: "Ghostty keys",
                 state: "Cmd+A and Cmd+D go to Ghostty",
                 tone: Tone::Quiet,
-                detail: "Ghostty keeps them for itself. Ctrl+A and Ctrl+D always work.",
+                detail: "In Ghostty, use Ctrl+A and Ctrl+D instead.",
                 action: Some(("Free Them", false, Control::Ghostty)),
             }),
             Some(false) => blocks.push(Block {
@@ -2723,6 +2729,17 @@ impl SettingsPage {
                     None => ("Press the keys", quiet),
                 };
                 grid.label_at(f32::from(keys_x), keys_x, y, text, ink, keys_end, 80);
+                if measure.in_cells() {
+                    grid.set_style(
+                        Rect::new(keys_x, y, keys_end.saturating_sub(keys_x), 1),
+                        |style| Style {
+                            fg: theme.button_text,
+                            bg: theme.button,
+                            bold: true,
+                            ..style
+                        },
+                    );
+                }
                 grid.centre_span_since(label);
                 if grid.roomy {
                     grid.lift_since(label, 0.02);
@@ -2773,7 +2790,8 @@ impl SettingsPage {
                         fg: theme.attention,
                         ..theme.text
                     };
-                    grid.label(x, y, &format!("⚠ {many} commands"), warn, keys_end);
+                    let mark = if measure.in_cells() { "!" } else { "⚠" };
+                    grid.label(x, y, &format!("{mark} {many} commands"), warn, keys_end);
                 }
             }
         }
@@ -2795,7 +2813,13 @@ impl SettingsPage {
                 fg: if on { theme.text.fg } else { theme.gutter.fg },
                 ..theme.text
             };
-            grid.label(x + 1, y, "↺", style, page.right());
+            grid.label(
+                x + 1,
+                y,
+                if measure.in_cells() { "U" } else { "↺" },
+                style,
+                page.right(),
+            );
         }
     }
 
@@ -2812,7 +2836,7 @@ impl SettingsPage {
             grid,
             page,
             "Editor",
-            "How files save, how pages are set, the cursor, and the languages.",
+            "Saving, page layout, cursor and language servers.",
             theme,
         );
         draw_toggle(
@@ -2968,7 +2992,13 @@ impl SettingsPage {
         let air = crate::measures::columns(NAME_AIR, measure).unwrap_or(1.0);
         let start = f32::from(page.x + detail);
         let resting = match (&said, &tag) {
-            (Some((words, _)), _) if !hovered => Some(words.clone()),
+            // On a console the full requirement can take the name's
+            // columns while pointed at. "needs…ebrew" hid both options.
+            (Some((words, _)), _)
+                if !hovered || (measure.in_cells() && matches!(plan, Some(Plan::Needs { .. }))) =>
+            {
+                Some(words.clone())
+            }
             (_, Some(tag)) => Some(tag.clone()),
             _ => None,
         };
@@ -2980,8 +3010,44 @@ impl SettingsPage {
         grid.label(page.x + detail, y, &name, quiet, end);
         let named = start + measure.width(&name, Font::default()) + air;
         if let Some((words, style)) = said {
-            let words = cut_middle(&words, f32::from(end) - named, measure, font);
-            grid.label_right(end, y, &words, style, NOTE_SIZE);
+            let shown = cut_middle(&words, f32::from(end) - named, measure, font);
+            let label =
+                if hovered && measure.in_cells() && shown != words && shown.chars().count() < 10 {
+                    tag.as_deref().unwrap_or(&shown)
+                } else {
+                    &shown
+                };
+            grid.label_right(end, y, label, style, NOTE_SIZE);
+            // Never make someone infer the command from its first and
+            // last few letters. A console has no floating layer, so
+            // temporarily cover the row above the hovered one.
+            if measure.in_cells() && hovered && shown != words && y > 0 {
+                let width = grid.width().saturating_sub(2).max(1);
+                let lines = words
+                    .chars()
+                    .count()
+                    .div_ceil(usize::from(width))
+                    .min(usize::from(y));
+                let tip = Style {
+                    fg: theme.text.fg,
+                    bg: theme.popup,
+                    ..theme.bar
+                };
+                for line in 0..lines {
+                    let part: String = words
+                        .chars()
+                        .skip(line * usize::from(width))
+                        .take(usize::from(width))
+                        .collect();
+                    let left = page
+                        .right()
+                        .saturating_sub(part.chars().count() as u16 + 2)
+                        .min(page.x);
+                    let top = y - (lines - line) as u16;
+                    grid.fill(Rect::new(left, top, page.right() - left, 1), tip);
+                    grid.put_str(left + 1, top, &part, tip, grid.width());
+                }
+            }
         }
         // What ends the row ends where a button's label does, at rest and pointed at alike.
         let (words, cell) = words_end(page, measure);
@@ -3069,8 +3135,7 @@ impl SettingsPage {
         // The whole page scrolls, its heading with it, as Appearance does.
         if let Some(y) = self.integration_row(page, 0, 2) {
             let at = Rect::new(page.x, y, page.w, 2);
-            let note =
-                "Cellix works with your agents and terminal. Nothing changes until you click.";
+            let note = "Connect agents and your terminal. Click to apply changes.";
             heading(grid, at, "Integrations", note, theme);
         }
         if let Some(y) = self.integration_row(page, AGENT_ROW, 2) {
@@ -3150,20 +3215,16 @@ impl SettingsPage {
             let Some(top) = self.integration_row(page, Self::block_row(index), 3) else {
                 continue;
             };
-            draw_block(
-                grid,
-                page,
-                (top, measure),
-                text,
-                block.detail,
-                page.right(),
-                theme,
-            );
-            if let Some((label, _, control)) = &block.action {
-                let spot = buttons.iter().find(|(_, c)| *c == *control);
-                if let Some((rect, _)) = spot {
-                    draw_button(grid, *rect, label, primary, (hover, measure), theme);
-                }
+            let action = block.action.as_ref().and_then(|(label, _, control)| {
+                let (rect, _) = buttons.iter().find(|(_, c)| c == control)?;
+                Some((*rect, *label))
+            });
+            let stop = action.map_or(page.right(), |(rect, label)| {
+                button_place(rect, label, measure).0
+            });
+            draw_block(grid, page, (top, measure), text, block.detail, stop, theme);
+            if let Some((rect, label)) = action {
+                draw_button(grid, rect, label, primary, (hover, measure), theme);
             }
         }
         // The Your agents card: each of the person's runners with Edit and Remove, each
@@ -3510,6 +3571,20 @@ fn draw_segments_as(
             format!("{label:^width$}")
         };
         grid.put_str(rect.x, rect.y, &words, style, rect.right());
+        // When the next label fills its whole segment, keep a blank
+        // column between it and the highlight. Its hit area is unchanged.
+        if cells && fill.is_some() && rect.right() < right && words.ends_with("  ") {
+            grid.put_str(
+                rect.right() - 1,
+                rect.y,
+                " ",
+                Style {
+                    bg: ground,
+                    ..style
+                },
+                right,
+            );
+        }
         if let Some(fill) = fill {
             // Inside the track's line, with as much of the track showing on every side.
             let inner = Bounds::cells(
@@ -3763,7 +3838,13 @@ fn draw_block(
         x as f32 + measure.width(name, bold) + STATUS_GAP
     };
     // The badge is cut short of what the row's controls take, never run under them.
-    let word = crate::context::elide(word, f32::from(stop.saturating_sub(at as u16 + 1)), measure);
+    let room = f32::from(stop.saturating_sub(at as u16 + 1));
+    let word = if measure.in_cells() && measure.width(word, Font::default()) > room {
+        word.strip_prefix("works like ").unwrap_or(word)
+    } else {
+        word
+    };
+    let word = crate::context::elide(word, room, measure);
     badge(grid, at, top, &word, color, theme);
     let quiet = Style {
         fg: theme.popup_dim,
@@ -3773,8 +3854,15 @@ fn draw_block(
     // Small words, as what explains a setting is. Short of the button's place, and cut with
     // an ellipsis, not mid-word at its edge: `elide` measures words at their full size, so
     // it's given the room these take at theirs.
-    let room = page.right().saturating_sub(BUTTON_WIDTH + 3);
-    let wide = f32::from(room.saturating_sub(x)) * 100.0 / f32::from(NOTE_SIZE);
+    let (inset, scale) = if measure.in_cells() {
+        // A cell button uses only the first line. Its note has the
+        // full second line at the terminal's own font size.
+        (2, 1.0)
+    } else {
+        (BUTTON_WIDTH + 3, 100.0 / f32::from(NOTE_SIZE))
+    };
+    let room = page.right().saturating_sub(inset);
+    let wide = f32::from(room.saturating_sub(x)) * scale;
     let detail = crate::context::elide(detail, wide, measure);
     grid.label_at(f32::from(x), x, top + 1, &detail, quiet, room, NOTE_SIZE);
 }

@@ -386,7 +386,7 @@ pub fn draw_row(grid: &mut Grid, row: &Row, look: &Look, (measure, theme): (&dyn
             bold: g.font.bold,
             italic: g.font.italic,
             underline: g.underline || (look.linked)(g),
-            painted: proportional,
+            painted: proportional || matches!(g.tone, Tone::Check(_)),
         };
         let placed = cell + (g.x + look.x - f32::from(cell)).max(0.0) as u16;
         let at = if proportional {

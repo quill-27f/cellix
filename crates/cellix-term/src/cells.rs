@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cellix_render::{CursorShape, Grid, Piece, Rect, Style};
+use cellix_render::{CursorShape, Grid, Rect, Style};
 
 use crate::Backend;
 
@@ -98,10 +98,7 @@ impl Backend for CellBackend {
                     sgr(cell.style, &mut bytes);
                     last = Some(cell.style);
                 }
-                match Piece::decode(&cell.symbol) {
-                    Some(piece) => bytes.extend_from_slice(piece.fallback().as_bytes()),
-                    None => bytes.extend_from_slice(cell.symbol.as_bytes()),
-                }
+                bytes.extend_from_slice(cellix_components::console::symbol(cell).as_bytes());
             }
         }
         if let Some((x, y)) = grid.cursor {

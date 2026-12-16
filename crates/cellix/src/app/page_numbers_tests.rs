@@ -114,3 +114,28 @@ fn a_page_numbers_its_source_lines_when_asked() {
 fn a_page_numbers_its_source_lines_when_asked_on_pixels() {
     numbers_each_source_line(true);
 }
+
+#[test]
+fn plain_console_wide_equations_leave_the_number_column_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("note.md");
+    let formula = format!("\\alpha_{{ij}} = {}", "b + ".repeat(42));
+    fs::write(
+        &file,
+        format!("# Math\n\nOne\n\nTwo\n\nThree\n\n$$\n{formula}\n$$\n"),
+    )
+    .unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 44));
+    app.open(&file).unwrap();
+    app.run(Command::TogglePageLineNumbers);
+    let grid = screen(&app);
+    let line = (0..grid.height())
+        .map(|y| grid.row_text(y))
+        .find(|row| row.contains("\\alpha"))
+        .expect("equation source");
+    let before = line.split_once("\\alpha").unwrap().0;
+    assert!(
+        before.trim_end().ends_with("10") && before.ends_with(' '),
+        "{line}"
+    );
+}

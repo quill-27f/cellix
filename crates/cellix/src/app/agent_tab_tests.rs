@@ -663,11 +663,15 @@ fn how_it_works_points_to_start_where_it_stands_and_reads_as_captions() {
     for words in [
         "Pick an agent under Start",
         "Click a file on the left",
-        "Ask in the agent",
+        "Ask or comment on selected text",
     ] {
         assert_eq!(colour_of(&grid, words), quiet, "{words}: a caption");
     }
     assert_ne!(colour_of(&grid, "Terminal"), quiet, "what's pressed isn't");
+
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
+    assert_eq!(colour_of(&screen(&app), "Ask in the agent"), quiet);
+    app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
 
     start(dir.path(), &mut app, "✳ pricing page");
     app.serve(said(AgentState::Working, "Working"));

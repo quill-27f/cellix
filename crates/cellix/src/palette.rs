@@ -2068,6 +2068,9 @@ impl Palette {
             (stop, 100),
             measure,
         );
+        if measure.in_cells() && matches!(self.items[index], Item::NewOption(..)) {
+            grid.set_style(Rect::new(cell, y, 1, 1), |s| Style { painted: true, ..s });
+        }
         if parts.aside.is_empty() {
             return;
         }
@@ -2556,7 +2559,11 @@ pub(crate) fn input_with_air(
 ) {
     let style = Style {
         fg: theme.text.fg,
-        bg: theme.input,
+        bg: if measure.in_cells() && theme.input == field.behind {
+            theme.quiet_button(field.behind)
+        } else {
+            theme.input
+        },
         ..theme.sidebar
     };
     grid.fill(line, style);
@@ -2603,7 +2610,7 @@ pub(crate) fn input_with_air(
         let mark = |grid: &mut Grid, drawn| {
             if let Some(range) = selected {
                 let place = (x, first, y);
-                let ground = theme.input;
+                let ground = style.bg;
                 let pair = (measure, theme);
                 box_selection(
                     grid,
@@ -2619,6 +2626,14 @@ pub(crate) fn input_with_air(
         };
         mark(grid, false);
         grid.label_at(x, first, y, shown_text, style, end, 95);
+        if measure.in_cells() && !field.focused && first < end {
+            if from > 0 {
+                grid.put_str(first, y, "…", style, end);
+            }
+            if to < field.text.len() {
+                grid.put_str(end - 1, y, "…", style, end);
+            }
+        }
         mark(grid, true);
     }
     grid.lift_since(words, field_lift(measure));
@@ -2961,6 +2976,26 @@ mod tests {
         assert_eq!(letters("TOG", "Toggle Sidebar", false), "Tog");
         assert!(places("xyz", "Toggle Sidebar", false).is_empty());
         assert!(places("", "Toggle Sidebar", false).is_empty());
+    }
+
+    #[test]
+    fn plain_console_input_stands_out_on_a_matching_background() {
+        let theme = Theme::named(Some("light"));
+        let mut grid = Grid::new(50, 3, theme.text);
+        let text = crate::field::TextBox::default();
+        let field = Input::of(&text, "Where are we on…?", false, theme.input);
+        input(
+            &mut grid,
+            Rect::new(2, 1, 40, 1),
+            &field,
+            &cellix_render::CellMeasure,
+            &theme,
+        );
+        let fill = grid.cell(2, 1).style.bg;
+        assert_ne!(fill, theme.input);
+        assert_eq!(grid.cell(4, 1).style.bg, fill);
+        assert_eq!(grid.cell(41, 1).style.bg, fill);
+        assert_eq!(grid.cell(42, 1).style.bg, theme.text.bg);
     }
 
     #[test]

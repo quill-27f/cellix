@@ -1356,6 +1356,7 @@ impl Todos {
         };
         let shown = Style {
             fg: colour,
+            painted: initial.is_none(),
             ..theme.sidebar
         };
         if measure.in_cells() {

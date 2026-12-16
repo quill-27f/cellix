@@ -331,6 +331,20 @@ impl PdfView {
         self.error = None;
         self.seen = modified(&self.path);
         self.sync = Map::beside(&self.path);
+        // A console can report a picture's dimensions, but it has no
+        // text layer. Opening it as a PDF replaced the filename with
+        // "Invalid" as soon as the background reader ran.
+        if self.is_image() {
+            self.requests = None;
+            std::thread::spawn(move || {
+                let update = match image::image_dimensions(&path) {
+                    Ok((w, h)) => Update::Sizes(vec![(w as f32, h as f32)]),
+                    Err(error) => Update::Failed(error.to_string()),
+                };
+                let _ = sender.send(update);
+            });
+            return;
+        }
         std::thread::spawn(move || {
             let opened = std::fs::read(&path)
                 .map_err(|e| e.to_string())
@@ -1264,8 +1278,8 @@ impl PdfView {
             return;
         }
         if cell_tier {
-            let name = self.path.display().to_string();
             if self.is_image() {
+                let name = self.path.file_name().unwrap_or_default().to_string_lossy();
                 grid.label(
                     left,
                     area.y + 1,
@@ -1274,6 +1288,17 @@ impl PdfView {
                     area.right(),
                 );
                 grid.label(left, area.y + 2, &name, quiet, area.right());
+                if let Some((w, h)) = self.sizes.first() {
+                    let dimensions = format!("{w} x {h} pixels");
+                    grid.label(left, area.y + 3, &dimensions, quiet, area.right());
+                }
+                grid.label(
+                    left,
+                    area.y + 4,
+                    "View in Desktop or a pixel terminal.",
+                    quiet,
+                    area.right(),
+                );
                 return;
             }
             if self.words.is_empty() && self.sizes.is_empty() {
@@ -1289,7 +1314,10 @@ impl PdfView {
                 ..theme.tab
             };
             let page = self.page.min(self.page_count().saturating_sub(1));
-            let count = format!("Page {} of {}", page + 1, self.page_count());
+            let mut count = format!("Page {} of {}", page + 1, self.page_count());
+            if area.w >= count.len() as u16 + 20 {
+                count.push_str(" · Text preview");
+            }
             grid.label_at(
                 area.x as f32 + 1.5,
                 left,

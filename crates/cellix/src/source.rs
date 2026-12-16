@@ -717,7 +717,11 @@ impl Source {
         let tall = MESSAGE_ROWS as f32 + BOX_ROOM * 2.0;
         let outline = Bounds::cells(left as f32, y as f32 - BOX_ROOM, width as f32, tall);
         grid.panel(outline, 22, Some(theme.text.bg), Some(edge));
-        let hint = "Message (Enter to commit)";
+        let hint = match width.saturating_sub(1) {
+            0..=14 => "Message",
+            15..=24 => "Message (Enter)",
+            _ => "Message (Enter to commit)",
+        };
         let writing = Style {
             bg: theme.text.bg,
             ..theme.text
@@ -1194,7 +1198,13 @@ impl Source {
             );
             if !staged {
                 let discard = right.saturating_sub(DISCARD_FROM_RIGHT);
-                grid.label(discard, y, "↺", theme.sidebar, discard + 2);
+                grid.label(
+                    discard,
+                    y,
+                    if measure.in_cells() { "U" } else { "↺" },
+                    theme.sidebar,
+                    discard + 2,
+                );
             }
         }
     }

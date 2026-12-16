@@ -207,6 +207,10 @@ pub struct Run {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grid {
+    /// Set only while drawing for a terminal without graphics. Ordinary
+    /// words stand on their own there. Painted cells identify controls
+    /// with a fallback, and buttons need their fill in the cells too.
+    cells_only: bool,
     width: u16,
     height: u16,
     cells: Vec<Cell>,
@@ -268,6 +272,14 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// Choose how to draw the controls in this surface. Only the resulting
+    /// cells travel in a frame. A surface can contain another surface.
+    pub fn with_cells(&mut self, cells: bool, draw: impl FnOnce(&mut Self)) {
+        let before = std::mem::replace(&mut self.cells_only, cells);
+        draw(self);
+        self.cells_only = before;
+    }
+
     /// Moves rows `top..=bottom` up by `by` rows, or down if negative, across the whole width,
     /// as a terminal's scroll region does. The rows left behind hold nothing any real cell
     /// matches, so the next diff draws them.
@@ -421,6 +433,7 @@ impl Grid {
         };
         cells.resize(parts.width as usize * parts.height as usize, blank);
         Self {
+            cells_only: false,
             width: parts.width,
             height: parts.height,
             cells,
@@ -454,6 +467,7 @@ impl Grid {
         Self {
             width,
             height,
+            cells_only: false,
             cells: vec![blank; width as usize * height as usize],
             cursor: None,
             caret: None,
@@ -806,7 +820,7 @@ impl Grid {
             y,
             text,
             Style {
-                painted: true,
+                painted: !self.cells_only,
                 ..style
             },
             max_x,
@@ -886,7 +900,7 @@ impl Grid {
             y,
             text,
             Style {
-                painted: true,
+                painted: !self.cells_only,
                 ..style
             },
             cell,
@@ -1106,6 +1120,7 @@ impl Grid {
             y,
             cells,
             Style {
+                bg: if self.cells_only { fill } else { style.bg },
                 painted: true,
                 ..style
             },

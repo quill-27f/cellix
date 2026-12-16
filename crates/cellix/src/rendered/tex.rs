@@ -306,6 +306,9 @@ fn command(rest: &[char], at: usize, look: Look, context: &Context, out: &mut Ve
             let tone = |tone| Look { tone, ..look };
             let old = &rest[close + 2..end];
             inline(old, at + close + 2, tone(Tone::Deleted), context, out);
+            if context.measure.in_cells() {
+                out.extend(decoration(" -> ", Tone::Text));
+            }
             inline(inner, start, tone(Tone::Inserted), context, out);
             return end + 1;
         }
@@ -837,6 +840,9 @@ impl Page<'_, '_> {
                     let end = self.line_end(last);
                     let place = (first, at, end);
                     figure_rows(figure, self.context, place, self.width, self.rows);
+                }
+                None if self.context.measure.in_cells() => {
+                    self.label(&format!("[Image: {path}]"), first)
                 }
                 None => self.label(&format!("Image not found: {path}"), first),
             }

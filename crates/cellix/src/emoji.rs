@@ -165,6 +165,26 @@ pub fn known(emoji: &str) -> Option<&'static str> {
     emojis::get(emoji).map(Emoji::as_str)
 }
 
+/// The two columns a quick reaction has in a basic terminal. Clicking
+/// still inserts its Unicode value. The full picker shows names.
+pub fn short(emoji: &str) -> &str {
+    match emoji {
+        "👍" => "+1",
+        "💯" => "OK",
+        "❤️" | "♥️" => "<3",
+        "🎉" => "!!",
+        "😄" => ":D",
+        "👀" => "oo",
+        "🚀" => ">>",
+        "✅" => "V",
+        _ => emojis::get(emoji)
+            .and_then(Emoji::shortcode)
+            .unwrap_or("..")
+            .get(..2)
+            .unwrap_or(".."),
+    }
+}
+
 /// The eight that stand beside a comment being written: the ones last used, then the usual.
 pub fn quick(used: &[&'static str]) -> [&'static str; 8] {
     let mut out = QUICK;
@@ -233,6 +253,7 @@ enum Row {
 
 /// Every emoji in a grid, under a field that searches them by name.
 pub struct Picker {
+    named: bool,
     origin: (u16, u16),
     pub query: TextBox,
     /// The ones listed first while nothing is typed.
@@ -261,6 +282,7 @@ impl Picker {
             at.1
         };
         let mut picker = Self {
+            named: false,
             origin: (x, y),
             query: TextBox::default(),
             first: first.to_vec(),
@@ -333,12 +355,27 @@ impl Picker {
         self.add(found.into_iter().map(|(_, emoji)| emoji).collect());
     }
 
+    /// Two columns of names occupy the same space as ten emoji.
+    pub fn named(mut self) -> Self {
+        self.named = true;
+        self.list();
+        self
+    }
+
+    fn item_width(&self) -> u16 {
+        if self.named {
+            SQUARE * COLUMNS as u16 / 2
+        } else {
+            SQUARE
+        }
+    }
+
     /// Puts these after what's listed, ten to a row.
     fn add(&mut self, emoji: Vec<&'static Emoji>) {
         let mut from = self.shown.len();
         self.shown.extend(emoji);
         while from < self.shown.len() {
-            let count = (self.shown.len() - from).min(COLUMNS);
+            let count = (self.shown.len() - from).min(if self.named { 2 } else { COLUMNS });
             self.rows.push(Row::Emoji(from, count));
             from += count;
         }
@@ -493,7 +530,7 @@ impl Picker {
         if row >= self.list_rows() {
             return None;
         }
-        let column = (x.checked_sub(area.x + INSET)? / SQUARE) as usize;
+        let column = (x.checked_sub(area.x + INSET)? / self.item_width()) as usize;
         match self.rows.get(self.top + row as usize)? {
             Row::Emoji(from, count) if column < *count => Some(from + column),
             _ => None,
@@ -583,7 +620,31 @@ impl Picker {
                 }
                 Row::Emoji(from, count) => {
                     for (column, index) in (*from..from + count).enumerate() {
-                        let x = left + SQUARE * column as u16;
+                        let x = left + self.item_width() * column as u16;
+                        if self.named {
+                            let emoji = self.shown[index];
+                            let end = (x + self.item_width() - 1).min(right);
+                            let name = emoji.shortcode().unwrap_or_else(|| emoji.name());
+                            let mut style = base;
+                            if index == self.selected || pointed == Some(index) {
+                                if index == self.selected {
+                                    style.fg = theme.button_text;
+                                    style.bg = theme.button;
+                                } else {
+                                    style.fg = theme.accent;
+                                    style.bg = theme.popup_hover;
+                                }
+                                style.bold = true;
+                                grid.fill(Rect::new(x, y, end.saturating_sub(x), 1), style);
+                            }
+                            let name = crate::context::elide(
+                                name,
+                                f32::from(end.saturating_sub(x)),
+                                measure,
+                            );
+                            grid.label(x, y, &name, style, end);
+                            continue;
+                        }
                         let emoji = self.shown[index].as_str();
                         if index == self.selected || pointed == Some(index) {
                             let fill = if index == self.selected {

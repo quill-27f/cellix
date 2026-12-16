@@ -898,7 +898,22 @@ fn inline(chars: &[char], offset: usize, look: Look, context: &Context, out: &mu
         let wrap = |marker: &[char], next: Look, out: &mut Vec<Glyph>| {
             let open = marker.len();
             let close = closing(rest, open, marker)?;
+            // A plain terminal has no raised baseline or painted
+            // decorations. Dropping these markers changes the meaning.
+            let keep = context.measure.in_cells() && matches!(marker[0], '~' | '=' | '^');
+            let marks = |start: usize| {
+                marker
+                    .iter()
+                    .enumerate()
+                    .map(move |(n, &ch)| glyph(ch, Some(at + start + n), look))
+            };
+            if keep {
+                out.extend(marks(0));
+            }
             inline(&rest[open..close], at + open, next, context, out);
+            if keep {
+                out.extend(marks(close));
+            }
             Some(close + open)
         };
         let bold = Look {
@@ -1097,6 +1112,9 @@ fn replacement(
     let end = (arrow..rest.len()).find(|i| rest[*i..].starts_with(&['~', '~', '}']))?;
     let tone = |tone| Look { tone, ..look };
     inline(&rest[3..arrow], at + 3, tone(Tone::Deleted), context, out);
+    if context.measure.in_cells() {
+        out.extend(decoration(" -> ", Tone::Text));
+    }
     inline(
         &rest[arrow + 2..end],
         at + arrow + 2,
@@ -1129,12 +1147,18 @@ fn footnote(
         },
         ..look
     };
+    if context.measure.in_cells() {
+        out.push(glyph('[', Some(at), look));
+    }
     for (n, c) in number.to_string().chars().enumerate() {
         out.push(glyph(
             c,
             Some(at + 2 + n.min(id.chars().count() - 1)),
             shown,
         ));
+    }
+    if context.measure.in_cells() {
+        out.push(glyph(']', Some(at + close), look));
     }
     Some(close + 1)
 }
@@ -2703,7 +2727,7 @@ fn lay_out_text(
             if let (Some(book), Some(number)) = (extras.notebook, cell.take()) {
                 let last = close.min(lines.len() - 1);
                 let end = lines[last].0 + lines[last].1.chars().count();
-                let outputs = book.outputs(number);
+                let outputs = book.outputs_for(number, !context.measure.in_cells());
                 cell_outputs(&outputs, (close.min(last), end), width, &context, &mut rows);
                 if book.running.contains(&number) {
                     rows.push(note_row("Running…", close.min(last), end, &context));
@@ -3641,6 +3665,13 @@ mod tests {
         assert_eq!(texts("> said"), ["▌ said"]);
         assert_eq!(texts("- [ ] todo"), ["☐ todo"]);
         assert_eq!(texts("- [x] done"), ["☑ done"]);
+    }
+
+    #[test]
+    fn plain_console_keeps_the_meaning_of_inline_marks() {
+        let line = "~~gone~~ ==key== H~2~O E=mc^2^";
+        assert_eq!(texts(line), [line]);
+        assert_eq!(texts("Source[^id], again[^id]."), ["Source[1], again[1]."]);
     }
 
     #[test]

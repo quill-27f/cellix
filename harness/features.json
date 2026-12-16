@@ -13169,5 +13169,61 @@
     "test": "guest_start_reports_setup_and_failure_without_recording_the_shell",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "console-readable-tabs",
+    "milestone": 17,
+    "title": "Leave tab padding clear in a plain console and preserve user text beside the controls",
+    "test": "plain_console_tabs_leave_padding_blank_and_use_readable_controls",
+    "passes": true
+  },
+  {
+    "id": "console-basic-controls",
+    "milestone": 17,
+    "title": "Keep toolbar marks and busy indicators within a basic terminal font",
+    "test": "plain_console_controls_fit_the_unpatched_mono_font",
+    "passes": true
+  },
+  {
+    "id": "console-picker-selection",
+    "milestone": 17,
+    "title": "Show the table and formula selections in a plain console",
+    "test": "plain_console_picker_highlights_the_selection_and_names_each_symbol",
+    "passes": true
+  },
+  {
+    "id": "console-equation-number",
+    "milestone": 17,
+    "title": "Keep a wide equation clear of its number in a text preview",
+    "test": "plain_console_wide_equations_leave_the_number_column_clear",
+    "passes": true
+  },
+  {
+    "id": "console-inline-marks",
+    "milestone": 17,
+    "title": "Show references and formatting marks when the terminal cannot raise or strike type",
+    "test": "plain_console_keeps_the_meaning_of_inline_marks",
+    "passes": true
+  },
+  {
+    "id": "console-agent-highlight",
+    "milestone": 17,
+    "title": "Show the row under the pointer in the console agents list",
+    "test": "plain_console_agents_highlight_the_pointed_row",
+    "passes": true
+  },
+  {
+    "id": "console-agent-consent",
+    "milestone": 17,
+    "title": "Show which file an agent requests in the console consent card",
+    "test": "plain_console_consent_shows_the_file_before_asking_to_start",
+    "passes": true
+  },
+  {
+    "id": "console-input-contrast",
+    "milestone": 17,
+    "title": "Keep input fields visible on a matching console background",
+    "test": "plain_console_input_stands_out_on_a_matching_background",
+    "passes": true
   }
 ]

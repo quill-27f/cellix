@@ -171,6 +171,8 @@ pub(super) enum Why {
 pub(super) struct Card {
     pub area: Rect,
     rows: Vec<Row>,
+    more_above: bool,
+    more_below: bool,
     /// The buttons, each as (label, cells, column), on their rows.
     buttons: Vec<Vec<(&'static str, String, u16)>>,
     /// The pages shown under an answer, where each is drawn and why it's there.
@@ -1396,6 +1398,8 @@ impl App {
         }
         // Too tall for the room: the answer's rows scroll, the head and the field stay.
         let fits = usize::from(tall - fixed);
+        let mut more_above = false;
+        let mut more_below = false;
         if rows.len() > fits {
             let head = rows
                 .iter()
@@ -1409,6 +1413,8 @@ impl App {
             let body = rows.len() - head - tail;
             let shown = fits.saturating_sub(head + tail).max(1);
             let skip = side.top.min(body.saturating_sub(shown));
+            more_above = skip > 0;
+            more_below = skip + shown < body;
             let mut kept: Vec<Row> = rows[..head].to_vec();
             kept.extend(
                 rows[head + skip..head + skip + shown.min(body)]
@@ -1491,6 +1497,8 @@ impl App {
         Some(Card {
             area: card_area,
             rows,
+            more_above,
+            more_below,
             buttons: placed,
             evidence,
             filled,
@@ -1714,7 +1722,14 @@ impl App {
                 }
             }
             phase => {
-                rows.push(Row::Head(side.asked.clone(), who));
+                let both = format!("{} {who}", side.asked);
+                if measure.in_cells() && measure.width(&both, Font::default()) > width {
+                    // The question and the agent can each fit but collide on one line.
+                    rows.push(Row::Head(side.asked.clone(), String::new()));
+                    rows.push(Row::Head(String::new(), who));
+                } else {
+                    rows.push(Row::Head(side.asked.clone(), who));
+                }
                 let body = match phase {
                     Phase::Failed(why) => why.clone(),
                     _ => side.answer.clone(),
@@ -1843,6 +1858,15 @@ impl App {
                 || g.at
                     .is_some_and(|at| links.iter().any(|(s, e)| *s <= at && at < *e))
         };
+        if self.view.measure.in_cells() {
+            let at = area.right().saturating_sub(2);
+            if card.more_above {
+                grid.put_str(at, area.y, "^", strong, area.right());
+            }
+            if card.more_below {
+                grid.put_str(at, area.bottom() - 1, "v", strong, area.right());
+            }
+        }
         for (n, row) in card.rows.iter().enumerate() {
             let y = area.y + 1 + n as u16;
             match row {

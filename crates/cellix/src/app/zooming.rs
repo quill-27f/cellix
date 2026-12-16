@@ -51,7 +51,11 @@ impl App {
     pub(super) fn zoom(&mut self, command: Command) {
         if self.view.measure.in_cells() {
             // Letters on cells are the terminal's, at the size it sets.
-            self.say(ON_CELLS);
+            self.say(match command {
+                Command::ZoomOut => "Use the terminal's own zoom. Press Cmd or Ctrl with -",
+                Command::ResetZoom => "Use the terminal's own zoom. Press Cmd or Ctrl with 0",
+                _ => ON_CELLS,
+            });
             return;
         }
         let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
@@ -176,7 +180,7 @@ pub(super) const RESET: &str = "Reset to 100%";
 /// Row height is.
 pub(super) const TOO_LARGE: &str = "needs taller rows: Settings";
 /// What zooming says on the cell tier, where the terminal's own zoom sizes the letters.
-const ON_CELLS: &str = "Here the terminal's own zoom sizes the text: Cmd or Ctrl with +";
+const ON_CELLS: &str = "Use the terminal's own zoom. Press Cmd or Ctrl with +";
 
 /// What a press or a pick past the largest these rows hold says, and where there's room.
 fn too_large(most: u16) -> String {

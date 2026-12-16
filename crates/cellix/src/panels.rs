@@ -149,6 +149,22 @@ impl TablePicker {
                 } else {
                     theme.popup_hover
                 };
+                if self.label.is_none() {
+                    let style = Style {
+                        fg: if on { theme.accent } else { theme.popup_dim },
+                        bg: if on { fill } else { theme.popup },
+                        bold: on,
+                        ..theme.text
+                    };
+                    grid.put_str(
+                        square.x,
+                        square.y,
+                        if on { "[x]" } else { "[ ]" },
+                        style,
+                        square.right(),
+                    );
+                    continue;
+                }
                 let border = if on { theme.accent } else { theme.popup_border };
                 let mut bounds = Bounds::inset(square, SQUARE_SIDE, SQUARE_INSET);
                 bounds.y += cellix_render::units(self.drop);
@@ -360,6 +376,37 @@ fn foot_lift(measure: &dyn Measure) -> f32 {
 /// Rows the chip of the button picked keeps from the button's top and foot.
 const CHIP_INSET: f32 = 0.08;
 
+/// Keep the four-column labels distinct even for symbols that start
+/// with the same word. The full name and LaTeX stay below the grid.
+fn cell_caption(symbol: &Symbol) -> String {
+    let name = match symbol.name {
+        "Square root" => "sqrt",
+        "Power" => "x^n",
+        "Subscript" => "x_i",
+        "Integral" => "int",
+        "Partial derivative" => "df/d",
+        "Less or equal" => "<=",
+        "Greater or equal" => ">=",
+        "Not equal" => "!=",
+        "Approximately" => "~=",
+        "Equivalent" => "===",
+        "Subset" => "sub",
+        "Subset or equal" => "sub=",
+        "Intersection" => "cap",
+        "Plus or minus" => "+/-",
+        "Arrow" => "->",
+        "Implies" => "=>",
+        "Maps to" => "|->",
+        "Left and right arrow" => "<->",
+        "If and only if" => "<=>",
+        "Much less" => "<<",
+        "Tilde" => "~",
+        "Dots" => "...",
+        name => name,
+    };
+    name.chars().take(4).collect()
+}
+
 impl MathPanel {
     pub fn new(origin: (u16, u16), measure: &dyn Measure) -> Self {
         let previews = SYMBOLS
@@ -469,8 +516,18 @@ impl MathPanel {
                     });
                 }
                 None => {
-                    let short: String = symbol.name.chars().take(4).collect();
-                    grid.put_str(button.x, button.y, &short, base, button.right());
+                    let caption = cell_caption(symbol);
+                    let style = if index == shown {
+                        Style {
+                            fg: theme.button_text,
+                            bg: theme.button,
+                            bold: true,
+                            ..base
+                        }
+                    } else {
+                        base
+                    };
+                    grid.put_str(button.x, button.y, &caption, style, button.right());
                 }
             }
         }
@@ -533,5 +590,29 @@ mod tests {
         assert_eq!(panel.selected, 0);
         assert_eq!(panel.symbol_at(1, 2.0), Some(0));
         assert_eq!(panel.symbol_at(6, 4.0), Some(COLUMNS as usize + 1));
+    }
+
+    #[test]
+    fn plain_console_picker_highlights_the_selection_and_names_each_symbol() {
+        let measure = cellix_render::CellMeasure;
+        let theme = Theme::default();
+        let mut grid = Grid::new(100, 40, theme.text);
+        let picker = TablePicker::new((1, 1), &measure);
+        picker.draw(&mut grid, None, &theme);
+        assert!(grid.row_text(1).contains("[x][x][x][ ]"));
+        assert!(grid.row_text(4).contains("[ ][ ][ ][ ]"));
+        let panel = MathPanel::new((1, 1), &measure);
+        let mut labels = std::collections::HashSet::new();
+        for symbol in &SYMBOLS {
+            assert!(
+                labels.insert(cell_caption(symbol)),
+                "repeated label for {}",
+                symbol.name
+            );
+        }
+        panel.draw(&mut grid, Some((8, 1.5)), &theme);
+        assert_eq!(grid.cell(2, 1).style.bg, theme.popup);
+        assert_eq!(grid.cell(7, 1).style.bg, theme.button);
+        assert!(grid.text().contains("Square root"));
     }
 }

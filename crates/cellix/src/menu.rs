@@ -752,7 +752,15 @@ impl Menu {
             lead + preview + measure.width(&item.label, plain) + detail + keys
         };
         let widest = items.iter().map(row).fold(0.0, f32::max);
-        let minimum = if items.iter().any(|i| i.layout_preview.is_some()) {
+        // Leave a margin past the count and author on the comment
+        // underneath. A console has no shadow to separate the two.
+        let minimum = if measure.in_cells()
+            && items
+                .iter()
+                .any(|i| matches!(i.action, Some(Action::SortComments(_))))
+        {
+            28
+        } else if items.iter().any(|i| i.layout_preview.is_some()) {
             40
         } else {
             MIN_WIDTH

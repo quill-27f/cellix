@@ -58,7 +58,7 @@ const COPY_AFTER_PRESS: std::time::Duration = std::time::Duration::from_secs(10)
 const TAB_PADDING: u16 = 2;
 const CLOSE_WIDTH: u16 = 2;
 /// The Comments tab at the far end, and what a count adds to it.
-const COMMENTS_WIDTH: u16 = 10;
+const COMMENTS_WIDTH: u16 = 11;
 const COUNT_WIDTH: u16 = 2;
 /// The button that starts something, and the tab it becomes while that list shows.
 const NEW_WIDTH: u16 = 3;
@@ -74,10 +74,10 @@ const MAXIMIZE_CLEAR: u16 = 2;
 /// 46 px between its strokes and the first icon's, where the icons are 28 px apart.
 const MAXIMIZE_ROOM: u16 = MAXIMIZE_GAP + MAXIMIZE_WIDTH + MAXIMIZE_CLEAR;
 const MAXIMIZE_SHORT: u16 = MAXIMIZE_WIDTH;
-const AGENTS_WIDTH: u16 = 11;
-const PREVIEW_WIDTH: u16 = 12;
-const LOG_WIDTH: u16 = 8;
-const PROBLEMS_WIDTH: u16 = 13;
+const AGENTS_WIDTH: u16 = 12;
+const PREVIEW_WIDTH: u16 = 13;
+const LOG_WIDTH: u16 = 9;
+const PROBLEMS_WIDTH: u16 = 14;
 /// Where a tab's parts start, in cells: its mark's box where every tab's is
 /// (`measures::TAB_MARK`), its ink about 18 px in, as far as its ×'s ink is from its other
 /// end (`HUG_CLOSE`), and 8 px past the sheet's line for the first tab, whose sheet starts
@@ -4301,6 +4301,11 @@ impl Dock {
                 end
             };
             let letters = |text: &str| text.chars().count() as u16;
+            // In a squeezed tab borrow one leading space before letting
+            // the name touch its close button. Keep the button's hit area.
+            let shift = u16::from(!hugs && first + letters(&face.text) >= stop);
+            let name_cell = name_cell - shift;
+            let first = first - shift;
             let whole = tab.w >= self.whole_width(face, None) + pick.map_or(0, |_| PICK_WIDTH);
             let context = (face.context.as_deref()).filter(|_| whole).map(|_| {
                 let x = (first + letters(&face.text) + CONTEXT_GAP).min(stop.saturating_sub(1));
@@ -4601,6 +4606,11 @@ impl Dock {
                 bg: if on { theme.sidebar.bg } else { theme.tab.bg },
                 ..theme.tab
             };
+            let style = if on && measure.in_cells() {
+                cellix_components::console::selected(style, theme.accent)
+            } else {
+                style
+            };
             let describe = |grid: &mut Grid| {
                 let mut state = 0;
                 if hovered {
@@ -4873,11 +4883,9 @@ impl Dock {
 /// accent's line along its top, and its top corners rounded into the strip. In cells the
 /// colour alone says it.
 pub(crate) fn front_tab(grid: &mut Grid, tab: Rect, theme: &Theme, in_cells: bool) {
-    // Tabs stand on their sheet, so it's a line under the one in front that says which it
-    // is: the accent's, or where there's no paint for that, an underline on its cells.
     let style = Style {
         bg: theme.sidebar.bg,
-        underline: in_cells,
+        underline: false,
         ..theme.tab
     };
     grid.fill(tab, style);

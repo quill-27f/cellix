@@ -1680,6 +1680,2455 @@
     "ink at 512x1504 right of a line": 0,
     "ink at 640x544 right of a line": 0
   },
+  "cells-00-hero": {
+    "'> Bound the queue so a fast producer' right of a line": 2,
+    "'>' right of a line": 2,
+    "'● Read(src/queue.rs)' right of a line": 0,
+    "'● Update(src/queue.rs)' right of a line": 0,
+    "'✻ Claude Code (scripted for the picture)' right of a line": 4
+  },
+  "cells-02-code-minified": {
+    "'{\"warehouse\":\"north\",\"items\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,' above a line": 0,
+    "'{\"warehouse\":\"north\",\"items\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,' below a line": 0
+  },
+  "cells-03-page": {
+    "'fn main() {}' above a line": 6
+  },
+  "cells-04-menu-page": {
+    "'Work one milestone at a' left of a line": 4,
+    "'fn main() {}' above a line": 6,
+    "'rst, then implement.' right of a line": 2,
+    "'s.' right of a line": 2,
+    "'▌ Tests in core are nev' left of a line": 4
+  },
+  "cells-06-menu-explorer": {
+    "'▪ Carg' left of a line": 4,
+    "'▪ READ' left of a line": 4,
+    "'▸ targ' left of a line": 4
+  },
+  "cells-07-menu-tab": {
+    "'e,' right of a line": 2,
+    "'e<T> {' right of a line": 2,
+    "'eque<T>,' right of a line": 2,
+    "'k once it's full, so a fast producer can't outrun its consumer.' right of a line": 2,
+    "'tions::VecDeque;' right of a line": 1
+  },
+  "cells-08-open-file-path": {
+    "'fn main() {}' above a line": 6,
+    "'inesses. The plan is' right of a line": 3
+  },
+  "cells-08-open-file-recent": {
+    "'fn main() {}' above a line": 6,
+    "'inesses. The plan is' right of a line": 3,
+    "'s/core may call write' right of a line": 2
+  },
+  "cells-08-open-file-select": {
+    "'fn main() {}' above a line": 6,
+    "'inesses. The plan is' right of a line": 3
+  },
+  "cells-09-commands": {
+    "'ull> {' right of a line": 2
+  },
+  "cells-09-commands-recent": {
+    "'View: Toggle Word Wrap' above a line": 4
+  },
+  "cells-102-stopped-card": {
+    "'$ echo building the index' right of a line": 2,
+    "'$' right of a line": 2,
+    "'Click a file on the left to open it beside the termina' left of a line": 4,
+    "'building the index' right of a line": 2
+  },
+  "cells-103-running-here": {
+    "'[Quit]' above a line": 6
+  },
+  "cells-104-logout-card": {
+    "'$' right of a line": 2
+  },
+  "cells-106-folder-finder": {
+    "'//' left of a line": 5,
+    "'im' left of a line": 3,
+    "'pu' left of a line": 4,
+    "'running ▐ts consumer.' above a line": 4,
+    "'running ▐ts consumer.' right of a line": 5,
+    "'us' left of a line": 4
+  },
+  "cells-107-folder-cant": {
+    "'//' left of a line": 5,
+    "'ts consumer.' right of a line": 5,
+    "'us' left of a line": 4
+  },
+  "cells-107-folder-create": {
+    "'//' left of a line": 5,
+    "'pu' left of a line": 4,
+    "'ts consumer.' right of a line": 5,
+    "'us' left of a line": 4,
+    "'⌕ ~/dev/newproj' above a line": 4
+  },
+  "cells-107-folder-create-light": {
+    "'⌕ ~/dev/newproj' above a line": 4
+  },
+  "cells-107-folder-path": {
+    "'//' left of a line": 5,
+    "'im' left of a line": 3,
+    "'pu' left of a line": 4,
+    "'ts consumer.' right of a line": 5,
+    "'us' left of a line": 4
+  },
+  "cells-108-terminal-ask": {
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4,
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' right of a line": 2,
+    "'$' right of a line": 2,
+    "'Full)\\n'' right of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
+    "'test refuses_once_full ... FAILED' right of a line": 2
+  },
+  "cells-108-terminal-ask-hover": {
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4,
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' right of a line": 2,
+    "'$' right of a line": 2,
+    "'Full)\\n'' right of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
+    "'test refuses_once_full ... FAILED' right of a line": 2
+  },
+  "cells-108-terminal-find": {
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4,
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' right of a line": 2,
+    "'$' right of a line": 2,
+    "'Full)\\n'' right of a line": 2,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
+    "'test refuses_once_full ... FAILED' right of a line": 2
+  },
+  "cells-108-terminal-link-menu": {
+    "'$ printf 'Docs: https://example.com/queue/v%s\\n' $((' right of a line": 2,
+    "'$' right of a line": 2,
+    "'1+1))' right of a line": 2,
+    "'Docs: https://example.com/queue/v2' right of a line": 2
+  },
+  "cells-108-terminal-running": {
+    "'$ sleep 60' right of a line": 2
+  },
+  "cells-11-find-drag": {
+    "'› push_back(item)' above a line": 6
+  },
+  "cells-11-replace": {
+    "'use std::collections' left of a line": 4,
+    "'⌄ item' left of a line": 4
+  },
+  "cells-112-view-sticky": {
+    "'25' above a line": 7,
+    "'Err(error) if job.tries < self.retries => {' above a line": 2
+  },
+  "cells-115-view-light": {
+    "'25⌄' above a line": 7,
+    "'Err(error) if job.tries < self.retries => {' above a line": 2
+  },
+  "cells-12-search-switches": {
+    "'\\item Accuracy improves' left of a line": 3,
+    "'\\item Accuracy improves' right of a line": 2
+  },
+  "cells-120-go-to-symbol": {
+    "'ƒ new impl Queue<T>' above a line": 4
+  },
+  "cells-121-go-to-symbol-typed": {
+    "'ƒ push impl Queue<T>' above a line": 4,
+    "'⌕ @pu' above a line": 4
+  },
+  "cells-122-workspace-symbols": {
+    "'src/jobs.rs' above a line": 4,
+    "'ƒ push impl Queue<T>' above a line": 4
+  },
+  "cells-123-signature-help": {
+    "'pub fn insert(&mut self, index: usize, value: T)' above a line": 6
+  },
+  "cells-13-agents-click": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-13-quit-beside-pane": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-13-quit-hover": {
+    "'Quit Cellix (Ctrl+Q)' above a line": 6
+  },
+  "cells-13-review": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-13-source-diff": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-13-source-message": {
+    "'Say what changed and' right of a line": 2,
+    "'why' right of a line": 1
+  },
+  "cells-13-source-message-select": {
+    "'Say what changed and' right of a line": 1,
+    "'why' right of a line": 0
+  },
+  "cells-131-task-failed": {
+    "'1 int main(int argc, char **argv) {' above a line": 2,
+    "'> make build' right of a line": 2,
+    "'make build exited with code 2' right of a line": 1,
+    "'make: *** [build] Error 2' right of a line": 1,
+    "'src/main.c:1:14: warning: unused parame' left of a line": 4,
+    "'src/main.c:1:14: warning: unused parame' right of a line": 2,
+    "'ter 'argc'' right of a line": 2
+  },
+  "cells-132-task-problem-hover": {
+    "'1 int main(int argc, char **argv) {' above a line": 2
+  },
+  "cells-132-task-problems": {
+    "'1 int main(int argc, char **argv) {' above a line": 2
+  },
+  "cells-14-agent-panel-dark": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'Session restored' right of a line": 2
+  },
+  "cells-14-agent-panel-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-new-role": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'All My Projects ~/.config/cellix/roles' above a line": 4
+  },
+  "cells-14-agents-none-found": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-none-found-cells": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-none-found-hover": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-none-found-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-role-menu": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'k be…' right of a line": 2,
+    "'lt in' right of a line": 1,
+    "'ments' right of a line": 1,
+    "'n' left of a line": 4,
+    "'yours' right of a line": 3,
+    "'✦ P' left of a line": 3,
+    "'✻ R' left of a line": 3
+  },
+  "cells-14-agents-roles": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-roles-cells": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-roles-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-14-agents-roles-narrow": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-14-agents-roles-narrow-scrolled": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-14-start-menu": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'4 /// Refuses work once' left of a line": 4,
+    "'5 pub struct Queue<T> {' left of a line": 4,
+    "'Agents ×' above a line": 4
+  },
+  "cells-14-start-menu-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'4 /// Refuses work once' left of a line": 4,
+    "'5 pub struct Queue<T> {' left of a line": 4,
+    "'Agents ×' above a line": 4
+  },
+  "cells-142-notifications-filter": {
+    "'✓' right of a line": 1
+  },
+  "cells-147-settings-foot-two-rows": {
+    "'Settings' above a line": 4
+  },
+  "cells-147-settings-foot-workspaces": {
+    "'Settings' above a line": 4
+  },
+  "cells-15-settings-appearance": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-160-todos-give-menu": {
+    "'T> Queue<T> {' right of a line": 6,
+    "'ub fn new(limit: usize) -> Self {' right of a line": 2,
+    "'☐#7 Write the release' left of a line": 4
+  },
+  "cells-162-reading-width-note": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-163-reading-width-paper": {
+    "'\\]' above a line": 6,
+    "'\\end{align}' above a line": 4,
+    "'is a craft. Text can be bold, emphasised, underlined or typewriter, and a' above a line": 6
+  },
+  "cells-164-reading-width-sample": {
+    "'!An SVG works too' above a line": 6,
+    "'!Training and validation loss{width=60%}' above a line": 6
+  },
+  "cells-164-todo-dialog": {
+    "'☐#6 Add the expo' left of a line": 4,
+    "'☐#7 Write the re' left of a line": 4
+  },
+  "cells-164-todo-dialog-long": {
+    "'☐#6 Add the expo' left of a line": 4,
+    "'☐#7 Write the re' left of a line": 4
+  },
+  "cells-164-todo-dialog-scrolled": {
+    "'☐#6 Add the expo' left of a line": 4,
+    "'☐#7 Write the re' left of a line": 4
+  },
+  "cells-165-pane-tabs-cut": {
+    "'$' right of a line": 2,
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-166-pane-tabs-cut-hover": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-167-pane-tabs-cut-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-169-todo-dialog-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-17-settings-integrations": {
+    "'Browser' right of a line": 2,
+    "'Claude Code' right of a line": 2,
+    "'Codex' right of a line": 2,
+    "'Gemini CLI' right of a line": 1,
+    "'Ghostty keys' right of a line": 1,
+    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
+    "'Install it first, then come back here.' right of a line": 2,
+    "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
+    "'Pages and previews open in the side pane.' right of a line": 2,
+    "'Remote docs' right of a line": 2,
+    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
+    "'Shows its work in Agents, and hands it your comments.' right of a line": 2
+  },
+  "cells-170-agent-asks": {
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'[Deny]' above a line": 6
+  },
+  "cells-170-agent-asks-full": {
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'[Deny]' above a line": 6
+  },
+  "cells-170-agent-asks-light": {
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'[Deny]' above a line": 6
+  },
+  "cells-170-agent-asks-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'[Deny]' above a line": 6
+  },
+  "cells-170-todo-dialog-narrow-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-171-agent-started": {
+    "'Asked reviewer to look over the queue.' right of a line": 1,
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'I will hand the review to a helper.' right of a line": 2
+  },
+  "cells-171-todo-dialog-heading-menu": {
+    "'isagree about tie order.' right of a line": 3,
+    "'st first' right of a line": 2,
+    "'☐#6 ! Add the ex' left of a line": 4
+  },
+  "cells-172-agents-helper": {
+    "'2 Click a file on the left. It opens beside the age' left of a line": 4
+  },
+  "cells-172-pdf-comment": {
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'This count needs its source.' right of a line": 1
+  },
+  "cells-172-todo-delete-ask": {
+    "'[Keep it]' above a line": 4,
+    "'☐#6 ! Add the ex' left of a line": 4
+  },
+  "cells-172-todo-delete-ask-light": {
+    "'[Keep it]' above a line": 4
+  },
+  "cells-172-todo-delete-ask-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'[Keep it]' above a line": 4
+  },
+  "cells-172-todo-delete-focus": {
+    "'Delete' above a line": 7,
+    "'☐#6 ! Add the ex' left of a line": 4
+  },
+  "cells-173-pdf-scan-ask": {
+    "'On p. 1' above a line": 6,
+    "'[Copy]' above a line": 6
+  },
+  "cells-173-peek": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-173-peek-light": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-173-peek-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-174-name-peek": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-175-review-with": {
+    "'[Keep]' above a line": 6,
+    "'[Review with…]' right of a line": 5
+  },
+  "cells-176-review-suggested": {
+    "'Say what a caller should do when it gets this.' right of a line": 1,
+    "'[Keep]' above a line": 6
+  },
+  "cells-176-review-suggested-light": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-177-code-comment-mark": {
+    "'◆' right of a line": 2
+  },
+  "cells-17b-agents-switches": {
+    "'Browser' right of a line": 2,
+    "'Claude Code' right of a line": 2,
+    "'Codex' left of a line": 3,
+    "'Codex' right of a line": 2,
+    "'Gemini CLI' right of a line": 1,
+    "'Ghostty keys' right of a line": 1,
+    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
+    "'Install it first, then come back here.' right of a line": 2,
+    "'Pages and previews open in the side pane.' right of a line": 2,
+    "'Remote docs' right of a line": 2,
+    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
+    "'Shows its work in Agents, and hands it your comments.' right of a line": 2,
+    "'claude' right of a line": 2,
+    "'codex' left of a line": 3,
+    "'codex' right of a line": 2
+  },
+  "cells-17b-agents-switches-light": {
+    "'Browser' right of a line": 2,
+    "'Claude Code' right of a line": 2,
+    "'Codex' left of a line": 3,
+    "'Codex' right of a line": 2,
+    "'Gemini CLI' right of a line": 1,
+    "'Ghostty keys' right of a line": 1,
+    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
+    "'Install it first, then come back here.' right of a line": 2,
+    "'Pages and previews open in the side pane.' right of a line": 2,
+    "'Remote docs' right of a line": 2,
+    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
+    "'Shows its work in Agents, and hands it your comments.' right of a line": 2,
+    "'claude' right of a line": 2,
+    "'codex' left of a line": 3,
+    "'codex' right of a line": 2
+  },
+  "cells-17b-top-agents-off": {
+    "'Browser' right of a line": 2,
+    "'Claude Code' right of a line": 2,
+    "'Codex' right of a line": 2,
+    "'Gemini CLI' right of a line": 1,
+    "'Ghostty keys' right of a line": 1,
+    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
+    "'Install it first, then come back here.' right of a line": 2,
+    "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
+    "'Pages and previews open in the side pane.' right of a line": 2,
+    "'Remote docs' right of a line": 2,
+    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
+    "'Shows its work in Agents, and hands it your comments.' right of a line": 2
+  },
+  "cells-17c-edit-agent": {
+    "'Claude (DeepSeek)' right of a line": 2,
+    "'Cursor CLI' right of a line": 2,
+    "'Kiro CLI' left of a line": 4,
+    "'Kiro CLI' right of a line": 2,
+    "'claude-ds' right of a line": 2,
+    "'cursor-agent' right of a line": 2,
+    "'kiro-cli' left of a line": 3,
+    "'kiro-cli' right of a line": 2
+  },
+  "cells-17c-edit-agent-light": {
+    "'Claude (DeepSeek)' right of a line": 2,
+    "'Cursor CLI' right of a line": 2,
+    "'Kiro CLI' left of a line": 4,
+    "'Kiro CLI' right of a line": 2,
+    "'claude-ds' right of a line": 2,
+    "'cursor-agent' right of a line": 2,
+    "'kiro-cli' left of a line": 3,
+    "'kiro-cli' right of a line": 2
+  },
+  "cells-17c-edit-agent-narrow": {
+    "'Claude (DeepSeek)' right of a line": 2,
+    "'Kiro CLI' left of a line": 4,
+    "'Kiro CLI' right of a line": 2,
+    "'claude-ds' right of a line": 2,
+    "'kiro-cli' left of a line": 3,
+    "'kiro-cli' right of a line": 2
+  },
+  "cells-201-compass-side-tracked": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-202-compass-all": {
+    "'All projects 3 need you' above a line": 4,
+    "'◈' above a line": 4
+  },
+  "cells-203-compass-map": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5
+  },
+  "cells-204-compass-decisions": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-205-compass-plan": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-207-compass-research-table": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-208-compass-research-paper": {
+    "'[View history]' above a line": 6,
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-209-compass-research-figure": {
+    "'[Add a To-do]' left of a line": 7,
+    "'[Add a To-do]' right of a line": 5,
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-210-compass-research-narrow": {
+    "'[Add a To-do]' left of a line": 7,
+    "'[Add a To-do]' right of a line": 5,
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-211-compass-catch-up-offer": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-212-compass-catch-up-running": {
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'[Go to Claude Code]' right of a line": 5,
+    "'[Stop catching up]' above a line": 6,
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-213-compass-catch-up-review": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-214-compass-catch-up-record-all": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-215-compass-all-narrow": {
+    "'All projects 3 need you' above a line": 4,
+    "'◈' above a line": 4
+  },
+  "cells-216-compass-decisions-many": {
+    "'Claude Code · 17 Oct' left of a line": 3,
+    "'○ Decided: members will sign in through each bra…' right of a line": 2,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-217-compass-decisions-many-wide": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-219-compass-side-notes-only": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-220-compass-all-short": {
+    "'All projects 4 need you' above a line": 4,
+    "'◈' above a line": 4
+  },
+  "cells-221-compass-runs-chart": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-222-compass-runs-pinned": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'▒▒▒' above a line": 0,
+    "'▒▒▒' below a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒' above a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒' below a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒' left of a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒' right of a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' above a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' below a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' left of a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' right of a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' above a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' below a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' left of a line": 0,
+    "'▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒' right of a line": 0,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-223-compass-runs-narrow": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-229-compass-research-completion": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-23-narrow-menu": {
+    "'crates/core ma' left of a line": 4,
+    "'fn main() {}' above a line": 6,
+    "'ode pass.' right of a line": 2,
+    "'• Guardrails liv' left of a line": 4,
+    "'☐ Check the spen' left of a line": 4
+  },
+  "cells-230-project-harness-setup": {
+    "'What should this project deliver?' above a line": 4,
+    "'[✓ Engineering]' above a line": 4
+  },
+  "cells-231-compass-project-harness": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-233-compass-runs-many-narrow": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-235-compass-brief-engineering": {
+    "'[Give to Claude Code ▾]' right of a line": 5,
+    "'[Set up]' above a line": 6,
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Sources (3)]' above a line": 6,
+    "'[Sources (3)]' below a line": 6,
+    "'[Write summary]' above a line": 6
+  },
+  "cells-236-compass-brief-science": {
+    "'[Set up]' above a line": 6,
+    "'[Sources (2)]' above a line": 6,
+    "'[Sources (2)]' below a line": 6,
+    "'[Write summary]' above a line": 6
+  },
+  "cells-237-compass-brief-narrow": {
+    "'[Give to Claude Code ▾]' right of a line": 5,
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Sources (2)]' above a line": 6,
+    "'[Sources (2)]' below a line": 6,
+    "'[Sources (3)]' above a line": 6,
+    "'[Sources (3)]' below a line": 6
+  },
+  "cells-238-workspace-harness-choice": {
+    "'roducer can't out' right of a line": 2,
+    "'▪ .gitignore' left of a line": 4
+  },
+  "cells-239-compass-adopt-harness": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-24-light-page": {
+    "'fn main() {}' above a line": 6
+  },
+  "cells-240-compass-untracked-brief": {
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-242-compass-research-deep-cells": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-243-compass-approved-brief": {
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Write summary]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-244-compass-standard-project-page": {
+    "'[Set up]' above a line": 6,
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-245-layout-drop": {
+    "'$' right of a line": 2
+  },
+  "cells-246-layout-code": {
+    "'$' right of a line": 2,
+    "'▸>' right of a line": 3
+  },
+  "cells-247-harness-lead-start": {
+    "'[✓ Engineering]' above a line": 4,
+    "'[✓ Engineering]' right of a line": 5
+  },
+  "cells-247-layout-menu": {
+    "'$' right of a line": 2,
+    "'✓ ▉▤' right of a line": 4
+  },
+  "cells-248-layout-light": {
+    "'$' right of a line": 2,
+    "'▸>' right of a line": 3
+  },
+  "cells-249-layout-narrow": {
+    "'$' right of a line": 2,
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-25-light-menu": {
+    "'Work one milestone at a' left of a line": 4,
+    "'fn main() {}' above a line": 6,
+    "'rst, then implement.' right of a line": 2,
+    "'s.' right of a line": 2,
+    "'▌ Tests in core are nev' left of a line": 4
+  },
+  "cells-25-light-open-file": {
+    "'fn main() {}' above a line": 6,
+    "'inesses. The plan is' right of a line": 3
+  },
+  "cells-250-layout-agents": {
+    "'og tags ●' above a line": 4,
+    "'og tags' above a line": 4
+  },
+  "cells-251-compass-configured-architecture-cells": {
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-251-layout-save": {
+    "'$' right of a line": 2,
+    "'pub struct Queue<' left of a line": 4,
+    "'use std::collecti' left of a line": 7,
+    "'▸>' right of a line": 3
+  },
+  "cells-252-compass-schedule-work": {
+    "'[Clear selection] [Add as to-dos (2)] [Not useful]' above a line": 6,
+    "'[Clear selection] [Add as to-dos (2)] [Not useful]' below a line": 6,
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Sources (2)]' above a line": 6,
+    "'[Sources (2)]' below a line": 6,
+    "'[Write summary]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-252-layout-settings": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-253-acp-asking": {
+    "'[Deny]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-253-acp-context": {
+    "'[queue.rs ×] [+ File]' above a line": 6
+  },
+  "cells-253-acp-edit-agent": {
+    "'Codex' left of a line": 3,
+    "'Codex' right of a line": 2,
+    "'Fake ACP' left of a line": 3,
+    "'Fake ACP' right of a line": 2,
+    "'Kiro CLI' left of a line": 4,
+    "'Kiro CLI' right of a line": 2,
+    "'claude-ds' right of a line": 1,
+    "'codex' left of a line": 3,
+    "'codex' right of a line": 2,
+    "'codex-code-mode-host' right of a line": 1,
+    "'fake-acp' left of a line": 4,
+    "'fake-acp' right of a line": 5,
+    "'kiro-cli' left of a line": 3,
+    "'kiro-cli' right of a line": 2,
+    "'wraps Claude Code' right of a line": 1,
+    "'wraps Codex' right of a line": 1
+  },
+  "cells-253-acp-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-253-acp-working": {
+    "'[Stop]' above a line": 6
+  },
+  "cells-253-compass-schedule-narrow": {
+    "'[Clear selection] [Add as to-dos (2)] [Not useful]' above a line": 6,
+    "'[Clear selection] [Add as to-dos (2)] [Not useful]' below a line": 6,
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Sources (2)]' above a line": 6,
+    "'[Sources (2)]' below a line": 6,
+    "'[Write summary]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-253-layout-agents-narrow": {
+    "'og tags ●' above a line": 4,
+    "'og tags' above a line": 4
+  },
+  "cells-253-layout-agents-narrow-light": {
+    "'og tags ●' above a line": 4,
+    "'og tags' above a line": 4
+  },
+  "cells-254-layout-agents-150": {
+    "'og tags ●' above a line": 4,
+    "'og tags' above a line": 4
+  },
+  "cells-254-layout-agents-150-light": {
+    "'og tags ●' above a line": 4,
+    "'og tags' above a line": 4
+  },
+  "cells-254-layout-agents-long-name": {
+    "'og tags ●' above a line": 4,
+    "'og tags' above a line": 4
+  },
+  "cells-254-project-harness-management": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5
+  },
+  "cells-255-project-harness-management-narrow": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5
+  },
+  "cells-256-harness-science-strategy": {
+    "'[UI]' above a line": 6,
+    "'[✓ Engineering]' right of a line": 5
+  },
+  "cells-257-compass-review-pattern": {
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Sources (3)]' above a line": 6,
+    "'[Sources (3)]' below a line": 6,
+    "'[Write summary]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-258-compass-brief-science-facts": {
+    "'[Sources (14)]' above a line": 6,
+    "'[Sources (14)]' below a line": 6,
+    "'[Sources (2)]' above a line": 6,
+    "'[Sources (2)]' below a line": 6,
+    "'[Write summary]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-259-compass-brief-summary": {
+    "'[Set up]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-26-light-settings": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-260-compass-brief-summary-narrow": {
+    "'[Set up]' above a line": 6,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-263-manage-harness-pause-ask": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Pause]' left of a line": 7
+  },
+  "cells-264-manage-harness-72": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5
+  },
+  "cells-265-manage-harness-ask-72": {
+    "'[Move the lead]' left of a line": 7,
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5
+  },
+  "cells-266-manage-harness-start-over": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Replace…]' left of a line": 7
+  },
+  "cells-267-manage-harness-start-over-ask": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Start over]' left of a line": 7
+  },
+  "cells-268-manage-harness-remove-ask-72": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Remove harness]' left of a line": 7
+  },
+  "cells-27-sidebar-narrow-hover": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-270-manage-harness-nothing-pinned": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5
+  },
+  "cells-270-review-queue": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-270-review-queue-light": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-271-manage-harness-nothing-pinned-72": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5
+  },
+  "cells-271-review-agents": {
+    "'1 fn limit() {}' above a line": 6,
+    "'1 fn limit() {}' below a line": 6,
+    "'[Keep]' above a line": 6
+  },
+  "cells-272-review-evidence": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-272-setup-outcome-narrow": {
+    "'What should this project deliver?' above a line": 4,
+    "'[✓ Engineering]' above a line": 4
+  },
+  "cells-273-review-discarded": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-273-setup-team": {
+    "'How do the agents work together?' above a line": 4
+  },
+  "cells-274-setup-team-narrow": {
+    "'How do the agents work together?' above a line": 4
+  },
+  "cells-275-setup-review": {
+    "'[✓ Engineering]' above a line": 4,
+    "'[✓ Engineering]' right of a line": 5
+  },
+  "cells-276-setup-review-light": {
+    "'[+ Add a criterion]' right of a line": 5,
+    "'[✓ Engineering]' above a line": 4
+  },
+  "cells-277-setup-review-narrow": {
+    "'[✓ Engineering]' above a line": 4,
+    "'[✓ Engineering]' right of a line": 5
+  },
+  "cells-278-setup-review-narrow-light": {
+    "'[+ Add a criterion]' right of a line": 5,
+    "'[✓ Engineering]' above a line": 4
+  },
+  "cells-279-setup-review-offered": {
+    "'Opened the proposal in Cellix's Project setup, for the person to r' right of a line": 2,
+    "'[UI]' above a line": 6,
+    "'[✓ Engineering]' right of a line": 5,
+    "'eview' right of a line": 2,
+    "'sh$ cellix harness offer .cellix/harness-draft.json' right of a line": 2,
+    "'sh$' right of a line": 2
+  },
+  "cells-280-interface-size-chosen": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-283-interface-size-larger-page": {
+    "'fn main() {}' above a line": 6
+  },
+  "cells-284-interface-size-settings-90": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-286-quit-keeps-conversations": {
+    "'Working on the refund route' right of a line": 0,
+    "'codex (stand-in)' right of a line": 2
+  },
+  "cells-286-tree-select-ctrl": {
+    "'[package]' above a line": 0,
+    "'[package]' below a line": 0
+  },
+  "cells-287-stopped-by-quit": {
+    "'Working on the refund route' right of a line": 0,
+    "'codex (stand-in)' right of a line": 2
+  },
+  "cells-287-stopped-by-quit-light": {
+    "'Working on the refund route' right of a line": 0,
+    "'codex (stand-in)' right of a line": 2
+  },
+  "cells-288-tree-select-menu": {
+    "'▪ C' left of a line": 4,
+    "'▪ R' left of a line": 3
+  },
+  "cells-290-side-pane-left": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-290-side-pane-left-light": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-290-tree-select-cells": {
+    "'[package]' above a line": 0,
+    "'[package]' below a line": 0
+  },
+  "cells-291-side-pane-left-drawer": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-291-side-pane-left-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-291-tree-select-light": {
+    "'[package]' above a line": 0,
+    "'[package]' below a line": 0
+  },
+  "cells-292-side-pane-left-maximized": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-294-side-pane-left-no-sidebar": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-295-side-pane-left-settings": {
+    "'claude (stand-in)' right of a line": 2,
+    "'▉▤' right of a line": 4
+  },
+  "cells-296-manage-harness-lead-failed": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Retry]' above a line": 6
+  },
+  "cells-297-compass-brief-beside-sidebar": {
+    "'[Set up]' above a line": 6,
+    "'[Sources (1)]' above a line": 6,
+    "'[Sources (1)]' below a line": 6,
+    "'[Write summary]' above a line": 6,
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-298-manage-harness-settings": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Replace…]' left of a line": 7
+  },
+  "cells-299-manage-harness-settings-72": {
+    "'[Open in Codex]' left of a line": 7,
+    "'[Open in Codex]' right of a line": 5,
+    "'[Replace…]' left of a line": 7
+  },
+  "cells-300-compass-research-scoreboard": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-301-compass-research-try-next": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-302-agent-on-machine": {
+    "'Claude Code (stand-in) on build-box' right of a line": 2
+  },
+  "cells-302-compass-research-scoreboard-narrow": {
+    "'[Yes, record it]' left of a line": 7,
+    "'[Yes, record it]' right of a line": 5,
+    "'󶊐󶊔' above a line": 4
+  },
+  "cells-303-agent-on-machine-menu": {
+    "'Claude Code (stand-in) on build-box' right of a line": 2,
+    "'Ed' left of a line": 4,
+    "'Re' left of a line": 4,
+    "'pub fn relay(messages: &[String]) {}' below a line": 6
+  },
+  "cells-304-not-connected": {
+    "'Claude Code (stand-in) on build-box' right of a line": 2,
+    "'pub fn relay(messages: &[String]) {}' below a line": 6
+  },
+  "cells-305-move-to-machine": {
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'gpu-rig' above a line": 4
+  },
+  "cells-306-cant-resume-setup": {
+    "'Gemini CLI (stand-in), no hooks' right of a line": 2
+  },
+  "cells-306-cant-resume-why": {
+    "'Gemini CLI (stand-in), no hooks' right of a line": 2,
+    "'pub fn relay(messages: &[String]) {}' below a line": 6
+  },
+  "cells-310-plan-steps-fan-out": {
+    "'1. Add the export in src/export.rs.' above a line": 6
+  },
+  "cells-314-agent-worktree-merge": {
+    "'[Merge into main]' right of a line": 5
+  },
+  "cells-315-agent-worktree-discard": {
+    "'[Merge into main]' right of a line": 5
+  },
+  "cells-316-agent-clash-bar": {
+    "'Starting the dev server' right of a line": 2
+  },
+  "cells-32-hover-toolbar": {
+    "'fn main() {}' above a line": 6
+  },
+  "cells-322-two-clients-menu-wide": {
+    "'impl<T> Queue<T> {' above a line": 6,
+    "'impl<T> Queue<T> {' below a line": 6
+  },
+  "cells-323-two-clients-menu-small": {
+    "'impl<T> Queue<T> {' above a line": 6,
+    "'impl<T> Queue<T> {' below a line": 6
+  },
+  "cells-325-two-clients-save-small": {
+    "'imit }' right of a line": 3
+  },
+  "cells-35-hover-review": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-36-hover-accept": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-39-hover-agents": {
+    "'1 Pick an agent under Start. It runs h' left of a line": 4,
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-44-note": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-45-note-dark": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-46-formula-open": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-47-math-panel": {
+    "'For a matrix A \\in \\mathbb{R}^ Tens Dire sub= |->' left of a line": 5,
+    "'The weights come from a softma sigm tau' above a line": 6,
+    "'The weights come from a softma sigm tau' left of a line": 4,
+    "'We study a model where each ou' left of a line": 4,
+    "'to one, for inputs of n tokens Matr Case Alig Bino Hat' left of a line": 4,
+    "'ts sum' right of a line": 5
+  },
+  "cells-48-table-picker": {
+    "'1}^{n} \\exp\\left(q_i^\\top k_\\ell ›' right of a line": 2,
+    "'The weights come from a softmax o [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]' above a line": 6,
+    "'The weights come from a softmax o [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]' left of a line": 4,
+    "'We study a model where each outpu [x][x][x][x][x][x][x][ ][ ][ ] x_j and the weights sum' left of a line": 4,
+    "'We study a model where each outpu [x][x][x][x][x][x][x][ ][ ][ ] x_j and the weights sum' right of a line": 3,
+    "'[x][x][x][x][x][x][x][ ][ ][ ]' above a line": 6,
+    "'[x][x][x][x][x][x][x][ ][ ][ ]' below a line": 6,
+    "'[x][x][x][x][x][x][x][ ][ ][ ]' left of a line": 6,
+    "'[x][x][x][x][x][x][x][ ][ ][ ]' right of a line": 4
+  },
+  "cells-49-table-menu": {
+    "'The weights c' left of a line": 4,
+    "'We study a mo' left of a line": 4,
+    "'larity scores:' right of a line": 5,
+    "'to one, for i' left of a line": 7,
+    "'} the cost is O(n^2 d).' right of a line": 2
+  },
+  "cells-50-comment-copy-menu": {
+    "'Agrees' right of a line": 2,
+    "'One sentence covers both, as C' right of a line": 2,
+    "'Res' left of a line": 4,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'The same gap as #1, for the cost claim.' above a line": 4,
+    "'The same gap as #1, for the cost claim.' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-50-comment-copy-menu-light": {
+    "'Agrees' right of a line": 2,
+    "'One sentence covers both, as C' right of a line": 2,
+    "'Res' left of a line": 4,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'The same gap as #1, for the cost claim.' above a line": 4,
+    "'The same gap as #1, for the cost claim.' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 0,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-50-comment-emoji": {
+    "'+1 OK <3 !! :D oo >> V' left of a line": 3,
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'>> :rocket:' left of a line": 7,
+    "'>> :rocket:' right of a line": 2,
+    "'Clarity' right of a line": 2,
+    "'Correctness' left of a line": 4,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'ro :rock:' left of a line": 7
+  },
+  "cells-50-comment-glance": {
+    "'arity scores:' right of a line": 2
+  },
+  "cells-50-comment-glance-light": {
+    "'arity scores:' right of a line": 2
+  },
+  "cells-50-comment-glance-open": {
+    "'1 of yours · 1 suggested' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'Attention Is a Weighted Average' above a line": 4,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'Say how large n gets in the experiments, or the' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-50-comment-link-menu": {
+    "'Agrees' right of a line": 2,
+    "'Send to Agent' left of a line": 3,
+    "'The proof is at' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'https://exampl' above a line": 4,
+    "'https://exampl' right of a line": 2,
+    "'https://example.com/notes/softmax, in its' above a line": 4,
+    "'https://example.com/notes/softmax, in its' right of a line": 2,
+    "'lve' right of a line": 0,
+    "'ntion says so' above a line": 7,
+    "'second part.' right of a line": 2,
+    "'too.' right of a line": 1
+  },
+  "cells-50-comment-long-link": {
+    "'/home/runner/work/cellix/target/criterion/' right of a line": 2,
+    "'Agrees' right of a line": 1,
+    "'The numbers are in' right of a line": 1,
+    "'The run that shows it:' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'check_suite_focus=true#step:7:1180 in its' above a line": 4,
+    "'check_suite_focus=true#step:7:1180 in its' right of a line": 2,
+    "'https://ci.example.com/quill/cellix/actions/' above a line": 4,
+    "'https://ci.example.com/quill/cellix/actions/' right of a line": 2,
+    "'ier_without_breaks says so.' right of a line": 2,
+    "'index.html, and' right of a line": 2,
+    "'runs/12884213417/job/36001239?pr=412&' above a line": 2,
+    "'runs/12884213417/job/36001239?pr=412&' right of a line": 2,
+    "'seventh step.' right of a line": 2,
+    "'softmax_normalisation_benchmark/report/' right of a line": 2,
+    "'supercalifragilisticexpialidociouslylongidentif' right of a line": 2
+  },
+  "cells-50-comment-long-link-light": {
+    "'/home/runner/work/cellix/target/criterion/' right of a line": 2,
+    "'Agrees' right of a line": 1,
+    "'The numbers are in' right of a line": 1,
+    "'The run that shows it:' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'check_suite_focus=true#step:7:1180 in its' above a line": 4,
+    "'check_suite_focus=true#step:7:1180 in its' right of a line": 2,
+    "'https://ci.example.com/quill/cellix/actions/' above a line": 4,
+    "'https://ci.example.com/quill/cellix/actions/' right of a line": 2,
+    "'ier_without_breaks says so.' right of a line": 2,
+    "'index.html, and' right of a line": 2,
+    "'runs/12884213417/job/36001239?pr=412&' above a line": 2,
+    "'runs/12884213417/job/36001239?pr=412&' right of a line": 2,
+    "'seventh step.' right of a line": 2,
+    "'softmax_normalisation_benchmark/report/' right of a line": 2,
+    "'supercalifragilisticexpialidociouslylongidentif' right of a line": 2
+  },
+  "cells-50-comment-long-link-narrow": {
+    "'/home/runner/work/cellix/target/criterion/' right of a line": 2,
+    "'Agrees' right of a line": 1,
+    "'The numbers are in' right of a line": 1,
+    "'The run that shows it:' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'actions/runs/12884213417/job/36001239?' above a line": 2,
+    "'actions/runs/12884213417/job/36001239?' right of a line": 1,
+    "'entifier_without_breaks says so.' right of a line": 2,
+    "'https://ci.example.com/quill/cellix/' above a line": 4,
+    "'https://ci.example.com/quill/cellix/' right of a line": 2,
+    "'in its seventh step.' right of a line": 2,
+    "'index.html, and' right of a line": 2,
+    "'pr=412&check_suite_focus=true#step:7:1180' above a line": 4,
+    "'pr=412&check_suite_focus=true#step:7:1180' right of a line": 2,
+    "'softmax_normalisation_benchmark/report/' right of a line": 2,
+    "'supercalifragilisticexpialidociouslylongid' right of a line": 2
+  },
+  "cells-50-comment-long-link-typed": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'/home/runner/work/cellix/target/criterion/' right of a line": 2,
+    "'Agrees' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'See' right of a line": 2,
+    "'The numbers are in' right of a line": 1,
+    "'The run that shows it:' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'check_suite_focus=true#step:7:1180 in its' above a line": 4,
+    "'check_suite_focus=true#step:7:1180 in its' right of a line": 2,
+    "'https://ci.example.com/quill/cellix/actions/' above a line": 4,
+    "'https://ci.example.com/quill/cellix/actions/' right of a line": 2,
+    "'index.html, and' right of a line": 2,
+    "'runs/12884213417/job/36001239?pr=412&' above a line": 2,
+    "'runs/12884213417/job/36001239?pr=412&' right of a line": 2,
+    "'runs/12884213417/job/36001239?pr=412' above a line": 4,
+    "'runs/12884213417/job/36001239?pr=412' right of a line": 2,
+    "'seventh step.' right of a line": 2,
+    "'softmax_normalisation_benchmark/report/' right of a line": 2
+  },
+  "cells-50-comment-mentions": {
+    "'Agrees' right of a line": 2,
+    "'One sentence covers both, as Comment 1 asks.' above a line": 7,
+    "'One sentence covers both, as Comment 1 asks.' right of a line": 2,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'The same gap as #1, for the cost claim.' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-50-comment-picture": {
+    "'.cellix/pasted/pasted-1.png 👀' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'It follows https://arxiv.org/abs/1706.03762' above a line": 2,
+    "'It follows https://arxiv.org/abs/1706.03762' right of a line": 2,
+    "'The card should read like this one' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'too.' right of a line": 1
+  },
+  "cells-50-comment-picture-light": {
+    "'.cellix/pasted/pasted-1.png 👀' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'It follows https://arxiv.org/abs/1706.03762' above a line": 2,
+    "'It follows https://arxiv.org/abs/1706.03762' right of a line": 2,
+    "'The card should read like this one' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'too.' right of a line": 1
+  },
+  "cells-50-comment-selected": {
+    "'Agrees' right of a line": 2,
+    "'One sentence covers both, as Comment 1 asks.' above a line": 7,
+    "'One sentence covers both, as Comment 1 asks.' right of a line": 2,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'The same gap as #1, for the cost claim.' above a line": 4,
+    "'The same gap as #1, for the cost claim.' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-50-comment-shift-select": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-comment-shift-select-light": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-comment-typing": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-comment-validated": {
+    "'I wonder whether this needs to say which' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 0,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'normaliser it assumes, since a reader could' right of a line": 2,
+    "'take it for a sparse one.' right of a line": 1
+  },
+  "cells-50-comment-validated-light": {
+    "'I wonder whether this needs to say which' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 0,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'normaliser it assumes, since a reader could' right of a line": 2,
+    "'take it for a sparse one.' right of a line": 1
+  },
+  "cells-50-comment-vim-normal": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. i to type. Esc cancels.' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' right of a line": 0,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' right of a line": 2,
+    "'of n tokens.' right of a line": 2
+  },
+  "cells-50-comments": {
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' below a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' right of a line": 0,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' right of a line": 2,
+    "'of n tokens.' right of a line": 2
+  },
+  "cells-50-comments-all-resolved": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-comments-resolved-shown": {
+    "'Agrees' right of a line": 2,
+    "'Cite the original paper.' right of a line": 2,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-emoji-picker": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-emoji-picker-light": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-flow-cards": {
+    "'3 of yours · 1 suggested' above a line": 4,
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Always exactly one?' right of a line": 1,
+    "'Changed since your comment ›' right of a line": 2,
+    "'Claude · 2 min' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'Say how large n gets in the experiments.' right of a line": 2,
+    "'The sizes are in the table now.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'and the weights add to one, for inputs' right of a line": 1
+  },
+  "cells-50-flow-cards-light": {
+    "'3 of yours · 1 suggested' above a line": 4,
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Always exactly one?' right of a line": 1,
+    "'Changed since your comment ›' right of a line": 2,
+    "'Claude · 2 min' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'Say how large n gets in the experiments.' right of a line": 2,
+    "'The sizes are in the table now.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 0,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'and the weights add to one, for inputs' right of a line": 1
+  },
+  "cells-50-flow-changes": {
+    "'3 of yours · 1 suggested' above a line": 4,
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Always exactly one?' right of a line": 1,
+    "'Claude · 2 min' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'Say how large n gets in the experiments.' right of a line": 2,
+    "'The sizes are in the table now.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'and the weights add sum to one, for inputs' right of a line": 1
+  },
+  "cells-50-flow-chips": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Clarity' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-50-flow-kind": {
+    "'Claude · 2 min' right of a line": 2,
+    "'Say how large n gets in the experiments.' right of a line": 2,
+    "'The sizes are in the table now.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-50-flow-next": {
+    "'3 of yours · 1 suggested' above a line": 4,
+    "'Agent starts one.' above a line": 4,
+    "'Agent starts one.' right of a line": 1,
+    "'Always exactly one?' right of a line": 1,
+    "'Changed since your comment ›' right of a line": 2,
+    "'Claude · 2 min' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'Say how large n gets in the experiments.' right of a line": 2,
+    "'The sizes are in the table now.' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'and the weights add to one, for inputs' right of a line": 1
+  },
+  "cells-50-note-line-numbers": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-50-note-zoom": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-50-note-zoom-light": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-50-note-zoom-minus": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-50-note-zoom-out": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6
+  },
+  "cells-50-plan-versions": {
+    "'A thousand items.' right of a line": 1,
+    "'At what size?' right of a line": 2,
+    "'Changed in version 2 ›' right of a line": 2,
+    "'Claude' right of a line": 2,
+    "'Waiting for the agent…' right of a line": 0,
+    "'◆▎ Bound the queue.' left of a line": 3
+  },
+  "cells-50-plan-versions-narrow": {
+    "'A thousand items.' right of a line": 1,
+    "'At what size?' right of a line": 2,
+    "'Changed in version 2 ›' right of a line": 2,
+    "'Claude' right of a line": 2,
+    "'Measure before caching.' right of a line": 2,
+    "'Waiting for the agent…' right of a line": 1,
+    "'Why three?' right of a line": 0,
+    "'◆▎ Bound the queue.' left of a line": 3
+  },
+  "cells-50-reply-delete-hover": {
+    "'Claude' right of a line": 2,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'Softmax only; a sentence now says so.' right of a line": 2,
+    "'Softmax, or a sparse one too?' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'You' right of a line": 1
+  },
+  "cells-50-reply-double-click": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Agent starts one.' right of a line": 2,
+    "'Enter sends. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'Only when the heads share a cache' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' right of a line": 0,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' right of a line": 2,
+    "'of n tokens.' right of a line": 2
+  },
+  "cells-50-reply-edit-hover": {
+    "'Claude' right of a line": 2,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'Softmax only; a sentence now says so.' right of a line": 2,
+    "'Softmax, or a sparse one too?' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'You' right of a line": 1
+  },
+  "cells-50-reply-editing": {
+    "'+1 OK <3 !! :D oo >> V' right of a line": 1,
+    "'Claude' right of a line": 2,
+    "'Enter saves. Shift+Enter newline. Esc cancels.' right of a line": 2,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'Softmax only; a sentence now says so.' right of a line": 2,
+    "'Softmax, or a sparse one too? Or both?' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'You' right of a line": 1
+  },
+  "cells-50-review": {
+    "'1 of yours · 1 suggested' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'Say how large n gets in the experiments, or the' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-50-review-order": {
+    "'1 of yours · 1 suggested' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'Say how large n gets in the experiments, or the' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-50-review-resolved": {
+    "'1 of yours · 1 suggested' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'Cite the original paper.' right of a line": 2,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'Say how large n gets in the experiments, or the' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-50-review-resolved-light": {
+    "'1 of yours · 1 suggested' above a line": 4,
+    "'Agrees' right of a line": 2,
+    "'Cite the original paper.' right of a line": 2,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'Say how large n gets in the experiments, or the' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-50-review-saved": {
+    "'Agrees · Claude: Other normalisers needn't sum to one.' above a line": 6,
+    "'Only with softmax weights. Say so.' above a line": 6
+  },
+  "cells-50-review-tab-menu": {
+    "'Agrees' right of a line": 2,
+    "'Only with softmax weights. Say so.' right of a line": 2,
+    "'Other normalisers needn't sum to one.' right of a line": 2,
+    "'Say how large n gets in the experiments, or the' right of a line": 2,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
+    "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-51-agent-copilot-asks": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-agent-kiro": {
+    "'Allow cargo publish? [y/n/t]' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-agent-kiro-asks": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-agent-kiro-asks-light": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-agent-kiro-light": {
+    "'Allow cargo publish? [y/n/t]' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-agent-list": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-agent-list-more": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-51-settings-kiro": {
+    "'Browser' right of a line": 2,
+    "'Claude Code' right of a line": 2,
+    "'Codex' right of a line": 2,
+    "'Gemini CLI' right of a line": 1,
+    "'Ghostty keys' right of a line": 1,
+    "'In Ghostty, use Ctrl+A and Ctrl+D instead.' right of a line": 2,
+    "'Install it first, then come back here.' right of a line": 2,
+    "'Kiro CLI' right of a line": 2,
+    "'Opens Cellix as a pane in every Claude session.' right of a line": 2,
+    "'Pages and previews open in the side pane.' right of a line": 2,
+    "'Remote docs' right of a line": 2,
+    "'Review Remote Doc… reads a doc and posts your comments.' right of a line": 2,
+    "'Shows its work in Agents, and hands it your comments.' right of a line": 2,
+    "'Shows its work in Agents. Needs Kiro CLI 3.0 or later.' right of a line": 2
+  },
+  "cells-51-start-menu-more": {
+    "'Agents ×' above a line": 4,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j' left of a line": 6,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inp' left of a line": 4
+  },
+  "cells-55-paper-menu": {
+    "'Table 1: Accuracy on the' left of a line": 4,
+    "'[1] knuth84. The TeXbook' left of a line": 4,
+    "'• Accuracy improves by 3' left of a line": 3,
+    "'• The cost grows with n^' left of a line": 5
+  },
+  "cells-56-narrow-note": {
+    "'2 Click a file on the left to open it here' left of a line": 4,
+    "'3 Ask in the agent, or comment on what you' left of a line": 4,
+    "'The weights come from a softmax over' above a line": 6
+  },
+  "cells-57-dock-agents": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-57-dock-comments": {
+    "'1 reply' right of a line": 2,
+    "'Say which normaliser this assumes.' right of a line": 1,
+    "'The same gap as #1, for the cost claim.' above a line": 4,
+    "'The same gap as #1, for the cost claim.' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'Waiting for the agent…' right of a line": 1,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-57-dock-menu": {
+    "'/ \\sqrt{d}\\rig›' right of a line": 3,
+    "'For a matrix A \\' left of a line": 5,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'\\alpha_{ij} = \\' left of a line": 5,
+    "'\\nabla_\\theta \\' left of a line": 4,
+    "'he cost is' right of a line": 2,
+    "'t[ \\nabla_\\the›' right of a line": 5
+  },
+  "cells-57-dock-menu-format": {
+    "'/ \\sqrt{d}\\rig›' right of a line": 3,
+    "'For a matrix A \\' left of a line": 5,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'\\alpha_{ij} = \\' left of a line": 5,
+    "'he cost is' right of a line": 2,
+    "'t[ \\nabla_\\the›' right of a line": 5
+  },
+  "cells-57-dock-page": {
+    "'The weights come from a softmax over similarity' above a line": 6
+  },
+  "cells-57-flow-dock": {
+    "'1 reply' right of a line": 2,
+    "'Is this true for multi-head attention?' right of a line": 2,
+    "'Not sent yet' right of a line": 2,
+    "'Say how large n gets in the experiments.' right of a line": 2,
+    "'Say which similarity: dot product, scaled.' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
+    "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4
+  },
+  "cells-58-welcome-with-shell": {
+    "'$' right of a line": 2
+  },
+  "cells-59-sample-top": {
+    "'E = mc^2^. A link to Example opens in the side pane with Ctrl+click.' above a line": 6
+  },
+  "cells-63-sample-math": {
+    "'!An SVG works too' above a line": 6,
+    "'!Training and validation loss{width=60%}' above a line": 6
+  },
+  "cells-64-sample-pictures": {
+    "'!An SVG works too' above a line": 6,
+    "'!Training and validation loss{width=60%}' above a line": 6
+  },
+  "cells-64-transcript-tab": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-64-transcript-tab-full": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-64-transcript-tab-light": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-64-transcript-tab-menu": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-65-transcript-page": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-66-transcript-light": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-67-transcript-scrolled": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-68-sample-tikz": {
+    "'suggestions. Click one and Reject and Accept stand over it. The Comments pane counts' above a line": 4
+  },
+  "cells-69-sample-code": {
+    "'3. Press Ask Agent on its card; the answer lands under it.' above a line": 4,
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-70-sample-footnotes": {
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-71-sample-changes": {
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-71-sample-changes-chip-hover": {
+    "'The model clearly improves on the baseline by a wide margin, and tests -> experiments' right of a line": 2,
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-71-sample-changes-chips": {
+    "'The model clearly improves on the baseline by a wide margin, and tests -> experiments' right of a line": 2,
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-71-sample-changes-chips-dark": {
+    "'The model clearly improves on the baseline by a wide margin, and tests -> experiments' right of a line": 2,
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-71-sample-changes-pointed": {
+    "'These words are wrong on purpose: this sentance has a mispelled word, and this are a' above a line": 6
+  },
+  "cells-71-sample-changes-row": {
+    "'3 suggestions' above a line": 4,
+    "'These words are wrong on purpose: this sentance has a' above a line": 6,
+    "'mispelled word, and this are a grammar mistake.' above a line": 6
+  },
+  "cells-71-sample-changes-row-dark": {
+    "'3 suggestions' above a line": 4,
+    "'These words are wrong on purpose: this sentance has a' above a line": 6,
+    "'mispelled word, and this are a grammar mistake.' above a line": 6
+  },
+  "cells-71-sample-changes-row-narrow": {
+    "'These words are wrong on purpose: this sentance has a mispelled word,' above a line": 6
+  },
+  "cells-71-sample-changes-row-next": {
+    "'Suggestion 1 of 3' above a line": 4,
+    "'The model clearly improves on the baseline by a wide' right of a line": 2,
+    "'These words are wrong on purpose: this sentance has a' above a line": 6,
+    "'mispelled word, and this are a grammar mistake.' above a line": 6
+  },
+  "cells-71-sample-rewrite": {
+    "'3 suggestions' above a line": 4,
+    "'Apply as Suggestion' above a line": 4,
+    "'By how much? Vague as it stands.' right of a line": 2,
+    "'Claude suggests a rewrite' above a line": 4,
+    "'Claude suggests a rewrite' right of a line": 2,
+    "'These words are wrong on purpose: this sentance has a' above a line": 6,
+    "'improves on the baseline by 3.6 points' right of a line": 2,
+    "'mispelled word, and this are a grammar mistake.' above a line": 6
+  },
+  "cells-71-sample-rewrite-dark": {
+    "'3 suggestions' above a line": 4,
+    "'Apply as Suggestion' above a line": 4,
+    "'By how much? Vague as it stands.' right of a line": 2,
+    "'Claude suggests a rewrite' above a line": 4,
+    "'Claude suggests a rewrite' right of a line": 2,
+    "'These words are wrong on purpose: this sentance has a' above a line": 6,
+    "'improves on the baseline by 3.6 points' right of a line": 2,
+    "'mispelled word, and this are a grammar mistake.' above a line": 6
+  },
+  "cells-71-sample-rewrite-narrow": {
+    "'3 suggestions' above a line": 4,
+    "'Apply as Suggestion' above a line": 4,
+    "'By how much? Vague as it stands.' right of a line": 2,
+    "'Claude suggests a rewrite' above a line": 4,
+    "'Claude suggests a rewrite' right of a line": 2,
+    "'improves on the baseline by 3.6 points' right of a line": 2,
+    "'sentance has a mispelled word, and this are' above a line": 6
+  },
+  "cells-73-selection-bar": {
+    "'A link to Example opens in the side pane with Ctrl+click.' above a line": 6
+  },
+  "cells-74-outline": {
+    "'A link to Example opens in the side pane with Ctrl+click.' above a line": 6
+  },
+  "cells-77-paper-top": {
+    "'\\]' above a line": 6,
+    "'\\end{align}' above a line": 4,
+    "'is a craft. Text can be bold, emphasised, underlined or typewriter, and a' above a line": 6
+  },
+  "cells-78-paper-math": {
+    "'Algorithms' above a line": 4,
+    "'\\]' above a line": 6,
+    "'\\end{align}' above a line": 4
+  },
+  "cells-79-paper-theorems": {
+    "'Algorithm 1: Gradient descent' above a line": 4
+  },
+  "cells-80-paper-algorithm-source": {
+    "'Algorithm 1: Gradient descent' above a line": 4,
+    "'The pencil in the bar keeps your edits as suggestions, a' left of a line": 4,
+    "'settles it. This sentence gains these words, loses these' left of a line": 4
+  },
+  "cells-80-paper-drawn": {
+    "'Algorithm 1: Gradient descent' above a line": 4
+  },
+  "cells-81-git-graph": {
+    "'docs Write t…' left of a line": 4,
+    "'docs Write t…' right of a line": 2,
+    "'main Bound t…' left of a line": 4,
+    "'main Bound t…' right of a line": 1
+  },
+  "cells-82-paper-changes": {
+    "'This sentance has a mispelled word on purpose. Right-click it for fixes.' above a line": 6
+  },
+  "cells-82-paper-changes-chips": {
+    "'This sentance has a mispelled word on purpose. Right-click it for fixes.' above a line": 6,
+    "'settles it. This sentence gains these words, loses these, and has an old word -> has a' right of a line": 2
+  },
+  "cells-82-paper-changes-row": {
+    "'3 suggestions' above a line": 4,
+    "'This sentance has a mispelled word on purpose.' above a line": 6
+  },
+  "cells-86-git-merge-panel": {
+    "'[Incoming]' above a line": 4
+  },
+  "cells-87-git-conflict": {
+    "'[Incoming]' above a line": 4
+  },
+  "cells-88-git-conflict-hover": {
+    "'[Incoming]' above a line": 4
+  },
+  "cells-89-git-stashes": {
+    "'[Incoming]' above a line": 4,
+    "'main Bound t…' left of a line": 4,
+    "'main Bound t…' right of a line": 1
+  },
+  "cells-90-preview-image": {
+    "'!Loss by step' above a line": 6
+  },
+  "cells-96-tab-drag-split": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 4,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' right of a line": 3
+  },
+  "cells-97-tab-drag-reorder": {
+    "'!Loss by step' above a line": 6
+  },
+  "cells-98-pane-drag-under": {
+    "'!Loss by step' above a line": 6
+  },
+  "cells-99-pane-under": {
+    "'!Loss by step' above a line": 6
+  },
+  "cells-browser-settings-install": {
+    "'Browser' right of a line": 2,
+    "'Claude Code' right of a line": 2,
+    "'Codex' left of a line": 3,
+    "'Codex' right of a line": 2,
+    "'Gemini CLI' right of a line": 1,
+    "'Ghostty keeps them for itself. Ctrl+A and Ctrl+D always work.' right of a line": 2,
+    "'Ghostty keys' right of a line": 1,
+    "'Install it first, then come back here.' right of a line": 2,
+    "'OpenCode' left of a line": 3,
+    "'OpenCode' right of a line": 1,
+    "'You can install now, and it's ready when Claude Code is.' right of a line": 1,
+    "'You can keep working while it installs.' right of a line": 1,
+    "'claude' right of a line": 2,
+    "'codex' left of a line": 3,
+    "'codex' right of a line": 2,
+    "'gemini' right of a line": 2,
+    "'opencode' left of a line": 4,
+    "'opencode' right of a line": 2
+  },
+  "cells-m1-agent-in-terminal": {
+    "'$ claude' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-in-terminal-cells": {
+    "'$ claude' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-in-terminal-light": {
+    "'$ claude' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-names": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-names-light": {
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-names-tip": {
+    "'Claude Cod Fix the login redirect after a' left of a line": 4,
+    "'Claude Cod Fix the login redirect after a' right of a line": 2
+  },
+  "cells-m1-agent-tab": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-tab-asking": {
+    "'✻ pricing…' above a line": 4
+  },
+  "cells-m1-agent-tab-done": {
+    "'$' right of a line": 2
+  },
+  "cells-m1-agent-tab-menu": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-tab-rename-caret": {
+    "'claude (stand-in)' right of a line": 2,
+    "'pricing page' above a line": 4,
+    "'us' left of a line": 4
+  },
+  "cells-m1-agent-tab-renamed": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-tab-working": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-m1-agent-tabs": {
+    "'⬡ og tags ● ×' above a line": 4
+  },
+  "cells-m1-agent-tabs-cells": {
+    "'⬡ og tags ● ×' above a line": 4
+  },
+  "cells-m1-agent-tabs-light": {
+    "'⬡ og tags ● ×' above a line": 4
+  },
+  "cells-m1-agent-tabs-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4,
+    "'⬡ og… ● ×' above a line": 4
+  },
+  "cells-m1-agents-in-terminals": {
+    "'$ claude -r charlie' right of a line": 2,
+    "'Claude Code (stand-in), resumed charlie' right of a line": 2
+  },
+  "cells-m1-prompt-keys-in-file": {
+    "'>' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-prompt-keys-reopened": {
+    "'> go on' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-prompt-keys-typed": {
+    "'> fix the queue' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m1-prompt-keys-window-behind": {
+    "'>' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2
+  },
+  "cells-m4-tabs-strip": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-m4-tabs-wheel": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-q1-ask-field": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Simplify]' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q1-ask-field-light": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Simplify]' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q1-ask-field-long": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Simplify]' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q2-ask-streaming": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q3-ask-answer": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Copy]' above a line": 6,
+    "'[Follow Up]' above a line": 6,
+    "'\\sigma^2 &= \\frac{1}{n} \\sum_{i=1}^{n} (x_i - \\bar{x})^2' below a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2,
+    "'t] \\\\' right of a line": 5
+  },
+  "cells-q3-ask-answer-light": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Copy]' above a line": 6,
+    "'[Follow Up]' above a line": 6,
+    "'\\sigma^2 &= \\frac{1}{n} \\sum_{i=1}^{n} (x_i - \\bar{x})^2' below a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2,
+    "'t] \\\\' right of a line": 5
+  },
+  "cells-q3-ask-answer-narrow": {
+    "'For a' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Copy]' above a line": 6,
+    "'[Follow Up]' above a line": 6,
+    "'\\alp' left of a line": 4,
+    "'\\beg' left of a line": 4,
+    "'\\nabla_\\theta \\mathcal{L} &= \\mathbb{E}\\left[ \\nabla_\\theta \\lo›' below a line": 6
+  },
+  "cells-q4-ask-follow-up": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'\\sigma^2 &= \\frac{1}{n' left of a line": 4,
+    "'q_i^\\top k_\\ell ›' right of a line": 2,
+    "'t] \\\\' right of a line": 5
+  },
+  "cells-q5-ask-no-agent": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q6-ask-markdown": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Copy]' above a line": 6,
+    "'[Follow Up]' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q6-ask-markdown-cells": {
+    "'For a matrix A \\in \\ma' left of a line": 4,
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Copy]' above a line": 6,
+    "'[Follow Up]' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q6-ask-markdown-light": {
+    "'The weights come from a softmax over similarity scores:' above a line": 6,
+    "'[Copy]' above a line": 6,
+    "'[Follow Up]' above a line": 6,
+    "'q_i^\\top k_\\ell ›' right of a line": 2
+  },
+  "cells-q6-ask-markdown-narrow": {
+    "'The weights come from a softmax' above a line": 6,
+    "'[Follow Up]' left of a line": 7
+  },
+  "cells-q7-ask-markdown-comment": {
+    "'Claude Code · now' right of a line": 2,
+    "'Softmax keeps every weight positive, even for a' right of a line": 2,
+    "'Softmax or a plain sum' right of a line": 1,
+    "'The weights come from a softmax over similarity' above a line": 6,
+    "'The weights come from a softmax over similarity' right of a line": 2,
+    "'Why not divide by the sum?' right of a line": 0,
+    "'negative score; dividing by the sum doesn't.' right of a line": 2
+  },
+  "cells-r1-remote-page": {
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Priya · in the doc · 2 h · #1' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r10-remote-undo": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 7 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'detected, and does the two-second shed cover it?' right of a line": 2,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r10-remote-undo-light": {
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2
+  },
+  "cells-r2-remote-polish": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 5 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r3-remote-posting": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 5 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r4-remote-posted": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 6 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r5-remote-failed": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Couldn't post it: The doc tool asked to sign in again.' right of a line": 2,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 6 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Sign in (your security key), then Retry.' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 2,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r6-remote-validated": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 6 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Where does 3x come from?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r7-remote-validating": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'All order events, or only new ones?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'How big can the retry queue get?' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Posted 6 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Validating with Claude Code…' right of a line": 1,
+    "'Where does 3x come from?' right of a line": 0,
+    "'Which week is the first holiday week?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r7-remote-validating-light": {
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2
+  },
+  "cells-r8-remote-post-all": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'All order events, or only new ones?' left of a line": 4,
+    "'All order events, or only new ones?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'How big can the retry queue get?' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'Posted 7 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Traffic moves in fou' left of a line": 4,
+    "'Where does 3x come from?' right of a line": 0,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'ply' right of a line": 2,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'the batch pipeline k' left of a line": 4,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r8-remote-post-all-light": {
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2
+  },
+  "cells-r9-remote-reply": {
+    "'A third over 42k, or over the 3x estimate?' right of a line": 1,
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2,
+    "'I think this is a problem because if one consumer gets' right of a line": 2,
+    "'I think we should link last year's numbers, because the' right of a line": 2,
+    "'Last year's growth on the same week, rounded up.' right of a line": 3,
+    "'Polish is for a draft: a posted reply is the doc's.' right of a line": 2,
+    "'Posted 6 min ago' above a line": 4,
+    "'Priya · in the doc · 2 h · #3' left of a line": 4,
+    "'Sam · 1 h' right of a line": 2,
+    "'Thanks, that answers it.' right of a line": 1,
+    "'Where does 3x come from?' right of a line": 0,
+    "'You · 5 min · Draft' right of a line": 2,
+    "'are going to wait, and the doc doesn't say what happens' right of a line": 2,
+    "'doc says three times and nothing says which week it' right of a line": 2,
+    "'means.' right of a line": 1,
+    "'slow for whatever reason then all of the events behind it' right of a line": 2,
+    "'then or how we'd notice.' right of a line": 1,
+    "'three times last year's peak' left of a line": 3
+  },
+  "cells-r9-remote-reply-light": {
+    "'Each partition is drained by one consumer, so a slow consumer' right of a line": 2
+  },
+  "cells-s1-page-drag-scroll": {
+    "'1. First' right of a line": 2,
+    "'2. Second' right of a line": 2,
+    "'3. Press Enter here too' right of a line": 2,
+    "'A link to Example opens in the side pane with Ctrl+click.' above a line": 6,
+    "'Right-click a cell for rows, columns and alignment. Click any cell to type, even an' right of a line": 2,
+    "'empty one, and Tab moves to the next.' right of a line": 2,
+    "'▌ Worth knowing.' above a line": 4,
+    "'☐ One still to do' right of a line": 2,
+    "'☑ A finished task: click its box' right of a line": 1
+  },
+  "cells-s1-page-shift-select": {
+    "'1. First' right of a line": 2,
+    "'2. Second' right of a line": 2,
+    "'3. Press Enter here too' right of a line": 2,
+    "'A link to Example opens in the side pane with Ctrl+click.' above a line": 6
+  },
+  "cells-s1-page-shift-select-scrolled": {
+    "'1. First' right of a line": 2,
+    "'2. Second' right of a line": 2,
+    "'3. Press Enter here too' right of a line": 2,
+    "'Right-click a cell for rows, columns and alignment. Click any cell to type, even an' right of a line": 2,
+    "'empty one, and Tab moves to the next.' right of a line": 2,
+    "'▌ Worth knowing.' above a line": 4,
+    "'☐ One still to do' right of a line": 2,
+    "'☑ A finished task: click its box' right of a line": 1
+  },
+  "cells-s1-paper-shift-select": {
+    "'1' right of a line": 2,
+    "'2' right of a line": 1,
+    "'Each output is y_i = \\sum_j \\alpha_{ij} x_j, as in [knuth84]. The weights are learned' above a line": 4,
+    "'Each output is y_i = \\sum_j \\alpha_{ij} x_j, as in [knuth84]. The weights are learned' below a line": 6,
+    "'Each output is y_i = \\sum_j \\alpha_{ij} x_j, as in [knuth84]. The weights are learned' right of a line": 2,
+    "'We show that scaled dot product attention is a weighted average, and measure what that' right of a line": 0,
+    "'\\alpha_{ij} = \\frac{\\exp(q_i^\\top k_j / \\sqrt{d})}{\\sum_{\\ell} \\exp(q_i^\\top k_\\ell / \\sqrt{d})}' above a line": 4,
+    "'\\alpha_{ij} = \\frac{\\exp(q_i^\\top k_j / \\sqrt{d})}{\\sum_{\\ell} \\exp(q_i^\\top k_\\ell / \\sqrt{d})}' below a line": 6,
+    "'\\begin{equation}' right of a line": 2,
+    "'\\end{equation}' right of a line": 3,
+    "'and sum to one, see Equation 1.' right of a line": 1,
+    "'costs.' right of a line": 2
+  },
+  "cells-scale-narrow-100": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-narrow-110": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-narrow-125": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-narrow-150": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-narrow-200": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-narrow-80": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-narrow-90": {
+    "'Row height' above a line": 4,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-three-editor-150": {
+    "'//! A bounded queue.' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its cons' left of a line": 4,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its cons' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'pub struct Queue<T> {' right of a line": 2,
+    "'umer.' right of a line": 2,
+    "'use std::collections::VecDeque;' right of a line": 2,
+    "'}' right of a line": 2
+  },
+  "cells-scale-three-editor-200": {
+    "'//! A bounded queue.' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'pub struct Queue<T> {' right of a line": 2,
+    "'use std::collections::VecDeque;' right of a line": 2
+  },
+  "cells-scale-three-settings-150": {
+    "'//! A bounded queue.' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its cons' left of a line": 4,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its cons' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'pub struct Queue<T> {' right of a line": 2,
+    "'umer.' right of a line": 2,
+    "'use std::collections::VecDeque;' right of a line": 2,
+    "'}' right of a line": 2,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-three-settings-200": {
+    "'//! A bounded queue.' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' right of a line": 2,
+    "'Claude Code (stand-in)' right of a line": 2,
+    "'pub struct Queue<T> {' right of a line": 2,
+    "'use std::collections::VecDeque;' right of a line": 2,
+    "'}' right of a line": 2,
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-100": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-110": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-125": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-150": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-200": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-80": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-scale-wide-90": {
+    "'▉▤' right of a line": 4
+  },
+  "cells-w0-api-server": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-w0-infra": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-w0-notes": {
+    "'$ echo building the index' right of a line": 2,
+    "'$' right of a line": 2,
+    "'Click a file on the left to open it beside th' left of a line": 4,
+    "'building the index' right of a line": 2
+  },
   "desktop-browser-find-light": {
     "ink at 1248x640 above a line": 1
   },

@@ -33,7 +33,8 @@ CTRL = lambda c: chr(ord(c) - 96)
 # A dark terminal's background: herdr's frame, #101114, which the dark theme stands on.
 DARK = "101114"
 # Where each view's icon is, across the top of the sidebar: three columns each from one in.
-SEARCH, OUTLINE, REVIEW = (5, 0), (8, 0), (11, 0)
+CELLS = os.environ.get("TOUR_TIER") == "cells"
+SEARCH, OUTLINE, REVIEW = ((1, 2), (1, 4), (1, 6)) if CELLS else ((5, 0), (8, 0), (11, 0))
 # The command palette, opened with Ctrl+Shift+P or F1 and waited for, then a command typed
 # and run, and the palette gone with what was typed into it. Each step waits for the screen to
 # say the one before it landed: keys sent before the palette is up are typed into the file.
@@ -47,7 +48,7 @@ FOOT = lambda words, right=1: ON(words, right, 0, -1)
 SETTINGS_MARK = "⚙"
 # Anchor before the wide emoji, where text offsets still equal screen columns.
 # Eight three-column reactions and a gap precede the face button.
-EMOJI_BUTTON = ON("👍", 8 * 3 + 2)
+EMOJI_BUTTON = ON(":)", 0) if CELLS else ON("👍", 8 * 3 + 2)
 # The button that shows the resolved comments, when none is open: under the two lines that
 # say so, in that window. And where it stands under the review's two cards, and the order's
 # button over them.
@@ -56,7 +57,7 @@ SHOW_RESOLVED = ON("Show 2")
 INSTALL_NOT_NOW = ON("Not Now")
 # The grid's text for the word softmax changes with the font. Measure
 # from the last “The weights” line, which starts the same at both sizes.
-SOFTMAX = ON("he weg", 20, 0, -1)
+SOFTMAX = ON("softmax", 3) if CELLS else ON("he weg", 20, 0, -1)
 REVIEW_RESOLVED, REVIEW_ORDER = ON("Show 1"), ON("Document", 2)
 def command(words, opened="\x1b[112;6u"):
     return [["keys", opened], ["until", PALETTE_UP], ["keys", words], ["until", words], ["keys", "\r"],
@@ -134,7 +135,7 @@ EXPECT = {
     "132-task-problems": "undeclared identifier",
     "132-task-problem-hover": "Ask Agent",
     "133-open-recent": "recent folder",
-    "134-settings-editor": "files save",
+    "134-settings-editor": "Auto save",
     "135-settings-keyboard": "command's keys",
     "136-settings-keys-search": " setting",
     "137-settings-keys-record": " setting",
@@ -153,8 +154,8 @@ EXPECT = {
     "154-task-narrow": "plan v2 approved",
     "154-task-narrow-light": "plan v2 approved",
     "154-task-wide-light": "2 test runs",
-    "16-settings-editor": "files save",
-    "17-settings-integrations": "Cellix works with",
+    "16-settings-editor": "Auto save",
+    "17-settings-integrations": "Connect agents and your terminal",
     "18-settings-keyboard": "command's keys",
     "19-dialog": "Save changes",
     "25-light-open-file": "queue.rs",
@@ -181,14 +182,14 @@ EXPECT = {
     "167-task-decision": "Accepted the rewrite",
     "35-hover-review": "Discard",
     "36-hover-accept": "Discard",
-    "37-hover-settings": "files save",
+    "37-hover-settings": "Auto save",
     "38-hover-dialog": "Save changes",
     # Folding is ready (its chevrons show), and the agent's finding has come in.
     "110-view-fold-hover": "⌄",
     "176-review-suggested": "1 suggested",
     "176-review-suggested-light": "1 suggested",
     "39-hover-agents": "WORKTREES",
-    "42-hover-install": "files save",
+    "42-hover-install": "Auto save",
     # The pointed row says all it needs, in small letters as at rest.
     "42-settings-needs": "npm, or Homebrew",
     # One paragraph, set in pixels: a line's cells hold its first 42 letters.
@@ -276,7 +277,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 652
+SCENES_IN_ALL = 639 if CELLS else 652
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -284,12 +285,12 @@ LAST = [None, None]
 MANIFEST = f"{out}/manifest.json"
 
 
-def wrong(name, steps, cells):
+def wrong(name, steps):
     """What says a scene's picture is of no screen, or of the one before: one colour, nothing
     in the screen's text, or the same picture as the scene shot before it from other steps.
     Each has passed for a surface before (a blank page while a sample loaded, a submenu's
-    scene aimed at a rule that opened nothing and looked like the menu's). A scene on cells
-    has only its text to go by: this terminal draws no letters, so its picture is its ground."""
+    scene aimed at a rule that opened nothing and looked like the menu's). The cell tier
+    is subject to the same checks, on the captured terminal stream."""
     with open(f"{out}/{name}.png", "rb") as f:
         data = f.read()
     at, packed, width, height = 8, b"", 0, 0
@@ -302,7 +303,7 @@ def wrong(name, steps, cells):
         at += 12 + size
     pixels = zlib.decompress(packed)
     # term.py writes every row unfiltered, a zero and then its pixels.
-    if not cells and pixels == (b"\0" + pixels[1:4] * width) * height:
+    if pixels == (b"\0" + pixels[1:4] * width) * height:
         return "its picture is one colour"
     try:
         with open(f"{out}/{name}.txt", encoding="utf8") as f:
@@ -313,7 +314,7 @@ def wrong(name, steps, cells):
         return "the screen said nothing"
     digest = hashlib.sha1(pixels).hexdigest()
     before = LAST[0]
-    if not cells and before and before[1] == digest and before[2] != steps:
+    if before and before[1] == digest and before[2] != steps:
         return f"its picture is {before[0]}'s, from other steps"
     LAST[1] = (name, digest, steps)
     return None
@@ -766,6 +767,12 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     if name in ("54-paper-pdf", "109-problem-ask"):
         scene_home.seed_tex(package_cache, HOME)
     expect = expect or EXPECT.get(name)
+    if CELLS and name == "64-transcript-tab-hover":
+        # The tooltip covers the stand-in's prompt on a cell terminal.
+        # Its start step has already checked the live stand-in.
+        expect = "Context 124k of 1M (12%)"
+    if CELLS and name in ("m1-agent-names", "m1-agent-names-light"):
+        expect = "… (2)"
     waited = [["until", expect]] if expect else []
     # A scene run only for what it leaves has its picture taken where nobody looks.
     shots = tempfile.mkdtemp(prefix="cx-setup") if setup else out
@@ -776,12 +783,14 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     # A picture from an earlier tour mustn't stand in for one this tour didn't take. One run
     # only as another's setup takes none, so its earlier picture stays: deleted here, w0-notes,
     # w0-api-server and w0-infra went from a tour when 142-inbox-find was taken again.
-    for old in (f"{out}/{name}.png", f"{out}/{name}.txt"):
+    for old in (f"{out}/{name}.png", f"{out}/{name}.txt", f"{out}/{name}.glyphs"):
         if os.path.exists(old) and not setup:
             os.unlink(old)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(script, f)
     extra = env or {}
+    if CELLS:
+        extra = {**extra, "CELLIX_TIER": "cells"}
     # Each scene gets a cache of its own, so tabs, carets and staged files one scene leaves
     # aren't restored into the next. Sessions need a host, whose socket needs a short path.
     own_cache = None if "XDG_CACHE_HOME" in extra else tempfile.mkdtemp(prefix="cx")
@@ -868,11 +877,12 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             shutil.rmtree(shots, ignore_errors=True)
             break
         if why is None and os.path.exists(f"{out}/{name}.png"):
-            looked = wrong(name, taken_from, "CELLIX_TIER" in extra)
+            looked = wrong(name, taken_from)
             why = [looked] if looked else None
             if looked:
                 # A picture of the wrong screen isn't left to stand for the right one.
-                for bad in (f"{out}/{name}.png", f"{out}/{name}.txt", f"{out}/{name}.geom"):
+                for bad in (f"{out}/{name}.png", f"{out}/{name}.txt", f"{out}/{name}.geom",
+                            f"{out}/{name}.glyphs"):
                     if os.path.exists(bad):
                         os.unlink(bad)
         if why is None:
@@ -898,6 +908,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     if setup:
         return
     if why is None and os.path.exists(f"{out}/{name}.png"):
+        Path(out, name + ".miss").unlink(missing_ok=True)
         LAST[0] = LAST[1]
         SHOT.append(name)
         note(name, None)
@@ -1238,7 +1249,7 @@ def install_card(scratch):
         f.write("#!/bin/sh\nexec /bin/sleep 30\n")
     os.chmod(f"{tools}/bash", 0o755)
     local = {"PATH": tools}
-    globe = [["until", "Preview the project"], ["click", 155, 0]]
+    globe = [["until", "Preview the project"], ["click", *(ON("Web") if CELLS else (155, 0))]]
     install = [*globe, ["until", "Install terminal-browser?"], ["click", ["Install", 2, 0, -1]]]
     shoot("browser-offer", globe, "notes.txt", size="170x44", cwd=browser,
           env=local, expect="Install terminal-browser?")
@@ -1253,41 +1264,46 @@ def install_card(scratch):
     with open(f"{tools}/terminal-browser", "w") as f:
         f.write("#!/bin/sh\necho 'Missing browser runtime' >&2\nexit 1\n")
     os.chmod(f"{tools}/terminal-browser", 0o755)
-    shoot("browser-stopped", globe, "notes.txt", size="170x44", cwd=browser,
-          env=local, expect="Browser stopped")
-    with open(f"{tools}/terminal-browser", "w") as f:
-        f.write("#!/missing/browser/interpreter\n")
-    shoot("browser-broken", globe, "notes.txt", size="170x44", cwd=browser,
-          env=local, expect="Could not start terminal-browser")
-    for name, why, background in [
-        ("browser-older", "unknown command: open", DARK),
-        ("browser-profile-light", "The browser profile is locked", "eff1f5"),
-        ("browser-port", "Port 9222 is already in use", DARK),
-        ("browser-silent", "", DARK),
-    ]:
+    if CELLS:
+        # Even with a runtime installed, this tier cannot show a pixel page.
+        shoot("browser-unavailable-cells", globe, "notes.txt", size="170x44", cwd=browser,
+              env=local, expect="no browser that can run in the pane here")
+    else:
+        shoot("browser-stopped", globe, "notes.txt", size="170x44", cwd=browser,
+              env=local, expect="Browser stopped")
         with open(f"{tools}/terminal-browser", "w") as f:
-            f.write(f"#!/bin/sh\necho '{why}' >&2\nexit 6\n")
-        shoot(name, [*globe, ["until", "Browser stopped"]], "notes.txt", size="170x44",
-              cwd=browser, env=local, expect=why or "exit code 6", background=background)
-    # Stay in discovery until the person cancels. No page or profile outside
-    # the scene is needed for either the approval or the takeover.
-    with open(f"{tools}/terminal-browser", "w") as f:
-        f.write("#!/bin/sh\nif [ \"$1\" = ls ]; then echo '{\"browsers\":[]}'; exit 0; fi\n"
-                "echo 'Orchard preview'\nexec /bin/sleep 30\n")
-    asking = [*globe, ["until", "Orchard preview"],
-              ["run", f"{shlex.quote(binary)} browser open https://orchard.example/ "
-                      "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
-    connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
-    takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
-    for name, steps, words, background in [
-        ("browser-site-approval", asking, "https://orchard.example", DARK),
-        ("browser-site-approval-light", asking, "https://orchard.example", "eff1f5"),
-        ("browser-connecting", connecting, "Connecting to the browser", DARK),
-        ("browser-takeover", takeover, "Site access", DARK),
-        ("browser-resume", [*takeover, ["click", ["You control"]]], "Let agent drive", DARK),
-    ]:
-        shoot(name, steps, "notes.txt", size="170x44", cwd=browser,
-              env={"PATH": tools + ":/usr/bin:/bin"}, expect=words, background=background)
+            f.write("#!/missing/browser/interpreter\n")
+        shoot("browser-broken", globe, "notes.txt", size="170x44", cwd=browser,
+              env=local, expect="Could not start terminal-browser")
+        for name, why, background in [
+            ("browser-older", "unknown command: open", DARK),
+            ("browser-profile-light", "The browser profile is locked", "eff1f5"),
+            ("browser-port", "Port 9222 is already in use", DARK),
+            ("browser-silent", "", DARK),
+        ]:
+            with open(f"{tools}/terminal-browser", "w") as f:
+                f.write(f"#!/bin/sh\necho '{why}' >&2\nexit 6\n")
+            shoot(name, [*globe, ["until", "Browser stopped"]], "notes.txt", size="170x44",
+                  cwd=browser, env=local, expect=why or "exit code 6", background=background)
+        # Stay in discovery until the person cancels. No page or profile outside
+        # the scene is needed for either the approval or the takeover.
+        with open(f"{tools}/terminal-browser", "w") as f:
+            f.write("#!/bin/sh\nif [ \"$1\" = ls ]; then echo '{\"browsers\":[]}'; exit 0; fi\n"
+                    "echo 'Orchard preview'\nexec /bin/sleep 30\n")
+        asking = [*globe, ["until", "Orchard preview"],
+                  ["run", f"{shlex.quote(binary)} browser open https://orchard.example/ "
+                          "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
+        connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
+        takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
+        for name, steps, words, background in [
+            ("browser-site-approval", asking, "https://orchard.example", DARK),
+            ("browser-site-approval-light", asking, "https://orchard.example", "eff1f5"),
+            ("browser-connecting", connecting, "Connecting to the browser", DARK),
+            ("browser-takeover", takeover, "Site access", DARK),
+            ("browser-resume", [*takeover, ["click", ["You control"]]], "Let agent drive", DARK),
+        ]:
+            shoot(name, steps, "notes.txt", size="170x44", cwd=browser,
+                  env={"PATH": tools + ":/usr/bin:/bin"}, expect=words, background=background)
     shoot("108-install-card", [["wait", 1.0]], "main.tf", cwd=root, env=bare)
     # Not Now, under the pointer.
     shoot("108-install-card-hover", [["move", *INSTALL_NOT_NOW], ["wait", 0.4]],
@@ -1675,6 +1691,12 @@ def agent_tabs(scratch):
         size = extra.pop("size", "150x44")
         background = extra.pop("background", DARK)
         env.update(extra)
+        if CELLS and name == "m1-agent-tabs-narrow":
+            # The narrow tab is a stub. Its running agent names itself
+            # in the first line of the terminal.
+            labels = {"docs nav": "gemini (stand-in)", "og t": "codex (stand-in)"}
+            steps = [["until", labels[s[1]]] if s[0] == "until" and s[1] in labels else s
+                     for s in steps]
         shoot(name, steps, CODE_FILE, size=size, env=env, background=background)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
@@ -1827,12 +1849,15 @@ def agent_names(scratch):
     # The cells hold as much of a tab's name as its columns do, so the third's " (2)", painted
     # after its words, isn't among the screen's words: it's given a moment instead.
     opened = [["run", f"rm -f '{tools}/count'", ""]]
-    for words in ("Refund route", "Fix the login", "Fix the login"):
+    # On cells, a shortened duplicate keeps its number and loses
+    # letters from its title. Check that the *third* tab appeared.
+    third = "… (2)" if CELLS else "Fix the login"
+    for words in ("Refund route", "Fix the login", third):
         opened += [*command("Open Claude Code", F1), ["until", words], ["wait", 1.0]]
     scenes = [
         ("m1-agent-names", opened, {}),
         # The one in front, cut short, has what was asked whole in its tip.
-        ("m1-agent-names-tip", [*opened, ["move", *ON("Fix the login", 3)], ["wait", 0.8]], {}),
+        ("m1-agent-names-tip", [*opened, ["move", *ON(third, 1 if CELLS else 3)], ["wait", 0.8]], {}),
         ("m1-agent-names-list", [*opened, *command("List Agents", F1), ["until", "WORKING"],
                                  ["wait", 0.6]], {}),
         ("m1-agent-names-light", opened, {"background": "eff1f5"}),
@@ -2335,15 +2360,17 @@ def ask_scenes(scratch):
     system = "/usr/bin:/bin:/usr/sbin:/sbin"
     field = [["wait", 1.5], ["double", *SOFTMAX], ["wait", 0.5], ["click", *ON("Ask (Alt")],
              ["until", "Simplify"], ["wait", 0.4]]
+    cell_field = [["wait", 1.5], ["double", *ON("softmax", 3)], ["wait", 0.5],
+                  ["keys", "\x1ba"], ["until", "Simplify"], ["wait", 0.4]]
+    if CELLS:
+        field = cell_field
     asked = [*field, ["keys", "What does it do here?\r"]]
     done = [*asked, ["until", "Make a Comment"], ["wait", 0.6]]
     md_done = [*field, ["keys", "Why not divide by the sum?\r"], ["until", "Make a Comment"],
                ["wait", 0.6]]
     # On cells the word's letters are the page's own, where the pixels' cells hold others, and
     # Ask is its key, Alt+A.
-    md_cells = [["wait", 1.5], ["double", *ON("softmax", 3)], ["wait", 0.5],
-                ["keys", "\x1ba"], ["until", "Simplify"], ["wait", 0.4],
-                *md_done[len(field):]]
+    md_cells = [*cell_field, *md_done[len(field):]]
     follow = [*done, ["click", *ON("Follow Up")], ["until", "Ask a follow-up"],
               ["keys", "And in one line?"], ["wait", 0.6]]
     # A question longer than the field is wide wraps under one box, and the caret's line shows.
@@ -3120,7 +3147,7 @@ def compass_scenes(scratch):
     research = [*side, ["click", *ON("of 3 runs")], ["until", "Scoreboard"], ["wait", 1.0]]
     # Down to the table, by as far as the window's height needs.
     def table_in(notches):
-        return [*research, ["wheel", *ON("Scoreboard"), notches], ["until", "YOUR RUNS"],
+        return [*research, ["wheel", *ON("Scoreboard"), (notches * 3 + 16 if CELLS else notches)], ["until", "YOUR RUNS"],
                 ["wait", 0.6]]
     table = table_in(14)
     compass_home(tracked)
@@ -3143,7 +3170,7 @@ def compass_scenes(scratch):
           cwd=lumen, size="170x52", expect="Scoreboard")
     compass_home(tracked)
     shoot("301-compass-research-try-next",
-          [*research, ["wheel", *ON("Scoreboard"), 4], ["until", "Plan a run"], ["wait", 0.6]],
+          [*research, ["wheel", *ON("Scoreboard"), 28 if CELLS else 4], ["until", "Plan a run"], ["wait", 0.6]],
           cwd=lumen, size="170x52", expect="Try next")
     compass_home(tracked)
     shoot("302-compass-research-scoreboard-narrow", [*research, ["until", "Beats production"]],
@@ -3585,8 +3612,13 @@ def agents_roles(binary, scratch, code_file, note_file):
         shoot(scene, listed, code_file, **{"env": env, **extra}, cellix=True, expect="Planner")
     # Narrow, the pane under the note: its list starts where it starts, and scrolls.
     roles()
-    shoot("14-agents-roles-narrow", [*command("List Agents"), ["until", "HARNESS"], ["wait", 0.6]], note_file,
+    narrow = [*command("List Agents"), ["until", "HARNESS"], ["wait", 0.6]]
+    shoot("14-agents-roles-narrow", narrow, note_file,
           size="64x40", env=env, cellix=True, expect="START")
+    if CELLS:
+        roles()
+        shoot("14-agents-roles-narrow-scrolled", [*narrow, ["wheel", *ON("START"), 8]],
+              note_file, size="64x40", env=env, cellix=True, expect="Docs keeper")
     roles()
     shoot("14-agents-role-menu", [*listed, ["right", *ON("Docs keeper")], ["until", "Delete…"], ["wait", 0.4]],
           code_file, env=env, cellix=True, expect="Docs keeper")
@@ -3671,8 +3703,9 @@ def review_pattern_scene(root, env, revision, brief):
         assert result["status"] == "reported"
     # The source label shares the heading row in the grid. Match the title up to
     # that label and the full count in the explanation underneath.
-    shoot("257-compass-review-pattern", [*brief, ["until", "Repeated review"], ["until", "review receipts"]],
-          cwd=root, size="160x52", expect="2 separate tasks")
+    shoot("257-compass-review-pattern", [*brief, ["until", "Repeated review"], ["until", "review receipts"],
+                                          ["until", "2 separate"]],
+          cwd=root, size="160x52", expect="tasks at the gate" if CELLS else "2 separate tasks")
 
 
 SUMMARY_SCENES = ["258-compass-brief-science-facts", "259-compass-brief-summary",
@@ -3727,7 +3760,10 @@ def summary_brief_scenes(scratch, brief):
     only = os.environ.get("TOUR_ONLY")
     if not only or "258-compass-brief-science-facts" in only.split(","):
         compass_home([project])
-        shoot("258-compass-brief-science-facts", [*brief, ["until", "Findings"]],
+        facts = [*brief, ["until", "Findings"]]
+        if CELLS:
+            facts += [["wheel", *ON("Findings"), 12]]
+        shoot("258-compass-brief-science-facts", facts,
               cwd=project, size="160x50", expect="Candidate and comparisons")
     if only and not set(only.split(",")) & {"259-compass-brief-summary", "260-compass-brief-summary-narrow"}:
         return
@@ -3854,7 +3890,7 @@ def many_runs_scenes(scratch, side):
                 ["click", *ON("Hybrid ranker")], ["until", "Open reference.json"],
                 ["until", "Where from"]]
     for name, background, tier, notches in [
-            (MANY_RUNS_SCENES[3], "eff1f5", {}, 9),
+            (MANY_RUNS_SCENES[3], "eff1f5", {}, 30 if CELLS else 9),
             (MANY_RUNS_SCENES[4], DARK, {"CELLIX_TIER": "cells"}, 30)]:
         compass_home([project])
         shoot(name, detail(notches), cwd=project, size="140x35", background=background,
@@ -4019,11 +4055,16 @@ with scene_home.tour_root(binary) as made:
         f.write("@book{knuth84,\n  title={The TeXbook},\n}\n")
     # Where the terminal's output and the Problems tab are, at 150x44 and 170x44.
     OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (96, 7), (126, 10), (144, 6)
+    if CELLS:
+        OUTPUT_FROM = ON("thread panicked", 0, 0, -1)
+        OUTPUT_TO = ON("right: Err(Full)", 15, 0, -1)
+        OUTPUT_ASK = ON("Ask", 1, 0, -1)
     PROBLEM_COUNT, PROBLEM_ROW = FOOT("⊗", 0), (150, 3)
     # Settings, on the bar at the foot after the bell, found by the gear the screen's text has
     # there; and the button that hides the sidebar, at the end of the views' row over a sidebar
     # 29 columns wide.
-    GEAR, HIDE_SIDEBAR = FOOT(SETTINGS_MARK, 0), (26, 0)
+    GEAR = FOOT(SETTINGS_MARK, 0)
+    HIDE_SIDEBAR = FOOT("◧", 0) if CELLS else (26, 0)
     settings = [["click", *GEAR], ["until", "Changes apply"]]
 
     server_notices(scratch)
@@ -4068,13 +4109,13 @@ with scene_home.tour_root(binary) as made:
     # then with Find's marks over the zoomed letters, smaller, and on cells, where the
     # terminal's own zoom is the one, which a press says.
     zoom_in = ["keys", "\x1b[61;5u"]
-    code_zoom = [["until", "VecDeque"], zoom_in, ["until", "Zoom 110%"], ["wait", 0.8]]
+    code_zoom = [["until", "VecDeque"], zoom_in, ["until", "own zoom" if CELLS else "Zoom 110%"], ["wait", 0.8]]
     shoot("02-code-zoom", code_zoom, CODE_FILE)
     shoot("02-code-zoom-light", code_zoom, CODE_FILE, background="eff1f5")
     shoot("02-code-zoom-find", [*code_zoom, ["keys", CTRL("f")], ["keys", "item"], ["until", "1 of"],
                                 ["wait", 0.5]], CODE_FILE)
     smaller = [["until", "VecDeque"], *command("View: Zoom Out"), *command("View: Zoom Out"),
-               ["until", "Zoom 80%"], ["wait", 0.8]]
+               ["until", "own zoom" if CELLS else "Zoom 80%"], ["wait", 0.8]]
     shoot("02-code-zoom-out", smaller, CODE_FILE)
     shoot("02-code-zoom-cells", [["until", "VecDeque"], zoom_in, ["until", "own zoom"]], CODE_FILE,
           env={"CELLIX_TIER": "cells"})
@@ -4086,7 +4127,7 @@ with scene_home.tour_root(binary) as made:
     # its ends following, and the tab in front stays in front.
     many = ["README.md", "docs/PLAN.md", "Cargo.toml", CODE_FILE]
     shoot("m4-tabs-strip", [["until", "‹"], ["wait", 0.4]], *many, size="84x40")
-    shoot("m4-tabs-wheel", [["until", "‹"], ["wheel", 45, 0, -3], ["wait", 0.6]], *many, size="84x40")
+    shoot("m4-tabs-wheel", [["until", "‹"], ["wheel", 45, 0, -1 if CELLS else -3], ["wait", 0.6]], *many, size="84x40")
     shoot("03-page", [], PAGE_FILE)
     shoot("04-menu-page", [["right", 60, 12]], PAGE_FILE)
     shoot("05-menu-code", [["right", 60, 12]], CODE_FILE)
@@ -4151,8 +4192,10 @@ with scene_home.tour_root(binary) as made:
     shoot("11-replace", replacing, CODE_FILE)
     shoot("12-search-switches", [["click", *SEARCH], ["keys", "item"], ["keys", "\x1bw"], ["wait", 0.6]], CODE_FILE)
     shoot("13-review", [["keys", "\u0007"], ["wait", 1.2]], CODE_FILE)
-    AGENTS_ICON, QUIT = ON("◎", 0), FOOT("Quit")
-    shoot("13-strip-hover", [["wait", 0.8], ["move", *ON("◍", 0)], ["wait", 0.4]], CODE_FILE)
+    AGENTS_ICON = ON("AI", 0) if CELLS else ON("◎", 0)
+    QUIT = FOOT("Quit")
+    strip = FOOT("◬", 0) if CELLS else ON("◍", 0)
+    shoot("13-strip-hover", [["wait", 0.8], ["move", *strip], ["wait", 0.4]], CODE_FILE)
     shoot("13-agents-click", [["wait", 1.5], ["click", *AGENTS_ICON], ["wait", 1.5]], CODE_FILE)
     # Quit is at the far end of the bar at the foot, named on the row over it.
     shoot("13-quit-hover", [["wait", 6], ["move", *QUIT], ["wait", 1.2]], CODE_FILE)
@@ -4194,12 +4237,13 @@ with scene_home.tour_root(binary) as made:
     # Desktop opened from the Dock, where the terminal ran Claude Code and Codex.
     thin = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "CELLIX_SHELL_PATH": "failed: /bin/zsh didn't answer in 5 seconds"}
-    none_found = [*LIST_AGENTS, ["until", "No claude"], ["wait", 0.4]]
+    none_label = "No agents found on PATH" if CELLS else "No claude"
+    none_found = [*LIST_AGENTS, ["until", none_label], ["wait", 0.4]]
     shoot("14-agents-none-found", none_found, CODE_FILE, env=thin)
-    shoot("14-agents-none-found-hover", [*none_found, ["move", *ON("No claude")], ["wait", 0.4]],
+    shoot("14-agents-none-found-hover", [*none_found, ["move", *ON(none_label)], ["wait", 0.4]],
           CODE_FILE, env=thin)
     shoot("14-agents-none-found-light", none_found, CODE_FILE, env=thin, background="eff1f5")
-    shoot("14-agents-none-found-cells", none_found, CODE_FILE, env={**thin, "CELLIX_TIER": "cells"})
+    shoot("14-agents-none-found-cells", [*LIST_AGENTS, ["until", "No agents found on PATH"], ["wait", 0.4]], CODE_FILE, env={**thin, "CELLIX_TIER": "cells"})
     # Replay old agent colours in a pane whose new theme is the opposite.
     # Include the blanks on either side of the text, as in a restored composer.
     for variant, background, panel, ink in [
@@ -4235,7 +4279,7 @@ with scene_home.tour_root(binary) as made:
                  "-and-the-buffer-fills-before-anyone-drains-it")
     # The note under the box names the folder from its start, which the screen's text has;
     # the box's own letters there are only as many as its cells.
-    shoot("14-new-worktree-long", [*new_worktree[:6], ["keys", long_name], ["until", "worktrees/fix-the-pop"],
+    shoot("14-new-worktree-long", [*new_worktree[:6], ["keys", long_name], ["until", "worktrees/fix-the-p" if CELLS else "worktrees/fix-the-pop"], ["until", "anyone-drains-it" if CELLS else "worktrees/fix-the-pop"],
                                    ["keys", "\x1b[H"], ["keys", "\x1bf\x1bf"], ["wait", 0.4]], CODE_FILE)
     # A project with a worktree beside it, whose row is right-clicked: Remove Worktree… is
     # offered, and not pressed.
@@ -4423,7 +4467,7 @@ with scene_home.tour_root(binary) as made:
                                 ["wait", 0.4]], CODE_FILE)
     # A narrow window, 84 columns: the sidebar keeps its least, 26 columns, and they hold the
     # views and the button at their end, now Settings is on the bar at the foot.
-    shoot("27-sidebar-narrow-hover", [["until", "QUEUE"], ["move", 22, 0], ["wait", 0.4]], CODE_FILE,
+    shoot("27-sidebar-narrow-hover", [["until", "QUEUE"], ["move", *(HIDE_SIDEBAR if CELLS else (22, 0))], ["wait", 0.4]], CODE_FILE,
           size="84x40", expect="QUEUE")
     shoot("28-hover-tree", [["move", 12, 3]], CODE_FILE)
     # On the tab's name, by its words: the fixed cell (38, 0) came to be its × once a tab was
@@ -4466,7 +4510,7 @@ with scene_home.tour_root(binary) as made:
     shoot("44-note", [], NOTE_FILE, size="150x44", background="eff1f5")
     shoot("45-note-dark", [], NOTE_FILE, size="150x44")
     # Each waits for what it opens: a click before the page is drawn lands on nothing.
-    shoot("46-formula-open", [["until", "92 words"], ["click", 88, 14], ["wait", 0.5]], NOTE_FILE, size="150x44",
+    shoot("46-formula-open", [["until", "92 words"], ["click", *(ON("\\frac", 2) if CELLS else (88, 14))], ["wait", 0.5]], NOTE_FILE, size="150x44",
           expect="$$")
     shoot("47-math-panel", [["click", *FORMULA]], NOTE_FILE, size="150x44", background="eff1f5",
           expect="Fraction")
@@ -4474,7 +4518,7 @@ with scene_home.tour_root(binary) as made:
     shoot("48-table-picker", [["click", *TABLE], ["move", *ON("▦", 20, 6, -1)]], NOTE_FILE, size="150x44",
           expect="columns")
     # In a window this wide the page stands eight columns in from where its pane's margin is.
-    shoot("49-table-menu", [["until", "92 words"], ["right", 49, 29]], NOTE_FILE, size="150x44",
+    shoot("49-table-menu", [["until", "92 words"], ["right", *(ON("91.2") if CELLS else (49, 29))]], NOTE_FILE, size="150x44",
           background="eff1f5", expect="Delete Row")
     # A debug build presents a page of math slowly, so each step is given time to land.
     comment = [["wait", 1.5], ["click", 90, 5], ["wait", 0.6], *command("add comment", F1)]
@@ -4646,7 +4690,7 @@ with scene_home.tour_root(binary) as made:
         json.dump(replied, f)
     # Edit is painted words with no cells of their own, so it's found from the reply's words:
     # the row over them, at the card's right.
-    editing = [*hovered, ["click", *ON("Softmax, or", 41, -1)], ["until", "Enter saves"], ["keys", " Or both?"],
+    editing = [*hovered, ["click", *(ON("Edit", 1, 0, -1) if CELLS else ON("Softmax, or", 41, -1))], ["until", "Enter saves"], ["keys", " Or both?"],
                ["wait", 0.6]]
     shoot("50-reply-editing", editing, NOTE_FILE, size="150x44", cellix=True, expect="Save")
     # A card's words selected with a drag, tinted as a page's selection is, and a right click on
@@ -4717,7 +4761,7 @@ with scene_home.tour_root(binary) as made:
     # The pointer resting on commented words with the pane shut: their comment on a card
     # under them. The page's words overlap in the screen's text, so the pointer goes by "sum"
     # of "the weights sum to one", the first the screen says.
-    glance = [["wait", 1.5], ["move", *ON("sum", 1)], ["until", "Open in Comments"], ["wait", 0.6]]
+    glance = [["wait", 1.5], ["move", *ON("weights sum" if CELLS else "sum", 1)], ["until", "Open in Comments"], ["wait", 0.6]]
     shoot("50-comment-glance", glance, NOTE_FILE, size="150x44", cellix=True)
     shoot("50-comment-glance-light", glance, NOTE_FILE, size="150x44", background="eff1f5", cellix=True)
     # A press on the card opens the Comments on that comment.
@@ -4848,23 +4892,24 @@ with scene_home.tour_root(binary) as made:
     # Zoom, for the tab in front only: Ctrl+= a step a press, 125% after two, as large as
     # Airy rows hold a page's words; View: Zoom Out twice is 80%.
     zoom_in = ["keys", "\x1b[61;5u"]
-    zoomed = [zoom_in, ["wait", 0.3], zoom_in, ["until", "Zoom 125%"], ["wait", 0.8]]
+    zoomed = [zoom_in, ["wait", 0.3], zoom_in, ["until", "own zoom" if CELLS else "Zoom 125%"], ["wait", 0.8]]
     shoot("50-note-zoom", zoomed, NOTE_FILE, size="150x44")
     shoot("50-note-zoom-light", zoomed, NOTE_FILE, size="150x44", background="eff1f5")
-    smaller = [*command("View: Zoom Out"), *command("View: Zoom Out"), ["until", "Zoom 80%"],
+    smaller = [*command("View: Zoom Out"), *command("View: Zoom Out"), ["until", "own zoom" if CELLS else "Zoom 80%"],
                ["wait", 0.8]]
     shoot("50-note-zoom-out", smaller, NOTE_FILE, size="150x44")
     # Ctrl+- zooms out, as in VS Code and browsers: 90% after one press.
     zoom_out = ["keys", "\x1b[45;5u"]
-    shoot("50-note-zoom-minus", [zoom_out, ["until", "Zoom 90%"], ["wait", 0.8]], NOTE_FILE,
-          size="150x44")
+    shoot("50-note-zoom-minus", [zoom_out, ["until", "own zoom" if CELLS else "Zoom 90%"], ["wait", 0.8]], NOTE_FILE,
+          size="120x40" if CELLS else "150x44")
     # The bar's "Zoom 125%" is a button: a press opens the sizes over it, 125% checked and
     # those past what Airy rows hold greyed. Its words' cells stand left of where they're
     # painted, as the bar's details are right-aligned by their letters' widths, so the press
     # is eight columns into them, on the painted words.
     zoom_menu = [*zoomed, ["click", ["Zoom 125%", 8]], ["until", "Reset to 100%"], ["wait", 0.6]]
-    shoot("50-note-zoom-menu", zoom_menu, NOTE_FILE, size="150x44")
-    shoot("50-note-zoom-menu-light", zoom_menu, NOTE_FILE, size="150x44", background="eff1f5")
+    if not CELLS:
+        shoot("50-note-zoom-menu", zoom_menu, NOTE_FILE, size="150x44")
+        shoot("50-note-zoom-menu-light", zoom_menu, NOTE_FILE, size="150x44", background="eff1f5")
     shoot("52-paper-zoom", [*zoomed, ["wait", 1.0]], PAPER_FILE, size="150x44", background="eff1f5")
     # Build, the toolbar's last button.
     BUILD = ["click", *ON("▶", 0)]
@@ -4883,7 +4928,8 @@ with scene_home.tour_root(binary) as made:
           expect="B  I  S")
     # Two cells taken by a drag, and the menu's Cell Colour open beside it.
     # The page's words come through the screen's text with letters lost: "2.0" is 92.0's.
-    cell_menu = [["until", "2.0"], ["drag", ["2.0", 0], ["15", 0]], ["wait", 0.5],
+    last_cell = "91.5" if CELLS else "15"
+    cell_menu = [["until", "2.0"], ["drag", ["2.0", 0], [last_cell, 0]], ["wait", 0.5],
                  ["right", ["2.0", 0]], ["until", "Merge Cells"], ["move", ["Cell Colour", 1]],
                  ["until", "Violet"], ["wait", 0.5]]
     shoot("225-table-cell-menu", cell_menu, TABLES_MD_FILE, size="150x44", background="eff1f5",
@@ -4893,18 +4939,19 @@ with scene_home.tour_root(binary) as made:
           background="eff1f5", expect="B  I  S")
     # The same two cells right-clicked where a person does, past the last one's words: they
     # stay taken under the menu, and Merge Cells, under the pointer, can be pressed.
-    past_words = [*cell_menu[:3], ["right", ["15", 3]], ["until", "Merge Cells"],
+    past_words = [*cell_menu[:3], ["right", [last_cell, 4 if CELLS else 3]], ["until", "Merge Cells"],
                   ["move", ["Merge Cells", 1]], ["wait", 0.5]]
     shoot("228-table-cell-menu-past-words", past_words, TABLES_MD_FILE, size="150x44",
           background="eff1f5", expect="Merge Cells")
     # A Markdown table's first merge asks before it becomes an HTML table.
-    ask = [["until", "Hads"], ["drag", ["Hads", 0], ["│8", 1]], ["wait", 0.5],
-           ["right", ["Hads", 0]], ["until", "Merge Cells"], ["click", ["Merge Cells", 1]]]
+    heads = "Heads" if CELLS else "Hads"
+    ask = [["until", heads], ["drag", [heads, 0], ["│8", 1]], ["wait", 0.5],
+           ["right", [heads, 0]], ["until", "Merge Cells"], ["click", ["Merge Cells", 1]]]
     shoot("226-table-html-ask", ask, TABLES_MD_FILE, size="150x44", background="eff1f5",
           expect="Cancel")
     # The same on a paper: from the abstract, over a section, a formula and a list's item.
     # The abstract's words are the row under its heading, which comes through as "bsrct".
-    paper_across = [["click", ["bsrct", 0, 1]], ["shift", ["94.8", 4]], ["wait", 0.5]]
+    paper_across = [["click", ["Abstract" if CELLS else "bsrct", 0, 1]], ["shift", ["94.8", 4]], ["wait", 0.5]]
     shoot("s1-paper-shift-select", paper_across, PAPER_FILE, size="150x44", background="eff1f5",
           expect="Ask (Alt")
     shoot("56-narrow-note", [*LIST_AGENTS, ["wait", 0.6]], NOTE_FILE, size="100x34")
@@ -4936,7 +4983,9 @@ with scene_home.tour_root(binary) as made:
     ZOOM_IN = ON("Fit", -3)
     # A debug build reads the picture slowly, and each zoom reads it again.
     zoomed = [["wait", 2.0]] + [["click", *ZOOM_IN], ["wait", 1.0]] * 4 + [["wait", 1.0]]
-    shoot("91-preview-zoomed", zoomed, RESULTS, LOSS, size="150x44")
+    # The console shows image metadata and has no pixels to pan or zoom.
+    if not CELLS:
+        shoot("91-preview-zoomed", zoomed, RESULTS, LOSS, size="150x44")
     # The pane's maximize button, at the end of its own tabs, and the window it takes.
     MAXIMIZE = ON("⤢", 0)
     shoot("93-pane-maximized", [["wait", 1.0], ["click", *MAXIMIZE], ["wait", 0.6], ["move", 80, 20]],
@@ -4961,7 +5010,8 @@ with scene_home.tour_root(binary) as made:
     # A debug build takes a while over the frame that moves the whole layout.
     shoot("99-pane-under", [["wait", 2.0], ["drag", *PREVIEW_TAB, 60, 34], ["wait", 5.0]],
           RESULTS, LOSS, size="150x44")
-    shoot("92-preview-panned", [*zoomed, ["drag", 125, 20, 105, 14], ["wait", 0.6]], RESULTS, LOSS,
+    if not CELLS:
+        shoot("92-preview-panned", [*zoomed, ["drag", 125, 20, 105, 14], ["wait", 0.6]], RESULTS, LOSS,
           size="150x44")
 
     # A PDF read on its own, with no TeX beside it: its words, a passage picked for a
@@ -4982,8 +5032,16 @@ with scene_home.tour_root(binary) as made:
           expect="Page 1 of 2")
     # A drag across the sentence picks it out, and Comment and Ask stand by the words.
     picked = [["until", "Page 1 of 2"], ["wait", 1.0], ["drag", 38, 10, 83, 10], ["wait", 0.8]]
+    # On cells, Enter starts a word caret. Select and comment using
+    # the keyboard shortcuts the text preview advertises.
+    def select_words(words, movement):
+        return [["until", words], ["keys", "\r"], ["until", "Word caret"],
+                ["keys", movement], ["until", "Selected:"], ["wait", 0.4]]
+    if CELLS:
+        picked = select_words("The study sampled", "\x1b[B\x1b[1;2F")
+        picked.extend([["until", "Selected: The study sampled 24"], ["until", "PDF   Page 1 of 2"]])
     shoot("171-pdf-picked", picked, REVIEW_PDF, size="150x44", background="eff1f5",
-          expect="Comment")
+          expect="Alt+C comments" if CELLS else "Comment")
     # A drag from the middle of a paragraph's first line to the middle of its third selects
     # as a reader does: the rest of the first line, the second whole, the third to the word
     # under the pointer, outlined in that shape, not the box the drag spans.
@@ -4995,11 +5053,12 @@ with scene_home.tour_root(binary) as made:
          (40, 146, 12, "than a tenth. The recount used the same transects and observers,"),
          (40, 164, 12, "so the totals in Table 1 are the recounted ones.")],
     ])
-    shoot("171-pdf-flow-select", [["until", "Page 1 of 1"], ["wait", 1.0],
-                                  ["drag", 60, 10, 50, 13], ["wait", 0.8]],
-          FLOW_PDF, size="150x44", background="eff1f5", expect="Comment")
+    flow = select_words("We sampled", "\x1b[1;2B" * 3) if CELLS else [["until", "Page 1 of 1"], ["wait", 1.0],
+                                  ["drag", 60, 10, 50, 13], ["wait", 0.8]]
+    shoot("171-pdf-flow-select", flow, FLOW_PDF, size="150x44", background="eff1f5", expect="Alt+C comments" if CELLS else "Comment")
     # Comment opens the draft by the words; sent, the reader comes back to the place ringed.
-    comment = [*picked, ["until", "Comment"], ["click", *ON("Comment", 0)], ["wait", 0.6],
+    press_comment = [["keys", "\x1bc"]] if CELLS else [["until", "Comment"], ["click", *ON("Comment", 0)]]
+    comment = [*picked, *press_comment, ["wait", 0.6],
                ["keys", "This count needs its source."], ["keys", "\r"], ["wait", 1.0]]
     shoot("172-pdf-comment", comment, REVIEW_PDF, size="150x44", background="eff1f5",
           expect="Page 1 of 2")
@@ -5011,7 +5070,7 @@ with scene_home.tour_root(binary) as made:
     # Two PDFs are two document tabs: one switched away from comes back on its own page.
     two_pdfs = [["until", "Page 1 of 1"], ["wait", 0.5],
                 ["click", *ON("review.pd", 1)], ["until", "Page 1 of 2"], ["wait", 0.6],
-                ["wheel", 90, 20, 18], ["until", "Page 2 of 2"], ["wait", 2.0],
+                ["keys", "\x1b[C"] if CELLS else ["wheel", 90, 20, 18], ["until", "Page 2 of 2"], ["wait", 2.0],
                 ["click", *ON("scanned", 1)], ["until", "Page 1 of 1"], ["wait", 0.6],
                 ["click", *ON("review.pd", 1)], ["until", "Page 2 of 2"], ["wait", 2.5]]
     shoot("174-pdf-second", two_pdfs, REVIEW_PDF, SCAN_PDF, size="150x44", background="eff1f5",
@@ -5141,9 +5200,9 @@ with scene_home.tour_root(binary) as made:
     # With no LaTeX on the PATH the drawings say so under their source, 16 px under its box,
     # where they said "Drawing with LaTeX…" for ever (0.11.0's release check, P4). The note
     # is small proportional words, whose letters the screen's text loses, so a pause.
-    shoot("80-paper-drawn-no-latex", [*to_line(line_of(PAPER, "\\subsection{Algorithms}")),
+    shoot("80-paper-algorithm-source" if CELLS else "80-paper-drawn-no-latex", [*to_line(line_of(PAPER, "\\subsection{Algorithms}")),
                                       ["wait", 3.0]], PAPER,
-          env={"PATH": "/usr/bin:/bin"}, **light)
+          env={"PATH": "/usr/bin:/bin"}, expect="Gradient descent" if CELLS else None, **light)
     PAPER_CHANGES = to_line(line_of(PAPER, "\\section{Track changes}"))
     shoot("82-paper-changes-chips", [*PAPER_CHANGES, *command("Next Change"),
                                      ["until", "Suggestion 1 of 3"], ["wait", 0.5]], PAPER, **light)
@@ -5159,7 +5218,7 @@ with scene_home.tour_root(binary) as made:
     # Once its spelling has come back, which draws its dotted marks a moment after the page.
     spelled = [["wait", 1.0], ["settled", "spelling", 60]]
     shoot("160-reading-width", spelled, WIDE_FILE, **wide)
-    shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 19, 6], ["tip", 100, 29, 4],
+    shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 22 if CELLS else 19, 6], ["tip", 100, 29, 4],
                                        ["wait", 0.5]], WIDE_FILE, **wide)
     shoot("162-reading-width-note", spelled, NOTE_FILE, background="eff1f5", **wide)
     shoot("163-reading-width-paper", [["wait", 1.0]], PAPER, **wide)
@@ -5173,7 +5232,7 @@ with scene_home.tour_root(binary) as made:
           **wide)
     # A word picked in its last column, out past the text ("machine-wide", which the
     # screen's text can't name, being set in proportional letters): its buttons stand by it.
-    shoot("160-reading-width-wide-table-select", [*spelled, ["double", 164, 13], ["wait", 0.8]],
+    shoot("160-reading-width-wide-table-select", [*spelled, ["double", *(ON("machine-wide", 2) if CELLS else (164, 13))], ["wait", 0.8]],
           WIDE_TABLE_FILE, **wide)
     # A narrow side pane with more tabs than it has room for: the one in front whole, the
     # others cut short (Comments to its mark, the first ◆ on the top row, so "+" keeps its
@@ -5194,12 +5253,12 @@ with scene_home.tour_root(binary) as made:
         f.write(SCHEDULER)
     FOLD_KEYS = "\x1b[91;6u"
     at_line = lambda n: n + 1
-    shoot("110-view-fold-hover", [["move", 32, at_line(16)], ["wait", 0.4]], VIEW_FILE)
+    shoot("110-view-fold-hover", [["move", 38 if CELLS else 32, at_line(16)], ["wait", 0.4]], VIEW_FILE)
     # run_due folded first, then new above it, which leaves run_due's row where it was.
     folding = [["click", 60, at_line(16)], ["keys", FOLD_KEYS], ["click", 60, at_line(12)],
                ["keys", FOLD_KEYS], ["wait", 0.3]]
     shoot("111-view-folded", folding, VIEW_FILE)
-    shoot("111-view-folded-hover", [*folding, ["move", 32, at_line(11)], ["wait", 0.4]], VIEW_FILE)
+    shoot("111-view-folded-hover", [*folding, ["move", 38 if CELLS else 32, at_line(11)], ["wait", 0.4]], VIEW_FILE)
     short = {"size": "120x24"}
     # Line 27 at the top, by Go to Line: sixteen notches of the wheel landed on another line
     # each run. There `match`'s last arm is first under `impl`, `run_due` and `while`, and
@@ -5208,8 +5267,8 @@ with scene_home.tour_root(binary) as made:
     # Each scene opens the file where the last one left it, so these go to the top first.
     home = ["keys", "\x1b[1;5H"]
     shoot("113-view-wrap", [home, ["click", 60, at_line(5)], ["keys", "\x1bz"], ["wait", 0.4]], VIEW_FILE)
-    shoot("114-view-brackets", [home, ["click", 54, at_line(16)], ["wait", 0.3]], VIEW_FILE)
-    shoot("115-view-light", [*to_line(27), ["wait", 0.8], ["move", 32, 14], ["wait", 0.4]],
+    shoot("114-view-brackets", [home, ["click", 59 if CELLS else 54, at_line(16)], ["wait", 0.3]], VIEW_FILE)
+    shoot("115-view-light", [*to_line(27), ["wait", 0.8], ["move", 38 if CELLS else 32, 14], ["wait", 0.4]],
           VIEW_FILE, background="eff1f5", **short)
     # The cell tier isn't shot here: term.py keeps only Kitty graphics, so it would draw
     # nothing. The view tests in app/view_tests.rs check the cells.
@@ -5231,7 +5290,7 @@ with scene_home.tour_root(binary) as made:
     layout_scene("245-layout-drop", [*two_shells, ["press", ["Terminal"]], ["hold", 130, 35], ["until","Split Down"], ["wait", 0.4]], size="160x44")
     pair = [*two_shells, *command("Layout: Code and agents"), ["wait", 0.4]]
     layout_scene("246-layout-code", pair, size="180x48")
-    layout_scene("247-layout-menu", [*pair, ["click", ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
+    layout_scene("247-layout-menu", [*pair, ["click", ["AI L", 3] if CELLS else ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
     layout_scene("248-layout-light", pair, size="180x48",background="eff1f5")
     layout_scene("249-layout-narrow", pair, size="88x34")
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
@@ -5245,11 +5304,17 @@ with scene_home.tour_root(binary) as made:
                          ["until", "WORKSPACES"], ["until", "Changes"], ["wait", 0.4]],
                   size="190x44", env=in_shell(cache), **light)
     layout_scene("251-layout-save", [*pair, *command("Save Current Layout"), ["keys","Review day"],["until","Start the same agents"]],size="180x48")
-    layout_scene("252-layout-settings", [*command("Manage Layouts"), ["until","New workspaces start in"], ["until","Rename"], ["until","Delete"]],size="180x48")
+    # The filtered Settings page itself lists the Manage Layouts command.
+    # Prove that the named layout has both actions after the palette closes.
+    manage = command("Manage Layouts")[:-1]
+    layout_scene("252-layout-settings", [*manage, ["until", "New workspaces start in"],
+                 ["until", "Review day"], ["until", "Rename"], ["until", "Delete"]], size="180x48")
     failing = ("printf 'test refuses_once_full ... FAILED\\n\\nthread panicked at src/queue.rs:16:9:\\n"
                "assertion failed: queue.push(4).is_err()\\n  left: Ok(())\\n right: Err(Full)\\n'\r")
     selected = [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0],
                 ["drag", *OUTPUT_FROM, *OUTPUT_TO], ["wait", 0.5]]
+    if CELLS:
+        selected.append(["until", "Ask"])
     shoot("108-terminal-ask", selected, CODE_FILE, size="150x44", env=in_shell(caches[0]))
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
@@ -5294,7 +5359,7 @@ with scene_home.tour_root(binary) as made:
     git_scenes(scratch)
     # Agent Context: a project with instructions that disagree and an import, a user's own
     # instructions and skill, and a session's transcript, all in the throwaway home.
-    CONTEXT = (14, 0)  # the fifth view's icon
+    CONTEXT = (1, 8) if CELLS else (14, 0)  # the fifth view's icon
     ctx = os.path.realpath(f"{scratch}/service")
     os.makedirs(f"{ctx}/src")
     claude_home = f"{HOME}/.claude"
@@ -5513,7 +5578,7 @@ with scene_home.tour_root(binary) as made:
                ["until", "Publication"], ["click", ["Publication"]], ["click", ["Next"]],
                ["until", "Who leads the work?"], ["click", ["Next"]],
                ["until", "The harness for baseline-study"]],
-              "PLAN.md", cwd=research, size="150x44", expect="A reviewer who didn't write it agrees")
+              "PLAN.md", cwd=research, size="150x58" if CELLS else "150x44", expect="A reviewer who didn't write it agrees")
     shoot("238-workspace-harness-choice",
           [*command("Open Folder as a Workspace"), ["until", "Folder or path"],
            ["keys", "./new-harness-project"], ["until", "Set up a project harness"]],

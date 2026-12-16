@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cellix-components = { path = "../cellix-components", version = "0.38.3" }
 base64 = "0.22"
 flate2 = "1"
 cellix-render = { path = "../cellix-render", version = "0.38.3" }

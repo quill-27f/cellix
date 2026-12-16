@@ -454,7 +454,14 @@ impl App {
                     MenuItem::run("Code Block", Command::Format(Format::CodeBlock)).after_rule(),
                 ];
                 self.view.todo_under = Some(form);
-                self.show_menu(below, items);
+                // The first button is inset by a column. Align a cell
+                // menu with the field so it covers the Priority label.
+                let at = if self.view.measure.in_cells() {
+                    (row.x, below.1)
+                } else {
+                    below
+                };
+                self.show_menu(at, items);
             }
             Tool::Table => {
                 self.view.todo_under = Some(form);
@@ -1708,6 +1715,9 @@ impl App {
             bg: theme.text.bg,
             ..theme.text
         };
+        if measure.in_cells() {
+            grid.fill(frame, writing);
+        }
         // The bar, on the box's own ground: the caret's paragraph and the marks round it lit
         // as on a page, and the tool the keyboard is on ringed.
         let bar = self.todo_form_toolbar(form);

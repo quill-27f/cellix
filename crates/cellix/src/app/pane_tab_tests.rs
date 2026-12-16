@@ -2353,3 +2353,78 @@ fn a_custom_runner_starts_in_the_side_pane_as_its_like_agent() {
     let agent = fs::read_to_string(dir.path().join("started.agent")).unwrap();
     assert_eq!(agent, "Claude (DeepSeek)", "the hook's name");
 }
+
+/// A plain terminal draws underlined blanks as literal-looking underscores.
+/// Exercise both tab strips and what an actual terminal receives for the icons.
+#[test]
+#[cfg(unix)]
+fn plain_console_tabs_leave_padding_blank_and_use_readable_controls() {
+    use cellix_term::{Backend, CellBackend};
+    let (dir, mut app) = project((210, 40));
+    app.set_measure(Rc::new(cellix_render::CellMeasure));
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    for c in "User text × ✓ ✦".chars() {
+        app.handle(Event::Key(cellix_input::KeyEvent::plain(
+            cellix_input::Key::Char(c),
+        )));
+    }
+    let index = start_agent(dir.path(), &mut app, "Latest emails and task list");
+    let grid = screen(&app);
+    let mut bytes = Vec::new();
+    CellBackend::default().present(&grid, &mut bytes).unwrap();
+    let mut term = vt100::Parser::new(grid.height(), grid.width(), 0);
+    term.process(&bytes);
+    let row = title(&app).y;
+    let top = term.screen().contents_between(row, 0, row, grid.width());
+    assert!(
+        top.contains("Latest emails and task list") && top.contains("alpha.txt"),
+        "{top}"
+    );
+    for x in 0..grid.width() {
+        let cell = term.screen().cell(row, x).unwrap();
+        assert!(!cell.underline(), "underlined cell {x} in {top}");
+    }
+    assert!(top.is_ascii(), "console controls need a basic font: {top}");
+    assert!(top.contains("Web") && top.contains("Term"), "{top}");
+    assert!(
+        term.screen().contents().contains("User text × ✓ ✦"),
+        "{}",
+        term.screen().contents()
+    );
+    // At a split width the name is elided. Its ellipsis must exist
+    // in the same basic font the console tour checks.
+    app.handle(Event::Resize(164, 40));
+    let mut term = vt100::Parser::new(40, 164, 0);
+    let mut bytes = Vec::new();
+    CellBackend::default()
+        .present(&screen(&app), &mut bytes)
+        .unwrap();
+    term.process(&bytes);
+    let short = term.screen().contents_between(row, 0, row, 164);
+    let mono = ttf_parser::Face::parse(
+        include_bytes!("../../../cellix-render/fonts/JetBrainsMonoVariable.ttf"),
+        0,
+    )
+    .unwrap();
+    assert!(
+        short.contains("Latest emails") && short.contains("Term") && short.contains("Web"),
+        "{short}"
+    );
+    assert!(
+        short.chars().all(|c| mono.glyph_index(c).is_some()),
+        "{short}"
+    );
+    for x in 0..164 {
+        assert!(!term.screen().cell(row, x).unwrap().underline(), "{short}");
+    }
+
+    // A user label can contain the very same symbols as a control.
+    app.dock.sessions[index].title = Some("Note × ✓ ✦".into());
+    let mut bytes = Vec::new();
+    CellBackend::default()
+        .present(&screen(&app), &mut bytes)
+        .unwrap();
+    term.process(&bytes);
+    let renamed = term.screen().contents_between(row, 0, row, 164);
+    assert!(renamed.contains("Note × ✓ ✦"), "{renamed}");
+}

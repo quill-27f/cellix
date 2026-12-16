@@ -632,14 +632,20 @@ impl ContextPanel {
                 }
                 Line::Note => {
                     let note = match &self.session {
-                        Some(s) if s.breakdown.total > 0 => format!(
-                            "{} at the start · {} since",
-                            tokens_of(s.breakdown.before()),
-                            tokens_of(s.breakdown.conversation())
-                        ),
+                        Some(s) if s.breakdown.total > 0 => {
+                            let before = tokens_of(s.breakdown.before());
+                            let conversation = tokens_of(s.breakdown.conversation());
+                            if measure.in_cells() {
+                                format!("{before} start · {conversation} since")
+                            } else {
+                                format!("{before} at the start · {conversation} since")
+                            }
+                        }
                         _ if !self.loaded => "Reading…".into(),
+                        _ if measure.in_cells() => format!("What {} would load", self.agent.name()),
                         _ => format!("What {} would load here", self.agent.name()),
                     };
+                    let note = elide(&note, f32::from(right.saturating_sub(left)), measure);
                     grid.label(left, y, &note, quiet, right);
                 }
                 Line::Gap => {}
@@ -748,6 +754,15 @@ impl ContextPanel {
                     draw_read(grid, measure, (left, right, y), file, stale, project, theme);
                 }
             }
+            let check_on = matches!(line, Line::Check(i, _) if hovered_check == Some(*i));
+            if measure.in_cells() && ((hovered && clickable) || selected || check_on) {
+                let bg = if selected {
+                    theme.row_active
+                } else {
+                    theme.row_hover
+                };
+                grid.set_style(whole, |s| Style { bg, ..s });
+            }
         }
     }
 
@@ -833,7 +848,20 @@ impl ContextPanel {
                 fg: theme.accent,
                 ..theme.sidebar
             };
-            grid.label(x, y, "↳", arrow, right);
+            if self.measure.in_cells() {
+                grid.put_str(
+                    x,
+                    y,
+                    "↳",
+                    Style {
+                        painted: true,
+                        ..arrow
+                    },
+                    right,
+                );
+            } else {
+                grid.label(x, y, "↳", arrow, right);
+            }
         }
         let name = display_name(&file.path, project);
         let warn = file.limit.is_some_and(|l| file.lines() > l);

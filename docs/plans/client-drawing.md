@@ -1,0 +1,314 @@
+# Clients draw the workspace (#115)
+
+Approved for 0.39.0, measured against 0.38.3, wire 1.6. This is the migration
+plan. The measurements below describe the existing frame path. The targets
+are acceptance tests for the new path.
+
+A workspace owns durable data, revisions and work that runs on its machine.
+A window owns its view and every decision about where to put something on
+screen. The same Rust components lay out, draw, hit-test and handle local input
+in Desktop, a pixel terminal and a cell terminal. They consume bounded,
+versioned copies of workspace data. The server still works with no windows.
+
+## 1. Where time and bytes go today
+
+In `server.rs::draw_for` each stale view calls `App::draw_view`, then the
+server compares two grids and sends changed cells, paint, regions and bitmap
+references. The editor's visual rows and menu hit targets already depend on
+one window's measurements by then. `client.rs::Remote` and Desktop's
+`CellixView` apply the change to a mirror. A cache hit for every glyph still
+leaves a round trip before the caret can move. Conversely, history compression
+makes repeated remote frames very small. A naive snapshot of all the files,
+or even all the visible lines after each edit, would lose that advantage.
+
+I drove a Desktop-capable MessagePack client against the real 0.38.3
+`attach --stdio` bridge. The local process ran on macOS and the SSH server
+ran on an isolated arm64 Linux guest. Both used development builds. Each
+connection had a fresh project and home, 113 × 29 cells of 17 × 36 pixels,
+scale 2, regions and bitmaps enabled. SSH used the existing compressed grid
+history. Ordered queues at the client delayed each direction by 50 or 150 ms,
+including acknowledgements. The two delays below are added RTT. SSH and
+guest overhead are extra.
+
+Each entry gives **bytes both ways / milliseconds**, medians across three
+sessions per link. Individual keys and wheel notches have 30 samples per link.
+Count application framing, acks, bitmap bytes and incidental updates through
+settling, excluding SSH envelopes. Start the clock immediately before sending.
+Stop it on the first decoded grid that shows the change. These measurements
+exclude presentation to the display. They ran alongside build work on the
+shared machine. Before step 3 rerun on a quiet machine with no other guard
+job, pairing optimized 0.38.3 and candidate builds. Add those measurements
+here and use that table for release decisions. The development numbers below
+only establish where to look.
+
+| Case | Local | SSH +100 ms | SSH +300 ms |
+|---|---:|---:|---:|
+| One typed letter | 1,008 / 19.9 | 140 / 341.3 | 140 / 528.2 |
+| One wheel notch | 2,009 / 12.6 | 172 / 337.0 | 172 / 547.3 |
+| Open 10.4 MB | 24,661 / 26.4 | 3,361 / 323.4 | 3,857 / 542.5 |
+| Review | 19,810 / 171.1 | 2,849 / 392.0 | 2,849 / 611.6 |
+| Page with pictures | 279,340 / 96.2 | 33,631 / 391.7 | 33,631 / 607.1 |
+| Printing pane, 60 lines | 57,146 / 5,663.7 | 3,503 / 2,757.2 | 3,378 / 3,158.9 |
+
+The p95s for a letter were 198.9, 461.7 and 595.7 ms in that order. For
+a notch they were 193.3, 404.6 and 596.6 ms. The large local spread is a
+reason to rerun rather than make a release decision from these numbers.
+
+Reproduce the sequence after Welcome and the initial frame settle.
+
+1. Open a 10,400,000-byte file containing 160,000 numbered ASCII lines of
+   65 bytes each. Wait for line zero. Send `QWERTYUIOP` as ten independent
+   character keys. Require the new prefix before sending each next key.
+2. Send ten separate three-line wheel notches at column 67, row 13. Require
+   the top visible line number to change each time. Allow 120 ms of settling
+   after each key or wheel event.
+3. Open Review with Ctrl+G against a tracked three-line Rust file with two
+   lines changed. Wait for Discard and close it. Open Markdown referring to
+   the same 256 × 256 PNG twice (`desktop/assets/cellix.png`). Require its
+   tab and a received bitmap. Exactly one bitmap crossed each connection.
+   Allow 550 ms for each file and Review, 600 ms for the picture page.
+4. Run New Terminal from the palette, then start a Python writer in that
+   pane. Print 60 numbered lines at 30 Hz. Time through the last visible
+   number, with a further 220 ms for byte accounting. This includes process
+   launch and the writer's two seconds. First-output medians were 3,390.8 ms
+   locally, 381.4 ms at +100 and 533.6 ms at +300.
+   A slow connection can coalesce output. Verify the last line and the
+   program's progress independently so dropping work never counts as a win.
+
+A separate encoding experiment used numeric MessagePack tuples and five-byte
+framing. A one-letter insert with epoch, serial, document, revision and byte
+range plus confirmation and ack occupied 60 bytes. The first 58 lines and
+range header took 3,801 bytes plain or 445 with history compression. Another
+29 lines took 1,916 or 303. Sixty terminal scroll and changed-row tuples
+took 2,460 or 1,475. These are isolated payloads, excluding chrome, resource
+delivery, retries and unrelated changes. They test feasibility. Only a
+running implementation can establish the end-to-end result.
+
+### Targets for the same trace
+
+- Locally and at both added RTTs, cached editor scroll and eligible key echo reach a
+  client grid within one 60 Hz frame (16.7 ms) at p95. Measure local response and
+  authoritative confirmation separately. A cached wheel notch needs no
+  synchronous request. Charge asynchronous range replenishment to the trace.
+- Median total bytes per key at most 100, amortized bytes per notch at most
+  120 on SSH, including a full margin refill. Include both directions.
+  An idle view produces no stream of state snapshots.
+- On this fixture aim for at most 12 KiB local and 3 KiB remote for opening
+  the large file, 10 KiB and 2.5 KiB for Review, 12 KiB and 3.5 KiB for the
+  printing pane, and no increase for the picture page. Repeated placement of
+  a cached picture adds no image bytes. Test incompressible text separately
+  for bounded memory, request count and range size.
+- Require no extra serial round trip for initial useful content on a miss.
+  Repeat on the same hosts with paired frame and state builds. Investigate
+  repeatable latency regressions over 5% per case. Block release on a
+  regression over 5% in local warm startup, CPU at idle or while printing,
+  or process memory compared with 0.38.3. Measure the client and server
+  together. Also check throughput, frame time and release key/scroll tails.
+
+## 2. State and ownership
+
+An object ID is scoped to a server runtime. IDs survive tab moves. An edit
+names a document, its revision and a range in UTF-8 bytes at character
+boundaries. The component maps between that range and graphemes, display
+columns, wraps, folds and pixels. A file name, screen position or index into
+a filtered list is never the identity of an edit target.
+
+| Data on the workspace machine | Replica delivered to an interested window | Owned by that window |
+|---|---|---|
+| Project tree, open documents, dirty buffers, revisions, undo, saves, file watchers | Tree children on expansion, tab and file metadata, line ranges, text splices, token kinds, folds and diagnostics anchored to text | Chosen file, tab order, splits, wrapping, zoom, caret, selections, scroll anchors, colours |
+| Git, Review, comments, to-dos, Compass, history, agent jobs and approvals | Ordered IDs and changed records, hunk lines and decisions, threads, activity, status and permitted actions | Filters, focused row, column widths, expansion, scroll, selected hunk, unfinished local form input |
+| PTYs, session hosts and emulators | Mode changes, title, cursor, scroll region, changed runs of terminal cells and requested history, image references | Pane arrangement, terminal font, fitted rows and columns, viewport, selection and copy |
+| Language servers, search, agent discovery, completion, speech from tools | Cancellable results keyed to query, object and revision, incrementally delivered | Suggestions, highlight, previews, popover placement, hover and dismissal |
+| Document parsing, typesetting, PDF rendering, image decoding | Block IDs, prose and marks, links, source anchors, intrinsic sizes, requested page or image at a resolution bucket | Flow, line breaking, pagination of flowing text, scaling, clipping and placement |
+| Machine capabilities, settings and workspace policy | Values with scope and revision, available actions, jobs, presence and ports | Client capabilities, local appearance, keymap, clipboard, browser and OS effects |
+
+The window asks for the visible range plus a bounded margin on either side.
+For a large text file start with the visible lines and a screen ahead, then
+prefetch in the direction of motion. Limit each chunk by bytes as well as
+lines. Split a giant line at character boundaries and send the surrounding
+context needed for shaping. Keep an index of line starts for cached ranges,
+the total count, and a stable anchor through insertions. Evict cold ranges
+under a per-connection memory budget, pinning pending edits. An unseen tab
+needs its label, dirty state and activity count. A hidden printing program
+does not stream its screen. Keep detecting requests for attention and finished
+turns on the server and test both while the program is hidden. On reveal
+request one current terminal snapshot. Test Find and copying a selection in
+100,000 lines of scrollback through range requests without pulling the whole
+history. Desktop aggregates Global Compass and Notifications locally from
+the subscribed workspaces and machines.
+
+Keep the existing bitmap ledger, compression and explicit forget messages.
+A repeated image has one payload per cached resolution. The client can place
+the same image twice. Local text rendering never transfers a font, atlas or
+glyph bitmap. Server-produced pages carry source boxes for selection and links.
+Rich text uses semantic spans. A PDF page or PTY grid is a machine result,
+whereas an editor grid or a raster of an entire settings pane would violate
+the boundary.
+
+## 3. Protocol and recovery
+
+Extend wire major 1 by negotiation. Add a default-off state version to
+`Caps` with the next free minor when implementing it. Keep the frozen
+`Hello`, `Welcome`, `Refused` and bridge framing. Only send a state offer
+when both sides negotiated the minor and the client offered that version.
+The first response after Welcome chooses the mode. An old peer gets the
+existing frame stream, with its normal acks, regions and compression.
+Keep a switch for comparison and rollback through 0.39.0. Make state the
+default for matching clients only after the parity gates in section 6.
+
+Proposed messages, encoded as MessagePack inside the existing length limits,
+with separate compression history for state deltas on a remote link.
+
+| Direction | Message | Contract |
+|---|---|---|
+| Server → client | `StateStart(version, epoch, capabilities)` | Select one version and bind it to the Welcome runtime and view |
+| Client → server | `Watch(id, generation, ranges, resolution)` | Replace prior interest for that object, including an empty set on close |
+| Server → client | `Snapshot(epoch, seq, objects, through)` | Self-contained initial or repaired subscriptions with object revisions and accepted input watermark |
+| Server → client | `Delta(epoch, base, seq, through, changes)` | Atomically apply typed insert, remove, update, splice, scroll and invalidate operations to the stated base |
+| Client → server | `Act(epoch, serial, target, revision, action)` | Semantic intent, including text, PTY bytes, program resize or workspace command |
+| Server → client | `Reply(serial, outcome, revision, correction)` | Explicit result for rejection, conflict or an action with no state change |
+| Client → server | `Applied(seq)`, `Resync(last_good, ids)` | Acknowledge a coherent revision or request repair |
+
+The connection sequence orders batches. Each object revision checks a splice
+or decision. The subscription generation distinguishes a late page result
+from a newer request for that object. Publish the entire batch after bounds,
+IDs, revisions, UTF-8 and referenced resources validate. Ignore duplicates
+and obsolete generations. A gap freezes dependent edits and requests a
+snapshot. Unknown required operations trigger resync, then a clean reconnect
+in frame mode if the version cannot be understood. Never splice a frame into
+a live state replica. Reset compression history and pending work on reconnect.
+
+Use the current limit of three outstanding batches. While behind, coalesce
+new changes against the last sent base and discard superseded reads. Keep
+accepted edits and action results ordered. Bound pending bytes independently
+of message count. Send visible text and action replies before prefetch and
+large assets. Chunk large resources and cancel stale work. Advance the input
+watermark even on a no-op. An origin can confirm identical edits by serial
+and revision alone. Other subscribers receive the authoritative splice.
+Never optimistically repeat an effect, a PTY write or a save after a transport
+failure. Reattach to the pinned runtime and reconcile unresolved text against
+the confirmed snapshot. Preserve ambiguous edits for the person to recover.
+
+## 4. One component implementation
+
+Create `crates/cellix-components`, used directly by the CLI and Desktop.
+It depends on the wire value types, input, rendering and pure text helpers.
+Keep transport, filesystem access, agent integrations, process creation and
+platform SDKs outside it. Avoid a dependency from Desktop on the CLI or
+from the wire crate on the component crate.
+
+- `Replica` applies snapshots and changes. Read-only models expose the same
+  shape over an in-process workspace and over a replica. The server projects
+  these values from its live objects. Never serialize an `App`, raw agent
+  credentials, keychain entries, editor caches or the entire working tree.
+- `Window` takes the display, measure, theme, pointer, gestures and local
+  overlays now in `app/view.rs::View`. Move the per-window part of editor
+  navigation, selection and dock layout here too. The server keeps interest,
+  presence and sizing ownership per view. A resize from the most recently
+  active view supplies PTY rows and columns. Other views fit the reported
+  screen without repeatedly resizing the program.
+- Move the pure parts of `App::draw`, `editor.rs`, `dock.rs`,
+  `settings_page.rs`, `panels.rs`, Review and document layout into component
+  functions taking models and window state. Layout returns a hit map and
+  semantic regions. Drawing and pointer dispatch use that same layout.
+  A press resolves to a stable object and action locally. The server checks
+  the action, target, revision, capabilities and policy again.
+- Split `App::handle` and `App::run` by effect. Window actions change local
+  state, workspace operations go through `Act`, platform effects go to the
+  active client adapter. Machine work returns versioned results. Responses to
+  cancelled queries or earlier focus generations cannot open a new menu or
+  take focus.
+- Each window draws to a local `cellix_render::Grid`. Desktop's
+  `grid_paint` and native surfaces, the pixel terminal's tile cache and
+  the plain terminal's cell backend consume it. Share all layout and interaction
+  rules. Desktop and the pixel terminal rasterize text with the same
+  code in `cellix-render` and the client's fonts. Presentation adapters own
+  accessibility, native handles and OS integration. The capability table from #114 governs menus,
+  palette, toolbar and Settings together. In particular a plain console offers
+  an external browser route and never starts a terminal browser.
+- For an old peer the server calls the same components in a compatibility
+  view and encodes the resulting grid with the existing sender. When all
+  clients negotiate state, a counter around `draw_view` must stay at zero.
+  Keep process, in-process and embedded modes exercising the same actions.
+
+## 5. What can change before a reply
+
+Scrolling cached rows, moving a caret, selecting, hovering known content,
+opening menus and changing appearance are local. Never ease a scroll.
+Coalesce range requests across wheel events. Preserve the anchor at the edge
+of cached content, show a pending region on a miss and fill it on arrival.
+Dragging past the viewport requests more rows. Remote hover documentation
+and completions use cancellable queries. Keep focus and menu navigation usable
+while waiting. A long selection can use endpoints without holding its middle.
+A copy that needs missing text requests that exact range and revision.
+
+Typing in the editor or an explicitly echo-safe text field immediately adds
+a provisional splice and caret to a separate overlay. Commit IME composition
+once. Do not predict a password, terminal input, raw program output, a
+destructive action or a command with unknown behaviour. Handle a burst by
+ordering serials and composing edits against the previous pending edit.
+Apply confirmed changes to the immutable base, drop acknowledged serials,
+then replay outstanding nonoverlapping splices. Rebase through concurrent
+edits by stable anchors. On overlap or invalid ranges stop prediction, retain
+the draft and get authoritative context. Test two writers, rejected edits,
+undo, reconnect during a burst, combining marks, emoji, wide cells and RTL
+boundaries. A late reply cannot resurrect a closed tab.
+
+Client-owned fonts (#100) and appearance (#101) use the local family,
+fallback, metrics, interface scale, row height, colours, scroll preference
+and Motion. Desktop migrates the local settings once. A terminal reads its own
+settings. Only the derived viewport, requested resources and changed program
+sizes need to cross a state link. For frame peers keep sending display metrics.
+Render text on the client even when the chosen face exists only on the Mac.
+Test 110% becoming 100%, changed zoom with two running programs and one
+workspace open from windows with different choices. Local echo and scroll
+(#111) use this same layout, clipping and measurement code.
+
+## 6. Landing order and gates
+
+Each step keeps the previous route working. Add a failing outside test, make
+it pass, verify the staged tree, then land it. Keep the protocol and ownership
+decisions in DESIGN as each takes effect. At each landing report the step,
+what moved, server grid draws for state clients, trace bytes and latency, and
+an estimate of work remaining. Mark counters as unavailable until instrumented.
+
+1. After plan review, establish the common crate with basic-font and cell
+   presentation rules (#113), then one capability table (#114). Check the
+   cell tour with a plain font. Introduce window metrics, rasterization,
+   migration and per-client appearance (#100 and #101) while frame transport
+   continues to work.
+2. Declare scope and move settings, shortcuts and notification ownership
+   (#103–105). Handle browser forwarding across ports and HTTPS (#99).
+   Move open and transfer effects, detach and stop, presence, upgrades and
+   ports (#106–110) to their owners. With #107 and #109, let the CLI and
+   Desktop list, restart and stop servers (#116). Restart hands unsaved
+   buffers and undo history to the installed version, rejoins the same
+   session hosts and reconnects each window. Check session PIDs and edits
+   across the handoff. Each capability has a tested fallback.
+3. Add opt-in state negotiation and golden transcripts, including mixed
+   versions, malformed batches, resource eviction, view isolation, disconnect
+   and resync. Start with one file and a minimal shell of tabs and controls.
+   In tests run both paths against identical scripted actions and compare text,
+   hit targets, region semantics, clipboard requests and server state.
+4. Extract editor layout, code and prose, ranges and local prediction (#111).
+   Move tabs, tree, split panes, commands, settings, dialogs, tooltips and
+   palette. Add program snapshots, terminal deltas, cursor and image delivery.
+   Verify scrollback, input modes, visible and hidden output, live resize,
+   Unicode widths, selection and browser handoff.
+5. Extract Review and history, comments, tasks and Compass, agents and
+   conversation, document blocks, previews and heavy page resources. Exercise
+   every surface with a state-only client and assert no server grid draws,
+   hidden frame fallback or unrequested file bodies. Until coverage is complete
+   keep the opt-in internal. Give the App harness an in-process server and
+   state client mode. Pass the entire App suite through this mode before
+   step 6 and add a Linux CI job running it.
+6. Require state by default for matching clients in 0.39.0. Any surface
+   still missing on that route blocks release. Update AGENTS.md to make
+   explicit that each client draws its own grid. Run the entire tour in Desktop, pixel and
+   plain terminals with UI review and air, Desktop scenes, old/new peer tests,
+   live Linux SSH and console reconnects. Repeat the measurements with both
+   modes on the same binaries. Test load, latency, capped memory, stale
+   batches and slow readers. Compare release builds against 0.38.3, run Linux
+   suites including Clippy and two macOS verifies. Retain the old peer route
+   for the lifetime of wire major 1. Removing it requires a separate major
+   protocol decision and an upgrade path.

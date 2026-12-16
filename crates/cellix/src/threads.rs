@@ -4848,7 +4848,12 @@ pub fn draw(
                             let x =
                                 crate::measures::emoji_start(emoji, middle, QUICK_SIZE, measure);
                             let x = x.max(f32::from(at));
-                            grid.label_at(x, at, y, emoji, inner, at + TOOL, QUICK_SIZE);
+                            let label = if measure.in_cells() {
+                                crate::emoji::short(emoji)
+                            } else {
+                                emoji
+                            };
+                            grid.label_at(x, at, y, label, inner, at + TOOL, QUICK_SIZE);
                         }
                         Tool::Emoji | Tool::Picture => {
                             let colour = if on_it { theme.text.fg } else { raised_muted };
@@ -4857,7 +4862,7 @@ pub fn draw(
                                 ..inner
                             };
                             let (icon, cells) = if tool == Tool::Emoji {
-                                (Icon::Smile, "☺")
+                                (Icon::Smile, if measure.in_cells() { ":)" } else { "☺" })
                             } else {
                                 (Icon::Picture, "▣")
                             };
@@ -4941,7 +4946,12 @@ pub fn draw(
                         grid.panel(chip, 18, Some(fill), None);
                     }
                     let cell = x.floor() as u16;
-                    grid.label_at(x, cell, y, emoji, inner, right, 100);
+                    let label = if measure.in_cells() {
+                        crate::emoji::short(emoji)
+                    } else {
+                        emoji
+                    };
+                    grid.label_at(x, cell, y, label, inner, right, 100);
                     let name = Style {
                         fg: if index == 0 || pointed {
                             theme.text.fg
@@ -4968,6 +4978,10 @@ pub fn draw(
                     .and_then(|(tool, _)| tool_hint(tool));
                 // What the keys do now: with Vim's, Esc goes to Normal before it cancels.
                 let usual = match shown_draft.and_then(|d| d.text.mode_word()) {
+                    Some("INSERT") if measure.in_cells() => {
+                        "Enter sends. Shift+Enter newline. Esc Normal."
+                    }
+                    None if measure.in_cells() => "Enter sends. Shift+Enter newline. Esc cancels.",
                     Some("INSERT") => "Enter sends. Shift+Enter starts a new line. Esc for Normal.",
                     Some("NORMAL") => "Enter sends. i to type. Esc cancels.",
                     Some("VISUAL") => "d deletes what's selected, y copies it. Esc ends it.",

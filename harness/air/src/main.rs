@@ -194,10 +194,15 @@ fn main() -> ExitCode {
     let mut known = 0;
     let mut better = 0;
     for file in &files {
-        let scene = file
+        let mut scene = file
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // The same scene can be taken twice, once on each terminal tier.
+        // Cell captures have a font coverage report even when it is empty.
+        if file.with_extension("glyphs").is_file() {
+            scene.insert_str(0, "cells-");
+        }
         let image = match read_png(file) {
             Ok(image) => image,
             Err(e) => {

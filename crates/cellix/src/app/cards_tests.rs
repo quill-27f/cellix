@@ -221,7 +221,10 @@ fn only_the_lit_card_has_the_accent_and_a_suggestion_has_the_cards_ground() {
             }
         }
         assert_eq!(app.lit_thread, Some(mine), "the comment's card is lit");
-        let grid = painted(&mut app);
+        // Compare with the palette that produced this frame. Returning
+        // to cells changes a light popup's background.
+        airy(&mut app);
+        let grid = screen(&app);
         let theme = app.view.theme;
         let found = cards(&app, &grid);
         let offered: Vec<_> = found.iter().filter(|card| card.3).collect();
@@ -319,7 +322,10 @@ fn reject_and_accept_by_a_suggestion_have_no_shadow_between_them() {
         }
         let (x, y) = on_page(&app, &screen(&app), "added");
         click(&mut app, x + 2, y);
-        let grid = painted(&mut app);
+        // Compare with the palette that produced this frame. Returning
+        // to cells changes a light popup's background.
+        airy(&mut app);
+        let grid = screen(&app);
         let words_at = |name: &str| {
             grid.paint.iter().find_map(|p| match p {
                 Paint::Text { x, y, text, .. } if text == name => Some((*x, *y)),

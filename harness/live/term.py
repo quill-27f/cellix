@@ -347,6 +347,11 @@ def main():
 
     set_size(COLS, ROWS)
     screen = Screen()
+    # Pixel scenes consume Kitty messages. A plain console receives ANSI
+    # instead. Replay that stream with its actual attributes and cursor.
+    console = os.environ.get("CELLIX_TOUR_CONSOLE") if os.environ.get("CELLIX_TIER") == "cells" else None
+    stream = bytearray()
+    cols, screen_rows = COLS, ROWS
     mouse = screen.mouse
     alive = [True]
     received = [0]
@@ -375,6 +380,8 @@ def main():
                     text = re.sub(rb"\x1b[\[_\]][^\x1b]*(\x1b\\\\)?", b"", data)
                     print(text.decode("utf8", "replace")[-600:], flush=True)
                 received[0] += len(data)
+                if console:
+                    stream.extend(data)
                 screen.feed(data)
             for reply in screen.replies:
                 os.write(master, reply.encode())
@@ -399,6 +406,10 @@ def main():
                     at = line.find(words, at + 1)
             if hits:
                 col, row = hits[which]
+                # Fine clicks reach into a painted button. A console has
+                # only the row containing its label, including its top edge.
+                if console:
+                    down = int((down + 0.5) // 1)
                 return [col + right, row + down]
             if time.time() > deadline or not TEXT:
                 missed.append("never showed " + repr(words))
@@ -422,6 +433,7 @@ def main():
         return out
 
     def run(step):
+        nonlocal cols, screen_rows
         step = placed(step)
         if step is None:
             return
@@ -529,7 +541,10 @@ def main():
             # it took more than the 0.4 s pumped, and an "until" for words already on the
             # screen passed on the old frame: a shot then had the old size, and "bytes" none.
             frames = screen.frames
-            set_size(step[1], step[2])
+            cols, screen_rows = step[1], step[2]
+            # CellBackend invalidates the screen on resize.
+            stream.clear()
+            set_size(cols, screen_rows)
             sent = time.time()
             while screen.frames == frames and time.time() - sent < 10 and alive[0]:
                 pump(0.02)
@@ -544,7 +559,22 @@ def main():
                 pump(0.02)
                 if received[0] + screen.filed - before > 256:
                     quiet = time.time()
-            png(step[1], *screen.picture())
+            if console:
+                w, h = cols * CW, screen_rows * CH
+                rendered = subprocess.run([console, *map(str, (cols, screen_rows, CW, CH, *BG))],
+                                          input=stream, capture_output=True, check=True)
+                if len(rendered.stdout) != w * h * 3:
+                    raise RuntimeError("incomplete cell picture")
+                # Keep the same margins and geometry as a pixel scene.
+                margin = BG * PAD_X
+                ends = BG * ((w + PAD_X * 2) * PAD_Y)
+                lines_rgb = [margin + rendered.stdout[i:i+w*3] + margin
+                             for i in range(0, len(rendered.stdout), w*3)]
+                png(step[1], w + 2 * PAD_X, h + 2 * PAD_Y, ends + b"".join(lines_rgb) + ends)
+                with open(os.path.splitext(step[1])[0] + ".glyphs", "wb") as missing:
+                    missing.write(rendered.stderr)
+            else:
+                png(step[1], *screen.picture())
             if TEXT:
                 with open(os.path.splitext(step[1])[0] + ".txt", "w", encoding="utf8") as f:
                     f.write(said())
@@ -597,7 +627,8 @@ def main():
 
     # A cold start can take seconds, so wait for a real frame rather than guessing.
     deadline = time.time() + 20
-    while not screen.placements and alive[0] and time.time() < deadline:
+    # CellBackend finishes an ANSI synchronized update without any Kitty placements.
+    while not (screen.frames if console else screen.placements) and alive[0] and time.time() < deadline:
         pump(0.05)
     pump(0.4)
     # And with the screen told as text, until it has said its first frame.
@@ -610,6 +641,14 @@ def main():
         run(step)
         if missed:
             shown = " / ".join(line.strip() for line in said().splitlines() if line.strip())
+            # Keep the whole last screen when a tour step missed. The
+            # first 400 characters rarely include a dialog or status line.
+            if console:
+                for shot in script:
+                    if shot[0] == "shot":
+                        with open(os.path.splitext(shot[1])[0] + ".miss", "w", encoding="utf8") as f:
+                            f.write(said())
+                        break
             print(f"{missed[0]}; the screen says: {shown[:400]}", flush=True)
             break
     expect_exit = script and script[-1][0] == "exit" and not missed

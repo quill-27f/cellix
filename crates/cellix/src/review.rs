@@ -1550,8 +1550,7 @@ impl Review {
         // the accent line under the tab in front that says which it is. The line is drawn
         // after the title, under its own width and its ×, not the whole strip.
         grid.fill(Rect::new(body.x, body.y, body.w, 1), theme.tab);
-        // In cells, where no line is painted, the title's own cells are underlined, as a
-        // tab's are.
+        // Match a file tab's emphasis without underlining the title's spaces.
         let in_cells = self
             .measure
             .as_ref()
@@ -1561,13 +1560,15 @@ impl Review {
         let strong = Style {
             bold: true,
             fg: theme.heading,
-            underline: in_cells,
             ..theme.tab
         };
-        let dim = Style {
-            fg: theme.status.fg,
-            underline: in_cells,
-            ..theme.tab
+        let dim = if in_cells {
+            cellix_components::console::selected(theme.tab, theme.accent)
+        } else {
+            Style {
+                fg: theme.status.fg,
+                ..theme.tab
+            }
         };
         let Some(file) = self
             .current_path()

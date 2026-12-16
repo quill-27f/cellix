@@ -86,7 +86,7 @@ fn no_colours(text: &str) -> String {
     out
 }
 
-fn output_of(value: &Value) -> Option<Output> {
+fn output_of(value: &Value, pictures: bool) -> Option<Output> {
     match value.get("output_type")?.as_str()? {
         "stream" => Some(Output::Text(joined(value.get("text")))),
         "error" => {
@@ -102,6 +102,14 @@ fn output_of(value: &Value) -> Option<Output> {
                 .iter()
                 .find_map(|kind| data.get(*kind));
             if let Some(picture) = picture {
+                if !pictures {
+                    let text = joined(data.get("text/plain"));
+                    return Some(Output::Text(if text.trim().is_empty() {
+                        "[Image]".into()
+                    } else {
+                        text
+                    }));
+                }
                 let text: String = joined(Some(picture)).split_whitespace().collect();
                 let bytes = base64::engine::general_purpose::STANDARD.decode(text);
                 return bytes.ok().map(Output::Image);
@@ -202,6 +210,12 @@ impl Notebook {
 
     /// What a cell printed and drew when it last ran.
     pub fn outputs(&self, cell: usize) -> Vec<Output> {
+        self.outputs_for(cell, true)
+    }
+
+    /// Use the kernel's text alternative on consoles. Avoid decoding
+    /// the picture entirely when this client cannot display it.
+    pub fn outputs_for(&self, cell: usize, pictures: bool) -> Vec<Output> {
         let cell = self.cells().get(cell);
         let outputs = cell
             .and_then(|c| c.get("outputs"))
@@ -209,7 +223,7 @@ impl Notebook {
         outputs
             .into_iter()
             .flatten()
-            .filter_map(output_of)
+            .filter_map(|value| output_of(value, pictures))
             .collect()
     }
 
@@ -321,6 +335,10 @@ mod tests {
         assert_eq!(outputs[0], Output::Text("loss 0.5\nloss 0.2\n".to_string()));
         assert_eq!(outputs[1], Output::Text("42".to_string()));
         assert!(matches!(outputs[2], Output::Image(_)));
+        assert_eq!(
+            notebook.outputs_for(1, false)[2],
+            Output::Text("<Figure>".into())
+        );
         assert_eq!(outputs[3], Output::Error("Boom\nline 2".to_string()));
         assert_eq!(notebook.count(1), Some(3));
     }

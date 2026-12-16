@@ -345,6 +345,13 @@ pub fn fallback(icon: Icon) -> &'static str {
         Icon::Quote => "▌",
         Icon::Sigma => "Σ",
         Icon::Table => "▦",
+        Icon::Diagram => "D",
+        Icon::Track => "T",
+        Icon::PlayAll => "A",
+        Icon::Stop => "X",
+        Icon::Restart => "R",
+        Icon::AddCell => "+",
+        Icon::AddText => "T",
         Icon::Layout => "▥",
         Icon::Picture => "▣",
         Icon::Rule => "─",
@@ -395,6 +402,8 @@ pub fn fallback(icon: Icon) -> &'static str {
         Icon::Agents => "◎",
         Icon::Panel => "▭",
         Icon::Bell => "◬",
+        Icon::Settings => "⚙",
+        Icon::Layers => "#",
         Icon::Question => "?",
         Icon::CircleCheck | Icon::Check => "✓",
         Icon::CircleX => "✗",
@@ -522,6 +531,65 @@ pub fn draw_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_console_controls_fit_the_unpatched_mono_font() {
+        use cellix_render::{Cell, spinner};
+        let font = ttf_parser::Face::parse(
+            include_bytes!("../../cellix-render/fonts/JetBrainsMonoVariable.ttf"),
+            0,
+        )
+        .unwrap();
+        let check = |mark: &str| {
+            let cell = Cell {
+                symbol: mark.into(),
+                style: Style {
+                    painted: true,
+                    ..Style::default()
+                },
+            };
+            let shown = cellix_components::console::symbol(&cell);
+            assert!(
+                shown.chars().all(|c| font.glyph_index(c).is_some()),
+                "missing console control {mark} rendered as {shown}"
+            );
+        };
+        for button in BUTTONS.iter().chain(NOTEBOOK_BUTTONS.iter()) {
+            match button.face {
+                Face::Icon(icon) => {
+                    let mark = fallback(icon);
+                    assert_ne!(mark, "?", "missing toolbar mark for {icon:?}");
+                    check(mark);
+                }
+                Face::Mark { text, .. } => check(text),
+            }
+        }
+        for mark in ["◐", "☐", "☑", "↳", "▤", "↻"] {
+            check(mark);
+        }
+        for mark in spinner::FRAMES {
+            check(mark);
+        }
+        for icon in [
+            Icon::AgentClaude,
+            Icon::AgentCodex,
+            Icon::AgentGemini,
+            Icon::Log,
+            Icon::Maximize,
+            Icon::Minimize,
+            Icon::ShowPane,
+            Icon::HidePane,
+            Icon::Close,
+            Icon::HidePanel,
+            Icon::Globe,
+            Icon::Copy,
+            Icon::Bell,
+            Icon::Check,
+            Icon::CircleX,
+        ] {
+            check(fallback(icon));
+        }
+    }
 
     #[test]
     fn a_notebooks_groups_are_divided_where_they_start() {

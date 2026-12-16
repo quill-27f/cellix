@@ -49,7 +49,7 @@ const REVIEW_GAP: f32 = 1.0;
 /// past the roles' own marks, pointed nowhere in particular.
 const STEPS: [&str; 3] = [
     "Pick an agent under Start. It runs here.",
-    "Click a file on the left. It opens beside the agent.",
+    "Click a file on the left to open it here.",
     "Ask in the agent, or comment on what you select.",
 ];
 /// The same, docked beside a chat with the file above: two lines, and no explorer to
@@ -248,7 +248,7 @@ pub struct Harness {
 /// What the row with no harness approved says, what its end says, and what's under it.
 pub const SET_UP_HARNESS: &str = "Set up a harness";
 const NO_HARNESS: &str = "none yet";
-const HARNESS_NOTE: &str = "How the agents work here, and what counts as done";
+const HARNESS_NOTE: &str = "How the agents work here and finish tasks";
 /// The button at the end of an approved harness's row.
 pub const MANAGE: &str = "Manage";
 
@@ -302,8 +302,29 @@ impl Urgency {
 
 /// A two-row item's second row, quiet and small, from `x` to the trailing words' edge
 /// `right`, drawn up toward its first row where there are pixels.
-fn note_row(grid: &mut Grid, (x, right): (u16, u16), y: u16, note: &str, style: Style) {
+fn note_row(
+    grid: &mut Grid,
+    (x, right): (u16, u16),
+    y: u16,
+    note: &str,
+    style: Style,
+    measure: &dyn Measure,
+) {
     let from = grid.painted_so_far();
+    let fitted;
+    let note = if measure.in_cells() {
+        let compact = match note {
+            HARNESS_NOTE => "How the agents work here",
+            OWN_WORKTREE_NOTE => "Merge its branch after review",
+            other => other,
+        };
+        fitted = crate::agent_task::fit(compact, f32::from(right.saturating_sub(x)), |text| {
+            measure.width(text, Font::default())
+        });
+        &*fitted
+    } else {
+        note
+    };
     grid.label_at(x as f32, x, y, note, style, right, DETAIL_SIZE);
     grid.lift_since(from, NOTE_LIFT);
 }
@@ -1111,7 +1132,16 @@ impl Agents {
                     let at = side + 2;
                     grid.label_at(side as f32, side, y, &number, dim, at, DETAIL_SIZE);
                     let right = area.right();
-                    grid.label_at(at as f32, at, y, STEPS[index], dim, right, DETAIL_SIZE);
+                    let steps = if measure.in_cells() {
+                        [
+                            "Pick an agent under Start.",
+                            "Click a file on the left.",
+                            "Ask or comment on selected text.",
+                        ]
+                    } else {
+                        STEPS
+                    };
+                    grid.label_at(at as f32, at, y, steps[index], dim, right, DETAIL_SIZE);
                 }
                 Line::Group(urgency, count) => {
                     // Small, bold and quiet, as a section's heading is in every panel, with
@@ -1265,6 +1295,11 @@ impl Agents {
                     let wide = measure.width(COPY, font).ceil() as u16;
                     let stop = right.saturating_sub(wide + 2).max(side + 3);
                     let room = f32::from(stop - side);
+                    let words = if measure.in_cells() && room < 39.0 {
+                        "No agents found on PATH".into()
+                    } else {
+                        words
+                    };
                     let words = fit(&words, room, measure, Font::default());
                     grid.label(side, y, &words, dim, stop);
                     grid.label_right_at(end, right, y, COPY, dim, DETAIL_SIZE);
@@ -1300,7 +1335,7 @@ impl Agents {
                         .into_iter()
                         .find(|words| measure.width(words, font) <= room)
                         .unwrap_or("Agents may be missing");
-                        note_row(grid, (side, right), y + 1, words, dim);
+                        note_row(grid, (side, right), y + 1, words, dim, measure);
                     } else {
                         let all = crate::shell_path::NOTE;
                         grid.label_at(side as f32, side, y, all, note, right, DETAIL_SIZE);
@@ -1369,6 +1404,16 @@ impl Agents {
                     let rule = Bounds::cells(side as f32, y as f32 + 0.5, across, 0.0);
                     grid.hairline(rule, theme.border);
                 }
+            }
+            // The pixel panel is behind the labels. On a console their
+            // backgrounds are opaque, so change the sidebar ground last.
+            if hovered && measure.in_cells() && self.hit(area, y, scrolled, agents).is_some() {
+                grid.set_style(row, |mut style| {
+                    if style.bg == theme.sidebar.bg {
+                        style.bg = theme.row_hover;
+                    }
+                    style
+                });
             }
             y += rows;
         }
@@ -1451,7 +1496,7 @@ impl Agents {
         grid.label_right_at(end, right, y, place, lives, DETAIL_SIZE);
         if rows > 1 {
             let note = self.role_note(index);
-            note_row(grid, (side + 2, right), y + 1, &note, dim);
+            note_row(grid, (side + 2, right), y + 1, &note, dim, measure);
         }
     }
 
@@ -1499,7 +1544,14 @@ impl Agents {
         }
         grid.label(side + 2, y, OWN_WORKTREE, theme.sidebar, right);
         if rows > 1 {
-            note_row(grid, (side + 2, right), y + 1, OWN_WORKTREE_NOTE, dim);
+            note_row(
+                grid,
+                (side + 2, right),
+                y + 1,
+                OWN_WORKTREE_NOTE,
+                dim,
+                measure,
+            );
         }
     }
 
@@ -1538,7 +1590,7 @@ impl Agents {
                 let stop = right.saturating_sub(wide + 1).max(side + 3);
                 grid.label(side + 2, y, SET_UP_HARNESS, theme.sidebar, stop);
                 grid.label_right_at(end, right, y, NO_HARNESS, dim, DETAIL_SIZE);
-                return self.harness_note_row(grid, area, (y, rows), HARNESS_NOTE, dim);
+                return self.harness_note_row(grid, area, (y, rows), HARNESS_NOTE, dim, measure);
             }
             Some(harness) => (
                 workflow_words(harness.workflow.as_deref()),
@@ -1583,7 +1635,7 @@ impl Agents {
         grid.label_right_at(state_end as f32, state_end, y, state, dim, DETAIL_SIZE);
         let stop = state_end.saturating_sub(state_wide + 1).max(side + 3);
         grid.label(side + 2, y, &title, theme.sidebar, stop);
-        self.harness_note_row(grid, area, (y, rows), &note, dim);
+        self.harness_note_row(grid, area, (y, rows), &note, dim, measure);
     }
 
     /// The harness row's second line, quiet, under its words.
@@ -1594,10 +1646,11 @@ impl Agents {
         (y, rows): (u16, u16),
         note: &str,
         dim: Style,
+        measure: &dyn Measure,
     ) {
         if rows > 1 {
             let right = area.right().saturating_sub(2);
-            note_row(grid, (area.x + 4, right), y + 1, note, dim);
+            note_row(grid, (area.x + 4, right), y + 1, note, dim, measure);
         }
     }
 
@@ -2108,6 +2161,30 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
         );
         assert_eq!(tab_name("Kiro"), "Kiro CLI");
         assert_eq!(display_name("kiro-cli"), "Kiro CLI");
+    }
+
+    #[test]
+    fn plain_console_agents_highlight_the_pointed_row() {
+        let agents = Agents {
+            installed: vec![Offered::built_in("Codex", "codex")],
+            ..Agents::default()
+        };
+        let area = Rect::new(0, 0, 40, 36);
+        let theme = Theme::default();
+        let mut grid = Grid::new(area.w, area.h, theme.sidebar);
+        let y = (0..area.h)
+            .find(|y| matches!(agents.hit(area, *y, 0, &[]), Some(Hit::Start(_))))
+            .unwrap();
+        agents.draw(
+            &mut grid,
+            area,
+            (0, &[], 0.0),
+            Some((4, y)),
+            (&cellix_render::CellMeasure, &theme),
+        );
+        assert!(grid.row_text(y).contains("Codex"));
+        assert_eq!(grid.cell(4, y).style.bg, theme.row_hover);
+        assert_eq!(grid.cell(4, y - 1).style.bg, theme.sidebar.bg);
     }
 
     #[test]

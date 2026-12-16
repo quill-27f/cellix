@@ -2567,12 +2567,7 @@ fn role_row(
     // Crowded but wide enough: the choices stay beside the name, its work goes under it.
     if crowded && !narrow && x + 2 + ROLE_NAME < right.saturating_sub(choice_width) {
         pen.choices((right - choice_width, r), &options, right);
-        pen.words(
-            (x + 2, r + 1),
-            &work,
-            (second, false, NOTE),
-            right.saturating_sub(choice_width + 1),
-        );
+        pen.words((x + 2, r + 1), &work, (second, false, NOTE), right);
         return r + 2;
     }
     if narrow || crowded {
@@ -3099,7 +3094,7 @@ fn now_card(
         );
         if let Some(aside) = &aside {
             let cell =
-                (value + title.chars().count() as u16 + 1).min(end.saturating_sub(aside_room));
+                (value + title.chars().count() as u16 + 1).min(end.saturating_sub(aside_room - 1));
             pen.say((ink + 0.8, cell), r, aside, (quiet, false, NOTE), end);
         }
         r += 1;
@@ -3142,7 +3137,7 @@ fn now_card(
                 end.saturating_sub(aside_room),
             );
             let cell =
-                (value + title.chars().count() as u16 + 1).min(end.saturating_sub(aside_room));
+                (value + title.chars().count() as u16 + 1).min(end.saturating_sub(aside_room - 1));
             pen.say((ink + 0.8, cell), r, &aside, (quiet, false, NOTE), end);
         }
         None => {

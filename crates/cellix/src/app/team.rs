@@ -375,15 +375,24 @@ impl App {
         let quoted = match &start.task {
             Some(task) => {
                 let task = task.split_whitespace().collect::<Vec<_>>().join(" ");
-                cut_to(
-                    &format!("as {}: \"{task}\"", start.name),
-                    room,
-                    &*self.view.measure,
-                )
+                format!("as {}: \"{task}\"", start.name)
             }
             None => format!("as {}", start.name),
         };
-        lines.push((quoted, true));
+        // Keep the filename visible on an ordinary task. Leave room for
+        // the cost and buttons even when an agent sends a whole prompt.
+        let limit = self.view.size.1.saturating_sub(12).clamp(1, 5) as usize;
+        let quote = threads::wrap(&quoted, room, &*self.view.measure);
+        for (i, line) in quote.iter().take(limit).enumerate() {
+            if i + 1 == limit && quote.len() > limit {
+                lines.push((
+                    cut_to(&quote[i..=i + 1].join(" "), room, &*self.view.measure),
+                    true,
+                ));
+            } else {
+                lines.push((line.clone(), true));
+            }
+        }
         let cost = if start.agent() {
             "It runs as you do, in this folder, and costs its own tokens."
         } else {
@@ -781,6 +790,25 @@ mod tests {
             *app.message.borrow(),
             "Claude Code started reviewer (Codex) · Review the queue"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn plain_console_consent_shows_the_file_before_asking_to_start() {
+        let (dir, mut app, fake) = project();
+        let caller = lead(&mut app, &fake);
+        app.handle(Event::Resize(100, 40));
+        let task = "Review the changes in src/queue.rs. Leave each finding with cellix suggest.";
+        let request = run(dir.path(), "reviewer", "codex", Some(task));
+        let _pending = call(&mut app, &caller, request);
+        let text = screen(&app).text();
+        for words in ["src/queue.rs", "suggest.\"", "[Deny]", "[Allow]"] {
+            assert!(
+                text.contains(words),
+                "{words} missing on the consent card:\n{text}"
+            );
+        }
+        app.answer_consent("Deny");
     }
 
     #[test]

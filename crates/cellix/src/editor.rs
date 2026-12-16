@@ -5792,7 +5792,9 @@ impl Editor {
                 // Just before the page's margin, where its marks stand, so a number keeps
                 // near its words in a wide pane; set right, in the page's own words a
                 // little smaller than its text, as VS Code numbers in the editor's font.
-                let column = area.x + self.page_margin(area) - PAGE_MARGIN - numbers;
+                // A code or formula block may have borrowed the reading
+                // margin. Number it before its actual left edge as well.
+                let column = left - PAGE_MARGIN - numbers;
                 let number = (row.line + 1).to_string();
                 let cells = number.chars().count() as u16;
                 let font = cellix_render::Font {
@@ -6096,7 +6098,9 @@ impl Editor {
                 bold: g.font.bold,
                 italic: g.font.italic,
                 underline: g.underline || flagged(g.at),
-                painted: proportional,
+                painted: proportional
+                    || matches!(g.tone, Tone::Check(_))
+                    || (g.at.is_none() && g.ch == '↳'),
             };
             let x = left + (g.x - moved) as u16;
             let end = page_end - u16::from(cut);

@@ -369,6 +369,18 @@ A session out of sight is taken in at those wakes, or sooner once it has half fi
 console's input isn't a descriptor to wait on beside a pipe, so the loop there still looks at
 the sessions every 8 ms while they're lively and 40 ms after.
 
+### Plain consoles
+
+A cell terminal supplies its own font and line height. The selected tab uses bold accent
+text so that the terminal leaves the padding blank. A button carries its fill in its
+cells. The side pane spells out its actions when there is room and uses short marks
+in a split. Actions share their measured spans with the mouse and tooltips.
+
+Console controls use a basic monospaced repertoire. Text in files and terminal programs
+keeps its original characters. The console tour captures the actual ANSI output through
+a terminal emulator and checks character coverage against an unpatched monospaced font.
+Each cell picture has a font coverage report and its own spacing baseline.
+
 ### No GPU renderer
 
 Output would have to be read back to the CPU before it could be sent to the terminal, one
@@ -5214,6 +5226,7 @@ up with an agent.
 |---|---|
 | `cellix-core` | Buffers, undo, workspace, commands |
 | `cellix-input` | Simple, Vim and Neovim modes |
+| `cellix-components` | Shared client components, starting with console controls |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
 | `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; see `docs/plans/server-client.md` §4 |

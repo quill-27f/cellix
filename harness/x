@@ -105,7 +105,8 @@ case $task in
   snapshot) guard snapshot cargo run -q -p cellix --example snapshot -- "$@" ;;
   tour)
     out=${1:-target/tour}
-    guard build cargo build -q -p cellix || exit 1
+    guard build cargo build -q -p cellix --bin cellix --example console || exit 1
+    export CELLIX_TOUR_CONSOLE="$root/target/debug/examples/console"
     # The whole tour takes longer than one guarded job may run, so split it into smaller jobs.
     # TOUR_ONLY=a,b retakes just those scenes, in one.
     if [ -n "${TOUR_ONLY:-}" ]; then

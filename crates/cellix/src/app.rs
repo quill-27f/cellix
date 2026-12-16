@@ -2539,7 +2539,11 @@ impl App {
             review.measure = Some(measure.clone());
         }
         self.dock.measure = Some(measure.clone());
+        let changed_tier = self.view.measure.in_cells() != measure.in_cells();
         self.view.measure = measure;
+        if changed_tier {
+            self.adapt_popup();
+        }
     }
 
     pub(crate) fn use_desktop(&mut self, theme: String) {
@@ -2567,6 +2571,21 @@ impl App {
         if chosen.is_none() || chosen == Some("auto") {
             let name = if light == Some(true) { "light" } else { "dark" };
             self.view.theme = Theme::named(Some(name));
+        }
+        self.adapt_popup();
+    }
+
+    /// Keep the window's current theme when the terminal switches
+    /// tiers. Only a white menu over a white sheet needs another ground
+    /// on a console, where it has no shadow or outline.
+    fn adapt_popup(&mut self) {
+        let theme = &mut self.view.theme;
+        if theme.is_light() {
+            theme.popup = if self.view.measure.in_cells() {
+                crate::theme::mix(theme.text.bg, theme.accent, 0.13)
+            } else {
+                theme.text.bg
+            };
         }
     }
 
@@ -5772,7 +5791,16 @@ impl App {
         // room for the first tab and its controls even after a manual split.
         let tail = PANE_CLOSE + ACTION_MARGIN + ACTION_END;
         let roomy = [4; PANE_ACTIONS.len()];
-        let spans = if !self.view.measure.in_cells()
+        let words = cellix_components::console::ACTION_SPANS;
+        // Preserve the name of the tab in front and room to scroll
+        // between files before spending extra columns on words.
+        let spans = if self.view.measure.in_cells()
+            && self.view.size.0 >= 160
+            && self.view.size.0.saturating_sub(least)
+                >= words.iter().sum::<u16>() + tail + PANE_TABS_ROOM + ACTION_WIDTH
+        {
+            words
+        } else if !self.view.measure.in_cells()
             && self.view.size.0 >= 160
             && self.view.size.0.saturating_sub(least) >= roomy.iter().sum::<u16>() + tail + 16
         {
@@ -6045,7 +6073,11 @@ impl App {
             } else {
                 theme.activity.fg
             };
-            toolbar::draw_icon(grid, (icon, ACTION_ICON), cell, color, ground);
+            if self.view.measure.in_cells() {
+                cellix_components::console::draw_action(grid, icon, cell, color, ground, on);
+            } else {
+                toolbar::draw_icon(grid, (icon, ACTION_ICON), cell, color, ground);
+            }
         }
     }
 
@@ -8272,12 +8304,17 @@ impl App {
             theme.popup
         };
         let rest = if main { theme.button } else { theme.popup };
+        let fill = match (on_it, main) {
+            (false, _) => rest,
+            (true, true) => theme.quiet_button(theme.button),
+            (true, false) => theme.popup_hover,
+        };
         let style = Style {
             fg: words,
-            bold: false,
+            bold: self.view.measure.in_cells() && on_it,
             painted: !self.view.measure.in_cells(),
             bg: if self.view.measure.in_cells() {
-                rest
+                fill
             } else {
                 ground
             },
@@ -8286,11 +8323,6 @@ impl App {
         if self.view.measure.in_cells() {
             grid.fill(chip, style);
         } else {
-            let fill = match (on_it, main) {
-                (false, _) => rest,
-                (true, true) => theme.quiet_button(theme.button),
-                (true, false) => theme.popup_hover,
-            };
             let edge = if main { fill } else { theme.popup_border };
             let bounds = Bounds::cells(
                 chip.x as f32 + SIDE + along,
@@ -13678,6 +13710,9 @@ impl App {
         self.closing_workspace = false;
         let folder = crate::hold::folder_of(self.workspace.root());
         if let Some(first) = self.recover_stopped(&folder) {
+            // A monitor can see EOF while the last window is away. Its
+            // "tab closed" status is stale once the tab comes back.
+            self.message.borrow_mut().clear();
             self.dock.active = Some(first);
             self.dock.open = true;
             self.dock.front = Front::Session;
@@ -14393,7 +14428,12 @@ impl App {
     fn stopped_detail(&self, detail: &str, width: u16) -> Vec<String> {
         let room = f32::from(width.saturating_sub(4));
         let mut lines = self.wrap(detail, room);
-        lines.truncate(STOPPED_DETAIL_LINES);
+        // A terminal cell takes more room than a proportional letter.
+        // Leave the last line of the setup instructions on the card.
+        let available = self
+            .dock_screen()
+            .map_or(0, |s| s.h.saturating_sub(STOPPED_CARD_ROWS + 3));
+        lines.truncate(STOPPED_DETAIL_LINES.max(usize::from(available)));
         lines
     }
 
@@ -17981,7 +18021,12 @@ impl App {
             return;
         };
         let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
-        self.view.overlay = Overlay::Emoji(crate::emoji::Picker::new(at, screen, &first));
+        let picker = crate::emoji::Picker::new(at, screen, &first);
+        self.view.overlay = Overlay::Emoji(if self.view.measure.in_cells() {
+            picker.named()
+        } else {
+            picker
+        });
     }
 
     /// A press on words a comment is about lights that comment in the Comments pane and
@@ -23137,13 +23182,13 @@ impl App {
         self.view.smooth_change.take()
     }
 
-    /// The tab in front's own style. Tabs stand on their sheet, so it isn't a colour that
-    /// says which is in front but the accent's line under it; where there's no paint for
-    /// that, its cells are underlined.
+    /// Graphical tabs have an accent line. A console uses bold accent text.
     fn front_tab(&self) -> Style {
-        Style {
-            underline: self.view.measure.in_cells(),
-            ..self.view.theme.tab_active
+        let active = self.view.theme.tab_active;
+        if self.view.measure.in_cells() {
+            cellix_components::console::selected(active, self.view.theme.accent)
+        } else {
+            active
         }
     }
 
@@ -24041,7 +24086,7 @@ impl App {
     }
 
     pub fn draw(&self, grid: &mut Grid) {
-        self.draw_all(grid);
+        grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
         self.finish_caret(grid);
     }
 
@@ -24394,7 +24439,18 @@ impl App {
             let room = end - left - wide("");
             let wrap =
                 |text: &str| wrap_tip(text, room, |text| self.view.measure.width(text, font));
-            let said: Vec<String> = whole.iter().chain(&context).map(|t| wrap(t)).collect();
+            let mut said: Vec<String> = whole.iter().map(|t| wrap(t)).collect();
+            if let Some(context) = context {
+                if self.view.measure.in_cells() {
+                    said.extend(
+                        context
+                            .split(" · ")
+                            .map(|part| wrap(&crate::install::capitalized(part))),
+                    );
+                } else {
+                    said.push(wrap(&context));
+                }
+            }
             Some((said.join("\n"), left))
         });
         // A to-do's row, cut short in a narrow sidebar: its whole title, its id and who owns
@@ -24784,7 +24840,11 @@ impl App {
                 ..theme.bar
             };
             let (x, y) = (left as u16 + 1, text_top.round() as u16);
-            grid.put_str(x, y, name, style, self.view.size.0);
+            // Cover the whole line of the tooltip. Otherwise a terminal
+            // prompt or the word below runs into the start of its label.
+            let row = Rect::new(x - 1, y, wide.ceil() as u16, 1);
+            grid.fill(row, style);
+            grid.put_str(x, y, name, style, row.right());
             return;
         }
         let end = left + wide;
@@ -25983,7 +26043,16 @@ impl App {
             let inside = Rect::new(cell.x + 1, cell.y, cell.w.saturating_sub(2), 1);
             grid.fill(inside, style);
             let mark = if shown { "◧" } else { "◫" };
-            grid.put_str(cell.x + 1, cell.y, mark, style, cell.right());
+            grid.put_str(
+                cell.x + 1,
+                cell.y,
+                mark,
+                Style {
+                    painted: true,
+                    ..style
+                },
+                cell.right(),
+            );
         }
     }
 
@@ -28279,15 +28348,16 @@ impl App {
             fg: theme.gutter.fg,
             ..theme.text
         };
-        grid.label_at(
-            x as f32,
-            x,
-            y + 2,
-            &self.welcome_lead(),
-            quiet,
-            main.right(),
-            95,
-        );
+        let mut lead = self.welcome_lead();
+        if self.view.measure.in_cells() {
+            let room = main.right().saturating_sub(x + 1);
+            lead = wrap_tip(&lead, f32::from(room), |text| {
+                self.view.measure.width(text, Font::default())
+            });
+        }
+        for (row, line) in (y + 2..y + WELCOME_LEAD_ROWS).zip(lead.lines()) {
+            grid.label_at(x as f32, x, row, line, quiet, main.right(), 95);
+        }
         let heading = Style {
             fg: theme.gutter.fg,
             bold: true,
@@ -28526,7 +28596,7 @@ impl App {
             } else {
                 format!(
                     "PDF   Page {} of {}",
-                    view.page_in_view(),
+                    view.page_shown(self.view.measure.in_cells()) + 1,
                     view.page_count()
                 )
             }];
@@ -30339,9 +30409,9 @@ impl App {
             left,
             below,
             if crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1) {
-                "Cellix speaks the Agent Client Protocol to it, in a tab of its own."
+                "Cellix speaks the Agent Client Protocol to it in its own tab."
             } else {
-                "Its marks, hooks and how a session resumes come from this agent."
+                "This agent sets its marks, hooks and how a session resumes."
             },
             dim,
             right,
@@ -32108,29 +32178,31 @@ mod tests {
         app.follow_terminal_theme(Some(true));
         // Latte's own background, which the tour's light terminal has.
         app.match_terminal_background(Some((0xEF, 0xF1, 0xF5)));
-        let white = app.view.theme.popup;
-        assert_eq!(
-            (app.view.theme.text.bg, app.view.theme.input),
-            (white, white)
-        );
+        let white = app.view.theme.text.bg;
+        assert_eq!(white, app.view.theme.input);
+        let popup = app.view.theme.popup;
+        assert_ne!(popup, white, "console menus need a visible edge");
         app.run(Command::QuickOpen);
 
-        // In cells: the field's band is darker than the panel, by enough to see, and the
+        // In cells the white field stands out against the tinted panel, and the
         // hint is whole.
         let grid = screen(&app);
         let area = Palette::area(grid.area());
         let band = grid.cell(area.x + 2, area.y).style.bg;
         assert_eq!(band, app.view.theme.popup_input());
         let light = |c: cellix_render::Rgb| u16::from(c.0) + u16::from(c.1) + u16::from(c.2);
-        assert!(light(white) >= light(band) + 36, "{band:?} in {white:?}");
+        assert!(light(band) >= light(popup) + 36, "{band:?} in {popup:?}");
         let field: String = (area.x..area.right())
             .map(|x| grid.cell(x, area.y).symbol.as_str())
             .collect();
         let hint = "Search files, :line, @ symbols, # all symbols, > commands";
         assert!(field.contains(hint), "{field}");
 
-        // Painted: the box is filled with the same.
+        // Painted, the panel returns to white and its box is darker.
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        assert_eq!(app.view.theme.popup, white);
+        let band = app.view.theme.popup_input();
+        assert!(light(white) >= light(band) + 36, "{band:?} in {white:?}");
         let grid = screen(&app);
         let fill = grid.paint.iter().find_map(|p| match p {
             Paint::Panel {
@@ -32435,6 +32507,13 @@ mod tests {
         assert!(grid.row_text(y + 1).contains("CHANGED"), "{}", grid.text());
         assert_eq!(find(&grid, "first line").1 + 1, y);
         assert!(grid.text().contains("[Keep]") && grid.text().contains("[Discard]"));
+        let (x, y) = find(&grid, "[Keep]");
+        let primary = grid.cell(x + 1, y).style;
+        assert_eq!(primary.fg, app.view.theme.button_text);
+        assert_eq!(
+            primary.bg, app.view.theme.button,
+            "Keep must have its fill on a console"
+        );
         assert!(
             grid.text().contains("since the last commit"),
             "{}",
@@ -33546,10 +33625,14 @@ mod tests {
     #[test]
     fn clicking_a_checkbox_toggles_the_source() {
         let (_dir, mut app) = page("- [ ] task\n");
-        let (x, y) = find(&screen(&app), "☐ task");
+        let before = screen(&app);
+        let (x, y) = find(&before, "☐ task");
+        assert_eq!(cellix_components::console::symbol(before.cell(x, y)), "o");
         app.handle(mouse(MouseKind::Left, x, y));
         assert_eq!(app.active_text().unwrap(), "- [x] task\n");
-        assert!(screen(&app).text().contains("☑ task"));
+        let after = screen(&app);
+        assert!(after.text().contains("☑ task"));
+        assert_eq!(cellix_components::console::symbol(after.cell(x, y)), "V");
     }
 
     #[test]
@@ -34663,6 +34746,17 @@ chmod +x terminal-browser"#,
             "{row}"
         );
 
+        let install = settings_spot(&app, Control::InstallServer(server_index("TypeScript")))
+            .expect("Install");
+        app.handle(mouse(MouseKind::Move, install.x + 1, install.y));
+        assert!(
+            screen(&app).text().contains(
+                "Runs npm install -g --prefix ~/.local typescript typescript-language-server"
+            ),
+            "{}",
+            screen(&app).text()
+        );
+
         // Painted, on rows 50 px tall: the wash is the whole row, the button 8 px and more in.
         app.handle(Event::Resize(170, 70));
         app.set_measure(Rc::new(
@@ -35602,7 +35696,14 @@ chmod +x terminal-browser"#,
             "the cell tier still has it"
         );
         let (x, y) = find(&grid, "beta.rs");
-        assert!(grid.cell(x, y).style.painted);
+        assert!(
+            !grid.cell(x, y).style.painted,
+            "the terminal draws the letters"
+        );
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+        let pixels = screen(&app);
+        let (x, y) = find(&pixels, "beta.rs");
+        assert!(pixels.cell(x, y).style.painted);
     }
 
     /// Starts a stand-in for an agent, and waits until it has drawn `ready`.
@@ -37015,6 +37116,21 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
     }
 
+    #[test]
+    #[cfg(unix)]
+    fn returning_to_a_recovered_tab_clears_the_old_host_exit_notice() {
+        let (dir, mut app) = project();
+        left_stopped(dir.path(), "Gemini CLI", "thinking\r\n", None);
+        app.say("Gemini CLI ended, so its tab closed");
+        app.welcome_back();
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Start Again") && !text.contains("its tab closed"),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
     /// Unix only: sessions outlive Cellix only on Unix.
     #[test]
     #[cfg(unix)]
@@ -37043,6 +37159,10 @@ chmod +x terminal-browser"#,
         app.dock.active = Some(1);
         let text = screen(&app).text();
         assert!(text.contains("Cellix never learned"), "{text}");
+        assert!(
+            text.contains("terminal."),
+            "setup instructions cut short: {text}"
+        );
         let (x, y) = find(&screen(&app), "[Close]");
         app.handle(mouse(MouseKind::Left, x, y));
         assert_eq!(app.stopped_count(), 1);
@@ -40210,7 +40330,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         typed(&mut app, " :roc");
         let grid = screen(&app);
         let (_, y) = find(&grid, ":rocket:");
-        assert!(grid.row_text(y).contains("🚀"), "{}", grid.row_text(y));
+        assert!(
+            grid.row_text(y).contains(">> :rocket:"),
+            "{}",
+            grid.row_text(y)
+        );
         key(&mut app, Key::Tab);
         assert_eq!(draft(&app), "a::x::b at 10:30: ok 👍 🚀");
         // The others offered take a click.
@@ -40219,7 +40343,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_, y) = find(&grid, ":heart:");
         // Each is itself, a column, and its name.
         assert!(
-            grid.row_text(y).contains("❤\u{fe0f} :heart:"),
+            grid.row_text(y).contains("<3 :heart:"),
             "{}",
             grid.row_text(y)
         );
@@ -40230,18 +40354,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let (_, hint) = find(&grid, "Enter sends.");
         let row = grid.row_text(hint - 1);
-        assert!(row.contains("♥\u{fe0f}") && row.contains("💯"), "{row}");
+        assert!(row.contains("<3") && row.contains("OK"), "{row}");
         // The suit of hearts stands first now, then the rocket and the thumb, as last used.
-        let first = column_of(&grid, hint - 1, "♥\u{fe0f}");
-        assert!(first < column_of(&grid, hint - 1, "🚀"));
-        assert!(column_of(&grid, hint - 1, "🚀") < column_of(&grid, hint - 1, "👍"));
+        let first = column_of(&grid, hint - 1, "<3");
+        assert!(first < column_of(&grid, hint - 1, ">>"));
+        assert!(column_of(&grid, hint - 1, ">>") < column_of(&grid, hint - 1, "+1"));
         // One of them, by a click.
-        let x = column_of(&grid, hint - 1, "💯");
+        let x = column_of(&grid, hint - 1, "OK");
         app.handle(mouse(MouseKind::Left, x, hint - 1));
         assert!(draft(&app).ends_with("♥\u{fe0f}💯"), "{}", draft(&app));
         // The button after them lists every emoji, and what's typed there is looked for.
         let grid = screen(&app);
-        let x = column_of(&grid, hint - 1, "☺");
+        let x = column_of(&grid, hint - 1, ":)");
         app.handle(mouse(MouseKind::Left, x, hint - 1));
         assert!(matches!(app.view.overlay, Overlay::Emoji(_)));
         let grid = screen(&app);
@@ -40269,11 +40393,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(draft(&app).ends_with("💯🎉"), "{}", draft(&app));
         // And a click in the list takes the one under it.
         let grid = screen(&app);
-        let x = column_of(&grid, hint - 1, "☺");
+        let x = column_of(&grid, hint - 1, ":)");
         app.handle(mouse(MouseKind::Left, x, hint - 1));
+        typed(&mut app, "grin");
         let grid = screen(&app);
-        let (_, y) = find(&grid, "😀");
-        let x = column_of(&grid, y, "😁");
+        let (_, field) = find(&grid, "grin ");
+        let y = (field + 1..grid.height())
+            .find(|y| grid.row_text(*y).contains("grin "))
+            .expect("grin in search results");
+        let x = column_of(&grid, y, "grin ");
         app.handle(mouse(MouseKind::Left, x, y));
         assert!(draft(&app).ends_with("🎉😁"), "{}", draft(&app));
         // One press of Backspace takes a whole emoji, though it's several bytes.
@@ -41959,6 +42087,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         shows(&mut app, "ready");
         assert!(app.welcome_lead().contains("Claude Code is running"));
         assert!(app.welcome_lead().contains("Click a file on the left"));
+        let grid = screen(&app);
+        let y = app.welcome_top() + 2;
+        let area = app.welcome_box();
+        let rect = Rect::new(area.x, y, app.main_area().right() - area.x, 2);
+        let lead = [y, y + 1].map(|row| row_chars(&grid, rect, row).0.trim().to_owned());
+        assert_eq!(lead.join(" ").trim(), app.welcome_lead());
         let names: Vec<_> = app.welcome_rows().iter().map(|row| row.1).collect();
         assert!(!names.contains(&"Start an Agent"), "{names:?}");
     }
@@ -43237,6 +43371,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.open(&file).unwrap();
         let grid = screen(&app);
         assert!(grid.text().contains("Incoming"), "{}", grid.text());
+        let (x, y) = find(&grid, "Compare");
+        let ground = grid.cell(x.saturating_sub(2), y).style.bg;
+        assert_ne!(grid.cell(x, y).style.bg, ground, "Compare carries its fill");
+        assert!(on_a_button(&grid, "Compare", ground));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+        let grid = screen(&app);
         let (x, y) = find(&grid, "Compare");
         assert!(on_a_button(&grid, "Compare", grid.cell(x, y).style.bg));
     }
@@ -45091,6 +45231,26 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let text = screen(&app).text();
         assert!(text.contains("Image ready:"), "{text}");
         assert!(text.contains("Preview"), "{text}");
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while !app.dock.pdf.as_mut().unwrap().poll() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "image dimensions never arrived"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let text = screen(&app).text();
+        for words in [
+            "Image ready:",
+            "loss.png",
+            "40 x 20 pixels",
+            "View in Desktop",
+        ] {
+            assert!(
+                text.contains(words),
+                "{words} missing after reading the image: {text}"
+            );
+        }
     }
 
     #[test]
@@ -46913,15 +47073,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "with its own list"
         );
         assert!(!PANE_ACTIONS.iter().any(|(_, c, _)| *c == Command::OpenDiff));
-        // The strip says it's the one in front: an accent line in pixels, an underline on
-        // the title's cells where none is painted, as a file tab does.
+        // The front strip uses the same emphasis as a file tab in either tier.
         let unit = cellix_render::UNIT;
         let (x, title_row) = find(&grid, "since the last commit");
         if app.view.measure.in_cells() {
-            assert!(
-                grid.cell(x, title_row).style.underline,
-                "the active strip's underline"
-            );
+            for at in x..x + "since the last commit".len() as u16 {
+                let active = grid.cell(at, title_row).style;
+                assert_eq!(active.fg, app.view.theme.accent);
+                assert!(active.bold && !active.underline, "active title at {at}");
+            }
         } else {
             let lined = grid.paint.iter().any(|paint| match paint {
                 Paint::Panel {
@@ -47212,6 +47372,22 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[test]
     fn the_icons_stay_in_review_and_settings() {
         let (_dir, mut app) = reviewed();
+        let check_cell = |app: &App| {
+            let (button, ..) = app
+                .pane_actions()
+                .into_iter()
+                .find(|(_, icon, ..)| *icon == Icon::Terminal)
+                .unwrap();
+            assert_eq!(screen(app).cell(button.x + 1, button.y).symbol, "T");
+        };
+        app.run(Command::OpenDiff);
+        check_cell(&app);
+        app.run(Command::OpenDiff);
+        app.run(Command::OpenSettings);
+        check_cell(&app);
+        app.run(Command::OpenSettings);
+        let (_dir, mut app) = reviewed();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
         app.run(Command::OpenDiff);
         assert!(drawn_icons(&app).contains(&Icon::Terminal), "in Review");
         app.run(Command::OpenDiff);
@@ -48483,7 +48659,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
         let _ = screen(&app);
-        let strip = ACTION_SPANS.iter().sum::<u16>() + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
+        let tail = PANE_CLOSE + ACTION_MARGIN + ACTION_END;
+        assert_eq!(
+            app.actions_over_main(),
+            ACTION_SPANS.iter().sum::<u16>() + tail
+        );
+        app.handle(Event::Resize(180, 30));
+        let words = cellix_components::console::ACTION_SPANS.iter().sum::<u16>() + tail;
+        assert_eq!(app.actions_over_main(), words);
+        app.handle(Event::Resize(120, 30));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+        let _ = screen(&app);
+        let strip = ACTION_SPANS.iter().sum::<u16>() + tail;
         assert_eq!(app.actions_over_main(), strip);
     }
 
@@ -48848,7 +49035,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // had a column more, which cut short the tabs fit in.
         let tabs = app.dock.view_tabs_for_test(title);
         let agents = tabs.iter().find(|tab| tab.0 == Front::Agents).unwrap();
-        assert_eq!(agents.2.w, 13, "it's in front, whole, with its chevron");
+        assert_eq!(agents.2.w, 14, "room for the gap and chevron");
+        assert!(
+            grid.row_text(area.y).contains("Agents "),
+            "{}",
+            grid.row_text(area.y)
+        );
         let comments = tabs.iter().find(|tab| tab.0 == Front::Comments).unwrap();
         assert_eq!(comments.2.w, 0, "the rest give way");
         let icons = app.pane_actions();
@@ -48995,6 +49187,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let grid = screen(&app);
+        assert!(grid.text().contains("PDF   Page 1 of 2"), "{}", grid.text());
         let strip = (0..3).map(|y| grid.row_text(y)).collect::<Vec<_>>().join(
             "
 ",
@@ -49792,6 +49985,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, at, bottom));
         assert_eq!(app.dock.front, Front::Problems);
         let grid = screen(&app);
+        assert!(!grid.text().contains("Problems×"), "{}", grid.text());
         let (x, y) = find(&grid, "Something broke");
         app.handle(mouse(MouseKind::Left, x, y));
         assert_eq!(app.cursor_line().unwrap().1, 2);
@@ -54298,6 +54492,10 @@ while True:
         app.handle(mouse(MouseKind::Move, x + 1, y));
         let tip = screen(&app).text();
         assert!(tip.contains("Context 88k of 1M (8%)"), "{tip}");
+        let grid = screen(&app);
+        let (left, row) = find(&grid, "Context 88k");
+        assert_eq!(grid.cell(left - 1, row).symbol, " ");
+        assert_eq!(grid.cell(left - 1, row).style.bg, app.view.theme.popup);
         app.handle(mouse(MouseKind::Right, x + 1, y));
         let (x, y) = find(&screen(&app), "Open Transcript");
         app.handle(mouse(MouseKind::Left, x + 1, y));
