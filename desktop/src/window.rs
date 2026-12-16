@@ -118,6 +118,24 @@ pub fn controls(ui: &mut Ui) {
     ui.separator();
 }
 
+/// What can be pressed shows the hand, as it does in VS Code and in Cellix itself: a widget
+/// that takes presses and not drags (a button, a row, a tab, an icon), where nothing drawn
+/// chose a pointer of its own. One that also takes drags chooses its own: a divider its
+/// arrows, a text field its bar, a workspace the one its server asks for.
+pub fn hand_over_presses(ctx: &Context) {
+    if ctx.output(|o| o.cursor_icon) != CursorIcon::Default {
+        return;
+    }
+    let hovered = ctx.interaction_snapshot(|s| s.hovered.clone());
+    let press = hovered.into_iter().any(|id| {
+        ctx.read_response(id)
+            .is_some_and(|r| r.enabled() && r.sense.senses_click() && !r.sense.senses_drag())
+    });
+    if press {
+        ctx.set_cursor_icon(CursorIcon::PointingHand);
+    }
+}
+
 pub fn edges(ui: &mut Ui) {
     if ui.ctx().os().is_mac()
         || maximized(ui.ctx())

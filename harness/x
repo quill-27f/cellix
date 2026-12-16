@@ -33,7 +33,8 @@
 #   harness/x notes <version>  the release notes CHANGELOG.md gives for a version
 #   harness/x reserve-name     publish the crates.io placeholder (needs cargo login)
 #   harness/x hand [check...]  the checks a person made by hand, on real Ghostty and the packaged
-#                              Desktop (HAND_DESKTOP, else /Applications/Cellix.app) with the
+#                              Desktop (HAND_DESKTOP, an .app or a cellix-desktop built here,
+#                              else /Applications/Cellix.app) with the
 #                              CLI built here (HAND_CELLIX for another): windows open and take
 #                              focus, so only when asked, before a release; target/hand has
 #                              the report and pictures

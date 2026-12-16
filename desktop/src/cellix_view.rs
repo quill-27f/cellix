@@ -138,6 +138,9 @@ pub struct CellixView {
     focused: bool,
     held_button: bool,
     last_pointer: Option<(f32, f32)>,
+    /// The modifiers the server last heard with the pointer: Ctrl or Command pressed or let go
+    /// over a link changes its look before the pointer moves, as it does in VS Code.
+    pointer_mods: cellix_wire::Mods,
     wheel: (f32, f32),
     blink_since: Instant,
     heard: Vec<Heard>,
@@ -220,6 +223,7 @@ impl CellixView {
             focused: true,
             held_button: false,
             last_pointer: None,
+            pointer_mods: Default::default(),
             wheel: (0., 0.),
             blink_since: Instant::now(),
             heard: Vec::new(),
@@ -301,6 +305,7 @@ impl CellixView {
         self.focused = true;
         self.held_button = false;
         self.last_pointer = None;
+        self.pointer_mods = Default::default();
         self.wheel = (0., 0.);
         let hello = ClientMsg::Hello(Hello {
             major: cellix_wire::MAJOR,

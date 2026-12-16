@@ -13681,5 +13681,37 @@
     "test": "only_approved_extension_updates_replace_the_installed_version_and_failed_loads_roll_back",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-pointer-follows-cellix",
+    "milestone": 17,
+    "title": "Desktop shows the pointer the workspace asks for, and Ctrl+click and Cmd+click open what an agent's output names",
+    "test": "the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-pointer-follows-cellix-ssh",
+    "milestone": 17,
+    "title": "The same pointer and Ctrl or Cmd+click in a workspace over SSH",
+    "test": "over_ssh_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-hand-over-presses",
+    "milestone": 17,
+    "title": "Desktop's own rows, tabs and buttons show the hand",
+    "test": "the_pointer_is_the_hand_over_what_desktop_draws_to_press",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-terminal-pointer-and-ctrl-click",
+    "milestone": 17,
+    "title": "Cellix inside Desktop's terminal shows the pointer it asks for and gets Ctrl and Cmd with a click",
+    "test": "in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a_path",
+    "passes": true,
+    "where": "desktop"
   }
 ]
