@@ -108,6 +108,10 @@ fn run(web: &Web, args: &[String]) {
                 endpoint.port().unwrap()
             ),
         );
+        if expected == "private-first" {
+            // Make cookies finish last. Storage must not wait on their reply.
+            web.act("test-cookies-last", "");
+        }
         web.act("go", url);
         let returning = expected == "private-returning";
         let title = if returning { "Signed in" } else { "Sign in" };

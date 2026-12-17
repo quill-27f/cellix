@@ -4878,3 +4878,9 @@ given out, which Doing then lists one after the other.
 - The first Linux run of #118’s merge returned 126 on the first Vitrine connection. The test discarded stderr. Holding its stand-in open for writing reproduced 126 through the actual bootstrap script with “Text file busy”. The new regression also failed with Linux error 26. The original run cannot identify the writer.
 - A parallel fork can inherit a test’s open file until exec. Only a dedicated child now opens the new script for writing. Publish it by rename after that child exits. A test keeps the old writer open through the replacement and runs the new program. The route test also prints stderr on failure. No product timeout changed.
 - Next is #117’s native extension toolbar. The copied broker’s startup is being addressed separately in #116.
+
+## 2026-12-17 · Checkpoint remote site storage while the page is open (#117, 0.39.0)
+
+- A private profile test returned cookies without IndexedDB. A repeat under load spent 373 ms waiting for cookies before asking Chromium for the frame. The half-second close window ended with that request still outstanding.
+- Start a checkpoint on main-frame load and ask for cookies and site storage in parallel. Ordinary polls collect the pair after both finish. Closing still requests fresh state within the same bound. Retry transient frame and context failures on the next checkpoint. A page that quits before any snapshot can complete may still lose its last changes.
+- The visual fixture holds back the first cookie result until the renderer has replied. The old sequence failed, then three sign-in, restore and clean-profile cycles passed. Next is the extension toolbar.
