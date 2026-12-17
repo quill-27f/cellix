@@ -414,7 +414,7 @@ fn a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input() {
         command
     };
     // The folder's broker, and a window attached to it, as another Cellix on the folder.
-    let _broker = KillOnDrop(
+    let mut broker = KillOnDrop(
         cellix()
             .arg("workspace-broker")
             .arg(&root)
@@ -424,6 +424,7 @@ fn a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input() {
             .spawn()
             .unwrap(),
     );
+    wait_broker(&mut broker.0, &root);
     let socket = cellix_agent::socket_path(&root);
     let attach = || {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -550,7 +551,7 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
         .parent()
         .unwrap();
     let path = format!("{}:/usr/bin:/bin", upgraded.display());
-    let _broker = KillOnDrop(spawn_copied(
+    let mut broker = KillOnDrop(spawn_copied(
         Command::new(&installed)
             .arg("workspace-broker")
             .arg(&root)
@@ -564,6 +565,8 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     ));
+    // The copy is cold, as an upgrade's is: it's waited for as a client waits.
+    wait_broker(&mut broker.0, &root);
     // A window attached, as Cellix on the folder keeps it.
     let socket = cellix_agent::socket_path(&root);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -651,6 +654,23 @@ fn test_env(command: &mut Command, home: &std::path::Path) {
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("PATH", format!("{}:/usr/bin:/bin", built.display()));
+}
+
+/// Waits for the folder's broker that `broker` runs as to take its socket, as a client waits
+/// for a server it started (`cellix::server::START_MOST`): while it runs, failing as soon as it
+/// ends. A fresh build or copy is cold, and macOS checks it as it first runs, which on a busy
+/// machine took past the 10 s these tests once gave it.
+#[cfg(unix)]
+fn wait_broker(broker: &mut std::process::Child, root: &std::path::Path) {
+    use std::time::{Duration, Instant};
+    let socket = cellix_agent::socket_path(root);
+    let deadline = Instant::now() + cellix::server::START_MOST;
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        let ended = broker.try_wait().unwrap();
+        assert!(ended.is_none(), "the broker ended as it started: {ended:?}");
+        assert!(Instant::now() < deadline, "the broker never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Starts `program` as `root`'s broker, as a window does.
@@ -799,12 +819,7 @@ fn a_window_replaces_a_broker_whose_program_an_upgrade_took() {
     let installed = old.join("cellix");
     std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
     let mut stale = start_broker(&installed, &root, &home);
-    let socket = cellix_agent::socket_path(&root);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
-        assert!(Instant::now() < deadline, "the broker never answered");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_broker(&mut stale.0, &root);
     std::fs::remove_dir_all(&old).unwrap();
 
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));

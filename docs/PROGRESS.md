@@ -4873,6 +4873,25 @@ given out, which Doing then lists one after the other.
 - Desktop's own shell panel (Ctrl+`) had no links. With Ctrl or Cmd held, a web address or a path its output names now shows the hand and an underline. A click with it held opens a page in Desktop's browser, or a file in the workspace's editor at the line a `path:line` names. The server's OpenFile takes `path:line` and `~/`. Locally a path to no file is no link. Over SSH Desktop can't look, so any word shaped like a path is one, and the server says when the file isn't there.
 - Tests drive a stand-in shell and the real CLI, locally and over SSH, with Ctrl and Cmd. Dropping the line made them fail. A page request is checked where the shell hands it on, so no browser starts in the test. The panel wasn't checked in a real window.
 
+## 2026-12-17 · A client waits for a server that is still starting (#116, 0.39.0)
+
+- Two verify runs failed on a cold start: four `tests/server.rs` tests (each bridge exited 1 having heard nothing) and the cli.rs upgrade test ("the broker never answered"). macOS checks a program on its first run. A fresh copy of the debug `cellix` took 3.1 s and 3.0 s to start the first time and 0.00 s after, at load 12–14. A relinked one took 1.8 s. At load 23, with four servers starting together, that passed the 5 s a client gave a server it started. A person meets the same after an update or on a busy machine.
+- A client now waits while the server it started runs, or while any process holds the folder's broker lock, up to 60 s, as long as Desktop gives a connection. The server's process comes back from the start: through a pipe from the session's middle child, or as launchd's PID for the job. When it ends without answering and nothing holds the folder, it's started again, and the third end fails at once with "ended as it started". After 1 s the bridge says it is starting, and Desktop's connecting pane shows "Starting the workspace server…". A terminal reconnecting shows a notice saying the same. A greeting may also take up to 60 s.
+- Tests slow `serve` past 7 s and make it fail on start, through test-only variables. With a 5 s bound the slow-start test failed as the verify runs had. The upgrade test now waits on the started broker the same way instead of its own 10 s. The terminal's first open waits but shows no line, because it opens before the screen loop runs. The launchd path isn't covered by these tests, which start servers in a session.
+
+## 2026-12-17 · The terminal says the server is starting (#116, 0.39.0)
+
+- A terminal's first open waited on a slow server with a blank screen, which reads as a hang. After 1 s it now writes "Starting the workspace server…" on the empty screen, and clears it as the workspace draws. A PTY test slows the start to 4 s, sees the line, then sees the workspace with the line gone.
+- Another verify failed in a test that starts a broker itself and gave it 10 s (`a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input`), with no Rust change in that run. `cargo build` and `cargo test` build two different `target/debug/cellix` (282,936,376 and 283,066,424 bytes), and each swaps its own in, so the binary a test runs has just changed. Whether macOS checks a binary it has seen before again isn't confirmed. Tests that start a broker now wait for it as a client waits for a server it started, through one helper. The PTY tests that start one already used the suite's long wait.
+
+## 2026-12-17 · Wait for an agent's host that is still starting (#116, 0.39.0)
+
+- The upgrade test then failed later, and 1 run in 3 alone: "could not start sh …: No such file or directory". A broker gave a new agent's host 5 s to open its socket, then returned the missing socket's error. That's the server's cold-start flaw in session hosts, and an agent started after an update on a busy machine failed with a misleading word.
+- The host is now waited for while its process runs, through `apart::start_watched` as a server is, up to the same 60 s. One that ends without its socket fails at once with "the session's host ended as it started". The test starts hosts through wrapper scripts, one that sleeps 7 s first and one that exits at once; with a 5 s bound the slow one failed.
+
+## 2026-12-17 · The shell panel in the pointer hand check (#118, 0.39.0)
+
+- `harness/x hand desktop-pointer` now opens Desktop's shell panel with Ctrl+`, has it print a `path:line`, and checks for the hand with Cmd held. A Cmd+click there must bring the file to the front at that line, read off the status bar. It runs with the pre-release hand checks; it hasn't been run yet.
 ## 2026-12-17 · Publish Desktop’s test programs after the writer exits (0.39.0)
 
 - The first Linux run of #118’s merge returned 126 on the first Vitrine connection. The test discarded stderr. Holding its stand-in open for writing reproduced 126 through the actual bootstrap script with “Text file busy”. The new regression also failed with Linux error 26. The original run cannot identify the writer.
@@ -4916,3 +4935,11 @@ given out, which Doing then lists one after the other.
 - The Chromium fixture held the last read beyond half a second. The hidden context survived until acknowledgement and was then released. Desktop tests cover losing a reply after the server saved, newer edits, interrupted clearing, a second machine and cancelling quit.
 - Two launches against a disposable SSH machine restored the HttpOnly login, IndexedDB, local storage and grant. The 336000 byte download and both PNGs reached Linux. Fixture markers were absent from the Mac test home and Desktop output. The lost acknowledgement was simulated. The locked screen still blocks the native extension popup check. Next are the lifecycle merge and per-machine extensions.
 - Five Desktop scenes passed the spacing check. Review caught a clipped Dismiss button and an ambiguous retry notice. The notice now names the machine. The two accepted findings are inside the launcher logo.
+
+## 2026-12-17 · The verify gate covers merges git commits by itself (harness)
+
+- A conflict-free `git merge` commits without running pre-commit, and a merge of codex-server landed so, unverified. `harness/githooks/pre-merge-commit` now runs the same stamp check, and is installed with pre-commit through `core.hooksPath`. The merged tree is in the index there, so a merge whose tree verify already stamped passes, as a release's `--no-ff` merge of a verified branch does. `harness/test_githooks.py`, run by check, drives a throwaway repository: an unverified commit and clean merge are refused, a stamped one lands, and a `--no-ff` merge of a verified branch lands. Without the hook the merge case fails.
+
+## 2026-12-17 · Bring the startup and pointer fixes into the browser branch (0.39.0)
+
+- Merged the server and host startup waits, terminal startup message, pointer hand check and merge verification hook from 75a7473e. Kept all five startup checks alongside the browser checks. The interactive pointer check has not been repeated on this locked screen. Next is the guarded Linux runner.

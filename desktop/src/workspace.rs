@@ -102,7 +102,7 @@ fn dock_header(ui: &mut Ui, bar: egui::Rect, entry: &Bookmark, active: bool) -> 
     button.clicked()
 }
 
-enum Press {
+pub(crate) enum Press {
     Retry,
     Details,
 }
@@ -118,7 +118,12 @@ fn primary(ui: &Ui, label: &str) -> egui::Button<'static> {
 /// Try now while an automatic attempt waits its turn. When it couldn't be
 /// made and nothing came back to show, the same place says so and why,
 /// with Retry.
-fn connecting(ui: &mut Ui, terminal: &Terminal, entry: &Bookmark, host: &str) -> Option<Press> {
+pub(crate) fn connecting(
+    ui: &mut Ui,
+    terminal: &Terminal,
+    entry: &Bookmark,
+    host: &str,
+) -> Option<Press> {
     use egui::{Align, Button, Layout, RichText};
     let state = terminal.connection_state();
     let rect = ui.available_rect_before_wrap();
@@ -134,6 +139,7 @@ fn connecting(ui: &mut Ui, terminal: &Terminal, entry: &Bookmark, host: &str) ->
         (State::WaitingForNetwork, _) => {
             format!("{host} is out of reach. Cellix reconnects when the network is back.")
         }
+        _ if terminal.server_starting() => "Starting the workspace server…".into(),
         (State::Reattaching, _) => format!("{name} kept running on {host}. Joining it again."),
         // A guest's folder picker has no folder yet.
         _ if entry.directory.is_empty() => format!("Reaching {host}."),

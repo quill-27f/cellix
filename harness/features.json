@@ -13768,5 +13768,41 @@
     "test": "closing_offline_retries_only_on_the_same_machine_even_after_a_lost_ack",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "server-slow-start-waited",
+    "milestone": 17,
+    "title": "A client waits for a server it started while it runs, and says it's starting after a moment",
+    "test": "a_server_slow_to_start_is_waited_for_and_said_to_be_starting",
+    "passes": true
+  },
+  {
+    "id": "server-failed-start-fast",
+    "milestone": 17,
+    "title": "A server that ends as it starts fails the client at once, saying so",
+    "test": "a_server_that_ends_as_it_starts_fails_the_client_at_once",
+    "passes": true
+  },
+  {
+    "id": "desktop-slow-start-said",
+    "milestone": 17,
+    "title": "Desktop's connecting pane says the workspace server is starting, and the workspace opens",
+    "test": "a_slow_server_start_says_the_workspace_server_is_starting_and_opens",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "terminal-slow-start-said",
+    "milestone": 17,
+    "title": "A terminal's first open says the workspace server is starting until the workspace draws",
+    "test": "pty_a_slow_server_start_says_so_until_the_workspace_draws",
+    "passes": true
+  },
+  {
+    "id": "host-slow-start-waited",
+    "milestone": 17,
+    "title": "An agent's host that is slow to start is waited for, and one that ends as it starts fails at once",
+    "test": "a_slow_host_is_waited_for_and_one_that_ends_as_it_starts_fails_at_once",
+    "passes": true
   }
 ]

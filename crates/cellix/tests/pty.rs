@@ -10384,6 +10384,39 @@ fn server_window(dir: &Path, size: (u16, u16)) -> Screen {
     )
 }
 
+/// A first open whose server takes a moment to start, as after an update or on a busy machine,
+/// says so on the terminal's empty screen rather than leave it blank, and the line goes when
+/// the workspace draws (#116).
+#[test]
+#[cfg(unix)]
+fn pty_a_slow_server_start_says_so_until_the_workspace_draws() {
+    let dir = project();
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new("process")),
+            ("CELLIX_SERVE_DELAY_FOR_TEST", Path::new("4000")),
+        ],
+        (Colour::default(), Answers::default()),
+        (100, 30),
+    );
+    screen.wait_for("Starting the workspace server…");
+    assert!(
+        !screen.contents().contains("hello from a file"),
+        "the workspace isn't there yet"
+    );
+    screen.wait_for("hello from a file");
+    assert!(
+        !screen.contents().contains("Starting the workspace server"),
+        "the line went:\n{}",
+        screen.contents()
+    );
+    screen.close();
+    let _ = screen.wait_end();
+}
+
 #[test]
 #[cfg(unix)]
 fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {

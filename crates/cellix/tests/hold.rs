@@ -671,3 +671,60 @@ fn a_late_watcher_and_a_socket_probe_cannot_consume_the_final_line() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// A program that runs `body` as a shell script, in `dir`.
+fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// A host that takes a while to start, as one does on its first run after an update or on a
+/// busy machine, is waited for while it runs, past the 5 s it once had (#116). One that ends
+/// as it starts fails at once, saying so, and not that its socket is missing.
+#[test]
+fn a_slow_host_is_waited_for_and_one_that_ends_as_it_starts_fails_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let cellix = env!("CARGO_BIN_EXE_cellix");
+    let slow = script(
+        dir.path(),
+        "slow",
+        &format!("sleep 7\nexec '{cellix}' \"$@\""),
+    );
+    let began = Instant::now();
+    let held = hold::start(
+        &slow,
+        &dir.path().join("held"),
+        &job("Slow", "echo up; sleep 30", dir.path()),
+    )
+    .unwrap();
+    assert!(
+        began.elapsed() >= Duration::from_secs(7),
+        "the start was slowed"
+    );
+    let (seen, _) = attach(&held);
+    read_until(&seen, "up");
+    held.kill();
+
+    let ends = script(dir.path(), "ends", "exit 1");
+    let began = Instant::now();
+    let failed = hold::start(
+        &ends,
+        &dir.path().join("other"),
+        &job("Ends", "echo up", dir.path()),
+    )
+    .err()
+    .expect("a host that ends doesn't start");
+    // Well short of the minute one that runs is given.
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(
+        failed.to_string().contains("ended as it started"),
+        "{failed}"
+    );
+}

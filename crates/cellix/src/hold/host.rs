@@ -22,8 +22,6 @@ use crate::prof::PtyTrace;
 const KEPT: usize = 4 * 1024 * 1024;
 /// How often the host looks at whether a shell is back at its prompt.
 const LOOK: Duration = Duration::from_millis(500);
-/// How long Cellix waits for a new host's socket.
-const START_WAIT: Duration = Duration::from_secs(5);
 /// A viewer this far behind holds the program until it catches up, as a terminal holds a
 /// program printing faster than it shows: what the program prints isn't let pile up.
 const BEHIND: usize = 4 * 1024 * 1024;
@@ -116,19 +114,37 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
     // Apart from this window, its terminal and the app that runs it, so none of them ending
     // takes the program with it.
     let dir = folder.to_path_buf();
-    crate::apart::start(
+    let (_, started) = crate::apart::start_watched(
         program,
         &[OsStr::new("session-host"), socket.as_os_str()],
         &dir,
         "host",
     )?;
-    let deadline = std::time::Instant::now() + START_WAIT;
+    // Waited for while it runs, as a client waits for a server it started: a first start
+    // after an update, or one on a busy machine, took past the 5 s it once had, and the
+    // agent failed with "No such file or directory", the socket it hadn't made yet.
+    let began = std::time::Instant::now();
     loop {
-        match Held::connect(&socket) {
+        let failed = match Held::connect(&socket) {
             Ok(held) => return Ok(held),
-            Err(e) if std::time::Instant::now() > deadline => return Err(e),
-            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => e,
+        };
+        if started.running() == Some(false) {
+            // Its socket may have come as it ended.
+            return Held::connect(&socket).map_err(|_| {
+                io::Error::other(format!("the session's host ended as it started ({failed})"))
+            });
         }
+        if began.elapsed() > crate::server::START_MOST {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the session's host didn't start in {} s ({failed})",
+                    crate::server::START_MOST.as_secs()
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 

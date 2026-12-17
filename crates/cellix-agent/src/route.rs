@@ -711,6 +711,19 @@ fn attached(
     Ok(())
 }
 
+/// Whether a process holds `root`'s broker lock: a server that is starting or serving it.
+/// Asked without taking the lock away from one about to.
+#[cfg(unix)]
+pub fn held(root: &Path) -> bool {
+    use std::os::unix::io::AsRawFd;
+    let path = crate::socket_path(root).with_extension("broker");
+    let Ok(file) = std::fs::OpenOptions::new().read(true).open(&path) else {
+        return false;
+    };
+    // SAFETY: flock on a descriptor this owns; a shared lock taken here goes with the file.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 }
+}
+
 /// Held while this process is a folder's broker, so two started at once can't both be.
 #[cfg(unix)]
 struct Lock {

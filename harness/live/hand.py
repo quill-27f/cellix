@@ -16,7 +16,8 @@ lands in them, so this runs only when asked (`harness/x hand`), through the guar
                           it to where the pointer let go
     desktop-pointer       the system's pointer is the hand over a sidebar row and a file row, the
                           bar over an agent's words and the hand there with Ctrl or Cmd; Ctrl+click
-                          and Cmd+click open the file it names, a right press gives the menu
+                          and Cmd+click open the file it names, a right press gives the menu; in
+                          Desktop's shell panel Cmd+click opens a path:line at its line
 
 Every check runs on a throwaway project, home, cache and TMPDIR under /tmp, so nothing of the
 person's (their Cellix settings, their Desktop's workspaces, their sockets) is read or changed.
@@ -559,11 +560,22 @@ def desktop_pointer():
         opened("a right press to give the path's menu", "Copy Path")
         s.shot(pid, "menu")
         drive("key", pid, "escape")
+        # Desktop's own shell panel: a path it prints with its line opens there with Cmd+click.
+        drive("key", pid, "ctrl+`")
+        time.sleep(1.5)
+        drive("type", pid, "echo 'see docs/plan.md:2 now'")
+        drive("key", pid, "return")
+        at_line = wait("the shell panel's path", lambda: word("docs/plan.md:2", "see"), 15, 0.5)
+        shape("the shell panel's path with Cmd", "hand", at_line, "cmd")
+        drive("click", *at_line, "cmd")
+        opened("Cmd+click in the shell panel to open docs/plan.md at line 2", "Ln 2,")
+        s.shot(pid, "shell-panel")
         ask_quit(pid, "Stop and Quit")
         drive("press", pid, "Stop and Quit")
         if any("WANTED" in said for said in seen):
             raise Failure("the pointer: " + "; ".join(seen))
-        return "; ".join(seen) + "; Ctrl+click and Cmd+click opened the files, a right press gave the menu"
+        return "; ".join(seen) + ("; Ctrl+click and Cmd+click opened the files, a right press gave "
+                                  "the menu, Cmd+click in the shell panel opened docs/plan.md at line 2")
     finally:
         s.close()
 
