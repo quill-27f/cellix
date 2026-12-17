@@ -5013,3 +5013,9 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Wait in Desktop's closing test as Desktop waits for a workspace
 
 - `closing::desktop_waits_for_real_editors_before_closing_a_machine` gave its two real editors a fixed 5 s to be live, and failed once in a verify beside other work, as `chrome`'s test did before d1fe6691. It now waits until each is live with its state, failing at once on one that couldn't connect, up to Desktop's minute. Alone it takes about a second; the loaded failure isn't reproduced.
+
+## 2026-12-17 · Heavy guard runs wait their turn in a queue
+
+- With seven agents sharing the guard and heavy runs (verify, linux-check, tour, scenes) asking for one slot with `CELLIX_GUARD_SLOTS=1`, a scenes run waited over an hour: waiters retried every 2 s, and a job beside another moved into the first slot the moment it freed, so heavy runs lost to every targeted job. A heavy run now takes a ticket named by its arrival, and only the oldest live ticket may take the first slot; while one waits, other jobs take only a slot past the first and don't move up. A dead guard's ticket is dropped. `harness/test_guard_queue.py` (in `check`) failed on the old guard (a heavy run started after two later jobs, and four heavy runs started in reverse) and passes now.
+- From 20:19 to 21:45 nothing ran at all. The disk had 19 GB free, the guard admits nothing under 20, and the reason showed only in each waiting job's own output, so agents read it as starvation. A waiting job now writes its reason to `guard.log` once per kind of reason, where `harness/x status` shows it. The new test fails on the old guard and passes now. Clearing Codex's finished scratch builds and the 0.38 release trees took the disk to 38 GB.
+- Unverified: guards in worktrees that haven't merged this still race the queue; they follow it once they merge.

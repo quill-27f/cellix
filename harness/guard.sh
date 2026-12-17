@@ -83,12 +83,42 @@ tree() {
     }'
 }
 
+# Heavy runs (CELLIX_GUARD_SLOTS=1: verify, linux-check, tour, scenes) wait their turn in a
+# queue. Locks alone weren't one: waiters retry every 2 s, and a job beside another moves into
+# the first slot the moment it frees, so on 2026-12-17 a heavy run lost to every targeted job
+# for over an hour. A heavy run takes a ticket, named by its arrival, and only the oldest live
+# ticket may take the first slot. While any ticket waits, a job allowed beside another takes
+# only a slot past the first and doesn't move up, so the first slot goes to the queue next.
+queue=$state/queue
+mkdir -p "$queue"
+ticket=""
+if [ "$slots" -eq 1 ]; then
+  ticket=$queue/$(date +%s)-$(printf '%07d' $$)
+  : > "$ticket"
+fi
+trap 'rm -f ${ticket:+"$ticket"}' EXIT
+# Prints the live tickets, oldest first, and drops those whose guard has gone.
+tickets() {
+  for t in "$queue"/*; do
+    [ -e "$t" ] || continue
+    p=${t##*-}; p=$((10#$p))
+    if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+  done | sort
+}
+# Whether a ticket other than this job's own waits.
+others_wait() { tickets | grep -qvxF "${ticket:-//}"; }
+
 # Takes the first free slot: `lock`, then `lock.2` and on, up to $slots. A guard from before
 # slots takes only `lock`, so old and new copies in other worktrees still count each other.
 slot=1
 acquire() {
   while :; do
     slot=1
+    if [ -n "$ticket" ] && [ "$(tickets | head -1)" != "$ticket" ]; then
+      slot=$((slots + 1))
+    elif [ -z "$ticket" ] && others_wait; then
+      slot=2
+    fi
     while [ "$slot" -le "$slots" ]; do
       try=$state/lock
       [ "$slot" -eq 1 ] || try=$state/lock.$slot
@@ -111,6 +141,7 @@ acquire() {
 # rules for a job beside another don't hold it back, and no later job takes the slot first.
 to_first() {
   [ "$slot" -gt 1 ] || return 1
+  ! others_wait || return 1
   holder=$(cat "$state/lock/pid" 2>/dev/null)
   if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/lock"; fi
   mkdir "$state/lock" 2>/dev/null || return 1
@@ -143,6 +174,13 @@ admit() {
     [ -n "$reason" ] || return 0
     [ "$SECONDS" -lt "$wait_s" ] || { echo "guard: not admitted: $reason" >&2; return 1; }
     echo "guard: waiting: $reason" >&2
+    # Once per reason in the shared log too, so a stall shows in `harness/x status`: every
+    # job sat 90 minutes on 19 GB of disk with the reason only in its own output.
+    if [ "${reason%% *}" != "${logged%% *}" ]; then
+      printf '%s\t%s\t%s\twaiting: %s\n' "$(date '+%F %T')" "${label:-$1}" \
+        "$(pwd -P | sed 's|.*/||')" "$reason" >> "$log"
+      logged=$reason
+    fi
     sleep 15
   done
 }
@@ -221,6 +259,8 @@ job=$1
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
+# Holding the first slot, a heavy run leaves the queue.
+rm -f ${ticket:+"$ticket"}; ticket=""
 trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"}' EXIT
 # One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
@@ -234,7 +274,7 @@ if [ "$gpu" = 1 ]; then
   echo $$ > "$gpu_lock/pid"
 fi
 trap '[ -n "${child:-}" ] && stop_tree; exit 130' INT TERM
-admit || { record "$1" 75 "not admitted"; exit 75; }
+admit "$1" || { record "$1" 75 "not admitted"; exit 75; }
 load_start=$(load1)
 
 # Fewer parallel rustc processes when memory is tighter; each can peak near 1 GB.
