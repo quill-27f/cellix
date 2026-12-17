@@ -1371,6 +1371,8 @@ fn a_hang_up_leaves_nothing_behind() {
 /// closed terminal forever.
 #[cfg(unix)]
 fn stopped_and_closed(dir: &Path) -> Option<i32> {
+    // Its explorer shows the project's file once it has drawn.
+    let shown: &[u8] = b"hello.txt";
     use std::ffi::CString;
     let binary = CString::new(env!("CARGO_BIN_EXE_cellix")).unwrap();
     let folder = CString::new(dir.as_os_str().as_encoded_bytes()).unwrap();
@@ -1401,10 +1403,19 @@ fn stopped_and_closed(dir: &Path) -> Option<i32> {
         }
     }
     assert!(pid > 0, "forkpty failed");
-    // Read what it draws, so it never waits on a full terminal, until it's settled.
-    let started = Instant::now();
+    // Read what it draws, so it never waits on a full terminal, until it shows `shown` (its
+    // stop handler is in place by then) and a moment more, so it's waiting. A clock alone once
+    // stopped it before it had started, at a low priority on a busy machine.
+    let deadline = Instant::now() + WAIT;
+    let mut settled: Option<Instant> = None;
+    let mut drawn = Vec::new();
     let mut buffer = [0u8; 65536];
-    while started.elapsed() < Duration::from_millis(2500) {
+    while settled.is_none_or(|at| at.elapsed() < Duration::from_millis(500)) {
+        assert!(
+            Instant::now() < deadline,
+            "it never showed {:?}",
+            String::from_utf8_lossy(shown)
+        );
         let mut ready = libc::pollfd {
             fd: master,
             events: libc::POLLIN,
@@ -1413,8 +1424,14 @@ fn stopped_and_closed(dir: &Path) -> Option<i32> {
         // SAFETY: one pollfd, and a buffer as long as the read asks for.
         unsafe {
             if libc::poll(&mut ready, 1, 50) > 0 {
-                libc::read(master, buffer.as_mut_ptr().cast(), buffer.len());
+                let n = libc::read(master, buffer.as_mut_ptr().cast(), buffer.len());
+                if n > 0 && settled.is_none() {
+                    drawn.extend_from_slice(&buffer[..n as usize]);
+                }
             }
+        }
+        if settled.is_none() && drawn.windows(shown.len()).any(|w| w == shown) {
+            settled = Some(Instant::now());
         }
     }
     // SAFETY: the child this test started, and the terminal it opened for it.

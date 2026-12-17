@@ -4965,3 +4965,8 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · A server test waits for the window before starting its agent (#116)
 
 - A Linux run failed `server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes` after 60 s: its agent was asked for right after the window attached, before the workspace drew, and no Allow card came. The test's helper now waits for the workspace to draw first. Three Linux runs passed after.
+
+## 2026-12-17 · Two tests wait on what they're waiting for
+
+- `a_stop_as_the_terminal_closes_still_ends_cellix` stopped Cellix after a fixed 2.5 s. Under the guard's low priority, with syspolicyd taking eight cores, Cellix had written nothing by then, and the stop ended it by the signal's default before its handler was in place (wait status 0xf). It now stops Cellix once it has drawn the project's file, and half a second after.
+- `the_update_dialog_can_wait_and_launches_only_after_a_click` failed on Linux reading an empty marker: the stand-in launcher's shell makes the file before it writes `yes`. It now waits for the line itself.
