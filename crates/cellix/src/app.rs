@@ -20097,6 +20097,15 @@ impl App {
                     .or(named)
                     .or_else(|| self.dock.sessions.iter().position(live))
                 {
+                    // A helper has no tab to bring forward: it's looked at in peek.
+                    Some(index)
+                        if !self.dock.sessions[index].tabbed
+                            && self.dock.sessions[index].called().is_some() =>
+                    {
+                        let name = self.dock.sessions[index].called().unwrap_or_default();
+                        let name = name.to_string();
+                        self.open_peek(&name);
+                    }
                     Some(index) => {
                         self.dock.active = Some(index);
                         self.dock.open = true;
@@ -21243,6 +21252,9 @@ impl App {
             && mouse.y == 0
         {
             self.press_agents_header(mouse.x);
+            return;
+        }
+        if self.press_own_rail(mouse) {
             return;
         }
 
@@ -24433,8 +24445,12 @@ impl App {
         grid.edge = Some(theme.activity.bg);
         if self.agents_layout() {
             self.draw_agents_header(grid);
+            self.draw_own_rail(grid);
             self.draw_dock(grid);
             self.draw_status(grid);
+            // A helper opened from the list is looked at here too: without it, its row's press
+            // opened peek and nothing showed it (to-do #128).
+            self.draw_peek(grid);
             self.draw_consent(grid);
             self.draw_tab_drag(grid);
             self.draw_overlay(grid);

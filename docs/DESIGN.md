@@ -3700,6 +3700,20 @@ keyboard and pastes go to it while it's open; a press outside it or its × close
 press does nothing else. Keep as Tab gives it a tab of its own, in front. A helper that outlives
 its agent gets one too.
 
+A helper is listed whatever its hooks manage (to-do #128, 17 December 2026). Its own row stands
+for it only once its hooks have said something; Claude Code's record of its process links it to
+its conversation earlier, and from a linked worktree its hooks never reached Cellix (#124), so
+seven helpers stood in neither list. A notification that asks for a helper opens it in peek too,
+not as the pane's tab, and peek is drawn in the agents layout as everywhere else (a press on a
+helper opened it where nothing showed it, so its permission prompt couldn't be answered). The
+agents layout's list keeps each agent's helpers right under it, in the side pane's order, and in
+Desktop the workspace draws that list itself, beside the panes: Desktop's sidebar lists
+workspaces, and with the list's room given to the panes the person saw four panes and no way to
+their agents (#129). The header counts sessions and helpers apart, "1 session · 8 helpers", where
+it said "1 sessions" over nine. An agent that puts its name aside to start one
+(`env -u CELLIX_NAME cellix agent run`) starts it for the person, with a tab of its own: its call
+is still known to come from its session, but a parent is only what a caller names itself.
+
 An agent's name in any terminal's text, as in what one agent said to another, is a way to it:
 Ctrl+click on the name of a live agent opens a helper in peek, over the tab where the name was,
 and brings one with a tab of its own to the front, as their rows in the Agents list do. Other

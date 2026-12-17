@@ -2184,6 +2184,11 @@ def team_scenes(scratch):
         ("173-peek-narrow", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Keep as Tab"], ["wait", 0.8]], {"size": "100x40"}),
         # Ctrl+click on the helper's name in the lead's own words opens it the same way.
         ("174-name-peek", [*allowed, ["until", "Asked reviewer"], ["ctrl", *ON("Asked reviewer", 7)], ["until", "Keep as Tab"], ["wait", 0.8]], {}),
+        # The agents layout's list keeps the helper right under its agent, and a press on it
+        # shows it over the panes, where nothing drew it (to-do #128).
+        ("175-layout-helper", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["wait", 0.8]], {"size": "180x44"}),
+        # The list's row, the last that says it: the lead's own words say "reviewer" first.
+        ("176-layout-peek", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["click", *ON("reviewer", 1, 0, -1)], ["until", "Keep as Tab"], ["wait", 0.8]], {"size": "180x44"}),
     ]
     # The broker socket is keyed by workspace path under TMPDIR. Separate
     # caches alone cannot keep a previous scene's helper out of this one.

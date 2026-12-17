@@ -209,14 +209,15 @@ enum LayoutRow {
     Divider,
     Agents,
     Group(usize),
-    Agent(usize, crate::agents::Row),
+    /// An agent of a workspace, and how deep it stands: a helper one under its agent.
+    Agent(usize, crate::agents::Row, u8),
 }
 
 impl LayoutRow {
     fn target(&self) -> Option<(usize, Option<String>)> {
         match self {
             Self::Workspace(i) => Some((*i, None)),
-            Self::Agent(i, a) => Some((*i, Some(a.session.clone()))),
+            Self::Agent(i, a, _) => Some((*i, Some(a.session.clone()))),
             _ => None,
         }
     }
@@ -1189,7 +1190,6 @@ impl Workspaces {
         rows
     }
     fn layout_rows(&self) -> Vec<LayoutRow> {
-        use crate::agents::Urgency;
         let mut rows = Vec::new();
         if !self.space().desktop() {
             rows.push(LayoutRow::Workspaces);
@@ -1198,24 +1198,21 @@ impl Workspaces {
         }
         rows.push(LayoutRow::Agents);
         for (i, w) in self.list.iter().enumerate() {
-            let mut agents = w.space.agent_rows();
+            let agents = w.space.agent_rows();
             if agents.is_empty() {
                 continue;
             }
             rows.push(LayoutRow::Group(i));
-            agents.sort_by_key(|r| match r.urgency {
-                Urgency::NeedsYou => 0,
-                Urgency::Working => 1,
-                Urgency::Done => 2,
-                Urgency::Idle => 3,
-            });
-            rows.extend(agents.into_iter().map(|a| LayoutRow::Agent(i, a)));
+            // By what needs the person, each agent's helpers right under it: sorted on their
+            // own, they stood apart from the agent that started them (to-do #128).
+            let ordered = crate::agents::ordered(&agents);
+            let ordered = ordered.into_iter().map(|(a, depth)| (a.clone(), depth));
+            rows.extend(ordered.map(|(a, depth)| LayoutRow::Agent(i, a, depth)));
         }
         rows
     }
 
     fn draw_layout_row(&self, grid: &mut Grid, y: u16, row: &LayoutRow) {
-        use crate::agents::Urgency;
         let theme = self.theme();
         let measure = self.measure();
         let cells = measure.in_cells();
@@ -1223,19 +1220,25 @@ impl Workspaces {
         let right = rail - 3;
         let active = match row {
             LayoutRow::Workspace(i) => *i == self.active,
-            LayoutRow::Agent(i, a) => {
+            LayoutRow::Agent(i, a, _) => {
                 *i == self.active && self.space().layout_session_active(&a.session)
             }
             _ => false,
         };
+        if let LayoutRow::Agent(_, a, depth) = row {
+            paint_rail_agent(
+                grid,
+                (y, rail),
+                (a, *depth, active),
+                theme,
+                measure.as_ref(),
+            );
+            return;
+        }
         let mut base = theme.activity;
         let mut ground = base.bg;
-        if active || matches!(row, LayoutRow::Agent(_, a) if a.urgency == Urgency::NeedsYou) {
-            let fill = if active {
-                theme.row_active
-            } else {
-                theme.row_hover
-            };
+        if active {
+            let fill = theme.row_active;
             ground = fill;
             if cells {
                 base.bg = fill;
@@ -1368,85 +1371,8 @@ impl Workspaces {
                 }
                 mark(grid, self.state_word(app.tile_state()).0);
             }
-            LayoutRow::Agent(_, a) => {
-                let color = crate::dock::icon_colour(a.icon, theme);
-                let letter = crate::dock::initial(a.icon, &a.name);
-                let bounds = Bounds::cells(2.5, y as f32 + 0.17, 2., 0.66);
-                crate::dock::paint_program_mark(grid, bounds, (a.icon, color, letter), base.bg);
-                let mut buf = [0; 4];
-                let fallback = match letter {
-                    Some(c) => c.encode_utf8(&mut buf),
-                    None => crate::toolbar::fallback(a.icon),
-                };
-                grid.put_str(
-                    2,
-                    y,
-                    fallback,
-                    Style {
-                        fg: color,
-                        painted: true,
-                        ..base
-                    },
-                    5,
-                );
-                let (state, dot) = match a.urgency {
-                    Urgency::NeedsYou => ("needs you", Mark::Dot(theme.attention)),
-                    Urgency::Working => ("working", Mark::Spin(theme.accent)),
-                    Urgency::Done => ("finished", Mark::Dot(theme.git_added)),
-                    Urgency::Idle => ("idle", Mark::Dot(theme.disabled)),
-                };
-                let time = a
-                    .since
-                    .map(|at| match at.elapsed().as_secs() {
-                        0..60 => "<1m".into(),
-                        n @ 60..3600 => format!("{}m", n / 60),
-                        n => format!("{}h", n / 3600),
-                    })
-                    .unwrap_or_default();
-                // The terminal keeps the full state words for readers who can't distinguish the dots.
-                // The terminal's state words need a list wide enough to keep names beside them.
-                let words = cells && right >= 28;
-                let end = if words { right - 12 } else { right - 2 };
-                let stop = end.saturating_sub(time.len() as u16 + 1);
-                let title = crate::context::elide(&a.name, (stop - 6) as f32, measure.as_ref());
-                let from = grid.painted_so_far();
-                grid.label_at(
-                    6.,
-                    6,
-                    y,
-                    &title,
-                    Style {
-                        bold: a.urgency == Urgency::NeedsYou,
-                        ..name
-                    },
-                    stop,
-                    if grid.roomy { 92 } else { 100 },
-                );
-                // Leave room under descenders inside the selected row.
-                // Keep the baseline stable as the selection changes.
-                if grid.roomy {
-                    grid.lift_since(from, 0.05);
-                }
-                let time_cell = if cells && !words {
-                    right - 2
-                } else {
-                    right - 12
-                };
-                grid.label_right_at((right - 2) as f32, time_cell, y, &time, dim, 87);
-                if words || !cells {
-                    grid.put_str(
-                        right - 11,
-                        y,
-                        state,
-                        Style {
-                            painted: true,
-                            ..dim
-                        },
-                        right - 1,
-                    );
-                }
-                mark(grid, dot);
-            }
+            // Painted above, as Desktop's own list paints its rows.
+            LayoutRow::Agent(..) => {}
         }
     }
     pub fn draw(&self, grid: &mut Grid) {
@@ -2150,6 +2076,164 @@ impl Workspaces {
             self.room(MARK) + self.room(GAP)
         }
     }
+}
+
+/// One agent's row in the agents layout's list, from the list's edge to `rail`: its mark and
+/// name, a helper's a step in under its agent's with a line bent round to it, how long since
+/// what it's doing changed, and that state's mark. The terminal's Workspaces rail and
+/// Desktop's, which a workspace draws itself, draw it alike.
+pub(crate) fn paint_rail_agent(
+    grid: &mut Grid,
+    (y, rail): (u16, u16),
+    (a, depth, active): (&crate::agents::Row, u8, bool),
+    theme: &Theme,
+    measure: &dyn Measure,
+) {
+    use crate::agents::Urgency;
+    let cells = measure.in_cells();
+    let right = rail - 3;
+    let mut base = theme.activity;
+    let mut ground = base.bg;
+    if active || a.urgency == Urgency::NeedsYou {
+        let fill = if active {
+            theme.row_active
+        } else {
+            theme.row_hover
+        };
+        ground = fill;
+        if cells {
+            base.bg = fill;
+            grid.fill(Rect::new(1, y, rail - 2, 1), base);
+        }
+        grid.panel(
+            Bounds::cells(1., y as f32 + 0.09, (rail - 2) as f32, 0.82),
+            20,
+            Some(fill),
+            None,
+        );
+    }
+    // The quiet words keep 4.5 to 1 on the row's own ground, a chosen row's included.
+    let dim = Style {
+        fg: crate::theme::readable(theme.gutter.fg, ground, 4.5),
+        ..base
+    };
+    let name = Style {
+        fg: theme.text.fg,
+        bold: active,
+        ..base
+    };
+    // A helper's mark stands under its agent's name, with the line bent round from its
+    // agent's mark, as in the side pane: two columns in, its line was hardly seen and joined
+    // nothing (the review of to-do #128's pictures).
+    let depth = depth.min(3);
+    let indent = 4 * u16::from(depth);
+    let mark_x = 2.5 + 3.5 * f32::from(depth);
+    if depth > 0 {
+        let from = mark_x - 3.5 + 1.0;
+        let cell = 3 + 4 * u16::from(depth - 1);
+        crate::agents::paint_elbow(grid, y, ((from, mark_x), cell), (measure, theme), base);
+    }
+    let mark = |grid: &mut Grid, m: Mark| {
+        let x = (right - 1) as f32;
+        match m {
+            Mark::Spin(color) => grid.spinner(x, y, crate::dock::MARK_SIZE, color, base),
+            Mark::Dot(color) => grid.dot(x, y, crate::dock::MARK_SIZE, color, base),
+            _ => {}
+        }
+    };
+    let color = crate::dock::icon_colour(a.icon, theme);
+    let letter = crate::dock::initial(a.icon, &a.name);
+    let bounds = Bounds::cells(mark_x, y as f32 + 0.17, 2., 0.66);
+    crate::dock::paint_program_mark(grid, bounds, (a.icon, color, letter), base.bg);
+    let mut buf = [0; 4];
+    let fallback = match letter {
+        Some(c) => c.encode_utf8(&mut buf),
+        None => crate::toolbar::fallback(a.icon),
+    };
+    grid.put_str(
+        2 + indent,
+        y,
+        fallback,
+        Style {
+            fg: color,
+            painted: true,
+            ..base
+        },
+        5 + indent,
+    );
+    let (state, dot) = match a.urgency {
+        Urgency::NeedsYou => ("needs you", Mark::Dot(theme.attention)),
+        Urgency::Working => ("working", Mark::Spin(theme.accent)),
+        Urgency::Done => ("finished", Mark::Dot(theme.git_added)),
+        Urgency::Idle => ("idle", Mark::Dot(theme.disabled)),
+    };
+    let time = a
+        .since
+        .map(|at| match at.elapsed().as_secs() {
+            0..60 => "<1m".into(),
+            n @ 60..3600 => format!("{}m", n / 60),
+            n => format!("{}h", n / 3600),
+        })
+        .unwrap_or_default();
+    // The terminal keeps the full state words for readers who can't distinguish the dots.
+    // The terminal's state words need a list wide enough to keep names beside them.
+    let words = cells && right >= 28;
+    let end = if words { right - 12 } else { right - 2 };
+    let stop = end.saturating_sub(time.len() as u16 + 1);
+    let title = crate::context::elide(&a.name, stop.saturating_sub(6 + indent) as f32, measure);
+    let from = grid.painted_so_far();
+    let size = if grid.roomy { 92 } else { 100 };
+    let bold = a.urgency == Urgency::NeedsYou;
+    let after = grid.label_at(
+        f32::from(6 + indent),
+        6 + indent,
+        y,
+        &title,
+        Style { bold, ..name },
+        stop,
+        size,
+    );
+    // A helper says it is one, quietly, after its name, where there's room, as the side
+    // pane's list has it.
+    if depth > 0 && title == a.name {
+        let font = Font {
+            size,
+            bold,
+            ..Font::default()
+        };
+        let x = f32::from(6 + indent) + measure.width(&title, font) + crate::agents::HELPER_GAP;
+        let word = Font {
+            size: 85,
+            ..Font::default()
+        };
+        if x + measure.width(crate::agents::HELPER, word) < f32::from(stop) {
+            grid.label_at(x, after + 1, y, crate::agents::HELPER, dim, stop, 85);
+        }
+    }
+    // Leave room under descenders inside the selected row.
+    // Keep the baseline stable as the selection changes.
+    if grid.roomy {
+        grid.lift_since(from, 0.05);
+    }
+    let time_cell = if cells && !words {
+        right - 2
+    } else {
+        right - 12
+    };
+    grid.label_right_at((right - 2) as f32, time_cell, y, &time, dim, 87);
+    if words || !cells {
+        grid.put_str(
+            right - 11,
+            y,
+            state,
+            Style {
+                painted: true,
+                ..dim
+            },
+            right - 1,
+        );
+    }
+    mark(grid, dot);
 }
 
 fn label(grid: &mut Grid, (x, y): (f32, u16), text: &str, style: Style, right: u16) {
@@ -3495,7 +3579,7 @@ mod tests {
         ] {
             let y = rows
                 .iter()
-                .position(|row| matches!(row, LayoutRow::Agent(_,a) if a.session==id))
+                .position(|row| matches!(row, LayoutRow::Agent(_,a,_) if a.session==id))
                 .unwrap() as u16;
             let grid = screen(&spaces);
             assert!(grid.row_text(y).contains(state));

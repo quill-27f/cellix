@@ -12629,8 +12629,8 @@
   {
     "id": "agents-desktop-width",
     "milestone": 16,
-    "title": "Desktop’s Agents layout uses the full width beside its own workspace list",
-    "test": "desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout",
+    "title": "Desktop’s Agents layout keeps the agents list beside its panes, drawn by the workspace (decided again for to-do #129)",
+    "test": "desktop_keeps_the_agents_list_beside_the_panes_in_the_agents_layout",
     "passes": true
   },
   {
@@ -14043,6 +14043,27 @@
     "milestone": 17,
     "title": "`cellix todo describe N` with no words prints what it's about rather than clearing it, `describe N \"\"` clears it, and `cellix todo show N` says the whole to-do",
     "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
+  },
+  {
+    "id": "helper-listed-before-hooks",
+    "milestone": 17,
+    "title": "A Claude Code helper linked to its conversation before its hooks report stands under its agent in the Agents list, once, and a press shows it",
+    "test": "a_claude_helper_stands_under_its_agent_before_and_after_its_hooks_report",
+    "passes": true
+  },
+  {
+    "id": "desktop-agents-list-and-helpers",
+    "milestone": 17,
+    "title": "Desktop's agents layout lists agents with their helpers under them beside the panes; a helper opens to its screen, takes keys, and Keep as Tab gives it a pane; the header counts helpers",
+    "test": "desktop_lists_agents_and_their_helpers_beside_the_panes_and_opens_a_helper",
+    "passes": true
+  },
+  {
+    "id": "agent-run-without-name-no-parent",
+    "milestone": 17,
+    "title": "An agent that starts one with its name put aside (env -u CELLIX_NAME) starts it for the person, with no parent",
+    "test": "pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons",
     "passes": true
   }
 ]
