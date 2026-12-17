@@ -49,7 +49,7 @@ fn reply(id: &str, text: &str) -> ExitCode {
         eprintln!("cellix: no running Cellix for this workspace");
         return ExitCode::FAILURE;
     };
-    let mut candidates = cellix_agent::hook::workspaces(&root);
+    let mut candidates = cellix_agent::hook::sockets(&root);
     candidates.dedup();
     let mut missing = Vec::new();
     let mut failed = None;
@@ -98,7 +98,7 @@ fn reply(id: &str, text: &str) -> ExitCode {
 /// Asks the Cellix serving this folder. From a subfolder, that's the repository's root.
 fn ask(request: &str, dir: Option<&str>) -> std::io::Result<String> {
     let root = workspace_root(dir)?;
-    let mut tried = cellix_agent::hook::workspaces(&root).into_iter();
+    let mut tried = cellix_agent::hook::sockets(&root).into_iter();
     let first = tried.next().unwrap_or(root);
     tried.fold(cellix_agent::request(&first, request), |answer, next| {
         answer.or_else(|_| cellix_agent::request(&next, request))

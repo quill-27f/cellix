@@ -3685,6 +3685,79 @@ fn pty_agents_start_and_message_each_other_through_the_socket() {
         .status();
 }
 
+/// `cellix agent` run from a linked worktree of the project Cellix has open reaches that
+/// Cellix, as from the project's own folder. It said no Cellix had the folder open: it looked
+/// for a socket at the worktree, which no Cellix serves (to-do #124).
+#[test]
+#[cfg(unix)]
+fn pty_agent_commands_reach_the_cellix_from_a_linked_worktree() {
+    use std::process::{Command, Stdio};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let done = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "Start"]);
+    git(&["worktree", "add", "-q", ".claude/worktrees/x", "-b", "x"]);
+    let worktree = root.join(".claude/worktrees/x");
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let agent = |args: &[&str], folder: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("agent")
+            .args(args)
+            .current_dir(folder)
+            .env("XDG_CACHE_HOME", cache.path())
+            .stdin(Stdio::null());
+        for name in [
+            "CELLIX_NAME",
+            "CELLIX_HELD",
+            "CELLIX_WORKSPACE",
+            "CLAUDECODE",
+            "GEMINI_CLI",
+        ] {
+            command.env_remove(name);
+        }
+        command.output().unwrap()
+    };
+    let text = |out: &std::process::Output| {
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said + &String::from_utf8_lossy(&out.stderr)
+    };
+    let mut screen = Screen::start_with(&root, &[], &[("XDG_CACHE_HOME", cache.path())]);
+    screen.wait_for("hello.txt");
+    let listed = agent(&["ls"], &worktree);
+    assert_eq!(listed.status.code(), Some(0), "{}", text(&listed));
+    let list: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(list.is_array(), "{list}");
+    // A message for nobody is refused by the Cellix it reached, for the agent it names.
+    let sent = agent(&["send", "nobody", "hi"], &worktree);
+    assert!(
+        !text(&sent).contains("no Cellix has this folder open"),
+        "{}",
+        text(&sent)
+    );
+    assert_eq!(
+        sent.status.code(),
+        Some(3),
+        "no such agent: {}",
+        text(&sent)
+    );
+    drop(screen);
+    let _ = Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
+
 /// A stand-in helper that answers its lead through Cellix: told `relay X`, it sends the lead
 /// `pong X` with `cellix agent send`, as an agent reporting back does.
 #[cfg(unix)]

@@ -186,6 +186,28 @@ pub fn workspaces(folder: &std::path::Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The folders a Cellix for `folder` might be serving, to reach it: as `workspaces`, then,
+/// from a linked worktree, its main checkout, which the Cellix that has the project open
+/// serves. In a worktree both of `workspaces` are the worktree itself, so `cellix agent send`
+/// from one said no Cellix had the folder, and an agent started there (`cellix agent run
+/// --cwd`) was never heard to be ready (to-do #124). What's logged stays where `workspaces`
+/// and `project_root` put it.
+pub fn sockets(folder: &std::path::Path) -> Vec<PathBuf> {
+    let mut roots = workspaces(folder);
+    if let Some(main) = main_of(&roots)
+        && !roots.contains(&main)
+    {
+        roots.push(main);
+    }
+    roots
+}
+
+/// The main checkout of the repository the last of `roots` is in, as Cellix has its path.
+fn main_of(roots: &[PathBuf]) -> Option<PathBuf> {
+    let main = cellix_review::main_checkout(roots.last()?)?;
+    Some(dunce::canonicalize(&main).unwrap_or(main))
+}
+
 /// The workspace an agent in a worktree of its own belongs to: set by the Cellix that started it
 /// there, whose socket serves the project's folder and not the worktree's. Its hooks still log
 /// in the worktree, where its turns are; only what they tell Cellix goes to the workspace.
@@ -194,7 +216,10 @@ pub const WORKSPACE_VAR: &str = "CELLIX_WORKSPACE";
 fn ask(roots: &[PathBuf], line: &str) -> Option<String> {
     let workspace = std::env::var_os(WORKSPACE_VAR).map(PathBuf::from);
     let workspace = workspace.filter(|w| w.is_absolute() && !roots.contains(w));
-    (roots.iter().chain(workspace.as_ref())).find_map(|root| request(root, line).ok())
+    // From a linked worktree, the Cellix with the project open serves its main checkout:
+    // asked last, and looked for only when the others don't answer (to-do #124).
+    let main = std::iter::once_with(|| main_of(roots).filter(|m| !roots.contains(m))).flatten();
+    (roots.iter().cloned().chain(workspace).chain(main)).find_map(|root| request(&root, line).ok())
 }
 
 /// The agent's own id for the session a hook is about.
@@ -2151,6 +2176,57 @@ mod tests {
         let hook = input(&root, json!({"prompt": "Explain this"}));
         let output = handle_as("Claude Code", "prompt", &hook, false).unwrap();
         assert!(output.contains("a.rs line 3: why?"), "{output}");
+    }
+
+    /// An agent working in a linked worktree of the project Cellix has open reaches that
+    /// Cellix: its session's start is heard as ready, which `cellix agent run --cwd` waits on,
+    /// and the commands find its socket from there. Both looked only at the worktree itself,
+    /// which no Cellix serves (to-do #124). Its to-dos are still kept where they were.
+    #[test]
+    fn an_agent_in_a_linked_worktree_reaches_the_cellix_with_the_project_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().canonicalize().unwrap().join("project");
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| {
+            let done = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .current_dir(&main)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}: {done:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(main.join("README.md"), "# Project\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "Start"]);
+        git(&["worktree", "add", "-q", ".claude/worktrees/x", "-b", "x"]);
+        let worktree = main.join(".claude/worktrees/x");
+        assert!(
+            !workspaces(&worktree).contains(&main),
+            "{:?}",
+            workspaces(&worktree)
+        );
+        assert_eq!(sockets(&worktree).last(), Some(&main));
+        assert_eq!(
+            sockets(&main),
+            workspaces(&main),
+            "nothing added outside a worktree"
+        );
+        assert_eq!(project_root(&workspaces(&worktree)), Some(worktree.clone()));
+
+        let shared: SharedComments = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = start(&main, shared).unwrap();
+        handle("session-start", &input(&worktree, json!({})));
+        let heard = next_event(&server, Duration::from_secs(5)).expect("not heard");
+        assert_eq!(heard.state, AgentState::Idle, "{heard:?}");
     }
 
     /// An agent holding harness work hears its pace from Cellix, by the name Cellix gave it:

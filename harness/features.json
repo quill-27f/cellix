@@ -14023,5 +14023,19 @@
     "title": "An agent holding harness work hears its pace and the time gone with a prompt, and in Claude Code after a tool call",
     "test": "an_agent_holding_harness_work_hears_its_pace",
     "passes": true
+  },
+  {
+    "id": "agent-cli-from-linked-worktree",
+    "milestone": 17,
+    "title": "`cellix agent` from a linked worktree reaches the Cellix that has the project open",
+    "test": "pty_agent_commands_reach_the_cellix_from_a_linked_worktree",
+    "passes": true
+  },
+  {
+    "id": "agent-ready-from-linked-worktree",
+    "milestone": 17,
+    "title": "An agent started in a linked worktree is heard as ready by the Cellix that has the project open",
+    "test": "an_agent_in_a_linked_worktree_reaches_the_cellix_with_the_project_open",
+    "passes": true
   }
 ]

@@ -90,7 +90,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                     .map_err(|e| format!("{file} isn't a proposal Cellix accepts: {e}"))?;
                 let path = std::path::absolute(file).map_err(|e| e.to_string())?;
                 let root = workspace_root(None).map_err(|e| e.to_string())?;
-                let mut tried = cellix_agent::hook::workspaces(&root);
+                let mut tried = cellix_agent::hook::sockets(&root);
                 tried.dedup();
                 let line = format!("harness-setup {}", path.display());
                 let answer = tried
