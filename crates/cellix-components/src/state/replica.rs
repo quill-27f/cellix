@@ -1,0 +1,688 @@
+//! A window's copy of the workspace data it watches, kept from the server's snapshots and
+//! deltas. A batch is applied whole or not at all: it is checked against the epoch, the
+//! batch it builds on, each object's revision and the bounds of what is held, and only
+//! then does it replace what the window draws from.
+
+use std::collections::HashMap;
+
+use cellix_wire::state::{
+    Change, Chunk, Delta, Head, Lines, Object, ObjectId, Shell, Snapshot, Start, Watch, break_ends,
+    ends_with_break, without_break,
+};
+
+/// Why a batch wasn't applied, and what the window does about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// A batch was missed: ask for a snapshot after this one.
+    Gap { last_good: u64 },
+    /// The batch doesn't fit what is held, or holds something this side can't read: ask for
+    /// a snapshot of these objects (all, when empty).
+    Resync { ids: Vec<ObjectId>, why: String },
+    /// Something from another epoch: a reconnect is under way.
+    Epoch,
+}
+
+/// A held run of whole lines, and where each of its lines starts within it.
+#[derive(Clone, Debug)]
+struct Held {
+    chunk: Chunk,
+    starts: Vec<usize>,
+}
+
+impl Held {
+    fn new(chunk: Chunk) -> Self {
+        let mut held = Self {
+            chunk,
+            starts: Vec::new(),
+        };
+        held.index();
+        held
+    }
+
+    fn index(&mut self) {
+        let text = &self.chunk.text;
+        self.starts.clear();
+        if text.is_empty() {
+            return;
+        }
+        self.starts.push(0);
+        self.starts
+            .extend(break_ends(text).filter(|end| *end < text.len()));
+    }
+
+    fn lines(&self) -> u32 {
+        self.starts.len() as u32
+    }
+
+    fn last(&self) -> u32 {
+        self.chunk.first + self.lines()
+    }
+
+    /// Line `n` of the chunk, without its line end.
+    fn line(&self, n: usize) -> &str {
+        let text = &self.chunk.text;
+        let start = self.starts[n];
+        let end = self.starts.get(n + 1).copied().unwrap_or(text.len());
+        without_break(&text[start..end])
+    }
+}
+
+/// One document as held.
+#[derive(Clone, Debug)]
+pub struct Doc {
+    pub head: Head,
+    /// Whether the head came from the server, or stands in until it does.
+    pub known: bool,
+    /// The newest watch sent for it.
+    pub generation: u32,
+    held: Vec<Held>,
+}
+
+impl Doc {
+    fn new(head: Head) -> Self {
+        Self {
+            head,
+            known: true,
+            generation: 0,
+            held: Vec::new(),
+        }
+    }
+
+    /// Whether `line` is the empty line after a document's last line end, or the one line of
+    /// an empty document: no chunk holds it, and it's known once the line before it is.
+    fn trailing_empty(&self, line: u32) -> bool {
+        line + 1 == self.head.lines
+            && (self.head.bytes == 0
+                || self.held.last().is_some_and(|h| {
+                    h.chunk.end() == self.head.bytes && ends_with_break(&h.chunk.text)
+                }))
+    }
+
+    /// Line `line` without its line end, if it is held.
+    pub fn line(&self, line: u32) -> Option<&str> {
+        if self.trailing_empty(line) {
+            return Some("");
+        }
+        let held = self.holding(line)?;
+        Some(held.line((line - held.chunk.first) as usize))
+    }
+
+    fn holding(&self, line: u32) -> Option<&Held> {
+        let at = self.held.partition_point(|h| h.chunk.first <= line);
+        let held = self.held.get(at.checked_sub(1)?)?;
+        (line < held.last()).then_some(held)
+    }
+
+    /// The byte offset of `line`, if it is held.
+    pub fn line_start(&self, line: u32) -> Option<u64> {
+        if self.trailing_empty(line) {
+            return Some(self.head.bytes);
+        }
+        let held = self.holding(line)?;
+        Some(held.chunk.start + held.starts[(line - held.chunk.first) as usize] as u64)
+    }
+
+    /// The byte offset of a column, in chars, of a held line, clamped to the line's end.
+    pub fn byte_at(&self, line: u32, column: usize) -> Option<u64> {
+        let text = self.line(line)?;
+        let within = text
+            .char_indices()
+            .nth(column)
+            .map_or(text.len(), |(i, _)| i);
+        Some(self.line_start(line)? + within as u64)
+    }
+
+    /// The line and column, in chars, of a byte offset, if its line is held.
+    pub fn position_of(&self, at: u64) -> Option<(u32, usize)> {
+        for held in &self.held {
+            let (start, end) = (held.chunk.start, held.chunk.end());
+            if at < start || at > end {
+                continue;
+            }
+            if at == end && ends_with_break(&held.chunk.text) {
+                // The start of the line after the chunk.
+                let next = held.last();
+                return (self.line_start(next) == Some(at)).then_some((next, 0));
+            }
+            let within = (at - start) as usize;
+            let n = held.starts.partition_point(|s| *s <= within).max(1) - 1;
+            let text = held.chunk.text.get(held.starts[n]..within)?;
+            return Some((held.chunk.first + n as u32, text.chars().count()));
+        }
+        (self.head.bytes == 0 && at == 0).then_some((0, 0))
+    }
+
+    /// The text of bytes `from..to`, if one held chunk has all of it.
+    pub fn text(&self, from: u64, to: u64) -> Option<&str> {
+        if from == to {
+            return Some("");
+        }
+        let held = self
+            .held
+            .iter()
+            .find(|h| h.chunk.start <= from && to <= h.chunk.end())?;
+        let start = held.chunk.start;
+        held.chunk
+            .text
+            .get((from - start) as usize..(to - start) as usize)
+    }
+
+    /// The parts of `want` not held.
+    pub fn missing(&self, want: Lines) -> Vec<Lines> {
+        let want = Lines::new(want.start, want.end.min(self.head.lines));
+        let mut out = Vec::new();
+        let mut at = want.start;
+        for held in &self.held {
+            if held.last() <= at {
+                continue;
+            }
+            if held.chunk.first >= want.end {
+                break;
+            }
+            if held.chunk.first > at {
+                out.push(Lines::new(at, held.chunk.first));
+            }
+            at = at.max(held.last());
+        }
+        if at < want.end && !(at + 1 == want.end && self.trailing_empty(at)) {
+            out.push(Lines::new(at, want.end));
+        }
+        out
+    }
+
+    /// The ranges held.
+    pub fn held(&self) -> Vec<Lines> {
+        (self.held.iter())
+            .map(|h| Lines::new(h.chunk.first, h.last()))
+            .collect()
+    }
+
+    /// Bytes held.
+    pub fn held_bytes(&self) -> usize {
+        self.held.iter().map(|h| h.chunk.text.len()).sum()
+    }
+
+    /// Lets go of everything outside `keep`, whole chunks at a time, as a window does under
+    /// its memory budget. A chunk is cut at line boundaries.
+    pub fn evict(&mut self, keep: Lines) {
+        let mut kept = Vec::new();
+        for held in self.held.drain(..) {
+            let first = held.chunk.first.max(keep.start);
+            let last = held.last().min(keep.end);
+            if first >= last {
+                continue;
+            }
+            let from = held.starts[(first - held.chunk.first) as usize];
+            let to = (held.starts)
+                .get((last - held.chunk.first) as usize)
+                .copied()
+                .unwrap_or(held.chunk.text.len());
+            kept.push(Held::new(Chunk {
+                first,
+                start: held.chunk.start + from as u64,
+                text: held.chunk.text[from..to].to_string(),
+            }));
+        }
+        self.held = kept;
+    }
+
+    fn check_chunk(&self, chunk: &Chunk) -> Result<(), String> {
+        let lines = chunk.lines();
+        if chunk.text.is_empty() {
+            return Err("an empty chunk".into());
+        }
+        if chunk.first + lines > self.head.lines || chunk.end() > self.head.bytes {
+            return Err("a chunk past the document's end".into());
+        }
+        let last = chunk.first + lines == self.head.lines;
+        if !last && !ends_with_break(&chunk.text) {
+            return Err("a chunk that ends inside a line".into());
+        }
+        if last && chunk.end() != self.head.bytes {
+            return Err("the last line's chunk doesn't reach the document's end".into());
+        }
+        Ok(())
+    }
+
+    /// Takes in a chunk at the current revision: it replaces what it overlaps, and joins a
+    /// neighbour it meets.
+    fn take(&mut self, chunk: Chunk) -> Result<(), String> {
+        self.check_chunk(&chunk)?;
+        let new = Held::new(chunk);
+        let (first, last) = (new.chunk.first, new.last());
+        self.held
+            .retain(|h| h.last() <= first || h.chunk.first >= last);
+        // A neighbour must agree on where the new one starts or ends.
+        for h in &self.held {
+            if h.last() == first && h.chunk.end() != new.chunk.start
+                || last == h.chunk.first && new.chunk.end() != h.chunk.start
+            {
+                return Err("a chunk that doesn't meet its neighbour".into());
+            }
+        }
+        let at = self.held.partition_point(|h| h.chunk.first < first);
+        self.held.insert(at, new);
+        self.join();
+        Ok(())
+    }
+
+    fn join(&mut self) {
+        let mut out: Vec<Held> = Vec::with_capacity(self.held.len());
+        for held in self.held.drain(..) {
+            if let Some(prev) = out.last_mut()
+                && prev.last() == held.chunk.first
+                && prev.chunk.end() == held.chunk.start
+            {
+                prev.chunk.text.push_str(&held.chunk.text);
+                prev.index();
+                continue;
+            }
+            out.push(held);
+        }
+        self.held = out;
+    }
+
+    /// Applies a splice that leaves the document `lines` lines long: chunks before it stay,
+    /// after it move, and one that holds the whole of it changes in place. One it only partly
+    /// covers is let go, to be asked for again.
+    pub fn splice(&mut self, at: u64, remove: u64, lines: u32, insert: &str) -> Result<(), String> {
+        let end = at.checked_add(remove).ok_or("a splice past any end")?;
+        if end > self.head.bytes {
+            return Err("a splice past the document's end".into());
+        }
+        let bytes = self.head.bytes - remove + insert.len() as u64;
+        let shift_bytes = insert.len() as i64 - remove as i64;
+        let shift_lines = i64::from(lines.max(1)) - i64::from(self.head.lines);
+        let total_bytes = self.head.bytes;
+        let mut out = Vec::with_capacity(self.held.len());
+        for mut held in self.held.drain(..) {
+            let (start, stop) = (held.chunk.start, held.chunk.end());
+            let to_end = stop == total_bytes;
+            // Ends before it; a splice at a chunk's end belongs to the next line, unless the
+            // chunk reaches the document's end. One ending in a lone CR that the splice may
+            // pair with a line feed is let go.
+            if stop < at || (stop == at && !to_end && !held.chunk.text.ends_with('\r')) {
+                out.push(held);
+                continue;
+            }
+            if start > end {
+                held.chunk.start = (start as i64 + shift_bytes) as u64;
+                held.chunk.first = (i64::from(held.chunk.first) + shift_lines) as u32;
+                out.push(held);
+                continue;
+            }
+            if start <= at && end <= stop && !(stop == at && !to_end) {
+                let from = (at - start) as usize;
+                let to = (end - start) as usize;
+                let text = &held.chunk.text;
+                if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+                    return Err("a splice inside a character".into());
+                }
+                held.chunk.text.replace_range(from..to, insert);
+                // An edit that joins the chunk's last line to the next, not held, leaves it
+                // ending inside a line: keep the whole lines only.
+                if !to_end && !ends_with_break(&held.chunk.text) {
+                    let keep = break_ends(&held.chunk.text).last().unwrap_or(0);
+                    held.chunk.text.truncate(keep);
+                }
+                held.index();
+                if !held.chunk.text.is_empty() {
+                    out.push(held);
+                }
+                continue;
+            }
+            // Partly covered: let it go.
+        }
+        self.held = out;
+        self.head.bytes = bytes;
+        self.head.lines = lines.max(1);
+        self.join();
+        // What's held must still fit the document as the server counts it.
+        let fits = |h: &Held| {
+            h.last() <= self.head.lines
+                && (h.chunk.end() != self.head.bytes
+                    || h.last() + u32::from(ends_with_break(&h.chunk.text)) == self.head.lines)
+        };
+        if !self.held.iter().all(fits) {
+            self.held.clear();
+            return Err("a splice whose line count doesn't fit what is held".into());
+        }
+        Ok(())
+    }
+
+    /// Applies an edit made here, counting the lines it leaves as the server would.
+    pub fn splice_text(&mut self, at: u64, remove: u64, insert: &str) -> Result<(), String> {
+        let removed = self.text(at, at + remove).ok_or("not held")?;
+        let lines = i64::from(self.head.lines) - break_ends(removed).count() as i64
+            + break_ends(insert).count() as i64;
+        self.splice(at, remove, lines.max(1) as u32, insert)
+    }
+}
+
+/// What a window holds of the workspace.
+#[derive(Clone, Debug, Default)]
+pub struct Replica {
+    pub epoch: u64,
+    /// The last batch applied.
+    pub seq: u64,
+    /// The last `Act` serial the server has taken in.
+    pub through: u64,
+    pub kinds: Vec<String>,
+    pub shell: Shell,
+    docs: HashMap<ObjectId, Doc>,
+    /// The newest watch generation of each object, kept past letting it go so a late answer
+    /// to an older watch is still known as one.
+    generations: HashMap<ObjectId, u32>,
+    /// Whether the last repair still held something unreadable: once more, and the window
+    /// goes back to frames.
+    unreadable: bool,
+    started: bool,
+}
+
+/// What a batch changed, for the window to redraw and to watch again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    pub seq: u64,
+    pub shell: bool,
+    pub docs: Vec<ObjectId>,
+    /// Chunks were let go, so their lines are to be asked for again.
+    pub dropped: Vec<ObjectId>,
+    /// The batch's splices in order, for the window's own unconfirmed edits to follow.
+    pub splices: Vec<Splice>,
+}
+
+/// A splice as applied, without its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Splice {
+    pub id: ObjectId,
+    pub at: u64,
+    pub remove: u64,
+    pub insert: u64,
+    /// The window's own `Act` serial that made it, or 0.
+    pub by: u64,
+}
+
+impl Replica {
+    pub fn new(start: &Start) -> Self {
+        Self {
+            epoch: start.epoch,
+            kinds: start.kinds.clone(),
+            started: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
+    pub fn doc(&self, id: ObjectId) -> Option<&Doc> {
+        self.docs.get(&id)
+    }
+
+    pub fn doc_mut(&mut self, id: ObjectId) -> Option<&mut Doc> {
+        self.docs.get_mut(&id)
+    }
+
+    /// Bytes of document text held, over every document.
+    pub fn held_bytes(&self) -> usize {
+        self.docs.values().map(Doc::held_bytes).sum()
+    }
+
+    /// A watch of `ranges` of `id`, with the next generation: the server sends the lines of
+    /// them not held. Lines held outside them are let go.
+    pub fn watch(&mut self, id: ObjectId, ranges: Vec<Lines>) -> Watch {
+        let doc = self.docs.entry(id).or_insert_with(|| Doc {
+            known: false,
+            ..Doc::new(Head {
+                revision: 0,
+                lines: 1,
+                bytes: 0,
+            })
+        });
+        let generation = self.generations.entry(id).or_default();
+        *generation += 1;
+        doc.generation = *generation;
+        if let (Some(first), Some(last)) = (ranges.first(), ranges.last()) {
+            doc.evict(Lines::new(first.start, last.end));
+        }
+        let need = if !doc.known {
+            ranges.clone()
+        } else {
+            ranges.iter().flat_map(|r| doc.missing(*r)).collect()
+        };
+        Watch {
+            id,
+            generation: doc.generation,
+            ranges,
+            need,
+            resolution: 0,
+        }
+    }
+
+    /// Lets go of a document: the server stops sending its changes.
+    pub fn unwatch(&mut self, id: ObjectId) -> Watch {
+        self.docs.remove(&id);
+        let generation = self.generations.entry(id).or_default();
+        *generation += 1;
+        let generation = *generation;
+        Watch {
+            id,
+            generation,
+            ranges: Vec::new(),
+            need: Vec::new(),
+            resolution: 0,
+        }
+    }
+
+    /// Takes a snapshot: what it holds replaces what was held of its objects, and the batch
+    /// count starts from it.
+    pub fn snapshot(&mut self, snapshot: Snapshot) -> Result<Applied, Problem> {
+        if snapshot.epoch != self.epoch {
+            return Err(Problem::Epoch);
+        }
+        let mut shell = None;
+        let mut docs = Vec::new();
+        let mut unknown = false;
+        for object in snapshot.objects {
+            match object {
+                Object::Shell(s) => shell = Some(s),
+                Object::Document {
+                    id,
+                    head,
+                    generation,
+                    chunks,
+                } => {
+                    let mut doc = Doc::new(head);
+                    doc.generation = self.generations.get(&id).copied().unwrap_or(generation);
+                    for chunk in chunks {
+                        doc.take(chunk)
+                            .map_err(|why| Problem::Resync { ids: vec![id], why })?;
+                    }
+                    docs.push((id, doc));
+                }
+                Object::Unknown(_) => unknown = true,
+            }
+        }
+        if unknown {
+            let again = self.unreadable;
+            self.unreadable = true;
+            return Err(Problem::Resync {
+                ids: Vec::new(),
+                why: if again {
+                    "a snapshot still holds what this window can't read".into()
+                } else {
+                    "an object this window can't read".into()
+                },
+            });
+        }
+        self.unreadable = false;
+        let mut applied = Applied {
+            seq: snapshot.seq,
+            ..Applied::default()
+        };
+        if let Some(shell) = shell {
+            self.shell = shell;
+            applied.shell = true;
+            self.docs
+                .retain(|id, _| self.shell.tabs.iter().any(|t| t.id == *id));
+        }
+        for (id, doc) in docs {
+            self.docs.insert(id, doc);
+            applied.docs.push(id);
+        }
+        self.seq = snapshot.seq;
+        self.through = self.through.max(snapshot.through);
+        Ok(applied)
+    }
+
+    /// Whether the replica gave up on reading this server's state: the window goes back to
+    /// frames.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable
+    }
+
+    /// Applies a delta whole, or nothing of it.
+    pub fn delta(&mut self, delta: Delta) -> Result<Option<Applied>, Problem> {
+        if delta.epoch != self.epoch {
+            return Err(Problem::Epoch);
+        }
+        if delta.seq <= self.seq {
+            // A batch already applied, sent again.
+            return Ok(None);
+        }
+        if delta.base != self.seq {
+            return Err(Problem::Gap {
+                last_good: self.seq,
+            });
+        }
+        let mut shell = None;
+        let mut work: HashMap<ObjectId, Doc> = HashMap::new();
+        let mut gone = Vec::new();
+        let mut applied = Applied {
+            seq: delta.seq,
+            ..Applied::default()
+        };
+        let bad = |id: ObjectId, why: &str| Problem::Resync {
+            ids: vec![id],
+            why: why.to_string(),
+        };
+        for change in delta.changes {
+            match change {
+                Change::Shell(s) => shell = Some(s),
+                Change::Splice {
+                    id,
+                    from,
+                    to,
+                    at,
+                    remove,
+                    lines,
+                    insert,
+                    by,
+                } => {
+                    applied.splices.push(Splice {
+                        id,
+                        at,
+                        remove,
+                        insert: insert.len() as u64,
+                        by,
+                    });
+                    let Some(doc) = staged(&mut work, &self.docs, id) else {
+                        // Not watched here: nothing to change.
+                        continue;
+                    };
+                    if doc.head.revision != from || to < from {
+                        return Err(bad(id, "a splice for another revision"));
+                    }
+                    let held = doc.held.len();
+                    doc.splice(at, remove, lines, &insert)
+                        .map_err(|why| bad(id, &why))?;
+                    doc.head.revision = to;
+                    if doc.held.len() < held && !applied.dropped.contains(&id) {
+                        applied.dropped.push(id);
+                    }
+                    if !applied.docs.contains(&id) {
+                        applied.docs.push(id);
+                    }
+                }
+                Change::Chunk {
+                    id,
+                    generation,
+                    revision,
+                    chunk,
+                } => {
+                    let Some(doc) = staged(&mut work, &self.docs, id) else {
+                        continue;
+                    };
+                    if generation < doc.generation {
+                        // An answer to an older watch.
+                        continue;
+                    }
+                    if revision != doc.head.revision {
+                        return Err(bad(id, "a chunk of another revision"));
+                    }
+                    doc.take(chunk).map_err(|why| bad(id, &why))?;
+                    if !applied.docs.contains(&id) {
+                        applied.docs.push(id);
+                    }
+                }
+                Change::Invalidate { id, head } => {
+                    if !work.contains_key(&id) && !self.docs.contains_key(&id) {
+                        // Let go of here since.
+                        continue;
+                    }
+                    let mut doc = Doc::new(head);
+                    doc.generation = self.generations.get(&id).copied().unwrap_or(0);
+                    work.insert(id, doc);
+                    if !applied.dropped.contains(&id) {
+                        applied.dropped.push(id);
+                    }
+                    if !applied.docs.contains(&id) {
+                        applied.docs.push(id);
+                    }
+                }
+                Change::Gone(id) => {
+                    work.remove(&id);
+                    gone.push(id);
+                }
+                Change::Unknown(_) => {
+                    return Err(Problem::Resync {
+                        ids: Vec::new(),
+                        why: "a change this window can't read".into(),
+                    });
+                }
+            }
+        }
+        if let Some(shell) = shell {
+            self.shell = shell;
+            applied.shell = true;
+        }
+        for (id, doc) in work {
+            self.docs.insert(id, doc);
+        }
+        for id in gone {
+            self.docs.remove(&id);
+            applied.docs.retain(|d| *d != id);
+        }
+        self.seq = delta.seq;
+        self.through = self.through.max(delta.through);
+        Ok(Some(applied))
+    }
+}
+
+/// A document's working copy within a batch: the held one, copied once.
+fn staged<'a>(
+    work: &'a mut HashMap<ObjectId, Doc>,
+    held: &HashMap<ObjectId, Doc>,
+    id: ObjectId,
+) -> Option<&'a mut Doc> {
+    match work.entry(id) {
+        std::collections::hash_map::Entry::Occupied(entry) => Some(entry.into_mut()),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            Some(entry.insert(held.get(&id)?.clone()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

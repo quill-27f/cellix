@@ -1,0 +1,135 @@
+//! What a state window (#115) reads of the workspace and asks of it: the open documents as
+//! the shell lists them, a document's text by its identity, and the edits, saves and closes
+//! a window sends as actions. Nothing here draws.
+
+use super::*;
+use cellix_wire::state::{ObjectId, Shell, Tab};
+
+impl App {
+    /// The open documents, with the one in front of the current view as the hint.
+    pub(crate) fn state_shell(&self) -> Shell {
+        let root = self.workspace.root();
+        let tabs = (self.editors.iter())
+            .map(|editor| {
+                let path = editor.buffer.path().map_or_else(
+                    || editor.title(),
+                    |path| {
+                        path.strip_prefix(root)
+                            .unwrap_or(path)
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                );
+                Tab {
+                    id: editor.object,
+                    label: editor.title(),
+                    path,
+                    dirty: editor.buffer.is_dirty(),
+                }
+            })
+            .collect();
+        Shell {
+            revision: 0,
+            tabs,
+            active: self.editors.get(self.active()).map(|e| e.object),
+        }
+    }
+
+    pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {
+        self.state_index(id).map(|i| &self.editors[i].buffer)
+    }
+
+    fn state_index(&self, id: ObjectId) -> Option<usize> {
+        self.editors.iter().position(|e| e.object == id)
+    }
+
+    /// Bytes `at..at + remove` of document `id` become `insert`, as one undo step. Refused,
+    /// with the reason, where the document can't take it.
+    pub(crate) fn state_edit(
+        &mut self,
+        id: ObjectId,
+        at: u64,
+        remove: u64,
+        insert: &str,
+    ) -> Result<(), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let editor = &mut self.editors[index];
+        if editor.buffer.read_only || editor.pdf.is_some() {
+            return Err(format!("{} is read only", editor.title()));
+        }
+        // While the rest of a large file is still coming, an edit goes in as typing does
+        // in a window: the text that arrives comes after it, and saving waits for all of it.
+        let rope = editor.buffer.rope();
+        let (at, end) = (at as usize, (at + remove) as usize);
+        let boundary = |byte: usize| {
+            byte <= rope.len_bytes() && {
+                let c = rope.byte_to_char(byte);
+                rope.char_to_byte(c) == byte
+            }
+        };
+        if !boundary(at) || !boundary(end) {
+            return Err("That place isn't in the file any more".into());
+        }
+        let (start, stop) = (rope.byte_to_char(at), rope.byte_to_char(end));
+        if start == stop && insert.is_empty() {
+            return Ok(());
+        }
+        editor
+            .buffer
+            .edit_ranges(&mut editor.selections, &[(start, stop, insert.to_string())]);
+        Ok(())
+    }
+
+    /// Saves document `id` as Save does in a window: through the same writer, its checks and
+    /// what follows a save. The current view's pane shows it for that moment only.
+    pub(crate) fn state_save(&mut self, id: ObjectId) -> Result<(), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
+        let Some(slot) = self.panes.get_mut(focus) else {
+            return Err("No pane to save from".into());
+        };
+        let was = std::mem::replace(slot, index);
+        self.save();
+        if let Some(slot) = self.panes.get_mut(focus) {
+            *slot = was.min(self.editors.len().saturating_sub(1));
+        }
+        Ok(())
+    }
+
+    /// Closes document `id`. One with unsaved edits stays: the state window has no question
+    /// to ask yet, and closing it would lose them.
+    pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<(), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        if self.editors[index].buffer.is_dirty() {
+            return Err(format!(
+                "{} has unsaved changes: save it first",
+                self.editors[index].title()
+            ));
+        }
+        let closed = self.editors.remove(index);
+        if let Some(plan) = &self.plan
+            && closed.buffer.path() == Some(plan.path.as_path())
+        {
+            self.plan = None;
+        }
+        let last = self.editors.len().saturating_sub(1);
+        for pane in &mut self.panes {
+            if *pane > index {
+                *pane -= 1;
+            }
+            *pane = (*pane).min(last);
+        }
+        Ok(())
+    }
+
+    /// Opens a file from the workspace's folder, and says which document it is.
+    pub(crate) fn state_open(&mut self, name: &str) -> Result<ObjectId, String> {
+        let path = self.workspace.root().join(name);
+        self.open(&path)
+            .map_err(|e| format!("Could not open {name}: {e}"))?;
+        (self.editors.iter())
+            .find(|e| e.buffer.path() == Some(path.as_path()))
+            .map(|e| e.object)
+            .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+}

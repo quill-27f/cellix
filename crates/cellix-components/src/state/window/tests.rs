@@ -1,0 +1,347 @@
+//! The window against a replica fed by hand, standing for the server.
+
+use cellix_wire::state::{
+    Change, Chunk, Delta, Head, Object, Shell, Snapshot, Start, Tab, VERSION, Watch,
+};
+
+use super::*;
+
+const A: ObjectId = 7;
+const B: ObjectId = 8;
+
+struct Fixture {
+    replica: Replica,
+    window: Window,
+    grid: Grid,
+    seq: u64,
+    revision: u64,
+    sent: Vec<ClientMsg>,
+    copied: Vec<String>,
+}
+
+fn head(text: &str, revision: u64) -> Head {
+    Head {
+        revision,
+        lines: text.split('\n').count() as u32,
+        bytes: text.len() as u64,
+    }
+}
+
+fn tab(id: ObjectId, label: &str, dirty: bool) -> Tab {
+    Tab {
+        id,
+        label: label.into(),
+        path: label.into(),
+        dirty,
+    }
+}
+
+/// A window of 40 × 8 cells holding all of `text` as document A, beside an unwatched B.
+fn fixture(text: &str) -> Fixture {
+    let mut replica = Replica::new(&Start {
+        version: VERSION,
+        epoch: 2,
+        kinds: Vec::new(),
+    });
+    let applied = replica
+        .snapshot(Snapshot {
+            epoch: 2,
+            seq: 1,
+            objects: vec![
+                Object::Shell(Shell {
+                    revision: 1,
+                    tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+                    active: Some(A),
+                }),
+                Object::Document {
+                    id: A,
+                    head: head(text, 1),
+                    generation: 0,
+                    chunks: vec![Chunk {
+                        first: 0,
+                        start: 0,
+                        text: text.into(),
+                    }],
+                },
+            ],
+            through: 0,
+        })
+        .unwrap();
+    let mut window = Window::new((40, 8), 2);
+    let mut f = Fixture {
+        replica,
+        window: Window::default(),
+        grid: Grid::new(1, 1, TEXT),
+        seq: 1,
+        revision: 1,
+        sent: Vec::new(),
+        copied: Vec::new(),
+    };
+    let out = window.applied(&mut f.replica, &applied);
+    f.window = window;
+    f.take(out);
+    f.draw();
+    f
+}
+
+impl Fixture {
+    fn take(&mut self, out: Vec<Out>) {
+        for out in out {
+            match out {
+                Out::Send(msg) => self.sent.push(msg),
+                Out::Clipboard(text) => self.copied.push(text),
+            }
+        }
+    }
+
+    fn input(&mut self, input: Input) {
+        let out = self.window.input(&mut self.replica, &input);
+        self.take(out);
+        self.draw();
+    }
+
+    fn key(&mut self, key: Key, ctrl: bool) {
+        self.input(Input::Key {
+            key,
+            mods: Mods {
+                ctrl,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+    }
+
+    fn press(&mut self, x: u16, y: u16) {
+        self.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    }
+
+    fn wheel(&mut self, down: bool) {
+        self.input(Input::Mouse {
+            kind: if down {
+                MouseKind::ScrollDown
+            } else {
+                MouseKind::ScrollUp
+            },
+            steps: 1,
+            x: 10.5,
+            y: 3.5,
+            mods: Mods::default(),
+        });
+    }
+
+    fn draw(&mut self) {
+        self.window.draw(&self.replica, &mut self.grid);
+    }
+
+    /// The server's batch: these changes on top of the last.
+    fn batch(&mut self, through: u64, changes: Vec<Change>) {
+        let applied = self
+            .replica
+            .delta(Delta {
+                epoch: 2,
+                base: self.seq,
+                seq: self.seq + 1,
+                through,
+                changes,
+            })
+            .unwrap()
+            .unwrap();
+        self.seq += 1;
+        let out = self.window.applied(&mut self.replica, &applied);
+        self.take(out);
+        self.draw();
+    }
+
+    /// A splice of one line's text, which leaves the line count as it is.
+    fn splice(&mut self, at: u64, remove: u64, insert: &str, by: u64) -> Change {
+        self.revision += 1;
+        Change::Splice {
+            id: A,
+            from: self.revision - 1,
+            to: self.revision,
+            at,
+            remove,
+            lines: self.replica.doc(A).unwrap().head.lines,
+            insert: insert.into(),
+            by,
+        }
+    }
+
+    fn row(&self, y: u16) -> String {
+        (0..self.grid.width())
+            .map(|x| self.grid.cell(x, y).symbol.as_str().to_string())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    /// What the window shows on text row `n`, after the line numbers' five columns.
+    fn shown(&self, n: u16) -> String {
+        self.row(n + 1).chars().skip(5).collect()
+    }
+
+    fn acts(&self) -> Vec<&Act> {
+        (self.sent.iter())
+            .filter_map(|m| match m {
+                ClientMsg::Act(act) => Some(act),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_tabs_and_lines_are_drawn_from_the_replica() {
+    let f = fixture("alpha\nbeta\n");
+    assert!(f.row(0).contains("a.txt"), "{}", f.row(0));
+    assert!(f.row(0).contains("b.txt"), "{}", f.row(0));
+    assert_eq!(f.shown(0), "alpha");
+    assert_eq!(f.shown(1), "beta");
+    assert!(f.row(7).contains("a.txt  Ln 1, Col 1"), "{}", f.row(7));
+    let tabs: Vec<_> = (f.grid.regions().iter())
+        .filter(|r| matches!(r.kind, RegionKind::Tab { .. }))
+        .map(|r| (r.label.clone(), r.state))
+        .collect();
+    assert_eq!(
+        tabs,
+        [
+            (Some("a.txt".into()), region::SELECTED),
+            (Some("b.txt".into()), 0)
+        ]
+    );
+}
+
+#[test]
+fn a_typed_letter_shows_before_the_server_answers_and_stays_after() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.key(Key::Char('x'), false);
+    assert_eq!(f.shown(0), "xalpha", "shown at once");
+    assert_eq!(f.window.pending(), 1);
+    let act = f.acts()[0].clone();
+    assert_eq!(act.revision, 1);
+    assert_eq!(
+        act.action,
+        Action::Edit {
+            at: 0,
+            remove: 0,
+            insert: "x".into()
+        }
+    );
+    // A second letter before the first is confirmed goes after it.
+    f.key(Key::Char('y'), false);
+    assert_eq!(f.shown(0), "xyalpha");
+    assert!(matches!(&f.acts()[1].action, Action::Edit { at: 1, .. }));
+    let first = f.splice(0, 0, "x", 1);
+    f.batch(1, vec![first]);
+    assert_eq!(
+        f.shown(0),
+        "xyalpha",
+        "no flicker when the first comes back"
+    );
+    let second = f.splice(1, 0, "y", 2);
+    f.batch(2, vec![second]);
+    assert_eq!(f.window.pending(), 0);
+    assert_eq!(f.replica.doc(A).unwrap().line(0), Some("xyalpha"));
+    assert!(f.row(7).contains("Col 3"), "{}", f.row(7));
+}
+
+#[test]
+fn someone_elses_edit_first_moves_the_pending_one() {
+    let mut f = fixture("alpha\nbeta\n");
+    // The caret to the end of "beta".
+    f.press(30, 2);
+    f.key(Key::Char('!'), false);
+    assert_eq!(f.shown(1), "beta!");
+    // Another window put "> " at the top before this edit reached the server.
+    let theirs = f.splice(0, 0, "> ", 0);
+    f.batch(0, vec![theirs]);
+    assert_eq!(f.shown(0), "> alpha");
+    assert_eq!(f.shown(1), "beta!", "still shown, moved past theirs");
+    // The server moved it the same way.
+    let ours = f.splice(12, 0, "!", 1);
+    f.batch(1, vec![ours]);
+    assert_eq!(f.window.pending(), 0);
+    assert_eq!(f.replica.doc(A).unwrap().line(1), Some("beta!"));
+}
+
+#[test]
+fn an_overlapping_edit_stops_the_prediction_and_the_server_decides() {
+    let mut f = fixture("alpha\n");
+    f.key(Key::Delete, false);
+    assert_eq!(f.shown(0), "lpha");
+    let theirs = f.splice(0, 2, "AL", 0);
+    f.batch(0, vec![theirs]);
+    assert_eq!(f.window.pending(), 0);
+    assert_eq!(f.shown(0), "ALpha", "what the server holds");
+}
+
+#[test]
+fn the_wheel_scrolls_at_once_and_asks_for_lines_once_near_the_edge() {
+    let text: String = (0..200).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    // The first watch kept a screen either side of the view: lines 0..12 of six rows.
+    assert_eq!(f.replica.doc(A).unwrap().held(), [Lines::new(0, 12)]);
+    f.sent.clear();
+    f.wheel(true);
+    assert_eq!(f.shown(0), "line 3", "moved with no answer");
+    assert!(f.sent.is_empty(), "still well inside what is held");
+    f.wheel(true);
+    let watches = |f: &Fixture| -> Vec<Watch> {
+        (f.sent.iter())
+            .filter_map(|m| match m {
+                ClientMsg::Watch(w) => Some(w.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let asked = watches(&f);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].ranges, [Lines::new(0, 18)]);
+    assert_eq!(asked[0].need, [Lines::new(12, 18)]);
+    f.wheel(true);
+    assert_eq!(
+        watches(&f).len(),
+        1,
+        "nothing more while that is on its way"
+    );
+    assert_eq!(f.shown(0), "line 9");
+    assert_eq!(f.shown(3), "…", "a line not here yet");
+}
+
+#[test]
+fn a_press_on_a_tab_picks_it_and_on_its_cross_closes_it() {
+    let mut f = fixture("alpha\n");
+    f.sent.clear();
+    let row = f.row(0);
+    let b = row[..row.find("b.txt").unwrap()].chars().count() as u16;
+    f.press(b + 1, 0);
+    assert_eq!(f.window.active(), Some(B));
+    let watched: Vec<_> = (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Watch(w) => Some((w.id, w.ranges.is_empty())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(watched, [(A, true), (B, false)], "A let go, B asked for");
+    let cross = b + "b.txt".len() as u16 + 1;
+    assert_eq!(f.window.hit(cross, 0), Some(Hit::Close(B)));
+    f.press(cross, 0);
+    let act = f.acts().last().copied().cloned().unwrap();
+    assert_eq!((act.target, act.action), (B, Action::Close));
+}
+
+#[test]
+fn copy_gives_the_selected_text_and_save_is_an_action() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.key(Key::Char('a'), true);
+    f.key(Key::Char('c'), true);
+    assert_eq!(f.copied, ["alpha\nbeta\n"]);
+    f.key(Key::Char('s'), true);
+    assert_eq!(f.acts().last().unwrap().action, Action::Save);
+}

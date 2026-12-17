@@ -77,6 +77,13 @@ const MAX_PAGE_WIDTH: u16 = 512;
 /// a line in the interface font, and 88 on cells. Past that the eye loses its line.
 pub const READING_WIDTH: u16 = 88;
 
+/// A new identity for an open document. The first numbers are the state protocol's own
+/// (`cellix_wire::state::SHELL`).
+pub fn next_object() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(16);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Per-line marks for the gutter, as 1-based lines.
 #[derive(Default)]
 pub struct Marks {
@@ -225,6 +232,9 @@ type MinimapRows = ((u64, u16, u16, Rgb), Vec<Vec<Strip>>);
 
 pub struct Editor {
     pub buffer: Buffer,
+    /// Its identity to state windows for the server's lifetime (#115): never reused, and not
+    /// its place among the tabs.
+    pub object: u64,
     scan: large::Scan,
     pub(crate) restore_view: Option<(usize, usize)>,
     /// A PDF opened as a document: its pages stand where its text would. Its buffer is an
@@ -613,6 +623,7 @@ impl Editor {
         let indentation = rules.indentation(Indentation::default());
         Self {
             buffer,
+            object: next_object(),
             restore_view: None,
             scan: large::Scan::default(),
             pdf: None,

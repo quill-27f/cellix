@@ -19,6 +19,10 @@ mod history;
 pub mod ledger;
 mod msg;
 pub mod profile;
+pub mod state;
+
+/// The MessagePack value an unknown state change carries.
+pub use rmpv;
 mod summary;
 
 pub use conn::{Pipe, Stream, StreamOptions, armor};
@@ -39,7 +43,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 12;
+pub const MINOR: u16 = 13;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.
@@ -54,7 +58,8 @@ pub mod frame {
     /// The same, deflated (zlib).
     pub const DEFLATED: u8 = b'z';
     /// Plain length (u32 big-endian), then one sync-flushed chunk of the
-    /// connection's zlib stream of grid frames. Since 1.5, by opt-in only.
+    /// connection's zlib stream of grid frames. Since 1.5, by opt-in only. Since 1.13 a
+    /// state window's messages, both ways, are the stream on a connection without frames.
     pub const GRID: u8 = b'g';
     /// Raw bytes: a bitmap's, after its `ServerMsg::Bitmap` header.
     pub const BYTES: u8 = b'b';
@@ -204,11 +209,28 @@ impl Message for ClientMsg {
     fn unknown() -> Self {
         Self::Unknown
     }
+
+    /// A state window's messages share its connection's stream on a remote link (1.13).
+    fn is_grid(&self) -> bool {
+        matches!(
+            self,
+            Self::Watch(_) | Self::Act(_) | Self::Applied { .. } | Self::Resync(_)
+        )
+    }
 }
 
 impl Message for ServerMsg {
+    /// Frames share the connection's stream, and on the state route, which has no frames,
+    /// the state messages do (1.13).
     fn is_grid(&self) -> bool {
-        matches!(self, Self::Frame(_))
+        matches!(
+            self,
+            Self::Frame(_)
+                | Self::StateStart(_)
+                | Self::Snapshot(_)
+                | Self::Delta(_)
+                | Self::Reply(_)
+        )
     }
     fn unknown() -> Self {
         Self::Unknown
@@ -236,7 +258,7 @@ impl Message for ServerMsg {
 pub trait Conn<Out, In> {
     /// Select compression for outgoing messages once the greeting identifies the link.
     fn set_deflate(&mut self, deflate: bool);
-    /// The peer can read grid frames that continue a zlib stream.
+    /// The peer can read grid frames, or state messages, that continue a zlib stream.
     fn enable_grid_history(&mut self);
     /// Sends a message, and the bytes that go after it if it has any (a bitmap's).
     fn send(&mut self, msg: &Out) -> io::Result<()>;

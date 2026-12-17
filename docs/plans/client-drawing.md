@@ -84,6 +84,38 @@ took 2,460 or 1,475. These are isolated payloads, excluding chrome, resource
 delivery, retries and unrelated changes. They test feasibility. Only a
 running implementation can establish the end-to-end result.
 
+### Release baseline, 2026-12-17 (gates compare against this)
+
+Release builds, paired: 0.38.3 (the released Mac binary and the released Linux musl
+binary) against the candidate at bcf2d57c (int-039 before step 3, built the same ways). The
+same driver, fixture and window as above, local and over SSH to an arm64 Linux guest with
+100 or 300 ms added. Three sessions per build per link, the builds alternating run by run,
+11:08:54–11:13:57Z, with no guard job running. The one-minute load beside each run was
+1.3–6.6 and syspolicyd 122–248% CPU, so the machine was quiet but not idle. Logs:
+`target/115-baseline/trace.log`.
+
+Each entry is **bytes both ways / median ms**, 0.38.3 then candidate. Letters and notches
+have 30 samples per link, the rest 3.
+
+| Case | Local | SSH +100 ms | SSH +300 ms |
+|---|---:|---:|---:|
+| One typed letter | 1,008 / 12.3 · 1,008 / 11.1 | 140 / 126.3 · 140 / 126.5 | 140 / 324.0 · 140 / 327.3 |
+| One wheel notch | 2,357 / 6.2 · 2,357 / 6.9 | 173 / 121.3 · 172 / 120.6 | 172 / 319.2 · 172 / 319.4 |
+| Open 10.4 MB | 24,671 / 12.9 · 24,709 / 17.4 | 3,336 / 136.7 · 3,374 / 131.3 | 3,336 / 325.0 · 3,375 / 337.4 |
+| Review | 19,810 / 129.3 · 19,848 / 133.6 | 2,838 / 166.2 · 2,887 / 165.1 | 2,849 / 396.5 · 2,887 / 372.7 |
+| Page with pictures | 279,350 / 34.6 · 279,426 / 37.5 | 33,632 / 149.0 · 33,713 / 136.8 | 33,633 / 337.3 · 33,711 / 328.6 |
+| Printing pane, 60 lines | 57,799 / 5,859.6 · 57,885 / 2,857.4 | 6,115 / 2,405.7 · 6,241 / 2,407.2 | 3,573 / 2,573.7 · 3,542 / 2,495.9 |
+| Connect | 27,353 / 94.6 · 27,618 / 91.8 | 4,416 / 249.4 · 4,561 / 255.0 | 4,421 / 359.4 · 4,562 / 378.4 |
+| Palette | 7,769 / 13.5 · 7,807 / 9.3 | 1,584 / 121.5 · 1,621 / 124.2 | 1,583 / 319.6 · 1,621 / 315.0 |
+
+p95 for a letter, 0.38.3 then candidate: 29.7 · 39.0 local, 139.5 · 168.2 at +100, 338.8 ·
+348.4 at +300. For a notch: 17.2 · 10.5, 139.1 · 144.9, 358.7 · 352.5. The printing pane's
+first output was 3,491.2 · 495.1 ms local, 137.2 · 132.4 at +100 and 332.0 · 328.5 at +300.
+One candidate connect locally took 989 ms. The letter's p95 rose locally and at +100 while
+its median didn't: one set of 30, so it is to be repeated before it counts as a regression
+over 5%. Over SSH every case now sits within about 30 ms of the added delay, where the
+development builds above were 200–240 ms over it.
+
 ### Targets for the same trace
 
 - Locally and at both added RTTs, cached editor scroll and eligible key echo reach a
@@ -312,3 +344,41 @@ an estimate of work remaining. Mark counters as unavailable until instrumented.
    suites including Clippy and two macOS verifies. Retain the old peer route
    for the lifetime of wire major 1. Removing it requires a separate major
    protocol decision and an upgrade path.
+
+## 7. Step 3 as built (wire 1.13)
+
+Step 3 adds the protocol and a first state window. It keeps everything else on
+frames, so a state client in this step sees one file's tabs and text only.
+
+- `Caps::state` carries the highest state version a client reads, 0 for none.
+  A server answers with `StateStart` straight after Welcome and Display only
+  when the Hello says minor 13 or later and a nonzero state version, and when
+  `CELLIX_STATE=off` doesn't stand in its environment (the rollback switch).
+  Until step 6 a client offers state only with `CELLIX_STATE=on`.
+- Messages, all top-level so an older peer passes over them:
+  `ServerMsg::{StateStart, Snapshot, Delta, Reply}` and
+  `ClientMsg::{Watch, Act, Applied, Resync}`. A change, object or action the
+  client doesn't know decodes as `Unknown`, which the replica treats as a gap:
+  it asks for a snapshot, and after a second unknown in a snapshot it
+  reconnects on frames.
+- Objects: one `Shell` (the open documents with label, path and dirty state,
+  and the server's active document as a hint at attach) and a `Document` per
+  open file (revision, line count, bytes, and chunks of whole lines with the
+  byte offset of their first line). Object IDs are numbers for the server's
+  lifetime and never an index into the tab list.
+- A document changes by `Splice { id, from, to, at, remove, removed_lines,
+  insert }` in UTF-8 bytes. The server reads them from a bounded journal on
+  `Buffer` (edits since a revision). Past the journal's reach it sends
+  `Invalidate` and the watched chunks again.
+- `Act { serial, target, revision, action }` carries an edit composed against
+  the replica's revision plus the client's own unconfirmed edits. The server
+  shifts it past edits that came from anyone else since that revision, and
+  answers `Conflict` where they overlap. Each delta's `through` is the last
+  serial taken in, so the client drops its pending edits up to it.
+- The server counts grid draws per client kind. A state-only client must
+  leave its count at zero; tests read it from `Core`.
+- Tests: wire goldens for 1.13 and transcripts (mixed versions, malformed and
+  unknown batches, resync, eviction of a range, two views each with their own
+  interest, disconnect and resync), and the same scripted actions on a frame
+  client and a state client against two servers, comparing document text,
+  what a press on a tab picked, copied text and the files on disk.
