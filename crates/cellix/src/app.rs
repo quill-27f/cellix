@@ -1833,6 +1833,9 @@ pub struct App {
     /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
     /// over every window: any of them answers it, and the first answer closes it everywhere.
     asking: Option<Confirm>,
+    /// Who asked the question in `asking`, under what id, and of which file: a state window
+    /// answers that question alone, as the window that asked it would.
+    raised: Option<state_surfaces::Raised>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2217,6 +2220,7 @@ impl App {
             panes: vec![0],
             views: view::Views::default(),
             asking: None,
+            raised: None,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),

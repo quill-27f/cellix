@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use cellix_core::Buffer;
 use cellix_wire::state::{
-    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Reply, SHELL, Shell,
+    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Reply, Shell,
     Snapshot, Start, VERSION, Watch,
 };
 
@@ -282,8 +282,15 @@ impl Link {
         let mut changes = Vec::new();
         let mut shell = app.state_shell();
         shell.active = None;
-        let tabs_changed = self.shell.as_ref().is_none_or(|s| s.tabs != shell.tabs);
-        if tabs_changed {
+        // Anything the shell carries, the branch as much as the tabs.
+        let changed = (self.shell.as_ref()).is_none_or(|s| {
+            let was = Shell {
+                revision: shell.revision,
+                ..s.clone()
+            };
+            was != shell
+        });
+        if changed {
             self.shell_revision += 1;
             shell.revision = self.shell_revision;
             self.shell = Some(shell.clone());
@@ -398,19 +405,20 @@ impl Link {
                 .state_open(&name)
                 .map(|_| ())
                 .map_err(|why| (Outcome::Rejected, why)),
-            Action::Command(command) if id == SHELL => app
-                .state_command(&command)
-                .map_err(|why| (Outcome::Rejected, why)),
-            Action::Discard => app
-                .state_discard(id)
-                .map_err(|why| (Outcome::Rejected, why)),
-            Action::Answer(index) if shared.asking.id() == Some(id) => app
-                .state_answer(index)
-                .map_err(|why| (Outcome::Rejected, why)),
-            Action::Answer(_) => Err((Outcome::Rejected, "That question was answered".into())),
-            Action::Command(_) | Action::Unknown(_) => {
+            // 1.16's actions, from a window that reads 1.16's kinds alone.
+            Action::Command(_) | Action::Discard | Action::Answer(_) if !self.tree.on() => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
+            Action::Command(command) => app
+                .state_command(id, &command)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Discard => app
+                .state_discard(id, act.revision)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Answer(index) => app
+                .state_answer(id, index)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Unknown(_) => Err((Outcome::Rejected, "Not something this server does".into())),
         };
         if let Err((outcome, why)) = result {
             let revision = app.state_buffer(id).map_or(0, Buffer::revision);

@@ -33,10 +33,15 @@ fn bytes<T: cellix_wire::Message>(msg: &T, stream: &mut cellix_wire::Encoder) ->
 
 impl Raw {
     fn attach(core: &mut Core) -> Self {
+        Self::attach_at(core, cellix_wire::MINOR)
+    }
+
+    /// A client of an older minor, which offers state but reads fewer kinds.
+    fn attach_at(core: &mut Core, minor: u16) -> Self {
         let (server, mut conn) = Pipe::pair();
         conn.send(&ClientMsg::Hello(Hello {
             major: cellix_wire::MAJOR,
-            minor: cellix_wire::MINOR,
+            minor,
             version: "test".into(),
             client: ClientKind::Test,
             runtime: None,
@@ -115,12 +120,17 @@ impl Raw {
     }
 
     fn act(&mut self, target: ObjectId, action: Action) {
+        self.act_at(target, 0, action);
+    }
+
+    /// An action composed against `revision` of its target.
+    fn act_at(&mut self, target: ObjectId, revision: u64, action: Action) {
         self.serial += 1;
         let act = cellix_wire::state::Act {
             epoch: self.replica.epoch,
             serial: self.serial,
             target,
-            revision: 0,
+            revision,
             action,
         };
         self.send(ClientMsg::Act(act));
@@ -139,6 +149,11 @@ impl Raw {
         let entry = folder.entries.iter().find(|e| e.name == name);
         entry.unwrap_or_else(|| panic!("no {name}")).id
     }
+}
+
+/// The revision document `id` is at on the server.
+fn revision(core: &Core, id: ObjectId) -> u64 {
+    core.app().state_buffer(id).map_or(0, |b| b.revision())
 }
 
 fn core_in(dir: &std::path::Path) -> Core {
@@ -462,7 +477,7 @@ fn a_command_goes_by_id_and_discard_closes_unsaved() {
 
     let notes = core.app().state_shell().active.unwrap();
     core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
-    a.act(notes, Action::Discard);
+    a.act_at(notes, revision(&core, notes), Action::Discard);
     settle(&mut core, &mut [&mut a]);
     assert!(a.replies.is_empty(), "{:?}", a.replies);
     assert!(core.app().state_shell().tabs.is_empty());
@@ -471,4 +486,225 @@ fn a_command_goes_by_id_and_discard_closes_unsaved() {
         "one\n"
     );
     assert!(a.replica.shell.tabs.is_empty());
+}
+
+/// Opens each of `names` (made with a line of text) in the workspace, and gives back their
+/// ids in that order.
+fn open_files(core: &mut Core, names: &[&str]) -> Vec<ObjectId> {
+    let root = core.app().workspace.root().to_path_buf();
+    for name in names {
+        std::fs::write(root.join(name), "one\n").unwrap();
+        core.app_mut().open(&root.join(name)).unwrap();
+    }
+    let tabs = core.app().state_shell().tabs;
+    let id = |name: &&str| tabs.iter().find(|t| t.label == *name).unwrap().id;
+    names.iter().map(id).collect()
+}
+
+fn text_of(core: &Core, id: ObjectId) -> String {
+    core.app().state_buffer(id).unwrap().text().to_string()
+}
+
+/// A Discard composed at one revision doesn't throw away what another window typed since:
+/// it's refused, and the file stays open with both edits, for a fresh decision.
+#[test]
+fn a_discard_from_before_another_window_s_edit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().state_edit(notes, 0, 0, "a").unwrap();
+    let seen = revision(&core, notes);
+    // Another window types before the Discard arrives.
+    core.app_mut().state_edit(notes, 1, 0, "b").unwrap();
+    a.act_at(notes, seen, Action::Discard);
+    settle(&mut core, &mut [&mut a]);
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert_eq!(core.app().state_shell().tabs.len(), 1, "still open");
+    assert_eq!(text_of(&core, notes), "abone\n", "both edits kept");
+}
+
+/// The question is answered as the window that asked it would answer it: Don't Save from
+/// a window whose pane shows another unsaved file closes the file the question was about,
+/// and the other keeps its edit.
+#[test]
+fn an_answer_from_another_window_acts_on_the_file_the_question_is_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [a_txt, b_txt] = open_files(&mut core, &["a.txt", "b.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    let mut a = Raw::attach(&mut core);
+    let mut b = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let (a_view, b_view) = (core.clients[0].view, core.clients[1].view);
+    // The second window splits and shows a.txt in its second pane, b.txt staying in the
+    // first, and closes a.txt there: the workspace asks about a.txt.
+    let root = core.app().workspace.root().to_path_buf();
+    core.app_mut().with_view(b_view, |app| {
+        app.run(cellix_input::Command::SplitPane);
+        app.open(&root.join("a.txt")).unwrap();
+        app.run(cellix_input::Command::CloseTab);
+    });
+    let in_front = core
+        .app_mut()
+        .with_view(a_view, |app| app.state_shell().active);
+    assert_eq!(in_front, Some(b_txt), "the answering window shows b.txt");
+    settle_at(&mut core, &mut [&mut a, &mut b], later(1));
+    let question = a.replica.questions.first().cloned().expect("asked");
+    assert_eq!(question.title, "Save changes to a.txt?");
+    let dont = question
+        .buttons
+        .iter()
+        .position(|b| b.label == "Don't Save");
+    a.act(question.id, Action::Answer(dont.unwrap() as u32));
+    settle_at(&mut core, &mut [&mut a, &mut b], later(2));
+    let labels: Vec<_> = (core.app().state_shell().tabs.into_iter())
+        .map(|t| t.label)
+        .collect();
+    assert_eq!(labels, ["b.txt"], "a.txt closed, b.txt kept");
+    assert_eq!(text_of(&core, b_txt), "yone\n", "b.txt's edit kept");
+}
+
+/// A question asked again in the same words is a new question: an answer to the first,
+/// arriving after it was answered and asked again, is refused.
+#[test]
+fn an_answer_to_a_question_asked_again_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().run(cellix_input::Command::CloseTab);
+    settle_at(&mut core, &mut [&mut a], later(1));
+    let first = a.replica.questions.first().cloned().expect("asked");
+    // Cancelled in another window, and asked again, before the server looks.
+    let esc = cellix_input::KeyEvent::plain(cellix_input::Key::Esc);
+    core.app_mut().handle(Event::Key(esc));
+    assert!(core.app().state_question().is_none(), "cancelled");
+    core.app_mut().run(cellix_input::Command::CloseTab);
+    let dont = first.buttons.iter().position(|b| b.label == "Don't Save");
+    a.act(first.id, Action::Answer(dont.unwrap() as u32));
+    settle_at(&mut core, &mut [&mut a], later(2));
+    assert_eq!(core.app().state_shell().tabs.len(), 1, "still open");
+    assert_eq!(text_of(&core, notes), "xone\n");
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+}
+
+/// A command about a document runs on the document the window names, whatever the server's
+/// own panes show; sent to the shell, a command about the file in front is refused rather
+/// than run on whatever file that is.
+#[test]
+fn a_document_command_runs_on_the_document_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [a_txt, b_txt] = open_files(&mut core, &["a.txt", "b.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    assert_eq!(core.app().state_shell().active, Some(b_txt));
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    let root = core.app().workspace.root().to_path_buf();
+    let on_disk = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+
+    a.act(a_txt, Action::Command("save".into()));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    assert_eq!(on_disk("a.txt"), "xone\n", "the file named was saved");
+    assert_eq!(
+        on_disk("b.txt"),
+        "one\n",
+        "the server's file in front wasn't"
+    );
+    assert_eq!(
+        core.app().state_shell().active,
+        Some(b_txt),
+        "its panes as they were"
+    );
+
+    a.act(cellix_wire::state::SHELL, Action::Command("save".into()));
+    settle(&mut core, &mut [&mut a]);
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert_eq!(on_disk("b.txt"), "one\n");
+}
+
+/// A window of 1.13 offers state but knows nothing of 1.16's actions: they're refused, and
+/// nothing changes.
+#[test]
+fn an_older_window_s_new_actions_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    let mut old = Raw::attach_at(&mut core, 13);
+    settle(&mut core, &mut [&mut old]);
+    assert!(old.replica.started(), "it takes the state route");
+    old.act_at(notes, revision(&core, notes), Action::Discard);
+    old.act(notes, Action::Command("save".into()));
+    settle(&mut core, &mut [&mut old]);
+    assert_eq!(old.replies.len(), 2, "{:?}", old.replies);
+    assert_eq!(core.app().state_shell().tabs.len(), 1);
+    let root = core.app().workspace.root().to_path_buf();
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// A branch switched to at the same commit, with no tab changing, reaches the window.
+#[test]
+fn a_new_branch_alone_reaches_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "one"]);
+    let mut core = core_in(root);
+    let mut a = Raw::attach(&mut core);
+    let mut clock = Clock(0);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        a.replica.shell.branch.as_deref() == Some("main")
+    });
+    git(root, &["switch", "-q", "-c", "other"]);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        a.replica.shell.branch.as_deref() == Some("other")
+    });
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+}
+
+/// A folder deleted after its parent was listed, before the window opened it, isn't left
+/// open and empty: the window is told it's gone, and holds it neither open nor listed.
+#[test]
+fn a_folder_gone_before_it_was_opened_is_not_left_open() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"), "\n").unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.open(TREE);
+    settle(&mut core, &mut [&mut a]);
+    let src = a.id_of(TREE, "src");
+    std::fs::remove_dir_all(dir.path().join("src")).unwrap();
+    a.open(src);
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.replica.folder_open(src), "not left open");
+    assert!(a.replica.folder(src).is_none());
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
 }

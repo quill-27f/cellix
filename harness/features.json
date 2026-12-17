@@ -14002,5 +14002,61 @@
     "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
     "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
     "passes": true
+  },
+  {
+    "id": "state-discard-revision",
+    "milestone": 17,
+    "title": "A Discard a state window composed at one revision is refused once another window has typed in that file since, which keeps both edits for a fresh decision",
+    "test": "a_discard_from_before_another_window_s_edit_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-answer-target",
+    "milestone": 17,
+    "title": "The workspace's question answered from another window acts as the window that asked would: Don't Save closes the file that window was closing, and the answering window's own unsaved file keeps its edit",
+    "test": "an_answer_from_another_window_acts_on_the_file_the_question_is_about",
+    "passes": true
+  },
+  {
+    "id": "state-question-asked-again",
+    "milestone": 17,
+    "title": "A question asked again in the same words is a new question: an answer to the first one, arriving after that, is refused and the file stays open",
+    "test": "an_answer_to_a_question_asked_again_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-command-document",
+    "milestone": 17,
+    "title": "A command from a state window runs on the document the window names, whatever the server's panes show, and leaves them as they were; sent to the shell, a command about a file is refused",
+    "test": "a_document_command_runs_on_the_document_named",
+    "passes": true
+  },
+  {
+    "id": "state-old-window-actions",
+    "milestone": 17,
+    "title": "A 1.13 state window's 1.16 actions (Discard, a command) are refused and change nothing",
+    "test": "an_older_window_s_new_actions_are_refused",
+    "passes": true
+  },
+  {
+    "id": "state-shell-branch",
+    "milestone": 17,
+    "title": "A branch switched to at the same commit, with no tab changing, reaches a state window's shell",
+    "test": "a_new_branch_alone_reaches_the_shell",
+    "passes": true
+  },
+  {
+    "id": "state-folder-gone-early",
+    "milestone": 17,
+    "title": "A folder deleted after its parent was listed and before a state window opened it isn't left open and empty in that window",
+    "test": "a_folder_gone_before_it_was_opened_is_not_left_open",
+    "passes": true
+  },
+  {
+    "id": "state-folder-reopened",
+    "milestone": 17,
+    "title": "A folder closed and opened again takes its whole listing first, passing over changes still on their way from the watch before",
+    "test": "a_folder_opened_again_takes_its_whole_listing_first",
+    "passes": true
   }
 ]

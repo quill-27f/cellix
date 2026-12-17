@@ -5369,12 +5369,18 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
   again. Entries are sorted folders first, then by name; a replica refuses a batch whose
   folder breaks that order. The question the workspace is asking (`Confirm`) is a
-  `Question` object every window gets: answering it is an `Act` on its id, and once it's
-  answered or changed every window is told `Gone`. A command goes as its stable id
-  (`commands::IDS`, snake case of its name, never reused) to `SHELL`, and the server runs
-  it only where it could run from the palette, refusing it with the reason otherwise.
-  `Discard` closes a document without saving, after the window's own Save / Don't Save
-  dialog. A peer older than 1.16 is sent none of these kinds.
+  `Question` object every window gets, under an id the workspace gives each question as
+  it's asked (the same words asked again are a new question): answering it is an `Act` on
+  that id, run as the window that asked would run it, and refused where that window has
+  gone or its file was typed in since (Cancel always runs); once it's answered or changed
+  every window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  case of its name, never reused) to the document it acts on: the acting view's pane shows
+  that document for that moment only, the command runs where the palette could run it, and
+  the pane goes back. The shell (`SHELL`) takes no command yet: each comes with the
+  surface that sends it, tested. `Discard` closes a document without saving, after the
+  window's own Save / Don't Save dialog, at the revision the window decided at and no
+  later. A peer older than 1.16 is sent none of these kinds, and its 1.16 actions are
+  refused.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
