@@ -4948,3 +4948,7 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Bring the startup and pointer fixes into the browser branch (0.39.0)
 
 - Merged the server and host startup waits, terminal startup message, pointer hand check and merge verification hook from 75a7473e. Kept all five startup checks alongside the browser checks. The interactive pointer check has not been repeated on this locked screen. Next is the guarded Linux runner.
+
+## 2026-12-17 · Keep the Linux broker test warning-free (#116, 0.39.0)
+
+- The replacement test now uses wait_broker, which owns its timing imports. Linux workspace Clippy caught the redundant import in the test. Removed only that import. The wait and the assertions stay the same. Next is the reusable Linux check.
