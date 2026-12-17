@@ -4867,3 +4867,8 @@ given out, which Doing then lists one after the other.
 - A missing first frame ID left the sample busy polling for a person’s click after the automatic picker had failed to start. Two instrumented runs reached the 18-second deadline with page diagnostics ready, selection pending and no preview. The original under-load failure had no stage trace, so its exact trigger remains unconfirmed.
 - Retry the automatic selection on the sample’s next read when no query is in flight. Normal browsing still polls for the person’s click. The live browser fixture drops the first frame ID and asserts on the shipment selector and preview. It failed before the fix and passed afterward.
 - The scene logs page load, selection, screenshot request and encoding. The timeout is unchanged. Extension toolbar actions are next.
+
+## 2026-12-17 · Links in Desktop's shell panel (#118, 0.39.0)
+
+- Desktop's own shell panel (Ctrl+`) had no links. With Ctrl or Cmd held, a web address or a path its output names now shows the hand and an underline. A click with it held opens a page in Desktop's browser, or a file in the workspace's editor at the line a `path:line` names. The server's OpenFile takes `path:line` and `~/`. Locally a path to no file is no link. Over SSH Desktop can't look, so any word shaped like a path is one, and the server says when the file isn't there.
+- Tests drive a stand-in shell and the real CLI, locally and over SSH, with Ctrl and Cmd. Dropping the line made them fail. A page request is checked where the shell hands it on, so no browser starts in the test. The panel wasn't checked in a real window.

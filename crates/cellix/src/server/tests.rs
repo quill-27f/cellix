@@ -1363,3 +1363,25 @@ fn remote_browser_state_returns_only_to_its_desktop_and_survives_relaunch() {
         Reply::Conflict
     );
 }
+
+/// A shell names a file with its line, and its column after that; the line is what's taken.
+/// A file whose name has the colon in it is still that file.
+#[test]
+fn a_named_file_carries_its_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("odd:7"), "").unwrap();
+    assert_eq!(
+        super::named_file(root, "src/a.rs:12:5"),
+        (root.join("src/a.rs"), Some(12))
+    );
+    assert_eq!(
+        super::named_file(root, "src/a.rs:3"),
+        (root.join("src/a.rs"), Some(3))
+    );
+    assert_eq!(
+        super::named_file(root, "notes.txt"),
+        (root.join("notes.txt"), None)
+    );
+    assert_eq!(super::named_file(root, "odd:7"), (root.join("odd:7"), None));
+}

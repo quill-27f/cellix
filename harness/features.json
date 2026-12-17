@@ -13713,5 +13713,36 @@
     "test": "in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a_path",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-shell-panel-links",
+    "milestone": 17,
+    "title": "In Desktop's shell panel, Ctrl or Cmd shows the hand over a path or address, and a click opens the file at its line or the page",
+    "test": "ctrl_or_cmd_click_in_the_shell_panel_opens_a_file_at_its_line_or_a_page",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-shell-panel-links-ssh",
+    "milestone": 17,
+    "title": "The same in the shell panel of a workspace over SSH, where the server looks for the file",
+    "test": "over_ssh_ctrl_or_cmd_click_in_the_shell_panel_opens_a_file_at_its_line_or_a_page",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-shell-panel-link-words",
+    "milestone": 17,
+    "title": "A shell's words name web addresses and paths with their lines, and nothing else",
+    "test": "a_shells_words_name_web_addresses_and_paths_with_their_lines",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "server-opens-a-named-line",
+    "milestone": 17,
+    "title": "A file a client names with :line opens at that line",
+    "test": "a_named_file_carries_its_line",
+    "passes": true
   }
 ]

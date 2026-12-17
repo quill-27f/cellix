@@ -440,3 +440,169 @@ fn in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a
     }
     w.term.disconnect();
 }
+
+/// Desktop's own shell panel beside the workspace, running `script` in `folder`: here as a
+/// plain shell, or on another machine as the remote shell is, with the script standing in
+/// for the shell `ssh` would start.
+fn shell_panel(folder: &Path, script: &Path, remote: bool) -> Workspace {
+    let term = if remote {
+        let mut term = Terminal::pending(
+            Profile::RemoteShell {
+                alias: "far".into(),
+                guest: false,
+                keepalive: Some(15),
+                remote: "exec sh".into(),
+                directory: folder.display().to_string(),
+            },
+            None,
+            false,
+        );
+        let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+            panic!("no command")
+        };
+        let mut command = Command::new(script);
+        command.current_dir(folder);
+        term.act(Some(Action::Launch {
+            generation,
+            command,
+        }));
+        term
+    } else {
+        Terminal::new(
+            Profile::Shell {
+                executable: script.to_owned(),
+                directory: folder.to_owned(),
+            },
+            None,
+        )
+    };
+    Workspace {
+        term,
+        ctx: Context::default(),
+        pointer: None,
+    }
+}
+
+/// In Desktop's own shell panel, Ctrl or Cmd over a path its output names or a web address
+/// shows the hand and underlines it, and a click with it held opens it: a file in the
+/// workspace's editor, at the line a `path:line` names, and a page in Desktop's browser. Here
+/// a path to no file is no link; on another machine the workspace's server looks for it.
+#[test]
+fn ctrl_or_cmd_click_in_the_shell_panel_opens_a_file_at_its_line_or_a_page() {
+    shell_links(false);
+}
+
+/// The same with the workspace and its shell on another machine over SSH.
+#[test]
+fn over_ssh_ctrl_or_cmd_click_in_the_shell_panel_opens_a_file_at_its_line_or_a_page() {
+    shell_links(true);
+}
+
+fn shell_links(remote: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let folder = home.join("orchard");
+    std::fs::create_dir_all(folder.join("docs")).unwrap();
+    std::fs::write(folder.join("docs/plan.txt"), "plant the rows\nwater them\n").unwrap();
+    std::fs::write(folder.join("report.txt"), "counted 27 baskets\n").unwrap();
+    let script = home.join("panel-shell");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         echo '● Write(docs/plan.txt)'\n\
+         echo 'see docs/plan.txt:2 here'\n\
+         echo 'Wrote report.txt and gone/missing.txt'\n\
+         echo 'open https://example.com/shell/a now'\n\
+         echo panel-ready\n\
+         exec sleep 600\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut w = workspace(&home, &folder, &shell(&home), remote);
+    w.until("drew the files", |t| t.contains("report.txt"));
+    let mut s = shell_panel(&folder, &script, remote);
+    s.painted("the panel's output", "panel-ready", 0);
+
+    let file = |path: &str, line| links::Link::File {
+        path: if remote {
+            path.into()
+        } else {
+            folder.join(path).display().to_string()
+        },
+        line,
+    };
+    for (modifiers, name) in [(Modifiers::CTRL, "Ctrl"), (Modifiers::MAC_CMD, "Cmd")] {
+        let plan = s.painted("the agent's path", "Write(docs/plan.txt", 9);
+        s.hover(
+            plan,
+            Modifiers::NONE,
+            CursorIcon::Default,
+            "a path without Ctrl",
+        );
+        s.hover(
+            plan,
+            modifiers,
+            CursorIcon::PointingHand,
+            &format!("{name} over a path"),
+        );
+        let underlined = s.frame(Vec::new()).shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::LineSegment { points, .. }
+                if (points[0].y - points[1].y).abs() < 0.1 && points[0].x < plan.x && plan.x < points[1].x)
+        });
+        assert!(underlined, "{name}: the path is underlined");
+        s.click(plan, PointerButton::Primary, modifiers);
+        assert_eq!(
+            s.term.take_opened(),
+            Some(file("docs/plan.txt", None)),
+            "{name}"
+        );
+
+        let at_line = s.painted("the path with its line", "see docs/plan.txt:2", 5);
+        s.click(at_line, PointerButton::Primary, modifiers);
+        // As the tab hands it on each frame.
+        crate::open_from_shell(&mut w.term, Some(&mut s.term), &w.ctx);
+        w.until(
+            &format!("{name}+click opened docs/plan.txt at line 2"),
+            |t| t.contains("plant the rows") && t.contains("Ln 2"),
+        );
+
+        let report = s.painted("report.txt", "Wrote report.txt", 7);
+        s.click(report, PointerButton::Primary, modifiers);
+        crate::open_from_shell(&mut w.term, Some(&mut s.term), &w.ctx);
+        w.until(&format!("{name}+click opened report.txt"), |t| {
+            t.contains("counted 27 baskets")
+        });
+
+        let page = s.painted("the address", "open https://example.com/shell/a", 12);
+        s.hover(
+            page,
+            modifiers,
+            CursorIcon::PointingHand,
+            &format!("{name} over an address"),
+        );
+        s.click(page, PointerButton::Primary, modifiers);
+        assert_eq!(
+            s.term.take_opened(),
+            Some(links::Link::Url("https://example.com/shell/a".into())),
+            "{name}"
+        );
+
+        let missing = s.painted("a path to no file", "gone/missing.txt", 3);
+        s.click(missing, PointerButton::Primary, modifiers);
+        if remote {
+            assert_eq!(s.term.take_opened(), Some(file("gone/missing.txt", None)));
+        } else {
+            assert_eq!(s.term.take_opened(), None, "{name}: no file, no link");
+        }
+        // Let go, the pointer isn't the hand.
+        s.hover(
+            page,
+            Modifiers::NONE,
+            CursorIcon::Default,
+            "an address without Ctrl",
+        );
+    }
+    s.term.disconnect();
+    w.term.disconnect();
+}

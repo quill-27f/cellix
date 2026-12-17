@@ -121,6 +121,14 @@ impl App {
         }
     }
 
+    /// Puts the cursor of the file in front on `line`, counting from one.
+    pub fn go_to_line_in_front(&mut self, line: usize) {
+        let area = self.focused_area();
+        if let Some(editor) = self.editor_mut() {
+            editor.go_to_line(line, area);
+        }
+    }
+
     /// Opens a file at a line, counting from one, and takes the keys to it.
     pub(super) fn open_file_at(&mut self, path: &Path, line: Option<usize>) {
         if let Err(e) = self.open(path) {

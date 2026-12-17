@@ -274,6 +274,13 @@ fn workspace_shell(b: &Bookmark) -> Option<Profile> {
     }
 }
 
+/// What Ctrl+click in a workspace's shell panel named opens in the workspace.
+fn open_from_shell(client: &mut Terminal, shell: Option<&mut Terminal>, ctx: &Context) {
+    if let Some(link) = shell.and_then(Terminal::take_opened) {
+        client.open_link(ctx, link);
+    }
+}
+
 struct Tab {
     entry: Bookmark,
     client: Terminal,
@@ -286,6 +293,7 @@ struct Tab {
 impl Tab {
     fn tick(&mut self, ctx: &Context) {
         self.client.tick(ctx);
+        open_from_shell(&mut self.client, self.shell.as_mut(), ctx);
         if let Some(term) = &mut self.shell {
             term.tick(ctx);
             // A clean child exit finishes only the dock. The next toggle must
