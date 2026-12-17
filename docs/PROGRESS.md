@@ -4952,3 +4952,7 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Keep the Linux broker test warning-free (#116, 0.39.0)
 
 - The replacement test now uses wait_broker, which owns its timing imports. Linux workspace Clippy caught the redundant import in the test. Removed only that import. The wait and the assertions stay the same. Next is the reusable Linux check.
+
+## 2026-12-17 · A Desktop test waits as Desktop does (#116)
+
+- A merge's verify failed in `chrome::machine_settings_target_the_active_live_editor_not_its_shell` ("editor handshake timed out"). It gave its stand-in editors a fixed 5 s, the test's own wait. Desktop gives a local workspace 60 s. Alone it takes 0.30 s; beside Desktop's other tests it ran past 5 s. It now waits until each workspace is live, failing at once on one that couldn't connect, up to Desktop's minute.
