@@ -4992,3 +4992,7 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Wait for a large file's first lines in the state trace test (#115)
 
 - `the_trace_on_the_state_route` gave the 10.4 MB file six server steps to show its first line, and a verify on a loaded machine got there first: the file is read in the background. It now steps until the line is in the window, as the person waits, up to a minute. Passed three runs in a row alone; the loaded case is argued, not reproduced. Still to do in step 4: while a large file loads, each piece read makes the server send the watched lines again (`Invalidate`), where its new length would do.
+## 2026-12-17 · The release baseline for #115 (REVIEW-115 item 1)
+
+- Paired release builds of 0.38.3 and the candidate (bcf2d57c), the trace run local and over SSH at +100 and +300 ms, three sessions each, alternating run by run with no guard job running; load 1.3–6.6 and syspolicyd 122–248% beside the runs. The table is in `docs/plans/client-drawing.md` §1 and the gates now compare against it. Medians agree between the builds; over SSH each case sits within about 30 ms of the added delay.
+- Unverified: the candidate's higher p95 for a letter (39.0 against 29.7 ms locally, 168.2 against 139.5 at +100) is one set of 30 samples, to be repeated before it counts. Idle and printing CPU, memory and warm startup weren't measured in this run; step 1's paired numbers stand for those.
