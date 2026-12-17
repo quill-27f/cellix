@@ -563,7 +563,9 @@ fn request(
             .and_then(|desk| desk.showing.lock().ok().map(|s| *s))
             .unwrap_or_default()
     };
-    if line == SERVER {
+    // A test's server from before 0.39, which didn't know this request and passed it on as
+    // any other: what it said wasn't its facts.
+    if line == SERVER && std::env::var_os("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST").is_none() {
         let views = views();
         let facts = state.lock().map(|state| {
             let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
@@ -1189,13 +1191,50 @@ pub(crate) fn attach<L: Launched>(
     ))
 }
 
+/// Connects to `path`, giving up after `wait`. A connection is made at once, or refused, except
+/// on Linux to a server that's hung with its backlog full: connect then waits for room that
+/// never comes, and `cellix server restart` hung with it.
+#[cfg(unix)]
+pub fn connect_within(path: &Path, wait: Duration) -> io::Result<std::os::unix::net::UnixStream> {
+    let (send, connected) = channel();
+    let path = path.to_path_buf();
+    // Left waiting if it doesn't finish: it ends with the connection, or the process.
+    thread::spawn(move || {
+        let _ = send.send(std::os::unix::net::UnixStream::connect(path));
+    });
+    connected.recv_timeout(wait).unwrap_or_else(|_| {
+        Err(io::Error::new(
+            ErrorKind::TimedOut,
+            "its socket takes no more connections",
+        ))
+    })
+}
+
+/// The process listening on `root`'s socket, as the system says of a connection to it: known
+/// from the moment the connection is made, before anything accepts it, so a server that's hung
+/// and answers nothing is found, as is one from before it said its own process. None where the
+/// system doesn't say. An error where nothing could connect: `NotFound` or `ConnectionRefused`
+/// where nothing listens or its backlog is full, `TimedOut` where connecting waited past `wait`.
+#[cfg(unix)]
+pub fn listener_pid(root: &Path, wait: Duration) -> io::Result<Option<u32>> {
+    socket_peer(&crate::socket_path(root), wait)
+}
+
+/// `listener_pid`, of the socket at `socket`.
+#[cfg(unix)]
+pub fn socket_peer(socket: &Path, wait: Duration) -> io::Result<Option<u32>> {
+    let stream = connect_within(socket, wait)?;
+    Ok(peer_pid(&stream).and_then(|pid| u32::try_from(pid).ok()))
+}
+
 /// What `root`'s server says of itself, asked without attaching: None where none answers in a
 /// moment, or one from before it said this.
 #[cfg(unix)]
 pub fn server_facts(root: &Path) -> Option<ServerFacts> {
-    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
     // A one-off look, as `cellix server ls` takes, can wait for a busy server.
-    let timeout = Some(Duration::from_secs(2));
+    let wait = Duration::from_secs(2);
+    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
+    let timeout = Some(wait);
     stream.set_read_timeout(timeout).ok()?;
     stream.set_write_timeout(timeout).ok()?;
     writeln!(stream, "{SERVER}").ok()?;
@@ -1230,7 +1269,7 @@ pub fn running_runtime(root: &Path) -> Option<String> {
 #[cfg(unix)]
 pub fn running_runtime_within(root: &Path, wait: Duration) -> Option<String> {
     use std::io::Read;
-    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
+    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
     let timeout = Some(wait);
     stream.set_read_timeout(timeout).ok()?;
     stream.set_write_timeout(timeout).ok()?;
