@@ -16,7 +16,7 @@ use cellix_review::{
     rank_changes, stage_patch, staged_count, text_at, turns,
 };
 
-use crate::theme::Theme;
+use crate::theme::{KindColours, Theme};
 
 const LIST_WIDTH: u16 = 24;
 /// How far in from the list's sides a picked or pointed row's band is, and how far its words
