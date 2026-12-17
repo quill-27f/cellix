@@ -5,6 +5,7 @@ use cellix_wire::state::{
 };
 
 use super::*;
+use cellix_render::{RegionKind, region};
 
 const A: ObjectId = 7;
 const B: ObjectId = 8;
@@ -344,4 +345,44 @@ fn copy_gives_the_selected_text_and_save_is_an_action() {
     assert_eq!(f.copied, ["alpha\nbeta\n"]);
     f.key(Key::Char('s'), true);
     assert_eq!(f.acts().last().unwrap().action, Action::Save);
+}
+
+/// Two panes side by side, each on its own document: the window watches both, a press in a
+/// pane gives it the keyboard and its document the front tab, and a document no pane shows
+/// any more is let go.
+#[test]
+fn panes_side_by_side_watch_both_documents() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.sent.clear();
+    f.window.panes.push(Pane::showing(Some(B)));
+    let out = f.window.watch(&mut f.replica);
+    f.take(out);
+    f.draw();
+    let watches = |f: &Fixture| -> Vec<(ObjectId, bool)> {
+        (f.sent.iter())
+            .filter_map(|m| match m {
+                ClientMsg::Watch(w) => Some((w.id, w.ranges.is_empty())),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(watches(&f), [(B, false)], "B asked for, A still held");
+    let layout = f.window.layout();
+    assert_eq!(layout.panes.len(), 2);
+    assert_eq!(layout.panes[0].w + layout.panes[1].w, 40);
+    assert!(f.row(1).starts_with("  1  alpha"), "{}", f.row(1));
+    let right = layout.panes[1];
+    f.press(right.x + 6, right.y);
+    assert_eq!((f.window.focus, f.window.active()), (1, Some(B)));
+    let front: Vec<_> = (f.grid.regions().iter())
+        .filter(|r| matches!(r.kind, RegionKind::Tab { .. }) && r.state & region::SELECTED != 0)
+        .filter_map(|r| r.label.clone())
+        .collect();
+    assert_eq!(front, ["b.txt"]);
+    // The right pane shows A too: B is let go, A asked for no more than it holds.
+    f.sent.clear();
+    f.window.panes[1].doc = Some(A);
+    let out = f.window.watch(&mut f.replica);
+    f.take(out);
+    assert_eq!(watches(&f), [(B, true)]);
 }

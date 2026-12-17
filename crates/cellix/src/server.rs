@@ -1393,6 +1393,8 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
 }
 
 #[cfg(test)]
+mod state_harness;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod tests;

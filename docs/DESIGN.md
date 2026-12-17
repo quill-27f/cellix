@@ -5349,6 +5349,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
   route.
+- A state window is laid out in parts (step 4's first commit): `Chrome` has the tab row in
+  this window's own order and the status row, each `Pane` one document's lines with its own
+  scroll, caret and selection per document, and `Prediction` the edits waiting for the server.
+  `Window::layout` gives each part its area, `Window::watch` asks for every document a pane
+  shows and lets go of the rest, and a press goes to the part it lands in. A new surface is a
+  part beside these.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

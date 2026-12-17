@@ -13953,5 +13953,12 @@
     "title": "A buffer keeps its latest changes in bytes, and replaying them from an earlier revision gives today's text through typing, several cursors, undo and redo; past a reload it can't",
     "test": "the_journal_replays_every_change_in_bytes",
     "passes": true
+  },
+  {
+    "id": "state-window-panes",
+    "milestone": 17,
+    "title": "A state window is laid out in parts: the tab and status rows, and panes side by side each on its own document; it watches every document a pane shows, a press in a pane gives it the keyboard, and a document no pane shows is let go",
+    "test": "panes_side_by_side_watch_both_documents",
+    "passes": true
   }
 ]

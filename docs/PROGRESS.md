@@ -5000,3 +5000,8 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Wait in Desktop's closing test as Desktop waits for a workspace
 
 - `closing::desktop_waits_for_real_editors_before_closing_a_machine` gave its two real editors a fixed 5 s to be live, and failed once in a verify beside other work, as `chrome`'s test did before d1fe6691. It now waits until each is live with its state, failing at once on one that couldn't connect, up to Desktop's minute. Alone it takes about a second; the loaded failure isn't reproduced.
+
+## 2026-12-17 · A state window in parts, with panes on their own documents (#115 step 4)
+
+- `cellix-components::state::window` is now a `Window` that lays out parts: `Chrome` (tab row and status row), `Pane`s side by side, each on its own document with its own scroll, caret and selection, and `Prediction` (the waiting edits, their rebasing and confirmation). The window watches every document a pane shows, merges what two panes want of one document, and lets go of a document no pane shows. A press in a pane gives it the keyboard; the wheel scrolls the pane under the pointer. The state route's server test helpers moved to `server/state_harness.rs` for other state test modules.
+- Tests: the window's eight tests and the server's ten pass unchanged; `panes_side_by_side_watch_both_documents` is new. Unverified: nothing yet opens a second pane but a test (splits are claude-surfaces'). Next: the repeated letter p95 sets on the frame route, then the editor's layout on the state route.
