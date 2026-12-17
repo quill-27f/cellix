@@ -19,6 +19,10 @@ pub type ObjectId = u64;
 /// The shell's identity: there is one per workspace.
 pub const SHELL: ObjectId = 1;
 
+/// The workspace folder's identity in the tree (1.16). Its subfolders are numbered as
+/// documents are, from the same count.
+pub const TREE: ObjectId = 2;
+
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +35,10 @@ pub struct Start {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Where each line break in `text` ends, as the server's text (ropey) counts them: `\n`,
@@ -110,13 +118,19 @@ pub struct Watch {
 }
 
 /// A document tab's facts, as the shell lists it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
     pub id: ObjectId,
     pub label: String,
     /// From the workspace's folder, or absolute outside it.
     pub path: String,
     pub dirty: bool,
+    /// A remote doc's file, kept in step with a shared document: drawn with a cloud (1.16).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub remote: bool,
+    /// The rest of the file is still being read (1.16).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub incomplete: bool,
 }
 
 /// The workspace's open documents.
@@ -127,6 +141,54 @@ pub struct Shell {
     /// The document the server had in front when this was sent: a hint, which a window takes
     /// once and then keeps its own choice.
     pub active: Option<ObjectId>,
+    /// The workspace folder's name, for the tree's head (1.16).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub root: String,
+    /// The git branch checked out, if any (1.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+/// One name in a folder of the tree (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub dir: bool,
+    /// Named by `.gitignore`, or inside a folder that is: drawn dimmed.
+    pub ignored: bool,
+    /// Git's letter for it, or for what a folder holds.
+    pub status: Option<char>,
+    /// A folder's own identity, to watch it by; 0 for a file.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: ObjectId,
+}
+
+/// A folder of the workspace's tree as a window that opened it holds it: folders first,
+/// then files, each by name, as the tree shows them (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: ObjectId,
+    /// From the workspace folder; empty for the workspace folder itself.
+    pub path: String,
+    pub revision: u64,
+    pub entries: Vec<Entry>,
+}
+
+/// One answer a question offers (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub label: String,
+    /// It loses work, as Discard does: drawn as a warning.
+    pub destructive: bool,
+}
+
+/// A question the workspace asks every window until one of them answers it (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub id: ObjectId,
+    pub title: String,
+    pub detail: String,
+    pub buttons: Vec<Button>,
 }
 
 /// Whole lines of a document from `first`, with the byte offset of the first.
@@ -170,6 +232,10 @@ pub enum Object {
         generation: u32,
         chunks: Vec<Chunk>,
     },
+    /// A folder the window opened (1.16).
+    Folder(Folder),
+    /// A question waiting for an answer (1.16).
+    Question(Question),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -212,8 +278,21 @@ pub enum Change {
     },
     /// The document changed in a way not sent as splices: everything held of it goes.
     Invalidate { id: ObjectId, head: Head },
-    /// The object is gone, as a closed document.
+    /// The object is gone, as a closed document, a folder let go or a question answered.
     Gone(ObjectId),
+    /// A folder, whole: its first send to a window, or one changed past listing (1.16).
+    Folder(Folder),
+    /// Names of a folder at revision `from` changed or came (`set`) or went (`removed`),
+    /// making revision `to` (1.16).
+    Entries {
+        id: ObjectId,
+        from: u64,
+        to: u64,
+        set: Vec<Entry>,
+        removed: Vec<String>,
+    },
+    /// A question asked, or asked again in other words (1.16).
+    Question(Question),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -242,6 +321,13 @@ pub enum Action {
     Close,
     /// Open this file, from the workspace's folder.
     Open(String),
+    /// Run a palette command by its id in `cellix_components::commands::IDS`, on the shell
+    /// (1.16).
+    Command(String),
+    /// Let go of a document's unsaved edits (1.16).
+    Discard,
+    /// Answer a question with its button at this index (1.16).
+    Answer(u32),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
