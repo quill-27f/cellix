@@ -230,6 +230,22 @@ fn settle(core: &mut Core, clients: &mut [&mut StateClient]) {
     }
 }
 
+/// Steps the server and the clients until `done` holds, as the person waits for what they
+/// asked for: work the server does in the background, as reading a large file, takes as
+/// long as it takes on a loaded machine. Fails after a minute.
+fn settle_until(
+    core: &mut Core,
+    clients: &mut [&mut StateClient],
+    done: impl Fn(&[&mut StateClient]) -> bool,
+) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    while !done(clients) {
+        assert!(Instant::now() < deadline, "the workspace never got there");
+        settle(core, clients);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn text_of(grid: &Grid) -> String {
     (0..grid.height())
         .map(|y| {
@@ -689,9 +705,11 @@ fn the_trace_on_the_state_route() {
     assert_eq!(big.len(), 10_400_000);
     let (_dir, mut core) = core_with(&[("book.txt", &big)]);
     let mut client = StateClient::attach(&mut core, (113, 29));
-    settle(&mut core, &mut [&mut client]);
+    // The file is read in the background, its first part first.
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("LINEROW000000")
+    });
     let opened = (client.up, client.down);
-    assert!(text_of(&client.grid).contains("LINEROW000000"));
     let median = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         v[v.len() / 2]
