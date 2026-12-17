@@ -1,0 +1,371 @@
+//! `cellix server`: the workspace servers on this machine, and restarting or stopping them, as
+//! after an update the server of a workspace still runs the old program (#116).
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+pub const HELP: &str = "\
+Usage: cellix server ls [--json]
+  cellix server restart [FOLDER | --all]
+  cellix server stop [FOLDER | --all] [--yes]
+
+  ls        Each workspace server on this machine: its folder, Cellix version, process,
+            windows, agents and jobs running, memory, CPU and how long it has run
+  restart   Starts the folder's server again from the Cellix installed now. Unsaved edits,
+            undo and running agents are kept, and its windows reconnect by themselves
+  stop      Ends the folder's server and what runs in it. Asks first while agents or jobs
+            run; --yes doesn't ask
+
+  FOLDER is the current folder when it isn't given.
+
+Exit codes: 0 done, 1 failed, 2 usage, 3 no server runs there,
+            4 not stopped: agents or jobs run and it wasn't confirmed
+";
+
+/// Exit codes a script can rely on.
+pub mod code {
+    pub const DONE: u8 = 0;
+    pub const FAILED: u8 = 1;
+    pub const USAGE: u8 = 2;
+    pub const NOT_RUNNING: u8 = 3;
+    pub const NOT_CONFIRMED: u8 = 4;
+}
+
+/// A workspace server as `ls` shows it.
+#[derive(Debug, serde::Serialize)]
+pub struct Server {
+    pub folder: PathBuf,
+    pub runtime: String,
+    /// None for a server from before it said these.
+    pub version: Option<String>,
+    pub pid: Option<u32>,
+    pub windows: Option<usize>,
+    /// What runs in its side pane, by name: agents and jobs.
+    pub running: Vec<String>,
+    /// Resident memory, in kilobytes, and CPU now, in percent of a core.
+    pub memory_kb: Option<u64>,
+    pub cpu: Option<f32>,
+    /// Seconds since it started.
+    pub uptime: Option<u64>,
+}
+
+/// The servers that answer on this machine.
+#[cfg(unix)]
+pub fn servers() -> Vec<Server> {
+    let found = crate::hold::desktop_sessions().unwrap_or_default();
+    found
+        .into_iter()
+        .map(|(folder, runtime)| {
+            let folder = PathBuf::from(folder);
+            let facts = cellix_agent::route::server_facts(&folder);
+            let running = crate::hold::left_running(&crate::hold::folder_of(&folder))
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            let pid = facts.as_ref().map(|f| f.pid);
+            let (memory_kb, cpu) = pid.and_then(usage).unzip();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            Server {
+                runtime,
+                version: facts.as_ref().map(|f| f.version.clone()),
+                pid,
+                windows: facts.as_ref().map(|f| f.desktop + f.terminal),
+                uptime: facts.as_ref().map(|f| now.saturating_sub(f.started)),
+                running,
+                memory_kb,
+                cpu,
+                folder,
+            }
+        })
+        .collect()
+}
+
+/// A process's resident memory in kilobytes and its CPU, as `ps` says them.
+#[cfg(unix)]
+fn usage(pid: u32) -> Option<(u64, f32)> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=,%cpu=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut words = text.split_whitespace();
+    Some((
+        words.next()?.parse().ok()?,
+        words.next()?.replace(',', ".").parse().ok()?,
+    ))
+}
+
+/// `1h 4m`, `12m`, `40s`.
+fn lasted(seconds: u64) -> String {
+    match seconds {
+        s if s >= 86_400 => format!("{}d {}h", s / 86_400, s % 86_400 / 3600),
+        s if s >= 3600 => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        s if s >= 60 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}
+
+pub fn command(args: &[&str]) -> ExitCode {
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        eprintln!("cellix server: a workspace's server needs Unix");
+        return ExitCode::from(code::FAILED);
+    }
+    #[cfg(unix)]
+    match args {
+        ["ls"] => {
+            show(&servers(), false);
+            ExitCode::from(code::DONE)
+        }
+        ["ls", "--json"] => {
+            show(&servers(), true);
+            ExitCode::from(code::DONE)
+        }
+        ["restart", rest @ ..] => match targets(rest, &[]) {
+            Ok((folders, _)) => each(&folders, restart),
+            Err(code) => ExitCode::from(code),
+        },
+        ["stop", rest @ ..] => match targets(rest, &["--yes"]) {
+            Ok((folders, flags)) => {
+                let yes = flags.contains(&"--yes");
+                each(&folders, |folder| stop(folder, yes))
+            }
+            Err(code) => ExitCode::from(code),
+        },
+        ["--help" | "-h" | "help"] | [] => {
+            print!("{HELP}");
+            ExitCode::from(code::DONE)
+        }
+        _ => {
+            eprint!("{HELP}");
+            ExitCode::from(code::USAGE)
+        }
+    }
+}
+
+#[cfg(unix)]
+fn show(servers: &[Server], json: bool) {
+    if json {
+        println!("{}", serde_json::to_string(servers).unwrap_or_default());
+        return;
+    }
+    if servers.is_empty() {
+        println!("No workspace server runs on this machine.");
+        return;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let unknown = || "?".to_string();
+    let rows: Vec<[String; 7]> = servers
+        .iter()
+        .map(|s| {
+            let folder = match home.as_deref().and_then(|h| s.folder.strip_prefix(h).ok()) {
+                Some(rest) => format!("~/{}", rest.display()),
+                None => s.folder.display().to_string(),
+            };
+            [
+                folder,
+                s.version.clone().unwrap_or_else(unknown),
+                s.pid.map_or_else(unknown, |p| p.to_string()),
+                s.windows.map_or_else(unknown, |w| w.to_string()),
+                if s.running.is_empty() {
+                    "none".into()
+                } else {
+                    s.running.join(", ")
+                },
+                match (s.memory_kb, s.cpu) {
+                    (Some(kb), Some(cpu)) => format!("{} MB, {cpu:.0}%", kb / 1024),
+                    _ => unknown(),
+                },
+                s.uptime.map_or_else(unknown, lasted),
+            ]
+        })
+        .collect();
+    let head = [
+        "FOLDER",
+        "VERSION",
+        "PID",
+        "WINDOWS",
+        "RUNNING",
+        "MEMORY, CPU",
+        "UP",
+    ];
+    let widths: Vec<usize> = (0..head.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].chars().count())
+                .chain([head[i].len()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: &[String]| {
+        let parts: Vec<String> = cells
+            .iter()
+            .zip(&widths)
+            .map(|(c, w)| format!("{c:<w$}"))
+            .collect();
+        println!("{}", parts.join("  ").trim_end());
+    };
+    line(&head.map(String::from));
+    for row in &rows {
+        line(row);
+    }
+}
+
+/// The folders asked for, as each server knows its folder, and the flags among `allowed`.
+#[cfg(unix)]
+fn targets<'a>(args: &[&'a str], allowed: &[&str]) -> Result<(Vec<PathBuf>, Vec<&'a str>), u8> {
+    let (flags, words): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
+    let all = flags.contains(&"--all");
+    if flags.iter().any(|f| *f != "--all" && !allowed.contains(f))
+        || words.len() > 1
+        || (all && !words.is_empty())
+    {
+        eprint!("{HELP}");
+        return Err(code::USAGE);
+    }
+    if all {
+        return Ok((servers().into_iter().map(|s| s.folder).collect(), flags));
+    }
+    let named = words.first().map_or_else(
+        || std::env::current_dir().unwrap_or_default(),
+        PathBuf::from,
+    );
+    match dunce::canonicalize(&named) {
+        Ok(folder) => Ok((vec![folder], flags)),
+        Err(e) => {
+            eprintln!("cellix server: {}: {e}", named.display());
+            Err(code::USAGE)
+        }
+    }
+}
+
+/// Runs `act` on each folder, saying what came of it; the exit code is the first that isn't
+/// done, or done.
+#[cfg(unix)]
+fn each(
+    folders: &[PathBuf],
+    mut act: impl FnMut(&Path) -> Result<String, (u8, String)>,
+) -> ExitCode {
+    if folders.is_empty() {
+        println!("No workspace server runs on this machine.");
+        return ExitCode::from(code::DONE);
+    }
+    let mut first = code::DONE;
+    for folder in folders {
+        match act(folder) {
+            Ok(said) => println!("{said}"),
+            Err((code, said)) => {
+                eprintln!("cellix server: {said}");
+                if first == code::DONE {
+                    first = code;
+                }
+            }
+        }
+    }
+    ExitCode::from(first)
+}
+
+#[cfg(unix)]
+fn running_here(folder: &Path) -> Result<(), (u8, String)> {
+    match cellix_agent::route::running_runtime(folder) {
+        Some(_) => Ok(()),
+        None => Err((
+            code::NOT_RUNNING,
+            format!("no workspace server runs for {}", folder.display()),
+        )),
+    }
+}
+
+/// Steps the server down, keeping its sessions and writing what's unsaved, and starts the
+/// installed Cellix in its place, waiting for it as a client waits.
+#[cfg(unix)]
+fn restart(folder: &Path) -> Result<String, (u8, String)> {
+    running_here(folder)?;
+    let before = cellix_agent::route::server_facts(folder).map(|f| f.pid);
+    if !crate::server::step_down(folder) {
+        return Err((
+            code::FAILED,
+            format!("the server for {} didn't step down", folder.display()),
+        ));
+    }
+    let mut hello = Vec::new();
+    let greeting = cellix_wire::ClientMsg::Hello(cellix_wire::Hello {
+        major: cellix_wire::MAJOR,
+        minor: cellix_wire::MINOR,
+        version: env!("CARGO_PKG_VERSION").into(),
+        client: cellix_wire::ClientKind::Test,
+        runtime: None,
+        display: cellix_wire::Display::default(),
+        caps: cellix_wire::Caps::default(),
+    });
+    let failed = |e: std::io::Error| (code::FAILED, format!("{}: {e}", folder.display()));
+    cellix_wire::write(&mut hello, &greeting, false).map_err(failed)?;
+    let reached = crate::server::reach(folder, &hello, None).map_err(failed)?;
+    drop(reached);
+    let after = cellix_agent::route::server_facts(folder);
+    Ok(match (after, before) {
+        (Some(after), Some(before)) if after.pid != before => format!(
+            "Restarted {} with Cellix {} (process {} was {before})",
+            folder.display(),
+            after.version,
+            after.pid
+        ),
+        _ => format!("Restarted {}", folder.display()),
+    })
+}
+
+/// Ends the server and what runs in it, once confirmed where agents or jobs run.
+#[cfg(unix)]
+fn stop(folder: &Path, yes: bool) -> Result<String, (u8, String)> {
+    use std::io::IsTerminal;
+    running_here(folder)?;
+    let running: Vec<String> = crate::hold::left_running(&crate::hold::folder_of(folder))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    if !running.is_empty() && !yes {
+        let what = running.join(", ");
+        let asked = std::io::stdin().is_terminal() && {
+            eprint!(
+                "Stopping {} ends what runs in it: {what}. Stop it? [y/N] ",
+                folder.display()
+            );
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer).is_ok()
+                && matches!(answer.trim(), "y" | "Y" | "yes")
+        };
+        if !asked {
+            return Err((
+                code::NOT_CONFIRMED,
+                format!(
+                    "{} runs {what}; not stopped. Add --yes to stop it and them",
+                    folder.display()
+                ),
+            ));
+        }
+    }
+    if !crate::server::stop(folder) {
+        return Err((
+            code::FAILED,
+            format!("the server for {} didn't stop", folder.display()),
+        ));
+    }
+    Ok(format!("Stopped {}", folder.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_long_a_server_has_run_is_said_in_its_largest_units() {
+        assert_eq!(lasted(40), "40s");
+        assert_eq!(lasted(12 * 60 + 5), "12m");
+        assert_eq!(lasted(3600 + 4 * 60), "1h 4m");
+        assert_eq!(lasted(2 * 86_400 + 3 * 3600), "2d 3h");
+    }
+}

@@ -2116,12 +2116,12 @@ fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
         .installed("Cellix Desktop", semver::Version::new(99, 2, 0));
     let pos = button(&mut app, "Restart now");
     press(&mut app, &ctx, pos);
+    // The shell makes the file before it writes the line: wait for the line.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while !marker.is_file() {
+    while std::fs::read_to_string(&marker).unwrap_or_default() != "yes\n" {
         assert!(std::time::Instant::now() < deadline, "{}", app.error);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(marker).unwrap(), "yes\n");
     assert!(app.updates.prompt().is_none());
 }
 

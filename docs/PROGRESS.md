@@ -4940,6 +4940,11 @@ given out, which Doing then lists one after the other.
 
 - A conflict-free `git merge` commits without running pre-commit, and a merge of codex-server landed so, unverified. `harness/githooks/pre-merge-commit` now runs the same stamp check, and is installed with pre-commit through `core.hooksPath`. The merged tree is in the index there, so a merge whose tree verify already stamped passes, as a release's `--no-ff` merge of a verified branch does. `harness/test_githooks.py`, run by check, drives a throwaway repository: an unverified commit and clean merge are refused, a stamped one lands, and a `--no-ff` merge of a verified branch lands. Without the hook the merge case fails.
 
+## 2026-12-17 · `cellix server ls`, `restart` and `stop` (#116, 0.39.0)
+
+- `cellix server ls [--json]` lists each workspace server on the machine: folder, version, process, windows, agents and jobs running, memory, CPU and uptime. The server answers a new `server` line on its route with its process, version, start time and windows. A server from before shows `?` for these. Memory and CPU come from `ps`.
+- `cellix server restart [FOLDER | --all]` steps the server down, keeping its sessions and what's unsaved. It then starts the installed Cellix and waits for it as a client waits. A terminal window on the folder reconnects by itself. `cellix server stop [FOLDER | --all] [--yes]` ends the server and what runs in it. It asks first in a terminal and refuses otherwise unless `--yes` is given. Exit codes: 0 done, 1 failed, 2 usage, 3 no server runs there, 4 not confirmed.
+- Tests: a restart keeps an unsaved edit and the same agent process, with a new server process. `--all` restarts two folders' servers. `stop` refuses with 4 while an agent runs, then ends both with `--yes`. A real terminal window reconnects after a restart and takes typing. The test client now drops acks to a bridge that went with its server. Desktop doesn't follow a restart yet: its bridge's exit reads as the session ending. That, a Restart server action and the newer-version notice are next.
 ## 2026-12-17 · Bring the startup and pointer fixes into the browser branch (0.39.0)
 
 - Merged the server and host startup waits, terminal startup message, pointer hand check and merge verification hook from 75a7473e. Kept all five startup checks alongside the browser checks. The interactive pointer check has not been repeated on this locked screen. Next is the guarded Linux runner.
@@ -4948,6 +4953,23 @@ given out, which Doing then lists one after the other.
 
 - The replacement test now uses wait_broker, which owns its timing imports. Linux workspace Clippy caught the redundant import in the test. Removed only that import. The wait and the assertions stay the same. Next is the reusable Linux check.
 
+## 2026-12-17 · A Desktop test waits as Desktop does (#116)
+
+- A merge's verify failed in `chrome::machine_settings_target_the_active_live_editor_not_its_shell` ("editor handshake timed out"). It gave its stand-in editors a fixed 5 s, the test's own wait. Desktop gives a local workspace 60 s. Alone it takes 0.30 s; beside Desktop's other tests it ran past 5 s. It now waits until each workspace is live, failing at once on one that couldn't connect, up to Desktop's minute.
+
+## 2026-12-17 · Desktop follows a restarted server (#116, 0.39.0)
+
+- After `cellix server restart` or an update's step-down, Desktop's bridge exited 0 and Desktop said the session had ended. Desktop now notes the server's "upgrading" or "replaced" goodbye. When that link ends, it opens the folder again without the old identity, as Reopen does: an automatic reattach only takes an identity, so the first try of this was refused locally and gave no command over SSH.
+- A Desktop test against the real CLI runs `cellix server restart` from a terminal and sees the view come back live with a new identity; without the goodbye's note it never did. A recovery test checks the SSH command names the folder and not the old identity. Desktop's own Restart action, the fallback for an older server, and #95's offer reaching servers are next.
+
+## 2026-12-17 · A server test waits for the window before starting its agent (#116)
+
+- A Linux run failed `server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes` after 60 s: its agent was asked for right after the window attached, before the workspace drew, and no Allow card came. The test's helper now waits for the workspace to draw first. Three Linux runs passed after.
+
+## 2026-12-17 · Two tests wait on what they're waiting for
+
+- `a_stop_as_the_terminal_closes_still_ends_cellix` stopped Cellix after a fixed 2.5 s. Under the guard's low priority, with syspolicyd taking eight cores, Cellix had written nothing by then, and the stop ended it by the signal's default before its handler was in place (wait status 0xf). It now stops Cellix once it has drawn the project's file, and half a second after.
+- `the_update_dialog_can_wait_and_launches_only_after_a_click` failed on Linux reading an empty marker: the stand-in launcher's shell makes the file before it writes `yes`. It now waits for the line itself.
 ## 2026-12-17 · Check a Linux release tree without extracting it on the Mac (harness)
 
 - `harness/x linux-check` tests the staged tree. Pass a revision to test that release instead. The guard starts a normal-user ARM64 Debian check with its build and test limits. Two Docker volumes retain Cargo’s home and build outputs. The only bind mount is the read-only runner. The six logs go under `target/linux-check-<tree>/run.*`, including on a failed check.

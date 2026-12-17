@@ -1339,10 +1339,20 @@ exec cat > "$3/input"
             disconnected: false,
         });
     }
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Waited for as Desktop waits for a workspace it opens: until each says it's live or that
+    // it couldn't connect, up to Desktop's own minute. Beside every other test it took past
+    // the 5 s it once had, where alone it takes a third of a second.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.tabs.iter().all(|tab| tab.client.live()) {
         for tab in &mut app.tabs {
             tab.client.tick(&ctx);
+            let state = tab.client.connection_state();
+            assert!(
+                state.couldnt_connect().is_none(),
+                "{} couldn't connect: {state:?} {}",
+                tab.entry.name,
+                tab.client.diagnostics()
+            );
         }
         assert!(Instant::now() < deadline, "editor handshake timed out");
         std::thread::sleep(Duration::from_millis(10));

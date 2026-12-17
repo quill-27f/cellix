@@ -33,7 +33,7 @@ mod state;
 #[cfg(unix)]
 pub(crate) use serve::Preparing;
 #[cfg(unix)]
-pub use serve::{Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down};
+pub use serve::{Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down, stop};
 
 #[cfg(not(unix))]
 pub fn run(_root: &std::path::Path) -> io::Result<()> {

@@ -83,6 +83,19 @@ pub fn mark_desktop() {
 
 /// What a window, or anything else here, asks a broker to hear which windows show the folder.
 pub const WINDOWS: &str = "windows";
+/// What `cellix server ls` asks a folder's server: its process, version, start and windows.
+pub const SERVER: &str = "server";
+
+/// A folder's server as it says itself, for `cellix server ls`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerFacts {
+    pub pid: u32,
+    pub version: String,
+    /// When it started, in seconds since 1970.
+    pub started: u64,
+    pub desktop: usize,
+    pub terminal: usize,
+}
 
 /// The windows showing a folder, as its broker counts them: Cellix Desktop's and the others,
 /// in terminals or in an agent's own window. Editors for another program aren't counted.
@@ -256,6 +269,8 @@ impl Window {
 #[derive(Default)]
 pub struct State {
     runtime: String,
+    /// When this broker started, in seconds since 1970.
+    started: u64,
     /// In the order they attached: the last that isn't passive is in front.
     windows: Vec<Window>,
     next: u64,
@@ -334,6 +349,9 @@ pub fn serve(
     let made = crate::stamp(&std::fs::symlink_metadata(&path)?);
     let state = Arc::new(Mutex::new(State {
         runtime: crate::new_token()?,
+        started: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
         idle_since: Some(Instant::now()),
         ..State::default()
     }));
@@ -502,6 +520,22 @@ fn request(
             .and_then(|desk| desk.showing.lock().ok().map(|s| *s))
             .unwrap_or_default()
     };
+    if line == SERVER {
+        let views = views();
+        let facts = state.lock().map(|state| {
+            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
+            let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+            ServerFacts {
+                pid: std::process::id(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                started: state.started,
+                desktop: desktop.len() + views.desktop,
+                terminal: terminal.len() + views.terminal,
+            }
+        });
+        let facts = facts.map_err(|_| io::Error::other("poisoned"))?;
+        return writeln!(out, "{}", serde_json::to_string(&facts)?);
+    }
     if line == WINDOWS {
         let showing = state.lock().map(|state| {
             let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
@@ -1074,6 +1108,20 @@ pub(crate) fn attach(
         },
         welcome.took,
     ))
+}
+
+/// What `root`'s server says of itself, asked without attaching: None where none answers in a
+/// moment, or one from before it said this.
+#[cfg(unix)]
+pub fn server_facts(root: &Path) -> Option<ServerFacts> {
+    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
+    let timeout = Some(Duration::from_millis(500));
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    writeln!(stream, "{SERVER}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    serde_json::from_str(line.trim()).ok()
 }
 
 /// Which windows show `root`, as its broker counts them, asked without attaching: None where

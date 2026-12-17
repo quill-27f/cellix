@@ -187,6 +187,13 @@ Usage: cellix [--wait] [files]
   cellix serve FOLDER       The folder's workspace server, as clients start it
 
   cellix ls                 What's running in Cellix on this machine, by folder
+  cellix server ls [--json] Each workspace server: folder, version, process, windows,
+                            agents, memory, CPU and uptime
+  cellix server restart [FOLDER | --all]
+                            Starts the server again from the installed Cellix, keeping
+                            unsaved edits and running agents
+  cellix server stop [FOLDER | --all] [--yes]
+                            Ends the server and what runs in it
 
   cellix agent run [--name N] [--cwd D] <claude|codex|gemini|command> [task]
                             Starts an agent in the side pane and types its task in
@@ -1709,6 +1716,7 @@ fn main() -> ExitCode {
             take_shell_path();
             return ExitCode::from(cellix::bridge::run(&args));
         }
+        ["server", rest @ ..] => return cellix::server_cli::command(rest),
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
         ["agent", rest @ ..] => return agent(rest),
         ["harness", rest @ ..] => return harness_cli::command(rest),

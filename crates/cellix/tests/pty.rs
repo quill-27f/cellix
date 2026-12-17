@@ -1371,6 +1371,8 @@ fn a_hang_up_leaves_nothing_behind() {
 /// closed terminal forever.
 #[cfg(unix)]
 fn stopped_and_closed(dir: &Path) -> Option<i32> {
+    // Its explorer shows the project's file once it has drawn.
+    let shown: &[u8] = b"hello.txt";
     use std::ffi::CString;
     let binary = CString::new(env!("CARGO_BIN_EXE_cellix")).unwrap();
     let folder = CString::new(dir.as_os_str().as_encoded_bytes()).unwrap();
@@ -1401,10 +1403,19 @@ fn stopped_and_closed(dir: &Path) -> Option<i32> {
         }
     }
     assert!(pid > 0, "forkpty failed");
-    // Read what it draws, so it never waits on a full terminal, until it's settled.
-    let started = Instant::now();
+    // Read what it draws, so it never waits on a full terminal, until it shows `shown` (its
+    // stop handler is in place by then) and a moment more, so it's waiting. A clock alone once
+    // stopped it before it had started, at a low priority on a busy machine.
+    let deadline = Instant::now() + WAIT;
+    let mut settled: Option<Instant> = None;
+    let mut drawn = Vec::new();
     let mut buffer = [0u8; 65536];
-    while started.elapsed() < Duration::from_millis(2500) {
+    while settled.is_none_or(|at| at.elapsed() < Duration::from_millis(500)) {
+        assert!(
+            Instant::now() < deadline,
+            "it never showed {:?}",
+            String::from_utf8_lossy(shown)
+        );
         let mut ready = libc::pollfd {
             fd: master,
             events: libc::POLLIN,
@@ -1413,8 +1424,14 @@ fn stopped_and_closed(dir: &Path) -> Option<i32> {
         // SAFETY: one pollfd, and a buffer as long as the read asks for.
         unsafe {
             if libc::poll(&mut ready, 1, 50) > 0 {
-                libc::read(master, buffer.as_mut_ptr().cast(), buffer.len());
+                let n = libc::read(master, buffer.as_mut_ptr().cast(), buffer.len());
+                if n > 0 && settled.is_none() {
+                    drawn.extend_from_slice(&buffer[..n as usize]);
+                }
             }
+        }
+        if settled.is_none() && drawn.windows(shown.len()).any(|w| w == shown) {
+            settled = Some(Instant::now());
         }
     }
     // SAFETY: the child this test started, and the terminal it opened for it.
@@ -10413,6 +10430,56 @@ fn pty_a_slow_server_start_says_so_until_the_workspace_draws() {
         "the line went:\n{}",
         screen.contents()
     );
+    screen.close();
+    let _ = screen.wait_end();
+}
+
+/// `cellix server restart` from another terminal: the window on the folder reconnects to the
+/// new server by itself, with its unsaved edit, and typing reaches it (#116).
+#[test]
+#[cfg(unix)]
+fn pty_a_window_reconnects_by_itself_after_cellix_server_restart() {
+    let dir = project();
+    let mut screen = server_window(dir.path(), (100, 30));
+    screen.wait_for("hello from a file");
+    screen.send(b"kept ");
+    screen.wait_for("kept hello from a file");
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("server")
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    let server = || -> serde_json::Value {
+        let listed = cli(&["ls", "--json"]);
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        servers[0].clone()
+    };
+    let before = server()["pid"].as_u64().unwrap();
+    let restarted = cli(&["restart"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    // The window pauses typing while it reconnects: it's back once the new server lists it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let now = server();
+        if now["pid"].as_u64().is_some_and(|p| p != before) && now["windows"].as_u64() >= Some(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window never came back: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    screen.wait_gone("Reconnecting");
+    screen.send(b"again ");
+    screen.wait_for("kept again hello from a file");
     screen.close();
     let _ = screen.wait_end();
 }
