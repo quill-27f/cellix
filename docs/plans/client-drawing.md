@@ -116,6 +116,33 @@ its median didn't: one set of 30, so it is to be repeated before it counts as a 
 over 5%. Over SSH every case now sits within about 30 ms of the added delay, where the
 development builds above were 200–240 ms over it.
 
+**The letter's p95 repeated, 17:35:31–17:41:18Z.** I ran two more alternating sets of 30
+letters per build per link, with the same binaries, local and at +100 ms. The other agents
+started no guard job for the whole run. At the start the one-minute load was 2.78 and
+syspolicyd 1.7%; at the end, 1.87 and 80%. Beside individual runs, syspolicyd ranged
+1.6–106%. Log: `target/115-baseline/repeat.log`.
+
+| Letter p95, 0.38.3 · candidate | Local | SSH +100 ms |
+|---|---:|---:|
+| First set (above) | 29.7 · 39.0 | 139.5 · 168.2 |
+| Repeat, set 1 | 37.3 · 36.8 | 135.2 · 155.4 |
+| Repeat, set 2 | 35.2 · 37.3 | 169.0 · 156.0 |
+| Repeat, both (60 each) | 35.2 · 36.8 | 153.9 · 155.4 |
+
+The medians stay together: 14.5 · 15.2 ms local and 128.9 · 129.2 ms at +100, with
+bytes the same in both builds. Within a set, either build can be the slower one, by up to
+the first set's gap. So the first set's rise was noise, and no regression is recorded. In
+both builds, the slow letters locally are mostly the same keys in each run of ten. That is
+structure in the trace, not in either build. For a notch over the 60, the p95 is 30.0 ·
+12.7 ms local and 131.4 · 142.2 ms at +100, which is also inside the spread between sets.
+
+A read-only review found nothing on the keystroke path between 0.38.3 and bcf2d57c that
+costs extra on some keys. The driver times up to the first decoded frame, so it doesn't
+cover the client's presenting. That leaves the server, where each changed step is
+constant-time per key. Step 3's own changes are not in bcf2d57c: the edit journal and the
+state branches in `draw_for`. Their frame-route cost is measured at step 4's landing
+against this table.
+
 ### Targets for the same trace
 
 - Locally and at both added RTTs, cached editor scroll and eligible key echo reach a

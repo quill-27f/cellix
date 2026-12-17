@@ -13,7 +13,7 @@ fn a_state_client_is_sent_data_and_no_grid_is_drawn_for_it() {
     let (_dir, mut core) = two_files();
     let mut client = StateClient::attach(&mut core, (60, 12));
     settle(&mut core, &mut [&mut client]);
-    assert!(client.replica.started(), "{:?}", client.said);
+    assert!(client.state.replica.started(), "{:?}", client.said);
     assert_eq!(client.frames, 0);
     let text = text_of(&client.grid);
     assert!(
@@ -28,7 +28,7 @@ fn a_state_client_is_sent_data_and_no_grid_is_drawn_for_it() {
     );
     settle(&mut core, &mut [&mut client]);
     assert_eq!(buffer_text(&core, "notes.txt"), "abone\ntwo\nthree\n");
-    assert_eq!(client.window.pending(), 0);
+    assert_eq!(client.state.window.pending(), 0);
     assert!(text_of(&client.grid).contains("abone"));
     assert!(
         tabs_of(&client.grid).contains(&("notes.txt".to_string(), true, true)),
@@ -37,11 +37,18 @@ fn a_state_client_is_sent_data_and_no_grid_is_drawn_for_it() {
     );
     assert_eq!(core.grid_draws(), 0, "no grid drawn for a state client");
     assert_eq!(client.frames, 0);
-    assert!(client.problems.is_empty(), "{:?}", client.problems);
+    assert!(
+        client.state.problems.is_empty(),
+        "{:?}",
+        client.state.problems
+    );
     // Idle: nothing more goes out.
-    let before = client.replica.seq;
+    let before = client.state.replica.seq;
     settle(&mut core, &mut [&mut client]);
-    assert_eq!(client.replica.seq, before, "an idle view is sent nothing");
+    assert_eq!(
+        client.state.replica.seq, before,
+        "an idle view is sent nothing"
+    );
 }
 
 /// The same scripted actions taken on a frame client and on a state client, each against a
@@ -125,7 +132,11 @@ fn the_same_actions_on_frames_and_on_state_leave_the_same_workspace() {
     );
     assert!(frame_core.grid_draws() > 0);
     assert_eq!(state_core.grid_draws(), 0);
-    assert!(state.problems.is_empty(), "{:?}", state.problems);
+    assert!(
+        state.state.problems.is_empty(),
+        "{:?}",
+        state.state.problems
+    );
 }
 
 /// Two state windows on one workspace each watch their own document: an edit to one is sent
@@ -139,14 +150,20 @@ fn each_window_is_sent_only_what_it_watches() {
     b.press_tab("other.txt");
     settle(&mut core, &mut [&mut a, &mut b]);
     assert!(
-        b.replica.doc(a.window.active().unwrap()).is_none(),
+        b.state
+            .replica
+            .doc(a.state.window.active().unwrap())
+            .is_none(),
         "b let go of notes"
     );
     a.typed("x");
     settle(&mut core, &mut [&mut a, &mut b]);
-    let notes = a.window.active().unwrap();
-    assert_eq!(a.replica.doc(notes).unwrap().line(0), Some("xone"));
-    assert!(b.replica.doc(notes).is_none(), "b is sent no text of notes");
+    let notes = a.state.window.active().unwrap();
+    assert_eq!(a.state.replica.doc(notes).unwrap().line(0), Some("xone"));
+    assert!(
+        b.state.replica.doc(notes).is_none(),
+        "b is sent no text of notes"
+    );
     assert_eq!(
         tabs_of(&b.grid),
         [
@@ -171,18 +188,18 @@ fn a_lost_batch_is_repaired_by_a_snapshot() {
     client.typed("b");
     settle(&mut core, &mut [&mut client]);
     assert!(
-        matches!(client.problems.first(), Some(Problem::Gap { .. })),
+        matches!(client.state.problems.first(), Some(Problem::Gap { .. })),
         "{:?}",
-        client.problems
+        client.state.problems
     );
-    let notes = client.window.active().unwrap();
+    let notes = client.state.window.active().unwrap();
     assert_eq!(
-        client.replica.doc(notes).unwrap().line(0),
+        client.state.replica.doc(notes).unwrap().line(0),
         Some("abone"),
         "repaired"
     );
     assert_eq!(buffer_text(&core, "notes.txt"), "abone\ntwo\nthree\n");
-    assert_eq!(client.window.pending(), 0);
+    assert_eq!(client.state.window.pending(), 0);
 }
 
 /// A client of 1.12 or one that doesn't offer state is sent frames as before, beside a state
@@ -224,7 +241,7 @@ fn a_window_that_comes_back_starts_from_a_new_snapshot() {
     let (_dir, mut core) = two_files();
     let mut client = StateClient::attach(&mut core, (60, 12));
     settle(&mut core, &mut [&mut client]);
-    let first = client.replica.epoch;
+    let first = client.state.replica.epoch;
     drop(client);
     core.step(Instant::now());
     assert_eq!(core.clients(), 0);
@@ -234,7 +251,7 @@ fn a_window_that_comes_back_starts_from_a_new_snapshot() {
         .unwrap();
     let mut again = StateClient::attach(&mut core, (60, 12));
     settle(&mut core, &mut [&mut again]);
-    assert_ne!(again.replica.epoch, first);
+    assert_ne!(again.state.replica.epoch, first);
     assert!(text_of(&again.grid).contains("meanwhile one"));
 }
 
@@ -259,15 +276,19 @@ fn two_writers_far_apart_both_land() {
         .unwrap();
     state.typed("!");
     settle(&mut core, &mut [&mut state]);
-    let notes = state.window.active().unwrap();
+    let notes = state.state.window.active().unwrap();
     assert_eq!(buffer_text(&core, "notes.txt"), "ABone\ntwo\nthree!\n");
-    let doc = state.replica.doc(notes).unwrap();
+    let doc = state.state.replica.doc(notes).unwrap();
     assert_eq!(
         (0..3).map(|n| doc.line(n).unwrap()).collect::<Vec<_>>(),
         ["ABone", "two", "three!"]
     );
-    assert_eq!(state.window.pending(), 0);
-    assert!(state.problems.is_empty(), "{:?}", state.problems);
+    assert_eq!(state.state.window.pending(), 0);
+    assert!(
+        state.state.problems.is_empty(),
+        "{:?}",
+        state.state.problems
+    );
 }
 
 /// An edit that overlaps another's, sent against an older revision, is refused as a
@@ -277,14 +298,14 @@ fn an_overlapping_edit_is_a_conflict() {
     let (_dir, mut core) = two_files();
     let mut state = StateClient::attach(&mut core, (60, 12));
     settle(&mut core, &mut [&mut state]);
-    let notes = state.window.active().unwrap();
+    let notes = state.state.window.active().unwrap();
     // Someone else replaces "one" before this window's delete of its "o" arrives.
     core.app_mut().state_edit(notes, 0, 3, "ONE").unwrap();
     state.key(Key::Delete, false);
     settle(&mut core, &mut [&mut state]);
     assert_eq!(buffer_text(&core, "notes.txt"), "ONE\ntwo\nthree\n");
-    assert_eq!(state.replica.doc(notes).unwrap().line(0), Some("ONE"));
-    assert_eq!(state.window.pending(), 0);
+    assert_eq!(state.state.replica.doc(notes).unwrap().line(0), Some("ONE"));
+    assert_eq!(state.state.window.pending(), 0);
 }
 
 /// Scrolling a long file asks for the lines coming into view, a screen at a time, and the
@@ -308,7 +329,11 @@ fn scrolling_asks_for_lines_and_keeps_few() {
     let text = text_of(&client.grid);
     assert!(text.contains("line 0600"), "{text}");
     assert!(!text.contains('…'), "every line in view is held: {text}");
-    let doc = client.replica.doc(client.window.active().unwrap()).unwrap();
+    let doc = client
+        .state
+        .replica
+        .doc(client.state.window.active().unwrap())
+        .unwrap();
     assert!(
         doc.held_bytes() <= 40 * 10,
         "{} bytes held",
@@ -359,7 +384,7 @@ fn the_trace_on_the_state_route() {
         assert!(
             shown.contains(&format!("{c}LINEROW000000")),
             "{shown}\n{:?} {:?}",
-            client.problems,
+            client.state.problems,
             client.said
         );
         settle(&mut core, &mut [&mut client]);

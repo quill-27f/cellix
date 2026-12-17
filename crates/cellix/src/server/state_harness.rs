@@ -3,7 +3,7 @@
 //! that let the server and the clients take what came. Shared by every state test module.
 
 use super::*;
-pub(crate) use cellix_components::state::{Out, Problem, Replica, Window};
+pub(crate) use cellix_components::state::{Client, Out, Problem};
 use cellix_render::{RegionKind, region};
 pub(crate) use cellix_wire::{ClientConn, Input, Key, Mods, MouseKind};
 use cellix_wire::{Display, Pipe};
@@ -49,12 +49,11 @@ pub(crate) fn two_files() -> (tempfile::TempDir, Core) {
 /// A state client: what it holds, its window and grid, and what it was told.
 pub(crate) struct StateClient {
     pub(crate) conn: ClientConn,
-    pub(crate) replica: Replica,
-    pub(crate) window: Window,
+    /// Its replica, window and the problems it met, as every client's state route holds them.
+    pub(crate) state: Client,
     pub(crate) grid: Grid,
     pub(crate) frames: usize,
     pub(crate) copied: Vec<String>,
-    pub(crate) problems: Vec<Problem>,
     pub(crate) said: Vec<ServerMsg>,
     /// Batches not to apply, to stand for one lost.
     pub(crate) drop_next: bool,
@@ -99,12 +98,10 @@ impl StateClient {
         core.connect(server).unwrap();
         Self {
             conn,
-            replica: Replica::default(),
-            window: Window::new(size, 0),
+            state: Client::new(size),
             grid: Grid::new(1, 1, cellix_render::Style::default()),
             frames: 0,
             copied: Vec::new(),
-            problems: Vec::new(),
             said: Vec::new(),
             drop_next: false,
             up: [0; 2],
@@ -135,56 +132,25 @@ impl StateClient {
             let [plain, remote] = wire_bytes(&msg, &mut self.streams.1);
             self.down[0] += plain;
             self.down[1] += remote;
+            if matches!(msg, ServerMsg::Delta(_)) && std::mem::take(&mut self.drop_next) {
+                continue;
+            }
             match msg {
-                ServerMsg::StateStart(start) => {
-                    self.replica = Replica::new(&start);
-                    self.window = Window::new(self.window.size, start.epoch);
+                msg if Client::wants(&msg) => {
+                    let out = self.state.take(msg);
+                    self.out(out);
                 }
-                ServerMsg::Snapshot(snapshot) => {
-                    let seq = snapshot.seq;
-                    match self.replica.snapshot(snapshot) {
-                        Ok(applied) => {
-                            let out = self.window.applied(&mut self.replica, &applied);
-                            self.out(out);
-                            self.send(&ClientMsg::Applied { seq });
-                        }
-                        Err(problem) => self.problems.push(problem),
-                    }
-                }
-                ServerMsg::Delta(delta) => {
-                    if std::mem::take(&mut self.drop_next) {
-                        continue;
-                    }
-                    match self.replica.delta(delta) {
-                        Ok(Some(applied)) => {
-                            let seq = applied.seq;
-                            let out = self.window.applied(&mut self.replica, &applied);
-                            self.out(out);
-                            self.send(&ClientMsg::Applied { seq });
-                        }
-                        Ok(None) => {}
-                        Err(problem) => {
-                            let last_good = self.replica.seq;
-                            self.problems.push(problem);
-                            self.send(&ClientMsg::Resync(cellix_wire::state::Resync {
-                                last_good,
-                                ids: Vec::new(),
-                            }));
-                        }
-                    }
-                }
-                ServerMsg::Reply(reply) => self.window.reply(&reply),
                 ServerMsg::Frame(_) => self.frames += 1,
                 other => self.said.push(other),
             }
         }
-        self.window.draw(&self.replica, &mut self.grid);
+        self.state.draw(&mut self.grid);
     }
 
     pub(crate) fn input(&mut self, input: Input) {
-        let out = self.window.input(&mut self.replica, &input);
+        let out = self.state.input(&input);
         self.out(out);
-        self.window.draw(&self.replica, &mut self.grid);
+        self.state.draw(&mut self.grid);
     }
 
     pub(crate) fn key(&mut self, key: Key, ctrl: bool) {
@@ -217,8 +183,8 @@ impl StateClient {
     }
 
     pub(crate) fn label_of_active(&self) -> Option<String> {
-        let id = self.window.active()?;
-        (self.replica.shell.tabs.iter())
+        let id = self.state.window.active()?;
+        (self.state.replica.shell.tabs.iter())
             .find(|t| t.id == id)
             .map(|t| t.label.clone())
     }

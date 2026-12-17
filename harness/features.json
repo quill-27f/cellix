@@ -13960,5 +13960,12 @@
     "title": "A state window is laid out in parts: the tab and status rows, and panes side by side each on its own document; it watches every document a pane shows, a press in a pane gives it the keyboard, and a document no pane shows is let go",
     "test": "panes_side_by_side_watch_both_documents",
     "passes": true
+  },
+  {
+    "id": "state-terminal-client",
+    "milestone": 17,
+    "title": "The terminal window offers state with CELLIX_STATE=on and then draws the workspace from its data through the same state client as the tests: the file shows from the lines sent, a typed letter shows before the server answers and reaches its buffer, and the server draws no frame for that window",
+    "test": "a_terminal_offering_state_draws_the_file_and_types_into_it",
+    "passes": true
   }
 ]

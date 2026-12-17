@@ -5355,11 +5355,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `Window::layout` gives each part its area, `Window::watch` asks for every document a pane
   shows and lets go of the rest, and a press goes to the part it lands in. A new surface is a
   part beside these.
+- Every client takes the state route through one `state::Client` (replica, window, and the
+  messages they answer with): the terminal window, Desktop next, and the tests' state client.
+  The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
+  once the server starts the route it draws the `Window`, sends it the person's keys, mouse
+  and pasted text, and connects again on frames after a second unreadable snapshot.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
   highlighting, suggestions, find, splits, the side pane, Review and every other surface,
-  and the terminal client and Desktop themselves, which still take frames. Undo after a
+  and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 
 ## Milestones
