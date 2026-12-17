@@ -8,5 +8,6 @@ pub mod keys;
 pub mod measures;
 pub mod state;
 pub mod support;
+pub mod terminal;
 pub mod theme;
 pub mod vscode_import;

@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod program;
+
 /// The state version this side reads and writes.
 pub const VERSION: u16 = 1;
 

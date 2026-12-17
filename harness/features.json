@@ -13967,5 +13967,12 @@
     "title": "The terminal window offers state with CELLIX_STATE=on and then draws the workspace from its data through the same state client as the tests: the file shows from the lines sent, a typed letter shows before the server answers and reaches its buffer, and the server draws no frame for that window",
     "test": "a_terminal_offering_state_draws_the_file_and_types_into_it",
     "passes": true
+  },
+  {
+    "id": "terminal-rows-one-painter",
+    "milestone": 17,
+    "title": "A program's screen is rows of styled runs as data, with colours as the program named them and every attribute (underline kinds, strike, links, wide chars, combining marks), and one painter draws them for the frame route and the state route alike: rows sent through the wire's encoding draw the same cell for cell as the screen",
+    "test": "a_programs_rows_as_data_draw_as_its_screen_does",
+    "passes": true
   }
 ]

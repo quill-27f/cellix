@@ -409,3 +409,48 @@ frames, so a state client in this step sees one file's tabs and text only.
   interest, disconnect and resync), and the same scripted actions on a frame
   client and a state client against two servers, comparing document text,
   what a press on a tab picked, copied text and the files on disk.
+
+## 8. Programs on the state route (step 4, wire 1.17)
+
+Agreed with the lead on 2026-12-17. A program in a terminal pane is an object like a document,
+with its id from the same counter.
+
+- **Rows as data.** A row is runs of cells of one look (`state::program::Span`): its text,
+  one char a cell, two columns each in a wide run, and marks that join the cell before them.
+  A look keeps the colours as the program named them (`Default`, `Dim`, one of the 256, or
+  RGB), so the window's own theme decides what they look like. It also keeps every attribute
+  a terminal draws: bold, dim, italic, five kinds of underline and their colour, strike,
+  inverse, hidden, and the OSC 8 link. Blank cells at a row's end aren't sent.
+- **One painter.** `cellix_components::terminal::draw_rows` paints rows into the grid for both
+  routes. The frame route now turns its emulator's screen into the same rows
+  (`Session::shown_rows`) and paints them with it, so the two can't drift. The grid can't yet
+  show strike, the kind of underline, its colour or a link; they travel already and are drawn
+  once the grid can.
+- **Head.** Size, title, bell, alternate screen, whether the program takes the mouse, cursor
+  place, shape and blink, how many history lines are held, and a history epoch. Clipboard
+  writes the program asks for (OSC 52) are asked of the window, as frames do.
+- **Changes.** `ProgramHead`, `Shift { by }` (the screen moved `by` rows into history),
+  `Rows` (the rows that differ from the window's copy after the shift), and `Pictures`
+  (placements; the pictures themselves go once each by content hash through the bitmap
+  ledger, with a size cap, dropped once off-screen and evicted). History comes only on a
+  watch of its lines. A program no window shows sends nothing. On being shown again, one
+  snapshot goes. The server keeps parsing every program's output and keeps telling when one
+  needs the person or has finished.
+- **Counting the shift.** alacritty doesn't count lines scrolled into history. While history
+  isn't full, its growth is the count. Once full, `display_offset` is held at 1 while output
+  is parsed, and alacritty raises it by each scroll. Either count is then checked against
+  content: the old screen's top rows must equal the new history's newest. If the check
+  fails, the history epoch goes up, and the window drops what history it held and asks
+  again. The screen rows are diffed against the window's shifted copy, so a wrong count
+  only costs bytes.
+- **Input, never predicted.** `Key`, `Text` (typed or pasted) and `Mouse` are encoded on the
+  server against the program's live modes: application cursor, bracketed paste, kitty
+  keyboard flags and focus reports. `Resize` comes only from the view that sizes, as now.
+- **The window's own.** Selection, scrolled-back viewport, Find marks and copy. Copying
+  rows it doesn't hold, and Find across history, are queries answered on the server, so a
+  100,000-line history is never pulled.
+- **Pace.** A fast program coalesces to the latest rows for each window. A slow reader gets
+  the newest state, never a queue. A test with a slow reader reports bytes and the server's
+  memory.
+- **Tests.** A golden `wire-1.17.bin` and mixed versions. Both routes are compared over a
+  scripted full-screen session (as vim, less or htop draw), scrollback, resize and selection.
