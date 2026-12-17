@@ -4992,3 +4992,9 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Wait for a large file's first lines in the state trace test (#115)
 
 - `the_trace_on_the_state_route` gave the 10.4 MB file six server steps to show its first line, and a verify on a loaded machine got there first: the file is read in the background. It now steps until the line is in the window, as the person waits, up to a minute. Passed three runs in a row alone; the loaded case is argued, not reproduced. Still to do in step 4: while a large file loads, each piece read makes the server send the watched lines again (`Invalidate`), where its new length would do.
+
+## 2026-12-17 · Theme, the measures, the file icons and the text box move to cellix-components (#115 step 4)
+
+- So a window drawing its own grid draws with the same colours, measures and boxes as the server's view: `theme.rs`, `measures.rs` and `field.rs` moved whole (with history) into `cellix-components`, with `explorer::file_icon` as `icons::file_icon`. The CLI's `crate::theme`, `crate::measures` and `crate::field` re-export them, so no caller changed.
+- `Theme::token` and `Theme::cell_shade` need `cellix-lang` and `cellix-doc`, too heavy for the shared crate (tree-sitter, PDF), so they stay in the CLI as the trait `theme::KindColours`; `editor.rs`, `review.rs` and a table test import it. `cellix-components` now depends on `cellix-core` for the text box's `Buffer` and selections (no cycle: cellix-core depends on no Cellix crate); it calls none of its file methods. Desktop's lockfile gained cellix-core and its dependencies.
+- Unverified beyond the moved tests and Clippy: nothing draws differently. Next: stable command ids, then wire 1.16.
