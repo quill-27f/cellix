@@ -4956,3 +4956,8 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · A Desktop test waits as Desktop does (#116)
 
 - A merge's verify failed in `chrome::machine_settings_target_the_active_live_editor_not_its_shell` ("editor handshake timed out"). It gave its stand-in editors a fixed 5 s, the test's own wait. Desktop gives a local workspace 60 s. Alone it takes 0.30 s; beside Desktop's other tests it ran past 5 s. It now waits until each workspace is live, failing at once on one that couldn't connect, up to Desktop's minute.
+
+## 2026-12-17 · Desktop follows a restarted server (#116, 0.39.0)
+
+- After `cellix server restart` or an update's step-down, Desktop's bridge exited 0 and Desktop said the session had ended. Desktop now notes the server's "upgrading" or "replaced" goodbye. When that link ends, it opens the folder again without the old identity, as Reopen does: an automatic reattach only takes an identity, so the first try of this was refused locally and gave no command over SSH.
+- A Desktop test against the real CLI runs `cellix server restart` from a terminal and sees the view come back live with a new identity; without the goodbye's note it never did. A recovery test checks the SSH command names the folder and not the old identity. Desktop's own Restart action, the fallback for an older server, and #95's offer reaching servers are next.

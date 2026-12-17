@@ -482,6 +482,9 @@ pub struct Terminal {
     shell_area: Option<egui::Vec2>,
     shell_zoom: u16,
     view: Option<crate::cellix_view::CellixView>,
+    /// The server said it was stepping down for another: when its link ends, the view
+    /// follows the folder to the new server.
+    handed_on: bool,
     /// In a plain shell, the link under the pointer while Ctrl or Cmd is held: its row and
     /// columns, end excluded, for the hand and the underline.
     link_hover: Option<(links::Link, i32, usize, usize)>,
@@ -616,6 +619,7 @@ impl Terminal {
             heard: false,
             exited_cleanly: false,
             reopened: false,
+            handed_on: false,
             link_hover: None,
             opened: None,
             direct_console: false,
@@ -713,6 +717,13 @@ impl Terminal {
                 } else {
                     status
                 };
+                if std::mem::take(&mut self.handed_on)
+                    && status == 0
+                    && let Some(follow) = self.recovery.follow_restart(generation)
+                {
+                    self.act(Some(follow));
+                    return;
+                }
                 if self.reopened
                     && let Some(open) = self
                         .recovery
@@ -729,7 +740,13 @@ impl Terminal {
                 self.exited_cleanly = status == 0;
                 self.recovery.terminated(generation, status)
             }
-            Heard::Bye(_) => None,
+            Heard::Bye(reason) => {
+                self.handed_on = matches!(
+                    reason,
+                    cellix_wire::ByeReason::Upgrading | cellix_wire::ByeReason::Replaced
+                );
+                None
+            }
             Heard::Clipboard(text) => {
                 // The server sends a copy only for a press in this view.
                 if self.recovery.input_enabled() && text.len() <= 1024 * 1024 {

@@ -13832,5 +13832,21 @@
     "title": "A terminal window reconnects by itself after cellix server restart, with its unsaved edit",
     "test": "pty_a_window_reconnects_by_itself_after_cellix_server_restart",
     "passes": true
+  },
+  {
+    "id": "desktop-follows-restart",
+    "milestone": 17,
+    "title": "Desktop's view follows a restarted workspace server to the new one by itself",
+    "test": "the_view_follows_a_restarted_server_by_itself",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-follows-restart-ssh",
+    "milestone": 17,
+    "title": "Over SSH, Desktop reconnects to a restarted server by its folder, without the old identity",
+    "test": "a_restarted_ssh_server_is_followed_without_its_old_identity",
+    "passes": true,
+    "where": "desktop"
   }
 ]

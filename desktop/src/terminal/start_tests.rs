@@ -97,3 +97,80 @@ fn a_slow_server_start_says_the_workspace_server_is_starting_and_opens() {
     );
     term.disconnect();
 }
+
+/// `cellix server restart` on the folder, from a terminal: Desktop's view follows the server to
+/// the one that replaced it by itself, rather than saying the session ended (#116).
+#[test]
+fn the_view_follows_a_restarted_server_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let folder = home.join("orchard");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("rows.txt"), "plant the rows\n").unwrap();
+    let executable = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    let mut term = Terminal::pending(
+        Profile::Local {
+            executable: executable.clone(),
+            directory: folder.clone(),
+            theme: "dark".into(),
+        },
+        None,
+        true,
+    );
+    term.view = Some(crate::cellix_view::CellixView::new(
+        Some("dark".into()),
+        false,
+    ));
+    term.recovery.wire = true;
+    let Some(Action::Launch {
+        generation,
+        mut command,
+    }) = term.recovery.connect()
+    else {
+        panic!("no command")
+    };
+    let env = |command: &mut std::process::Command| {
+        command
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", &home)
+            .env("CELLIX_APART", "session");
+    };
+    env(&mut command);
+    term.act(Some(Action::Launch {
+        generation,
+        command,
+    }));
+    let ctx = Context::default();
+    let runtime = |term: &Terminal| {
+        term.view
+            .as_ref()
+            .and_then(|v| v.welcome().map(|w| w.runtime.clone()))
+    };
+    let until = |term: &mut Terminal, what: &str, done: &dyn Fn(&Terminal) -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !done(term) {
+            term.tick(&ctx);
+            assert!(
+                term.connection_state().couldnt_connect().is_none() && Instant::now() < end,
+                "never {what}: {:?} {}",
+                term.connection_state(),
+                term.diagnostics()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(&mut term, "opened", &|t| t.live() && runtime(t).is_some());
+    let first = runtime(&term).unwrap();
+    let mut restart = std::process::Command::new(&executable);
+    restart.args(["server", "restart"]).arg(&folder);
+    env(&mut restart);
+    let restarted = restart.output().unwrap();
+    assert!(restarted.status.success(), "{restarted:?}");
+    until(&mut term, "followed the new server", &|t| {
+        t.live() && runtime(t).is_some_and(|r| r != first)
+    });
+    term.disconnect();
+}
