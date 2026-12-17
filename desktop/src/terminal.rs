@@ -3,6 +3,7 @@
 mod console;
 #[cfg(all(test, unix))]
 mod lead;
+pub(crate) mod links;
 mod pictures;
 #[cfg(all(test, unix, feature = "cli-smoke"))]
 mod pointer_tests;
@@ -479,6 +480,11 @@ pub struct Terminal {
     shell_area: Option<egui::Vec2>,
     shell_zoom: u16,
     view: Option<crate::cellix_view::CellixView>,
+    /// In a plain shell, the link under the pointer while Ctrl or Cmd is held: its row and
+    /// columns, end excluded, for the hand and the underline.
+    link_hover: Option<(links::Link, i32, usize, usize)>,
+    /// What Ctrl+click or Cmd+click in a plain shell asked to open, for the workspace.
+    opened: Option<links::Link>,
     direct_console: bool,
     stream_channel: Option<console::StreamChannel>,
 }
@@ -608,6 +614,8 @@ impl Terminal {
             heard: false,
             exited_cleanly: false,
             reopened: false,
+            link_hover: None,
+            opened: None,
             direct_console: false,
             stream_channel: None,
             appearance: None,
@@ -1191,6 +1199,86 @@ impl Terminal {
     }
     pub fn diagnostics(&self) -> String {
         self.recovery.diagnostics()
+    }
+
+    /// The words of row `y` of the screen as shown, a character a column.
+    fn row_text(&self, y: i32) -> String {
+        use alacritty_terminal::index::{Column, Line};
+        let grid = self.screen.grid();
+        if y < 0 || y as usize >= grid.screen_lines() {
+            return String::new();
+        }
+        let line = Line(y - grid.display_offset() as i32);
+        (0..grid.columns())
+            .map(|x| {
+                let cell = &grid[line][Column(x)];
+                // A wide letter's second column keeps the columns counted; it's in no link.
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    '\u{200b}'
+                } else {
+                    cell.c
+                }
+            })
+            .collect()
+    }
+
+    /// The link a plain shell shows at `(x, y)`: a web address, or a path that is a file here,
+    /// from the shell's folder. On another machine the workspace's server looks for the file.
+    fn link_under(&self, (x, y): (i32, i32)) -> Option<(links::Link, i32, usize, usize)> {
+        if self.client {
+            return None;
+        }
+        let (link, from, to) = links::at(&self.row_text(y), usize::try_from(x).ok()?)?;
+        let link = match (link, &self.recovery.profile) {
+            (links::Link::File { path, line }, Profile::Shell { directory, .. }) => {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let full = match (path.strip_prefix("~/"), home) {
+                    (Some(rest), Some(home)) => home.join(rest),
+                    _ => directory.join(&path),
+                };
+                if !full.is_file() {
+                    return None;
+                }
+                links::Link::File {
+                    path: full.display().to_string(),
+                    line,
+                }
+            }
+            (link, _) => link,
+        };
+        Some((link, y, from, to))
+    }
+
+    /// What Ctrl+click or Cmd+click in this shell asked to open, once.
+    pub(super) fn take_opened(&mut self) -> Option<links::Link> {
+        self.opened.take()
+    }
+
+    /// Opens what a shell beside this workspace named: a page in Desktop's browser, or a file
+    /// in the workspace's editor, at its line.
+    pub(super) fn open_link(&mut self, ctx: &Context, link: links::Link) {
+        match link {
+            // Desktop's own browser is on the Mac; elsewhere, the system's.
+            #[cfg(target_os = "macos")]
+            links::Link::Url(url) if self.view.is_some() => self.open_browser(&url),
+            links::Link::Url(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            links::Link::File { path, line } => {
+                let named = match line {
+                    Some(line) => format!("{path}:{line}"),
+                    None => path,
+                };
+                let command = cellix_wire::WireCommand::OpenFile(named);
+                let sent = self
+                    .view
+                    .as_mut()
+                    .is_some_and(|view| view.send(&cellix_wire::ClientMsg::Command(command)));
+                if !sent {
+                    self.warning = Some(
+                        "Files open from the terminal once the workspace is drawn here".into(),
+                    );
+                }
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -2122,6 +2210,12 @@ impl Terminal {
                 self.event(ui.ctx(), e, painted, cell, keyboard, response.hovered());
             }
         }
+        if !response.hovered() {
+            self.link_hover = None;
+        }
+        if self.link_hover.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         // The pointer Cellix asked for, over the grid it draws.
         if self.client
             && response.hovered()
@@ -2208,6 +2302,11 @@ impl Terminal {
             {
                 painter.rect_filled(Rect::from_min_size(origin, vec2(2., cell.y)), 0., fg);
             }
+        }
+        if let Some((_, y, from, to)) = &self.link_hover {
+            let left = rect.min + vec2(*from as f32 * cell.x, (*y + 1) as f32 * cell.y - 1.);
+            let right = left + vec2((to - from) as f32 * cell.x, 0.);
+            painter.line_segment([left, right], (1., ui.visuals().hyperlink_color));
         }
         response.context_menu(|ui| {
             if ui.button("Find in terminal").clicked() {
@@ -2339,6 +2438,21 @@ impl Terminal {
                     self.input(data);
                 }
             }
+            // Ctrl+click or Cmd+click on a link in a plain shell opens it, as in Cellix's own
+            // terminals and VS Code's.
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            } if hovered
+                && rect.contains(pos)
+                && (modifiers.ctrl || modifiers.mac_cmd)
+                && self.link_under(point(pos)).is_some() =>
+            {
+                self.opened = self.link_under(point(pos)).map(|(link, ..)| link);
+                ctx.request_repaint();
+            }
             Event::PointerButton {
                 pos,
                 button,
@@ -2373,6 +2487,8 @@ impl Terminal {
                 }
             }
             Event::PointerMoved(pos) if hovered => {
+                let held = ctx.input(|i| i.modifiers.ctrl || i.modifiers.mac_cmd);
+                self.link_hover = held.then(|| self.link_under(point(pos))).flatten();
                 let (down, shift) = ctx.input(|i| (i.pointer.primary_down(), i.modifiers.shift));
                 if mouse
                     && (!shift || self.graphics.visible())
@@ -2393,6 +2509,13 @@ impl Terminal {
                         selection.update(p, Side::Right);
                     }
                 }
+            }
+            // In a plain shell, Ctrl or Cmd shows the link under the pointer, or stops showing it.
+            Event::ModifiersChanged(m) if hovered && !self.client => {
+                self.link_hover = ctx
+                    .input(|i| i.pointer.hover_pos())
+                    .filter(|pos| rect.contains(*pos) && (m.ctrl || m.mac_cmd))
+                    .and_then(|pos| self.link_under(point(pos)));
             }
             // Ctrl or Cmd held or let go where the pointer stands: Cellix hears it with the
             // pointer, so a link under it takes the hand without a move.

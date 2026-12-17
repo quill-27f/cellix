@@ -4854,3 +4854,8 @@ given out, which Doing then lists one after the other.
 
 - Desktop has its own Cargo workspace. Its separate Clippy run caught ten Mac warnings that the workspace gate missed. Running the new command in Linux CI also found two unused Mac quit hooks, now built only on macOS and in tests. The desktop step now checks all targets with cli-smoke and treats warnings as errors before running the tests.
 - Fixed the warnings without suppressions. The standalone Mac check passes. This changes no controls or test expectations. Next is Chrome Web Store installation for #117.
+
+## 2026-12-17 · Links in Desktop's shell panel (#118, 0.39.0)
+
+- Desktop's own shell panel (Ctrl+`) had no links. With Ctrl or Cmd held, a web address or a path its output names now shows the hand and an underline. A click with it held opens a page in Desktop's browser, or a file in the workspace's editor at the line a `path:line` names. The server's OpenFile takes `path:line` and `~/`. Locally a path to no file is no link. Over SSH Desktop can't look, so any word shaped like a path is one, and the server says when the file isn't there.
+- Tests drive a stand-in shell and the real CLI, locally and over SSH, with Ctrl and Cmd. Dropping the line made them fail. A page request is checked where the shell hands it on, so no browser starts in the test. The panel wasn't checked in a real window.

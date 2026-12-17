@@ -9,7 +9,7 @@
 //! them.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cellix_input::{Command, Event};
@@ -827,11 +827,16 @@ impl Core {
                     QuitResult::Cancelled
                 };
             }
-            WireCommand::OpenFile(path) => {
-                let path = self.root.join(path);
+            WireCommand::OpenFile(named) => {
+                let (path, line) = named_file(&self.root, &named);
                 // Asked for by name, it has the keyboard, as a file named to `cellix` has.
                 self.app.with_view(view, |app| match app.open(&path) {
-                    Ok(()) => app.keep_keys_in_file(),
+                    Ok(()) => {
+                        if let Some(line) = line {
+                            app.go_to_line_in_front(line);
+                        }
+                        app.keep_keys_in_file()
+                    }
                     Err(e) => app.say(format!("Could not open {}: {e}", path.display())),
                 });
             }
@@ -1252,6 +1257,31 @@ fn paste_into(app: &mut App, paste: Paste) {
         Paste::Files(files) => app.paste_files(files),
         Paste::Paths(paths) => app.paste_copied_files(paths),
     }
+}
+
+/// The file a client names, and the line after it, as a shell prints one: `src/a.rs:12` or
+/// `src/a.rs:12:5`, from the workspace's folder, or `~/` from home. A file whose own name
+/// ends that way is that file.
+fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
+    let at = |name: &str| match name.strip_prefix("~/").zip(std::env::var_os("HOME")) {
+        Some((rest, home)) => PathBuf::from(home).join(rest),
+        None => root.join(name),
+    };
+    if at(named).exists() {
+        return (at(named), None);
+    }
+    let mut name = named;
+    let mut line = None;
+    for _ in 0..2 {
+        match name.rsplit_once(':') {
+            Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => {
+                line = tail.parse().ok();
+                name = head;
+            }
+            _ => break,
+        }
+    }
+    (at(name), line)
 }
 
 #[cfg(test)]
