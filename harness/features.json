@@ -13780,5 +13780,33 @@
     "title": "An agent's host that is slow to start is waited for, and one that ends as it starts fails at once",
     "test": "a_slow_host_is_waited_for_and_one_that_ends_as_it_starts_fails_at_once",
     "passes": true
+  },
+  {
+    "id": "server-cli-restart",
+    "milestone": 17,
+    "title": "cellix server ls lists each server, and restart keeps unsaved edits and the running agent",
+    "test": "server_restart_keeps_unsaved_edits_and_the_agent_running",
+    "passes": true
+  },
+  {
+    "id": "server-cli-stop",
+    "milestone": 17,
+    "title": "cellix server stop refuses while an agent runs and ends both with --yes",
+    "test": "server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes",
+    "passes": true
+  },
+  {
+    "id": "server-cli-restart-all",
+    "milestone": 17,
+    "title": "cellix server restart --all restarts each folder's server",
+    "test": "server_restart_all_restarts_each_folders_server",
+    "passes": true
+  },
+  {
+    "id": "server-cli-window-reconnects",
+    "milestone": 17,
+    "title": "A terminal window reconnects by itself after cellix server restart, with its unsaved edit",
+    "test": "pty_a_window_reconnects_by_itself_after_cellix_server_restart",
+    "passes": true
   }
 ]

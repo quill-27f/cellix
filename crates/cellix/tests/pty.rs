@@ -10417,6 +10417,56 @@ fn pty_a_slow_server_start_says_so_until_the_workspace_draws() {
     let _ = screen.wait_end();
 }
 
+/// `cellix server restart` from another terminal: the window on the folder reconnects to the
+/// new server by itself, with its unsaved edit, and typing reaches it (#116).
+#[test]
+#[cfg(unix)]
+fn pty_a_window_reconnects_by_itself_after_cellix_server_restart() {
+    let dir = project();
+    let mut screen = server_window(dir.path(), (100, 30));
+    screen.wait_for("hello from a file");
+    screen.send(b"kept ");
+    screen.wait_for("kept hello from a file");
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("server")
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    let server = || -> serde_json::Value {
+        let listed = cli(&["ls", "--json"]);
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        servers[0].clone()
+    };
+    let before = server()["pid"].as_u64().unwrap();
+    let restarted = cli(&["restart"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    // The window pauses typing while it reconnects: it's back once the new server lists it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let now = server();
+        if now["pid"].as_u64().is_some_and(|p| p != before) && now["windows"].as_u64() >= Some(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window never came back: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    screen.wait_gone("Reconnecting");
+    screen.send(b"again ");
+    screen.wait_for("kept again hello from a file");
+    screen.close();
+    let _ = screen.wait_end();
+}
+
 #[test]
 #[cfg(unix)]
 fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {

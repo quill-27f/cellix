@@ -72,6 +72,7 @@ mod roles;
 mod rows;
 mod search;
 pub mod server;
+pub mod server_cli;
 mod settings;
 mod settings_page;
 mod setup_page;
