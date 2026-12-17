@@ -3839,6 +3839,10 @@
     "ink at 672x288 left of a line": 0,
     "ink at 672x320 left of a line": 0
   },
+  "desktop-offline-browser": {
+    "ink at 1024x224 above a line": 1,
+    "ink at 960x192 right of a line": 0
+  },
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
   },

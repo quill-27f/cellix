@@ -2362,6 +2362,20 @@ fn legacy_browser_cleanup_keeps_local_data_and_does_not_follow_links() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "macOS Chromium profiles")]
+fn a_slow_browser_save_shows_progress_and_keeps_offline_changes_until_reconnect() {
+    #[cfg(target_os = "macos")]
+    crate::closing::check_browser_close();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "macOS Chromium profiles")]
+fn closing_offline_retries_only_on_the_same_machine_even_after_a_lost_ack() {
+    #[cfg(target_os = "macos")]
+    crate::browser::remote::check_reconnect();
+}
+
+#[test]
 #[cfg_attr(
     not(target_os = "macos"),
     ignore = "the embedded Chromium view belongs to macOS"

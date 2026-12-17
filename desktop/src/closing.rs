@@ -19,6 +19,10 @@ pub(super) struct Closing {
     keep: bool,
     restart: bool,
     waiting: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    saving: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    deferred: Option<String>,
     // What to reopen after a Keep Running quit of the whole window.
     kept: Option<Kept>,
 }
@@ -32,7 +36,7 @@ struct Kept {
 
 impl Desktop {
     pub(super) fn restarting_allowed(&self) -> bool {
-        self.closing.targets.is_empty() && !self.system_quit
+        self.closing.targets.is_empty() && !self.system_quit && !self.saving_browser()
     }
 
     pub(super) fn restart_now(&mut self, ctx: &Context) {
@@ -41,6 +45,14 @@ impl Desktop {
             return;
         }
         if self.tabs.is_empty() {
+            #[cfg(target_os = "macos")]
+            if browser::remote::offline_changes() {
+                self.closing.scope = Scope::Window;
+                self.closing.restart = true;
+                self.closing.saving = Some(Instant::now());
+                ctx.request_repaint();
+                return;
+            }
             self.finish_restart(ctx);
         } else {
             self.closing.scope = Scope::Window;
@@ -58,7 +70,11 @@ impl Desktop {
             Err(std::io::Error::other("Could not save the open workspaces."))
         };
         match launch {
-            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Ok(()) => {
+                #[cfg(target_os = "macos")]
+                browser::remote::shutdown();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Err(error) => {
                 self.library.kept = false;
                 self.restore();
@@ -77,11 +93,12 @@ impl Desktop {
 
     /// The window's close button, and a quit that never closes the window.
     pub(super) fn watch_quit(&mut self, ctx: &Context) {
-        quit::publish(!self.tabs.is_empty());
+        let open = !self.tabs.is_empty();
+        #[cfg(target_os = "macos")]
+        let open = open || browser::remote::offline_changes();
+        quit::publish(open);
         let quit = quit::take();
-        if !self.tabs.is_empty()
-            && (quit.is_some() || ctx.input(|i| i.viewport().close_requested()))
-        {
+        if open && (quit.is_some() || ctx.input(|i| i.viewport().close_requested())) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.picker = None;
             self.removing = None;
@@ -98,6 +115,12 @@ impl Desktop {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         if quit != Some(quit::Quit::System) {
+            #[cfg(target_os = "macos")]
+            if self.tabs.is_empty() {
+                self.closing.scope = Scope::Window;
+                self.closing.saving.get_or_insert_with(Instant::now);
+                return;
+            }
             self.ask_close(Scope::Window);
             return;
         }
@@ -164,7 +187,81 @@ impl Desktop {
             divider,
         });
         self.page = Page::Session;
+        #[cfg(target_os = "macos")]
+        {
+            self.closing.saving = Some(Instant::now());
+        }
         self.advance_close(ctx);
+    }
+
+    #[cfg(all(target_os = "macos", any(test, feature = "visual")))]
+    pub(super) fn save_for(&mut self, elapsed: Duration) {
+        self.closing.saving = Some(Instant::now() - elapsed);
+    }
+
+    pub(super) fn saving_browser(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.closing.saving.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    // Ask all selected profiles together. The normal frame loop keeps
+    // Chromium and the SSH links moving until the final writes are durable.
+    #[cfg(target_os = "macos")]
+    fn browser_ready(&mut self, ctx: &Context, elapsed: Duration) -> bool {
+        let mut pending = false;
+        for tab in &mut self.tabs {
+            if self.closing.targets.iter().any(|entry| {
+                tab.entry.same_target(entry)
+                    && (!entry.directory.is_empty() || tab.entry.name == entry.name)
+            }) {
+                pending |= tab.client.draining_browser(true);
+            }
+        }
+        let window = self.closing.scope == Scope::Window;
+        let offline = window && browser::remote::offline_changes();
+        if !pending && !offline {
+            return true;
+        }
+        if pending && elapsed < Duration::from_secs(3) {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            if elapsed >= Duration::from_millis(500) {
+                saving_dialog(ctx, false);
+            }
+            return false;
+        }
+        if self.system_quit {
+            return true;
+        }
+        if !window {
+            self.closing.deferred = self
+                .closing
+                .targets
+                .first()
+                .map(|entry| self.library.machine_label(entry).to_owned());
+            return true;
+        }
+        match saving_dialog(ctx, true) {
+            Some(true) => true,
+            Some(false) => {
+                self.cancel_close();
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn cancel_close(&mut self) {
+        #[cfg(target_os = "macos")]
+        for tab in &mut self.tabs {
+            tab.client.draining_browser(false);
+        }
+        self.closing = Default::default();
     }
 
     fn drop_tab(&mut self, i: usize) {
@@ -182,6 +279,24 @@ impl Desktop {
     }
 
     pub(super) fn advance_close(&mut self, ctx: &Context) {
+        #[cfg(target_os = "macos")]
+        if let Some(start) = self.closing.saving {
+            if !self.browser_ready(ctx, start.elapsed()) {
+                return;
+            }
+            self.closing.saving = None;
+            if self.tabs.is_empty() {
+                if self.closing.restart {
+                    self.closing = Default::default();
+                    self.finish_restart(ctx);
+                    return;
+                }
+                browser::remote::shutdown();
+                quit::publish(false);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         if self.closing.targets.is_empty() {
             return;
         }
@@ -192,7 +307,7 @@ impl Desktop {
                 t.entry.same_target(entry)
                     && (!entry.directory.is_empty() || t.entry.name == entry.name)
             }) else {
-                self.closing = Default::default();
+                self.cancel_close();
                 return;
             };
             // A system quit never waits on a client that is silent or gone: the
@@ -206,7 +321,7 @@ impl Desktop {
                 match result {
                     Some(QuitResult::Kept | QuitResult::Stopped) => {}
                     Some(QuitResult::Cancelled) => {
-                        self.closing = Default::default();
+                        self.cancel_close();
                         self.select(i);
                         return;
                     }
@@ -219,7 +334,7 @@ impl Desktop {
                             self.drop_tab(i);
                             continue;
                         }
-                        self.closing = Default::default();
+                        self.cancel_close();
                         self.select(i);
                         self.error = "No close confirmation from Cellix. Check the workspace before retrying.".into();
                         return;
@@ -241,7 +356,7 @@ impl Desktop {
                     self.drop_tab(i);
                     continue;
                 } else {
-                    self.closing = Default::default();
+                    self.cancel_close();
                     self.error =
                         "Cellix is not ready to close. Check the connection and client version."
                             .into();
@@ -252,6 +367,8 @@ impl Desktop {
             self.closing.targets.pop();
             self.drop_tab(i);
         }
+        #[cfg(target_os = "macos")]
+        let deferred = self.closing.deferred.take();
         let restart = self.closing.restart;
         let window = self.closing.scope == Scope::Window;
         let kept = self.closing.kept.take().filter(|_| self.tabs.is_empty());
@@ -272,12 +389,124 @@ impl Desktop {
             if restart {
                 self.finish_restart(ctx);
             } else if window {
+                #[cfg(target_os = "macos")]
+                browser::remote::shutdown();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         } else {
             self.select(self.current);
         }
+        #[cfg(target_os = "macos")]
+        if let Some(machine) = deferred {
+            self.error =
+                format!("Browser data is in memory. Desktop will retry when {machine} reconnects.");
+        }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn saving_dialog(ctx: &Context, failed: bool) -> Option<bool> {
+    let id = egui::Id::unique("save-browser");
+    let modal = egui::Modal::new(id)
+        .area(egui::Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
+        .frame(egui::Frame::popup(&ctx.global_style()).corner_radius(14).inner_margin(22))
+        .backdrop_color(Color32::from_black_alpha(110))
+        .show(ctx, |ui| {
+            if !failed {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Saving browser data…");
+                });
+                return None;
+            }
+            ui.set_width((ctx.content_rect().width() - 76.).clamp(200.,420.));
+            ui.spacing_mut().interact_size.y = 32.;
+            ui.spacing_mut().item_spacing = egui::vec2(9., 10.);
+            ui.heading("Browser data hasn’t been saved");
+            ui.label("Stay open to finish saving or retry on reconnect. Quitting now loses unsaved changes.");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Stay open").clicked() {
+                    Some(false)
+                } else if ui.button("Quit without saving").clicked() {
+                    Some(true)
+                } else {
+                    None
+                }
+            }).inner
+        });
+    if failed && modal.should_close() {
+        Some(false)
+    } else {
+        modal.inner
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn check_browser_close() {
+    use crate::tests::frame;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let mut client = Terminal::offline_view(Profile::Shell {
+        executable: "/bin/sh".into(),
+        directory: dir.path().to_owned(),
+    });
+    let machine = "test-offline-remote";
+    client
+        .visual_view()
+        .unwrap()
+        .browser
+        .pending_save_fixture(machine);
+    app.tabs.push(Tab {
+        entry: Bookmark {
+            kind: Kind::Ssh,
+            host: machine.into(),
+            name: "Orchard".into(),
+            directory: "/one".into(),
+            ..Default::default()
+        },
+        client,
+        shell: None,
+        in_shell: false,
+        shell_focus: false,
+        disconnected: false,
+    });
+    app.select(0);
+    app.ask_close(Scope::Workspace);
+    app.confirm_close(&ctx, true);
+    assert_eq!(app.tabs.len(), 1);
+    assert!(!frame(&mut app, &ctx, None).contains("Saving browser data"));
+    app.save_for(Duration::from_millis(550));
+    frame(&mut app, &ctx, None);
+    assert!(frame(&mut app, &ctx, None).contains("Saving browser data…"));
+    assert_eq!(app.tabs.len(), 1);
+    app.save_for(Duration::from_secs(3));
+    frame(&mut app, &ctx, None);
+    assert!(app.tabs.is_empty());
+    assert!(
+        app.error
+            .contains("retry when test-offline-remote reconnects"),
+        "{}",
+        app.error
+    );
+    assert!(browser::remote::offline_changes());
+    // Cmd+Q from Home must still give a person the chance to reconnect.
+    app.quit_requested(&ctx, Some(quit::Quit::Person));
+    frame(&mut app, &ctx, None);
+    let warning = frame(&mut app, &ctx, None);
+    assert!(
+        warning.contains("Quit without saving") && warning.contains("Stay open"),
+        "{warning}"
+    );
+    frame(&mut app, &ctx, Some((Modifiers::NONE, Key::Escape)));
+    assert!(!app.saving_browser());
+    assert!(browser::remote::offline_changes());
+    app.restart_now(&ctx);
+    assert!(!app.restarting_allowed());
+    assert!(frame(&mut app, &ctx, None).contains("Quit without saving"));
+    app.cancel_close();
+    assert!(browser::remote::offline_changes());
+    browser::remote::shutdown();
 }
 
 #[test]

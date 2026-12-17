@@ -96,6 +96,7 @@ pub(super) fn blocked_port() -> Option<u16> {
     })
 }
 
+#[derive(Clone)]
 struct Route {
     socket: PathBuf,
     target: Destination,
@@ -267,8 +268,19 @@ impl Tunnel {
     }
 
     pub fn original(&self, address: &str) -> String {
+        Self::resolve(&self.routes, address)
+    }
+
+    // A closing page can outlive the SSH forwards. Remember only the
+    // address mapping. Never re-open a port to finish saving.
+    pub(super) fn origin_map(&self) -> impl Fn(&str) -> String + use<> {
+        let routes = self.routes.clone();
+        move |address| Self::resolve(&routes, address)
+    }
+
+    fn resolve(routes: &[Route], address: &str) -> String {
         if let Ok(mut url) = Url::parse(address)
-            && let Some(route) = self.routes.iter().find(|r| r.accepts(&url))
+            && let Some(route) = routes.iter().find(|r| r.accepts(&url))
         {
             let _ = url.set_host(Some(&route.target.host));
             let _ = url.set_port(Some(route.target.port));

@@ -989,7 +989,7 @@ impl Desktop {
             self.restart_dialog(ui.ctx());
         } else if removing {
             self.removal_dialog(ui.ctx());
-        } else if self.picker.is_none() {
+        } else if self.picker.is_none() && !self.saving_browser() {
             self.shortcuts(ui.ctx());
         }
         if let Some(picker) = &mut self.picker {
@@ -1013,7 +1013,7 @@ impl Desktop {
         }
         // Split panes also read raw pointer presses to transfer terminal focus.
         // They must not receive the click that confirms or dismisses a modal.
-        let pointer = (modal || removing || restart).then(|| {
+        let pointer = (modal || removing || restart || self.saving_browser()).then(|| {
             ui.disable();
             ui.set_opacity(1.);
             ui.ctx().input_mut(|input| {
@@ -1033,14 +1033,22 @@ impl Desktop {
             self.focus_exit(ui);
         }
         if !self.error.is_empty() {
-            egui::Panel::bottom("error").show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
-                    if ui.button("Dismiss").clicked() {
-                        self.error.clear();
-                    }
+            egui::Panel::bottom("error")
+                .frame(
+                    egui::Frame::NONE
+                        .fill(ui.visuals().panel_fill)
+                        .inner_margin(10),
+                )
+                .min_size(48.)
+                .show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 28.;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(ui.visuals().error_fg_color, &self.error);
+                        if ui.button("Dismiss").clicked() {
+                            self.error.clear();
+                        }
+                    });
                 });
-            });
         }
         let content = egui::Frame::NONE
             .fill(ui.visuals().panel_fill)
@@ -1218,14 +1226,21 @@ impl eframe::App for Desktop {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
         browser::market::tick(ctx);
+        #[cfg(target_os = "macos")]
+        browser::remote::poll_offline(ctx);
         #[cfg(all(feature = "visual", target_os = "macos"))]
         {
             let close = std::env::var_os("CELLIX_VISUAL_CLOSE");
-            if visual::CAPTURE_READY.load(std::sync::atomic::Ordering::Acquire)
-                || close
-                    .as_ref()
-                    .is_some_and(|path| std::path::Path::new(path).exists())
-            {
+            let done = close
+                .as_ref()
+                .is_some_and(|path| std::path::Path::new(path).exists());
+            if done && self.tabs.iter().any(|tab| tab.client.remote_browser()) {
+                // A live SSH proof must use the same save barrier as Cmd+Q.
+                if self.closing.targets.is_empty() {
+                    self.ask_close(closing::Scope::Window);
+                    self.confirm_close(ctx, true);
+                }
+            } else if done || visual::CAPTURE_READY.load(std::sync::atomic::Ordering::Acquire) {
                 self.tabs.clear();
                 self.split = None;
                 self.page = Page::Home;

@@ -254,7 +254,7 @@ class Tab final : public CefClient,
   }
 #ifdef CELLIX_VISUAL
   bool storeScript = false, missFirstFrame = false;
-  bool cookiesLast = false;
+  bool cookiesLast = false, holdFinal = false;
   NSArray *heldCookies = nil;
 #endif
   void OnDevToolsEvent(Browser, const CefString &method, const void *bytes, size_t size) override {
@@ -350,7 +350,7 @@ class Tab final : public CefClient,
   // replace our IndexedDB methods or inspect the restore program.
   NSString *storageScript = nil, *storageSeed = nil, *seedID = nil;
   NSDictionary *savedStorage = nil;
-  bool storageChanged = true, readingStorage = false;
+  bool storageChanged = true, readingStorage = false, finalRead = false;
 
   void StorageRead(bool retry = false) {
     readingStorage = false;
@@ -532,7 +532,7 @@ class Tab final : public CefClient,
                      CefRefPtr<CefClient> &client, CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &,
                      bool *) override {
     NSURL *target = [NSURL URLWithString:Text(destination)];
-    if (!gesture || child || closing || !container.superview || !Allowed(target)) return true;
+    if (!gesture || child || closing || retired || !container.superview || !Allowed(target)) return true;
     if (remote && Local(target) && !Forwarded(target)) {
       popup = Text(destination);
       return true;
@@ -872,6 +872,17 @@ class Tab final : public CefClient,
   // the request. Chromium still owns the request, TLS and CORS.
   bool remote = false;
   NSSet *ports = nil;
+  std::atomic<bool> retired{false};
+  void Retire() {
+    // The final read needs the renderer and the request context, never
+    // network access to a port which may already have been reassigned.
+    if (!remote || retired.exchange(true)) return;
+    if (child) child->Retire();
+    Cancel();
+    Resolve(nil);
+    ports = nil;
+    UpdateProxy();
+  }
   NSMutableArray *resources = [NSMutableArray array];
   std::shared_ptr<Tab *> waitingForPort;
   bool Forwarded(NSURL *u) {
@@ -880,6 +891,7 @@ class Tab final : public CefClient,
     return u.port && [ports containsObject:[NSString stringWithFormat:@"%@:%@", host, u.port]];
   }
   bool OnBeforeBrowse(Browser, Frame frame, CefRefPtr<CefRequest> request, bool, bool) override {
+    if (retired) return true;
     NSURL *target = [NSURL URLWithString:Text(request->GetURL())];
     if ([target.absoluteString isEqual:@"about:blank"] || (sample && [target.scheme isEqual:@"data"]))
       return false;
@@ -898,6 +910,7 @@ class Tab final : public CefClient,
                                    CefRefPtr<CefCallback> callback) override {
     @autoreleasepool {
       NSURL *target = [NSURL URLWithString:Text(request->GetURL())];
+      if (retired) return RV_CANCEL;
       if (!Local(target)) return RV_CONTINUE;
       if (!Allowed(target)) return RV_CANCEL;
       CefRefPtr<Tab> hold = this;
@@ -1273,22 +1286,32 @@ extern "C" char *cellix_page_transfer(Tab *p) {
     return reply;
   }
 }
+// Closing never pumps the application recursively. Start the last read
+// after any earlier sample, then let the normal CEF pump deliver it.
+extern "C" bool cellix_page_begin_save(Tab *p) {
+  @autoreleasepool {
+    if (!p->remote || !p->installed || !p->browser || p->closing || p->cleared) return false;
+    p->finalRead = true;
+    return true;
+  }
+}
+
 extern "C" char *cellix_page_cookies(Tab *p, bool closing) {
   @autoreleasepool {
-    if (!p->remote || !p->installed || !p->browser || p->closing || p->cleared) return nullptr;
-    if (closing) {
-      NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:.5];
-      auto drain = [&] {
-        while ((p->readingCookies || p->readingStorage) && limit.timeIntervalSinceNow > 0) {
-          [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.003]];
-        }
-      };
-      drain();
+    if (!p->remote || p->closing || p->cleared) return nullptr;
+    if (p->readingCookies || p->readingStorage) return nullptr;
+    if (closing && p->browser && (p->finalRead || !p->savedCookies ||
+        (p->storageChanged && p->storageScript && Allowed([NSURL URLWithString:p->url])))) {
+      p->savedCookies = nil;
       p->storageChanged = true;
+      p->finalRead = false;
       p->ReadCookies();
-      drain();
+      return nullptr;
     }
-    if (!closing && (p->readingCookies || p->readingStorage)) return nullptr;
+#ifdef CELLIX_VISUAL
+    if (closing && p->holdFinal) return nullptr;
+#endif
+    if (!closing && p->finalRead) return nullptr;
     auto cookies = p->savedCookies;
     auto storage = p->savedStorage;
     if (cookies) {
@@ -1357,7 +1380,9 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
   @autoreleasepool {
     NSString *arg = [NSString stringWithUTF8String:text];
     Browser b = p->browser;
-    if (!strcmp(op, "storage") && p->remote) {
+    if (!strcmp(op, "retire")) {
+      p->Retire();
+    } else if (!strcmp(op, "storage") && p->remote) {
       p->storageScript = arg;
     } else if (!strcmp(op, "seed") && p->remote) {
       p->storageSeed = arg;
@@ -1370,6 +1395,8 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
       p->missFirstFrame = true;
     } else if (!strcmp(op, "test-cookies-last") && p->remote) {
       p->cookiesLast = true;
+    } else if (!strcmp(op, "test-hold-final") && p->remote) {
+      p->holdFinal = *text != 0;
     } else if (!strcmp(op, "test-download") && p->remote) {
       p->autoSaveFixture = true;
 #endif

@@ -124,7 +124,7 @@ pub struct Page {
     once: Option<String>,
     activity: String,
     id: u64,
-    web: Option<mac::Web>,
+    web: Option<std::rc::Rc<mac::Web>>,
     actions: bool,
     title: String,
     icon: Option<egui::TextureHandle>,
@@ -160,6 +160,7 @@ impl Browser {
     }
 
     pub fn attach_ssh(&mut self, command: &mut std::process::Command) {
+        self.detach_profile();
         // Old loopback listeners belonged to the previous SSH process.
         // Never reuse its history against some other Mac service.
         for page in self.others.iter_mut().chain([&mut self.page]) {
@@ -408,6 +409,7 @@ impl Browser {
         #[cfg(feature = "visual")]
         let start_sample = self.sample && self.web.is_none();
         if let Some(remote) = &self.remote
+            && self.web.is_none()
             && remote.loading()
         {
             ui.label(remote.status());
@@ -421,7 +423,7 @@ impl Browser {
             if let Some(remote) = &self.remote {
                 remote.restore(&web);
             }
-            Some(web)
+            Some(std::rc::Rc::new(web))
         }) else {
             ui.label("The browser needs a Desktop window.");
             if ui.button("Close").clicked() {
@@ -466,6 +468,7 @@ impl Browser {
             self.take(out);
         }
         if state.closed || state.shortcut == "close" {
+            self.web = Some(web);
             self.close_tab(self.index, out);
             return if self.open { width } else { 0. };
         }
@@ -474,7 +477,7 @@ impl Browser {
             self.web = Some(web);
             self.new_tab();
             self.focus_address = child.is_none();
-            self.web = child;
+            self.web = child.map(std::rc::Rc::new);
             ui.ctx().request_repaint();
             return width;
         }
@@ -569,6 +572,7 @@ impl Browser {
         self.drive(&web, &state, &actual);
         if std::mem::take(&mut self.closing) {
             // Complete a requested close before accepting another tab ID.
+            self.web = Some(web);
             self.close_tab(self.index, out);
             ui.ctx().request_repaint();
             return if self.open { width } else { 0. };

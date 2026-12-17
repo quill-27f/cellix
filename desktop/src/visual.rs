@@ -79,7 +79,12 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         host: String::new(),
         keepalive: None,
     };
-    if scene.starts_with("browser-remote") {
+    if scene.starts_with("browser-remote")
+        || matches!(
+            scene,
+            "saving-browser" | "unsaved-browser-light" | "offline-browser"
+        )
+    {
         // Use the isolated scene transport underneath a remote bookmark.
         entry.kind = Kind::Ssh;
         entry.host = "dev".into();
@@ -122,6 +127,29 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         scene
     };
     match scene {
+        #[cfg(target_os = "macos")]
+        "offline-browser" => {
+            let mut client = Terminal::offline_view(Profile::Shell {
+                executable: "/bin/sh".into(),
+                directory: dir.clone(),
+            });
+            client
+                .visual_view()
+                .unwrap()
+                .browser
+                .pending_save_fixture("fixture-dev");
+            app.open_client(entry, client);
+            app.ask_close(closing::Scope::Workspace);
+            app.confirm_close(ctx, true);
+            app.save_for(std::time::Duration::from_secs(3));
+            app.advance_close(ctx);
+            assert!(app.tabs.is_empty());
+            assert!(
+                app.error.contains("retry when dev reconnects"),
+                "{}",
+                app.error
+            );
+        }
         "ssh-stopped" | "ssh-retried" | "ssh-stopped-details" => {
             let entry = app
                 .library
@@ -323,6 +351,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.directory = "/srv/orchard".into();
         }
         "browser"
+        | "saving-browser"
+        | "unsaved-browser-light"
         | "browser-flow"
         | "browser-light"
         | "browser-error"
@@ -707,6 +737,16 @@ if __name__ == "__main__":
                     app.compass_target = Some((tab.entry.clone(), None));
                 }
                 "focus" => app.focus = true,
+                #[cfg(target_os = "macos")]
+                "saving-browser" | "unsaved-browser-light" => {
+                    let view = app.tabs[0].client.visual_view().unwrap();
+                    view.browser.pending_save_fixture("fixture-dev");
+                    app.ask_close(closing::Scope::Window);
+                    app.confirm_close(ctx, true);
+                    app.save_for(std::time::Duration::from_millis(
+                        if scene == "saving-browser" { 600 } else { 3500 },
+                    ));
+                }
                 "close" => app.page = Page::Close,
                 "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
                 "details" => app.page = Page::Diagnostics,
@@ -836,7 +876,8 @@ if __name__ == "__main__":
     if matches!(
         scene,
         "close" | "details" | "ssh-stopped-details" | "remove" | "local-folder"
-    ) || scene.starts_with("quit-")
+    ) || matches!(scene, "saving-browser" | "unsaved-browser-light")
+        || scene.starts_with("quit-")
         || scene.starts_with("restart-")
     {
         // Glow reads the first presented frame. Measure the floating area
@@ -853,7 +894,10 @@ if __name__ == "__main__":
                 ..Default::default()
             },
             |_| {
-                if scene == "local-folder" {
+                if matches!(scene, "saving-browser" | "unsaved-browser-light") {
+                    #[cfg(target_os = "macos")]
+                    app.advance_close(&scratch);
+                } else if scene == "local-folder" {
                     app.picker.as_mut().unwrap().show(&scratch);
                 } else if scene.starts_with("restart-") {
                     app.restart_dialog(&scratch);

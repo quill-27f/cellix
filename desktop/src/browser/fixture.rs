@@ -153,22 +153,6 @@ fn run(web: &Web, args: &[String]) {
             assert!(file == b"ripe-apricot-Z830".repeat(20000));
             web.act("download-finish", "Complete");
         }
-        let cookies = web.cookies(true).expect("off-the-record cookies");
-        assert!(
-            cookies
-                .cookies
-                .iter()
-                .any(|cookie| cookie["name"] == "session"
-                    && cookie["httpOnly"] == true
-                    && cookie["session"] == true)
-        );
-        // A pipe to the fixture owns the remote end. No test snapshot or
-        // cookie file ever lands in the browser's data directory.
-        assert!(
-            cookies.storage.is_some(),
-            "private site storage not captured"
-        );
-        println!("{}", serde_json::to_string(&cookies).unwrap());
         return;
     }
     if expected == "isolation" {
@@ -416,6 +400,72 @@ fn run(web: &Web, args: &[String]) {
     );
 }
 
+fn close_private(page: Web, url: &str, slow: bool) {
+    use cellix_wire::profile::{Reply, Request};
+    use std::rc::Rc;
+    let ctx = egui::Context::default();
+    let mut browser = super::Browser::default();
+    browser.use_remote_profile("live-fixture");
+    browser.load_profile(12).unwrap();
+    browser.profile_reply(Reply::Loaded {
+        revision: [0; 32],
+        state: vec![],
+    });
+    if slow {
+        page.act("test-hold-final", "yes");
+    }
+    browser.web = Some(Rc::new(page));
+    let weak = Rc::downgrade(browser.web.as_ref().unwrap());
+    // Drop the UI tab. The only remaining owner must be the save queue.
+    browser.close_tab(0, &mut vec![]);
+    assert!(browser.web.is_none() && weak.strong_count() == 1);
+    let start = Instant::now();
+    loop {
+        // SAFETY: pump AppKit on the fixture thread as a normal frame would.
+        unsafe { cellix_page_test_pump() }
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "missing final write"
+        );
+        if slow && start.elapsed() >= Duration::from_millis(550) {
+            weak.upgrade().unwrap().act("test-hold-final", "");
+        }
+        let Some(Request::Save { state, .. }) = browser.sync_profile(&ctx) else {
+            continue;
+        };
+        assert!(!slow || start.elapsed() >= Duration::from_millis(550));
+        assert_eq!(weak.strong_count(), 1);
+        let mut snapshot: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        let origin = cellix_wire::browser::site(url).unwrap();
+        let data = snapshot["storage"][origin].take();
+        let cookies = super::mac::Sample {
+            cookies: serde_json::from_value(snapshot["cookies"].take()).unwrap(),
+            storage: (!data.is_null()).then(|| super::mac::Record {
+                url: url.into(),
+                data,
+            }),
+        };
+        browser.profile_reply(Reply::Saved { revision: [1; 32] });
+        assert!(weak.upgrade().is_none() && !browser.saving_profile());
+        assert!(
+            cookies
+                .cookies
+                .iter()
+                .any(|cookie| cookie["name"] == "session"
+                    && cookie["httpOnly"] == true
+                    && cookie["session"] == true)
+        );
+        // A pipe to the fixture owns the remote end. No test snapshot or
+        // cookie file ever lands in the browser's data directory.
+        assert!(
+            cookies.storage.is_some(),
+            "private site storage not captured"
+        );
+        println!("{}", serde_json::to_string(&cookies).unwrap());
+        break;
+    }
+}
+
 pub(crate) fn check(args: &[String]) {
     let root = CString::new(args[0].as_str()).unwrap();
     let profile =
@@ -466,7 +516,11 @@ pub(crate) fn check(args: &[String]) {
     } else {
         run(&page, &args[1..]);
     }
-    drop(page);
+    if observed {
+        close_private(page, &args[1], args[2] == "private-first");
+    } else {
+        drop(page);
+    }
     // A profile must not depend on the shutdown fallback to free its views.
     let deadline = Instant::now() + Duration::from_secs(2);
     // SAFETY: pump the same AppKit thread until the last close callback.
