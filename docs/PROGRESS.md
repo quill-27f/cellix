@@ -4970,3 +4970,13 @@ given out, which Doing then lists one after the other.
 
 - `a_stop_as_the_terminal_closes_still_ends_cellix` stopped Cellix after a fixed 2.5 s. Under the guard's low priority, with syspolicyd taking eight cores, Cellix had written nothing by then, and the stop ended it by the signal's default before its handler was in place (wait status 0xf). It now stops Cellix once it has drawn the project's file, and half a second after.
 - `the_update_dialog_can_wait_and_launches_only_after_a_click` failed on Linux reading an empty marker: the stand-in launcher's shell makes the file before it writes `yes`. It now waits for the line itself.
+## 2026-12-17 · Check a Linux release tree without extracting it on the Mac (harness)
+
+- `harness/x linux-check` tests the staged tree. Pass a revision to test that release instead. The guard starts a normal-user ARM64 Debian check with its build and test limits. Two Docker volumes retain Cargo’s home and build outputs. The only bind mount is the read-only runner. The six logs go under `target/linux-check-<tree>/run.*`, including on a failed check.
+- The previous private runner unpacked the sources on the Mac and copied them into Linux. Its Cargo outputs were already inside Linux. It lost the guard limits, with ten compilers observed. The pipe test exercises a staged file with unstaged edits and a container that returns logs and fails.
+- On the same browser tree the old check took 1264 s, the new volumes took 1069 s cold and 525 s warm including monitoring. The peak sampled one-minute load was 56.1, 32.8 and 18.6 respectively. Sampling began partway through the old run. The guard limits and background load differed, so these runs cannot isolate the cause of syspolicyd activity. Next is reusing the Desktop handoff executable in browser tests.
+
+## 2026-12-17 · Reuse the browser handoff executables across test homes (harness)
+
+- The Open in Desktop test copied the entire debug application to a new executable path in each disposable home. Link the tested GUI and CLI into one stable directory under target for both launches. Keep the links for identical bytes even when Cargo replaces the build outputs. Each run still gets its own home, browser data, project and close signal.
+- Two full browser runs opened the original page. Both files matched the built binaries byte for byte and retained their device and inode across runs. This checks path reuse. The effect on syspolicyd is unmeasured. Next are per-machine extension permissions.
