@@ -229,8 +229,11 @@ Usage: cellix [--wait] [files]
                             Moves one; on a parent, all its children
   cellix todo active|edit|rm <N|id|text> …
                             Sets the form under way, renames, or removes one
-  cellix todo describe <N|id|text> <description…>
-                            What it's about, as Markdown; N is its number, 12 or #12
+  cellix todo describe <N|id|text> [description…]
+                            What it's about, as Markdown; N is its number, 12 or #12.
+                            With no words, prints it; \"\" takes it away
+  cellix todo show <N|id|text> [--json]
+                            One to-do: state, owner, sub-tasks and description
   cellix todo owner <N|id|text> <name|you>
                             Who answers for it: the agent it's given to, or you
   cellix todo list [--json]
@@ -640,7 +643,8 @@ Usage: cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active
        cellix todo set <N|id|text> [todo|doing|done] [--priority P]
        cellix todo active <N|id|text> <text>
        cellix todo edit <N|id|text> <new text>
-       cellix todo describe <N|id|text> <description…>
+       cellix todo describe <N|id|text> [description…]   no words prints it; \"\" clears it
+       cellix todo show <N|id|text> [--json]
        cellix todo owner <N|id|text> <name|you>    who answers for it
        cellix todo rm <N|id|text>
        cellix todo list [--json]
@@ -894,6 +898,40 @@ fn todo(args: &[&str]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        // With no words, what it's about is read, not taken away: an agent reading a to-do
+        // with `describe N` cleared the person's description (to-do #125). An empty argument,
+        // `describe N ""`, takes it away.
+        ["describe", key] => match todos::find(&items, key) {
+            Some(item) => {
+                println!("{}", item.description);
+                Ok(())
+            }
+            None => {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            }
+        },
+        ["show", key] => match todos::find(&items, key) {
+            Some(item) => {
+                if json {
+                    let children: Vec<&todos::Item> = (items.iter())
+                        .filter(|i| i.parent.as_deref() == Some(item.id.as_str()))
+                        .collect();
+                    let shown = serde_json::json!({"item": item, "children": children});
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&shown).unwrap_or_default()
+                    );
+                } else {
+                    print!("{}", shown_todo(item, &items));
+                }
+                Ok(())
+            }
+            None => {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            }
+        },
         ["describe", key, text @ ..] => match found(key) {
             Some(id) => todos::describe(&root, &id, &text.join(" ")),
             None => {
@@ -938,6 +976,38 @@ fn todo(args: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// One to-do as `cellix todo show` says it: its number and words, its state, owner and
+/// priority, its sub-tasks, and what it's about.
+fn shown_todo(item: &cellix_review::todos::Item, items: &[cellix_review::todos::Item]) -> String {
+    let mut out = format!("#{} {}\n", item.number, item.text);
+    out.push_str(&format!(
+        "State: {} · Owner: {} · Priority: {}\n",
+        item.effective.name(),
+        item.owner,
+        item.priority.name()
+    ));
+    let children: Vec<&cellix_review::todos::Item> = (items.iter())
+        .filter(|i| i.parent.as_deref() == Some(item.id.as_str()))
+        .collect();
+    if !children.is_empty() {
+        out.push_str("Sub-tasks:\n");
+        for child in children {
+            out.push_str(&format!(
+                "  #{} [{}] {}\n",
+                child.number,
+                child.effective.name(),
+                child.text
+            ));
+        }
+    }
+    if item.description.trim().is_empty() {
+        out.push_str("No description.\n");
+    } else {
+        out.push_str(&format!("Description:\n{}\n", item.description.trim_end()));
+    }
+    out
 }
 
 /// The list as words, one to-do a line, children two spaces in: its mark, its words, how far

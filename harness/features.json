@@ -14037,5 +14037,12 @@
     "title": "An agent started in a linked worktree is heard as ready by the Cellix that has the project open",
     "test": "an_agent_in_a_linked_worktree_reaches_the_cellix_with_the_project_open",
     "passes": true
+  },
+  {
+    "id": "todo-describe-reads-show",
+    "milestone": 17,
+    "title": "`cellix todo describe N` with no words prints what it's about rather than clearing it, `describe N \"\"` clears it, and `cellix todo show N` says the whole to-do",
+    "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
   }
 ]

@@ -1143,7 +1143,32 @@ fn todo_verbs_write_the_workspace_list() {
                 && item["description"] == "The first pass."),
         "{json}"
     );
-    done(&["todo", "describe", &parent]);
+    // With no words it's read, as an agent reading a to-do means it, and kept (to-do #125);
+    // `show` says the whole of it.
+    assert_eq!(
+        done(&["todo", "describe", &parent]).trim(),
+        "The first pass."
+    );
+    let shown = done(&["todo", "show", &parent]);
+    for words in [
+        "Ship the release",
+        "State: ",
+        "Owner: ",
+        "Sub-tasks:",
+        "Write the changelog",
+        "Description:\nThe first pass.",
+    ] {
+        assert!(shown.contains(words), "{words:?} missing:\n{shown}");
+    }
+    let shown: serde_json::Value =
+        serde_json::from_str(&done(&["todo", "show", &parent, "--json"])).unwrap();
+    assert_eq!(shown["item"]["description"], "The first pass.", "{shown}");
+    assert_eq!(
+        shown["children"][0]["text"], "Write the changelog",
+        "{shown}"
+    );
+    // An empty argument takes it away.
+    done(&["todo", "describe", &parent, ""]);
     let json = done(&["todo", "list", "--json"]);
     let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
     assert!(
@@ -1152,6 +1177,7 @@ fn todo_verbs_write_the_workspace_list() {
             .any(|item| item["text"] == "Ship the release" && item["description"] == ""),
         "taken away: {json}"
     );
+    assert!(done(&["todo", "show", &parent]).contains("No description."));
     done(&["todo", "set", &child, "done"]);
     let json = done(&["todo", "list", "--json"]);
     let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();

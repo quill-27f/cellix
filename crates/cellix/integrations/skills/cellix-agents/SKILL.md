@@ -96,7 +96,8 @@ cellix todo set 12 doing        # on a parent, all its children
 cellix todo active 13 "Swapping the lists"
 cellix todo set 13 done
 cellix todo edit 12 "New words"
-cellix todo describe 12 "What it's about, as Markdown"
+cellix todo describe 12 "What it's about, as Markdown"   # no words prints it; "" clears it
+cellix todo show 12             # one to-do: state, owner, sub-tasks and what it's about
 cellix todo add "Fix the sample size" --comment methods.md:3   # linked to that comment
 cellix todo add "Fix the crash" --priority urgent   # none, low, medium, high or urgent
 cellix todo set 14 --priority high                  # its priority alone
