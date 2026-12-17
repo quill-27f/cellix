@@ -387,6 +387,9 @@ impl Browser {
                 self.options = false;
             }
             Some(OptionAction::Zoom(step)) => self.zoom_by(web, step),
+            Some(OptionAction::Extensions) if !self.profile.is_empty() => {
+                self.extensions_note = !self.extensions_note;
+            }
             Some(OptionAction::Extensions) => {
                 web.act("extensions", "");
                 self.options = false;
@@ -421,7 +424,11 @@ impl Browser {
                 Extensions,
                 96.,
                 "Extensions",
-                "Manage local Chrome extensions · Developer mode → Load unpacked",
+                if self.profile.is_empty() {
+                    "Manage local Chrome extensions · Developer mode → Load unpacked"
+                } else {
+                    "Why extensions are off in this workspace"
+                },
             ),
             (
                 Clear,
@@ -436,9 +443,6 @@ impl Browser {
                 "Forget all site permissions for this profile",
             ),
         ] {
-            if action == Extensions && !self.profile.is_empty() {
-                continue;
-            }
             // Keep the two reset actions together on a narrow pane.
             let needed = if action == Clear {
                 width + RESET_WIDTH
@@ -463,7 +467,39 @@ impl Browser {
             left += width;
         }
         rule(ui, line_box, line(ui));
+        if !self.profile.is_empty() && self.extensions_note {
+            let note = Rect::from_min_size(
+                pos2(bar.left(), line_box.bottom()),
+                vec2(bar.width(), 2. * ROW),
+            );
+            let mut job = egui::text::LayoutJob::simple(
+                self.extensions_notice(),
+                FontId::proportional(13.),
+                dim(ui),
+                (note.width() - 24.).max(10.),
+            );
+            job.wrap.max_rows = 3;
+            let galley = ui.painter().layout_job(job);
+            ui.painter().with_clip_rect(note).galley(
+                note.left_center() + vec2(12., -galley.size().y / 2.),
+                galley,
+                dim(ui),
+            );
+            rule(ui, note, line(ui));
+            return (choice, note.bottom());
+        }
         (choice, line_box.bottom())
+    }
+
+    pub(super) fn extensions_notice(&self) -> String {
+        let machine = if self.machine.is_empty() {
+            "this machine"
+        } else {
+            &self.machine
+        };
+        format!(
+            "Extensions run in this Mac’s own workspaces. For {machine}, browsing data stays on that machine, and Chromium can’t run extensions there without keeping their data on this Mac."
+        )
     }
 
     pub(super) fn find_bar(&mut self, ui: &mut Ui, bar: Rect, web: &mac::Web, state: &State) {
@@ -652,8 +688,8 @@ impl Browser {
             web.act("tools", if self.tools { "1" } else { "0" });
         }
         let mut tools = 6.;
+        tools += 1.;
         if self.profile.is_empty() {
-            tools += 1.;
             if tool(
                 -4.,
                 "Extensions",
@@ -664,6 +700,15 @@ impl Browser {
                 self.extensions.open = !self.extensions.open;
                 self.options = false;
             }
+        } else if tool(
+            -4.,
+            "Extensions are off in this workspace",
+            Glyph::Extensions,
+            true,
+            self.options && self.extensions_note,
+        ) {
+            self.extensions_note = !(self.options && self.extensions_note);
+            self.options = self.extensions_note;
         }
         let field = strip(bar, 8. + 3. * w, bar.width() - 16. - tools * w).shrink2(vec2(0., 5.));
         if field.width() > 12. {
@@ -998,7 +1043,20 @@ pub(crate) fn check_extensions() {
         };
         assert_eq!(click(&b).0, Some(OptionAction::Extensions));
         b.profile = "SSH".into();
-        assert_eq!(paint(&b, vec![]).1, None);
-        assert_ne!(click(&b).0, Some(OptionAction::Extensions));
+        b.machine = "dev".into();
+        // A remote workspace still shows the button; it explains, never opens the manager.
+        assert!(paint(&b, vec![]).1.is_some());
+        assert!(
+            b.extensions_notice()
+                .contains("For dev, browsing data stays on that machine")
+        );
+        let closed = paint(&b, vec![]).2;
+        b.extensions_note = true;
+        assert_eq!(
+            paint(&b, vec![]).2,
+            closed + 2. * ROW,
+            "the notice takes its own rows"
+        );
+        b.extensions_note = false;
     }
 }

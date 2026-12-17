@@ -108,6 +108,8 @@ pub struct Browser {
     ssh: Option<forward::Tunnel>,
     remote: Option<remote::Remote>,
     profile: String,
+    machine: String,
+    extensions_note: bool,
     project: std::path::PathBuf,
     open: bool,
     expanded: bool,
@@ -202,6 +204,7 @@ impl Browser {
             && !machine.contains(char::is_control)
         {
             remote.notice = format!("Nothing from {machine}’s browsing is saved on this Mac.");
+            self.machine = machine.into();
         }
         self.remote = Some(remote);
     }
