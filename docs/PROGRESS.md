@@ -4947,3 +4947,9 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · Keep the Linux broker test warning-free (#116, 0.39.0)
 
 - The replacement test now uses wait_broker, which owns its timing imports. Linux workspace Clippy caught the redundant import in the test. Removed only that import. The wait and the assertions stay the same. Next is the reusable Linux check.
+
+## 2026-12-17 · Check a Linux release tree without extracting it on the Mac (harness)
+
+- `harness/x linux-check` tests the staged tree. Pass a revision to test that release instead. The guard starts a normal-user ARM64 Debian check with its build and test limits. Two Docker volumes retain Cargo’s home and build outputs. The only bind mount is the read-only runner. The six logs go under `target/linux-check-<tree>/run.*`, including on a failed check.
+- The previous private runner unpacked the sources on the Mac and copied them into Linux. Its Cargo outputs were already inside Linux. It lost the guard limits, with ten compilers observed. The pipe test exercises a staged file with unstaged edits and a container that returns logs and fails.
+- On the same browser tree the old check took 1264 s, the new volumes took 1069 s cold and 525 s warm including monitoring. The peak sampled one-minute load was 56.1, 32.8 and 18.6 respectively. Sampling began partway through the old run. The guard limits and background load differed, so these runs cannot isolate the cause of syspolicyd activity. Next is reusing the Desktop handoff executable in browser tests.

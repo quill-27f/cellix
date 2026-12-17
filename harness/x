@@ -39,6 +39,7 @@
 #                              CLI built here (HAND_CELLIX for another): windows open and take
 #                              focus, so only when asked, before a release; target/hand has
 #                              the report and pictures
+#   harness/x linux-check [revision]  staged tree or given revision in Linux Docker, logs only
 #   harness/x linux-keep       Keep Running on Linux under a real systemd: SSH logins and logouts
 #                              in an OrbStack machine, after building the Linux CLI in Docker
 set -u
@@ -76,6 +77,7 @@ case $task in
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
     python3 -IB harness/test_githooks.py || exit $?
+    bash harness/linux/test-check.sh || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&
       cargo clippy --workspace --all-targets -- -D warnings &&
@@ -284,6 +286,14 @@ case $task in
     fi
     harness/guard.sh --gpu --label hand --timeout 1500 -- python3 -I harness/live/hand.py \
       "$cli" "${HAND_DESKTOP:-/Applications/Cellix.app}" "$root/target/hand" "$@" ;;
+  linux-check)
+    case $# in
+      0) tree=$(git write-tree) || exit 1 ;;
+      1) tree=$(git rev-parse --verify --end-of-options "$1^{tree}") || exit 1 ;;
+      *) echo "usage: harness/x linux-check [revision]" >&2; exit 2 ;;
+    esac
+    echo "Checking Linux tree $tree"
+    guard linux-check bash harness/linux/check.sh "$tree" ;;
   linux-keep)
     guard linux-build harness/linux/build.sh || exit $?
     harness/linux/keep.sh "$@" ;;
