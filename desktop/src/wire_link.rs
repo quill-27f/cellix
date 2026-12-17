@@ -54,10 +54,12 @@ fn keep_tail(mut reader: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
     let into = kept.clone();
     std::thread::spawn(move || {
         let mut buf = [0; 1024];
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
+        loop {
+            let n = match reader.read(&mut buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
             let mut kept = into.lock().unwrap_or_else(|e| e.into_inner());
             kept.extend_from_slice(&buf[..n]);
             let over = kept.len().saturating_sub(STDERR_KEPT);
@@ -169,6 +171,15 @@ impl Link {
         if !self.stream.closed() {
             return None;
         }
+        // The child's exit and stdout EOF can both precede the last
+        // stderr read. The reader holds the only other Arc until EOF.
+        // Poll again on the next frame, under the same deadline in case
+        // a descendant inherited the pipe. Never join on the UI thread.
+        let since = self.closed_at.get_or_insert_with(Instant::now);
+        let expired = since.elapsed() >= Duration::from_secs(2);
+        if !expired && Arc::get_mut(&mut self.stderr).is_none() {
+            return None;
+        }
         self.status = match &mut self.child {
             None => Some(0),
             Some(child) => match child.try_wait() {
@@ -176,8 +187,7 @@ impl Link {
                 Ok(None) => {
                     // EOF usually precedes the exit status by a few milliseconds.
                     // A broken stream must not leave the window waiting forever.
-                    let since = self.closed_at.get_or_insert_with(Instant::now);
-                    if since.elapsed() >= Duration::from_secs(2) {
+                    if expired {
                         let _ = child.kill();
                     }
                     None
@@ -207,4 +217,47 @@ impl Drop for Link {
             });
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn the_exit_reason_waits_for_the_stderr_reader_without_blocking_the_view() {
+    use std::os::unix::net::UnixStream;
+    let (reader, mut writer) = UnixStream::pair().unwrap();
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "exit 78"]);
+    let mut link = Link::spawn(command, 1, StreamOptions::default(), || {}).unwrap();
+    // Hold the diagnostic back until both stdout EOF and waitpid have
+    // happened. No assumption about which thread the OS schedules first.
+    link.stderr = keep_tail(reader);
+    link.child.as_mut().unwrap().wait().unwrap();
+    let start = Instant::now();
+    while !link.closed() {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        link.recv();
+        std::thread::yield_now();
+    }
+    assert_eq!(link.ended(), None);
+    writer.write_all(b"cellix: the folder is gone\n").unwrap();
+    drop(writer);
+    while link.ended().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        std::thread::yield_now();
+    }
+    assert_eq!(link.ended(), Some(78));
+    assert_eq!(link.stderr(), "cellix: the folder is gone\n");
+
+    // A descendant can inherit the pipe. It cannot hold the link open
+    // past the original broken-stream deadline.
+    let (inherited, _held) = UnixStream::pair().unwrap();
+    let mut link = Link::over(io::empty(), io::sink(), 2, StreamOptions::default(), || {});
+    link.stderr = keep_tail(inherited);
+    while !link.closed() {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        link.recv();
+        std::thread::yield_now();
+    }
+    assert_eq!(link.ended(), None);
+    link.closed_at = Some(Instant::now() - Duration::from_secs(2));
+    assert_eq!(link.ended(), Some(0));
 }

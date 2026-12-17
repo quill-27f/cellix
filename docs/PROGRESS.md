@@ -4890,3 +4890,9 @@ given out, which Doing then lists one after the other.
 - A Desktop scene exited 137 at 02:44:12. The guard recorded 532 MiB peak host memory and a three-second timeout launching ps to check seven job members. No GPU total was available for that failed sample.
 - Fall back after half a second to the kernel’s process status for each job PID. Only a confirmed exit removes a PID. Every remaining member still needs a charge or the guard stops the job. The memory limits are unchanged.
 - The regression timed out with the old guard. With both footprint and ps stalled it measures the live process, excludes a real unreaped child and still rejects an unavailable charge. The other GPU tests pass too. Next is the browser toolbar.
+
+## 2026-12-17 · Preserve the last connection error when a workspace exits (0.39.0)
+
+- On Linux, Desktop saw a bridge exit with status 78 and no reason. Its stderr reader was still running when the view consumed the exit. A forced-order check reproduced that without relying on scheduler timing.
+- Wait for the reader to release the diagnostic buffer before publishing the exit. Desktop keeps drawing and polling. A grandchild holding the pipe open still cannot extend the existing two-second deadline.
+- The regression releases the last line after stdout closes and the child has been reaped. It checks both the reason and the inherited-pipe deadline. Next is reusing signed release bundles.
