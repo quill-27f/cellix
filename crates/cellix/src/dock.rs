@@ -2540,6 +2540,11 @@ impl Session {
         shown.then_some((area.x + x, area.y + y))
     }
 
+    /// Whether it's drawn as an agent's chat, whose neutral panels take the theme's colours.
+    pub fn drawn_as_agent(&self) -> bool {
+        self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some()
+    }
+
     /// The rows it shows now, top first, as data: what the state route sends and what both
     /// routes draw (`cellix_components::terminal`).
     /// Starts or stops numbering its lines, as windows on the state route start and stop
@@ -2702,11 +2707,10 @@ impl Session {
                 })
             })
             .flatten();
-        let agent = self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some();
         let look = terminal::Look {
             theme,
             ground,
-            agent,
+            agent: self.drawn_as_agent(),
         };
         let columns = u16::try_from(self.term.columns()).unwrap_or(u16::MAX);
         terminal::draw_rows(grid, area, columns, &self.shown_rows(), &look, mark, cursor);
@@ -5746,7 +5750,7 @@ mod tests {
         let look = terminal::Look {
             theme: &theme,
             ground: theme.sidebar.bg,
-            agent: false,
+            agent: session.drawn_as_agent(),
         };
         terminal::draw_rows(&mut state, area, 40, &rows, &look, |_, _| None, None);
         assert_eq!(state, frame, "{}\n---\n{}", state.text(), frame.text());
@@ -5780,6 +5784,48 @@ mod tests {
         assert!(rows[3].spans.is_empty(), "a blank row is sent as nothing");
     }
 
+    /// In an agent's chat a neutral panel the agent painted in its launch colours is drawn in
+    /// the theme's, and a wide char is a run of two cells of its own background, so one alone
+    /// on such a panel is a panel too, as the frame route drew it before the shared painter.
+    /// A single narrow cell of that colour stays a swatch (Codex's batch 1 review, 12).
+    #[test]
+    fn a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel() {
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        assert!(session.drawn_as_agent());
+        let pale = "\x1b[31;48;2;230;230;230m";
+        let output = format!("a{pale}\u{6f22}\x1b[0mb\r\na{pale}X\x1b[0mb");
+        assert!(program.send(output.into_bytes()));
+        session.poll(&theme);
+        let mut grid = Grid::new(40, 5, Style::default());
+        session.draw(&mut grid, Rect::new(0, 0, 40, 5), &theme, false);
+        assert_eq!(grid.cell(1, 0).symbol, "\u{6f22}");
+        assert_eq!(
+            grid.cell(1, 0).style.bg,
+            theme.row_hover,
+            "the wide char's panel"
+        );
+        assert_eq!(grid.cell(1, 1).symbol, "X");
+        assert_eq!(
+            grid.cell(1, 1).style.bg,
+            Rgb(230, 230, 230),
+            "a swatch stays"
+        );
+
+        // A run cut by a pane narrower than the program is a panel at the pane's edge too.
+        let (program, mut session) = fed();
+        let output = format!("\x1b[1;20H{pale}XY\x1b[0m");
+        assert!(program.send(output.into_bytes()));
+        session.poll(&theme);
+        let mut grid = Grid::new(40, 5, Style::default());
+        session.draw(&mut grid, Rect::new(0, 0, 20, 5), &theme, false);
+        assert_eq!(grid.cell(19, 0).symbol, "X");
+        assert_eq!(
+            grid.cell(19, 0).style.bg,
+            theme.row_hover,
+            "the run's first cell"
+        );
+    }
     /// A program that begins a synchronized update and never ends it, as one killed halfway
     /// through does: what it wrote is held, which changes nothing on screen, until the
     /// update's time is up. Then it shows, with nothing more coming.

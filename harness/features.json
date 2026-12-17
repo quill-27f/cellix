@@ -13981,5 +13981,43 @@
     "title": "A program watched on the state route numbers its lines so each keeps its number as it scrolls into history, counted exactly past a full history and not counted for a region scrolled under a fixed top row; a resize, a cleared history or the alternate screen starts a new epoch",
     "test": "a_programs_lines_keep_their_numbers_as_they_scroll_into_history",
     "passes": true
+  },
+  {
+    "id": "agent-wide-char-panel",
+    "milestone": 17,
+    "title": "In an agent's chat a wide char alone on a neutral panel the agent painted is drawn as a panel in the theme's colour, as the frame route drew it before the shared painter, while a single narrow cell of that colour stays a swatch",
+    "test": "a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel",
+    "passes": true
+  },
+  {
+    "id": "state-window-in-the-real-loop",
+    "milestone": 17,
+    "title": "A terminal window on the state route draws in the real presentation loop, takes typing and a resize, and after cellix server restart reconnects on the state route with its notice gone and takes typing again",
+    "test": "pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart",
+    "passes": true  },
+  {
+    "id": "state-wheel-scrolls-window",
+    "milestone": 17,
+    "title": "The wheel over a terminal window drawn from the workspace's data scrolls that window's own pane, which asks for the lines it now shows, rather than going to the server's view",
+    "test": "the_wheel_scrolls_a_state_window_itself",
+    "passes": true  },
+  {
+    "id": "state-workspace-bar-row",
+    "milestone": 17,
+    "title": "A narrow window whose workspace bar has a row of its own keeps the window's size and the bar's row over a workspace drawn from data",
+    "test": "a_state_workspace_leaves_the_bar_its_own_row",
+    "passes": true  },
+  {
+    "id": "state-unreadable-repaired-once",
+    "milestone": 17,
+    "title": "A snapshot holding something the window can't read is asked for again and the window stays on the state route if the repair reads; two unreadable in a row send it back to frames",
+    "test": "one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames",
+    "passes": true  },
+  {
+    "id": "state-copy-waits-for-lines",
+    "milestone": 17,
+    "title": "Copy in a window drawn from data takes the selected text across the chunks it came in, and where lines of the selection aren't held it asks for them and copies once they come, never copying nothing in their place",
+    "test": "copy_takes_text_across_chunks_and_waits_for_lines_not_held",
+    "passes": true
   }
 ]

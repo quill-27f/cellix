@@ -152,19 +152,31 @@ impl Doc {
         (self.head.bytes == 0 && at == 0).then_some((0, 0))
     }
 
-    /// The text of bytes `from..to`, if one held chunk has all of it.
-    pub fn text(&self, from: u64, to: u64) -> Option<&str> {
-        if from == to {
-            return Some("");
+    /// The text of bytes `from..to`, if the held chunks have all of it, however many it was
+    /// sent in.
+    pub fn text(&self, from: u64, to: u64) -> Option<String> {
+        if from >= to {
+            return Some(String::new());
         }
-        let held = self
-            .held
-            .iter()
-            .find(|h| h.chunk.start <= from && to <= h.chunk.end())?;
-        let start = held.chunk.start;
-        held.chunk
-            .text
-            .get((from - start) as usize..(to - start) as usize)
+        let mut text = String::new();
+        let mut at = from;
+        for held in &self.held {
+            let (start, end) = (held.chunk.start, held.chunk.end());
+            if end <= at || start > at {
+                continue;
+            }
+            let stop = to.min(end);
+            text.push_str(
+                held.chunk
+                    .text
+                    .get((at - start) as usize..(stop - start) as usize)?,
+            );
+            at = stop;
+            if at == to {
+                return Some(text);
+            }
+        }
+        None
     }
 
     /// The parts of `want` not held.
@@ -353,7 +365,7 @@ impl Doc {
     /// Applies an edit made here, counting the lines it leaves as the server would.
     pub fn splice_text(&mut self, at: u64, remove: u64, insert: &str) -> Result<(), String> {
         let removed = self.text(at, at + remove).ok_or("not held")?;
-        let lines = i64::from(self.head.lines) - break_ends(removed).count() as i64
+        let lines = i64::from(self.head.lines) - break_ends(&removed).count() as i64
             + break_ends(insert).count() as i64;
         self.splice(at, remove, lines.max(1) as u32, insert)
     }
@@ -373,9 +385,9 @@ pub struct Replica {
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
-    /// Whether the last repair still held something unreadable: once more, and the window
-    /// goes back to frames.
-    unreadable: bool,
+    /// Snapshots in a row that held something unreadable: the first is asked for again, and
+    /// after a second the window goes back to frames.
+    unreadable: u8,
     started: bool,
 }
 
@@ -505,8 +517,8 @@ impl Replica {
             }
         }
         if unknown {
-            let again = self.unreadable;
-            self.unreadable = true;
+            let again = self.unreadable > 0;
+            self.unreadable = self.unreadable.saturating_add(1);
             return Err(Problem::Resync {
                 ids: Vec::new(),
                 why: if again {
@@ -516,7 +528,7 @@ impl Replica {
                 },
             });
         }
-        self.unreadable = false;
+        self.unreadable = 0;
         let mut applied = Applied {
             seq: snapshot.seq,
             ..Applied::default()
@@ -539,7 +551,7 @@ impl Replica {
     /// Whether the replica gave up on reading this server's state: the window goes back to
     /// frames.
     pub fn unreadable(&self) -> bool {
-        self.unreadable
+        self.unreadable >= 2
     }
 
     /// Applies a delta whole, or nothing of it.
@@ -646,6 +658,8 @@ impl Replica {
                     gone.push(id);
                 }
                 Change::Unknown(_) => {
+                    // The snapshot asked for is the repair: unreadable too, and it gives up.
+                    self.unreadable = self.unreadable.max(1);
                     return Err(Problem::Resync {
                         ids: Vec::new(),
                         why: "a change this window can't read".into(),

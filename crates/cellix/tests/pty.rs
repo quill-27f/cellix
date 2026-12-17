@@ -10484,6 +10484,92 @@ fn pty_a_window_reconnects_by_itself_after_cellix_server_restart() {
     let _ = screen.wait_end();
 }
 
+/// A terminal window on the state route (#115, `CELLIX_STATE=on`) draws the file from the
+/// server's data in the real presentation loop, takes typing and a resize, and after `cellix
+/// server restart` reconnects on the state route and takes typing again (Codex's batch 1
+/// review, 1 and 2).
+#[test]
+#[cfg(unix)]
+fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
+    let dir = project();
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new("process")),
+            ("CELLIX_STATE", Path::new("on")),
+        ],
+        (Colour::default(), Answers::default()),
+        (100, 30),
+    );
+    screen.wait_for("hello from a file");
+    screen.send(b"kept ");
+    screen.wait_for("kept hello from a file");
+    let (rows, cols) = (20, 70);
+    let pty = screen.pty.as_ref().unwrap();
+    pty.master
+        .resize(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    screen
+        .parser
+        .lock()
+        .unwrap()
+        .screen_mut()
+        .set_size(rows, cols);
+    screen.send(b"small ");
+    screen.wait_for("kept small hello from a file");
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("server")
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    let server = || -> serde_json::Value {
+        let listed = cli(&["ls", "--json"]);
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        servers[0].clone()
+    };
+    let before = server()["pid"].as_u64().unwrap();
+    let restarted = cli(&["restart"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    // Typing waits while the window reconnects: it's back once the new server lists it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let now = server();
+        if now["pid"].as_u64().is_some_and(|p| p != before) && now["windows"].as_u64() >= Some(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window never came back: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    screen.wait_gone("Reconnecting");
+    screen.send(b"again ");
+    // Where the caret comes back isn't kept yet: the window starts afresh on a new server.
+    screen.wait_for("again ");
+    assert!(
+        screen.contents().contains("kept small hello from a file"),
+        "{}",
+        screen.contents()
+    );
+    screen.close();
+    let _ = screen.wait_end();
+}
+
 #[test]
 #[cfg(unix)]
 fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {

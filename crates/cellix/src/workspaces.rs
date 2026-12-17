@@ -4557,6 +4557,57 @@ mod tests {
     /// A workspace held by a server in this process (`CELLIX_SERVER=inproc`) shows, through
     /// the protocol's encoder and decoder, what the same workspace shows held here: after
     /// each key, press and wheel notch the window's grid is the local one, field for field.
+    /// A narrow window whose workspace bar has a row of its own, over a workspace drawn from
+    /// the server's data (#115): the window's grid keeps its size and the bar its row
+    /// (Codex's batch 1 review, 6).
+    #[test]
+    fn a_state_workspace_leaves_the_bar_its_own_row() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("api-server");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "first of the notes\n").unwrap();
+        let held: Starter = Box::new(|root, size| {
+            let mut app = App::new(root.clone(), size);
+            app.open(&root.join("notes.txt")).unwrap();
+            let core = crate::server::Core::new(app, None);
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            crate::client::OFFER_STATE.with(|offer| offer.set(true));
+            let remote = crate::client::Remote::in_process(Rc::new(RefCell::new(core)), &display);
+            crate::client::OFFER_STATE.with(|offer| offer.set(false));
+            Workspace {
+                space: Space::Remote(Box::new(remote.expect("the server takes its window"))),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((44, 20), "dev-box".to_string(), held);
+        let screen = |spaces: &Workspaces| {
+            let mut grid = Grid::new(44, 20, spaces.space().background());
+            spaces.draw(&mut grid);
+            grid
+        };
+        spaces.open(root);
+        assert!(
+            spaces.shows_bar() && !spaces.one_bar(),
+            "the bar has its own row"
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            spaces.poll();
+            if screen(&spaces).text().contains("first of the notes") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{}", screen(&spaces).text());
+        }
+        let grid = screen(&spaces);
+        assert_eq!((grid.width(), grid.height()), (44, 20));
+        assert!(grid.row_text(19).contains("api-server"), "{}", grid.text());
+    }
+
     #[test]
     fn a_workspace_held_in_process_shows_what_its_app_draws() {
         use std::cell::RefCell;

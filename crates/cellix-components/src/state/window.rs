@@ -91,6 +91,17 @@ pub struct Window {
     hits: Vec<(Rect, Hit)>,
     /// A word for the person on the status row, as a refused action's reason.
     pub said: Option<String>,
+    /// A copy waiting for lines of its selection that aren't held yet.
+    copying: Option<Copying>,
+}
+
+/// A selection to copy once all its lines are held, if its document hasn't changed by then.
+#[derive(Clone, Copy, Debug)]
+struct Copying {
+    id: ObjectId,
+    revision: u64,
+    from: Place,
+    to: Place,
 }
 
 impl Default for Window {
@@ -112,6 +123,7 @@ impl Window {
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
+            copying: None,
         };
         window.lay_out();
         window
@@ -178,7 +190,29 @@ impl Window {
             self.watched.remove(id);
         }
         self.clamp(replica);
-        self.watch(replica)
+        let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(self.watch(replica));
+        out
+    }
+
+    /// The waiting copy, once all its lines came; nothing, and a word, if the text changed
+    /// first.
+    fn copied(&mut self, replica: &Replica) -> Option<Out> {
+        let copying = self.copying?;
+        let doc = self.shown(replica, copying.id)?;
+        if doc.head.revision != copying.revision {
+            self.copying = None;
+            self.said = Some("The text changed before it was copied: copy it again".into());
+            return None;
+        }
+        let text = Self::text_of(&doc, copying.from, copying.to)?;
+        self.copying = None;
+        Some(Out::Clipboard(text))
+    }
+
+    /// The text between two places, if every line of it is held.
+    fn text_of(doc: &Doc, from: Place, to: Place) -> Option<String> {
+        doc.text(doc.byte_at(from.0, from.1)?, doc.byte_at(to.0, to.1)?)
     }
 
     /// Asks for what the panes lack of the documents they show, and lets go of the others.
@@ -200,6 +234,13 @@ impl Window {
                 Some((_, wants)) => wants.push(want),
                 None => shown.push((id, vec![want])),
             }
+        }
+        // A waiting copy wants all its lines.
+        if let Some(copying) = self.copying
+            && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == copying.id)
+        {
+            let lines = Lines::new(copying.from.0, copying.to.0 + 1);
+            wants.push((lines, lines));
         }
         let stale: Vec<ObjectId> = (self.watched.keys())
             .filter(|id| !shown.iter().any(|(d, _)| d == *id))
@@ -284,7 +325,8 @@ impl Window {
                 .find(|t| t.id == id)
                 .map_or("", |t| t.path.as_str());
             let view = self.panes[self.focus].view();
-            text = format!(" {path}  Ln {}, Col {}", view.caret.0 + 1, view.caret.1 + 1);
+            let (line, column) = view.caret;
+            text = format!(" {path}  Ln {}, Col {}", line + 1, column.saturating_add(1));
             if !self.prediction.is_empty() {
                 text.push_str("  ·");
             }
@@ -433,10 +475,23 @@ impl Window {
         }
     }
 
-    fn copy(&self, replica: &Replica) -> Option<Out> {
-        let doc = self.shown(replica, self.active()?)?;
-        let (from, to) = self.panes[self.focus].range(&doc)?;
-        (from < to).then(|| Out::Clipboard(doc.text(from, to).unwrap_or_default().to_string()))
+    /// The selection's text for the clipboard, or, where lines of it aren't held, nothing
+    /// until they come: what's on the clipboard stays until then.
+    fn copy(&mut self, replica: &Replica) -> Option<Out> {
+        let id = self.active()?;
+        let doc = self.shown(replica, id)?;
+        let (from, to) = self.panes[self.focus].selection()?;
+        if let Some(text) = Self::text_of(&doc, from, to) {
+            self.copying = None;
+            return Some(Out::Clipboard(text));
+        }
+        self.copying = Some(Copying {
+            id,
+            revision: doc.head.revision,
+            from,
+            to,
+        });
+        None
     }
 
     fn type_text(&mut self, replica: &Replica, text: &str) -> Vec<Out> {
