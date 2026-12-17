@@ -36,6 +36,8 @@ struct State {
     progress: f32,
     secure: bool,
     shortcut: String,
+    action_left: Option<f32>,
+    native_actions: bool,
     found: Option<bool>,
     matches: u32,
     ordinal: u32,
@@ -123,6 +125,7 @@ pub struct Page {
     activity: String,
     id: u64,
     web: Option<mac::Web>,
+    actions: bool,
     title: String,
     icon: Option<egui::TextureHandle>,
     zoom: i32,
@@ -412,6 +415,9 @@ impl Browser {
         }
         let Some(web) = self.web.take().or_else(|| {
             let web = mac::Web::new(&self.profile)?;
+            if self.profile.is_empty() && self.actions {
+                web.act("action-toolbar", "");
+            }
             if let Some(remote) = &self.remote {
                 remote.restore(&web);
             }
@@ -443,6 +449,9 @@ impl Browser {
             self.navigate(&web);
         }
         let mut state = web.read();
+        // An auth popup belongs to the engine that owns its opener,
+        // even if an extension was added while the page was open.
+        self.actions = state.native_actions;
         if state.cleared
             && let Some(remote) = &self.remote
         {
@@ -650,6 +659,12 @@ impl Browser {
             return width;
         }
         if self.profile.is_empty() && self.extensions.show(&mut ui, &mut page, &state.url, &web) {
+            if std::mem::take(&mut self.extensions.open_actions) {
+                self.web = Some(web);
+                self.open_actions_tab();
+                ui.ctx().request_repaint();
+                return width;
+            }
             #[cfg(feature = "visual")]
             if self.sample {
                 if start_sample {
@@ -714,6 +729,26 @@ impl Browser {
             page.max.y = dock.top();
         }
         page = page.intersect(ui.clip_rect());
+        let mut native = page;
+        if self.actions && !self.failed {
+            // The native toolbar measures in AppKit points, independently
+            // of Cellix zoom. Agent input always starts at the page below it.
+            let scale =
+                ui.ctx().native_pixels_per_point().unwrap_or(1.) / ui.ctx().pixels_per_point();
+            let header = 47. * scale;
+            let mut bar = page;
+            bar.set_height(header);
+            page.min.y = bar.bottom();
+            let space = state.action_left.map_or(bar.width(), |x| x * scale);
+            if space > 100. {
+                label(&ui, strip(bar, 12., space - 24.), "Extensions", dim(&ui));
+            }
+            rule(&ui, bar, line(&ui));
+            // Match Chromium's integer viewport and align its bottom edge.
+            native.set_width((native.width() / scale).floor() * scale);
+            native.set_height((native.height() / scale).floor() * scale);
+            page.max = native.max;
+        }
         if page.width() >= 10. && page.height() >= 10. {
             if self.focus_comment {
                 web.act("unfocus", "");
@@ -727,7 +762,7 @@ impl Browser {
                     crate::visual::browser_capture(ui.ctx());
                 }
             } else if !frozen && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) {
-                web.place(ui.ctx(), page, radius as f32);
+                web.place(ui.ctx(), native, radius as f32);
             }
             if let Some(preview) = &self.preview {
                 egui::Image::new((preview.id(), page.size()))

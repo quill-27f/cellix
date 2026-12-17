@@ -13744,5 +13744,13 @@
     "title": "A file a client names with :line opens at that line",
     "test": "a_named_file_carries_its_line",
     "passes": true
+  },
+  {
+    "id": "browser-extension-action-tab",
+    "milestone": 17,
+    "title": "Open a local copy with Chrome extension actions and preserve the original tab’s draft",
+    "test": "extension_actions_open_a_local_tab_and_leave_the_original_draft_alone",
+    "passes": true,
+    "where": "desktop"
   }
 ]

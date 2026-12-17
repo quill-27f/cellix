@@ -6887,6 +6887,17 @@ confirmation in Chromium. Browser options › Extensions opens Chromium’s
 own manager for enabling, disabling or loading a trusted local folder in
 Developer mode. Reload affected pages after changing extensions.
 
+After installing from the Store, new local tabs use a Chrome-style child
+window. For an existing page or an unpacked extension, choose Open this
+page with the extension toolbar. It opens a copy and keeps the original
+tab intact. Cellix clips the window to its page and the native extension
+actions. Chromium owns pinning, per-tab badges, activeTab grants and
+action popups. A click reaches the actual action button. The agent input
+channel still addresses only the web document. The toolbar is outside
+the page’s coordinate system and screenshots. This integration depends
+on the macOS Chrome layout in the pinned CEF build. Test the toolbar
+and popups on an unlocked display when updating Chromium.
+
 Local tabs use Chromium’s persistent default profile. Desktop leaves out
 the spare renderer and built-in background apps. A user extension’s service
 worker can still run when a page calls it. Remote tabs never load the

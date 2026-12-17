@@ -28,6 +28,7 @@ unsafe extern "C" {
 #[derive(Default)]
 pub(super) struct Panel {
     pub open: bool,
+    pub open_actions: bool,
     link: String,
     review: Option<String>,
     removing: Option<String>,
@@ -52,6 +53,10 @@ struct Market {
 
 thread_local! {
     static MARKET:RefCell<Market>=RefCell::default();
+}
+
+pub(super) fn installed() -> bool {
+    MARKET.with_borrow(|market| !market.installed.is_empty())
 }
 
 pub(crate) fn tick(ctx: &Context) {
@@ -365,6 +370,14 @@ impl Panel {
             });
         }
         ui.separator();
+        if ui
+            .button("Open this page with the extension toolbar")
+            .clicked()
+        {
+            self.close();
+            self.open_actions = true;
+        }
+        ui.weak("In the new tab, use the puzzle piece to pin extensions.");
         if ui.button("Manage in Chromium").clicked() {
             web.act("extensions", "")
         }

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn cellix_page_test_place(tab: *mut c_void);
     fn cellix_page_test_pump();
+    fn cellix_page_test_action(tab: *mut c_void, step: *const std::ffi::c_char) -> bool;
     fn cellix_page_test_observation(start: bool) -> bool;
     fn cellix_extensions_test(path: *const std::ffi::c_char) -> bool;
     fn cellix_extensions_done() -> bool;
@@ -41,6 +42,14 @@ pub(super) fn until(web: &Web, label: &str, mut check: impl FnMut(&State) -> boo
             state.busy
         );
     }
+}
+
+pub(super) fn toolbar(web: &Web, label: &str) {
+    let name = CString::new(label).unwrap();
+    // SAFETY: The fixture owns the tab, its child window and name.
+    until(web, label, |_| unsafe {
+        cellix_page_test_action(web.handle(), name.as_ptr())
+    });
 }
 
 fn action(web: &Web, url: &str, verb: Verb) -> Result<String, String> {
@@ -204,6 +213,21 @@ fn run(web: &Web, args: &[String]) {
         until(web, "content script and worker", |s| {
             s.url.ends_with("/extension") && s.title == title && !s.busy
         });
+        if expected != "disable" {
+            let step = |label: &str| toolbar(web, label);
+            step("pinned");
+            if expected == "install" {
+                for label in [
+                    "menu", "unpin", "unpinned", "pin", "pinned", "menu", "leave", "return",
+                ] {
+                    step(label);
+                }
+            }
+            step("click");
+            until(web, "action handler and badge", |state| {
+                state.title == "Clicked 42"
+            });
+        }
         println!("Passed extension {expected}");
         return;
     }
@@ -329,6 +353,10 @@ fn run(web: &Web, args: &[String]) {
     until(web, "popup", |s| s.popup);
     let popup = web.popup().unwrap();
     assert!(web.popup().is_none());
+    // Desktop selects the new tab before delivering input. Give its
+    // renderer the same visible viewport in the fixture.
+    // SAFETY: this test owns the popup and runs on the AppKit thread.
+    unsafe { cellix_page_test_place(popup.handle()) };
     let child = until(&popup, "popup shares the signed-in profile", |s| {
         s.title == "Returning" && s.url.ends_with("/popup") && !s.busy
     });
@@ -413,6 +441,13 @@ pub(crate) fn check(args: &[String]) {
         let sample: super::mac::Sample = serde_json::from_str(&data).expect("fixture snapshot");
         page.seed(&args[1], &sample.storage.unwrap().data);
     }
+    if matches!(
+        args[2].as_str(),
+        "install" | "restart" | "disable" | "isolation" | "store"
+    ) || args.get(3).is_some_and(|s| s == "action-toolbar")
+    {
+        page.act("action-toolbar", "");
+    }
     // SAFETY: the page and the test window live through all callbacks.
     unsafe {
         cellix_page_test_place(page.handle());
@@ -422,6 +457,7 @@ pub(crate) fn check(args: &[String]) {
             &page,
             &args[1],
             &std::path::Path::new(&args[0]).join("Cellix Extensions"),
+            args.get(3).is_some_and(|s| s == "--actions"),
         );
         // SAFETY: close the test manager on the AppKit thread.
         unsafe {

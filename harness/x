@@ -12,7 +12,8 @@
 #                              then the air check on the scenes it took
 #   harness/x air <png|dir>... what stands closer than 8 px to a line or edge, against
 #                              harness/air-baseline.json; AIR_ACCEPT=1 makes these the baseline
-#   harness/x browser-store    test a public Store install, update and removal in a private Mac profile
+#   harness/x browser-store    public Store install/update/removal. --actions also tests popup focus
+#                              and dismissal and requires an unlocked Mac
 #   harness/x browser          check the Chromium profile, navigation and actions on macOS 14+
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
@@ -165,8 +166,12 @@ case $task in
     [ ! -d "$marked" ] || echo "air: findings marked in red in $marked"
     exit $code ;;
   browser-store)
+    if [ "$#" -gt 1 ] || { [ "$#" -gt 0 ] && [ "$1" != --actions ]; }; then
+      echo "usage: harness/x browser-store [--actions]" >&2
+      exit 2
+    fi
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
-    harness/guard.sh --gpu --label browser-store -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_store.py ;;
+    harness/guard.sh --gpu --label browser-store -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_store.py "$@" ;;
   browser)
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
