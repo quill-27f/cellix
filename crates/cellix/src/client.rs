@@ -927,6 +927,9 @@ impl Space {
 
 /// What a window shows over a workspace whose server it can't use (docs/plans/
 /// server-client.md §4.7, §3.4): one of another major, older or newer, or one that stopped.
+/// What a client says while the workspace's server it started takes a moment.
+pub const STARTING: &str = "Starting the workspace server…";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     Version {
@@ -947,7 +950,7 @@ impl Notice {
                 if *older { "older" } else { "newer" }
             ),
             Self::Connecting => "Reconnecting to the workspace".into(),
-            Self::Starting => "Starting the workspace server…".into(),
+            Self::Starting => STARTING.into(),
             Self::Stopped(_) => "The workspace's server stopped".to_string(),
         }
     }
@@ -1219,11 +1222,37 @@ impl Remote {
 
     /// Use the socket opened during terminal setup when possible. A broker
     /// from a previous version still goes through reach's upgrade path.
+    /// A server that takes a moment to start says so on the terminal's screen, which has
+    /// nothing on it until the workspace draws, and the line goes as the workspace takes it.
     #[cfg(unix)]
     pub(crate) fn opening(
         root: &Path,
         display: &wire::Display,
         preparing: Option<crate::server::Preparing>,
+    ) -> io::Result<Remote> {
+        use std::io::Write;
+        let said = Cell::new(false);
+        let say = || {
+            let mut out = io::stdout();
+            let _ = write!(out, "\x1b[H\x1b[2K{STARTING}");
+            let _ = out.flush();
+            said.set(true);
+        };
+        let opened = Self::open_saying(root, display, preparing, say);
+        if said.get() {
+            let mut out = io::stdout();
+            let _ = write!(out, "\x1b[H\x1b[2K");
+            let _ = out.flush();
+        }
+        opened
+    }
+
+    #[cfg(unix)]
+    fn open_saying(
+        root: &Path,
+        display: &wire::Display,
+        preparing: Option<crate::server::Preparing>,
+        starting: impl FnMut(),
     ) -> io::Result<Remote> {
         if let Some(preparing) = preparing {
             let mut said = Vec::new();
@@ -1233,16 +1262,18 @@ impl Remote {
                 return Self::from_answer(root, display, None, reached, settings);
             }
         }
-        Self::connect(root, display, None)
+        Self::connect_saying(root, display, None, starting)
     }
 
     /// The folder's server, over its socket: the one that runs, else one started apart from
-    /// this window (`server::reach`). With `runtime`, that server only, never another.
+    /// this window (`server::reach`), calling `starting` once if that one takes a moment. With
+    /// `runtime`, that server only, never another.
     #[cfg(unix)]
-    pub fn connect(
+    fn connect_saying(
         root: &Path,
         display: &wire::Display,
         runtime: Option<&str>,
+        starting: impl FnMut(),
     ) -> io::Result<Remote> {
         let mut said = Vec::new();
         let settings = crate::settings::Settings::load(root);
@@ -1251,7 +1282,7 @@ impl Remote {
             &hello(display.clone(), runtime, &settings),
             false,
         )?;
-        let reached = crate::server::reach(root, &said, runtime)?;
+        let reached = crate::server::reach_saying(root, &said, runtime, starting)?;
         Self::from_answer(root, display, runtime, reached, settings)
     }
 
@@ -1580,7 +1611,7 @@ impl Remote {
             self.quit = true;
             return;
         }
-        if self.notice == Some(Notice::Connecting) {
+        if matches!(self.notice, Some(Notice::Connecting | Notice::Starting)) {
             return;
         }
         let pressed = match event {
@@ -1833,7 +1864,7 @@ impl Remote {
                 match wire::grid::apply(&mut self.grid, frame, &self.held) {
                     Ok(()) => {
                         self.seq = seq;
-                        if self.notice == Some(Notice::Connecting) {
+                        if matches!(self.notice, Some(Notice::Connecting | Notice::Starting)) {
                             self.notice = None;
                         }
                         if (self.grid.cursor, self.grid.caret) != caret {

@@ -13726,5 +13726,12 @@
     "test": "a_slow_server_start_says_the_workspace_server_is_starting_and_opens",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "terminal-slow-start-said",
+    "milestone": 17,
+    "title": "A terminal's first open says the workspace server is starting until the workspace draws",
+    "test": "pty_a_slow_server_start_says_so_until_the_workspace_draws",
+    "passes": true
   }
 ]
