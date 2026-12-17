@@ -101,6 +101,53 @@ impl App {
         self.dock.stop_all();
     }
 
+    /// Ends what the side pane holds once the workspace's folder was deleted or moved away:
+    /// shells at their prompt, and agents idle, waiting on the person, or done. A shell running
+    /// a command, or an agent at work, is kept until it finishes or goes idle: a moved folder
+    /// still takes its work, which ending it would lose. Gives the names of those kept.
+    pub(crate) fn end_idle_sessions(&mut self) -> Vec<String> {
+        let mut kept = Vec::new();
+        for index in 0..self.dock.sessions.len() {
+            let session = &self.dock.sessions[index];
+            if session.exited || session.browser {
+                continue;
+            }
+            let busy = if session.shell && session.member.is_none() {
+                session.busy()
+            } else {
+                self.doing(index).working()
+            };
+            if busy {
+                kept.push(self.dock.sessions[index].name.clone());
+            } else {
+                self.dock.sessions[index].stop();
+            }
+        }
+        kept
+    }
+
+    /// Says what's kept running once the folder went, in the windows and in `server.log`
+    /// beside the folder's sessions, where it's read after the server has ended.
+    pub(crate) fn note_kept(&self, kept: &[String]) {
+        let text = format!(
+            "{} went away; kept until it finishes or goes idle: {}",
+            self.workspace.root().display(),
+            kept.join(", ")
+        );
+        let log = crate::hold::folder_of(self.workspace.root()).join("server.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+        {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let _ = std::io::Write::write_all(&mut file, format!("{at} {text}\n").as_bytes());
+        }
+        self.say(text);
+    }
+
     /// Stops the language servers while nobody looks, and says whether any ran. They start
     /// again on `wake_language_servers`.
     pub(crate) fn rest_language_servers(&mut self) -> bool {

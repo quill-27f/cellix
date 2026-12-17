@@ -14,7 +14,13 @@
 # for its timeout leaves what each of its processes was doing, and a 3 s sample of each test
 # binary, in timeouts/ beside guard.log, so a hang can be told from a slow machine.
 #
+# Once the job ends, what it left running is ended and logged (harness/reap.py): programs built
+# in this worktree, started after the job began, still running a few seconds
+# (CELLIX_GUARD_REAP_GRACE, 10) after it. Not while another job runs in this worktree, as what
+# runs from here may be that job's.
+#
 # Exit codes: the command's own, or
+#   70  it passed but left programs built here running: each is in guard.log, ended
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
 #   137 killed: over the memory or GPU budget, or the system ran out of memory
@@ -89,6 +95,7 @@ acquire() {
       if mkdir "$try" 2>/dev/null; then
         lock=$try
         echo $$ > "$lock/pid"
+        echo "$top" > "$lock/top"
         return 0
       fi
       holder=$(cat "$try/pid" 2>/dev/null)
@@ -108,6 +115,7 @@ to_first() {
   if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/lock"; fi
   mkdir "$state/lock" 2>/dev/null || return 1
   echo $$ > "$state/lock/pid"
+  echo "$top" > "$state/lock/top"
   rm -rf "$lock"
   lock=$state/lock
   slot=1
@@ -185,8 +193,32 @@ stop_tree() {
   signal_tree -KILL
 }
 
+# Ends what the job left running and logs each one. Prints how many it ended.
+reap() {
+  [ "${CELLIX_GUARD_REAP:-1}" = 1 ] || { echo 0; return; }
+  for other in "$state"/lock "$state"/lock.*; do
+    [ -d "$other" ] && [ "$other" != "$lock" ] || continue
+    holder=$(cat "$other/pid" 2>/dev/null)
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$(cat "$other/top" 2>/dev/null)" = "$top" ]; then
+      echo "guard: not looking for what the job left running: another job runs in this worktree" >&2
+      echo 0
+      return
+    fi
+  done
+  ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}")
+  [ -n "$ended" ] || { echo 0; return; }
+  printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r pid cwd command; do
+    printf '%s\t%s\t%s\tleft running, ended: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$pid" "$cwd" "$command" >> "$log"
+    echo "guard: the job left this running, ended now: pid $pid in $cwd: $command" >&2
+  done
+  printf '%s\n' "$ended" | wc -l | tr -d ' '
+}
+
 peak=0
 jobs=0
+job=$1
+top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
 trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"}' EXIT
@@ -224,6 +256,7 @@ gpu_peak=0
 gpu_mode=
 recov_base=$(gpu_stat recoveryCount)
 SECONDS=0
+job_start=$(date +%s)
 
 set -m # the child gets its own process group, so ^C reaches the guard first
 CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
@@ -277,6 +310,7 @@ while kill -0 "$child" 2>/dev/null; do
     wait "$child" 2>/dev/null
     code=137; case $killed in timeout*) code=124 ;; esac
     record "$1" "$code" "$killed"
+    reap > /dev/null
     exit "$code"
   fi
 done
@@ -287,5 +321,10 @@ if [ "$gpu" = 1 ]; then
   record "$1" "$code" "peak GPU: $gpu_peak bytes${gpu_mode:+ (libproc)}"
 else
   record "$1" "$code" ok
+fi
+left=$(reap)
+if [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
+  echo "guard: the job passed but left $left program(s) built here running, ended now and listed in $log: a test that leaves one running is a bug" >&2
+  code=70
 fi
 exit "$code"
