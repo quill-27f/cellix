@@ -550,7 +550,7 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
         .parent()
         .unwrap();
     let path = format!("{}:/usr/bin:/bin", upgraded.display());
-    let _broker = KillOnDrop(spawn_copied(
+    let mut broker = KillOnDrop(spawn_copied(
         Command::new(&installed)
             .arg("workspace-broker")
             .arg(&root)
@@ -564,9 +564,11 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     ));
-    // A window attached, as Cellix on the folder keeps it.
+    // A window attached, as Cellix on the folder keeps it. The copy is cold, as an upgrade's
+    // is, and macOS checks it as it first runs, which can take seconds on a busy machine: it's
+    // waited for as a client waits for a server it started, while it runs and up to the bound.
     let socket = cellix_agent::socket_path(&root);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + cellix::server::START_MOST;
     let _window = loop {
         if let Ok(mut stream) = UnixStream::connect(&socket) {
             let line = format!(
@@ -580,6 +582,8 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
             assert!(welcome.contains(r#""attached":true"#), "{welcome}");
             break stream;
         }
+        let ended = broker.0.try_wait().unwrap();
+        assert!(ended.is_none(), "the broker ended as it started: {ended:?}");
         assert!(Instant::now() < deadline, "the broker never answered");
         std::thread::sleep(Duration::from_millis(50));
     };

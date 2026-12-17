@@ -1673,7 +1673,21 @@ fn main() -> ExitCode {
             #[cfg(unix)]
             take_shell_path();
             cellix::apart::take_label();
-            let ran = cellix::server::run(std::path::Path::new(root));
+            // For tests: a start slowed past what a client once waited, and one that ends as
+            // it starts.
+            if let Some(ms) = std::env::var("CELLIX_SERVE_DELAY_FOR_TEST")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            let ran = if std::env::var_os("CELLIX_SERVE_FAIL_FOR_TEST").is_some() {
+                Err(std::io::Error::other(
+                    "ending as it starts, as the test asked",
+                ))
+            } else {
+                cellix::server::run(std::path::Path::new(root))
+            };
             cellix::apart::release();
             return match ran {
                 Ok(()) => ExitCode::SUCCESS,

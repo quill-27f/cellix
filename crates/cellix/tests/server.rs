@@ -717,3 +717,75 @@ fn a_failed_view_handshake_alone_never_identifies_an_old_broker() {
         assert_eq!(pid, old.then_some(std::process::id() as i32));
     }
 }
+
+/// What a running bridge says on stderr, read as it comes.
+fn stderr_of(client: &mut Client) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = kept.clone();
+    let mut stderr = client.child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        let mut buf = [0; 512];
+        while let Ok(n) = stderr.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            into.lock().unwrap().extend_from_slice(&buf[..n]);
+        }
+    });
+    kept
+}
+
+const STARTING: &str = "\x1b]777;cellix;1;starting\x1b\\";
+
+/// A server that takes longer to start than a client once waited (5 s), as a first start after
+/// an update or one on a busy machine does, is waited for while it runs. Desktop is told it's
+/// starting after a moment, and the workspace comes (#116).
+#[test]
+fn a_server_slow_to_start_is_waited_for_and_said_to_be_starting() {
+    let place = Place::new();
+    let began = Instant::now();
+    let mut client = Client::attach(
+        &place,
+        &[],
+        &[("CELLIX_SERVE_DELAY_FOR_TEST", "7000")],
+        cellix_wire::MAJOR,
+    );
+    let said = stderr_of(&mut client);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    assert!(
+        began.elapsed() >= Duration::from_secs(7),
+        "the start was slowed"
+    );
+    let said = String::from_utf8_lossy(&said.lock().unwrap()).to_string();
+    assert!(
+        said.contains(STARTING),
+        "the bridge said it's starting: {said:?}"
+    );
+    client.wait_for("notes.txt");
+    assert_eq!(client.detach(), 0);
+}
+
+/// A server that ends as it starts fails the client at once, saying so, rather than after a
+/// wait: the bridge gives up in moments, with the reason Desktop shows.
+#[test]
+fn a_server_that_ends_as_it_starts_fails_the_client_at_once() {
+    let place = Place::new();
+    let began = Instant::now();
+    let mut client = Client::attach(
+        &place,
+        &[],
+        &[("CELLIX_SERVE_FAIL_FOR_TEST", "1")],
+        cellix_wire::MAJOR,
+    );
+    let said = stderr_of(&mut client);
+    let code = wait_exit(&mut client.child);
+    let took = began.elapsed();
+    let said = String::from_utf8_lossy(&said.lock().unwrap()).to_string();
+    assert_eq!(code, 1, "{said}");
+    // Well short of the minute a server that runs is given, on however busy a machine.
+    assert!(
+        took < Duration::from_secs(20),
+        "failed in {took:?}, not at once: {said}"
+    );
+    assert!(said.contains("ended as it started"), "{said}");
+}

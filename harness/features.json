@@ -13704,5 +13704,27 @@
     "title": "A file a client names with :line opens at that line",
     "test": "a_named_file_carries_its_line",
     "passes": true
+  },
+  {
+    "id": "server-slow-start-waited",
+    "milestone": 17,
+    "title": "A client waits for a server it started while it runs, and says it's starting after a moment",
+    "test": "a_server_slow_to_start_is_waited_for_and_said_to_be_starting",
+    "passes": true
+  },
+  {
+    "id": "server-failed-start-fast",
+    "milestone": 17,
+    "title": "A server that ends as it starts fails the client at once, saying so",
+    "test": "a_server_that_ends_as_it_starts_fails_the_client_at_once",
+    "passes": true
+  },
+  {
+    "id": "desktop-slow-start-said",
+    "milestone": 17,
+    "title": "Desktop's connecting pane says the workspace server is starting, and the workspace opens",
+    "test": "a_slow_server_start_says_the_workspace_server_is_starting_and_opens",
+    "passes": true,
+    "where": "desktop"
   }
 ]

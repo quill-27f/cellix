@@ -145,12 +145,56 @@ fn label_time(label: &str) -> Option<u64> {
 /// as answer on a socket, the caller waits for. `what` names it in the job's label.
 #[cfg(unix)]
 pub fn start(program: &Path, args: &[&OsStr], dir: &Path, what: &str) -> io::Result<Way> {
+    start_watched(program, args, dir, what).map(|(way, _)| way)
+}
+
+/// What was started apart, to ask whether it still runs: its process, or its launchd job.
+#[cfg(unix)]
+#[derive(Debug)]
+pub enum Started {
+    Process(i32),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Job {
+        label: String,
+        at: std::time::Instant,
+    },
+}
+
+#[cfg(unix)]
+impl Started {
+    /// Whether it still runs; None while that can't be told yet.
+    pub fn running(&self) -> Option<bool> {
+        match self {
+            // SAFETY: kill with signal 0 only asks whether the process is there.
+            Self::Process(pid) => Some(
+                unsafe { libc::kill(*pid, 0) } == 0
+                    || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM),
+            ),
+            #[cfg(target_os = "macos")]
+            Self::Job { label, at } => launchd::running(label, at.elapsed()),
+            #[cfg(not(target_os = "macos"))]
+            Self::Job { .. } => None,
+        }
+    }
+}
+
+/// `start`, and what it started, to watch.
+#[cfg(unix)]
+pub fn start_watched(
+    program: &Path,
+    args: &[&OsStr],
+    dir: &Path,
+    what: &str,
+) -> io::Result<(Way, Started)> {
     let way = way();
     #[cfg(target_os = "macos")]
     // Refused, as with no GUI domain over SSH with nobody logged in at the screen: a session
     // of its own is what's left.
-    if way == Way::Launchd && launchd::start(program, args, dir, what).is_ok() {
-        return Ok(Way::Launchd);
+    if way == Way::Launchd
+        && let Ok(label) = launchd::start(program, args, dir, what)
+    {
+        let at = std::time::Instant::now();
+        return Ok((Way::Launchd, Started::Job { label, at }));
     }
     if way == Way::Scope {
         let unit = new_label(what);
@@ -168,20 +212,36 @@ pub fn start(program: &Path, args: &[&OsStr], dir: &Path, what: &str) -> io::Res
         wrapped.push(program.as_os_str().to_os_string());
         wrapped.extend(args.iter().map(|a| a.to_os_string()));
         let wrapped: Vec<&OsStr> = wrapped.iter().map(OsString::as_os_str).collect();
-        in_session(Path::new("systemd-run"), &wrapped, dir)?;
-        return Ok(Way::Scope);
+        // systemd-run with --scope becomes the program, so its process is the program's.
+        let pid = in_session(Path::new("systemd-run"), &wrapped, dir)?;
+        return Ok((Way::Scope, Started::Process(pid)));
     }
-    in_session(program, args, dir)?;
-    Ok(Way::Session)
+    let pid = in_session(program, args, dir)?;
+    Ok((Way::Session, Started::Process(pid)))
 }
 
 /// Starts it in a session of its own, the child of no one: it forks again and the one between
 /// ends at once, so no thread here waits on it, and the system reaps it. Nothing this process
 /// had open goes with it but nulls.
 #[cfg(unix)]
-fn in_session(program: &Path, args: &[&OsStr], dir: &Path) -> io::Result<()> {
+fn in_session(program: &Path, args: &[&OsStr], dir: &Path) -> io::Result<i32> {
+    use std::io::Read;
+    use std::os::unix::io::FromRawFd;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+    // The child between says its child's process down this pipe, as it ends.
+    let mut ends = [0; 2];
+    // SAFETY: pipe fills the two descriptors it makes, or fails.
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let (reading, writing) = (ends[0], ends[1]);
+    for end in ends {
+        // SAFETY: on descriptors this owns; a program started elsewhere won't hold them.
+        unsafe { libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    // SAFETY: the reading end is this process's, taken once, and closed with the file.
+    let mut said = unsafe { std::fs::File::from_raw_fd(reading) };
     let mut command = Command::new(program);
     command
         .args(args)
@@ -193,11 +253,15 @@ fn in_session(program: &Path, args: &[&OsStr], dir: &Path) -> io::Result<()> {
     // SAFETY: fork, _exit, setsid, getrlimit and close are async-signal-safe, and this runs in
     // the child before it execs.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             match libc::fork() {
                 -1 => return Err(io::Error::last_os_error()),
                 0 => {}
-                _ => libc::_exit(0),
+                pid => {
+                    let bytes = pid.to_ne_bytes();
+                    libc::write(writing, bytes.as_ptr().cast(), bytes.len());
+                    libc::_exit(0)
+                }
             }
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
@@ -220,8 +284,13 @@ fn in_session(program: &Path, args: &[&OsStr], dir: &Path) -> io::Result<()> {
         });
     }
     // The child between, which ends as soon as it has forked.
-    command.spawn()?.wait()?;
-    Ok(())
+    let ran = command.spawn().and_then(|mut child| child.wait());
+    // SAFETY: the writing end is this process's, closed once, so the read below ends.
+    unsafe { libc::close(writing) };
+    ran?;
+    let mut bytes = [0; 4];
+    said.read_exact(&mut bytes)?;
+    Ok(i32::from_ne_bytes(bytes))
 }
 
 static LABEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -253,7 +322,48 @@ mod launchd {
 
     /// Starts it as a launchd job of its own in the person's GUI domain, from a property list
     /// that exists only while launchd reads it.
-    pub(super) fn start(program: &Path, args: &[&OsStr], dir: &Path, what: &str) -> io::Result<()> {
+    /// Whether the job `label` runs: its process listed by launchd. A job that isn't listed,
+    /// or lists none, has ended, once it has had `GRACE` to start.
+    pub(super) fn running(label: &str, since: std::time::Duration) -> Option<bool> {
+        const GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+        let listed = Command::new(LAUNCHCTL)
+            .args(["list", label])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if listed.status.success() && listed_pid(&String::from_utf8_lossy(&listed.stdout)).is_some()
+        {
+            Some(true)
+        } else if since < GRACE {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
+    #[test]
+    fn a_running_job_lists_its_process_and_an_ended_one_none() {
+        let running = "{\n\t\"LimitLoadToSessionType\" = \"Aqua\";\n\t\"PID\" = 4242;\n};\n";
+        assert_eq!(listed_pid(running), Some(4242));
+        let ended = "{\n\t\"LastExitStatus\" = 256;\n\t\"Label\" = \"x\";\n};\n";
+        assert_eq!(listed_pid(ended), None);
+    }
+
+    /// The process `launchctl list <label>` says the job runs as: its `"PID" = n;` line.
+    pub(super) fn listed_pid(listed: &str) -> Option<i32> {
+        listed.lines().find_map(|line| {
+            let value = line.trim().strip_prefix("\"PID\" = ")?;
+            value.trim_end_matches(';').trim().parse().ok()
+        })
+    }
+
+    pub(super) fn start(
+        program: &Path,
+        args: &[&OsStr],
+        dir: &Path,
+        what: &str,
+    ) -> io::Result<String> {
         sweep();
         let label = new_label(what);
         let mut words = vec![text(program.as_os_str())?];
@@ -283,7 +393,7 @@ mod launchd {
         let _ = std::fs::remove_file(&file);
         let loaded = loaded?;
         if loaded.status.success() {
-            Ok(())
+            Ok(label)
         } else {
             Err(io::Error::other(format!(
                 "launchctl bootstrap gui/{uid}: {}",

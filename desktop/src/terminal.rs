@@ -9,6 +9,8 @@ mod pictures;
 mod pointer_tests;
 #[cfg(all(test, unix))]
 mod reconnect;
+#[cfg(all(test, unix, feature = "cli-smoke"))]
+mod start_tests;
 mod wire;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
 use alacritty_terminal::{
@@ -1279,6 +1281,17 @@ impl Terminal {
                 }
             }
         }
+    }
+
+    /// Whether this workspace waits on its server, which is starting.
+    pub(super) fn server_starting(&self) -> bool {
+        matches!(
+            self.recovery.state(),
+            State::Connecting | State::Reattaching
+        ) && self
+            .view
+            .as_ref()
+            .is_some_and(crate::cellix_view::CellixView::server_starting)
     }
 
     #[cfg(target_os = "macos")]

@@ -929,9 +929,14 @@ impl Space {
 /// server-client.md §4.7, §3.4): one of another major, older or newer, or one that stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    Version { version: String, older: bool },
+    Version {
+        version: String,
+        older: bool,
+    },
     Stopped(String),
     Connecting,
+    /// Reconnecting, to a server that was started and is taking a moment.
+    Starting,
 }
 
 impl Notice {
@@ -942,6 +947,7 @@ impl Notice {
                 if *older { "older" } else { "newer" }
             ),
             Self::Connecting => "Reconnecting to the workspace".into(),
+            Self::Starting => "Starting the workspace server…".into(),
             Self::Stopped(_) => "The workspace's server stopped".to_string(),
         }
     }
@@ -949,6 +955,9 @@ impl Notice {
     fn detail(&self) -> String {
         match self {
             Self::Connecting => "Waiting for a fresh view. Typing is paused.".into(),
+            Self::Starting => {
+                "It takes a moment after an update or on a busy machine. Typing is paused.".into()
+            }
             Self::Version { .. } => "Restart to update the workspace. Agents keep running.".into(),
             Self::Stopped(why) => format!("{why}. Restart to recover. Agents keep running."),
         }
@@ -958,7 +967,7 @@ impl Notice {
         match self {
             Self::Version { .. } => "Restart Workspace",
             Self::Stopped(_) => "Restart",
-            Self::Connecting => "",
+            Self::Connecting | Self::Starting => "",
         }
     }
 }
@@ -1065,6 +1074,8 @@ pub struct Remote {
     /// The one attempt in flight. A slow launch must leave the other workspaces usable.
     #[cfg(unix)]
     connecting: Option<std::sync::mpsc::Receiver<io::Result<crate::server::Reached>>>,
+    /// Set by a reconnect whose server is taking a moment to start.
+    starting: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Files requested by the command line before a version refusal was resolved.
     pending_files: Vec<String>,
     /// What the window shows over the workspace while it can't reach its server.
@@ -1195,6 +1206,7 @@ impl Remote {
             runtime: None,
             #[cfg(unix)]
             connecting: None,
+            starting: Default::default(),
             pending_files: Vec::new(),
             notice: None,
             notice_button: Cell::new(None),
@@ -1448,6 +1460,7 @@ impl Remote {
                 Notice::Version { .. } => "Restart required",
                 Notice::Stopped(_) => "Server stopped",
                 Notice::Connecting => "Reconnecting…",
+                Notice::Starting => "Starting…",
             };
             grid.label(
                 left.saturating_add(1),
@@ -1598,6 +1611,8 @@ impl Remote {
         let greeting = hello(self.display.clone(), runtime.as_deref(), &self.settings);
         let (send, receive) = std::sync::mpsc::channel();
         self.connecting = Some(receive);
+        self.starting = Default::default();
+        let starting = self.starting.clone();
         self.notice = Some(Notice::Connecting);
         self.notice_button.set(None);
         self.changed = true;
@@ -1608,7 +1623,11 @@ impl Remote {
                 }
                 let mut bytes = Vec::new();
                 wire::write(&mut bytes, &greeting, false)?;
-                crate::server::reach(&root, &bytes, runtime.as_deref())
+                let said = || {
+                    starting.store(true, std::sync::atomic::Ordering::SeqCst);
+                    crate::wake::poke();
+                };
+                crate::server::reach_saying(&root, &bytes, runtime.as_deref(), said)
             };
             let _ = send.send(reach());
             crate::wake::poke();
@@ -1625,7 +1644,15 @@ impl Remote {
             return;
         };
         let answer = match receive.try_recv() {
-            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Empty) => {
+                if matches!(self.notice, Some(Notice::Connecting))
+                    && self.starting.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    self.notice = Some(Notice::Starting);
+                    self.changed = true;
+                }
+                return;
+            }
             Err(TryRecvError::Disconnected) => Err(io::Error::other("connection interrupted")),
             Ok(result) => result,
         };

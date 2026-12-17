@@ -130,14 +130,19 @@ pub fn run(root: &Path) -> io::Result<()> {
 /// (`crate::apart`), so nothing that ends them reaches it. It answers on the folder's socket a
 /// moment later.
 pub fn launch(root: &Path) -> io::Result<()> {
+    launch_watched(root).map(|_| ())
+}
+
+/// `launch`, and what it started, to tell a server that's still starting from one that ended.
+fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
     let program = crate::hold::own_program()?;
-    crate::apart::start(
+    let (_, started) = crate::apart::start_watched(
         &program,
         &[std::ffi::OsStr::new("serve"), root.as_os_str()],
         root,
         "broker",
     )?;
-    Ok(())
+    Ok(started)
 }
 
 /// Connects to `root`'s server as a client: the folder's socket, `view 1`, and the binary
@@ -150,8 +155,17 @@ pub fn connect(root: &Path) -> io::Result<(UnixStream, UnixStream)> {
     Ok((reader, stream))
 }
 
-/// How long a client waits for a server it started to answer.
+/// How long a client waits for an old broker to let the folder go.
 const START_TIME: Duration = Duration::from_secs(5);
+/// How long a client waits for a server it started that still runs, or for a server it's
+/// connected to to answer: a first start after an update, or on a busy machine, takes longer
+/// than the 5 s a client once gave it, and failed. Desktop gives a connection as long.
+pub const START_MOST: Duration = Duration::from_secs(60);
+/// After this, a client says the server is starting.
+const START_SAID: Duration = Duration::from_secs(1);
+/// How many times a server started here may end before answering: one ends at once when
+/// another holds the folder, as one that is letting it go does.
+const ENDS_ALLOWED: u32 = 2;
 
 /// The message a whole frame holds, if it's one.
 fn message_of(frame: &[u8]) -> Option<ServerMsg> {
@@ -226,7 +240,7 @@ impl Preparing {
 fn greet((mut reader, mut writer): (UnixStream, UnixStream), hello: &[u8]) -> io::Result<Reached> {
     writer.write_all(hello)?;
     writer.flush()?;
-    reader.set_read_timeout(Some(START_TIME))?;
+    reader.set_read_timeout(Some(START_MOST))?;
     let answer = read_raw(&mut reader)?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -276,6 +290,19 @@ fn retire_broker(root: &Path) {
 /// holds the folder without speaking the protocol, a broker from before servers, is retired
 /// and a server started in its place.
 pub fn reach(root: &Path, hello: &[u8], runtime: Option<&str>) -> io::Result<Reached> {
+    reach_saying(root, hello, runtime, || {})
+}
+
+/// `reach`, calling `starting` once when a server it started hasn't answered in a moment. It
+/// waits while that server runs, or while another holds the folder, up to `START_MOST`; when
+/// the server it started ends without answering, it starts one again, and fails after
+/// `ENDS_ALLOWED` ends.
+pub fn reach_saying(
+    root: &Path,
+    hello: &[u8],
+    runtime: Option<&str>,
+    mut starting: impl FnMut(),
+) -> io::Result<Reached> {
     let gone = || io::Error::new(io::ErrorKind::NotFound, "the workspace's server is gone");
     match connect(root).and_then(|pair| greet(pair, hello)) {
         Ok(reached) => return Ok(reached),
@@ -288,20 +315,43 @@ pub fn reach(root: &Path, hello: &[u8], runtime: Option<&str>) -> io::Result<Rea
         Err(e) if e.kind() == io::ErrorKind::InvalidData => retire_broker(root),
         Err(_) => {}
     }
-    let deadline = Instant::now() + START_TIME;
-    let mut launched: Option<Instant> = None;
+    let began = Instant::now();
+    let mut started = None;
+    let (mut ends, mut said) = (0, false);
     loop {
-        // Again now and then: one started while another was still letting the folder go
-        // finds it held, and leaves.
-        if launched.is_none_or(|at| at.elapsed() > Duration::from_millis(500)) {
-            launch(root)?;
-            launched = Some(Instant::now());
+        if started.is_none() {
+            started = Some(launch_watched(root)?);
         }
-        match connect(root).and_then(|pair| greet(pair, hello)) {
+        let failed = match connect(root).and_then(|pair| greet(pair, hello)) {
             Ok(reached) => return Ok(reached),
-            Err(e) if Instant::now() > deadline => return Err(e),
-            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => e,
+        };
+        // One that ended without answering, while nothing else holds the folder: started
+        // again, as one started while another was letting the folder go leaves at once.
+        let ended = started.as_ref().and_then(crate::apart::Started::running) == Some(false)
+            && !cellix_agent::route::held(root);
+        if ended {
+            ends += 1;
+            if ends > ENDS_ALLOWED {
+                return Err(io::Error::other(format!(
+                    "the workspace's server ended as it started ({failed})"
+                )));
+            }
+            started = None;
+        } else if began.elapsed() > START_MOST {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the workspace's server didn't answer in {} s ({failed})",
+                    START_MOST.as_secs()
+                ),
+            ));
         }
+        if !said && began.elapsed() >= START_SAID {
+            said = true;
+            starting();
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

@@ -188,6 +188,12 @@ impl Link {
         self.status
     }
 
+    /// Whether the child's last words on stderr hold `words`.
+    pub fn said(&self, words: &[u8]) -> bool {
+        let kept = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        kept.windows(words.len()).any(|w| w == words)
+    }
+
     /// The last of what the child said on stderr.
     pub fn stderr(&self) -> String {
         let kept = self.stderr.lock().unwrap_or_else(|e| e.into_inner());

@@ -219,7 +219,9 @@ fn relay(
     runtime: Option<&str>,
 ) -> u8 {
     use std::io::BufReader;
-    let reached = match crate::server::reach(root, &hello, runtime) {
+    // Desktop shows that the workspace's server is starting when it takes a moment.
+    let starting = || eprint!("\x1b]777;cellix;1;starting\x1b\\");
+    let reached = match crate::server::reach_saying(root, &hello, runtime, starting) {
         Ok(reached) => reached,
         Err(e) if runtime.is_some() && e.kind() == io::ErrorKind::NotFound => {
             return gone("mismatch");

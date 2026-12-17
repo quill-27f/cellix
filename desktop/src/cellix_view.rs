@@ -378,6 +378,16 @@ impl CellixView {
         self.summary.take()
     }
 
+    /// Whether the workspace's server is starting and hasn't answered yet: the bridge says so
+    /// when it takes a moment.
+    pub fn server_starting(&self) -> bool {
+        self.welcome.is_none()
+            && self
+                .link
+                .as_ref()
+                .is_some_and(|link| link.said(b"\x1b]777;cellix;1;starting\x1b\\"))
+    }
+
     pub fn welcome(&self) -> Option<&Welcome> {
         self.welcome.as_ref()
     }
