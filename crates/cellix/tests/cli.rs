@@ -807,7 +807,6 @@ fn a_window_attaches_again_once_its_broker_is_ended() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_window_replaces_a_broker_whose_program_an_upgrade_took() {
-    use std::time::{Duration, Instant};
     let dir = short_dir();
     let root = dir.path().join("work");
     let home = dir.path().join("home");
