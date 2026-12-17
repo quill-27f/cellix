@@ -760,7 +760,7 @@ mod tests {
             title: "Claude Code asks to run cargo publish".into(),
             ..item("1", true)
         };
-        center.sync(&local, &[asks.clone()], Some(now), true);
+        center.sync(&local, std::slice::from_ref(&asks), Some(now), true);
         assert_eq!(
             center.due(now, true).as_deref(),
             Some("Claude Code asks to run cargo publish")

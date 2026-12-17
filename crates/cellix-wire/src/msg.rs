@@ -485,6 +485,8 @@ pub enum ClientMsg {
     /// The terminal client's bar and layer.
     Chrome(Chrome),
     Command(WireCommand),
+    /// A remote Desktop's private profile, outside the agent protocol (1.12).
+    Profile(crate::profile::Request),
     /// The client has applied the frame of this number.
     Ack {
         seq: u64,
@@ -682,6 +684,7 @@ pub enum ServerMsg {
         driver: Option<String>,
     },
     BrowserAction(crate::browser::Task),
+    Profile(crate::profile::Reply),
     /// A picture's header; its bytes follow in a frame of their own.
     Bitmap(BitmapHead),
     /// Pictures the client may let go of: no frame names them any more.

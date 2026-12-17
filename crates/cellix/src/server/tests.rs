@@ -1250,3 +1250,116 @@ fn the_kiro_permission_and_its_workspace_tile_change_together() {
         TileState::Working,
     );
 }
+
+#[test]
+fn remote_browser_state_returns_only_to_its_desktop_and_survives_relaunch() {
+    use cellix_wire::profile::{Reply, Request};
+    let (dir, mut core) = core();
+    let home = dir.path().join("remote-home");
+    let mut other = attach(&mut core, (100, 30));
+    let connect = |core: &mut Core| {
+        let (server, mut desktop) = Pipe::pair();
+        let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
+            unreachable!()
+        };
+        greeting.client = ClientKind::Desktop;
+        greeting.caps.browser = true;
+        greeting.display.link = cellix_wire::Link::Remote;
+        desktop.send(&ClientMsg::Hello(greeting)).unwrap();
+        core.connect(server).unwrap();
+        desktop
+    };
+    let ask = |core: &mut Core, client: &mut ClientConn, msg: Request| {
+        client.send(&ClientMsg::Profile(msg)).unwrap();
+        let start = Instant::now();
+        loop {
+            let previous = crate::settings::TEST_HOME.replace(Some(home.clone()));
+            core.step(Instant::now());
+            crate::settings::TEST_HOME.set(previous);
+            while let Some(reply) = client.try_recv() {
+                if let ServerMsg::Profile(answer) = reply {
+                    return answer;
+                }
+            }
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let first = Request::Load { desktop: [42; 32] };
+    let mut window = connect(&mut core);
+    let Reply::Loaded { revision, state } = ask(&mut core, &mut window, first.clone()) else {
+        panic!("no profile")
+    };
+    assert!(state.is_empty());
+    let mut stale = connect(&mut core);
+    assert!(matches!(
+        ask(&mut core, &mut stale, first.clone()),
+        Reply::Loaded { .. }
+    ));
+    let secret = b"private.example/session-cookie".to_vec();
+    let save = Request::Save {
+        previous: revision,
+        state: secret.clone(),
+    };
+    assert!(!format!("{save:?}").contains("private"));
+    assert!(matches!(
+        ask(&mut core, &mut window, save.clone()),
+        Reply::Saved { .. }
+    ));
+    assert_eq!(ask(&mut core, &mut stale, save), Reply::Conflict);
+    drop(window);
+    while let Some(reply) = other.try_recv() {
+        assert!(!matches!(reply, ServerMsg::Profile(_)));
+    }
+    assert_eq!(ask(&mut core, &mut other, first.clone()), Reply::Failed);
+    let mut next = connect(&mut core);
+    let loaded = ask(&mut core, &mut next, first);
+    assert!(!format!("{loaded:?}").contains("private"));
+    let Reply::Loaded { revision, state } = loaded else {
+        panic!("no state")
+    };
+    assert!(state == secret);
+    let folder = std::fs::read_dir(home.join(".local/share/cellix/browser"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(std::fs::read(folder.join("state")).unwrap() == secret);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            folder.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            folder
+                .join("state")
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    let mut second_mac = connect(&mut core);
+    assert!(
+        matches!(ask(&mut core, &mut second_mac, Request::Load { desktop: [5;32] }),
+        Reply::Loaded { state, .. } if state.is_empty())
+    );
+    assert_eq!(ask(&mut core, &mut next, Request::Clear), Reply::Cleared);
+    assert!(!folder.join("state").exists());
+    assert_eq!(
+        ask(
+            &mut core,
+            &mut stale,
+            Request::Save {
+                previous: revision,
+                state
+            }
+        ),
+        Reply::Conflict
+    );
+}

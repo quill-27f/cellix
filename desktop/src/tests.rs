@@ -588,7 +588,7 @@ fn application_mark_has_a_transparent_surround_and_opaque_center() {
     // The launcher rounds the tile. The opaque rim has to be square and
     // centred, ignoring the translucent drop shadow below it.
     let mut inset = [usize::MAX; 4];
-    for (i, pixel) in icon.rgba.chunks_exact(4).enumerate() {
+    for (i, pixel) in icon.rgba.as_chunks::<4>().0.iter().enumerate() {
         if pixel[3] >= 128 {
             let (x, y) = (i % 256, i / 256);
             for (edge, d) in inset.iter_mut().zip([x, y, 255 - x, 255 - y]) {
@@ -1093,7 +1093,7 @@ exec "$base/cellix" "$@"
         let start = Instant::now();
         loop {
             app.tabs[0].tick(&ctx);
-            let text = frame(app, &ctx, None).replace(' ', "").replace('\n', "");
+            let text = frame(app, &ctx, None).replace([' ', '\n'], "");
             if app.tabs[0].client.compass_state() == Some(shown)
                 && (!shown
                     || (text.contains("1projecttracked")
@@ -2437,4 +2437,24 @@ fn the_pointer_is_the_hand_over_what_desktop_draws_to_press() {
         &mut app,
         &["This window", "Dark", "Motion", "Check and install", "Done"],
     );
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn legacy_browser_cleanup_keeps_local_data_and_does_not_follow_links() {
+    #[cfg(target_os = "macos")]
+    crate::browser::migration::check_cleanup();
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn remote_profile_reloads_grants_history_and_session_cookies_and_shared_clear_revokes_them() {
+    #[cfg(target_os = "macos")]
+    crate::browser::remote::check_restore();
 }

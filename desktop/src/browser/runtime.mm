@@ -2,6 +2,7 @@
 // All operations except scheduling the message pump are on the AppKit thread.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import <WebKit/WKWebsiteDataStore.h>
 #include <crt_externs.h>
 #include <atomic>
 
@@ -23,9 +24,12 @@ IMP original;
 // Keep the NSApplication and delegate already installed by the windowing
 // library. Chromium's nested event loops need to know about sendEvent:.
 void InstallEventProtocol() {
-  Class parent = object_getClass(NSApp);
   if ([NSApp conformsToProtocol:@protocol(CefAppProtocol)]) return;
-  Class app = objc_allocateClassPair(parent, "CellixChromiumApplication", 0);
+  // AppKit may already be observing the application when a person first
+  // opens a tab. Changing its isa after KVO has installed its own subclass
+  // corrupts the observation info. Install the methods on the application's
+  // original class, so observers can come and go without losing the bridge.
+  Class app = [NSApp class];
   class_addProtocol(app, @protocol(CefAppProtocol));
   auto encoding = [](SEL selector) {
     return protocol_getMethodDescription(@protocol(CrAppControlProtocol), selector, YES, YES).types;
@@ -35,15 +39,13 @@ void InstallEventProtocol() {
   class_addMethod(app, @selector(setHandlingSendEvent:),
       imp_implementationWithBlock(^(id, BOOL value) { handling = value; }), encoding(@selector(setHandlingSendEvent:)));
   SEL send = @selector(sendEvent:);
-  Method method = class_getInstanceMethod(parent, send);
+  Method method = class_getInstanceMethod(app, send);
   original = method_getImplementation(method);
-  class_addMethod(app, send, imp_implementationWithBlock(^(id receiver, NSEvent *event) {
+  class_replaceMethod(app, send, imp_implementationWithBlock(^(id receiver, NSEvent *event) {
     CefScopedSendingEvent scope;
     cellix_page_user_event(event);
     reinterpret_cast<void(*)(id,SEL,NSEvent*)>(original)(receiver, @selector(sendEvent:), event);
   }), method_getTypeEncoding(method));
-  objc_registerClassPair(app);
-  object_setClass(NSApp, app);
 }
 
 void Pump() {
@@ -73,6 +75,9 @@ class App final : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> cmd) override {
     cmd->AppendSwitch("disable-background-networking");
     cmd->AppendSwitch("no-first-run");
+    cmd->AppendSwitch("disable-logging");
+    cmd->AppendSwitch("disable-breakpad");
+    cmd->AppendSwitch("disable-crash-reporter");
     // A workbench can sit for hours with a single page. Avoid a spare
     // renderer and Chromium's bundled background apps. User extensions
     // and their service workers still run in the chosen profile.
@@ -137,7 +142,9 @@ extern "C" bool cellix_chromium_start(const char *root, bool temporary) {
   // manager. An additional request context starts a second set of helpers.
   CefString(&settings.cache_path) = root;
   settings.persist_session_cookies = true;
-  CefString(&settings.log_file) = std::string(root) + "/chromium.log";
+  // The runtime and its logs are global, even for incognito contexts.
+  settings.log_severity = LOGSEVERITY_DISABLE;
+  CefString(&settings.log_file) = "/dev/null";
   settings.command_line_args_disabled = true;
   settings.external_message_pump = true;
   settings.windowless_rendering_enabled = true;
@@ -198,5 +205,40 @@ extern "C" bool cellix_chromium_check(const char *temporary) {
     check = nullptr;
     cellix_chromium_stop();
     return success;
+  }
+}
+
+// Only this app's named stores were used for SSH. The default local
+// WebKit store has no identifier. Load the framework only for migration.
+extern "C" void cellix_forget_webkit_profiles(const char *marker) {
+  @autoreleasepool {
+    NSString *file = [NSString stringWithUTF8String:marker];
+    void (^done)() = ^{
+      [[NSData data] writeToFile:file atomically:YES];
+    };
+    if (@available(macOS 14.0, *)) {
+      NSBundle *kit = [NSBundle bundleWithPath:@"/System/Library/Frameworks/WebKit.framework"];
+      if (![kit load]) return;
+      Class store = NSClassFromString(@"WKWebsiteDataStore");
+      if (!store) return;
+      [store fetchAllDataStoreIdentifiers:^(NSArray<NSUUID *> *ids) {
+        dispatch_group_t group = dispatch_group_create();
+        __block BOOL ok = YES;
+        for (NSUUID *key in ids) {
+          NSString *text = key.UUIDString;
+          if ([text characterAtIndex:14] != '4' || [text characterAtIndex:19] != '8') continue;
+          dispatch_group_enter(group);
+          [store removeDataStoreForIdentifier:key completionHandler:^(NSError *error) {
+            if (error) ok = NO;
+            dispatch_group_leave(group);
+          }];
+        }
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+          if (ok) done();
+        });
+      }];
+    } else {
+      done();
+    }
   }
 }

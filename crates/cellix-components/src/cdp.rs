@@ -2,6 +2,8 @@
 //! The caller owns consent and cancellation. Only this module decides which
 //! DevTools commands and expressions an operation can issue.
 mod document;
+mod grants;
+pub use grants::{Scope, SiteGrant};
 mod keyboard;
 pub use document::{Console, Context, Document, act, current};
 mod tree;

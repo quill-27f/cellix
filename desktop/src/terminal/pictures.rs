@@ -584,8 +584,10 @@ mod tests {
             );
             assert!(events.on);
         }
-        let mut events = PasteEvents::default();
-        events.on = true;
+        let mut events = PasteEvents {
+            on: true,
+            ..Default::default()
+        };
         events.filter(b"\x1b\x1b[?5522l");
         assert!(!events.on, "an escape right after an ESC is still read");
     }

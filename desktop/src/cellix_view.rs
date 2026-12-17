@@ -152,6 +152,46 @@ pub struct CellixView {
     pub(crate) browser: crate::browser::Browser,
 }
 
+#[cfg(target_os = "macos")]
+impl CellixView {
+    // Drop kills the SSH child. Do not lose the final cookie change in
+    // its queued stdin. Only wait when a private write actually needs an
+    // acknowledgement, and never wait indefinitely for a broken link.
+    fn finish_profile(&mut self) {
+        if !self.remote || self.link.as_ref().is_none_or(Link::closed) {
+            return;
+        }
+        self.browser.checkpoint(true);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if let Some(request) = self.browser.sync_profile(None)
+                && !self.send(&ClientMsg::Profile(request))
+            {
+                break;
+            }
+            if !self.browser.saving_profile() {
+                break;
+            }
+            let Some(link) = &mut self.link else { break };
+            if link.closed() {
+                break;
+            }
+            match link.recv() {
+                Some(ServerMsg::Profile(answer)) => self.browser.profile_reply(answer),
+                Some(_) => (),
+                None => std::thread::sleep(Duration::from_millis(4)),
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for CellixView {
+    fn drop(&mut self) {
+        self.finish_profile();
+    }
+}
+
 impl CellixView {
     pub fn new(theme: Option<String>, remote: bool) -> Self {
         Self {
@@ -195,7 +235,7 @@ impl CellixView {
         }
     }
 
-    fn native_browser(&self) -> bool {
+    pub(crate) fn native_browser(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
             !self.remote || self.browser.uses_ssh()
@@ -297,6 +337,8 @@ impl CellixView {
             .as_ref()
             .is_some_and(|l| l.generation() == generation)
         {
+            #[cfg(target_os = "macos")]
+            self.finish_profile();
             self.link = None;
             self.stale = true;
         }
@@ -355,6 +397,8 @@ impl CellixView {
         while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
             match msg {
                 ServerMsg::Welcome(welcome) => {
+                    #[cfg(target_os = "macos")]
+                    self.browser.bind_project(&welcome.folder);
                     // A replacement connection has a fresh view. Keep the
                     // person's decision about this window's page in effect.
                     #[cfg(target_os = "macos")]
@@ -362,6 +406,12 @@ impl CellixView {
                         self.send(&ClientMsg::Command(cellix_wire::WireCommand::BrowserTaken(
                             true,
                         )));
+                    }
+                    #[cfg(target_os = "macos")]
+                    if self.remote
+                        && let Some(load) = self.browser.load_profile(welcome.minor)
+                    {
+                        self.send(&ClientMsg::Profile(load));
                     }
                     self.welcome = Some(welcome.clone());
                     self.heard.push(Heard::Welcomed(welcome));
@@ -424,6 +474,14 @@ impl CellixView {
                     self.shortcut_actions = facts.shortcut_actions;
                     self.recording_shortcut = facts.recording_shortcut;
                 }
+                ServerMsg::Profile(reply) => {
+                    #[cfg(target_os = "macos")]
+                    if self.remote {
+                        self.browser.profile_reply(reply);
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = reply;
+                }
                 ServerMsg::Transfer(_) | ServerMsg::Workspace(_) | ServerMsg::Unknown => {}
             }
         }
@@ -449,6 +507,11 @@ impl CellixView {
         if self.link.as_ref().is_none_or(Link::closed) {
             self.browser.reset_actions();
         } else {
+            if self.remote
+                && let Some(request) = self.browser.sync_profile(Some(ctx))
+            {
+                self.send(&ClientMsg::Profile(request));
+            }
             for reply in self.browser.replies() {
                 self.send(&ClientMsg::Command(reply));
             }

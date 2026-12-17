@@ -71,7 +71,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
     };
     app.appearance(ctx);
     app.library.spaces.push("Development".into());
-    let entry = Bookmark {
+    let mut entry = Bookmark {
         name: "Orchard".into(),
         space: "Development".into(),
         directory: dir.display().to_string(),
@@ -79,6 +79,12 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         host: String::new(),
         keepalive: None,
     };
+    if scene.starts_with("browser-remote") {
+        // Use the isolated scene transport underneath a remote bookmark.
+        entry.kind = Kind::Ssh;
+        entry.host = "dev".into();
+        entry.directory = "~/dev/orchard".into();
+    }
     app.space = entry.space.clone();
     app.library.bookmarks.push(Bookmark {
         directory: "~/dev/orchard".into(),
@@ -324,6 +330,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "browser-find-light"
         | "browser-approval"
         | "browser-approval-light"
+        | "browser-project-approval"
+        | "browser-project-approval-light"
+        | "browser-remote"
+        | "browser-remote-light"
         | "browser-inspect"
         | "browser-elements"
         | "browser-network"
@@ -507,6 +517,10 @@ if __name__ == "__main__":
                     | "browser-find-light"
                     | "browser-approval"
                     | "browser-approval-light"
+                    | "browser-project-approval"
+                    | "browser-project-approval-light"
+                    | "browser-remote"
+                    | "browser-remote-light"
                     | "browser-inspect"
                     | "browser-elements"
                     | "browser-network"
@@ -514,10 +528,12 @@ if __name__ == "__main__":
                 let view = client.visual_view().expect("direct connection");
                 view.browser
                     .request("https://docs.example/growing".into(), None);
-                view.browser.request(
-                    "https://orchard.example/harvest".into(),
-                    Some("Claude Code".into()),
-                );
+                let url = if scene.starts_with("browser-project-") {
+                    "http://localhost:5173/harvest"
+                } else {
+                    "https://orchard.example/harvest"
+                };
+                view.browser.request(url.into(), Some("Claude Code".into()));
                 view.browser.sample(scene);
             }
             if conversation {

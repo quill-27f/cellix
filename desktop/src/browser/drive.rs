@@ -1,6 +1,7 @@
 //! Site consent lives in the same window and profile as the page. A task
 //! never follows a change of tab, connection or document.
 use super::{Browser, State, controls::*, mac};
+use cellix_components::cdp::{Scope, SiteGrant};
 use cellix_wire::{
     WireCommand,
     browser::{Action, Task, Verb, site},
@@ -67,26 +68,73 @@ fn profile_dir(profile: &str) -> Option<std::path::PathBuf> {
     Some(base.join(format!("{:x}", Sha256::digest(profile.as_bytes()))))
 }
 
-fn grant(profile: &str, origin: &str) -> Option<std::path::PathBuf> {
-    Some(profile_dir(profile)?.join(format!("{:x}", Sha256::digest(origin.as_bytes()))))
-}
-
 impl Browser {
+    pub(crate) fn bind_project(&mut self, folder: &str) {
+        let project = if folder.contains(char::REPLACEMENT_CHARACTER) {
+            ""
+        } else {
+            folder
+        };
+        if self.project != std::path::Path::new(project) {
+            if !self.project.as_os_str().is_empty() {
+                self.reset_actions();
+                for page in self.others.iter_mut().chain([&mut self.page]) {
+                    page.once = None;
+                }
+            }
+            self.project = project.into();
+        }
+    }
+
+    fn grant(&self, origin: &str) -> SiteGrant {
+        let dir = if self.remote.is_some() {
+            Some(std::path::PathBuf::new())
+        } else {
+            profile_dir(&self.profile)
+        };
+        SiteGrant::new(dir.as_deref(), &self.project, origin)
+    }
+
     #[cfg(feature = "visual")]
     pub(crate) fn fixture(&self, port: u16) {
-        let path = grant(&self.profile, &format!("http://127.0.0.1:{port}")).unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::File::create_new(path).unwrap();
+        self.save_grant(&format!("http://127.0.0.1:{port}"), Scope::Profile)
+            .unwrap();
     }
 
     fn permitted(&self, origin: &str) -> bool {
-        grant(&self.profile, origin).is_some_and(|p| p.is_file())
+        let grant = self.grant(origin);
+        match &self.remote {
+            Some(profile) => profile.allowed(&grant),
+            None => grant.allowed(),
+        }
+    }
+
+    fn save_grant(&self, origin: &str, scope: Scope) -> Result<(), String> {
+        let grant = self.grant(origin);
+        match &self.remote {
+            Some(profile) => profile.grant(&grant, scope),
+            None => grant.save(scope),
+        }
+    }
+
+    pub(super) fn recheck_approval(&mut self) {
+        if let Some(p) = &self.pending
+            && p.stage == Stage::Ask
+            && self.permitted(&p.origin)
+        {
+            self.pending.as_mut().unwrap().stage = Stage::Ready;
+        }
     }
 
     pub(super) fn forget_grants(&mut self) {
         self.interrupt("Browser permissions were reset");
         for page in self.others.iter_mut().chain([&mut self.page]) {
             page.once = None;
+        }
+        if let Some(profile) = &self.remote {
+            profile.forget();
+            self.note = "Site approvals cleared".into();
+            return;
         }
         let ok = profile_dir(&self.profile).is_some_and(|dir| match std::fs::remove_dir_all(dir) {
             Ok(()) => true,
@@ -261,20 +309,16 @@ impl Browser {
         self.pending.as_ref().is_some_and(|p| p.stage == Stage::Ask)
     }
 
-    fn allow(&mut self, always: bool) {
-        let Some(p) = &mut self.pending else { return };
-        if always {
-            let saved = grant(&self.profile, &p.origin).is_some_and(|path| {
-                path.parent()
-                    .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-                    && std::fs::File::create_new(&path).is_ok()
-            });
-            if !saved && !grant(&self.profile, &p.origin).is_some_and(|path| path.is_file()) {
-                self.interrupt("Could not save site permission");
-                return;
-            }
+    fn allow(&mut self, scope: Option<Scope>) {
+        let Some(p) = &self.pending else { return };
+        if let Some(choice) = scope
+            && self.save_grant(&p.origin, choice).is_err()
+        {
+            self.interrupt("Could not save site permission");
+            return;
         }
-        p.once = !always;
+        let p = self.pending.as_mut().unwrap();
+        p.once = scope.is_none();
         p.stage = Stage::Ready;
     }
 
@@ -282,6 +326,7 @@ impl Browser {
         let Some(p) = self.pending.as_ref() else {
             return;
         };
+        let project = self.grant(&p.origin).project_available();
         let card = area.shrink2(vec2(18., 18.));
         let mut ui = ui.new_child(
             egui::UiBuilder::new()
@@ -297,9 +342,24 @@ impl Browser {
             "{} · The agent can read and interact with this page. Only you should sign in.",
             p.task.action.verb.description()
         ));
-        ui.label(egui::RichText::new("“Allow once” lasts until the page changes. “Always allow” lets agents use this site on this machine until you reset access.").color(dim(&ui)));
+        let scope = if project {
+            "“Allow once” lasts until the page changes. Project access saves this site and port for this workspace until reset. “Always allow” covers this site across workspaces on this machine."
+        } else {
+            "“Allow once” lasts until the page changes. “Always allow” lets agents use this site on this machine until you reset access."
+        };
+        ui.label(egui::RichText::new(scope).color(dim(&ui)));
         ui.add_space(8.);
-        let enabled = ui.min_rect().bottom() + 36. < card.bottom();
+        let height = if project { 68. } else { 36. };
+        let enabled = ui.min_rect().bottom() + height < card.bottom();
+        let always = |ui: &mut Ui, browser: &mut Browser| {
+            if ui
+                .button("Always allow")
+                .on_hover_text("Reset approvals from Browser options")
+                .clicked()
+            {
+                browser.allow(Some(Scope::Profile));
+            }
+        };
         ui.add_enabled_ui(enabled, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Don’t allow").clicked() {
@@ -310,16 +370,24 @@ impl Browser {
                     .on_hover_text("Until this document changes")
                     .clicked()
                 {
-                    self.allow(false);
+                    self.allow(None);
                 }
-                if ui
-                    .button("Always allow")
-                    .on_hover_text("Reset approvals from Browser options")
-                    .clicked()
-                {
-                    self.allow(true);
+                if !project {
+                    always(ui, self);
                 }
             });
+            if project {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Allow for this project")
+                        .on_hover_text("This site and port only, in this workspace")
+                        .clicked()
+                    {
+                        self.allow(Some(Scope::Project));
+                    }
+                    always(ui, self);
+                });
+            }
         });
     }
 
@@ -507,6 +575,21 @@ pub(crate) fn check_approvals() {
         }]
     ));
     assert!(b.start(task(4, url)).is_none());
+    assert!(b.asking());
+    b.interrupt("cancel");
+    b.bind_project("/first");
+    assert!(b.start(task(8, url)).is_none());
+    click(&mut b, "Allow for this project");
+    assert!(!b.asking());
+    let mut again = profile();
+    again.bind_project("/first");
+    assert!(again.start(task(9, url)).is_none());
+    assert!(!again.asking());
+    again.bind_project("/second");
+    assert!(again.start(task(10, url)).is_none());
+    assert!(again.asking());
+    b.bind_project("/second");
+    assert!(b.start(task(11, url)).is_none());
     assert!(b.asking());
     click(&mut b, "Always allow");
     assert!(!b.asking());

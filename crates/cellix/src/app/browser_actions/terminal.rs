@@ -3,8 +3,8 @@
 use super::{App, Task, answer};
 use crate::app::{Choice, Confirm};
 use crate::dock::Front;
+use cellix_components::cdp::{Scope, SiteGrant};
 use cellix_wire::browser::{Verb, site};
-use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -20,6 +20,7 @@ pub(crate) enum Decision {
     Deny,
     Once,
     Always,
+    Project,
     Resume,
     Reset,
 }
@@ -51,7 +52,7 @@ impl Drop for Job {
 use cellix_components::cdp::Document;
 
 enum Notice {
-    Ask(String, Sender<Decision>),
+    Ask(String, bool, Sender<Decision>),
     Driving(String),
     Done(Result<String, String>, Vec<Document>),
 }
@@ -62,6 +63,7 @@ struct Work {
     program: PathBuf,
     socket: PathBuf,
     grants: Option<PathBuf>,
+    project: PathBuf,
     once: Vec<Document>,
     task: Task,
     events: crate::wake::Sender<Notice>,
@@ -89,11 +91,8 @@ impl Work {
 
     fn approve(&self, origin: &str, doc: Option<&Document>) -> Result<bool, String> {
         self.check()?;
-        let grant = self
-            .grants
-            .as_ref()
-            .map(|d| d.join(format!("{:x}", Sha256::digest(origin.as_bytes()))));
-        if grant.as_ref().is_some_and(|p| p.is_file()) {
+        let grant = SiteGrant::new(self.grants.as_deref(), &self.project, origin);
+        if grant.allowed() {
             return Ok(false);
         }
         if doc.is_some_and(|d| self.once.contains(d)) {
@@ -106,7 +105,7 @@ impl Work {
             self.task.action.verb.description().to_ascii_lowercase()
         );
         self.events
-            .send(Notice::Ask(reason, choice))
+            .send(Notice::Ask(reason, grant.project_available(), choice))
             .map_err(|_| "Browser closed")?;
         let decision = reply
             .recv_timeout(self.deadline.saturating_duration_since(Instant::now()))
@@ -114,13 +113,13 @@ impl Work {
         self.check()?;
         match decision {
             Decision::Once => Ok(true),
-            Decision::Always => {
-                let path = grant.ok_or("Cannot store browser permissions here")?;
-                let parent = path.parent().ok_or("Missing permissions folder")?;
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                if !path.is_file() {
-                    std::fs::File::create_new(path).map_err(|e| e.to_string())?;
-                }
+            Decision::Project | Decision::Always => {
+                let scope = if matches!(decision, Decision::Project) {
+                    Scope::Project
+                } else {
+                    Scope::Profile
+                };
+                grant.save(scope)?;
                 Ok(false)
             }
             _ => Err("The person declined site access. Do not retry".into()),
@@ -209,6 +208,7 @@ impl App {
             socket,
             program,
             grants: grants(),
+            project: self.workspace.root().to_path_buf(),
             once: self.terminal_driver.once.clone(),
             cancelled: cancelled.clone(),
         };
@@ -335,11 +335,11 @@ impl App {
             }
         };
         match notice {
-            Notice::Ask(detail, sender) => {
+            Notice::Ask(detail, project, sender) => {
                 if self.asking.is_some() {
                     let _ = sender.send(Decision::Deny);
                 } else {
-                    let question = Confirm {
+                    let mut question = Confirm {
                         title: "Allow browser access?".into(),
                         detail,
                         buttons: vec![
@@ -349,6 +349,15 @@ impl App {
                         ],
                         selected: 1,
                     };
+                    if project {
+                        question.buttons.insert(
+                            2,
+                            ("Allow for this project", Choice::Browser(Decision::Project)),
+                        );
+                        question.detail.push_str(
+                            " Project access saves this site and port for this workspace until reset.",
+                        );
+                    }
                     // Never ask for a decision on a cut-off origin.
                     if self.confirm_area(&question).h > self.view.size.1 || self.view.size.0 < 44 {
                         let _ = sender.send(Decision::Deny);

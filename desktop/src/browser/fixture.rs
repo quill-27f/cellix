@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn cellix_page_test_place(tab: *mut c_void);
     fn cellix_page_test_pump();
+    fn cellix_page_test_observation(start: bool) -> bool;
     fn cellix_extensions_test(path: *const std::ffi::c_char) -> bool;
     fn cellix_extensions_done() -> bool;
     fn cellix_extensions_close();
@@ -69,6 +70,73 @@ fn action(web: &Web, url: &str, verb: Verb) -> Result<String, String> {
 fn run(web: &Web, args: &[String]) {
     let url = &args[0];
     let expected = &args[1];
+    if expected == "sentinel" {
+        web.act("go", url);
+        until(web, "local cookie", |s| {
+            s.title == "Local profile" && !s.busy
+        });
+        return;
+    }
+    if expected.starts_with("private-") {
+        let endpoint = url::Url::parse(url).unwrap();
+        web.act(
+            "ports",
+            &format!(
+                "{}:{}",
+                endpoint.host_str().unwrap(),
+                endpoint.port().unwrap()
+            ),
+        );
+        web.act("go", url);
+        let returning = expected == "private-returning";
+        let title = if returning { "Signed in" } else { "Sign in" };
+        until(web, "private sign-in", |s| s.title == title && !s.busy);
+        let shot = action(web, url, Verb::Screenshot).unwrap();
+        assert!(shot.len() > 200);
+        if returning {
+            use cellix_wire::profile::Request;
+            web.act("test-download", "");
+            web.act("go", &format!("{url}/file"));
+            let mut file = vec![];
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                // SAFETY: the live fixture owns the AppKit thread.
+                unsafe { cellix_page_test_pump() }
+                assert!(
+                    Instant::now() < deadline,
+                    "no remote download: {}",
+                    web.read().download
+                );
+                match web.transfer() {
+                    Some(Request::Begin { name }) => assert_eq!(name, "apricot.txt"),
+                    Some(Request::Chunk(data)) => file.extend(data),
+                    Some(Request::Finish) => break,
+                    Some(_) => panic!("remote download cancelled"),
+                    None => continue,
+                }
+                web.act("download-next", "");
+            }
+            assert!(file == b"ripe-apricot-Z830".repeat(20000));
+            web.act("download-finish", "Complete");
+        }
+        let cookies = web.cookies(true).expect("off-the-record cookies");
+        assert!(
+            cookies
+                .cookies
+                .iter()
+                .any(|cookie| cookie["name"] == "session"
+                    && cookie["httpOnly"] == true
+                    && cookie["session"] == true)
+        );
+        // A pipe to the fixture owns the remote end. No test snapshot or
+        // cookie file ever lands in the browser's data directory.
+        assert!(
+            cookies.storage.is_some(),
+            "private site storage not captured"
+        );
+        println!("{}", serde_json::to_string(&cookies).unwrap());
+        return;
+    }
     if expected == "isolation" {
         let port = url::Url::parse(url).unwrap().port().unwrap();
         web.act("ports", &format!("127.0.0.1:{port}"));
@@ -297,12 +365,29 @@ fn run(web: &Web, args: &[String]) {
 
 pub(crate) fn check(args: &[String]) {
     let root = CString::new(args[0].as_str()).unwrap();
-    let profile = if matches!(args[2].as_str(), "ports" | "isolation") {
-        "77276fac-53e7-4aae-a8bf-80ace4baca21"
-    } else {
-        ""
-    };
+    let profile =
+        if args[2].starts_with("private-") || matches!(args[2].as_str(), "ports" | "isolation") {
+            "77276fac-53e7-4aae-a8bf-80ace4baca21"
+        } else {
+            ""
+        };
+    let observed = args[2].starts_with("private-");
+    // SAFETY: this is the AppKit thread and both calls bracket the first
+    // Chromium initialization in a fresh test application.
+    if observed {
+        assert!(unsafe { cellix_page_test_observation(true) });
+    }
     let page = Web::test(&root, profile);
+    if observed {
+        // SAFETY: balances the observer registered above.
+        assert!(unsafe { cellix_page_test_observation(false) });
+    }
+    if args[2] == "private-returning" {
+        let data = std::io::read_to_string(std::io::stdin()).unwrap();
+        page.act("restore", &data);
+        let sample: super::mac::Sample = serde_json::from_str(&data).expect("fixture snapshot");
+        page.seed(&args[1], &sample.storage.unwrap().data);
+    }
     // SAFETY: the page and the test window live through all callbacks.
     unsafe {
         cellix_page_test_place(page.handle());

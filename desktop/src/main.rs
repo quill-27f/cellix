@@ -68,6 +68,8 @@ fn main() -> eframe::Result {
         browser::fixture::check(&std::env::args().skip(2).collect::<Vec<_>>());
         return Ok(());
     }
+    #[cfg(all(target_os = "macos", not(any(test, feature = "visual"))))]
+    browser::migration::migrate();
     recovery::warm_shell_path();
     let options = eframe::NativeOptions {
         clipboard_shortcuts: false,

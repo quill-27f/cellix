@@ -9905,10 +9905,29 @@ impl App {
         }
     }
 
+    // Keep both persistent permissions together, including at the narrowest
+    // supported approval width. Other confirmation layouts stay unchanged.
+    fn project_choice_row(confirm: &Confirm) -> u16 {
+        #[cfg(unix)]
+        if matches!(
+            confirm.buttons.get(2),
+            Some((
+                _,
+                Choice::Browser(browser_actions::terminal::Decision::Project)
+            ))
+        ) {
+            return 2;
+        }
+        let _ = confirm;
+        0
+    }
+
     fn confirm_area(&self, confirm: &Confirm) -> Rect {
         let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let width = CONFIRM_WIDTH.min(screen.w);
-        let height = self.confirm_button_row(confirm) + self.dialog_foot();
+        let height = self.confirm_button_row(confirm)
+            + Self::project_choice_row(confirm)
+            + self.dialog_foot();
         let y = (screen.h / 3).min(screen.h.saturating_sub(height));
         Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
     }
@@ -9971,17 +9990,24 @@ impl App {
         self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
-    /// Each button as (cells, x), laid out from the right edge.
-    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(String, u16)> {
+    /// Each button as (cells, x, y), laid out from the right edge.
+    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(String, u16, u16)> {
         let area = self.confirm_area(confirm);
         let mut x = area.right().saturating_sub(2);
         let mut placed = Vec::new();
+        let y = area.y + self.confirm_button_row(confirm);
+        let mut extra = Self::project_choice_row(confirm);
         for (label, _) in confirm.buttons.iter().rev() {
             // The same room in each, which only a measured width gives proportional text.
             let cells = measures::button_cells(label, &*self.view.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x));
-            x = x.saturating_sub(BUTTON_GAP);
+            placed.push((cells, x, y + extra));
+            if extra > 0 && placed.len() == 2 {
+                x = area.right().saturating_sub(2);
+                extra = 0;
+            } else {
+                x = x.saturating_sub(BUTTON_GAP);
+            }
         }
         placed.reverse();
         placed
@@ -10027,8 +10053,8 @@ impl App {
         }
         grid.lift_since(words, lift);
         let buttons = grid.painted_so_far();
-        let y = area.y + self.confirm_button_row(confirm);
-        for (i, (cells, x)) in self.confirm_buttons(confirm).iter().enumerate() {
+        for (i, (cells, x, y)) in self.confirm_buttons(confirm).iter().enumerate() {
+            let y = *y;
             let on = i == confirm.selected;
             let width = cells.chars().count() as u16;
             let hovered = self.over_raised_button((*x, y), width, raise);
@@ -22039,7 +22065,6 @@ impl App {
     /// A press on the question about the workspace: a button answers it, anywhere else
     /// leaves it up.
     fn confirm_click(&mut self, confirm: Confirm, mouse: MouseEvent) {
-        let y = self.confirm_area(&confirm).y + self.confirm_button_row(&confirm);
         let spots = self.confirm_buttons(&confirm);
         let width = |cells: &String| cells.chars().count() as u16;
         // Where it's painted, raised in its row.
@@ -22048,7 +22073,7 @@ impl App {
         let at = (x, fine + raise);
         let on = spots
             .iter()
-            .position(|(c, x)| on_large_button((*x, y), width(c), at));
+            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at));
         match on {
             Some(index) => self.choose(confirm.buttons[index].1.clone()),
             None => self.asking = Some(confirm),
