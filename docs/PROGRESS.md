@@ -4896,3 +4896,9 @@ given out, which Doing then lists one after the other.
 - On Linux, Desktop saw a bridge exit with status 78 and no reason. Its stderr reader was still running when the view consumed the exit. A forced-order check reproduced that without relying on scheduler timing.
 - Wait for the reader to release the diagnostic buffer before publishing the exit. Desktop keeps drawing and polling. A grandchild holding the pipe open still cannot extend the existing two-second deadline.
 - The regression releases the last line after stdout closes and the child has been reaped. It checks both the reason and the inherited-pipe deadline. Next is reusing signed release bundles.
+
+## 2026-12-17 · Reuse the same signed Mac app for a repeat package (0.39.0)
+
+- The development browser already runs its five signed helpers from a stable SDK path. The release script stripped and signed fresh copies for every packaging attempt. Keep the signed app under the release target, keyed by its inputs and protected by a per-build lock.
+- Repeat deep strict signature verification on every invocation, and give the native browser check a fresh temporary home. A failed signature invalidates the completion marker. Changes to the GUI, version and helper all select new builds.
+- The offline proof checks reuse, invalidation and separate homes. Two packages each from the existing optimized Apple Silicon and Intel builds kept the identities and modification times of all ten executables, with deep strict verification each time. The native Apple Silicon renderer opened on both runs. Next is the extension toolbar.
