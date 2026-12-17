@@ -4870,3 +4870,8 @@ given out, which Doing then lists one after the other.
 
 - A terminal's first open waited on a slow server with a blank screen, which reads as a hang. After 1 s it now writes "Starting the workspace server…" on the empty screen, and clears it as the workspace draws. A PTY test slows the start to 4 s, sees the line, then sees the workspace with the line gone.
 - Another verify failed in a test that starts a broker itself and gave it 10 s (`a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input`), with no Rust change in that run. `cargo build` and `cargo test` build two different `target/debug/cellix` (282,936,376 and 283,066,424 bytes), and each swaps its own in, so the binary a test runs has just changed. Whether macOS checks a binary it has seen before again isn't confirmed. Tests that start a broker now wait for it as a client waits for a server it started, through one helper. The PTY tests that start one already used the suite's long wait.
+
+## 2026-12-17 · Wait for an agent's host that is still starting (#116, 0.39.0)
+
+- The upgrade test then failed later, and 1 run in 3 alone: "could not start sh …: No such file or directory". A broker gave a new agent's host 5 s to open its socket, then returned the missing socket's error. That's the server's cold-start flaw in session hosts, and an agent started after an update on a busy machine failed with a misleading word.
+- The host is now waited for while its process runs, through `apart::start_watched` as a server is, up to the same 60 s. One that ends without its socket fails at once with "the session's host ended as it started". The test starts hosts through wrapper scripts, one that sleeps 7 s first and one that exits at once; with a 5 s bound the slow one failed.
