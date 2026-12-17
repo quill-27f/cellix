@@ -13848,5 +13848,19 @@
     "test": "a_restarted_ssh_server_is_followed_without_its_old_identity",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "palette-restart-server",
+    "milestone": 17,
+    "title": "Server: Restart Workspace Server in the palette replaces the server, and the window follows it",
+    "test": "pty_the_palette_restarts_the_workspace_server_and_the_window_follows",
+    "passes": true
+  },
+  {
+    "id": "server-restart-hung",
+    "milestone": 17,
+    "title": "cellix server restart ends a server that won't step down, and its agents run on",
+    "test": "server_restart_ends_a_hung_server_and_the_agent_runs_on",
+    "passes": true
   }
 ]

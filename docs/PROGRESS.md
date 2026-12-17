@@ -4980,3 +4980,9 @@ given out, which Doing then lists one after the other.
 
 - The Open in Desktop test copied the entire debug application to a new executable path in each disposable home. Link the tested GUI and CLI into one stable directory under target for both launches. Keep the links for identical bytes even when Cargo replaces the build outputs. Each run still gets its own home, browser data, project and close signal.
 - Two full browser runs opened the original page. Both files matched the built binaries byte for byte and retained their device and inode across runs. This checks path reuse. The effect on syspolicyd is unmeasured. Next are per-machine extension permissions.
+
+## 2026-12-17 · Restart from the palette, and a hung server (#116, 0.39.0)
+
+- "Server: Restart Workspace Server" in the palette starts `cellix server restart` for the folder apart from its server, so it outlives the server it replaces; the window follows to the new one. A PTY test runs it and types into the file after.
+- `cellix server restart` ends a server that hasn't gone 10 s after it was asked to step down, as a hung one doesn't: SIGTERM, then SIGKILL. Its agents run on in their own hosts; what it hadn't written is lost, and the command says so. A test server set to hang when asked (`CELLIX_SERVER_HANG_FOR_TEST`) is replaced, and its agent runs on.
+- `cellix server ls` and `restart` give each server 2 s to answer their look, not the 250 ms Desktop's frequent look gives: on a busy machine a live server was missing from the list. Desktop's Restart action, its own commit, is next.

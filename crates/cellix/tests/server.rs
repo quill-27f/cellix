@@ -1029,3 +1029,30 @@ fn server_restart_all_restarts_each_folders_server() {
         assert_eq!(client.detach(), 0);
     }
 }
+
+/// `cellix server restart` on a server that's hung: asked to step down, it answers nothing and
+/// doesn't go, so it's ended and replaced, and the agent it ran goes on (#116).
+#[test]
+fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let hang = [("CELLIX_SERVER_HANG_FOR_TEST", "1")];
+    let mut client = Client::attach(&place, &[], &hang, cellix_wire::MAJOR);
+    let helper = start_helper(&mut client, &place, "helper");
+    let before = server_ls(&place)[0]["pid"].as_u64().unwrap();
+    let restarted = server(&place, &["restart", &folder.display().to_string()]);
+    let said = String::from_utf8_lossy(&restarted.stdout).to_string();
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert!(said.contains("didn't answer"), "{said}");
+    assert!(!alive(before as u32), "the hung server was ended");
+    assert!(alive(helper), "the agent ran on");
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    wait_until("the new server was never listed", || {
+        server_ls(&place)
+            .first()
+            .and_then(|s| s["pid"].as_u64())
+            .is_some_and(|p| p != before)
+    });
+    assert_eq!(again.detach(), 0);
+}

@@ -677,6 +677,12 @@ impl Core {
                 return;
             }
             ClientMsg::Shutdown { keep_sessions } => {
+                // A test's hung server: it answers nothing more, and doesn't go.
+                if std::env::var_os("CELLIX_SERVER_HANG_FOR_TEST").is_some() {
+                    loop {
+                        std::thread::sleep(Duration::from_secs(3600));
+                    }
+                }
                 let reason = if keep_sessions {
                     ByeReason::Upgrading
                 } else {

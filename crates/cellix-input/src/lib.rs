@@ -277,6 +277,9 @@ pub enum Command {
     CloseDock,
     /// Shows the side pane with what it showed last, or puts it away.
     TogglePanel,
+    /// Starts the workspace's server again from the Cellix installed now, keeping unsaved
+    /// edits and running agents: its windows follow it.
+    RestartServer,
     /// Shows the document's headings in the sidebar.
     ShowOutline,
     /// Shows what's changed, to stage and commit, in the sidebar.

@@ -416,6 +416,12 @@ pub fn activity(project: &Path) -> Activity {
 /// Open flags, stopped jobs and orphaned terminals cannot prove a broker identity.
 #[cfg(unix)]
 pub fn desktop_sessions() -> std::io::Result<Vec<(String, String)>> {
+    sessions_answering(std::time::Duration::from_millis(250))
+}
+
+/// `desktop_sessions`, giving each server `wait` to answer.
+#[cfg(unix)]
+pub fn sessions_answering(wait: std::time::Duration) -> std::io::Result<Vec<(String, String)>> {
     let base = sessions_base();
     match base.symlink_metadata() {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -446,7 +452,7 @@ pub fn desktop_sessions() -> std::io::Result<Vec<(String, String)>> {
             && project
                 .canonicalize()
                 .is_ok_and(|p| p.as_os_str() == project.as_os_str())
-            && let Some(runtime) = cellix_agent::route::running_runtime(project)
+            && let Some(runtime) = cellix_agent::route::running_runtime_within(project, wait)
         {
             found.push((path, runtime));
         }
