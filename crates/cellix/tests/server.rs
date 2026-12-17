@@ -127,11 +127,22 @@ fn hello(size: (u16, u16), major: u16) -> ClientMsg {
 
 impl Client {
     fn attach(place: &Place, args: &[&str], env: &[(&str, &str)], major: u16) -> Self {
+        Self::attach_in(place, &place.root, args, env, major)
+    }
+
+    /// Attached to `folder`'s server, with `place`'s home: another workspace on the machine.
+    fn attach_in(
+        place: &Place,
+        folder: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        major: u16,
+    ) -> Self {
         let mut command = place.cellix();
         command
             .args(["attach", "--stdio"])
             .args(args)
-            .arg(&place.root)
+            .arg(folder)
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -188,7 +199,11 @@ impl Client {
         match msg {
             ServerMsg::Frame(frame) => {
                 let seq = self.grid.apply(frame, &self.bitmaps).unwrap();
-                self.send(&ClientMsg::Ack { seq });
+                // A server that's ending sends its last frames with its goodbye, and the bridge
+                // may be gone by the time they're acknowledged.
+                let ack = ClientMsg::Ack { seq };
+                let _ = cellix_wire::write(&mut self.input, &ack, false)
+                    .and_then(|_| self.input.flush());
             }
             ServerMsg::Bitmap(head) => self.bitmaps.take(head).unwrap(),
             ServerMsg::ForgetBitmaps(ids) => self.bitmaps.forget(&ids),
@@ -788,4 +803,229 @@ fn a_server_that_ends_as_it_starts_fails_the_client_at_once() {
         "failed in {took:?}, not at once: {said}"
     );
     assert!(said.contains("ended as it started"), "{said}");
+}
+
+/// Starts an agent stand-in named `name` in the folder's side pane, as `cellix agent run`
+/// does, allowing it in `client`'s window as a person does, and gives its process.
+fn start_helper(client: &mut Client, place: &Place, name: &str) -> u32 {
+    // Asked before the workspace has drawn for this window, the request finds no window to ask
+    // in: wait for it first.
+    client.wait_for("notes.txt");
+    let starting = place
+        .cellix()
+        .args([
+            "agent",
+            "run",
+            "--name",
+            name,
+            "sh",
+            "-c",
+            r#"echo "helper-ready-$$"
+while IFS= read -r line; do echo "answered-$$-$line"; done"#,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    client.wait_for("[Allow]");
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once("[Allow]")?;
+            Some((before.chars().count() as f32 + 3.5, y as f32 + 0.5))
+        })
+        .unwrap();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+    let started = starting.wait_with_output().unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let read = || {
+        let out = place
+            .cellix()
+            .args(["agent", "read", name])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    wait_until("the helper never started", || {
+        read().contains("helper-ready")
+    });
+    read()
+        .split_once("helper-ready-")
+        .unwrap()
+        .1
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: kill with signal 0 only asks whether the process is there.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+/// `cellix server ls --json`, as a script reads it.
+fn server_ls(place: &Place) -> Vec<serde_json::Value> {
+    let out = place
+        .cellix()
+        .args(["server", "ls", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn server(place: &Place, args: &[&str]) -> std::process::Output {
+    place
+        .cellix()
+        .arg("server")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// `cellix server ls` lists the folder's server with its version, process, windows, agent and
+/// memory, and `cellix server restart` starts it again from the installed Cellix (#116): the
+/// unsaved edit is there after, the agent is the same process, and the server a new one.
+#[test]
+fn server_restart_keeps_unsaved_edits_and_the_agent_running() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    type_into_notes(&mut client, &place, "kept");
+    let helper = start_helper(&mut client, &place, "helper");
+    let listed = server_ls(&place);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let first = &listed[0];
+    assert_eq!(first["folder"], folder.display().to_string(), "{first}");
+    assert_eq!(first["version"], env!("CARGO_PKG_VERSION"), "{first}");
+    assert_eq!(first["running"], serde_json::json!(["helper"]), "{first}");
+    assert!(first["windows"].as_u64().unwrap() >= 1, "{first}");
+    assert!(first["memory_kb"].as_u64().unwrap() > 0, "{first}");
+    let before = first["pid"].as_u64().unwrap();
+    let table = server(&place, &["ls"]);
+    let table = String::from_utf8_lossy(&table.stdout).to_string();
+    assert!(
+        table.contains("FOLDER") && table.contains("helper"),
+        "{table}"
+    );
+
+    let restarted = server(&place, &["restart", &folder.display().to_string()]);
+    let said = String::from_utf8_lossy(&restarted.stdout).to_string();
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert!(said.contains("Restarted"), "{said}");
+    client.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    assert_eq!(client.detach(), 0);
+    // A window comes back to the new server, and finds the edit it left.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let path = place.root.join("notes.txt").display().to_string();
+    again.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    again.wait_for("keptone");
+    let after = server_ls(&place);
+    assert_ne!(after[0]["pid"].as_u64().unwrap(), before, "a new server");
+    assert_eq!(after[0]["running"], serde_json::json!(["helper"]));
+    assert!(alive(helper), "the agent ran on through the restart");
+    assert_eq!(again.detach(), 0);
+}
+
+/// `cellix server stop` asks while an agent runs, and with nobody to ask, refuses with its
+/// own exit code and says how; with --yes it ends the server and the agent (#116).
+#[test]
+fn server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root)
+        .unwrap()
+        .display()
+        .to_string();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let helper = start_helper(&mut client, &place, "helper");
+    let refused = server(&place, &["stop", &folder]);
+    let said = String::from_utf8_lossy(&refused.stderr).to_string();
+    assert_eq!(refused.status.code(), Some(4), "{said}");
+    assert!(said.contains("helper") && said.contains("--yes"), "{said}");
+    assert_eq!(server_ls(&place).len(), 1, "still running");
+    assert!(alive(helper));
+
+    let stopped = server(&place, &["stop", &folder, "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    client.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Shutdown
+            }
+        )
+    });
+    wait_until("the agent ran on after stop", || !alive(helper));
+    wait_until("the server stayed listed", || server_ls(&place).is_empty());
+    let none = server(&place, &["stop", &folder]);
+    assert_eq!(none.status.code(), Some(3), "{none:?}");
+}
+
+/// `cellix server restart --all` restarts every folder's server on the machine (#116).
+#[test]
+fn server_restart_all_restarts_each_folders_server() {
+    let place = Place::new();
+    let other = place.root.parent().unwrap().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("notes.txt"), "two\n").unwrap();
+    let mut first = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let mut second = Client::attach_in(&place, &other, &[], &[], cellix_wire::MAJOR);
+    first.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    second.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pids = |listed: &[serde_json::Value]| {
+        let mut pids: Vec<u64> = listed.iter().map(|s| s["pid"].as_u64().unwrap()).collect();
+        pids.sort_unstable();
+        pids
+    };
+    let before = server_ls(&place);
+    assert_eq!(before.len(), 2, "{before:?}");
+    let restarted = server(&place, &["restart", "--all"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    let said = String::from_utf8_lossy(&restarted.stdout)
+        .matches("Restarted")
+        .count();
+    assert_eq!(said, 2, "{restarted:?}");
+    for client in [&mut first, &mut second] {
+        client.wait_heard(|m| {
+            matches!(
+                m,
+                ServerMsg::Bye {
+                    reason: cellix_wire::ByeReason::Upgrading
+                }
+            )
+        });
+    }
+    // Each comes back as a window reconnects.
+    let again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let again_other = Client::attach_in(&place, &other, &[], &[], cellix_wire::MAJOR);
+    let after = server_ls(&place);
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert!(
+        pids(&after).iter().all(|p| !pids(&before).contains(p)),
+        "{before:?} {after:?}"
+    );
+    for client in [first, second, again, again_other] {
+        assert_eq!(client.detach(), 0);
+    }
 }

@@ -915,6 +915,20 @@ impl Recovery {
         }
     }
 
+    /// The server stepped down for another, as `cellix server restart` or an update asks: its
+    /// successor is a new server, joined at once without the old identity, which it hasn't.
+    pub(super) fn follow_restart(&mut self, generation: u64) -> Option<Action> {
+        if generation != self.generation || !self.running() {
+            return None;
+        }
+        self.record("its server restarted");
+        self.identity = None;
+        self.brokerless = false;
+        self.transition(State::Retrying);
+        // As Reopen opens the folder: an automatic start reattaches only to an identity.
+        self.start(false)
+    }
+
     pub fn reopen_folder(&mut self) -> Option<Action> {
         if !self.can_reopen_folder() {
             return None;
@@ -1592,6 +1606,23 @@ mod tests {
             panic!("expected launch")
         };
         (generation, command)
+    }
+
+    /// A server that stepped down for another over SSH is followed at once to the folder's
+    /// new server: the command names the folder it was in, and not the old identity (#116).
+    #[test]
+    fn a_restarted_ssh_server_is_followed_without_its_old_identity() {
+        let mut r = Recovery::new(ssh(), None);
+        r.wire = true;
+        let (first, _) = launch(r.connect());
+        r.welcomed(first, TOKEN, "/physical");
+        let (next, command) = launch(r.follow_restart(first));
+        assert_ne!(next, first);
+        let script = command.get_args().last().unwrap().to_string_lossy();
+        assert!(!script.contains(TOKEN), "{script}");
+        // The folder the server named when it welcomed this window.
+        assert!(script.contains("/physical"), "{script}");
+        assert!(r.follow_restart(first).is_none(), "an old generation");
     }
 
     #[test]

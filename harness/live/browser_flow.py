@@ -1,9 +1,9 @@
 """Drive a real project from the CLI through the server and Desktop to Chromium."""
 
+import filecmp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
-import shutil
 import signal
 import socket
 import subprocess
@@ -43,7 +43,20 @@ if sys.argv[1:]:
 
 home = Path(os.environ["HOME"])
 assert home.parent.name.startswith("cx-visual-") and home.name == "home"
-binary = Path("target/debug/cellix").resolve()
+# Give both Desktop launches the same tested
+# CLI beside them, independent of HOME or login-shell changes to PATH.
+# Cargo can replace the build output with an identical file on macOS.
+pair = Path("target/browser-handoff").resolve()
+pair.mkdir(exist_ok=True)
+for source in (Path("target/debug/cellix"), Path("desktop/target/debug/cellix-desktop")):
+    dest = pair / source.name
+    if not dest.is_symlink() and dest.is_file() and (
+        dest.samefile(source) or filecmp.cmp(source, dest, shallow=False)
+    ):
+        continue
+    dest.unlink(missing_ok=True)
+    os.link(source, dest)
+binary = pair / "cellix"
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -65,7 +78,7 @@ def finish(child):
 
 
 desktop = subprocess.Popen(
-    ["desktop/target/debug/cellix-desktop", "--visual=browser-flow"],
+    [pair / "cellix-desktop", "--visual=browser-flow"],
     env=dict(os.environ, CELLIX_FIXTURE_PORT=str(port), CELLIX_VISUAL_CLOSE=close),
 )
 preview = None
@@ -200,11 +213,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handoff) as fixture:
     project = home / "From terminal"
     project.mkdir()
     url = f"http://127.0.0.1:{fixture.server_port}/from-terminal?fruit=pear"
-    # The login shell can replace PATH. Never use the installed CLI in a test.
-    shutil.copy2("desktop/target/debug/cellix-desktop", home / "cellix-desktop")
-    (home / "cellix").symlink_to(binary)
     desktop = subprocess.Popen(
-        [home / "cellix-desktop", "--browser", project, url],
+        [pair / "cellix-desktop", "--browser", project, url],
         env=dict(os.environ, SHELL="/bin/sh", CELLIX_VISUAL_CLOSE=close),
     )
     try:

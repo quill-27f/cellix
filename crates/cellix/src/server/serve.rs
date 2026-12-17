@@ -359,6 +359,16 @@ pub fn reach_saying(
 /// retires a server whose program an upgrade took away. Says whether a server took it; a
 /// broker from before servers doesn't, and is signalled instead.
 pub fn step_down(root: &Path) -> bool {
+    shutdown(root, true)
+}
+
+/// Asks `root`'s server to end, and what runs in it, and waits for it to go: `cellix server
+/// stop`. Says whether a server took it.
+pub fn stop(root: &Path) -> bool {
+    shutdown(root, false)
+}
+
+fn shutdown(root: &Path, keep_sessions: bool) -> bool {
     let Ok((reader, mut writer)) = connect(root) else {
         return false;
     };
@@ -372,9 +382,7 @@ pub fn step_down(root: &Path) -> bool {
         display: cellix_wire::Display::default(),
         caps: cellix_wire::Caps::default(),
     });
-    let shutdown = ClientMsg::Shutdown {
-        keep_sessions: true,
-    };
+    let shutdown = ClientMsg::Shutdown { keep_sessions };
     let said = cellix_wire::write(&mut writer, &hello, false)
         .and_then(|_| cellix_wire::write(&mut writer, &shutdown, false))
         .and_then(|_| writer.flush());
