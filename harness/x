@@ -74,6 +74,7 @@ case $task in
     python3 -IB harness/test_gpu.py || exit $?
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
+    python3 -IB harness/test_githooks.py || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&
       cargo clippy --workspace --all-targets -- -D warnings &&

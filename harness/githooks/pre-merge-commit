@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The same check for a merge git commits by itself: `git merge` with nothing to resolve runs
+# this, never pre-commit, and a merge once landed unverified so. The merged tree is in the
+# index here, so a merge whose tree verify already stamped passes, as a release's --no-ff merge
+# of a branch verified as it is does.
+exec "$(dirname "$0")/pre-commit"
