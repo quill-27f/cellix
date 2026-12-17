@@ -76,7 +76,7 @@ pub fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 180] = [
+pub const COMMANDS: [(&str, Command); 181] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -155,6 +155,7 @@ pub const COMMANDS: [(&str, Command); 180] = [
     ("Agent: Send Plan Back", Command::SendBackPlan),
     ("View: Close Side Pane", Command::CloseDock),
     ("View: Toggle Side Pane", Command::TogglePanel),
+    ("Server: Restart Workspace Server", Command::RestartServer),
     ("View: Show Outline", Command::ShowOutline),
     ("View: Show Source Control", Command::ShowSourceControl),
     ("View: Show To-dos", Command::ShowTodos),
@@ -308,7 +309,7 @@ pub const COMMANDS: [(&str, Command); 180] = [
 /// Each palette command's name on the state route (#115): given once and kept, whatever its
 /// title becomes, so a window and a server of other versions agree on what it names. A new
 /// command takes a new id, and an id is never given to another command.
-pub const IDS: [(&str, Command); 180] = [
+pub const IDS: [(&str, Command); 181] = [
     ("save", Command::Save),
     ("undo", Command::Undo),
     ("redo", Command::Redo),
@@ -411,6 +412,7 @@ pub const IDS: [(&str, Command); 180] = [
     ("clear_outputs", Command::ClearOutputs),
     ("interrupt_kernel", Command::InterruptKernel),
     ("restart_kernel", Command::RestartKernel),
+    ("restart_workspace_server", Command::RestartServer),
     ("show_guide", Command::ShowGuide),
     ("import_vs_code", Command::ImportVsCode),
     ("try_review", Command::TryReview),

@@ -12262,6 +12262,7 @@ impl App {
                 self.dock.open = false;
                 self.dock.focused = false;
             }
+            Command::RestartServer => self.restart_server(),
             Command::TogglePanel if self.dock.open => self.run(Command::CloseDock),
             // Back with what it showed, or with the agents when it never showed anything.
             Command::TogglePanel => {
@@ -12921,6 +12922,34 @@ impl App {
 
     /// Runs the real program in the side pane, so it updates itself and works as it does
     /// anywhere else, with the file still in view.
+    /// Starts `cellix server restart` for this folder apart from its server, which it steps
+    /// down and replaces from the Cellix installed now; the windows follow by themselves
+    /// (#116).
+    fn restart_server(&mut self) {
+        #[cfg(unix)]
+        {
+            let root = self.workspace.root().to_path_buf();
+            let started = crate::hold::own_program().and_then(|program| {
+                crate::apart::start(
+                    &program,
+                    &[
+                        std::ffi::OsStr::new("server"),
+                        std::ffi::OsStr::new("restart"),
+                        root.as_os_str(),
+                    ],
+                    &root,
+                    "restart",
+                )
+            });
+            match started {
+                Ok(_) => self.say("Restarting the workspace server…"),
+                Err(e) => self.say(format!("Couldn't restart the workspace server: {e}")),
+            }
+        }
+        #[cfg(not(unix))]
+        self.say("A workspace's server needs Unix");
+    }
+
     pub(crate) fn open_agent(&mut self, agent: &str) {
         let root = self.workspace.root().to_path_buf();
         let shell = crate::agents::shell();

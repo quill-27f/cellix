@@ -13850,6 +13850,41 @@
     "where": "desktop"
   },
   {
+    "id": "palette-restart-server",
+    "milestone": 17,
+    "title": "Server: Restart Workspace Server in the palette replaces the server, and the window follows it",
+    "test": "pty_the_palette_restarts_the_workspace_server_and_the_window_follows",
+    "passes": true
+  },
+  {
+    "id": "server-restart-hung",
+    "milestone": 17,
+    "title": "cellix server restart ends a server that won't step down, and its agents run on",
+    "test": "server_restart_ends_a_hung_server_and_the_agent_runs_on",
+    "passes": true
+  },
+  {
+    "id": "server-ends-when-folder-gone",
+    "milestone": 17,
+    "title": "A workspace server ends by itself once its folder is deleted, though a window is attached",
+    "test": "a_server_ends_when_its_folder_is_gone",
+    "passes": true
+  },
+  {
+    "id": "server-waits-for-unreachable-folder",
+    "milestone": 17,
+    "title": "A server whose folder is out of reach (an error, or under a folder on another device, as an unmounted volume leaves it) keeps running; deleted or moved, it ends",
+    "test": "a_server_waits_while_its_folder_is_out_of_reach_and_ends_once_its_deleted",
+    "passes": true
+  },
+  {
+    "id": "gone-folder-keeps-working-agents",
+    "milestone": 17,
+    "title": "Once its folder is deleted or moved, a server ends idle agents and shells at their prompt, and keeps a working one until it goes idle, saying so",
+    "test": "a_gone_folder_ends_an_idle_agent_and_keeps_a_working_one_until_its_idle",
+    "passes": true
+  },
+  {
     "id": "state-route-data-not-frames",
     "milestone": 17,
     "title": "A window that offers state (wire 1.13) is sent the workspace's data and draws its own tabs and lines from it; a typed letter shows in its grid before the server answers, the server draws no grid for it, and an idle view is sent nothing",
@@ -13966,6 +14001,13 @@
     "milestone": 17,
     "title": "The terminal window offers state with CELLIX_STATE=on and then draws the workspace from its data through the same state client as the tests: the file shows from the lines sent, a typed letter shows before the server answers and reaches its buffer, and the server draws no frame for that window",
     "test": "a_terminal_offering_state_draws_the_file_and_types_into_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-rows-one-painter",
+    "milestone": 17,
+    "title": "A program's screen is rows of styled runs as data, with colours as the program named them and every attribute (underline kinds, strike, links, wide chars, combining marks), and one painter draws them for the frame route and the state route alike: rows sent through the wire's encoding draw the same cell for cell as the screen",
+    "test": "a_programs_rows_as_data_draw_as_its_screen_does",
     "passes": true
   },
   {

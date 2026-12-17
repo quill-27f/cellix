@@ -1115,7 +1115,8 @@ pub(crate) fn attach(
 #[cfg(unix)]
 pub fn server_facts(root: &Path) -> Option<ServerFacts> {
     let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
-    let timeout = Some(Duration::from_millis(500));
+    // A one-off look, as `cellix server ls` takes, can wait for a busy server.
+    let timeout = Some(Duration::from_secs(2));
     stream.set_read_timeout(timeout).ok()?;
     stream.set_write_timeout(timeout).ok()?;
     writeln!(stream, "{SERVER}").ok()?;
@@ -1142,9 +1143,16 @@ pub fn showing(root: &Path) -> Option<Showing> {
 /// A broker without an identity cannot be reattached by Desktop.
 #[cfg(unix)]
 pub fn running_runtime(root: &Path) -> Option<String> {
+    running_runtime_within(root, Duration::from_millis(250))
+}
+
+/// `running_runtime`, giving the server `wait` to answer: a one-off look, as `cellix server
+/// ls` takes, can wait for a busy one.
+#[cfg(unix)]
+pub fn running_runtime_within(root: &Path, wait: Duration) -> Option<String> {
     use std::io::Read;
     let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
-    let timeout = Some(Duration::from_millis(250));
+    let timeout = Some(wait);
     stream.set_read_timeout(timeout).ok()?;
     stream.set_write_timeout(timeout).ok()?;
     let message = serde_json::to_string(&Attach {

@@ -77,6 +77,8 @@ case $task in
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
     python3 -IB harness/test_githooks.py || exit $?
+    python3 -IB harness/test_guard_reap.py || exit $?
+    python3 -IB harness/test_guard_queue.py || exit $?
     bash harness/linux/test-check.sh || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&

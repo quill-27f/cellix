@@ -181,6 +181,7 @@ impl Client {
             | C::ShowAgents
             | C::CloseDock
             | C::TogglePanel
+            | C::RestartServer
             | C::ShowOutline
             | C::ShowSourceControl
             | C::ShowAgentContext

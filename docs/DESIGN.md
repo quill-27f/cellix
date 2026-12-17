@@ -5360,6 +5360,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
   once the server starts the route it draws the `Window`, sends it the person's keys, mouse
   and pasted text, and connects again on frames after a second unreadable snapshot.
+- A program's screen travels as rows of runs of one look (`state::program`), with colours as
+  the program named them, so the window's theme decides what they look like.
+  `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
+  route draws its panes through it too, from `Session::shown_rows`. The program object
+  (wire 1.17) is in the plan's §8.
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
