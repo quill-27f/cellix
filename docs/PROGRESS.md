@@ -4884,3 +4884,9 @@ given out, which Doing then lists one after the other.
 - A private profile test returned cookies without IndexedDB. A repeat under load spent 373 ms waiting for cookies before asking Chromium for the frame. The half-second close window ended with that request still outstanding.
 - Start a checkpoint on main-frame load and ask for cookies and site storage in parallel. Ordinary polls collect the pair after both finish. Closing still requests fresh state within the same bound. Retry transient frame and context failures on the next checkpoint. A page that quits before any snapshot can complete may still lose its last changes.
 - The visual fixture holds back the first cookie result until the renderer has replied. The old sequence failed, then three sign-in, restore and clean-profile cycles passed. Next is the extension toolbar.
+
+## 2026-12-17 · Keep measuring the guarded job if ps stalls (0.39.0)
+
+- A Desktop scene exited 137 at 02:44:12. The guard recorded 532 MiB peak host memory and a three-second timeout launching ps to check seven job members. No GPU total was available for that failed sample.
+- Fall back after half a second to the kernel’s process status for each job PID. Only a confirmed exit removes a PID. Every remaining member still needs a charge or the guard stops the job. The memory limits are unchanged.
+- The regression timed out with the old guard. With both footprint and ps stalled it measures the live process, excludes a real unreaped child and still rejects an unavailable charge. The other GPU tests pass too. Next is the browser toolbar.
