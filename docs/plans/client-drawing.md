@@ -312,3 +312,41 @@ an estimate of work remaining. Mark counters as unavailable until instrumented.
    suites including Clippy and two macOS verifies. Retain the old peer route
    for the lifetime of wire major 1. Removing it requires a separate major
    protocol decision and an upgrade path.
+
+## 7. Step 3 as built (wire 1.13)
+
+Step 3 adds the protocol and a first state window. It keeps everything else on
+frames, so a state client in this step sees one file's tabs and text only.
+
+- `Caps::state` carries the highest state version a client reads, 0 for none.
+  A server answers with `StateStart` straight after Welcome and Display only
+  when the Hello says minor 13 or later and a nonzero state version, and when
+  `CELLIX_STATE=off` doesn't stand in its environment (the rollback switch).
+  Until step 6 a client offers state only with `CELLIX_STATE=on`.
+- Messages, all top-level so an older peer passes over them:
+  `ServerMsg::{StateStart, Snapshot, Delta, Reply}` and
+  `ClientMsg::{Watch, Act, Applied, Resync}`. A change, object or action the
+  client doesn't know decodes as `Unknown`, which the replica treats as a gap:
+  it asks for a snapshot, and after a second unknown in a snapshot it
+  reconnects on frames.
+- Objects: one `Shell` (the open documents with label, path and dirty state,
+  and the server's active document as a hint at attach) and a `Document` per
+  open file (revision, line count, bytes, and chunks of whole lines with the
+  byte offset of their first line). Object IDs are numbers for the server's
+  lifetime and never an index into the tab list.
+- A document changes by `Splice { id, from, to, at, remove, removed_lines,
+  insert }` in UTF-8 bytes. The server reads them from a bounded journal on
+  `Buffer` (edits since a revision). Past the journal's reach it sends
+  `Invalidate` and the watched chunks again.
+- `Act { serial, target, revision, action }` carries an edit composed against
+  the replica's revision plus the client's own unconfirmed edits. The server
+  shifts it past edits that came from anyone else since that revision, and
+  answers `Conflict` where they overlap. Each delta's `through` is the last
+  serial taken in, so the client drops its pending edits up to it.
+- The server counts grid draws per client kind. A state-only client must
+  leave its count at zero; tests read it from `Core`.
+- Tests: wire goldens for 1.13 and transcripts (mixed versions, malformed and
+  unknown batches, resync, eviction of a range, two views each with their own
+  interest, disconnect and resync), and the same scripted actions on a frame
+  client and a state client against two servers, comparing document text,
+  what a press on a tab picked, copied text and the files on disk.

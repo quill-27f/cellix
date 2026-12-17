@@ -29,6 +29,7 @@ pub mod input;
 mod profile;
 #[cfg(unix)]
 mod serve;
+mod state;
 #[cfg(unix)]
 pub(crate) use serve::Preparing;
 #[cfg(unix)]
@@ -137,6 +138,8 @@ struct Client {
     quit: QuitResult,
     /// Clipboard reads asked of it, for their numbers.
     reads: u32,
+    /// It draws its own grid from the workspace's data (#115): no frames are drawn for it.
+    state: Option<state::Link>,
 }
 
 impl Client {
@@ -179,6 +182,12 @@ pub struct Core {
     /// Connections and clients, shared with whatever hands connections over, which counts
     /// one as it comes: the folder's route, which lives while any is attached.
     count: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    /// Who made the edits state clients sent, to tell each its own.
+    origins: state::Origins,
+    /// Numbers for state connections, and the state epochs.
+    links: u64,
+    /// Grids drawn for clients: with only state clients attached, it stays where it was.
+    grid_draws: u64,
 }
 
 impl Core {
@@ -214,7 +223,20 @@ impl Core {
             returning: false,
             ended: None,
             count: None,
+            origins: state::Origins::default(),
+            links: 0,
+            grid_draws: 0,
         }
+    }
+
+    /// Grids drawn for clients so far. A state client never adds to it (#115).
+    pub fn grid_draws(&self) -> u64 {
+        self.grid_draws
+    }
+
+    /// Clients on the state route.
+    pub fn state_clients(&self) -> usize {
+        self.clients.iter().filter(|c| c.state.is_some()).count()
     }
 
     /// Has the server count its connections in `count` as they go; whatever hands them over
@@ -491,6 +513,22 @@ impl Core {
             self.uncount();
             return;
         }
+        // A client that offered state is sent the workspace's data from here on, never frames.
+        let mut link = None;
+        if state::offered(&hello) {
+            self.links += 1;
+            let mut new = state::Link::new(self.links, self.links);
+            let rows = hello.display.rows;
+            let first = self.app.with_view(view, |app| new.first(app, rows));
+            if conn.send(&ServerMsg::StateStart(new.start())).is_err()
+                || conn.send(&ServerMsg::Snapshot(first)).is_err()
+            {
+                self.app.remove_view(view);
+                self.uncount();
+                return;
+            }
+            link = Some(new);
+        }
         // An App always has one view, even when nobody is attached. Replace that
         // placeholder only once the first client has received its greeting.
         if self.clients.is_empty() {
@@ -541,6 +579,7 @@ impl Core {
             focused: true,
             quit: QuitResult::Idle,
             reads: 0,
+            state: link,
         });
         self.tell_showing();
     }
@@ -666,6 +705,45 @@ impl Core {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
                 return;
+            }
+            ClientMsg::Watch(watch) => {
+                let client = &mut self.clients[index];
+                if let Some(link) = &mut client.state {
+                    link.watch(watch);
+                    client.stale = true;
+                }
+                return;
+            }
+            ClientMsg::Applied { seq } => {
+                let client = &mut self.clients[index];
+                if let Some(link) = &mut client.state {
+                    link.applied(seq);
+                    client.stale = true;
+                }
+                return;
+            }
+            ClientMsg::Resync(_) => {
+                let client = &mut self.clients[index];
+                if let Some(link) = &mut client.state {
+                    link.resync();
+                    client.stale = true;
+                }
+                return;
+            }
+            ClientMsg::Act(act) => {
+                let Core {
+                    app,
+                    clients,
+                    origins,
+                    ..
+                } = self;
+                let Some(link) = clients[index].state.as_mut() else {
+                    return;
+                };
+                app.with_view(view, |app| link.act(app, origins, act));
+                self.input_order += 1;
+                self.clients[index].last_input = self.input_order;
+                self.clients[index].echo = true;
             }
             ClientMsg::Redraw => {
                 let client = &mut self.clients[index];
@@ -1097,6 +1175,10 @@ impl Core {
     /// Draws for one client and sends the change, if it's due and the client can take it.
     /// Gives when it's due next, if it waits on the pace.
     fn draw_for(&mut self, index: usize, now: Instant) -> Option<Instant> {
+        if self.clients[index].state.is_some() {
+            self.state_for(index);
+            return None;
+        }
         let client = &self.clients[index];
         if !client.stale || client.in_flight() >= IN_FLIGHT {
             return None;
@@ -1110,6 +1192,7 @@ impl Core {
         let view = client.view;
         let mut next = Grid::new(1, 1, cellix_render::Style::default());
         self.app.draw_view(view, &mut next);
+        self.grid_draws += 1;
         if !client.caps.regions {
             next.clear_regions();
         }
@@ -1140,6 +1223,31 @@ impl Core {
             client.last_frame = Some(now);
         }
         None
+    }
+
+    /// Sends a state client what changed in what it watches, as soon as it has room.
+    fn state_for(&mut self, index: usize) {
+        let Core {
+            app,
+            clients,
+            origins,
+            ..
+        } = self;
+        let client = &mut clients[index];
+        if !client.stale {
+            return;
+        }
+        let view = client.view;
+        let Some(link) = client.state.as_mut() else {
+            return;
+        };
+        let (out, owed) = app.with_view(view, |app| link.due(app, origins));
+        client.stale = owed;
+        for msg in &out {
+            if !client.send(msg) {
+                break;
+            }
+        }
     }
 
     /// Pace ordinary changes, but send a transition into or out of NeedsYou
@@ -1284,5 +1392,7 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
     (at(name), line)
 }
 
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod tests;

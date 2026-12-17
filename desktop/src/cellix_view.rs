@@ -291,6 +291,7 @@ impl CellixView {
                 bitmaps: true,
                 clipboard_read: true,
                 files: true,
+                state: 0,
             },
         });
         self.sent = Some(self.display());
@@ -457,7 +458,14 @@ impl CellixView {
                     #[cfg(not(target_os = "macos"))]
                     let _ = reply;
                 }
-                ServerMsg::Transfer(_) | ServerMsg::Workspace(_) | ServerMsg::Unknown => {}
+                // Desktop doesn't offer state yet (#115 step 4).
+                ServerMsg::StateStart(_)
+                | ServerMsg::Snapshot(_)
+                | ServerMsg::Delta(_)
+                | ServerMsg::Reply(_)
+                | ServerMsg::Transfer(_)
+                | ServerMsg::Workspace(_)
+                | ServerMsg::Unknown => {}
             }
         }
         // The last frame taken is acknowledged: the server sends the next as it is then.

@@ -1,5 +1,6 @@
-//! Compression history belongs to one connection. Only the server's grid
-//! frames share it. A clipboard, file, bitmap or other message never enters it.
+//! Compression history belongs to one connection, one stream each way. The server's
+//! grid frames share it, or on the state route (1.13), which has no frames, the state
+//! messages both ways. A clipboard, file, bitmap or other message never enters it.
 //! Sync-flush at each boundary so the reader needs no part of the next frame.
 use std::io::{self, Write};
 

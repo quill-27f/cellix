@@ -38,6 +38,14 @@ pub struct Caps {
     pub clipboard_read: bool,
     /// `Paste::Files` and `Dropped::File`: files' bytes, for a server on another machine.
     pub files: bool,
+    /// The newest state version this client reads, 0 for none: it draws its own grid from
+    /// the workspace's data instead of taking frames (1.13, `state`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub state: u16,
+}
+
+fn is_zero(n: &u16) -> bool {
+    *n == 0
 }
 
 /// The first thing a client says. Frozen: its shape never changes in any version, so any
@@ -493,6 +501,16 @@ pub enum ClientMsg {
     },
     /// The client couldn't apply a frame: the next is to be whole, from a blank grid.
     Redraw,
+    /// What a state window wants held of an object (1.13).
+    Watch(crate::state::Watch),
+    /// What the person did, to the workspace's data (1.13).
+    Act(crate::state::Act),
+    /// The state window has applied the batch of this number (1.13).
+    Applied {
+        seq: u64,
+    },
+    /// The state window lost its place: a snapshot, please (1.13).
+    Resync(crate::state::Resync),
     /// Asks the server to end: writing its state, telling its other clients, and keeping its
     /// sessions running in their hosts or not. Frozen.
     Shutdown {
@@ -711,6 +729,11 @@ pub enum ServerMsg {
     Display(DisplayChange),
     /// What the client's chrome reads of its view, just before the frame it goes with. (1.1)
     View(ViewFacts),
+    /// The state route is on for this connection: no frames follow (1.13).
+    StateStart(crate::state::Start),
+    Snapshot(crate::state::Snapshot),
+    Delta(crate::state::Delta),
+    Reply(crate::state::Reply),
     /// The server is going. Frozen.
     Bye {
         reason: ByeReason,

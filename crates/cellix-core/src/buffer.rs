@@ -7,6 +7,22 @@ use ropey::Rope;
 
 use crate::selection::{Selection, Selections, is_word, line_len};
 
+/// How many changes the journal keeps, and how many bytes of their text.
+const JOURNAL_MOST: usize = 1024;
+const JOURNAL_BYTES: usize = 1 << 20;
+
+/// One change of the text in UTF-8 bytes, as a window holding part of it applies it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Splice {
+    /// The revision it made. One revision can make several, applied in order.
+    pub revision: u64,
+    pub at: usize,
+    pub remove: usize,
+    pub insert: String,
+    /// Lines in the text after it, as `Rope::len_lines` counts them.
+    pub lines: usize,
+}
+
 #[derive(Clone, Debug)]
 struct Edit {
     at: usize,
@@ -34,6 +50,11 @@ pub struct Buffer {
     saved_at: Option<usize>,
     disk_mtime: Option<SystemTime>,
     revision: u64,
+    /// The latest changes, for windows that hold part of the text (`splices_since`).
+    journal: std::collections::VecDeque<Splice>,
+    journal_bytes: usize,
+    /// Changes after this revision are all in the journal.
+    journal_floor: u64,
     /// Shown, never changed: edits do nothing, as on a copy of an agent's transcript. It can
     /// still be read again from disk.
     pub read_only: bool,
@@ -79,6 +100,7 @@ impl Buffer {
         };
         self.rope.append(piece);
         self.revision += 1;
+        self.forget_journal();
         Ok(true)
     }
 
@@ -92,6 +114,40 @@ impl Buffer {
 
     pub fn rope(&self) -> &Rope {
         &self.rope
+    }
+
+    /// The changes made after `revision`, in order, or none when the journal doesn't reach
+    /// back that far, as after a reload: the text is then to be read again.
+    pub fn splices_since(&self, revision: u64) -> Option<impl Iterator<Item = &Splice>> {
+        (revision >= self.journal_floor && revision <= self.revision)
+            .then(|| self.journal.iter().filter(move |s| s.revision > revision))
+    }
+
+    /// Notes a change just made at byte `at`, at the current revision.
+    fn note(&mut self, at: usize, removed: &str, inserted: &str) {
+        let splice = Splice {
+            revision: self.revision,
+            at,
+            remove: removed.len(),
+            insert: inserted.to_string(),
+            lines: self.rope.len_lines(),
+        };
+        self.journal_bytes += splice.insert.len();
+        self.journal.push_back(splice);
+        while self.journal.len() > JOURNAL_MOST || self.journal_bytes > JOURNAL_BYTES {
+            let Some(gone) = self.journal.pop_front() else {
+                break;
+            };
+            self.journal_bytes -= gone.insert.len();
+            self.journal_floor = gone.revision;
+        }
+    }
+
+    /// The text changed in a way not kept as splices.
+    fn forget_journal(&mut self) {
+        self.journal.clear();
+        self.journal_bytes = 0;
+        self.journal_floor = self.revision;
     }
 
     pub fn text(&self) -> String {
@@ -185,6 +241,7 @@ impl Buffer {
         );
         self.rope = Rope::from_str(&text);
         self.revision += 1;
+        self.forget_journal();
         let txn = self.undo.last_mut().expect("just pushed");
         txn.edits[0].inserted = text;
         selections.clamp(self.rope.len_chars());
@@ -211,6 +268,7 @@ impl Buffer {
         );
         self.rope = Rope::from_str(text);
         self.revision += 1;
+        self.forget_journal();
         selections.clamp(self.rope.len_chars());
         if let Some(txn) = self.undo.last_mut() {
             txn.after = selections.clone();
@@ -251,8 +309,10 @@ impl Buffer {
             let at = (start as isize + shift) as usize;
             let removed: String = self.rope.slice(at..at + (end - start)).to_string();
             let inserted = text(i);
+            let byte = self.rope.char_to_byte(at);
             self.rope.remove(at..at + (end - start));
             self.rope.insert(at, &inserted);
+            self.note(byte, &removed, &inserted);
             let new_len = inserted.chars().count();
             placed.push(Selection::cursor(at + new_len));
             shift += new_len as isize - (end - start) as isize;
@@ -389,8 +449,10 @@ impl Buffer {
         // From the end, so each range still means what it did.
         for (start, end, text) in edits.iter().rev() {
             let removed = self.rope.slice(*start..*end).to_string();
+            let byte = self.rope.char_to_byte(*start);
             self.rope.remove(*start..*end);
             self.rope.insert(*start, text);
+            self.note(byte, &removed, text);
             if start == end {
                 selections.insert_after(*start, text.chars().count());
             } else {
@@ -471,9 +533,11 @@ impl Buffer {
             return false;
         }
         let removed = self.rope.slice(start..end).to_string();
+        self.revision += 1;
+        let byte = self.rope.char_to_byte(start);
         self.rope.remove(start..end);
         self.rope.insert(start, text);
-        self.revision += 1;
+        self.note(byte, &removed, text);
         selections.shift((start, end), text.chars().count());
         let last = self.undo.last_mut().expect("checked above");
         last.edits.push(Edit {
@@ -492,8 +556,10 @@ impl Buffer {
         };
         self.revision += 1;
         for e in txn.edits.iter().rev() {
+            let byte = self.rope.char_to_byte(e.at);
             self.rope.remove(e.at..e.at + e.inserted.chars().count());
             self.rope.insert(e.at, &e.removed);
+            self.note(byte, &e.inserted, &e.removed);
         }
         *selections = txn.before.clone();
         selections.clamp(self.rope.len_chars());
@@ -507,8 +573,10 @@ impl Buffer {
         };
         self.revision += 1;
         for e in &txn.edits {
+            let byte = self.rope.char_to_byte(e.at);
             self.rope.remove(e.at..e.at + e.removed.chars().count());
             self.rope.insert(e.at, &e.inserted);
+            self.note(byte, &e.removed, &e.inserted);
         }
         *selections = txn.after.clone();
         selections.clamp(self.rope.len_chars());
@@ -523,6 +591,55 @@ mod tests {
 
     fn at(s: &Selections) -> usize {
         s.primary().head
+    }
+
+    /// The text at `from`, with the journal's changes since applied in bytes.
+    fn replayed(buffer: &Buffer, mut text: String, from: u64) -> Option<String> {
+        for s in buffer.splices_since(from)? {
+            text.replace_range(s.at..s.at + s.remove, &s.insert);
+            assert_eq!(Rope::from_str(&text).len_lines(), s.lines);
+        }
+        Some(text)
+    }
+
+    /// A window holding the text of an earlier revision catches up from the journal, in
+    /// bytes, through typing, several cursors, tidying, undo and redo; past a reload it can't.
+    #[test]
+    fn the_journal_replays_every_change_in_bytes() {
+        let mut buffer = Buffer::from_text("héllo\nwörld\n");
+        let mut sel = Selections::single(Selection::cursor(1));
+        let r0 = buffer.revision();
+        let t0 = buffer.text();
+        buffer.type_text(&mut sel, "ü");
+        buffer.type_text(&mut sel, "\n");
+        sel.add(Selection::cursor(9));
+        buffer.type_text(&mut sel, "世");
+        buffer.delete_backward(&mut sel);
+        let mid = buffer.revision();
+        let t_mid = buffer.text();
+        buffer.edit_ranges(&mut sel, &[(0, 2, "HE".into()), (5, 6, String::new())]);
+        assert!(buffer.undo(&mut sel));
+        assert!(buffer.redo(&mut sel));
+        assert!(buffer.undo(&mut sel));
+        assert!(buffer.undo(&mut sel));
+        sel = Selections::single(Selection::cursor(2));
+        buffer.type_text(&mut sel, "x");
+        assert!(buffer.amend(&mut sel, (0, 1), "Q"));
+        assert_eq!(replayed(&buffer, t0, r0).as_deref(), Some(&*buffer.text()));
+        assert_eq!(
+            replayed(&buffer, t_mid, mid).as_deref(),
+            Some(&*buffer.text())
+        );
+        assert_eq!(buffer.splices_since(buffer.revision()).unwrap().count(), 0);
+        assert!(buffer.splices_since(buffer.revision() + 1).is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, "disk\n").unwrap();
+        buffer.set_path(path);
+        let before = buffer.revision();
+        buffer.reload(&mut sel).unwrap();
+        assert!(buffer.splices_since(before).is_none());
+        assert_eq!(buffer.splices_since(buffer.revision()).unwrap().count(), 0);
     }
 
     #[test]

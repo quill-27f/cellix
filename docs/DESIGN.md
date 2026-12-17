@@ -5313,15 +5313,48 @@ up with an agent.
 |---|---|
 | `cellix-core` | Buffers, undo, workspace, commands |
 | `cellix-input` | Simple, Vim and Neovim modes |
-| `cellix-components` | Shared client components, starting with console controls |
+| `cellix-components` | Shared client components: console controls, and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
-| `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; see `docs/plans/server-client.md` §4 |
+| `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; since 1.13 the state route's messages (`state`); see `docs/plans/server-client.md` §4 and `docs/plans/client-drawing.md` §3 |
 | `cellix-lang` | Tree-sitter, LSP, language registry |
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
 | `cellix` | Binary and app views |
+
+## Clients draw the workspace (#115)
+
+The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
+
+- **Step 3, wire 1.13.** A client offers state with `Caps::state`, and a server answers a
+  Hello of 1.13 or later that offers it with `StateStart` and a first snapshot, unless
+  `CELLIX_STATE=off` (the rollback switch through 0.39). From then on the connection carries
+  data, never frames: a `Shell` of the open documents and a `Document` per watched file, as
+  chunks of whole lines with the byte offset of the first. A document's identity is a number
+  for the server's lifetime (`Editor::object`), never its place among the tabs. Lines break
+  where the server's rope breaks them (`\n`, CR LF, a lone CR, VT, FF, NEL, LS, PS), and
+  every splice carries the line count after it, so the two sides can't drift.
+- Changes travel as splices in UTF-8 bytes from a bounded journal on `Buffer` (1024 changes,
+  1 MiB of text); past its reach the server sends `Invalidate` and the lines again. A batch is
+  checked whole (epoch, base, revisions, bounds, character boundaries, line counts) and
+  applied whole or not at all; a gap or something unreadable asks for a snapshot, and a second
+  unreadable snapshot marks the replica unreadable, for its client to reconnect on frames.
+- A window owns its tab in front, tab order, scroll, caret and selection. A typed edit shows
+  at once over the replica and goes out as an `Act` composed against the replica's revision
+  plus the window's own unconfirmed edits; the server moves it past others' edits since, and
+  refuses an overlap as `Conflict`. Each splice says which of the window's actions made it
+  (`by`), so the window drops what's confirmed and moves what's pending past the rest.
+- A window asks for a screen either side of what it shows, again only when the view comes
+  within half a screen of that, and lets go of the lines outside. A state connection's
+  messages share each direction's zlib stream on a remote link, as frames do on the frame
+  route.
+- The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
+  it stays where it was. Old peers and clients that don't offer state get frames as before.
+- Not yet on the state route: everything but the tabs and the text of plain documents —
+  highlighting, suggestions, find, splits, the side pane, Review and every other surface,
+  and the terminal client and Desktop themselves, which still take frames. Undo after a
+  state edit undoes one edit at a time, where the frame route groups typing.
 
 ## Milestones
 

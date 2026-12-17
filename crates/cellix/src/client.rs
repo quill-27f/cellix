@@ -1960,6 +1960,11 @@ impl Remote {
             | ServerMsg::Title(_)
             | ServerMsg::Said(_)
             | ServerMsg::Profile(_)
+            // The terminal client doesn't offer state yet (#115 step 4).
+            | ServerMsg::StateStart(_)
+            | ServerMsg::Snapshot(_)
+            | ServerMsg::Delta(_)
+            | ServerMsg::Reply(_)
             | ServerMsg::Unknown => {}
         }
     }
@@ -2360,6 +2365,7 @@ fn hello(
             bitmaps: true,
             clipboard_read,
             files: false,
+            state: 0,
         },
     })
 }

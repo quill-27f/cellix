@@ -13804,5 +13804,110 @@
     "title": "An agent's host that is slow to start is waited for, and one that ends as it starts fails at once",
     "test": "a_slow_host_is_waited_for_and_one_that_ends_as_it_starts_fails_at_once",
     "passes": true
+  },
+  {
+    "id": "state-route-data-not-frames",
+    "milestone": 17,
+    "title": "A window that offers state (wire 1.13) is sent the workspace's data and draws its own tabs and lines from it; a typed letter shows in its grid before the server answers, the server draws no grid for it, and an idle view is sent nothing",
+    "test": "a_state_client_is_sent_data_and_no_grid_is_drawn_for_it",
+    "passes": true
+  },
+  {
+    "id": "state-route-old-peers",
+    "milestone": 17,
+    "title": "A 1.12 client, or one that doesn't offer state, gets frames as before beside a state client on the same workspace",
+    "test": "an_older_or_plain_client_gets_frames_beside_a_state_client",
+    "passes": true
+  },
+  {
+    "id": "state-route-parity",
+    "milestone": 17,
+    "title": "The same scripted presses, typing, saves and copies on a frame client and a state client leave the same files, buffers, tab facts and copied text",
+    "test": "the_same_actions_on_frames_and_on_state_leave_the_same_workspace",
+    "passes": true
+  },
+  {
+    "id": "state-route-view-isolation",
+    "milestone": 17,
+    "title": "Two state windows on one workspace are each sent only the text of what they watch, and both the tabs' unsaved marks",
+    "test": "each_window_is_sent_only_what_it_watches",
+    "passes": true
+  },
+  {
+    "id": "state-route-resync",
+    "milestone": 17,
+    "title": "A lost batch is a gap: the state window asks again and a snapshot repairs it",
+    "test": "a_lost_batch_is_repaired_by_a_snapshot",
+    "passes": true
+  },
+  {
+    "id": "state-route-reconnect",
+    "milestone": 17,
+    "title": "A state window that goes and comes back starts from a new epoch's snapshot with what was done meanwhile",
+    "test": "a_window_that_comes_back_starts_from_a_new_snapshot",
+    "passes": true
+  },
+  {
+    "id": "state-route-two-writers",
+    "milestone": 17,
+    "title": "Edits from a frame window and a state window typed at once both land where each was typed; one that overlaps another's is refused as a conflict and the window shows what was kept",
+    "test": "two_writers_far_apart_both_land",
+    "passes": true
+  },
+  {
+    "id": "state-route-scroll-ranges",
+    "milestone": 17,
+    "title": "Scrolling a long file on the state route asks for the lines coming into view a screen at a time and keeps about three screens",
+    "test": "scrolling_asks_for_lines_and_keeps_few",
+    "passes": true
+  },
+  {
+    "id": "state-route-trace",
+    "milestone": 17,
+    "title": "On the state route a typed letter takes at most 100 bytes both ways and a wheel notch at most 120 on a remote link, and opening a 10.4 MB file sends a screen of it",
+    "test": "the_trace_on_the_state_route",
+    "passes": true
+  },
+  {
+    "id": "state-wire-golden",
+    "milestone": 17,
+    "title": "The state messages of wire 1.13 read back as written, and a change a newer server adds reads as unknown with the rest of its batch standing",
+    "test": "a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands",
+    "passes": true
+  },
+  {
+    "id": "state-wire-stream",
+    "milestone": 17,
+    "title": "On a remote state link the state messages share each direction's compression stream",
+    "test": "state_messages_share_the_stream_both_ways",
+    "passes": true
+  },
+  {
+    "id": "state-replica-atomic",
+    "milestone": 17,
+    "title": "A batch that doesn't fit what the window holds changes none of it",
+    "test": "a_batch_that_does_not_fit_changes_nothing",
+    "passes": true
+  },
+  {
+    "id": "state-replica-line-breaks",
+    "milestone": 17,
+    "title": "A state window breaks lines where the server's text does, CR, CR LF and line separators included",
+    "test": "every_line_break_the_server_counts_breaks_a_line_here",
+    "passes": true
+  },
+  {
+    "id": "state-window-rebase",
+    "milestone": 17,
+    "title": "A typed letter still waiting for the server moves past someone else's edit that arrives first, and one overlapping it stops the prediction",
+    "test": "someone_elses_edit_first_moves_the_pending_one",
+    "passes": true
+  },
+  {
+    "id": "buffer-journal",
+    "milestone": 17,
+    "title": "A buffer keeps its latest changes in bytes, and replaying them from an earlier revision gives today's text through typing, several cursors, undo and redo; past a reload it can't",
+    "test": "the_journal_replays_every_change_in_bytes",
+    "passes": true
   }
 ]
