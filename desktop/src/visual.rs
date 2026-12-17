@@ -925,9 +925,11 @@ pub(crate) fn browser_capture(ctx: &Context) {
     if REQUESTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    eprintln!("Browser scene ready, requesting the Desktop screenshot");
     let target = std::env::var_os("CELLIX_SCENE_CAPTURE").unwrap();
     let repaint = ctx.clone();
     ctx.request_screenshot(move |image| {
+        eprintln!("Browser scene received the Desktop screenshot, encoding PNG");
         let file = std::fs::File::create(target).unwrap();
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
         // A debug PNG encode can outlast the scene deadline under load

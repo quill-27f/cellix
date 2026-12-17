@@ -4861,3 +4861,9 @@ given out, which Doing then lists one after the other.
 - With Cellix running inside Desktop's terminal (drawing directly off, or a far Cellix that can't speak the protocol), Desktop never read OSC 22, so the pointer never changed. Mouse reports also carried Ctrl only in graphical mode and Cmd never. It now shows the pointer Cellix asks for, sends modifiers with every report as xterm does, counts Cmd as Ctrl for Cellix, and reports a modifier change in place.
 - Desktop tests against the real CLI cover the direct view locally and over SSH, the terminal fallback and Desktop's own chrome. Each failed with its fix removed. Desktop's plain shell panel still has no links of its own. Cursor shapes don't show in pictures, so no tour or scenes were taken. A Linux run of the Desktop tests is unverified. Next is #116.
 - The first verify failed four tests in `tests/server.rs`: each bridge exited with status 1 at once, before saying anything. The file alone and all integration tests as check runs them then passed. The cause isn't found. The failure now prints what the bridge wrote to stderr, so the next one says why.
+
+## 2026-12-17 · Retry the inspector scene’s automatic selection (#117, 0.39.0)
+
+- A missing first frame ID left the sample busy polling for a person’s click after the automatic picker had failed to start. Two instrumented runs reached the 18-second deadline with page diagnostics ready, selection pending and no preview. The original under-load failure had no stage trace, so its exact trigger remains unconfirmed.
+- Retry the automatic selection on the sample’s next read when no query is in flight. Normal browsing still polls for the person’s click. The live browser fixture drops the first frame ID and asserts on the shipment selector and preview. It failed before the fix and passed afterward.
+- The scene logs page load, selection, screenshot request and encoding. The timeout is unchanged. Extension toolbar actions are next.

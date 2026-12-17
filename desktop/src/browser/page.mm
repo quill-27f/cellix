@@ -231,7 +231,7 @@ class Tab final : public CefClient,
     });
   }
 #ifdef CELLIX_VISUAL
-  bool storeScript = false;
+  bool storeScript = false, missFirstFrame = false;
 #endif
   void OnDevToolsEvent(Browser, const CefString &method, const void *bytes, size_t size) override {
 #ifdef CELLIX_VISUAL
@@ -553,6 +553,7 @@ class Tab final : public CefClient,
 #ifdef CELLIX_VISUAL
   void OnLoadEnd(Browser, Frame frame, int) override {
     if (!sample || !frame->IsMain() || ![Text(frame->GetURL()) hasPrefix:@"data:"]) return;
+    fprintf(stderr, "Browser scene loaded the page, selecting the shipment\n");
     picking = true;
     Pick([choose stringByAppendingString:@"(true)"]);
   }
@@ -897,6 +898,14 @@ class Tab final : public CefClient,
     int stamp = generation;
     Request(@"Page.getFrameTree", @{}, ^(NSDictionary *r) {
       NSString *frame = r[@"frameTree"][@"frame"][@"id"];
+#ifdef CELLIX_VISUAL
+      // The inspector fixture can exercise a frame tree that Chromium
+      // hasn't populated yet, without disrupting any other request.
+      if (sample && missFirstFrame) {
+        missFirstFrame = false;
+        frame = nil;
+      }
+#endif
       if (!frame || stamp != generation) {
         querying = false;
         return;
@@ -1196,7 +1205,12 @@ extern "C" char *cellix_page_cookies(Tab *p, bool closing) {
 
 extern "C" char *cellix_page_read(Tab *p) {
   @autoreleasepool {
-    if (p->picking && !p->querying) p->Pick(@"globalThis.cellixPicked ?? null");
+    if (p->picking && !p->querying) {
+      // The first frame tree or isolated world can still be unavailable.
+      // Polling for a person's click cannot finish the scene's automatic
+      // selection if its script never ran. Retry that selection instead.
+      p->Pick(p->sample ? [choose stringByAppendingString:@"(true)"] : @"globalThis.cellixPicked ?? null");
+    }
     NSString *report = p->tools ? JSON(@{@"lines" : p->lines, @"network" : p->network}) : @"";
     NSString *url = p->url ?: @"";
     NSDictionary *state = @{
@@ -1251,6 +1265,8 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
     } else if (!strcmp(op, "download-finish") && p->remote) {
       p->FinishDownload(arg);
 #ifdef CELLIX_VISUAL
+    } else if (!strcmp(op, "test-missing-frame")) {
+      p->missFirstFrame = true;
     } else if (!strcmp(op, "test-download") && p->remote) {
       p->autoSaveFixture = true;
 #endif

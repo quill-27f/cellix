@@ -569,6 +569,7 @@ impl Browser {
             #[cfg(feature = "visual")]
             if self.sample {
                 assert_eq!(self.picked.as_ref().unwrap().selector, "#shipment");
+                eprintln!("Browser scene selected the shipment, requesting its preview");
                 if self.finding {
                     web.act("find", &self.query);
                 }

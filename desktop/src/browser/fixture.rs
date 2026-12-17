@@ -70,6 +70,27 @@ fn action(web: &Web, url: &str, verb: Verb) -> Result<String, String> {
 fn run(web: &Web, args: &[String]) {
     let url = &args[0];
     let expected = &args[1];
+    if expected == "inspect-retry" {
+        web.act("tools", "1");
+        web.act("test-missing-frame", "");
+        web.load_sample();
+        let state = until(
+            web,
+            "selecting the shipment after Chromium returned no frame",
+            |s| !s.element.is_empty(),
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&state.element).unwrap()["selector"],
+            "#shipment"
+        );
+        assert!(!state.diagnostics.is_empty());
+        web.act("preview", "");
+        until(web, "inspector preview", |s| {
+            s.preview && !s.image.is_empty()
+        });
+        println!("Inspector recovered from a missing first frame");
+        return;
+    }
     if expected == "sentinel" {
         web.act("go", url);
         until(web, "local cookie", |s| {
