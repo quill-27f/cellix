@@ -5365,6 +5365,21 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
   route draws its panes through it too, from `Session::shown_rows`. The program object
   (wire 1.17) is in the plan's §8.
+- **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
+  from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
+  incomplete marks, the folder's name and the branch. A window asks for a folder's entries
+  by watching its id (the root is `TREE`); the server lists it on that first watch, then
+  every 2 s on a thread of its own, never on the loop, and keeps no listing no window
+  watches. What changed goes as `Entries` (names set and removed, against the revision the
+  window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
+  again. Entries are sorted folders first, then by name; a replica refuses a batch whose
+  folder breaks that order. The question the workspace is asking (`Confirm`) is a
+  `Question` object every window gets: answering it is an `Act` on its id, and once it's
+  answered or changed every window is told `Gone`. A command goes as its stable id
+  (`commands::IDS`, snake case of its name, never reused) to `SHELL`, and the server runs
+  it only where it could run from the palette, refusing it with the reason otherwise.
+  `Discard` closes a document without saving, after the window's own Save / Don't Save
+  dialog. A peer older than 1.16 is sent none of these kinds.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

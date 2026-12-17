@@ -10484,6 +10484,52 @@ fn pty_a_window_reconnects_by_itself_after_cellix_server_restart() {
     let _ = screen.wait_end();
 }
 
+/// Server: Restart Workspace Server, from the palette of a window: the server is replaced from
+/// the installed Cellix, and the window follows it with its unsaved edit (#116).
+#[test]
+#[cfg(unix)]
+fn pty_the_palette_restarts_the_workspace_server_and_the_window_follows() {
+    let dir = project();
+    let mut screen = server_window(dir.path(), (100, 30));
+    screen.wait_for("hello from a file");
+    screen.send(b"kept ");
+    screen.wait_for("kept hello from a file");
+    let server = || -> serde_json::Value {
+        let listed = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["server", "ls", "--json"])
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .output()
+            .unwrap();
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        servers[0].clone()
+    };
+    let before = server()["pid"].as_u64().unwrap();
+    screen.send(b"\x1b[112;6u"); // Ctrl+Shift+P
+    screen.wait_for("Type to search");
+    screen.send(b"Restart Workspace Server");
+    screen.wait_for("Server: Restart Workspace Server");
+    screen.send(b"\r");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let now = server();
+        if now["pid"].as_u64().is_some_and(|p| p != before) && now["windows"].as_u64() >= Some(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server wasn't replaced: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    screen.wait_gone("Reconnecting");
+    screen.send(b"again ");
+    screen.wait_for("kept again hello from a file");
+    screen.close();
+    let _ = screen.wait_end();
+}
+
 #[test]
 #[cfg(unix)]
 fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {
@@ -10622,7 +10668,14 @@ fn a_terminal_waits_for_restart_workspace_before_replacing_an_older_server() {
     let x = x + 1;
     screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
     screen.wait_for("hello from a file");
-    assert!(first.wait().unwrap().success());
+    // What the old server said as it went, which says why if it didn't go well.
+    let went = first.wait_with_output().unwrap();
+    assert!(
+        went.status.success(),
+        "{:?}: {}",
+        went.status,
+        String::from_utf8_lossy(&went.stderr)
+    );
     screen.send(b"\x11");
     screen.wait_exit();
 }
