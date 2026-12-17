@@ -767,11 +767,52 @@ fn on_prompt(roots: &[PathBuf], input: &Value) -> Option<String> {
         context.push_str(&thread.message());
         context.push('\n');
     }
+    if let Some(pace) = pace(roots) {
+        context.push_str(&pace);
+        context.push('\n');
+    }
     if context.is_empty() {
         return None;
     }
     let output = json!({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
+        "additionalContext": context,
+    }});
+    Some(output.to_string())
+}
+
+/// What this agent is to be told of its pace on the harness's work it holds, as Cellix says it
+/// now and then: the person's choice of fast or thorough, any time limit, and the time gone.
+/// A model shown the time it has and the time gone paces itself (Anthropic's "Unhobbling
+/// agent harnesses"); Cellix says it at most every quarter of an hour, so it costs little.
+fn pace(roots: &[PathBuf]) -> Option<String> {
+    let name = own_name()?;
+    let told = ask(roots, &format!("pace {name}"))?;
+    (!told.trim().is_empty() && !told.starts_with("error")).then_some(told)
+}
+
+/// The name Cellix gave this agent's session. A unit test reads the name it set, not that of
+/// the session the tests run in, which an agent's own tests would otherwise ask its Cellix
+/// with.
+fn own_name() -> Option<String> {
+    #[cfg(test)]
+    return tests::OWN_NAME.with(|name| name.borrow().clone());
+    #[cfg(not(test))]
+    std::env::var(crate::team::NAME_VAR)
+        .ok()
+        .filter(|n| !n.is_empty())
+}
+
+/// After a tool call, the same word of pace as a prompt carries, for an agent at work for long
+/// stretches without a prompt. Only Claude Code's PostToolUse is known to take context back;
+/// the others hear it with their next prompt.
+fn on_tool_context(roots: &[PathBuf], input: &Value) -> Option<String> {
+    if agent_of(input) != "Claude Code" {
+        return None;
+    }
+    let context = pace(roots)?;
+    let output = json!({"hookSpecificOutput": {
+        "hookEventName": "PostToolUse",
         "additionalContext": context,
     }});
     Some(output.to_string())
@@ -1716,8 +1757,10 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         "notify" if idles(&input) => tell(&roots, &input, AgentState::Idle, "Waiting for you"),
         // A sign-in or an answered question: nothing to answer, so the state stays as it was.
         "notify" => {}
-        "tool-done" => on_tool(&roots, &input, true),
-        "tool-failed" => on_tool(&roots, &input, false),
+        "tool-done" | "tool-failed" => {
+            on_tool(&roots, &input, kind == "tool-done");
+            return on_tool_context(&roots, &input);
+        }
         // Cursor's stop says how the turn ended: it failed, or was stopped, or it finished.
         "stop" if input["status"] == "error" => {
             tell(&roots, &input, AgentState::Idle, &failure_words(&input));
@@ -1751,6 +1794,12 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        /// The name `own_name` gives in a test: none, unless the test sets one.
+        pub(super) static OWN_NAME: std::cell::RefCell<Option<String>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     #[test]
     fn a_held_agent_leaves_word_of_how_to_resume_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -2102,6 +2151,53 @@ mod tests {
         let hook = input(&root, json!({"prompt": "Explain this"}));
         let output = handle_as("Claude Code", "prompt", &hook, false).unwrap();
         assert!(output.contains("a.rs line 3: why?"), "{output}");
+    }
+
+    /// An agent holding harness work hears its pace from Cellix, by the name Cellix gave it:
+    /// with its next prompt, and in Claude Code after a tool call too, since a long stretch
+    /// of work has no prompt. Cellix saying nothing adds nothing.
+    #[test]
+    fn an_agent_holding_harness_work_hears_its_pace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let shared: SharedComments = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = start(&root, shared).unwrap();
+        OWN_NAME.with(|name| *name.borrow_mut() = Some("lead-1".into()));
+        let told = "On #3 “Weigh the sample”: Pace: the person asks you to take the time the work needs. There's no time limit; you've been on it 20 min.";
+        let answering = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            while let Ok(request) = server.requests.recv_timeout(Duration::from_secs(3)) {
+                match request {
+                    Request::Pace { name, reply } => {
+                        // The second ask is within the quarter of an hour: nothing to say.
+                        let _ = reply.send(if asked.is_empty() {
+                            told.into()
+                        } else {
+                            String::new()
+                        });
+                        asked.push(name);
+                    }
+                    Request::TakeThreads(reply) => {
+                        let _ = reply.send("[]".to_string());
+                    }
+                    _ => {}
+                }
+            }
+            asked
+        });
+        let tool = input(
+            &root,
+            json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        );
+        let out: Value = serde_json::from_str(&handle("tool-done", &tool).unwrap()).unwrap();
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], told);
+        assert_eq!(
+            handle("prompt", &input(&root, json!({"prompt": "go on"}))),
+            None
+        );
+        OWN_NAME.with(|name| *name.borrow_mut() = None);
+        assert_eq!(answering.join().unwrap(), ["lead-1", "lead-1"]);
     }
 
     /// Ask Agent on one comment's card types that comment in, and its prompt goes alone: the

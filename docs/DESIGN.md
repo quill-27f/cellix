@@ -6292,8 +6292,9 @@ project stands, what it would do first, and ask the person what to work on: type
 assigned). Its role names both ways and says to start on either at once: work typed to it
 needs no to-do, and comes from what the person says or, left to it, from the plans, progress
 notes, open to-dos and contract; a to-do assigned to it, which Cellix tells it of, goes through
-its inbox. It gives the other roles their parts with `cellix agent send`, `wait` and `read`,
-the reviewer reviewing what it changes before it calls the work done; to-dos are optional,
+its inbox. It may give the other roles parts with `cellix agent send`, `wait` and `read`, where
+a separate context is worth it (since 17 December 2026 its call, not a rule: see "The harness
+gets out of the agents' way" below); to-dos are optional,
 pinned with `cellix harness pin` for the person to follow and assign, and it never holds back
 work it was asked for until one is assigned. The other roles take work the lead sends them, the
 person types or the harness assigns, and answer whoever sent it (reversing 13 December's
@@ -6325,9 +6326,10 @@ recorded, can't delegate (`leadership::permits_binding`), so the page says to op
 first, which records it. The foot's button is the person's confirmation that
 `cellix harness native schedule` asks to be typed, the role's capabilities named in it: it reads
 both sessions from this window's tabs (`scheduler::Session::observed`) and records the binding
-ready to pull (`scheduler::prepare`, `schedule`), then types a note into the lead's tab, as
-`cellix agent send` would: the work is in its inbox, and where a session of its own takes it,
-to hand it on and tell that session with `cellix agent send`, each to start on it now. That
+ready to pull (`scheduler::prepare`, `schedule`), then types a note into the tab that takes it,
+as `cellix agent send` would: the work itself, what done looks like, the pace and the command
+that reports it done (`manage::assigned_note`; until 17 December 2026 the lead was told to read
+its inbox and hand the work on, to start on it now). That
 note waits up to ten minutes while the person types in the tab (it waited 120 s and was dropped
 unseen until 13 December 2026), and whether it reached the tab is said under To assign, with
 what to tell the lead where it didn't. What the press came to, given
@@ -6474,15 +6476,66 @@ project's and start it as any other:
   review").
 - The body: whose part it is and the approved revision (with `cellix harness revision ID` to
   read it), how it runs (a session of its own, or handed work by the lead), each of its stages
-  with when it comes and its outcome, and how to take assigned work: `cellix harness native
-  inbox`, then `delegate` for the lead, and `pull`, `ack` and `finish` for work of its own, with
-  `--workspace` from a linked worktree. It names no task, so it stays true as the work changes.
+  with when it comes and its outcome, how work reaches it, and the two commands it needs:
+  `cellix harness done N` to report assigned work done and `cellix harness report` for what stops
+  it, with `--workspace` from a linked worktree (until 17 December 2026, `inbox`, then `delegate`
+  for the lead, and `pull`, `ack` and `finish` in order, which still work). It names no task, so
+  it stays true as the work changes.
 
 A file already there is never written over, edited or not: approving again writes only what's
 missing, so the person's edits survive and a deleted role comes back. Files are written with
 `create_new`, which never follows a link at the name, into a `.cellix/roles` made one folder at a
 time that refuses a link on the way, so nothing lands outside the project. The approval stands
 whatever happens to the roles: one that can't be written is said on stderr, not an error.
+
+### The harness gets out of the agents' way (decided 17 December 2026, to-do #123)
+
+The harness was built for models that needed telling how to work: a lead that had to hand
+every part to a role ("Don't start helpers of your own to do another role's part", "Don't do
+those steps yourself"), a review of every change before it was called done, five bookkeeping
+commands in a fixed order (inbox, delegate, pull, ack, finish), and "at once" in place of a
+pace. Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)
+(8 December 2026) measured what such structure costs newer models: required delegation 55% more
+per task with no gain, a reviewer on every step 89% more, a booster 11% more, and a hidden,
+undersized budget finishing 41% of late tasks where a visible, fitting one finished all of
+them. Its advice is to give the goal, the reasons and what done looks like, check finished work
+once, show the resources, give a way to report a broken setup, and keep only the structure that
+enforces a real boundary or that measurement shows helps. Cellix's harness now does that, and
+the person keeps every approval they had (plans, accepting outcomes, pinned models).
+
+- **What agents are told** (`harness_revisions::roles`): how work reaches them; that doing the
+  work yourself is usually cheapest, and when another session is worth its cost (parts that
+  split cleanly and can run at once, a long search that would crowd its context, a check by
+  someone who didn't write the change), its own subagents included; to check finished work once
+  against its criteria. A contract that asks for an independent review (science, publication)
+  has it once, on finished work, with at most two rounds of fixes before the lead tells the
+  person what's open: the stage's cap, kept. Otherwise a reviewer role is there for work the
+  person asks to have reviewed and changes the lead judges risky. No step lists, no boosters,
+  and each rule says when it applies and why. `/claude-api prompt-audit` was run on these, the
+  assignment note, the plan's fan-out words and the skills, and what it found was acted on.
+- **Role files written before** stay as they are, edited or not. A session started with one is
+  told the words of now in place of the old (`roles::prompt_first`, which knows each earlier
+  text word for word, those of 13 to 17 December in `roles/before.rs`), and taking the harness
+  off still recognises them as approval's.
+- **One way in, one command out.** Assigned work reaches a session as a message typed into its
+  tab, carrying the work (`manage::assigned_note`), the same way the person and other agents
+  reach it; work for a role's own session goes to it directly, not through the lead.
+  `cellix harness done N --summary … [--artifact …]` reports it done, Cellix taking it through
+  the pull, acknowledge and finish the record keeps. The old commands stay, for one release, for
+  scripts and role files that name them.
+- **Pace** (`harness_revisions::pace`, Manage harness's Harness settings): Take the time needed
+  (the default) or Finish fast, and a time limit of none, 1, 2 or 4 hours. Agents are told it
+  with their work, and while a session holds harness work, its prompt hook (Claude Code, Codex,
+  Gemini) adds the to-do, the pace and the time gone, at most every quarter of an hour
+  (`Request::Pace`); Claude Code's hook after a tool call does too, as a long stretch of work
+  has no prompt.
+- **Reporting a broken setup**: `cellix harness report "what's wrong" [--task N]` records it
+  (`harness_revisions::problems`, schema 13 of the approval record) and Manage harness shows it
+  under Now, with who said it, when and about which to-do, until the person clears it. A report
+  is words, never an instruction: it changes no work, pin or approval. With no harness approved
+  there's nowhere to show it, and the agent is told to say it in its reply.
+- **Measured**: `harness/eval` runs real Claude Code sessions on the words before and now, on
+  the same tasks, and its results are in `docs/PROGRESS.md`.
 
 ## Desktop host
 

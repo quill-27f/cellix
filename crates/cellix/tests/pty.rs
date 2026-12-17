@@ -5986,7 +5986,7 @@ fn approving_a_harness_writes_its_roles_and_keeps_edited_ones() {
     assert!(lead.starts_with("---\nagent: codex\n"), "{lead}");
     assert!(lead.contains("\nname: Project lead\n"), "{lead}");
     assert!(lead.contains(&format!("revision {head}")), "{lead}");
-    assert!(lead.contains("cellix harness native inbox"), "{lead}");
+    assert!(lead.contains("cellix harness done N"), "{lead}");
     let reviewer = std::fs::read_to_string(roles.join("reviewer.md")).unwrap();
     assert!(reviewer.starts_with("---\nagent: claude\n"), "{reviewer}");
     assert!(reviewer.contains("\nname: Reviewer\n"), "{reviewer}");
@@ -8264,10 +8264,10 @@ while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); don
         turn.starts_with("You are the project lead") && turn.contains(args[3]),
         "{turn}"
     );
-    // Work starts two ways, both at once: typed to it, or a to-do assigned (13 December 2026:
-    // the lead pinned work and waited for it to be assigned).
+    // Work starts two ways: typed to it, or a to-do assigned (13 December 2026: the lead
+    // pinned work and waited for it to be assigned).
     assert!(
-        turn.contains("they type to you here what to do, or they assign you a to-do"),
+        turn.contains("they type it to you here, or they assign you a to-do"),
         "{turn}"
     );
     assert!(!turn.contains("Take no work that isn't assigned"), "{turn}");
@@ -9060,14 +9060,19 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         shown["leader"], shown["worker"],
         "the lead does it: {shown}"
     );
-    // The lead's tab is told at once, rather than finding it the next time it looks.
+    // The lead's tab is told at once what the work is, rather than finding it the next time
+    // it looks, with its pace and the one command that reports it done: no inbox to read
+    // first (17 December 2026).
     let typed = home.path().join("typed");
     let until = Instant::now() + WAIT;
     loop {
         let text = std::fs::read_to_string(&typed).unwrap_or_default();
-        if text.contains("“Calibrate the scale” is assigned to you in the harness: start on it now")
-            && text.contains("cellix harness native inbox")
-            && text.contains("Run it as a team:")
+        if text.contains("The person assigned you #")
+            && text.contains("“Calibrate the scale”, in the harness.")
+            && text.contains("Pace: the person asks you to take the time the work needs.")
+            && text.contains("cellix harness done ")
+            && text.contains("The person chose a team for it:")
+            && !text.contains("cellix harness native inbox")
         {
             break;
         }
@@ -9368,6 +9373,33 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
         inbox.contains("\"next\":\"pull\"") || inbox.contains("\"next\": \"pull\""),
         "{inbox}"
     );
+    // The reviewer reports it done in one command, by the to-do's number, from its own
+    // process: Cellix pulls, acknowledges and finishes it as the five commands did.
+    let did = run(
+        "reviewer",
+        "cellix harness done 3 --summary 'The offset holds' --artifact calibration.txt\n",
+    );
+    assert!(did.ends_with("exit=0\n"), "{did}");
+    assert!(did.contains("#3 is reported done"), "{did}");
+    assert_eq!(json(&["native", "show", &review])["state"], "reported");
+    // What stops an agent reaches the person in Manage harness, under Now, until cleared.
+    let did = run(
+        "reviewer",
+        "cellix harness report 'The scale fixture is missing' --task 3\n",
+    );
+    assert!(did.ends_with("exit=0\n"), "{did}");
+    screen.wait_for("REPORTED BY AGENTS");
+    screen.wait_for("The scale fixture is missing");
+    click_in_row(&mut screen, "· about #3", "[Clear");
+    let until = Instant::now() + WAIT;
+    while screen.contents().contains("The scale fixture is missing") {
+        assert!(
+            Instant::now() < until,
+            "not cleared:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The Brief's Give, to the harness's lead from its ▾, makes the recommendation a to-do pinned

@@ -13953,5 +13953,75 @@
     "title": "A buffer keeps its latest changes in bytes, and replaying them from an earlier revision gives today's text through typing, several cursors, undo and redo; past a reload it can't",
     "test": "the_journal_replays_every_change_in_bytes",
     "passes": true
+  },
+  {
+    "id": "harness-words-goal-not-steps",
+    "milestone": 17,
+    "title": "The harness tells its agents the goal, the reasons and what done looks like: delegating is the lead's call, finished work is checked once, and no steps are fixed",
+    "test": "each_role_says_its_stages_and_how_to_take_work",
+    "passes": true
+  },
+  {
+    "id": "harness-independent-review-once",
+    "milestone": 17,
+    "title": "A contract that asks for an independent review has it once, on finished work, with at most two rounds of fixes",
+    "test": "a_contract_that_asks_for_independent_review_has_it_once_on_finished_work",
+    "passes": true
+  },
+  {
+    "id": "harness-old-role-files-recognised",
+    "milestone": 17,
+    "title": "Role files approval wrote before the new words still count as the harness's own when it's taken off",
+    "test": "role_files_written_before_still_count_as_approvals",
+    "passes": true
+  },
+  {
+    "id": "harness-eval-prompts",
+    "milestone": 17,
+    "title": "The harness eval runs agents on exactly the words they're told, before and now",
+    "test": "the_eval_prompts_are_what_agents_are_told",
+    "passes": true
+  },
+  {
+    "id": "harness-agent-reports",
+    "milestone": 17,
+    "title": "An agent reports what stops it with `cellix harness report`, and the person clears it",
+    "test": "an_agent_reports_what_stops_it_and_the_person_clears_it",
+    "passes": true
+  },
+  {
+    "id": "harness-pace-words",
+    "milestone": 17,
+    "title": "An agent is told the person's pace, any time limit and the time gone",
+    "test": "an_agent_is_told_its_pace_and_the_time_gone",
+    "passes": true
+  },
+  {
+    "id": "harness-pace-elapsed",
+    "milestone": 17,
+    "title": "A session holding harness work hears its pace and the time gone every quarter of an hour",
+    "test": "work_out_is_told_its_pace_and_the_time_gone",
+    "passes": true
+  },
+  {
+    "id": "harness-manage-reports-pace",
+    "milestone": 17,
+    "title": "Manage harness shows what agents report under Now and sets the pace and time limit agents are told",
+    "test": "manage_harness_shows_what_agents_report_and_sets_the_pace",
+    "passes": true
+  },
+  {
+    "id": "harness-done-one-command",
+    "milestone": 17,
+    "title": "`cellix harness done N` reports assigned work done in one command from the agent's own session, and a report reaches Manage harness",
+    "test": "a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer",
+    "passes": true
+  },
+  {
+    "id": "harness-pace-hook",
+    "milestone": 17,
+    "title": "An agent holding harness work hears its pace and the time gone with a prompt, and in Claude Code after a tool call",
+    "test": "an_agent_holding_harness_work_hears_its_pace",
+    "passes": true
   }
 ]

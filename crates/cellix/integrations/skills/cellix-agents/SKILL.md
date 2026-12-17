@@ -22,8 +22,12 @@ cellix agent run --name review codex "Review src/x.rs only. Read-only; start no 
   (exit 5), don't try again; tell your user. If they haven't answered in 90 seconds (also exit
   5), the ask stays in front of them: don't ask again. Cellix starts the agent if they allow
   it later, and tells you here either way.
-- A helper is your child: it ends when you do, unless started with `--outlive-parent`. Don't
-  let helpers start agents of their own unless you assign that.
+- A helper is your child: it ends when you do, unless started with `--outlive-parent`. Tell a
+  helper when it may start agents of its own: each one is more for the person to watch.
+- Start a helper when a separate context is worth what it costs: it reads again what you've
+  read. Parts that split cleanly and can run at once, a long search that would crowd your
+  context, or a check by someone who didn't write the change are worth it; small, obvious work
+  is cheaper done yourself.
 
 ## Wait and read
 
@@ -36,8 +40,8 @@ cellix agent ls                    # every agent here and what it's doing, as JS
 cellix agent read terminal         # what the person's Terminal tab shows (terminal-2, ...)
 ```
 
-- Never sleep or poll: wait. A wait checks in after 180 seconds with exit 124: it's still
-  working, so wait again.
+- Wait rather than sleep or poll: a wait ends the moment the agent stops, and polling spends
+  turns. A wait checks in after 180 seconds with exit 124: it's still working, so wait again.
 - A wait also ends when a message comes for you (`"reason": "message"`): it's your next input.
 - Read the result before you report it; never assume a helper succeeded.
 - The person's own terminals are listed with `"kind": "terminal"`. Read one when they point

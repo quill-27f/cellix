@@ -1112,4 +1112,106 @@ mod tests {
         binding.worker.worktree = base.clone();
         assert!(check_checkouts(&main, &binding).is_err());
     }
+
+    /// A session holding harness work hears its pace now and then as it works: nothing in its
+    /// first quarter of an hour, which it heard with the work; then the to-do, the person's
+    /// choice and the time gone. `cellix harness done` takes it through pull, acknowledge and
+    /// finish from where it is, as the five commands did one by one.
+    #[test]
+    fn work_out_is_told_its_pace_and_the_time_gone() {
+        use super::super::pace::{self, Mode, Pace};
+        use cellix_review::todos;
+        let home = tempfile::tempdir().unwrap();
+        let home_path = dunce::canonicalize(home.path()).unwrap();
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = Some(home_path));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("scale");
+        std::fs::create_dir(&root).unwrap();
+        let proposal = crate::harness::preview(
+            "Check the scale",
+            &["engineering"],
+            &["A passing check"],
+            Some("claude"),
+        )
+        .unwrap();
+        crate::harness::save(&root, &proposal).unwrap();
+        let history = History::read(&root).unwrap();
+        let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+        let sequence = super::super::manage::read(&root).unwrap().sequence;
+        leadership::record(
+            &root,
+            leadership::Request {
+                expected_sequence: sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: leadership::Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+        let folder = std::fs::metadata(&root).unwrap();
+        let lead = Session {
+            name: "harness-lead-1".into(),
+            provider: "claude".into(),
+            worktree: root.clone(),
+            worktree_device: folder.dev(),
+            worktree_inode: folder.ino(),
+            socket_device: Some(1),
+            socket_inode: Some(3),
+            pid: Some(1),
+            start: Some("fixture".into()),
+            external_grant: None,
+        };
+        let made = todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+        super::super::pin(&root, &made, &revision).unwrap();
+        let grant = prepare(
+            &root,
+            &made,
+            lead.clone(),
+            lead.clone(),
+            Constraints::default(),
+        )
+        .unwrap();
+        schedule(&root, grant, lead.clone(), lead.clone()).unwrap();
+        let out = for_task(&root, &made).unwrap().unwrap();
+        let at = out.operator_scheduled_at.unwrap();
+        let told = |minutes: u64| {
+            super::super::manage::pace_for(&root, "harness-lead-1", at + minutes * 60_000)
+        };
+        assert_eq!(told(5), None, "heard with the work");
+        assert_eq!(
+            told(20).as_deref(),
+            Some(
+                "On #1 “Calibrate the scale”: Pace: the person asks you to take the time the work \
+                 needs. There's no time limit; you've been on it 20 min."
+            )
+        );
+        pace::set(
+            &root,
+            Pace {
+                mode: Mode::Fast,
+                limit_minutes: Some(60),
+            },
+        )
+        .unwrap();
+        assert!(
+            told(45)
+                .unwrap()
+                .ends_with("Plan for 1 h in all; 45 min of it has gone."),
+            "{:?}",
+            told(45)
+        );
+        assert_eq!(
+            super::super::manage::pace_for(&root, "reviewer-1", at + 45 * 60_000),
+            None,
+            "a session holding nothing hears nothing"
+        );
+        // Reported, it's no longer out, and nothing more is said.
+        for action in [Action::Pull, Action::Acknowledge, Action::Finish] {
+            act(&root, &made, 1, &lead, action, None).unwrap();
+        }
+        assert_eq!(told(60), None);
+    }
 }

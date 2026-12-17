@@ -2065,6 +2065,9 @@ pub struct App {
     /// The prompts typed in to go on their own, by `cellix_agent::prompt_key`: one comment
     /// asked about from its card. The prompt hook asks, and hands that prompt nothing else.
     alone: Vec<u64>,
+    /// When each agent holding harness work was last told its pace, in milliseconds, by its
+    /// name: told at most every quarter of an hour (`Request::Pace`).
+    pace_told: HashMap<String, u64>,
     /// A `Z` typed in Neovim's normal mode, waiting to see if it's `ZZ` or `ZQ`.
     neovim_z: bool,
     /// A review check waiting for an agent to be started.
@@ -2236,6 +2239,7 @@ impl App {
             checks: checks::Checks::default(),
             comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
+            pace_told: HashMap::new(),
             pending_review: None,
             neovim_z: false,
             finding: None,
@@ -19276,6 +19280,9 @@ impl App {
                     self.alone.remove(at);
                 }
                 let _ = reply.send(found.is_some());
+            }
+            Request::Pace { name, reply } => {
+                let _ = reply.send(self.pace_for(&name));
             }
             Request::TakeThreads(reply) => {
                 let mut sent = Vec::new();
