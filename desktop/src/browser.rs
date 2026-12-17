@@ -157,6 +157,28 @@ pub struct Page {
 }
 
 impl Browser {
+    /// Established SSH forwards as (remote port, local port); empty off SSH.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn forwards(&self) -> Vec<(u16, u16)> {
+        self.ssh
+            .as_ref()
+            .map_or_else(Vec::new, forward::Tunnel::forwards)
+    }
+
+    /// Stop forwarding a remote port and refresh the page's allowed ports.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn stop_forward(&mut self, remote_port: u16) {
+        let Some(ssh) = &mut self.ssh else {
+            return;
+        };
+        if ssh.stop(remote_port) {
+            let ports = ssh.ports();
+            if let Some(web) = &self.web {
+                web.act("ports", &ports);
+            }
+        }
+    }
+
     pub fn uses_ssh(&self) -> bool {
         self.ssh.is_some()
     }
