@@ -13974,5 +13974,12 @@
     "title": "A program's screen is rows of styled runs as data, with colours as the program named them and every attribute (underline kinds, strike, links, wide chars, combining marks), and one painter draws them for the frame route and the state route alike: rows sent through the wire's encoding draw the same cell for cell as the screen",
     "test": "a_programs_rows_as_data_draw_as_its_screen_does",
     "passes": true
+  },
+  {
+    "id": "program-lines-numbered",
+    "milestone": 17,
+    "title": "A program watched on the state route numbers its lines so each keeps its number as it scrolls into history, counted exactly past a full history and not counted for a region scrolled under a fixed top row; a resize, a cleared history or the alternate screen starts a new epoch",
+    "test": "a_programs_lines_keep_their_numbers_as_they_scroll_into_history",
+    "passes": true
   }
 ]

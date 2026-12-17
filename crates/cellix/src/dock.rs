@@ -41,6 +41,20 @@ fn term_config() -> Config {
     }
 }
 
+/// Lines a counted program's history may grow past its limit, so that every line scrolled into
+/// it is counted (#115): the oldest go in a batch once half of this is used.
+pub(crate) const COUNT_ROOM: usize = 1024;
+
+/// How the state route numbers a program's lines (#115, `docs/plans/client-drawing.md` §8):
+/// the screen's top row is line `base`, the rows under it count on from there, and the history
+/// above it counts down to 0. A line keeps its number as it scrolls into history until the
+/// epoch changes, which starts the numbers again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Numbering {
+    pub epoch: u32,
+    pub base: u32,
+}
+
 /// Columns the file beside the pane keeps, and the pane's own least, at the width it opens.
 pub(crate) const MIN_MAIN: u16 = 44;
 pub(crate) const MIN_WIDTH: u16 = 40;
@@ -482,6 +496,19 @@ pub struct Session {
     /// An agent spoken to over the Agent Client Protocol rather than run in a terminal: the
     /// tab is its conversation, drawn by Cellix (`acp.rs`, `app/acp_tab.rs`).
     pub acp: Option<Box<crate::acp::Tab>>,
+    /// Its lines numbered for windows on the state route that watch it.
+    counting: Counting,
+}
+
+/// Whether a session's lines are numbered, and how far.
+#[derive(Debug)]
+struct Counting {
+    on: bool,
+    numbering: Numbering,
+    /// The history it keeps, which its main screen's may pass by `COUNT_ROOM` while counted.
+    limit: usize,
+    /// The main screen's limit was raised and not yet put back.
+    lifted: bool,
 }
 
 /// A person's typing into a session, as it holds back what agents send it.
@@ -931,6 +958,12 @@ impl Session {
             rejoined: false,
             watching: false,
             acp: None,
+            counting: Counting {
+                on: false,
+                numbering: Numbering::default(),
+                limit: term_config().scrolling_history,
+                lifted: false,
+            },
         }
     }
 
@@ -1442,7 +1475,7 @@ impl Session {
                     self.answer_about_cells(&text, past);
                     self.forget_on_clear(&text);
                     let (was, held) = (self.updating(), self.parser.sync_bytes_count());
-                    self.parser.advance(&mut self.term, &text);
+                    self.advance(&text);
                     if past {
                         self.forget_answers();
                     }
@@ -1612,7 +1645,7 @@ impl Session {
         });
         if !shown.cursor_stays {
             let down = "\r\n".repeat(rows.ceil() as usize);
-            self.parser.advance(&mut self.term, down.as_bytes());
+            self.advance(down.as_bytes());
         }
     }
 
@@ -1858,6 +1891,7 @@ impl Session {
             columns: columns as usize,
             lines: rows as usize,
         });
+        self.renumber();
     }
 
     /// The columns and rows the program was last given.
@@ -1886,6 +1920,8 @@ impl Session {
             columns: size.0 as usize,
             lines: size.1 as usize,
         });
+        // Reflowed, its lines aren't the ones a window holds.
+        self.renumber();
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -2506,6 +2542,94 @@ impl Session {
 
     /// The rows it shows now, top first, as data: what the state route sends and what both
     /// routes draw (`cellix_components::terminal`).
+    /// Starts or stops numbering its lines, as windows on the state route start and stop
+    /// watching it. Started, the numbers begin again.
+    pub fn count_lines(&mut self, on: bool) {
+        if on && !self.counting.on {
+            self.counting.on = true;
+            self.renumber();
+        }
+        self.counting.on = on;
+    }
+
+    pub fn numbering(&self) -> Numbering {
+        self.counting.numbering
+    }
+
+    /// A new epoch: the lines are numbered again from the start of the history there is.
+    fn renumber(&mut self) {
+        let history = self.history();
+        let numbering = &mut self.counting.numbering;
+        numbering.epoch = numbering.epoch.wrapping_add(1);
+        numbering.base = history;
+    }
+
+    /// Lines in its history: none on the alternate screen.
+    pub fn history(&self) -> u32 {
+        u32::try_from(self.term.grid().history_size()).unwrap_or(u32::MAX)
+    }
+
+    /// Passes what the program wrote to the terminal, counting the lines that scroll into its
+    /// history. The main screen's history may hold `COUNT_ROOM` lines past its limit while
+    /// counted, so every line that goes in adds one to it; the oldest go in a batch.
+    fn advance(&mut self, bytes: &[u8]) {
+        let alternate = |term: &Term<Events>| term.mode().contains(TermMode::ALT_SCREEN);
+        let main = !alternate(&self.term);
+        let (limit, on) = (self.counting.limit, self.counting.on);
+        if main && (on || self.counting.lifted) {
+            let grid = self.term.grid_mut();
+            if !on || grid.history_size() > limit + COUNT_ROOM / 2 {
+                grid.update_history(limit);
+            }
+            if on {
+                grid.update_history(limit + COUNT_ROOM);
+            }
+            self.counting.lifted = on;
+        }
+        let before = self.term.grid().history_size();
+        self.parser.advance(&mut self.term, bytes);
+        if !on {
+            return;
+        }
+        let after = self.term.grid().history_size();
+        // Gone to the other screen and maybe back: the main one's history may have moved
+        // while it wasn't the one to count.
+        let switched = main == alternate(&self.term)
+            || [&b"\x1b[?1049"[..], b"\x1b[?1047", b"\x1b[?47"]
+                .iter()
+                .any(|s| contains(bytes, s));
+        if !main && !switched {
+            return;
+        }
+        let cleared = contains(bytes, b"\x1b[3J") || contains(bytes, b"\x1bc");
+        let base = after
+            .checked_sub(before)
+            // At the room's end lines may have gone uncounted.
+            .filter(|_| !switched && !cleared && after < limit + COUNT_ROOM)
+            .and_then(|grown| u32::try_from(grown).ok())
+            .and_then(|grown| self.counting.numbering.base.checked_add(grown))
+            .filter(|base| *base < u32::MAX / 2);
+        match base {
+            Some(base) => self.counting.numbering.base = base,
+            None => self.renumber(),
+        }
+    }
+
+    /// Line `line` as the state route numbers it, as data: in the history or on the screen.
+    pub fn row(&self, line: u32) -> Option<program::Row> {
+        let grid = self.term.grid();
+        let at = i64::from(line) - i64::from(self.counting.numbering.base);
+        let history = grid.history_size() as i64;
+        if at < -history || at >= grid.screen_lines() as i64 {
+            return None;
+        }
+        let row = &grid[Line(at as i32)];
+        let cells = (0..grid.columns())
+            .filter_map(|column| shown_cell(&row[Column(column)]))
+            .collect();
+        Some(row_of(cells))
+    }
+
     pub fn shown_rows(&self) -> Vec<program::Row> {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
@@ -2519,16 +2643,7 @@ impl Session {
             else {
                 continue;
             };
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let marks = cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default();
-            row.push((
-                cell.c,
-                cell_style(cell),
-                cell.flags.contains(Flags::WIDE_CHAR),
-                marks,
-            ));
+            row.extend(shown_cell(cell));
         }
         rows.into_iter().map(row_of).collect()
     }
@@ -2703,6 +2818,20 @@ fn cell_style(cell: &alacritty_terminal::term::cell::Cell) -> program::CellStyle
 
 /// A cell as the screen shows it: its char, look, whether it's wide, and the marks on it.
 type ShownCell = (char, program::CellStyle, bool, Vec<char>);
+
+/// A cell as data, unless it's a wide char's right half.
+fn shown_cell(cell: &alacritty_terminal::term::cell::Cell) -> Option<ShownCell> {
+    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+        return None;
+    }
+    let marks = cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default();
+    Some((
+        cell.c,
+        cell_style(cell),
+        cell.flags.contains(Flags::WIDE_CHAR),
+        marks,
+    ))
+}
 
 /// Cells of a row as runs of one look and width, without the blank ones at its end.
 fn row_of(mut cells: Vec<ShownCell>) -> program::Row {
@@ -5505,6 +5634,82 @@ mod tests {
         let channels = (output, finished);
         let session = Session::around("Test", Link::Gone, writer, channels, ((40, 5), (10, 20)));
         (sender, session)
+    }
+
+    /// The state route numbers a program's lines so that a window keeps those it holds as they
+    /// scroll into history (#115): each line keeps its number, counted exactly after the
+    /// history is full and when the program scrolls only part of its screen, and a new epoch
+    /// starts where lines can't be followed: a cleared history, a resize, the alternate screen.
+    #[test]
+    fn a_programs_lines_keep_their_numbers_as_they_scroll_into_history() {
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        session.count_lines(true);
+        let feed = |session: &mut Session, out: &str| {
+            assert!(program.send(out.as_bytes().to_vec()));
+            session.poll(&theme);
+        };
+        let text = |session: &Session, line: u32| session.row(line).map(|row| row.text());
+        let start = session.numbering();
+        feed(&mut session, "line 1\r\nline 2\r\nline 3\r\n");
+        assert_eq!(session.numbering(), start, "nothing scrolled yet");
+        assert_eq!(text(&session, start.base).as_deref(), Some("line 1"));
+
+        // Past a full history, a hundred lines at a time as a busy program writes them: the
+        // screen's five rows end with the cursor's empty one, so each line after the fourth
+        // pushed one into history.
+        let mut written = 3;
+        for _ in 0..120 {
+            let lines: String = (0..100)
+                .map(|n| format!("n {}\r\n", written + 1 + n))
+                .collect();
+            written += 100;
+            feed(&mut session, &lines);
+        }
+        let now = session.numbering();
+        assert_eq!(now.epoch, start.epoch, "every line was counted");
+        assert_eq!(now.base, start.base + written - 4);
+        assert_eq!(
+            text(&session, now.base).as_deref(),
+            Some(format!("n {}", written - 3).as_str())
+        );
+        assert_eq!(
+            text(&session, now.base - 9000).as_deref(),
+            Some(format!("n {}", written - 9003).as_str())
+        );
+        assert!(session.history() as usize <= 10_000 + COUNT_ROOM);
+
+        // A program that scrolls the rows under a fixed top row moves nothing into history.
+        feed(&mut session, "\x1b[2;5r\x1b[5;1Hx\r\ny\r\nz\r\n\x1b[r");
+        assert_eq!(session.numbering(), now);
+        assert_eq!(
+            text(&session, now.base).as_deref(),
+            Some(format!("n {}", written - 3).as_str()),
+            "the fixed row stays"
+        );
+        feed(&mut session, "\x1b[5;1H\r\nlast\r\n");
+        assert_eq!(session.numbering().base, now.base + 2);
+        // "last" was written on the bottom row and moved up one by the line after it.
+        assert_eq!(text(&session, now.base + 2 + 3).as_deref(), Some("last"));
+
+        // Lines that can't be followed start a new epoch, numbered from the history's start.
+        let epochs = |session: &Session| session.numbering().epoch;
+        let before = epochs(&session);
+        feed(&mut session, "\x1b[3J");
+        assert_eq!(epochs(&session), before + 1, "a cleared history");
+        assert_eq!(session.numbering().base, session.history());
+        session.resize((30, 5), (10, 20));
+        assert_eq!(epochs(&session), before + 2, "a resize");
+        feed(&mut session, "\x1b[?1049h");
+        assert_eq!(epochs(&session), before + 3, "onto the alternate screen");
+        feed(
+            &mut session,
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n",
+        );
+        assert_eq!(epochs(&session), before + 3, "which keeps no history");
+        assert_eq!(session.history(), 0);
+        feed(&mut session, "\x1b[?1049l");
+        assert_eq!(epochs(&session), before + 4, "and off it");
     }
 
     /// What the state route sends of a program's screen draws the same, cell for cell, as the

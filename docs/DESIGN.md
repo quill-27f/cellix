@@ -5365,6 +5365,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
   route draws its panes through it too, from `Session::shown_rows`. The program object
   (wire 1.17) is in the plan's §8.
+- A watched program's lines are numbered, and each keeps its number as it scrolls into
+  history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
+  The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
+  counted, never from content or the display offset; what can't be followed starts a new
+  epoch.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
