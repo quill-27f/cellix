@@ -147,7 +147,7 @@ case "key":
         default: fail("drive: unknown modifier \(m)")
         }
     }
-    let codes: [String: CGKeyCode] = ["q": 12, "w": 13, "return": 36, "escape": 53, "n": 45, "p": 35]
+    let codes: [String: CGKeyCode] = ["q": 12, "w": 13, "return": 36, "escape": 53, "n": 45, "p": 35, "`": 50]
     guard let key = parts.last, let code = codes[String(key)] else { fail("drive: unknown key") }
     NSRunningApplication(processIdentifier: p)?.activate()
     usleep(300_000)

@@ -4875,3 +4875,7 @@ given out, which Doing then lists one after the other.
 
 - The upgrade test then failed later, and 1 run in 3 alone: "could not start sh …: No such file or directory". A broker gave a new agent's host 5 s to open its socket, then returned the missing socket's error. That's the server's cold-start flaw in session hosts, and an agent started after an update on a busy machine failed with a misleading word.
 - The host is now waited for while its process runs, through `apart::start_watched` as a server is, up to the same 60 s. One that ends without its socket fails at once with "the session's host ended as it started". The test starts hosts through wrapper scripts, one that sleeps 7 s first and one that exits at once; with a 5 s bound the slow one failed.
+
+## 2026-12-17 · The shell panel in the pointer hand check (#118, 0.39.0)
+
+- `harness/x hand desktop-pointer` now opens Desktop's shell panel with Ctrl+`, has it print a `path:line`, and checks for the hand with Cmd held. A Cmd+click there must bring the file to the front at that line, read off the status bar. It runs with the pre-release hand checks; it hasn't been run yet.
