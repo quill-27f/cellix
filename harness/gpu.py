@@ -49,13 +49,36 @@ def alive(pid):
     return True
 
 
+def kernel_exited(pid):
+    # sys/proc_info.h PROC_PIDT_SHORTBSDINFO. If there is no usable
+    # status for a PID, keep it in the set that must be measured.
+    if sys.platform != "darwin":
+        return False
+    import ctypes as c
+
+    info = (c.c_uint32 * 16)()
+    size = c.sizeof(info)
+    # XNU proc_info.c uses a nonzero argument to include zombies.
+    n = c.CDLL(None).proc_pidinfo(pid, 13, c.c_uint64(1), c.byref(info), size)
+    if n != size or info[0] != pid:
+        return False
+    # SZOMB, or p_stat has gone away during PROC_FLAG_INEXIT.
+    return info[3] == 5 or (info[3] == 0 and bool(info[8] & 4))
+
+
 def unsampled_live(pids, login_rss=None):
     # kill(pid, 0) also succeeds for a child waiting to be reaped. Only pay
     # for ps when footprint misses a process, and require proof of exit.
     if not pids:
         return set()
-    states = subprocess.run(["/bin/ps", "-o", "pid=,state=,uid=,rss=,comm=", "-p", ",".join(map(str, pids))],
-                            capture_output=True, text=True, timeout=3)
+    try:
+        states = subprocess.run(
+            ["/bin/ps", "-o", "pid=,state=,uid=,rss=,comm=", "-p", ",".join(map(str, pids))],
+            capture_output=True, text=True, timeout=0.5)
+    except subprocess.TimeoutExpired:
+        # A saturated Mac can stall both footprint and ps. Ignore any
+        # partial output and check each member in the kernel instead.
+        return {pid for pid in pids if alive(pid) and not kernel_exited(pid)}
     # On macOS an exiting task can already have lost its address space
     # ("?NEs" for the session leader) before it becomes a zombie.
     gone = set()

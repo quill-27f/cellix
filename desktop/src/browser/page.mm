@@ -230,7 +230,17 @@ class Tab final : public CefClient,
       if (!hold->closing) callback(response);
     });
   }
+#ifdef CELLIX_VISUAL
+  bool storeScript = false, missFirstFrame = false;
+  bool cookiesLast = false;
+  NSArray *heldCookies = nil;
+#endif
   void OnDevToolsEvent(Browser, const CefString &method, const void *bytes, size_t size) override {
+#ifdef CELLIX_VISUAL
+    if (method == "Debugger.scriptParsed" &&
+        [Object(bytes,size)[@"url"] isEqual:@"chrome-extension://cbjddaobmdfhbfgdgjocbhklpmclcboe/content.js"])
+      storeScript = true;
+#endif
     if (channel && channel->events && channel->events.count < 1024 && size < 65536 &&
         (method == "Runtime.executionContextCreated" || method == "Runtime.consoleAPICalled")) {
       [channel->events addObject:@{@"method" : Text(method), @"params" : Object(bytes, size) ?: @{}}];
@@ -293,13 +303,24 @@ class Tab final : public CefClient,
   }
 
   void ReadCookies() {
-    // Storage.getCookies without a browserContextId reads the global
-    // profile in CEF. The Network domain follows the actual target.
-    if (!remote || !installed || !browser || closing || readingCookies || cleared) return;
+    // Network.getAllCookies follows this tab’s context. Storage.getCookies
+    // without an explicit context ID would read the default profile.
+    // Read both in parallel so a slow cookie service cannot consume
+    // the close deadline before the renderer gets its first request.
+    if (!remote || !installed || !browser || closing || cleared) return;
+    ReadStorage();
+    if (readingCookies) return;
     readingCookies = true;
     Request(@"Network.getAllCookies", @{}, ^(NSDictionary *result) {
+#ifdef CELLIX_VISUAL
+      if (cookiesLast && !savedStorage && [result[@"cookies"] isKindOfClass:NSArray.class]) {
+        heldCookies = result[@"cookies"];
+        cookiesLast = false;
+        return;
+      }
+#endif
       if ([result[@"cookies"] isKindOfClass:NSArray.class]) savedCookies = result[@"cookies"];
-      ReadStorage();
+      readingCookies = false;
     });
   }
 
@@ -307,37 +328,44 @@ class Tab final : public CefClient,
   // replace our IndexedDB methods or inspect the restore program.
   NSString *storageScript = nil, *storageSeed = nil, *seedID = nil;
   NSDictionary *savedStorage = nil;
-  bool storageChanged = true;
+  bool storageChanged = true, readingStorage = false;
+
+  void StorageRead(bool retry = false) {
+    readingStorage = false;
+    if (retry) storageChanged = true;
+#ifdef CELLIX_VISUAL
+    if (heldCookies) {
+      savedCookies = heldCookies;
+      heldCookies = nil;
+      readingCookies = false;
+    }
+#endif
+  }
 
   void ReadStorage() {
-    if (!storageScript || !storageChanged || !Allowed([NSURL URLWithString:url])) {
-      readingCookies = false;
+    if (readingStorage || !storageScript || !storageChanged || !Allowed([NSURL URLWithString:url]))
       return;
-    }
     int stamp = generation;
+    readingStorage = true;
     storageChanged = false;
     NSString *source = url;
     Request(@"Page.getFrameTree", @{}, ^(NSDictionary *tree) {
       NSString *frame = tree[@"frameTree"][@"frame"][@"id"];
-      if (!frame || stamp != generation) {
-        readingCookies = false;
-        return;
-      }
+      if (!frame || stamp != generation) return StorageRead(true);
       Request(@"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : @"Cellix session"},
               ^(NSDictionary *world) {
         NSNumber *cid = world[@"executionContextId"];
-        if (!cid || stamp != generation) {
-          readingCookies = false;
-          return;
-        }
+        if (!cid || stamp != generation) return StorageRead(true);
         Request(@"Runtime.evaluate",
                 @{@"expression" : [storageScript stringByAppendingString:@"()"],
                   @"contextId" : cid, @"awaitPromise" : @YES, @"returnByValue" : @YES},
                 ^(NSDictionary *result) {
           id value = result[@"result"][@"value"];
-          if (stamp == generation && [value isKindOfClass:NSDictionary.class])
-            savedStorage = @{@"url" : source, @"data" : value};
-          readingCookies = false;
+          bool ok = stamp == generation && [value isKindOfClass:NSDictionary.class];
+          if (ok) savedStorage = @{@"url" : source, @"data" : value};
+          // A structured clone we cannot serialize will not become
+          // portable by rereading it on every tick. Wait for a change.
+          StorageRead(!result || stamp != generation);
         });
       });
     });
@@ -542,13 +570,18 @@ class Tab final : public CefClient,
     [lines removeAllObjects];
     [network removeAllObjects];
   }
-#ifdef CELLIX_VISUAL
   void OnLoadEnd(Browser, Frame frame, int) override {
-    if (!sample || !frame->IsMain() || ![Text(frame->GetURL()) hasPrefix:@"data:"]) return;
+    if (!frame->IsMain()) return;
+    // Keep an initial snapshot even when a short-lived workspace closes
+    // before its first periodic checkpoint. The final read still resamples.
+    if (remote && Allowed([NSURL URLWithString:Text(frame->GetURL())])) ReadCookies();
+#ifdef CELLIX_VISUAL
+    if (!sample || ![Text(frame->GetURL()) hasPrefix:@"data:"]) return;
+    fprintf(stderr, "Browser scene loaded the page, selecting the shipment\n");
     picking = true;
     Pick([choose stringByAppendingString:@"(true)"]);
-  }
 #endif
+  }
   void OnLoadError(Browser, Frame f, ErrorCode code, const CefString &reason,
                    const CefString &location) override {
     if (!f->IsMain() || code == ERR_ABORTED) return;
@@ -889,6 +922,14 @@ class Tab final : public CefClient,
     int stamp = generation;
     Request(@"Page.getFrameTree", @{}, ^(NSDictionary *r) {
       NSString *frame = r[@"frameTree"][@"frame"][@"id"];
+#ifdef CELLIX_VISUAL
+      // The inspector fixture can exercise a frame tree that Chromium
+      // hasn't populated yet, without disrupting any other request.
+      if (sample && missFirstFrame) {
+        missFirstFrame = false;
+        frame = nil;
+      }
+#endif
       if (!frame || stamp != generation) {
         querying = false;
         return;
@@ -1167,7 +1208,7 @@ extern "C" char *cellix_page_cookies(Tab *p, bool closing) {
     if (closing) {
       NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:.5];
       auto drain = [&] {
-        while (p->readingCookies && limit.timeIntervalSinceNow > 0) {
+        while ((p->readingCookies || p->readingStorage) && limit.timeIntervalSinceNow > 0) {
           [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.003]];
         }
       };
@@ -1176,19 +1217,27 @@ extern "C" char *cellix_page_cookies(Tab *p, bool closing) {
       p->ReadCookies();
       drain();
     }
+    if (!closing && (p->readingCookies || p->readingStorage)) return nullptr;
     auto cookies = p->savedCookies;
-    p->savedCookies = nil;
+    auto storage = p->savedStorage;
+    if (cookies) {
+      p->savedCookies = nil;
+      p->savedStorage = nil;
+    }
     if (!closing) p->ReadCookies();
     if (!cookies) return nullptr;
-    auto storage = p->savedStorage;
-    p->savedStorage = nil;
     return strdup(JSON(@{@"cookies" : cookies, @"storage" : storage ?: NSNull.null}).UTF8String);
   }
 }
 
 extern "C" char *cellix_page_read(Tab *p) {
   @autoreleasepool {
-    if (p->picking && !p->querying) p->Pick(@"globalThis.cellixPicked ?? null");
+    if (p->picking && !p->querying) {
+      // The first frame tree or isolated world can still be unavailable.
+      // Polling for a person's click cannot finish the scene's automatic
+      // selection if its script never ran. Retry that selection instead.
+      p->Pick(p->sample ? [choose stringByAppendingString:@"(true)"] : @"globalThis.cellixPicked ?? null");
+    }
     NSString *report = p->tools ? JSON(@{@"lines" : p->lines, @"network" : p->network}) : @"";
     NSString *url = p->url ?: @"";
     NSDictionary *state = @{
@@ -1243,6 +1292,10 @@ extern "C" void cellix_page_act(Tab *p, const char *op, const char *text) {
     } else if (!strcmp(op, "download-finish") && p->remote) {
       p->FinishDownload(arg);
 #ifdef CELLIX_VISUAL
+    } else if (!strcmp(op, "test-missing-frame")) {
+      p->missFirstFrame = true;
+    } else if (!strcmp(op, "test-cookies-last") && p->remote) {
+      p->cookiesLast = true;
     } else if (!strcmp(op, "test-download") && p->remote) {
       p->autoSaveFixture = true;
 #endif
@@ -1367,6 +1420,20 @@ extern "C" bool cellix_page_test_observation(bool start) {
 }
 
 // Test-only window with the same child NSView used in a real workspace.
+extern "C" void cellix_page_test_reject_cookies(Tab *p) {
+  auto frame = p->browser->GetMainFrame();
+  if (!frame || !frame->GetURL().ToString().starts_with("https://consent.google.com/")) return;
+  frame->ExecuteJavaScript(R"JS(
+    Array.from(document.querySelectorAll("button")).find(b => b.innerText.trim() === "Reject all")?.click();
+  )JS", frame->GetURL(), 0);
+}
+extern "C" bool cellix_page_test_extension(Tab *p, bool start) {
+  if (start) {
+    p->storeScript = false;
+    p->Request(@"Debugger.enable", @{}, nil);
+  }
+  return p->storeScript;
+}
 extern "C" void cellix_page_test_place(Tab *p) {
   @autoreleasepool {
     [NSApp finishLaunching];

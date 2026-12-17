@@ -2341,6 +2341,36 @@ fn only_local_browser_options_open_the_chromium_extension_manager() {
     crate::browser::controls::check_extensions();
 }
 
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn legacy_browser_cleanup_keeps_local_data_and_does_not_follow_links() {
+    #[cfg(target_os = "macos")]
+    crate::browser::migration::check_cleanup();
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn remote_profile_reloads_grants_history_and_session_cookies_and_shared_clear_revokes_them() {
+    #[cfg(target_os = "macos")]
+    crate::browser::remote::check_restore();
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "The Chromium extension manager is a Mac surface"
+)]
+fn store_install_shows_content_access_and_requires_the_person_to_confirm() {
+    #[cfg(target_os = "macos")]
+    browser::market::check_review();
+}
+
 /// Desktop's pointer after the pointer moves to `pos`, two frames on.
 #[cfg(unix)]
 fn pointer_over(app: &mut Desktop, ctx: &Context, pos: egui::Pos2) -> egui::CursorIcon {
@@ -2437,24 +2467,4 @@ fn the_pointer_is_the_hand_over_what_desktop_draws_to_press() {
         &mut app,
         &["This window", "Dark", "Motion", "Check and install", "Done"],
     );
-}
-
-#[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the embedded Chromium view belongs to macOS"
-)]
-fn legacy_browser_cleanup_keeps_local_data_and_does_not_follow_links() {
-    #[cfg(target_os = "macos")]
-    crate::browser::migration::check_cleanup();
-}
-
-#[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the embedded Chromium view belongs to macOS"
-)]
-fn remote_profile_reloads_grants_history_and_session_cookies_and_shared_clear_revokes_them() {
-    #[cfg(target_os = "macos")]
-    crate::browser::remote::check_restore();
 }

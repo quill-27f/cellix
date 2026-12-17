@@ -17,6 +17,8 @@ mod preferences;
 mod quit;
 pub mod recovery;
 mod remote_sessions;
+#[cfg(any(test, target_os = "macos"))]
+mod store;
 // The CLI's own: how the person's login shell is asked for its PATH, shared by its path.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
@@ -1214,6 +1216,8 @@ impl eframe::App for Desktop {
     }
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        browser::market::tick(ctx);
         #[cfg(all(feature = "visual", target_os = "macos"))]
         {
             let close = std::env::var_os("CELLIX_VISUAL_CLOSE");

@@ -718,6 +718,8 @@ dependencies = [
  "portable-pty",
  "raw-window-handle",
  "rfd",
+ "rustls-pki-types",
+ "rustls-webpki",
  "semver",
  "serde",
  "serde_json",

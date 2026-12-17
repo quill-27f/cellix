@@ -108,6 +108,16 @@ fn browser_root() -> Option<CString> {
     CString::new(path.canonicalize().ok()?.as_os_str().as_bytes()).ok()
 }
 
+pub(super) fn store_root() -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    ROOT.with(|c| {
+        Some(
+            std::path::Path::new(std::ffi::OsStr::from_bytes(c.as_ref()?.as_bytes()))
+                .join("Cellix Extensions"),
+        )
+    })
+}
+
 pub(crate) fn shutdown() {
     // SAFETY: the main thread has returned from eframe and dropped the views.
     unsafe { cellix_chromium_stop() }

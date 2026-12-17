@@ -16,6 +16,20 @@ def mappings(surface, accelerator):
 
 
 class GPU(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS libproc")
+    def test_ps_timeout_still_charges_the_live_job(self):
+        def timeout(args, **kw):
+            raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+        me = os.getpid()
+        with mock.patch("subprocess.run", side_effect=timeout):
+            report = measure({me})
+            self.assertGreater(report["physical_plus_graphics"][me], 0)
+            self.assertTrue(assess(report, {me}, 0)[0])
+            with mock.patch("gpu.process_charge", side_effect=RuntimeError("unmeasured")):
+                with self.assertRaisesRegex(RuntimeError, "unmeasured"):
+                    measure({me})
+
     def test_footprint_timeout_charges_every_live_member_or_fails(self):
         def timeout(args, **kw):
             self.assertLessEqual(kw["timeout"], 0.5)
@@ -55,6 +69,9 @@ class GPU(unittest.TestCase):
                     ["/bin/ps", "-o", "state=", "-p", str(child.pid)]):
                 self.assertLess(time.monotonic(), deadline)
             # footprint cannot sample a zombie, even though kill(pid, 0) works.
+            if sys.platform == "darwin":
+                with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("ps", 3)):
+                    self.assertEqual(unsampled_live({os.getpid(), child.pid}), {os.getpid()})
             run = subprocess.run
 
             def sample(args, **kw):

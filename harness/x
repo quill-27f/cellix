@@ -12,6 +12,7 @@
 #                              then the air check on the scenes it took
 #   harness/x air <png|dir>... what stands closer than 8 px to a line or edge, against
 #                              harness/air-baseline.json; AIR_ACCEPT=1 makes these the baseline
+#   harness/x browser-store    test a public Store install, update and removal in a private Mac profile
 #   harness/x browser          check the Chromium profile, navigation and actions on macOS 14+
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
@@ -163,6 +164,9 @@ case $task in
     code=$?
     [ ! -d "$marked" ] || echo "air: findings marked in red in $marked"
     exit $code ;;
+  browser-store)
+    guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
+    harness/guard.sh --gpu --label browser-store -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_store.py ;;
   browser)
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
@@ -180,7 +184,7 @@ case $task in
       connecting reconnecting connect-failed ssh-stopped ssh-retried ssh-stopped-details
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       restart-dark restart-light quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark}
-    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-find-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light browser-inspect browser-network browser-elements"; fi
+    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"

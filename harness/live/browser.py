@@ -254,7 +254,7 @@ with (
         check_preview(binary, profile)
         check_private(binary)
         check_extension(binary, url)
-        for state in ("Fresh", "Returning"):
+        for state in ("inspect-retry", "Fresh", "Returning"):
             subprocess.run(
                 [binary, "--browser-fixture", profile, url, state],
                 check=True,

@@ -100,6 +100,7 @@ enum Glyph {
     Camera,
     Comment,
     Tools,
+    Extensions,
     Lock,
 }
 fn glyph(ui: &Ui, center: Pos2, kind: Glyph, ink: Color32) {
@@ -113,6 +114,35 @@ fn glyph(ui: &Ui, center: Pos2, kind: Glyph, ink: Color32) {
         ));
     };
     match kind {
+        Glyph::Extensions => {
+            shape(&[
+                (-6., -5.),
+                (-2., -5.),
+                (-2., -7.),
+                (0., -8.),
+                (2., -7.),
+                (2., -5.),
+                (6., -5.),
+                (6., -1.),
+                (8., -1.),
+                (9., 1.),
+                (8., 3.),
+                (6., 3.),
+                (6., 6.),
+                (2., 6.),
+                (2., 4.),
+                (0., 3.),
+                (-2., 4.),
+                (-2., 6.),
+                (-6., 6.),
+                (-6., 2.),
+                (-4., 2.),
+                (-3., 0.),
+                (-4., -2.),
+                (-6., -2.),
+                (-6., -5.),
+            ]);
+        }
         Glyph::Back => shape(&[(2., -4.), (-2., 0.), (2., 4.)]),
         Glyph::Forward => draw(ui, center, Icon::Next, ink),
         Glyph::Cancel => draw(ui, center, Icon::Close, ink),
@@ -621,7 +651,21 @@ impl Browser {
             self.tools = !self.tools;
             web.act("tools", if self.tools { "1" } else { "0" });
         }
-        let field = strip(bar, 8. + 3. * w, bar.width() - 16. - 6. * w).shrink2(vec2(0., 2.));
+        let mut tools = 6.;
+        if self.profile.is_empty() {
+            tools += 1.;
+            if tool(
+                -4.,
+                "Extensions",
+                Glyph::Extensions,
+                true,
+                self.extensions.open,
+            ) {
+                self.extensions.open = !self.extensions.open;
+                self.options = false;
+            }
+        }
+        let field = strip(bar, 8. + 3. * w, bar.width() - 16. - tools * w).shrink2(vec2(0., 5.));
         if field.width() > 12. {
             if state.picking {
                 label(

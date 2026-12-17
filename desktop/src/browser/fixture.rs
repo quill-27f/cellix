@@ -23,7 +23,7 @@ unsafe extern "C" {
     fn cellix_page_test_zoom(tab: *mut c_void) -> f64;
 }
 
-fn until(web: &Web, label: &str, mut check: impl FnMut(&State) -> bool) -> State {
+pub(super) fn until(web: &Web, label: &str, mut check: impl FnMut(&State) -> bool) -> State {
     let end = Instant::now() + Duration::from_secs(8);
     loop {
         // SAFETY: this test is running on the main AppKit thread.
@@ -70,6 +70,27 @@ fn action(web: &Web, url: &str, verb: Verb) -> Result<String, String> {
 fn run(web: &Web, args: &[String]) {
     let url = &args[0];
     let expected = &args[1];
+    if expected == "inspect-retry" {
+        web.act("tools", "1");
+        web.act("test-missing-frame", "");
+        web.load_sample();
+        let state = until(
+            web,
+            "selecting the shipment after Chromium returned no frame",
+            |s| !s.element.is_empty(),
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&state.element).unwrap()["selector"],
+            "#shipment"
+        );
+        assert!(!state.diagnostics.is_empty());
+        web.act("preview", "");
+        until(web, "inspector preview", |s| {
+            s.preview && !s.image.is_empty()
+        });
+        println!("Inspector recovered from a missing first frame");
+        return;
+    }
     if expected == "sentinel" {
         web.act("go", url);
         until(web, "local cookie", |s| {
@@ -87,6 +108,10 @@ fn run(web: &Web, args: &[String]) {
                 endpoint.port().unwrap()
             ),
         );
+        if expected == "private-first" {
+            // Make cookies finish last. Storage must not wait on their reply.
+            web.act("test-cookies-last", "");
+        }
         web.act("go", url);
         let returning = expected == "private-returning";
         let title = if returning { "Signed in" } else { "Sign in" };
@@ -392,7 +417,19 @@ pub(crate) fn check(args: &[String]) {
     unsafe {
         cellix_page_test_place(page.handle());
     }
-    run(&page, &args[1..]);
+    if args[2] == "store" {
+        super::market::proof::run(
+            &page,
+            &args[1],
+            &std::path::Path::new(&args[0]).join("Cellix Extensions"),
+        );
+        // SAFETY: close the test manager on the AppKit thread.
+        unsafe {
+            cellix_extensions_close();
+        }
+    } else {
+        run(&page, &args[1..]);
+    }
     drop(page);
     // A profile must not depend on the shutdown fallback to free its views.
     let deadline = Instant::now() + Duration::from_secs(2);

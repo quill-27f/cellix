@@ -491,9 +491,32 @@ pub(crate) mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
     pub(crate) fn executable(root: &Path, name: &str, body: &str) {
-        let path = root.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        // A concurrent test can fork while fs::write holds the executable
+        // open. On Linux the child's inherited writer makes even the next
+        // probe fail with ETXTBSY (shell exit 126). Open it only in a
+        // dedicated child and publish a fresh inode after the writer exits.
+        let staging = tempfile::tempdir_in(root).unwrap();
+        let script = staging.path().join("script");
+        let status = Command::new("/bin/sh")
+            .args(["-c", r#"printf '#!/bin/sh\n%s\n' "$2" > "$1""#, "fixture"])
+            .arg(&script)
+            .arg(body)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::rename(script, root.join(name)).unwrap();
+    }
+
+    #[test]
+    fn replacing_a_fixture_works_while_a_child_still_holds_the_old_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vitrine");
+        let _writer = fs::File::create(&path).unwrap();
+        executable(root.path(), "vitrine", "printf '%s' \"$1\"");
+        let out = Command::new(path).arg("ready").output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"ready");
     }
 
     #[cfg(target_os = "macos")]
@@ -590,6 +613,9 @@ printf '<%s>' "$@"
                 .env("CELLIX_ASKPASS_TOKEN", "test-token")
                 .output()
                 .unwrap();
+            if !output.status.success() {
+                eprintln!("{route} probe: {}", String::from_utf8_lossy(&output.stderr));
+            }
             (
                 output.status.code(),
                 String::from_utf8(output.stdout).unwrap(),

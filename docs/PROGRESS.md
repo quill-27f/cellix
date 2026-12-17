@@ -4824,13 +4824,6 @@ given out, which Doing then lists one after the other.
 - Local tabs reuse Chromium’s default persistent profile. Disabled the spare renderer and bundled background apps after measuring extra idle processes. Next are project approval and off-screen checks.
 - Medians of three quiet pairs on Apple Silicon. Optimized visual builds with a new private home each time. Whole Desktop and its own helpers, physical footprint at zero, one and five tabs in MiB. Chromium 175.99, 335.01 and 476.43. WebKit 0.38.3 176.28, 221.47 and 278.76. Chromium before the helper changes used 175.86, 422.25 and 562.52. The first local page’s load event after the open command took 152.55 ms on Chromium and 112.08 ms on WebKit. Command completion took 179.52 and 145.38 ms. WebKit reported the fixture hidden, so the load timing does not measure paint. This comparison excludes the OS’s first run of a newly built binary.
 
-## 2026-12-16 · Desktop's pointer follows Cellix, and Ctrl+click and Cmd+click open what an agent names (#118, 0.39.0)
-
-- A new hand check, `harness/x hand desktop-pointer`, drives a real Desktop window. It posts real moves, Ctrl, Cmd and right presses, reads the system cursor, and reads Cellix's grid with macOS text recognition. On the installed 0.38.3 the hand showed over rows, and Ctrl+click and Cmd+click opened the files. Ctrl pressed without a move left the I-beam over an agent's path. With this branch every step passed.
-- The direct view now sends a pointer move when Ctrl or Cmd is pressed or let go, so the hand comes at once, as in VS Code. Desktop's own egui buttons, tabs, choices and checkboxes had no hand. Any hovered widget that takes presses and not drags now gets one at the end of the frame. Dividers, text fields and the workspace keep their own pointer.
-- With Cellix running inside Desktop's terminal (drawing directly off, or a far Cellix that can't speak the protocol), Desktop never read OSC 22, so the pointer never changed. Mouse reports also carried Ctrl only in graphical mode and Cmd never. It now shows the pointer Cellix asks for, sends modifiers with every report as xterm does, counts Cmd as Ctrl for Cellix, and reports a modifier change in place.
-- Desktop tests against the real CLI cover the direct view locally and over SSH, the terminal fallback and Desktop's own chrome. Each failed with its fix removed. Desktop's plain shell panel still has no links of its own. Cursor shapes don't show in pictures, so no tour or scenes were taken. A Linux run of the Desktop tests is unverified. Next is #116.
-- The first verify failed four tests in `tests/server.rs`: each bridge exited with status 1 at once, before saying anything. The file alone and all integration tests as check runs them then passed. The cause isn't found. The failure now prints what the bridge wrote to stderr, so the next one says why.
 ## 2026-12-16 · Remember development site access for one project (#117, 0.39.0)
 
 - Desktop and pixel terminals offer Allow for this project for localhost and loopback IPs. The grant belongs to the original scheme, host and port, the folder and the machine profile. It is stored outside the project. Reset access clears project and profile grants. Confirmation dialogs keep refusal selected.
@@ -4854,6 +4847,26 @@ given out, which Doing then lists one after the other.
 
 - Desktop has its own Cargo workspace. Its separate Clippy run caught ten Mac warnings that the workspace gate missed. Running the new command in Linux CI also found two unused Mac quit hooks, now built only on macOS and in tests. The desktop step now checks all targets with cli-smoke and treats warnings as errors before running the tests.
 - Fixed the warnings without suppressions. The standalone Mac check passes. This changes no controls or test expectations. Next is Chrome Web Store installation for #117.
+
+## 2026-12-17 · Install and update Chrome Web Store extensions (#117, 0.39.0)
+
+- Local Desktop offers Install on a Store item and accepts pasted links. It verifies both CRX3 signatures, checks the ID, bounds extraction and shows required and optional access before loading a Manifest V3 folder. Startup and daily checks offer reviewed updates. A failed load restores the previous directory.
+- The first live install stalled because CEF handed back different wrappers for the same manager. Checking browser identity fixes it. Removal forwards the person's click and waits for Chromium's confirmation and result. The public test in harness/x browser-store used a disposable Mac profile, rejected optional cookies, installed Word Counter 2.4 both ways, saw Chromium load its content script, updated a controlled 0.1 predecessor with the verified package and removed it.
+- Tests cover tampering, traversal, signer identity, Manifest V2 refusal, permission review, downgrade refusal and rollback. The live test advanced the next check time. It did not wait a full day or fetch a historical release. The toolbar actions, popovers and per-machine extensions are next.
+
+## 2026-12-16 · Desktop's pointer follows Cellix, and Ctrl+click and Cmd+click open what an agent names (#118, 0.39.0)
+
+- A new hand check, `harness/x hand desktop-pointer`, drives a real Desktop window. It posts real moves, Ctrl, Cmd and right presses, reads the system cursor, and reads Cellix's grid with macOS text recognition. On the installed 0.38.3 the hand showed over rows, and Ctrl+click and Cmd+click opened the files. Ctrl pressed without a move left the I-beam over an agent's path. With this branch every step passed.
+- The direct view now sends a pointer move when Ctrl or Cmd is pressed or let go, so the hand comes at once, as in VS Code. Desktop's own egui buttons, tabs, choices and checkboxes had no hand. Any hovered widget that takes presses and not drags now gets one at the end of the frame. Dividers, text fields and the workspace keep their own pointer.
+- With Cellix running inside Desktop's terminal (drawing directly off, or a far Cellix that can't speak the protocol), Desktop never read OSC 22, so the pointer never changed. Mouse reports also carried Ctrl only in graphical mode and Cmd never. It now shows the pointer Cellix asks for, sends modifiers with every report as xterm does, counts Cmd as Ctrl for Cellix, and reports a modifier change in place.
+- Desktop tests against the real CLI cover the direct view locally and over SSH, the terminal fallback and Desktop's own chrome. Each failed with its fix removed. Desktop's plain shell panel still has no links of its own. Cursor shapes don't show in pictures, so no tour or scenes were taken. A Linux run of the Desktop tests is unverified. Next is #116.
+- The first verify failed four tests in `tests/server.rs`: each bridge exited with status 1 at once, before saying anything. The file alone and all integration tests as check runs them then passed. The cause isn't found. The failure now prints what the bridge wrote to stderr, so the next one says why.
+
+## 2026-12-17 · Retry the inspector scene’s automatic selection (#117, 0.39.0)
+
+- A missing first frame ID left the sample busy polling for a person’s click after the automatic picker had failed to start. Two instrumented runs reached the 18-second deadline with page diagnostics ready, selection pending and no preview. The original under-load failure had no stage trace, so its exact trigger remains unconfirmed.
+- Retry the automatic selection on the sample’s next read when no query is in flight. Normal browsing still polls for the person’s click. The live browser fixture drops the first frame ID and asserts on the shipment selector and preview. It failed before the fix and passed afterward.
+- The scene logs page load, selection, screenshot request and encoding. The timeout is unchanged. Extension toolbar actions are next.
 
 ## 2026-12-17 · Links in Desktop's shell panel (#118, 0.39.0)
 
@@ -4879,3 +4892,32 @@ given out, which Doing then lists one after the other.
 ## 2026-12-17 · The shell panel in the pointer hand check (#118, 0.39.0)
 
 - `harness/x hand desktop-pointer` now opens Desktop's shell panel with Ctrl+`, has it print a `path:line`, and checks for the hand with Cmd held. A Cmd+click there must bring the file to the front at that line, read off the status bar. It runs with the pre-release hand checks; it hasn't been run yet.
+## 2026-12-17 · Publish Desktop’s test programs after the writer exits (0.39.0)
+
+- The first Linux run of #118’s merge returned 126 on the first Vitrine connection. The test discarded stderr. Holding its stand-in open for writing reproduced 126 through the actual bootstrap script with “Text file busy”. The new regression also failed with Linux error 26. The original run cannot identify the writer.
+- A parallel fork can inherit a test’s open file until exec. Only a dedicated child now opens the new script for writing. Publish it by rename after that child exits. A test keeps the old writer open through the replacement and runs the new program. The route test also prints stderr on failure. No product timeout changed.
+- Next is #117’s native extension toolbar. The copied broker’s startup is being addressed separately in #116.
+
+## 2026-12-17 · Checkpoint remote site storage while the page is open (#117, 0.39.0)
+
+- A private profile test returned cookies without IndexedDB. A repeat under load spent 373 ms waiting for cookies before asking Chromium for the frame. The half-second close window ended with that request still outstanding.
+- Start a checkpoint on main-frame load and ask for cookies and site storage in parallel. Ordinary polls collect the pair after both finish. Closing still requests fresh state within the same bound. Retry transient frame and context failures on the next checkpoint. A page that quits before any snapshot can complete may still lose its last changes.
+- The visual fixture holds back the first cookie result until the renderer has replied. The old sequence failed, then three sign-in, restore and clean-profile cycles passed. Next is the extension toolbar.
+
+## 2026-12-17 · Keep measuring the guarded job if ps stalls (0.39.0)
+
+- A Desktop scene exited 137 at 02:44:12. The guard recorded 532 MiB peak host memory and a three-second timeout launching ps to check seven job members. No GPU total was available for that failed sample.
+- Fall back after half a second to the kernel’s process status for each job PID. Only a confirmed exit removes a PID. Every remaining member still needs a charge or the guard stops the job. The memory limits are unchanged.
+- The regression timed out with the old guard. With both footprint and ps stalled it measures the live process, excludes a real unreaped child and still rejects an unavailable charge. The other GPU tests pass too. Next is the browser toolbar.
+
+## 2026-12-17 · Preserve the last connection error when a workspace exits (0.39.0)
+
+- On Linux, Desktop saw a bridge exit with status 78 and no reason. Its stderr reader was still running when the view consumed the exit. A forced-order check reproduced that without relying on scheduler timing.
+- Wait for the reader to release the diagnostic buffer before publishing the exit. Desktop keeps drawing and polling. A grandchild holding the pipe open still cannot extend the existing two-second deadline.
+- The regression releases the last line after stdout closes and the child has been reaped. It checks both the reason and the inherited-pipe deadline. Next is reusing signed release bundles.
+
+## 2026-12-17 · Reuse the same signed Mac app for a repeat package (0.39.0)
+
+- The development browser already runs its five signed helpers from a stable SDK path. The release script stripped and signed fresh copies for every packaging attempt. Keep the signed app under the release target, keyed by its inputs and protected by a per-build lock.
+- Repeat deep strict signature verification on every invocation, and give the native browser check a fresh temporary home. A failed signature invalidates the completion marker. Changes to the GUI, version and helper all select new builds.
+- The offline proof checks reuse, invalidation and separate homes. Two packages each from the existing optimized Apple Silicon and Intel builds kept the identities and modification times of all ten executables, with deep strict verification each time. The native Apple Silicon renderer opened on both runs. Next is the extension toolbar.

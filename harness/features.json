@@ -13606,38 +13606,6 @@
     "where": "desktop"
   },
   {
-    "id": "desktop-pointer-follows-cellix",
-    "milestone": 17,
-    "title": "Desktop shows the pointer the workspace asks for, and Ctrl+click and Cmd+click open what an agent's output names",
-    "test": "the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file",
-    "passes": true,
-    "where": "desktop"
-  },
-  {
-    "id": "desktop-pointer-follows-cellix-ssh",
-    "milestone": 17,
-    "title": "The same pointer and Ctrl or Cmd+click in a workspace over SSH",
-    "test": "over_ssh_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file",
-    "passes": true,
-    "where": "desktop"
-  },
-  {
-    "id": "desktop-hand-over-presses",
-    "milestone": 17,
-    "title": "Desktop's own rows, tabs and buttons show the hand",
-    "test": "the_pointer_is_the_hand_over_what_desktop_draws_to_press",
-    "passes": true,
-    "where": "desktop"
-  },
-  {
-    "id": "desktop-terminal-pointer-and-ctrl-click",
-    "milestone": 17,
-    "title": "Cellix inside Desktop's terminal shows the pointer it asks for and gets Ctrl and Cmd with a click",
-    "test": "in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a_path",
-    "passes": true,
-    "where": "desktop"
-  },
-  {
     "id": "browser-project-access",
     "milestone": 17,
     "title": "A project browser permission covers only one local development origin in one workspace on one machine",
@@ -13671,6 +13639,78 @@
     "milestone": 17,
     "title": "Desktop removes old remote browser folders and permission files while preserving the local profile",
     "test": "legacy_browser_cleanup_keeps_local_data_and_does_not_follow_links",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-crx3",
+    "milestone": 17,
+    "title": "The Web Store requires a signed archive, a matching developer ID and the Store publisher",
+    "test": "web_store_requires_both_signers_the_item_id_and_an_unchanged_zip",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-store-review",
+    "milestone": 17,
+    "title": "Desktop shows the extension's site access and asks the person before installing",
+    "test": "store_install_shows_content_access_and_requires_the_person_to_confirm",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-store-source",
+    "milestone": 17,
+    "title": "Only Chrome Web Store item links qualify and Manifest V2 gets an explanation",
+    "test": "only_a_store_item_offers_install_and_manifest_v2_has_a_reason",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-store-files",
+    "milestone": 17,
+    "title": "Extension files stay in the review folder",
+    "test": "extension_files_cannot_escape_the_review_folder",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-store-update",
+    "milestone": 17,
+    "title": "A failed update restores the previous extension and removing it waits for confirmation",
+    "test": "only_approved_extension_updates_replace_the_installed_version_and_failed_loads_roll_back",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-pointer-follows-cellix",
+    "milestone": 17,
+    "title": "Desktop shows the pointer the workspace asks for, and Ctrl+click and Cmd+click open what an agent's output names",
+    "test": "the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-pointer-follows-cellix-ssh",
+    "milestone": 17,
+    "title": "The same pointer and Ctrl or Cmd+click in a workspace over SSH",
+    "test": "over_ssh_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-hand-over-presses",
+    "milestone": 17,
+    "title": "Desktop's own rows, tabs and buttons show the hand",
+    "test": "the_pointer_is_the_hand_over_what_desktop_draws_to_press",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-terminal-pointer-and-ctrl-click",
+    "milestone": 17,
+    "title": "Cellix inside Desktop's terminal shows the pointer it asks for and gets Ctrl and Cmd with a click",
+    "test": "in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a_path",
     "passes": true,
     "where": "desktop"
   },

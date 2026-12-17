@@ -4,10 +4,13 @@
 #pragma once
 #include "include/cef_client.h"
 #include "include/cef_command_ids.h"
+#include "include/cef_devtools_message_observer.h"
 
 namespace {
 class Extensions final : public CefClient,
                          public CefCommandHandler,
+                         public CefLoadHandler,
+                         public CefDevToolsMessageObserver,
                          public CefLifeSpanHandler,
                          public CefRequestHandler,
                          public CefDialogHandler,
@@ -45,11 +48,21 @@ class Extensions final : public CefClient,
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefDialogHandler> GetDialogHandler() override { return this; }
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
+    // An extension may try to open a welcome or uninstall page. Never
+    // replace the person’s manager or associate a transaction with it.
+    if (!pending_ || browser_) {
+      b->GetHost()->CloseBrowser(true);
+      return;
+    }
     pending_ = false;
     browser_ = b;
+    observer_ = b->GetHost()->AddDevToolsMessageObserver(this);
     if (closing_) Close();
   }
-  void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+  void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
+    if (!browser_ || !b->IsSame(browser_)) return;
+    observer_ = nullptr;
+    Complete(false);
     browser_ = nullptr;
     closing_ = false;
   }
@@ -68,6 +81,109 @@ class Extensions final : public CefClient,
     return true;
   }
 
+  // Only the person can start one of these transactions. Bind the picker to
+  // a single approved folder and a single chrome://extensions WebContents.
+  static bool Apply(const char *id, const char *path, const char *release) {
+    if (!release || strlen(release) > 32 || strspn(release, "0123456789.") != strlen(release)) return false;
+    bool remove = !*release;
+    if (operation_ || closing_ || !id || strlen(id) != 32 ||
+        strspn(id, "abcdefghijklmnop") != 32 || (!remove && (!path || !*path))) return false;
+    operation_ = true;
+    result_ = 0;
+    id_ = id;
+    release_ = release;
+    install_ = remove ? "" : path;
+    remove_ = remove;
+    started_ = false;
+    // The manager might already show an extension's details.
+    Open();
+    if (browser_ && browser_->GetMainFrame() &&
+        browser_->GetMainFrame()->GetURL() != "chrome://extensions/") {
+      browser_->GetMainFrame()->LoadURL("chrome://extensions/");
+    }
+    if (!pending_ && !browser_) {
+      Complete(false);
+      return false;
+    }
+    Start();
+    return true;
+  }
+  static int Result() { return result_; }
+  static void Complete(bool ok) {
+    if (!operation_) return;
+    result_ = ok ? 1 : -1;
+    operation_ = false;
+    install_.clear();
+    id_.clear();
+  }
+  static void Start() {
+    if (!browser_ || !operation_ || started_ || browser_->IsLoading()) return;
+    auto frame = browser_->GetMainFrame();
+    if (!frame || frame->GetURL() != "chrome://extensions/") return;
+    started_ = true;
+    // The two interpolated values have already been limited to [a-p]
+    // and [0-9.]. The file path goes only to the native picker.
+    std::string script = "(async()=>{const id='" + id_ + "',version='" + release_ + R"JS(';
+      const api = chrome.developerPrivate;
+      const delay = () => new Promise(resolve => setTimeout(resolve, 50));
+      if (!version) {
+        await chrome.management.uninstall(id, {showConfirmDialog:true});
+      } else {
+        const toolbar = () => document.querySelector("extensions-manager")?.shadowRoot
+          ?.querySelector("extensions-toolbar")?.shadowRoot;
+        for (let i=0;i<80 && !toolbar()?.querySelector("#devMode");i++) await delay();
+        const toggle = toolbar()?.querySelector("#devMode");
+        if (!toggle) return false;
+        if (!toggle.checked) toggle.click();
+        for (let i=0;i<80;i++) {
+          const button = toolbar().querySelector("#loadUnpacked");
+          if (button?.clientHeight && !button.disabled) {
+            button.click();
+            break;
+          }
+          await delay();
+        }
+      }
+      for (let i=0;i<200;i++) {
+        await delay();
+        const item = (await api.getExtensionsInfo()).find(x => x.id === id);
+        if (!version ? !item : item?.state === "ENABLED" && item.version === version) return true;
+      }
+      return false;
+    })())JS";
+    auto params = CefDictionaryValue::Create();
+    params->SetString("expression", script);
+    params->SetBool("awaitPromise", true);
+    params->SetBool("returnByValue", true);
+    // Forward the person's Remove click. Chromium still presents and owns
+    // the final uninstall confirmation.
+    params->SetBool("userGesture", remove_);
+    request_ = browser_->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params);
+    if (!request_) Complete(false);
+  }
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser> b, int id, bool ok,
+                              const void *bytes, size_t size) override {
+    if (!operation_ || !browser_ || !b->IsSame(browser_) || id != request_) return;
+    NSDictionary *response = ok ? [NSJSONSerialization JSONObjectWithData:
+        [NSData dataWithBytes:bytes length:size] options:0 error:nullptr] : nil;
+    Complete(install_.empty() && [response[@"result"][@"value"] isEqual:@YES]);
+  }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool, bool) override {
+    if (!loading) Start();
+  }
+  static inline int request_ = 0;
+  static inline CefRefPtr<CefRegistration> observer_;
+#ifdef CELLIX_VISUAL
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  void OnTitleChange(CefRefPtr<CefBrowser>, const CefString &s) override {
+    if (s == "Fixture installed" || s == "Fixture disabled") loaded_ = true;
+  }
+#endif
+  static inline std::string install_, id_, release_;
+  static inline bool started_ = false, operation_ = false, remove_ = false;
+  static inline int result_ = 0;
+
   bool OnFileDialog(CefRefPtr<CefBrowser> b, FileDialogMode mode, const CefString &, const CefString &,
                     const std::vector<CefString> &filters, const std::vector<CefString> &,
                     const std::vector<CefString> &, CefRefPtr<CefFileDialogCallback> done) override {
@@ -76,6 +192,13 @@ class Extensions final : public CefClient,
     NSView *view = (__bridge NSView *)b->GetHost()->GetWindowHandle();
     if (!view.window) {
       done->Cancel();
+      return true;
+    }
+    if (operation_ && started_ && !install_.empty() && browser_ && b->IsSame(browser_) &&
+        b->GetMainFrame() && b->GetMainFrame()->GetURL() == "chrome://extensions/") {
+      auto approved = std::move(install_);
+      install_.clear();
+      done->Continue({CefString(approved)});
       return true;
     }
 #ifdef CELLIX_VISUAL
@@ -100,6 +223,20 @@ class Extensions final : public CefClient,
   }
 
 #ifdef CELLIX_VISUAL
+  static void ConfirmRemoval() {
+    if (!browser_ || !remove_ || !operation_ || id_!="cbjddaobmdfhbfgdgjocbhklpmclcboe") return;
+    NSView *view = (__bridge NSView *)browser_->GetHost()->GetWindowHandle();
+    for(NSWindow *w in view.window.childWindows) {
+      if(!w.isVisible || ![w.title containsString:@"Word Counter"]) continue;
+      NSPoint point=NSMakePoint(w.frame.size.width-55,32);
+      for (auto type : {NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp}) {
+        NSEvent *event=[NSEvent mouseEventWithType:type location:point modifierFlags:0
+               timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
+               context:nil eventNumber:0 clickCount:1 pressure:1.0];
+        [w sendEvent:event];
+      }
+    }
+  }
   // Drive Chromium's own controls. Only the folder picker gets a test path.
   static bool Exercise(const char *folder) {
     if (!browser_ || browser_->IsLoading()) return false;
@@ -151,10 +288,6 @@ class Extensions final : public CefClient,
     return true;
   }
   static bool Done() { return loaded_; }
-  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-  void OnTitleChange(CefRefPtr<CefBrowser>, const CefString &s) override {
-    if (s == "Fixture installed" || s == "Fixture disabled") loaded_ = true;
-  }
   static inline std::string fixture_;
   static inline bool loaded_ = false;
 #endif
@@ -167,8 +300,14 @@ class Extensions final : public CefClient,
 };
 }  // namespace
 
+extern "C" bool cellix_extensions_apply(const char *id, const char *path, const char *release) {
+  return Extensions::Apply(id, path, release);
+}
+extern "C" void cellix_extensions_cancel() { Extensions::Complete(false); }
+extern "C" int cellix_extensions_result() { return Extensions::Result(); }
 extern "C" void cellix_extensions_close() { Extensions::Close(); }
 #ifdef CELLIX_VISUAL
+extern "C" void cellix_extensions_confirm_removal() { Extensions::ConfirmRemoval(); }
 extern "C" bool cellix_extensions_test(const char *folder) { return Extensions::Exercise(folder); }
 extern "C" bool cellix_extensions_done() { return Extensions::Done(); }
 #endif

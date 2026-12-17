@@ -327,6 +327,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "browser-light"
         | "browser-error"
         | "browser-options"
+        | "browser-extensions"
+        | "browser-extensions-light"
+        | "browser-extensions-review"
+        | "browser-extensions-review-light"
         | "browser-find-light"
         | "browser-approval"
         | "browser-approval-light"
@@ -514,6 +518,10 @@ if __name__ == "__main__":
                     | "browser-light"
                     | "browser-error"
                     | "browser-options"
+                    | "browser-extensions"
+                    | "browser-extensions-light"
+                    | "browser-extensions-review"
+                    | "browser-extensions-review-light"
                     | "browser-find-light"
                     | "browser-approval"
                     | "browser-approval-light"
@@ -917,9 +925,11 @@ pub(crate) fn browser_capture(ctx: &Context) {
     if REQUESTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    eprintln!("Browser scene ready, requesting the Desktop screenshot");
     let target = std::env::var_os("CELLIX_SCENE_CAPTURE").unwrap();
     let repaint = ctx.clone();
     ctx.request_screenshot(move |image| {
+        eprintln!("Browser scene received the Desktop screenshot, encoding PNG");
         let file = std::fs::File::create(target).unwrap();
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
         // A debug PNG encode can outlast the scene deadline under load

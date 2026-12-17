@@ -9,6 +9,9 @@ publish = false
 [workspace]
 
 [dependencies]
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103", features = ["ring"] }
+url = "2"
 sha2 = "0.10"
 keyring = { version = "3.6.3", features = ["apple-native","windows-native","sync-secret-service","crypto-rust"] }
 zeroize = "1"
@@ -40,7 +43,6 @@ cellix-wire = { path = "../crates/cellix-wire" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "0.6"
-url = "2"
 socket2 = "0.6"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard", "NSBitmapImageRep", "NSImageRep"] }
