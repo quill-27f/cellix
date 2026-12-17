@@ -4996,3 +4996,7 @@ given out, which Doing then lists one after the other.
 
 - Paired release builds of 0.38.3 and the candidate (bcf2d57c), the trace run local and over SSH at +100 and +300 ms, three sessions each, alternating run by run with no guard job running; load 1.3–6.6 and syspolicyd 122–248% beside the runs. The table is in `docs/plans/client-drawing.md` §1 and the gates now compare against it. Medians agree between the builds; over SSH each case sits within about 30 ms of the added delay.
 - Unverified: the candidate's higher p95 for a letter (39.0 against 29.7 ms locally, 168.2 against 139.5 at +100) is one set of 30 samples, to be repeated before it counts. Idle and printing CPU, memory and warm startup weren't measured in this run; step 1's paired numbers stand for those.
+
+## 2026-12-17 · Wait in Desktop's closing test as Desktop waits for a workspace
+
+- `closing::desktop_waits_for_real_editors_before_closing_a_machine` gave its two real editors a fixed 5 s to be live, and failed once in a verify beside other work, as `chrome`'s test did before d1fe6691. It now waits until each is live with its state, failing at once on one that couldn't connect, up to Desktop's minute. Alone it takes about a second; the loaded failure isn't reproduced.

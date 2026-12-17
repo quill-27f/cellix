@@ -588,21 +588,27 @@ fn desktop_waits_for_real_editors_before_closing_a_machine() {
         app.advance_close(&ctx);
         std::thread::sleep(Duration::from_millis(20));
     };
-    for _ in 0..250 {
+    // Waited for as Desktop waits for a workspace it opens: until each is live with its
+    // state, or says it couldn't connect, up to Desktop's own minute. Beside every other
+    // test in a verify the editors took past the 5 s this once had.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !app
+        .tabs
+        .iter()
+        .all(|t| t.client.live() && t.client.client_state().is_some())
+    {
         pump(&mut app);
-        if app
-            .tabs
-            .iter()
-            .all(|t| t.client.live() && t.client.client_state().is_some())
-        {
-            break;
+        for t in &app.tabs {
+            let state = t.client.connection_state();
+            assert!(
+                state.couldnt_connect().is_none(),
+                "{} couldn't connect: {state:?} {}",
+                t.entry.name,
+                t.client.diagnostics()
+            );
         }
+        assert!(Instant::now() < deadline, "editor handshake timed out");
     }
-    assert!(
-        app.tabs
-            .iter()
-            .all(|t| t.client.live() && t.client.client_state().is_some())
-    );
     app.ask_close(Scope::Machine);
     app.confirm_close(&ctx, false);
     assert_eq!(app.tabs.len(), 2);
