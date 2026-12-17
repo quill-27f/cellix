@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn cellix_page_test_place(tab: *mut c_void);
     fn cellix_page_test_pump();
+    fn cellix_page_test_action(tab: *mut c_void, step: *const std::ffi::c_char) -> bool;
     fn cellix_page_test_observation(start: bool) -> bool;
     fn cellix_extensions_test(path: *const std::ffi::c_char) -> bool;
     fn cellix_extensions_done() -> bool;
@@ -41,6 +42,14 @@ pub(super) fn until(web: &Web, label: &str, mut check: impl FnMut(&State) -> boo
             state.busy
         );
     }
+}
+
+pub(super) fn toolbar(web: &Web, label: &str) {
+    let name = CString::new(label).unwrap();
+    // SAFETY: The fixture owns the tab, its child window and name.
+    until(web, label, |_| unsafe {
+        cellix_page_test_action(web.handle(), name.as_ptr())
+    });
 }
 
 fn action(web: &Web, url: &str, verb: Verb) -> Result<String, String> {
@@ -144,22 +153,6 @@ fn run(web: &Web, args: &[String]) {
             assert!(file == b"ripe-apricot-Z830".repeat(20000));
             web.act("download-finish", "Complete");
         }
-        let cookies = web.cookies(true).expect("off-the-record cookies");
-        assert!(
-            cookies
-                .cookies
-                .iter()
-                .any(|cookie| cookie["name"] == "session"
-                    && cookie["httpOnly"] == true
-                    && cookie["session"] == true)
-        );
-        // A pipe to the fixture owns the remote end. No test snapshot or
-        // cookie file ever lands in the browser's data directory.
-        assert!(
-            cookies.storage.is_some(),
-            "private site storage not captured"
-        );
-        println!("{}", serde_json::to_string(&cookies).unwrap());
         return;
     }
     if expected == "isolation" {
@@ -204,6 +197,21 @@ fn run(web: &Web, args: &[String]) {
         until(web, "content script and worker", |s| {
             s.url.ends_with("/extension") && s.title == title && !s.busy
         });
+        if expected != "disable" {
+            let step = |label: &str| toolbar(web, label);
+            step("pinned");
+            if expected == "install" {
+                for label in [
+                    "menu", "unpin", "unpinned", "pin", "pinned", "menu", "leave", "return",
+                ] {
+                    step(label);
+                }
+            }
+            step("click");
+            until(web, "action handler and badge", |state| {
+                state.title == "Clicked 42"
+            });
+        }
         println!("Passed extension {expected}");
         return;
     }
@@ -329,6 +337,10 @@ fn run(web: &Web, args: &[String]) {
     until(web, "popup", |s| s.popup);
     let popup = web.popup().unwrap();
     assert!(web.popup().is_none());
+    // Desktop selects the new tab before delivering input. Give its
+    // renderer the same visible viewport in the fixture.
+    // SAFETY: this test owns the popup and runs on the AppKit thread.
+    unsafe { cellix_page_test_place(popup.handle()) };
     let child = until(&popup, "popup shares the signed-in profile", |s| {
         s.title == "Returning" && s.url.ends_with("/popup") && !s.busy
     });
@@ -388,6 +400,72 @@ fn run(web: &Web, args: &[String]) {
     );
 }
 
+fn close_private(page: Web, url: &str, slow: bool) {
+    use cellix_wire::profile::{Reply, Request};
+    use std::rc::Rc;
+    let ctx = egui::Context::default();
+    let mut browser = super::Browser::default();
+    browser.use_remote_profile("live-fixture");
+    browser.load_profile(12).unwrap();
+    browser.profile_reply(Reply::Loaded {
+        revision: [0; 32],
+        state: vec![],
+    });
+    if slow {
+        page.act("test-hold-final", "yes");
+    }
+    browser.web = Some(Rc::new(page));
+    let weak = Rc::downgrade(browser.web.as_ref().unwrap());
+    // Drop the UI tab. The only remaining owner must be the save queue.
+    browser.close_tab(0, &mut vec![]);
+    assert!(browser.web.is_none() && weak.strong_count() == 1);
+    let start = Instant::now();
+    loop {
+        // SAFETY: pump AppKit on the fixture thread as a normal frame would.
+        unsafe { cellix_page_test_pump() }
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "missing final write"
+        );
+        if slow && start.elapsed() >= Duration::from_millis(550) {
+            weak.upgrade().unwrap().act("test-hold-final", "");
+        }
+        let Some(Request::Save { state, .. }) = browser.sync_profile(&ctx) else {
+            continue;
+        };
+        assert!(!slow || start.elapsed() >= Duration::from_millis(550));
+        assert_eq!(weak.strong_count(), 1);
+        let mut snapshot: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        let origin = cellix_wire::browser::site(url).unwrap();
+        let data = snapshot["storage"][origin].take();
+        let cookies = super::mac::Sample {
+            cookies: serde_json::from_value(snapshot["cookies"].take()).unwrap(),
+            storage: (!data.is_null()).then(|| super::mac::Record {
+                url: url.into(),
+                data,
+            }),
+        };
+        browser.profile_reply(Reply::Saved { revision: [1; 32] });
+        assert!(weak.upgrade().is_none() && !browser.saving_profile());
+        assert!(
+            cookies
+                .cookies
+                .iter()
+                .any(|cookie| cookie["name"] == "session"
+                    && cookie["httpOnly"] == true
+                    && cookie["session"] == true)
+        );
+        // A pipe to the fixture owns the remote end. No test snapshot or
+        // cookie file ever lands in the browser's data directory.
+        assert!(
+            cookies.storage.is_some(),
+            "private site storage not captured"
+        );
+        println!("{}", serde_json::to_string(&cookies).unwrap());
+        break;
+    }
+}
+
 pub(crate) fn check(args: &[String]) {
     let root = CString::new(args[0].as_str()).unwrap();
     let profile =
@@ -413,6 +491,13 @@ pub(crate) fn check(args: &[String]) {
         let sample: super::mac::Sample = serde_json::from_str(&data).expect("fixture snapshot");
         page.seed(&args[1], &sample.storage.unwrap().data);
     }
+    if matches!(
+        args[2].as_str(),
+        "install" | "restart" | "disable" | "isolation" | "store"
+    ) || args.get(3).is_some_and(|s| s == "action-toolbar")
+    {
+        page.act("action-toolbar", "");
+    }
     // SAFETY: the page and the test window live through all callbacks.
     unsafe {
         cellix_page_test_place(page.handle());
@@ -422,6 +507,7 @@ pub(crate) fn check(args: &[String]) {
             &page,
             &args[1],
             &std::path::Path::new(&args[0]).join("Cellix Extensions"),
+            args.get(3).is_some_and(|s| s == "--actions"),
         );
         // SAFETY: close the test manager on the AppKit thread.
         unsafe {
@@ -430,7 +516,11 @@ pub(crate) fn check(args: &[String]) {
     } else {
         run(&page, &args[1..]);
     }
-    drop(page);
+    if observed {
+        close_private(page, &args[1], args[2] == "private-first");
+    } else {
+        drop(page);
+    }
     // A profile must not depend on the shutdown fallback to free its views.
     let deadline = Instant::now() + Duration::from_secs(2);
     // SAFETY: pump the same AppKit thread until the last close callback.

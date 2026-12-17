@@ -223,14 +223,18 @@ def check_extension(binary, url):
         folder.mkdir()
         (folder / "manifest.json").write_text(
             """{"manifest_version":3,"name":"Cellix fixture","version":"1.0",
-            "background":{"service_worker":"worker.js"},
+            "action":{}, "background":{"service_worker":"worker.js"},
             "content_scripts":[{"matches":["http://127.0.0.1/*"],"js":["page.js"],"run_at":"document_end"}]}"""
         )
         (folder / "worker.js").write_text(
             'chrome.runtime.onMessage.addListener((message, sender, reply) => reply(message+" ready"));'
+            'chrome.action.onClicked.addListener(async tab => {'
+            'const tabId=tab.id;await chrome.action.setBadgeText({tabId,text:"42"});'
+            'chrome.tabs.sendMessage(tabId,"Clicked "+await chrome.action.getBadgeText({tabId}));});'
         )
         (folder / "page.js").write_text(
             'document.documentElement.dataset.fixture = "yes";'
+            'chrome.runtime.onMessage.addListener(value => {document.title=value});'
             'chrome.runtime.sendMessage("Extension").then(text => document.title = text);'
         )
         (root / "profile").mkdir()
@@ -254,6 +258,12 @@ with (
         check_preview(binary, profile)
         check_private(binary)
         check_extension(binary, url)
+        with tempfile.TemporaryDirectory() as actions:
+            subprocess.run(
+                [binary, "--browser-fixture", str(Path(actions).resolve()), url, "Fresh", "action-toolbar"],
+                check=True,
+                timeout=30,
+            )
         for state in ("inspect-retry", "Fresh", "Returning"):
             subprocess.run(
                 [binary, "--browser-fixture", profile, url, state],

@@ -6,6 +6,10 @@
 #include "include/cef_command_ids.h"
 #include "include/cef_devtools_message_observer.h"
 
+#ifdef CELLIX_VISUAL
+static id<NSAccessibility> MenuButton(id node, NSString *label, int depth);
+#endif
+
 namespace {
 class Extensions final : public CefClient,
                          public CefCommandHandler,
@@ -223,19 +227,17 @@ class Extensions final : public CefClient,
   }
 
 #ifdef CELLIX_VISUAL
-  static void ConfirmRemoval() {
-    if (!browser_ || !remove_ || !operation_ || id_!="cbjddaobmdfhbfgdgjocbhklpmclcboe") return;
+  static bool ConfirmRemoval() {
+    if (!browser_ || !remove_ || !operation_ || id_ != "cbjddaobmdfhbfgdgjocbhklpmclcboe") return false;
     NSView *view = (__bridge NSView *)browser_->GetHost()->GetWindowHandle();
-    for(NSWindow *w in view.window.childWindows) {
-      if(!w.isVisible || ![w.title containsString:@"Word Counter"]) continue;
-      NSPoint point=NSMakePoint(w.frame.size.width-55,32);
-      for (auto type : {NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp}) {
-        NSEvent *event=[NSEvent mouseEventWithType:type location:point modifierFlags:0
-               timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
-               context:nil eventNumber:0 clickCount:1 pressure:1.0];
-        [w sendEvent:event];
-      }
+    for (NSWindow *w in view.window.childWindows) {
+      if (!w.visible || ![w.title containsString:@"Word Counter"]) continue;
+      auto button = MenuButton(w.contentView, @"Remove", 16);
+      if (!button || !button.accessibilityEnabled || ![button.accessibilityRole isEqual:@"AXButton"])
+        continue;
+      return [button accessibilityPerformPress];
     }
+    return false;
   }
   // Drive Chromium's own controls. Only the folder picker gets a test path.
   static bool Exercise(const char *folder) {
@@ -307,7 +309,7 @@ extern "C" void cellix_extensions_cancel() { Extensions::Complete(false); }
 extern "C" int cellix_extensions_result() { return Extensions::Result(); }
 extern "C" void cellix_extensions_close() { Extensions::Close(); }
 #ifdef CELLIX_VISUAL
-extern "C" void cellix_extensions_confirm_removal() { Extensions::ConfirmRemoval(); }
+extern "C" bool cellix_extensions_confirm_removal() { return Extensions::ConfirmRemoval(); }
 extern "C" bool cellix_extensions_test(const char *folder) { return Extensions::Exercise(folder); }
 extern "C" bool cellix_extensions_done() { return Extensions::Done(); }
 #endif

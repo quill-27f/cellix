@@ -153,42 +153,9 @@ pub struct CellixView {
 }
 
 #[cfg(target_os = "macos")]
-impl CellixView {
-    // Drop kills the SSH child. Do not lose the final cookie change in
-    // its queued stdin. Only wait when a private write actually needs an
-    // acknowledgement, and never wait indefinitely for a broken link.
-    fn finish_profile(&mut self) {
-        if !self.remote || self.link.as_ref().is_none_or(Link::closed) {
-            return;
-        }
-        self.browser.checkpoint(true);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if let Some(request) = self.browser.sync_profile(None)
-                && !self.send(&ClientMsg::Profile(request))
-            {
-                break;
-            }
-            if !self.browser.saving_profile() {
-                break;
-            }
-            let Some(link) = &mut self.link else { break };
-            if link.closed() {
-                break;
-            }
-            match link.recv() {
-                Some(ServerMsg::Profile(answer)) => self.browser.profile_reply(answer),
-                Some(_) => (),
-                None => std::thread::sleep(Duration::from_millis(4)),
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
 impl Drop for CellixView {
     fn drop(&mut self) {
-        self.finish_profile();
+        self.browser.detach_profile();
     }
 }
 
@@ -337,8 +304,6 @@ impl CellixView {
             .as_ref()
             .is_some_and(|l| l.generation() == generation)
         {
-            #[cfg(target_os = "macos")]
-            self.finish_profile();
             self.link = None;
             self.stale = true;
         }
@@ -515,12 +480,14 @@ impl CellixView {
         // Browser requests can precede the first grid. Only dropping
         // the connection invalidates them.
         if self.link.as_ref().is_none_or(Link::closed) {
+            self.browser.profile_disconnected(ctx);
             self.browser.reset_actions();
         } else {
             if self.remote
-                && let Some(request) = self.browser.sync_profile(Some(ctx))
+                && let Some(request) = self.browser.sync_profile(ctx)
+                && !self.send(&ClientMsg::Profile(request))
             {
-                self.send(&ClientMsg::Profile(request));
+                self.browser.profile_disconnected(ctx);
             }
             for reply in self.browser.replies() {
                 self.send(&ClientMsg::Command(reply));

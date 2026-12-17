@@ -6887,6 +6887,17 @@ confirmation in Chromium. Browser options › Extensions opens Chromium’s
 own manager for enabling, disabling or loading a trusted local folder in
 Developer mode. Reload affected pages after changing extensions.
 
+After installing from the Store, new local tabs use a Chrome-style child
+window. For an existing page or an unpacked extension, choose Open this
+page with the extension toolbar. It opens a copy and keeps the original
+tab intact. Cellix clips the window to its page and the native extension
+actions. Chromium owns pinning, per-tab badges, activeTab grants and
+action popups. A click reaches the actual action button. The agent input
+channel still addresses only the web document. The toolbar is outside
+the page’s coordinate system and screenshots. This integration depends
+on the macOS Chrome layout in the pinned CEF build. Test the toolbar
+and popups on an unlocked display when updating Chromium.
+
 Local tabs use Chromium’s persistent default profile. Desktop leaves out
 the spare renderer and built-in background apps. A user extension’s service
 worker can still run when a page calls it. Remote tabs never load the
@@ -6969,8 +6980,7 @@ with a single filename in the remote user’s Downloads folder. Only a
 complete transfer publishes the file and it never replaces another one.
 
 The in-memory profile is shared across windows for one SSH destination.
-Desktop batches changes and flushes before the connection closes. It
-keeps up to 500 navigation addresses, origin and project permissions,
+Desktop keeps up to 500 navigation addresses, origin and project permissions,
 session and persistent cookies, local storage and JSON-compatible
 IndexedDB databases. Cookie requests target the page’s Network domain
 because the browser-wide Storage default can refer to the local profile.
@@ -6978,6 +6988,16 @@ An isolated main-frame script copies storage. For localhost it keys the
 snapshot by the original address and checks the actual forwarded origin
 before restoring. Service worker caches and non-JSON structured clones
 remain in memory. The embedding has no password or autofill export.
+
+Closing a tab cuts off its network access. Desktop keeps the hidden
+renderer and profile until the final read and write finish. Closing a
+workspace or quitting drains all affected profiles together for up to
+three seconds, with a progress dialog after half a second. If a machine
+is unreachable, Desktop keeps the changes in memory for the rest of the
+run and retries when that machine reconnects. A matching snapshot hash
+identifies a write whose acknowledgement was lost. A different remote
+revision pauses saving to protect both copies. Quitting with pending
+changes offers a choice to stay open or discard them.
 
 Clear site data on a remote machine closes that machine’s tabs and
 removes its snapshot, including permissions. Reset access alone leaves

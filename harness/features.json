@@ -13746,6 +13746,30 @@
     "passes": true
   },
   {
+    "id": "browser-extension-action-tab",
+    "milestone": 17,
+    "title": "Open a local copy with Chrome extension actions and preserve the original tab’s draft",
+    "test": "extension_actions_open_a_local_tab_and_leave_the_original_draft_alone",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-save-on-close",
+    "milestone": 17,
+    "title": "Keep the workspace open for a slow browser save and warn before quitting with unsaved data",
+    "test": "a_slow_browser_save_shows_progress_and_keeps_offline_changes_until_reconnect",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-save-reconnect",
+    "milestone": 17,
+    "title": "Retry an interrupted browser save only on the same machine and recognize an acknowledgement lost in transit",
+    "test": "closing_offline_retries_only_on_the_same_machine_even_after_a_lost_ack",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
     "id": "server-slow-start-waited",
     "milestone": 17,
     "title": "A client waits for a server it started while it runs, and says it's starting after a moment",

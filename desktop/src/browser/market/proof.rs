@@ -11,7 +11,7 @@ unsafe extern "C" {
     fn cellix_page_test_pump();
     fn cellix_page_test_reject_cookies(page: *mut c_void);
     fn cellix_page_test_extension(page: *mut c_void, start: bool) -> bool;
-    fn cellix_extensions_confirm_removal();
+    fn cellix_extensions_confirm_removal() -> bool;
 }
 
 struct Proof<'a> {
@@ -83,16 +83,17 @@ impl Proof<'_> {
     fn settle(&mut self, remove: bool) {
         let start = Instant::now();
         assert!(self.market.change.is_some(), "{}", self.market.notice);
+        let mut pressed = false;
         while self.market.change.is_some() {
-            if remove && start.elapsed() > Duration::from_millis(650) {
+            if remove && !pressed && start.elapsed() >= Duration::from_millis(650) {
                 // SAFETY: only the child confirmation from the fixture's own
                 // Chromium manager, scoped to the test extension by ID.
-                unsafe { cellix_extensions_confirm_removal() }
+                pressed |= unsafe { cellix_extensions_confirm_removal() };
             }
             self.frame(vec![]);
             assert!(
                 start.elapsed() < Duration::from_secs(8),
-                "No answer from Chromium"
+                "No answer from Chromium (remove={remove}, pressed confirmation={pressed})"
             );
         }
         assert_eq!(
@@ -111,7 +112,12 @@ impl Proof<'_> {
     }
 }
 
-pub(in crate::browser) fn run(page: &mac::Web, preview: &str, root: &std::path::Path) {
+pub(in crate::browser) fn run(
+    page: &mac::Web,
+    preview: &str,
+    root: &std::path::Path,
+    actions: bool,
+) {
     let ctx = Context::default();
     crate::style::install(&ctx);
     let id = store::item(LINK).unwrap();
@@ -129,7 +135,7 @@ pub(in crate::browser) fn run(page: &mac::Web, preview: &str, root: &std::path::
     page.act("go", LINK);
     let state = super::super::fixture::until(page, "Chrome Web Store page", |s| {
         // Never accept optional cookies on the live Store test.
-        if !s.busy && s.url.starts_with("https://consent.google.com/") {
+        if s.url.starts_with("https://consent.google.com/") {
             // SAFETY: this test owns the browser on the main AppKit thread.
             unsafe { cellix_page_test_reject_cookies(page.handle()) }
         }
@@ -149,6 +155,26 @@ pub(in crate::browser) fn run(page: &mac::Web, preview: &str, root: &std::path::
         s.title == "Loaded" && unsafe { cellix_page_test_extension(page.handle(), false) }
     });
     println!("Content script ran on loopback");
+    let step = |label: &str| super::super::fixture::toolbar(page, label);
+    step("pinned");
+    step("menu");
+    step("word-counter");
+    step("menu");
+    if actions {
+        step("activate");
+        step("active");
+        step("toolbar-picture");
+        step("click");
+        step("popup");
+        step("popup-picture");
+        step("escape");
+        step("dismissed");
+        step("click");
+        step("popup");
+        step("outside");
+        step("dismissed");
+        println!("Word Counter opened from the toolbar and dismissed by Escape and outside click");
+    }
     proof.url = preview.into();
     proof.remove();
     proof.click("Paste an extension link");

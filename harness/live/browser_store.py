@@ -3,6 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -27,6 +28,7 @@ with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(
                 str(Path(work).resolve()),
                 f"http://127.0.0.1:{server.server_port}/",
                 "store",
+                *sys.argv[1:],
             ],
             check=True,
         )

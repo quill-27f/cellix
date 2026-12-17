@@ -1029,6 +1029,28 @@ impl Terminal {
             self.send(code.to_vec());
         }
     }
+    #[cfg(all(any(test, feature = "visual"), target_os = "macos"))]
+    pub(super) fn offline_view(profile: Profile) -> Self {
+        let mut this = Self::pending(profile, None, true);
+        this.prepare_view();
+        this
+    }
+
+    #[cfg(all(feature = "visual", target_os = "macos"))]
+    pub(super) fn remote_browser(&self) -> bool {
+        self.view
+            .as_ref()
+            .is_some_and(|view| view.browser.uses_ssh())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn draining_browser(&mut self, closing: bool) -> bool {
+        self.view.as_mut().is_some_and(|view| {
+            view.browser.draining(closing);
+            view.browser.saving_profile()
+        })
+    }
+
     pub(super) fn request_quit(&mut self, keep: bool) -> bool {
         if !self.live() || self.inbox.state.is_none() {
             return false;

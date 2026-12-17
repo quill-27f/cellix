@@ -19,6 +19,7 @@ unsafe extern "C" {
     fn cellix_page_sample(page: *mut c_void);
     fn cellix_page_drop(page: *mut c_void);
     fn cellix_page_transfer(page: *mut c_void) -> *mut c_char;
+    fn cellix_page_begin_save(page: *mut c_void) -> bool;
     fn cellix_page_cookies(page: *mut c_void, closing: bool) -> *mut c_char;
     fn cellix_page_place(
         page: *mut c_void,
@@ -119,6 +120,7 @@ pub(super) fn store_root() -> Option<std::path::PathBuf> {
 }
 
 pub(crate) fn shutdown() {
+    super::remote::shutdown();
     // SAFETY: the main thread has returned from eframe and dropped the views.
     unsafe { cellix_chromium_stop() }
 }
@@ -273,6 +275,12 @@ impl Web {
                 ),
             );
         }
+    }
+
+    pub(super) fn begin_save(&self) -> bool {
+        // SAFETY: the tab is owned by this AppKit thread and retained
+        // through completion by the shared profile.
+        unsafe { cellix_page_begin_save(self.0) }
     }
 
     pub(super) fn cookies(&self, closing: bool) -> Option<Sample> {

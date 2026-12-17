@@ -58,8 +58,23 @@ impl Browser {
         }
         self.serial += 1;
         self.id = self.serial;
+        self.actions = self.profile.is_empty() && super::market::installed();
         self.open = true;
         self.focus_address = true;
+    }
+
+    pub(super) fn open_actions_tab(&mut self) {
+        if !self.profile.is_empty() {
+            return;
+        }
+        let target = super::address(&self.url);
+        self.new_tab();
+        self.actions = true;
+        if let Some(target) = target {
+            self.focus_address = false;
+            self.address.clone_from(&target);
+            self.requested = Some(target);
+        }
     }
 
     pub(super) fn close_tab(&mut self, index: usize, out: &mut Vec<WireCommand>) {
@@ -144,6 +159,31 @@ impl Browser {
 pub(crate) mod tests {
     use super::*;
     use egui::{Event, RawInput};
+    pub(crate) fn check_action_tabs() {
+        let mut browser = Browser::default();
+        browser.new_tab();
+        let first = browser.id;
+        browser.url = "https://orchard.example/harvest".into();
+        browser.comment = "Keep the original draft".into();
+        browser.open_actions_tab();
+        assert_ne!(browser.id, first);
+        assert!(browser.actions);
+        assert_eq!(
+            browser.requested.as_deref(),
+            Some("https://orchard.example/harvest")
+        );
+        assert!(browser.comment.is_empty());
+        browser.select(0);
+        assert_eq!(browser.id, first);
+        assert_eq!(browser.comment, "Keep the original draft");
+        assert!(!browser.actions);
+        browser.profile = "guest".into();
+        browser.open_actions_tab();
+        assert_eq!(browser.id, first);
+        browser.new_tab();
+        assert!(!browser.actions);
+    }
+
     pub(crate) fn check_shortcuts() {
         let context = Context::default();
         let mut b = Browser::default();
