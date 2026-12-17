@@ -808,6 +808,9 @@ fn a_server_that_ends_as_it_starts_fails_the_client_at_once() {
 /// Starts an agent stand-in named `name` in the folder's side pane, as `cellix agent run`
 /// does, allowing it in `client`'s window as a person does, and gives its process.
 fn start_helper(client: &mut Client, place: &Place, name: &str) -> u32 {
+    // Asked before the workspace has drawn for this window, the request finds no window to ask
+    // in: wait for it first.
+    client.wait_for("notes.txt");
     let starting = place
         .cellix()
         .args([

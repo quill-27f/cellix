@@ -4961,3 +4961,7 @@ given out, which Doing then lists one after the other.
 
 - After `cellix server restart` or an update's step-down, Desktop's bridge exited 0 and Desktop said the session had ended. Desktop now notes the server's "upgrading" or "replaced" goodbye. When that link ends, it opens the folder again without the old identity, as Reopen does: an automatic reattach only takes an identity, so the first try of this was refused locally and gave no command over SSH.
 - A Desktop test against the real CLI runs `cellix server restart` from a terminal and sees the view come back live with a new identity; without the goodbye's note it never did. A recovery test checks the SSH command names the folder and not the old identity. Desktop's own Restart action, the fallback for an older server, and #95's offer reaching servers are next.
+
+## 2026-12-17 · A server test waits for the window before starting its agent (#116)
+
+- A Linux run failed `server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes` after 60 s: its agent was asked for right after the window attached, before the workspace drew, and no Allow card came. The test's helper now waits for the workspace to draw first. Three Linux runs passed after.
