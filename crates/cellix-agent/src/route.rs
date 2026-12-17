@@ -47,8 +47,29 @@ const PASSIVE_PROTOCOL: u32 = 1;
 pub const VIEW: &str = "view 1";
 /// How long a window waits for a broker to say it's attached.
 const WELCOME_TIME: Duration = Duration::from_secs(2);
-/// How long a window waits for a broker it started to answer.
+/// How long a window waits for a broker it started to answer, when it can't tell whether that
+/// still runs.
 const START_TIME: Duration = Duration::from_secs(5);
+/// How long a window waits at most for a broker it started that still runs: a first start
+/// after an update, or one on a busy machine, took past the 5 s it once had, and the window
+/// then held the folder itself, without a server (`cellix::server::START_MOST`).
+const START_MOST: Duration = Duration::from_secs(60);
+
+/// What a window's `launch` started: whether it still runs, when that can be told.
+pub trait Launched {
+    /// `None` when it can't be told: the window then waits `START_TIME`, as it always did.
+    fn running(&self) -> Option<bool> {
+        None
+    }
+}
+
+impl Launched for () {}
+
+impl<F: Fn() -> Option<bool>> Launched for F {
+    fn running(&self) -> Option<bool> {
+        self()
+    }
+}
 /// How long a broker with nothing to do waits before it ends, so a window that's starting
 /// again, or a hook that's on its way, finds it.
 const IDLE: Duration = Duration::from_secs(2);
@@ -280,6 +301,9 @@ pub struct State {
     busy: usize,
     /// When it last had anything to do.
     idle_since: Option<Instant>,
+    /// It's ending, having had nothing to do: a window that comes now isn't welcomed into it,
+    /// and starts another.
+    ending: bool,
 }
 
 impl State {
@@ -355,16 +379,15 @@ pub fn serve(
         idle_since: Some(Instant::now()),
         ..State::default()
     }));
-    let ended = Arc::new(AtomicBool::new(false));
     ready(Windows(state.clone()));
     let desk = Arc::new(desk);
     {
-        let (state, ended, desk) = (state.clone(), ended.clone(), desk.clone());
+        let (state, desk) = (state.clone(), desk.clone());
+        // Each connection is answered, even one that came as this ends: dropped unread, a
+        // window took the silence for a Cellix from before brokers and held the folder itself.
+        // One that attaches then is told the broker is ending (`State::ending`).
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                if ended.load(Ordering::Relaxed) {
-                    return;
-                }
                 // Only this user's own programs: the sockets folder is closed to everyone else
                 // already, and this holds even if it weren't.
                 if !same_user(&stream) {
@@ -379,12 +402,24 @@ pub fn serve(
             }
         });
     }
+    // Ends under the lock a window attaches under, so none is welcomed into a broker that's
+    // going, removing the socket when it's still this broker's.
+    let end = |remove: bool| {
+        let mut held = state.lock().ok();
+        if let Some(state) = held.as_mut() {
+            state.ending = true;
+        }
+        if remove {
+            let _ = std::fs::remove_file(&path);
+        }
+        drop(held);
+    };
     loop {
         thread::sleep(Duration::from_millis(250));
         // Another took the path, as a Cellix from before brokers does: it's theirs now.
         let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| crate::stamp(&m) == made);
         if !ours {
-            ended.store(true, Ordering::Relaxed);
+            end(false);
             return Ok(());
         }
         // The server ended of its own accord: the folder is free for the next.
@@ -393,8 +428,7 @@ pub fn serve(
             .as_ref()
             .is_some_and(|d| d.stop.load(Ordering::Relaxed));
         if stopped {
-            ended.store(true, Ordering::Relaxed);
-            let _ = std::fs::remove_file(&path);
+            end(true);
             return Ok(());
         }
         let quiet = match state.lock() {
@@ -407,14 +441,23 @@ pub fn serve(
                     false
                 } else {
                     let since = *state.idle_since.get_or_insert_with(Instant::now);
-                    since.elapsed() >= IDLE
+                    // Decided and done under the lock a window attaches under: one accepted
+                    // as this ended was welcomed into a broker that was going, and found its
+                    // socket gone at its next request. (`end`, done here as the lock is held.)
+                    let quiet = since.elapsed() >= IDLE;
+                    if quiet {
+                        state.ending = true;
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    quiet
                 }
             }
-            Err(_) => true,
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                true
+            }
         };
         if quiet {
-            ended.store(true, Ordering::Relaxed);
-            let _ = std::fs::remove_file(&path);
             return Ok(());
         }
     }
@@ -661,6 +704,19 @@ fn attached(
     }
     let id = {
         let mut state = state.lock().map_err(|_| io::Error::other("poisoned"))?;
+        if state.ending {
+            // With its runtime, so one asking for this runtime hears it's ending, not that
+            // it's another.
+            let runtime = state.runtime.clone();
+            drop(state);
+            return welcome(Welcome {
+                runtime,
+                attached: false,
+                protocol: PROTOCOL,
+                took: false,
+                error: "this folder's broker is ending".into(),
+            });
+        }
         // Validate on the same connection, before changing which window owns input.
         if expected.is_some_and(|id| id != state.runtime) {
             drop(state);
@@ -1012,13 +1068,13 @@ impl Drop for Link {
 /// what it lists. Says whether another window was in front until now. An `AddrInUse` error
 /// means a Cellix from before brokers serves the folder.
 #[cfg(unix)]
-pub(crate) fn attach(
+pub(crate) fn attach<L: Launched>(
     root: &Path,
     comments: SharedComments,
     requests: Sender<crate::Request>,
     (passive, always, pane): (bool, bool, bool),
     expected: Option<&str>,
-    launch: impl FnOnce() -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<L>,
 ) -> io::Result<(Link, bool)> {
     let path = crate::socket_path(root);
     if let Some(dir) = path.parent() {
@@ -1044,14 +1100,37 @@ pub(crate) fn attach(
     let (stream, reader, welcome) = match greeted {
         Some(greeted) => greeted,
         None => {
-            launch()?;
-            let deadline = Instant::now() + START_TIME;
+            let started = launch()?;
+            // Waited for while it runs, as a client waits for a server it started: given up
+            // on at once if it ended, and after a minute at most.
+            let began = Instant::now();
             loop {
                 match greet(&path, &attach, None) {
                     Ok(greeted) => break greeted,
                     Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
-                    Err(e) if Instant::now() > deadline => return Err(e),
-                    Err(_) => thread::sleep(Duration::from_millis(20)),
+                    Err(e) => {
+                        let running = started.running();
+                        if running == Some(false) {
+                            // Its socket may have come as it ended.
+                            match greet(&path, &attach, None) {
+                                Ok(greeted) => break greeted,
+                                Err(_) => {
+                                    return Err(io::Error::other(format!(
+                                        "the folder's broker ended as it started ({e})"
+                                    )));
+                                }
+                            }
+                        }
+                        let most = if running.is_some() {
+                            START_MOST
+                        } else {
+                            START_TIME
+                        };
+                        if began.elapsed() > most {
+                            return Err(e);
+                        }
+                        thread::sleep(Duration::from_millis(20));
+                    }
                 }
             }
         }

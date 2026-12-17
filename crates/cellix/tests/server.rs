@@ -1162,15 +1162,16 @@ fn server_restart_all_restarts_each_folders_server() {
             )
         });
     }
-    // Each comes back as a window reconnects.
-    let again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
-    let again_other = Client::attach_in(&place, &other, &[], &[], cellix_wire::MAJOR);
-    let after = server_ls(&place);
-    assert_eq!(after.len(), 2, "{after:?}");
-    assert!(
-        pids(&after).iter().all(|p| !pids(&before).contains(p)),
-        "{before:?} {after:?}"
-    );
+    // Each comes back as a window reconnects, once it's welcomed there.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let mut again_other = Client::attach_in(&place, &other, &[], &[], cellix_wire::MAJOR);
+    for client in [&mut again, &mut again_other] {
+        client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    }
+    wait_until("both servers were never listed anew", || {
+        let after = server_ls(&place);
+        after.len() == 2 && pids(&after).iter().all(|p| !pids(&before).contains(p))
+    });
     for client in [first, second, again, again_other] {
         assert_eq!(client.detach(), 0);
     }

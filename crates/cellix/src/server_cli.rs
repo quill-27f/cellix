@@ -306,6 +306,23 @@ fn restart(folder: &Path) -> Result<String, (u8, String)> {
             format!("the server for {} didn't step down", folder.display()),
         ));
     }
+    // With agents or jobs running, the new server is started for them, and they keep it. With
+    // none, its windows start it as they reconnect: one started here would end as this left,
+    // just as a window reached it, and a terminal takes that goodbye as a stop.
+    let keeps = !crate::hold::left_running(&crate::hold::folder_of(folder)).is_empty();
+    if !keeps {
+        return Ok(if ended {
+            format!(
+                "Restarted {}: its server didn't answer, so it was ended",
+                folder.display()
+            )
+        } else {
+            format!(
+                "Restarted {}: its windows start the new server as they reconnect",
+                folder.display()
+            )
+        });
+    }
     let mut hello = Vec::new();
     let greeting = cellix_wire::ClientMsg::Hello(cellix_wire::Hello {
         major: cellix_wire::MAJOR,

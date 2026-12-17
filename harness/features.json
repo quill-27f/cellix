@@ -13878,6 +13878,13 @@
     "passes": true
   },
   {
+    "id": "window-waits-for-its-broker",
+    "milestone": 17,
+    "title": "A window waits for the folder broker it started while that runs, and gives up at once on one that ended",
+    "test": "a_window_waits_for_the_broker_it_started_while_that_runs",
+    "passes": true
+  },
+  {
     "id": "gone-folder-keeps-working-agents",
     "milestone": 17,
     "title": "Once its folder is deleted or moved, a server ends idle agents and shells at their prompt, and keeps a working one until it goes idle, saying so",

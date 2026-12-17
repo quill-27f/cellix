@@ -840,23 +840,23 @@ fn bind(
 /// holds the socket whatever becomes of the window. Says whether another window was in front
 /// until now. `AddrInUse` when a Cellix from before brokers holds the folder.
 #[cfg(unix)]
-pub fn attach(
+pub fn attach<L: route::Launched>(
     root: &Path,
     comments: SharedComments,
     modes: (bool, bool, bool),
-    launch: impl FnOnce() -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<L>,
 ) -> io::Result<(Server, bool)> {
     attach_runtime(root, comments, modes, None, launch)
 }
 
 /// A reconnect must reach the original broker and can never launch a replacement.
 #[cfg(unix)]
-pub fn attach_runtime(
+pub fn attach_runtime<L: route::Launched>(
     root: &Path,
     comments: SharedComments,
     modes: (bool, bool, bool),
     expected: Option<&str>,
-    launch: impl FnOnce() -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<L>,
 ) -> io::Result<(Server, bool)> {
     let (sender, requests) = channel();
     let (link, took) = route::attach(root, comments.clone(), sender, modes, expected, launch)?;
@@ -905,10 +905,10 @@ impl Server {
     /// `launch` where none answers, and ending one whose program an upgrade took away;
     /// `always` is whether agents here may always start others, as the window keeps it now.
     /// What the window says to it goes through `words` from now on.
-    pub fn attach_again(
+    pub fn attach_again<L: route::Launched>(
         &mut self,
         always: bool,
-        launch: impl FnOnce() -> io::Result<()>,
+        launch: impl FnOnce() -> io::Result<L>,
     ) -> io::Result<()> {
         let Some(rejoin) = &self.rejoin else {
             return Err(io::Error::other("not attached to a broker"));
