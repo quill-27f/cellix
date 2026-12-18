@@ -35,7 +35,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-TASKS = ["merge", "export", "prices"]
+TASKS = ["merge", "export", "prices", "ledger", "notes"]
 CONDITIONS = ["before", "after"]
 MODEL = os.environ.get("EVAL_MODEL", "sonnet")
 BUDGET = float(os.environ.get("EVAL_BUDGET_USD", "40"))
@@ -53,13 +53,16 @@ def scratch():
 
 
 def results_dir():
-    return os.path.join(HERE, "results")
+    # Sonnet's runs in results/, another model's in a folder of its own (results/opus).
+    base = os.path.join(HERE, "results")
+    return base if MODEL == "sonnet" else os.path.join(base, MODEL)
 
 
 def spent():
-    # Runs set aside (results/superseded, on words changed since) still count against it.
+    # Every model's runs, and runs set aside (results/superseded, on words changed since),
+    # count against the one budget.
     total = 0.0
-    for folder, _, names in os.walk(results_dir()):
+    for folder, _, names in os.walk(os.path.join(HERE, "results")):
         for name in names:
             if name.endswith(".json"):
                 with open(os.path.join(folder, name), encoding="utf-8") as f:
@@ -147,7 +150,8 @@ def isolated(init):
 
 
 def make(condition, task, repeat):
-    run = os.path.join(scratch(), f"{condition}-{task}-{repeat}")
+    named = f"{condition}-{task}-{repeat}" + ("" if MODEL == "sonnet" else f"-{MODEL}")
+    run = os.path.join(scratch(), named)
     if os.path.exists(run):
         shutil.rmtree(run)
     shutil.copytree(os.path.join(HERE, "tasks", task, "repo"), os.path.join(run, "repo"))

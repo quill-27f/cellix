@@ -1722,6 +1722,17 @@ goes, at the next key. Until 0.10.0 a message kept 64 columns and no more: shari
 what BibTeX said lost its end, the name of the file it couldn't open, to the cursor's place in
 a window of 140 columns.
 
+Each item on the bar, the branch, the count of problems, the zoom, the workspaces, Compass, the
+bell, Settings and Quit, has one chip, measured round what it holds, and its control region is
+that chip. Desktop lights a control under its own pointer over the region at once, so the server
+fills a hovered item's chip only for terminals, and fills it in Desktop only while what it opens
+shows. By the cells the branch's region was a column a letter and the row's full height: Desktop
+lit a box wider than the name down to the window's foot, over the chip (to-do 121, 17 December
+2026). The branch's chip keeps as much air after the name as before the mark's ink, and where there are
+pictures what follows it starts two columns after the chip, measured: by its letters the hints
+stood 85 px after "mainline" and 28 after a long branch. On cells it's a column a letter, as
+drawn.
+
 ## Row height
 
 `row_height` is `airy`, `comfortable` or `terminal`, chosen on Settings' Appearance page under
@@ -5382,7 +5393,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
-  by watching its id (the root is `TREE`); the server lists it on that first watch, then
+  by watching its id (the root is `TREE`), an id that names one life of the folder: one gone
+  from the disk or its parent's names keeps its id retired, and one made at that path
+  again is a new folder, so a `Gone` is final; the server lists it on that first watch, then
   every 2 s on a thread of its own, never on the loop, and keeps no listing no window
   watches. What changed goes as `Entries` (names set and removed, against the revision the
   window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
@@ -5390,12 +5403,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   folder breaks that order. The question the workspace is asking (`Confirm`) is a
   `Question` object every window gets, under an id the workspace gives each question as
   it's asked (the same words asked again are a new question): answering it is an `Act` on
-  that id, run as the window that asked would run it, and refused where that window has
-  gone or its file was typed in since (Cancel always runs); once it's answered or changed
-  every window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  that id. Every answer, a frame window's key or click as much as a state window's, goes
+  through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
+  file the question was about in front of it for that moment, and a choice that throws work
+  away asks again where that work changed since it was asked (Quit's Don't Save: the whole
+  set of unsaved files and their revisions). Once it's answered or changed every window is
+  told `Gone`. A command goes as its stable id (`commands::IDS`, snake
   case of its name, never reused) to the document it acts on: the acting view's pane shows
   that document for that moment only, the command runs where the palette could run it, and
-  the pane goes back. The shell (`SHELL`) takes no command yet: each comes with the
+  the pane goes back; one sent at a revision the document has moved past is refused, so a
+  queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
   surface that sends it, tested. `Discard` closes a document without saving, after the
   window's own Save / Don't Save dialog, at the revision the window decided at and no
   later. A peer older than 1.16 is sent none of these kinds, and its 1.16 actions are
@@ -6565,8 +6582,14 @@ the person keeps every approval they had (plans, accepting outcomes, pinned mode
   someone who didn't write the change), its own subagents included; to check finished work once
   against its criteria. A contract that asks for an independent review (science, publication)
   has it once, on finished work, with at most two rounds of fixes before the lead tells the
-  person what's open: the stage's cap, kept. Otherwise a reviewer role is there for work the
-  person asks to have reviewed and changes the lead judges risky. No step lists, no boosters,
+  person what's open: the stage's cap, kept. Otherwise a fresh read is recommended, not
+  required, for a large or risky change (a protocol or file format others read, data or money
+  that can be lost, many files at once): by the reviewer role where there is one, which is also
+  there for work the person asks to have reviewed, or by a subagent of the lead's own. Dropping
+  the required review cost nothing on the eval's small tasks, but an independent review of a
+  batch of 0.39.0 found 13 bugs its authors and tests missed, three able to lose work (claude-1,
+  18 December 2026); the eval's ledger task, with a bug seeded where the visible tests don't
+  look, measures it. No step lists, no boosters,
   and each rule says when it applies and why. `/claude-api prompt-audit` was run on these, the
   assignment note, the plan's fan-out words and the skills, and what it found was acted on.
 - **Role files written before** stay as they are, edited or not. A session started with one is

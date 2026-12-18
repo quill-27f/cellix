@@ -40,7 +40,12 @@ impl App {
 
     /// The button itself: the four squares, the bell's size and in its kind of chip, lit while
     /// the layer shows Workspaces.
-    pub(super) fn draw_status_workspaces(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
+    pub(super) fn draw_status_workspaces(
+        &self,
+        grid: &mut Grid,
+        (at, end): (u16, u16),
+        y: u16,
+    ) -> Bounds {
         let theme = &self.view.theme;
         let bar = theme.status;
         let hovered = self
@@ -53,9 +58,8 @@ impl App {
         let middle = at as f32 + f32::from(BELL_WIDTH) - side;
         let (top, bottom) = status_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
-        if hovered || showing {
-            let fill = if showing { theme.tint } else { theme.row_hover };
-            let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+        let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+        if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
         }
         let color = if hovered || showing {
@@ -67,6 +71,7 @@ impl App {
         if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
             *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
         }
+        chip
     }
 
     /// The pointer has gone where this workspace isn't drawn: nothing here stays lit.

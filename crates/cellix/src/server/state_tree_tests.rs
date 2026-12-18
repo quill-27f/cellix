@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::*;
 use cellix_components::state::Replica;
-use cellix_wire::state::{Action, Lines, ObjectId, TREE, Watch};
+use cellix_wire::state::{Action, Lines, ObjectId, Question, TREE, Watch};
 use cellix_wire::{ClientConn, Display, Pipe};
 
 /// A state client without a window: what it holds, and the bytes each way, plain and as a
@@ -619,7 +619,11 @@ fn a_document_command_runs_on_the_document_named() {
     let root = core.app().workspace.root().to_path_buf();
     let on_disk = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
 
-    a.act(a_txt, Action::Command("save".into()));
+    a.act_at(
+        a_txt,
+        revision(&core, a_txt),
+        Action::Command("save".into()),
+    );
     settle(&mut core, &mut [&mut a]);
     assert!(a.replies.is_empty(), "{:?}", a.replies);
     assert_eq!(on_disk("a.txt"), "xone\n", "the file named was saved");
@@ -707,4 +711,178 @@ fn a_folder_gone_before_it_was_opened_is_not_left_open() {
     assert!(!a.replica.folder_open(src), "not left open");
     assert!(a.replica.folder(src).is_none());
     assert!(a.problems.is_empty(), "{:?}", a.problems);
+}
+
+/// Two unsaved files with b.txt in front on the server, and a state window that closes
+/// a.txt by command: the workspace asks about a.txt. Gives back the two ids and the
+/// question.
+fn close_a_beside_b(core: &mut Core, a: &mut Raw) -> (ObjectId, ObjectId, Question) {
+    let [a_txt, b_txt] = open_files(core, &["a.txt", "b.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    settle(core, &mut [a]);
+    a.act_at(
+        a_txt,
+        revision(core, a_txt),
+        Action::Command("close_tab".into()),
+    );
+    settle_at(core, &mut [a], later(1));
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    let question = a.replica.questions.first().cloned().expect("asked");
+    assert_eq!(question.title, "Save changes to a.txt?");
+    assert_eq!(
+        core.app().state_shell().active,
+        Some(b_txt),
+        "b.txt in front"
+    );
+    (a_txt, b_txt, question)
+}
+
+fn labels(core: &Core) -> Vec<String> {
+    (core.app().state_shell().tabs.into_iter())
+        .map(|t| t.label)
+        .collect()
+}
+
+/// A question raised by a command on a file behind another is answered about that file:
+/// Don't Save from the state window closes a.txt, though b.txt was in front again.
+#[test]
+fn a_question_raised_by_a_command_is_answered_about_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    let (_, b_txt, question) = close_a_beside_b(&mut core, &mut a);
+    let dont = question
+        .buttons
+        .iter()
+        .position(|b| b.label == "Don't Save");
+    a.act(question.id, Action::Answer(dont.unwrap() as u32));
+    settle_at(&mut core, &mut [&mut a], later(2));
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed, b.txt kept");
+    assert_eq!(text_of(&core, b_txt), "yone\n");
+}
+
+/// The same question answered by a key in a frame window whose front file is b.txt:
+/// every answer goes through one check, so n closes a.txt, not the file in front.
+#[test]
+fn a_frame_key_answers_about_the_question_s_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    let (_, b_txt, _) = close_a_beside_b(&mut core, &mut a);
+    let n = cellix_input::KeyEvent::plain(cellix_input::Key::Char('n'));
+    core.app_mut().handle(Event::Key(n));
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed, b.txt kept");
+    assert_eq!(text_of(&core, b_txt), "yone\n");
+}
+
+/// Quit's Don't Save throws away only what the question was about: a file edited after
+/// it was asked makes it ask again, and nothing is lost or quit.
+#[test]
+fn quit_asks_again_when_another_file_changes_after_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [a_txt, b_txt] = open_files(&mut core, &["a.txt", "b.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().run(cellix_input::Command::Quit);
+    settle_at(&mut core, &mut [&mut a], later(1));
+    let first = a.replica.questions.first().cloned().expect("asked");
+    assert_eq!(first.title, "Save changes to a.txt?");
+    // Another window types in b.txt before the answer comes.
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    let dont = first.buttons.iter().position(|b| b.label == "Don't Save");
+    a.act(first.id, Action::Answer(dont.unwrap() as u32));
+    settle_at(&mut core, &mut [&mut a], later(2));
+    assert!(!core.app().quit, "nothing quit");
+    assert_eq!(text_of(&core, b_txt), "yone\n", "b.txt's edit kept");
+    let again = a.replica.questions.first().cloned().expect("asked again");
+    assert_ne!(again.id, first.id);
+    assert_eq!(again.title, "Save changes to 2 files?");
+}
+
+/// A command sent at one revision of its file is refused once another writer has changed
+/// it: an undo doesn't undo someone else's edit.
+#[test]
+fn a_command_from_before_another_edit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().state_edit(notes, 0, 0, "a").unwrap();
+    let seen = revision(&core, notes);
+    core.app_mut().state_edit(notes, 4, 0, "b").unwrap();
+    a.act_at(notes, seen, Action::Command("undo".into()));
+    settle(&mut core, &mut [&mut a]);
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert_eq!(text_of(&core, notes), "aoneb\n", "both edits kept");
+}
+
+/// A folder deleted while a window has it open, then made again and opened again before
+/// the window heard it went: the late Gone is about the folder that went, never the one
+/// opened again, and the window and the server agree on what it watches.
+#[test]
+fn a_late_gone_never_closes_a_folder_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"), "\n").unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.open(TREE);
+    settle(&mut core, &mut [&mut a]);
+    let src = a.id_of(TREE, "src");
+    a.open(src);
+    settle(&mut core, &mut [&mut a]);
+    std::fs::remove_dir_all(dir.path().join("src")).unwrap();
+    // The server sees it go and tells the window, which hasn't read that yet.
+    let mut clock = Clock(0);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while core.clients[0]
+        .state
+        .as_ref()
+        .unwrap()
+        .tree
+        .watching()
+        .any(|id| id == src)
+    {
+        assert!(Instant::now() < deadline, "the server never saw it go");
+        core.step(clock.next());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    a.close(src);
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"), "\n").unwrap();
+    a.open(src);
+    settle_at(&mut core, &mut [&mut a], clock.next());
+    let link = core.clients[0].state.as_ref().unwrap();
+    let mut server: Vec<ObjectId> = link.tree.watching().collect();
+    server.sort_unstable();
+    let mut window: Vec<ObjectId> = [TREE, src]
+        .into_iter()
+        .filter(|id| a.replica.folder_open(*id))
+        .collect();
+    window.sort_unstable();
+    assert_eq!(server, window, "both hold the same folders open");
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+    // The folder made again is opened by what the tree now calls it.
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        a.replica
+            .folder(TREE)
+            .is_some_and(|f| f.entries.iter().any(|e| e.name == "src"))
+    });
+    let again = a.id_of(TREE, "src");
+    a.open(again);
+    settle_at(&mut core, &mut [&mut a], clock.next());
+    assert_eq!(a.names(again), ["lib.rs"]);
 }

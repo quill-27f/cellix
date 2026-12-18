@@ -1740,6 +1740,66 @@ mod tests {
         );
     }
 
+    /// Desktop's list of more agents than its window has rows for: a press on the bar at the
+    /// foot, under the list, opens nothing, and the wheel scrolls the list three rows a notch
+    /// as the terminal's does, so the helpers past its foot can be reached. The press took the
+    /// first hidden row, and the wheel was swallowed (Codex's review of batch 2, 13).
+    #[test]
+    #[cfg(unix)]
+    fn desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows() {
+        let (dir, mut app, fake) = project();
+        app.team.always = true;
+        app.view.desktop = true;
+        app.view.direct_desktop = true;
+        app.handle(Event::Resize(160, 12));
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let helpers: Vec<String> = (1..=11).map(|n| format!("h{n:02}")).collect();
+        for name in &helpers {
+            let started = call(&mut app, &lead, run(dir.path(), name, "codex", None));
+            shows_in(&mut app, name, "fake agent up");
+            says(&mut app, name, AgentState::Idle, "Ready");
+            assert_eq!(answered(&mut app, &started).code, code::OK);
+        }
+        app.run(Command::Layout(2));
+        assert!(app.own_rail());
+        let x = 6;
+        let foot = app.size().1 - 1;
+        // The list's rows end over the bar at the foot, and the last helper isn't among them.
+        let grid = screen(&app);
+        let listed = |grid: &Grid, name: &str| {
+            (1..foot).any(|y| {
+                grid.row_text(y)
+                    .chars()
+                    .take(20)
+                    .collect::<String>()
+                    .contains(name)
+            })
+        };
+        assert!(!listed(&grid, "h11"), "{}", grid.text());
+        // A press on the bar under the list opens nothing.
+        click(&mut app, (x, foot));
+        assert!(app.peek.is_none(), "{:?} opened from the foot", app.peek);
+        // The wheel brings the last helper up, and a press on it opens it.
+        for _ in 0..2 {
+            app.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::ScrollDown,
+                x,
+                y: 3,
+                fine_x: f32::from(x),
+                fine_y: 3.5,
+                mods: Mods::default(),
+            }));
+        }
+        let grid = screen(&app);
+        assert!(listed(&grid, "h11"), "{}", grid.text());
+        let y = (1..foot)
+            .find(|y| grid.row_text(*y).contains("h11"))
+            .unwrap();
+        click(&mut app, (x, y));
+        assert_eq!(app.peek.as_deref(), Some("h11"));
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_helper_has_no_tab_and_peek_shows_it_live_over_the_pane() {

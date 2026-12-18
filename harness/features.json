@@ -13909,7 +13909,56 @@
     "id": "server-restart-only-ends-cellix",
     "milestone": 17,
     "title": "Restart signals only this user's Cellix as a folder's server, never a process that took its number since",
-    "test": "only_this_users_cellix_is_ended_as_a_server",
+    "test": "only_this_users_cellix_is_ended",
+    "passes": true
+  },
+  {
+    "id": "server-restart-binds-to-socket-listener",
+    "milestone": 17,
+    "title": "Restart ends only the process listening on the folder's socket, and leaves a server that names another process alone",
+    "test": "a_server_that_names_another_process_than_its_socket_holder_is_left_alone",
+    "passes": true
+  },
+  {
+    "id": "server-restart-rechecks-before-term",
+    "milestone": 17,
+    "title": "A server replaced while restart asked isn't signalled",
+    "test": "a_server_replaced_while_asking_is_not_signalled",
+    "passes": true
+  },
+  {
+    "id": "server-restart-rechecks-before-kill",
+    "milestone": 17,
+    "title": "A process that took a hung server's number between TERM and KILL gets no KILL",
+    "test": "a_number_taken_between_term_and_kill_gets_no_kill",
+    "passes": true
+  },
+  {
+    "id": "server-restart-kills-one-ignoring-term",
+    "milestone": 17,
+    "title": "A hung server that takes no notice of SIGTERM is killed, still that process",
+    "test": "one_that_takes_no_notice_of_term_is_killed",
+    "passes": true
+  },
+  {
+    "id": "server-restart-recovered-steps-down",
+    "milestone": 17,
+    "title": "A hung server that answers again before it's ended is stepped down, not signalled",
+    "test": "a_server_that_answers_again_steps_down_and_is_not_signalled",
+    "passes": true
+  },
+  {
+    "id": "server-restart-linux-listener-parse",
+    "milestone": 17,
+    "title": "Restart's Linux socket lookup takes only the listening stream socket at the folder's path, spaces and all",
+    "test": "the_listener_is_the_listening_stream_socket_at_its_path",
+    "passes": true
+  },
+  {
+    "id": "server-step-down-bounded",
+    "milestone": 17,
+    "title": "A step-down to a hung server whose backlog is full gives up instead of waiting for good",
+    "test": "a_step_down_to_a_full_backlog_gives_up",
     "passes": true
   },
   {
@@ -14291,6 +14340,62 @@
     "milestone": 17,
     "title": "Copy in a window drawn from data takes the selected text across the chunks it came in, and where lines of the selection aren't held it asks for them and copies once they come, never copying nothing in their place",
     "test": "copy_takes_text_across_chunks_and_waits_for_lines_not_held",
+    "passes": true
+  },
+  {
+    "id": "desktop-agents-list-scrolls",
+    "milestone": 17,
+    "title": "Desktop's agents list scrolls with the wheel and takes presses only on the rows it drew (Codex's review of batch 2, 13)",
+    "test": "desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows",
+    "passes": true
+  },
+  {
+    "id": "foot-bar-chip-is-region",
+    "milestone": 17,
+    "title": "A bottom-bar item's region is its fitted chip, clear of the row's edges, its words on the bar's line, in Desktop and terminals (to-do 121)",
+    "test": "the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name",
+    "passes": true
+  },
+  {
+    "id": "state-command-question-file",
+    "milestone": 17,
+    "title": "A question raised by a state window's command on a file behind another is answered about that file: Don't Save closes it, and the file in front keeps its unsaved edit",
+    "test": "a_question_raised_by_a_command_is_answered_about_its_file",
+    "passes": true
+  },
+  {
+    "id": "frame-key-answer-file",
+    "milestone": 17,
+    "title": "A frame window's key answers the workspace's question about the file it was asked about, through the same check as a state window's answer, not about the file in front of it",
+    "test": "a_frame_key_answers_about_the_question_s_file",
+    "passes": true
+  },
+  {
+    "id": "two-frame-windows-dont-save",
+    "milestone": 17,
+    "title": "Of two frame windows on one workspace, one closes an unsaved file in a split and the other answers Don't Save: the file asked about closes, and the other window's unsaved file keeps its edit",
+    "test": "don_t_save_in_another_window_closes_the_file_asked_about",
+    "passes": true
+  },
+  {
+    "id": "quit-asks-again",
+    "milestone": 17,
+    "title": "Quit's Don't Save throws away only the unsaved files the question was asked about: a file edited after it appeared makes it ask again, and nothing quits or is lost",
+    "test": "quit_asks_again_when_another_file_changes_after_the_question",
+    "passes": true
+  },
+  {
+    "id": "state-command-revision",
+    "milestone": 17,
+    "title": "A command a state window sent at one revision of its file is refused once another writer has changed the file, so an undo never undoes someone else's edit",
+    "test": "a_command_from_before_another_edit_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-folder-late-gone",
+    "milestone": 17,
+    "title": "A folder deleted, made again and opened again before the window heard it went: the late Gone is about the folder that went, the window and the server agree on what is open, and the new folder opens by its new id",
+    "test": "a_late_gone_never_closes_a_folder_opened_again",
     "passes": true
   }
 ]

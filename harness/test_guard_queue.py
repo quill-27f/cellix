@@ -29,11 +29,11 @@ class Queue(unittest.TestCase):
             job.wait()
         self.dir.cleanup()
 
-    def start(self, name, slots, seconds, slot_load="1000"):
+    def start(self, name, slots, seconds, slot_load="1000", **extra):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CELLIX_GUARD") and k != "CI"}
         env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
-                   CELLIX_GUARD_SLOT_LOAD=slot_load)
+                   CELLIX_GUARD_SLOT_LOAD=slot_load, **extra)
         job = subprocess.Popen(
             ["bash", GUARD, "--label", name, "--",
              "sh", "-c", f'echo {name} >> "$0"; sleep {seconds}', self.order],
@@ -138,6 +138,35 @@ class Queue(unittest.TestCase):
         older.kill()
         older.wait()
         self.until_started("heavy", within=10)
+
+    def test_a_waiting_guard_puts_back_its_own_ticket_if_it_vanishes(self):
+        # claude-desk's heavy run waited 45 minutes after an older guard dropped its ticket.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        self.start("holder", 2, 4)
+        self.until_started("holder")
+        self.start("heavy", 1, 0)
+        deadline = time.monotonic() + 10
+        while not [t for t in os.listdir(queue) if not t.startswith(".")]:
+            self.assertLess(time.monotonic(), deadline, "the heavy run never queued")
+            time.sleep(0.05)
+        for t in os.listdir(queue):
+            os.remove(os.path.join(queue, t))
+        self.until_started("heavy", within=20)
+
+    def test_low_disk_prunes_only_stale_incremental_sessions_of_its_own_worktree(self):
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        stale, fresh = os.path.join(crate, "s-old"), os.path.join(crate, "s-new")
+        for d in (stale, fresh):
+            os.makedirs(d)
+            open(os.path.join(d, "dep-graph.bin"), "w").close()
+        hours_ago = time.time() - 7 * 3600
+        os.utime(stale, (hours_ago, hours_ago))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(stale))
+        self.assertTrue(os.path.exists(fresh))
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn("pruned 1 stale incremental sessions", log)
 
 
 if __name__ == "__main__":
