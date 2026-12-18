@@ -1722,6 +1722,17 @@ goes, at the next key. Until 0.10.0 a message kept 64 columns and no more: shari
 what BibTeX said lost its end, the name of the file it couldn't open, to the cursor's place in
 a window of 140 columns.
 
+Each item on the bar, the branch, the count of problems, the zoom, the workspaces, Compass, the
+bell, Settings and Quit, has one chip, measured round what it holds, and its control region is
+that chip. Desktop lights a control under its own pointer over the region at once, so the server
+fills a hovered item's chip only for terminals, and fills it in Desktop only while what it opens
+shows. By the cells the branch's region was a column a letter and the row's full height: Desktop
+lit a box wider than the name down to the window's foot, over the chip (to-do 121, 17 December
+2026). The branch's chip keeps as much air after the name as before the mark's ink, and where there are
+pictures what follows it starts two columns after the chip, measured: by its letters the hints
+stood 85 px after "mainline" and 28 after a long branch. On cells it's a column a letter, as
+drawn.
+
 ## Row height
 
 `row_height` is `airy`, `comfortable` or `terminal`, chosen on Settings' Appearance page under

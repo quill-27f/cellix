@@ -14044,5 +14044,12 @@
     "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
     "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
     "passes": true
+  },
+  {
+    "id": "foot-bar-chip-is-region",
+    "milestone": 17,
+    "title": "A bottom-bar item's region is its fitted chip, clear of the row's edges, its words on the bar's line, in Desktop and terminals (to-do 121)",
+    "test": "the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name",
+    "passes": true
   }
 ]

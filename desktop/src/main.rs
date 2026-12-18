@@ -1210,6 +1210,8 @@ impl eframe::App for Desktop {
                 .tabs
                 .get_mut(self.current)
                 .is_some_and(|t| t.active().takes_paste());
+        #[cfg(all(feature = "visual", unix))]
+        visual::rest_pointer(ctx, self, raw);
         if cfg!(target_os = "macos") {
             route_mac_clipboard(ctx, raw, terminal);
         } else {
