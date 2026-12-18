@@ -4991,3 +4991,9 @@ given out, which Doing then lists one after the other.
 - A stopped forward's local port stays bound and unlisted, so a page still open on it can't reach a different service, and `original` still maps it back to the old address. Retired ports are kept up to 64, oldest dropped first.
 - Opening an address whose stop is still running now waits for it. If SSH refuses, the first listener is reused. If SSH cancels, a new forward starts then. Tests: `a_stopped_forwards_port_is_not_given_to_the_next_service`, `opening_an_address_waits_for_its_stop_instead_of_forwarding_it_twice`, both red first.
 - Unverified: Linux check (batch rule). The Ports list must still call `settle_forwards` each frame.
+
+## 2026-12-18 · Emulation and full-page and element capture for background checks (#117 item 2, step 1)
+
+- New browser actions `Emulate` (viewport with touch, color scheme, reduced motion, forced colors, print, CPU and network throttling, geo, timezone, locale, reset) and `Capture` (full page, element), wire 1.22. DevTools drops overrides when its session ends and both transports open one per action, so each tab keeps its emulation (Desktop `Web`, terminal browser by DevTools target) and `act` applies it first in every session. Reset clears it; closing the tab drops it.
+- Tests, red first: `emulation_belongs_to_the_tab_and_returns_at_the_start_of_every_session` (emulate, click, scroll, capture as separate actions), `a_full_page_capture_...`, `an_element_capture_...`.
+- Unverified: against a real Chromium (no live proof yet), Desktop build. Not done: the marker that shows a tab is emulated, the sweep verb, audits, CLI, Desktop background tabs.

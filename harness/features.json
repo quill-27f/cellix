@@ -13848,5 +13848,26 @@
     "test": "a_restarted_ssh_server_is_followed_without_its_old_identity",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "browser-emulation-tab-state",
+    "milestone": 17,
+    "title": "Emulation belongs to the tab and is applied again at the start of every browser session",
+    "test": "emulation_belongs_to_the_tab_and_returns_at_the_start_of_every_session",
+    "passes": true
+  },
+  {
+    "id": "browser-full-page-capture",
+    "milestone": 17,
+    "title": "A full-page capture covers the whole content within the pixel cap",
+    "test": "a_full_page_capture_covers_the_content_and_stays_within_the_cap",
+    "passes": true
+  },
+  {
+    "id": "browser-element-capture",
+    "milestone": 17,
+    "title": "An element capture clips to the element in page coordinates",
+    "test": "an_element_capture_clips_to_the_element_in_page_coordinates",
+    "passes": true
   }
 ]
