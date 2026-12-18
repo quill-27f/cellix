@@ -120,6 +120,9 @@
     "'onsumer.' left of a line": 2,
     "'onsumer.' right of a line": 2
   },
+  "108-terminal-find": {
+    "'queue.push(4).is_err()\\n' right of a line": 2
+  },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
   },

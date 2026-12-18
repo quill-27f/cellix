@@ -15253,7 +15253,8 @@ impl App {
                         Self::program_size(
                             (
                                 r.w.saturating_sub(
-                                    1 + u16::from(air && r.right() >= self.view.size.0),
+                                    (inside[at].x - r.x)
+                                        + u16::from(air && r.right() >= self.view.size.0),
                                 )
                                 .max(1),
                                 r.h.saturating_sub(1),
@@ -16743,7 +16744,7 @@ impl App {
                 self.inset_program(grid, screen, from);
                 self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
-                    self.draw_asking_line(grid, screen, &line);
+                    self.draw_asking_line(grid, (area, screen), &line);
                 }
                 if session.stopped.is_some() || session.browser_failure.is_some() {
                     self.draw_stopped(grid);
@@ -16840,13 +16841,20 @@ impl App {
     /// The line at the top of an asking agent's pane, over the program's first row as the
     /// Find bar is: its dot and what it asks, on the attention colour's wash, so the pane says
     /// the agent waits and on what, not only a dot on its tab (to-do 64).
-    fn draw_asking_line(&self, grid: &mut Grid, screen: Rect, line: &str) {
+    fn draw_asking_line(&self, grid: &mut Grid, (area, screen): (Rect, Rect), line: &str) {
         if screen.h < 3 || screen.w < 12 {
             return;
         }
         let theme = &self.view.theme;
         let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
-        let row = Rect::new(screen.x, screen.y, screen.w, 1);
+        // Beside the file, where the program keeps its air from the sheet's line, the wash
+        // runs from that line, as it does to the pane's end on the right.
+        let (from, left) = if !self.agents_layout() && self.sheet_air(area) > 1 {
+            (area.x + 1, f32::from(area.x) + SHEET_EDGE)
+        } else {
+            (screen.x, f32::from(screen.x))
+        };
+        let row = Rect::new(from, screen.y, screen.right() - from, 1);
         let style = Style {
             fg: theme.text.fg,
             bg: ground,
@@ -16855,12 +16863,8 @@ impl App {
         };
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
-            let band = Bounds::cells(
-                f32::from(screen.x),
-                f32::from(screen.y),
-                f32::from(screen.w),
-                1.0,
-            );
+            let right = f32::from(screen.right());
+            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;

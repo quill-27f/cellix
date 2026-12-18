@@ -14056,6 +14056,13 @@
     "passes": true
   },
   {
+    "id": "side-pane-program-air",
+    "milestone": 17,
+    "title": "With pictures, a program in the pane beside the file stands at least 16 px clear of its sheet's line, as one in the agents layout does of its border, with the pane on either side; on cells it keeps the one column it had",
+    "test": "a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line",
+    "passes": true
+  },
+  {
     "id": "state-folders",
     "milestone": 17,
     "title": "A state window is sent a folder's entries only when it opens that folder, sorted folders first, and a file added there as one name, not the folder again; the server lists it on that first watch and keeps no listing once no window watches it",
