@@ -323,6 +323,24 @@ impl Screen {
         input.flush().unwrap();
     }
 
+    /// Makes the terminal `cols` by `rows`, as a person dragging its window does.
+    fn resize(&mut self, (cols, rows): (u16, u16)) {
+        let pty = self.pty.as_ref().unwrap();
+        pty.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        self.parser
+            .lock()
+            .unwrap()
+            .screen_mut()
+            .set_size(rows, cols);
+    }
+
     /// Sends more than a terminal's input buffer holds, so the write waits on Cellix reading
     /// it: a Cellix that stops reading fails the test, where `send` would wait for ever.
     #[cfg(unix)]
@@ -1319,6 +1337,27 @@ fn pty_follows_a_resize() {
         .unwrap();
     wait("Ctrl+Q quit");
     let _ = child.kill();
+}
+
+/// Keys typed just after the window is resized all arrive. On macOS crossterm's input source
+/// took the resize's signal and dropped word of the input that came with it, which an
+/// edge-triggered kqueue never gave again: the keys waited until the next one was typed, and
+/// the loop spun meanwhile. One resize in eight lost its key so.
+#[test]
+#[cfg(unix)]
+fn pty_keys_typed_just_after_a_resize_all_arrive() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt"]);
+    screen.wait_for("hello from a file");
+    let mut typed = String::new();
+    for (i, letter) in ('a'..='z').chain('A'..='D').enumerate() {
+        screen.resize(if i % 2 == 0 { (90, 26) } else { (100, 30) });
+        screen.send(letter.to_string().as_bytes());
+        typed.push(letter);
+        screen.wait_for(&format!("{typed}hello from a file"));
+    }
+    screen.close();
+    let _ = screen.wait_end();
 }
 
 #[test]
@@ -10513,22 +10552,7 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
     screen.wait_for("Ln 41");
     screen.send(b"kept ");
     screen.wait_for("kept row 41");
-    let (rows, cols) = (20, 70);
-    let pty = screen.pty.as_ref().unwrap();
-    pty.master
-        .resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-    screen
-        .parser
-        .lock()
-        .unwrap()
-        .screen_mut()
-        .set_size(rows, cols);
+    screen.resize((70, 20));
     screen.send(b"small ");
     screen.wait_for("kept small row 41");
     let first = |screen: &Screen| screen.contents().lines().nth(1).unwrap_or("").to_string();

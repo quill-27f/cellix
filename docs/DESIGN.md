@@ -5321,7 +5321,21 @@ up with an agent.
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
+| `cellix-crossterm` | crossterm 0.29.0 with one fix, carried until upstream has it (below) |
 | `cellix` | Binary and app views |
+
+**We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
+`cellix` depends on it as `crossterm`, so no code names it. Its only change is to the input
+source macOS uses (`src/event/source/unix/mio.rs`, marked at each change; `NOTICE` says what and
+why): that source returned a Resize as soon as it saw SIGWINCH, and dropped the tty's readiness
+that came in the same batch. kqueue's readiness is edge-triggered, so keys typed just after a
+window was resized waited until the next key, one resize in eight in the restart PTY test,
+while the loop spun on a stdin its own `poll()` saw readable. Now every token of a batch is
+taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
+because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
+is published with the other crates at Cellix's version. Linux already reads through crossterm's
+`use-dev-tty` source, which polls and has no edge to lose. When crossterm releases the fix,
+`cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)
 
