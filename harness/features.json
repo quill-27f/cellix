@@ -14076,7 +14076,7 @@
   {
     "id": "eval-rescore-own-model",
     "milestone": 17,
-    "title": "The harness eval rescores each record from its own model's run, not Sonnet's, and never a run outside its scratch folder (Codex's reviews of batch 3, 11, and batch 4, 5)",
+    "title": "The harness eval rescores each record from its own model's run, not Sonnet's, only from the run its file is named for, never one outside its scratch folder (Codex's reviews of batch 3, 11, batch 4, 5, and batch 5, 13)",
     "test": "the_eval_rescores_each_run_from_its_own_folder",
     "passes": true
   }
