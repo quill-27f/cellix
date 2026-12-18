@@ -75,6 +75,7 @@ use crate::snippets::Snippet;
 use crate::source::{Hit as SourceHit, Source as SourceControl};
 
 mod agent_branch;
+pub(crate) mod answers;
 mod available;
 mod blink;
 mod brief;
@@ -1835,7 +1836,7 @@ pub struct App {
     asking: Option<Confirm>,
     /// Who asked the question in `asking`, under what id, and of which file: a state window
     /// answers that question alone, as the window that asked it would.
-    raised: Option<state_surfaces::Raised>,
+    raised: Option<answers::Raised>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -9884,6 +9885,7 @@ impl App {
         let count = confirm.buttons.len();
         let picked = match key.key {
             Key::Esc => {
+                self.raised = None;
                 self.choose(Choice::Cancel);
                 return;
             }
@@ -9905,9 +9907,12 @@ impl App {
             }
             _ => None,
         };
-        match picked.and_then(|i| confirm.buttons.get(i)) {
-            Some((_, choice)) => self.choose(choice.clone()),
-            None => self.asking = Some(confirm),
+        let picked = picked.filter(|i| *i < count);
+        self.asking = Some(confirm);
+        if let Some(index) = picked
+            && let Err(why) = self.answer(index)
+        {
+            self.say(why);
         }
     }
 
@@ -22109,9 +22114,11 @@ impl App {
         let on = spots
             .iter()
             .position(|(c, x, y)| on_large_button((*x, *y), width(c), at));
-        match on {
-            Some(index) => self.choose(confirm.buttons[index].1.clone()),
-            None => self.asking = Some(confirm),
+        self.asking = Some(confirm);
+        if let Some(index) = on
+            && let Err(why) = self.answer(index)
+        {
+            self.say(why);
         }
     }
 

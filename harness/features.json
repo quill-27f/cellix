@@ -14100,5 +14100,47 @@
     "title": "A folder closed and opened again takes its whole listing first, passing over changes still on their way from the watch before",
     "test": "a_folder_opened_again_takes_its_whole_listing_first",
     "passes": true
+  },
+  {
+    "id": "state-command-question-file",
+    "milestone": 17,
+    "title": "A question raised by a state window's command on a file behind another is answered about that file: Don't Save closes it, and the file in front keeps its unsaved edit",
+    "test": "a_question_raised_by_a_command_is_answered_about_its_file",
+    "passes": true
+  },
+  {
+    "id": "frame-key-answer-file",
+    "milestone": 17,
+    "title": "A frame window's key answers the workspace's question about the file it was asked about, through the same check as a state window's answer, not about the file in front of it",
+    "test": "a_frame_key_answers_about_the_question_s_file",
+    "passes": true
+  },
+  {
+    "id": "two-frame-windows-dont-save",
+    "milestone": 17,
+    "title": "Of two frame windows on one workspace, one closes an unsaved file in a split and the other answers Don't Save: the file asked about closes, and the other window's unsaved file keeps its edit",
+    "test": "don_t_save_in_another_window_closes_the_file_asked_about",
+    "passes": true
+  },
+  {
+    "id": "quit-asks-again",
+    "milestone": 17,
+    "title": "Quit's Don't Save throws away only the unsaved files the question was asked about: a file edited after it appeared makes it ask again, and nothing quits or is lost",
+    "test": "quit_asks_again_when_another_file_changes_after_the_question",
+    "passes": true
+  },
+  {
+    "id": "state-command-revision",
+    "milestone": 17,
+    "title": "A command a state window sent at one revision of its file is refused once another writer has changed the file, so an undo never undoes someone else's edit",
+    "test": "a_command_from_before_another_edit_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-folder-late-gone",
+    "milestone": 17,
+    "title": "A folder deleted, made again and opened again before the window heard it went: the late Gone is about the folder that went, the window and the server agree on what is open, and the new folder opens by its new id",
+    "test": "a_late_gone_never_closes_a_folder_opened_again",
+    "passes": true
   }
 ]

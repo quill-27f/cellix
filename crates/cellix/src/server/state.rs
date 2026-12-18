@@ -410,7 +410,7 @@ impl Link {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
             Action::Command(command) => app
-                .state_command(id, &command)
+                .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Discard => app
                 .state_discard(id, act.revision)

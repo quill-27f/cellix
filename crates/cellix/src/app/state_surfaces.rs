@@ -2,18 +2,8 @@
 //! the commands, discards and answers it sends. Nothing here draws: each window draws these
 //! itself from what it is sent.
 
-use super::view::ViewId;
 use super::*;
 use cellix_wire::state::{Button, ObjectId};
-
-/// Who asked the workspace's question: a fresh id for each question asked, the window that
-/// asked it, and the file in front of that window then, at its revision.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Raised {
-    pub id: ObjectId,
-    pub view: ViewId,
-    pub target: Option<(ObjectId, u64)>,
-}
 
 /// A question as a state window is sent it: its id, its words, and each answer's label and
 /// whether it throws work away.
@@ -52,53 +42,27 @@ impl App {
         })
     }
 
-    /// Answers question `id` with its button at `index`, as a press on that button in the
-    /// window that asked it does: a Don't Save closes the file that window was closing, not
-    /// the one in front of the window answering. An answer to a question no longer asked,
-    /// or that would throw away what was typed in its file since it was asked, is refused.
+    /// Answers question `id` with its button at `index`, through the one way every answer
+    /// goes (`App::answer`). An answer to a question no longer asked is refused.
     pub(crate) fn state_answer(&mut self, id: ObjectId, index: u32) -> Result<(), String> {
-        let raised = (self.raised)
+        (self.raised.as_ref())
             .filter(|r| r.id == id && self.asking.is_some())
             .ok_or("That question was answered")?;
-        let index = index as usize;
-        let count = self.asking.as_ref().map_or(0, |c| c.buttons.len());
-        if index >= count {
-            return Err("That question has no such answer".into());
-        }
-        self.with_view(raised.view, |app| app.answer_raised(raised, index))
-    }
-
-    fn answer_raised(&mut self, raised: Raised, index: usize) -> Result<(), String> {
-        let choice = (self.asking.as_ref())
-            .and_then(|c| c.buttons.get(index))
-            .map(|(_, choice)| choice.clone())
-            .ok_or("That question was answered")?;
-        // The window that asked has its file in front still, as its dialog keeps it, unless
-        // that window went: then nothing but Cancel is safe to run in another's place.
-        if let Some((object, revision)) = raised.target
-            && !matches!(choice, Choice::Cancel)
-        {
-            let front = self.editors.get(self.active());
-            let name = front.map(Editor::title).unwrap_or_default();
-            if front.is_none_or(|e| e.object != object) {
-                return Err("The window that asked this has closed: ask again".into());
-            }
-            let destroys = matches!(choice, Choice::Discard(_) | Choice::Reload);
-            if destroys && front.is_some_and(|e| e.buffer.revision() != revision) {
-                return Err(format!("{name} changed since this was asked: decide again"));
-            }
-        }
-        self.asking = None;
-        self.raised = None;
-        self.choose(choice);
-        Ok(())
+        self.answer(index as usize)
     }
 
     /// Runs a palette command named by its id on document `target`, as it runs with that
     /// file in front: this view's pane shows it for that moment only, so the command acts
     /// on the file the window named, never on whatever the server's panes show. The shell
     /// (`SHELL`) takes no command yet: each comes with the surface that sends it, tested.
-    pub(crate) fn state_command(&mut self, target: ObjectId, id: &str) -> Result<(), String> {
+    /// One sent at a `revision` the file has moved past is refused, as an undo then would
+    /// undo another writer's edit.
+    pub(crate) fn state_command(
+        &mut self,
+        target: ObjectId,
+        id: &str,
+        revision: u64,
+    ) -> Result<(), String> {
         let command = cellix_components::commands::by_id(id)
             .ok_or_else(|| format!("This workspace doesn't know the command {id}"))?;
         let title = (cellix_components::commands::COMMANDS.iter())
@@ -108,6 +72,10 @@ impl App {
             return Err(format!("{title} works on a file: send it to the file"));
         }
         let index = self.state_index(target).ok_or("That file was closed")?;
+        if self.editors[index].buffer.revision() != revision {
+            let name = self.editors[index].title();
+            return Err(format!("{name} changed before {title} came: send it again"));
+        }
         let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
         let was = (self.panes.get(focus).and_then(|i| self.editors.get(*i))).map(|e| e.object);
         let Some(slot) = self.panes.get_mut(focus) else {

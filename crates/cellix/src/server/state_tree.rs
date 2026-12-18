@@ -80,6 +80,30 @@ impl Folders {
         id
     }
 
+    /// Ends a folder's identity, and those of the folders in it: a folder gone from the disk
+    /// or from its parent's names is never that folder again. One made at its path later is
+    /// a new folder with a new id, so a Gone a window reads late is only ever about the
+    /// folder that went, never one it opened since.
+    fn retire(&mut self, id: ObjectId) {
+        if id == TREE {
+            return;
+        }
+        let Some((path, _)) = self.paths.remove(&id) else {
+            return;
+        };
+        self.listed.remove(&id);
+        if self.ids.get(&path) == Some(&id) {
+            self.ids.remove(&path);
+        }
+        let below: Vec<ObjectId> = (self.paths.iter())
+            .filter(|(_, (inner, _))| inner.starts_with(&path))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in below {
+            self.retire(id);
+        }
+    }
+
     /// The names in a folder as the disk has them: each name, whether it's a folder and
     /// whether it's ignored. None if it isn't a folder any more. Runs on any thread.
     fn read(root: &Path, path: &Path, ignored: bool) -> Option<Vec<(String, bool, bool)>> {
@@ -123,7 +147,10 @@ impl Folders {
     fn current(&mut self, app: &App, id: ObjectId, now: Instant) -> Option<&Listed> {
         if !self.listed.contains_key(&id) {
             let (path, ignored) = self.paths.get(&id)?.clone();
-            let read = Self::read(app.workspace.root(), &path, ignored)?;
+            let Some(read) = Self::read(app.workspace.root(), &path, ignored) else {
+                self.retire(id);
+                return None;
+            };
             let entries = self.entries(app, &path, read);
             self.revision += 1;
             let folder = Folder {
@@ -197,11 +224,19 @@ impl Folders {
             }
             let Some(read) = read else {
                 // Gone from the disk: each window watching it is told so.
-                self.listed.remove(&id);
+                self.retire(id);
                 changed = true;
                 continue;
             };
             let entries = self.entries(app, &path, read);
+            // A folder in it that went, or is a file now, is gone for good.
+            let went: Vec<ObjectId> = (self.listed[&id].folder.entries.iter())
+                .filter(|old| old.dir && !entries.iter().any(|e| e.dir && e.id == old.id))
+                .map(|old| old.id)
+                .collect();
+            for gone in went {
+                self.retire(gone);
+            }
             let listed = self.listed.get_mut(&id).expect("held above");
             let (set, removed) = differ(&listed.folder.entries, &entries);
             if set.is_empty() && removed.is_empty() {
