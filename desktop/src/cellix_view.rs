@@ -148,6 +148,11 @@ pub struct CellixView {
     /// Desktop's theme setting, said in each Hello.
     theme: Option<String>,
     remote: bool,
+    /// The file the server offered, being copied here to open (#106).
+    pulls: crate::files::Pulls,
+    /// Files going up to the workspace, and how many bytes of the one the server holds.
+    uploads: crate::files::Uploads,
+    uploaded: u64,
     /// The forwards the server holds for this connection (`ClientMsg::Forwards`, 1.19): none
     /// before the first report, so an empty list is never sent.
     #[cfg(target_os = "macos")]
@@ -202,9 +207,135 @@ impl CellixView {
             theme,
             remote,
             #[cfg(target_os = "macos")]
-            #[cfg(target_os = "macos")]
             forwards_sent: Vec::new(),
+            pulls: crate::files::Pulls::new(crate::files::cache()),
+            uploads: Default::default(),
+            uploaded: 0,
             browser: Default::default(),
+        }
+    }
+
+    /// What a reply about files does: a path to open here, on a local link; or a piece of a file
+    /// on another machine, copied into the cache and then revealed, opened or kept.
+    fn files_reply(&mut self, reply: cellix_wire::files::Reply) {
+        use crate::files::{Step, keep, open_locally, risky};
+        use cellix_wire::files::{Open, Reply};
+        if let Reply::Open { action, target } = &reply {
+            // Only this computer's own server names a path of this computer's.
+            if !self.remote && !matches!(action, Open::Download | Open::Unknown) {
+                let path = std::path::Path::new(target);
+                // A page opens as any file does, with the app that shows it.
+                let action = if *action == Open::Browser {
+                    Open::DefaultApp
+                } else {
+                    *action
+                };
+                if path.is_absolute() && !(action == Open::DefaultApp && risky(path)) {
+                    let _ = open_locally(action, path);
+                }
+            }
+            return;
+        }
+        if let Reply::Written { bytes } = &reply {
+            self.uploaded = *bytes;
+        }
+        let steps = self.uploads.reply(&reply);
+        self.apply_uploads(steps);
+        if let Reply::Offer { name, .. } = &reply {
+            self.heard
+                .push(Heard::Said(format!("Copying {name} to this computer…")));
+        }
+        for step in self.pulls.reply(reply) {
+            match step {
+                Step::Send(request) => {
+                    self.send(&ClientMsg::Files(request));
+                }
+                Step::Progress { .. } => {}
+                Step::Failed(why) => self.heard.push(Heard::Said(why)),
+                Step::Ready { action, path } => {
+                    let said = match action {
+                        Open::Download => crate::files::downloads()
+                            .and_then(|folder| keep(&path, &folder))
+                            .map(|landed| {
+                                let _ = open_locally(Open::Reveal, &landed);
+                                format!("Downloaded {}", landed.display())
+                            })
+                            .unwrap_or_else(|e| format!("Couldn't keep the download: {e}")),
+                        Open::DefaultApp if risky(&path) => format!(
+                            "Won't open {} automatically: it can run code. Revealed instead",
+                            path.display()
+                        ),
+                        Open::Reveal | Open::DefaultApp => {
+                            let action = if action == Open::DefaultApp && risky(&path) {
+                                Open::Reveal
+                            } else {
+                                action
+                            };
+                            match open_locally(action, &path) {
+                                Ok(()) => String::new(),
+                                Err(e) => format!("Couldn't open it: {e}"),
+                            }
+                        }
+                        // A page is shown by the system's browser, the app that opens a
+                        // web page; nothing it carries runs outside it.
+                        Open::Browser => match open_locally(Open::DefaultApp, &path) {
+                            Ok(()) => String::new(),
+                            Err(e) => format!("Couldn't open it: {e}"),
+                        },
+                        Open::Unknown => String::new(),
+                    };
+                    if matches!(action, Open::DefaultApp) && risky(&path) {
+                        let _ = open_locally(Open::Reveal, &path);
+                    }
+                    if !said.is_empty() {
+                        self.heard.push(Heard::Said(said));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the server takes a file in pieces, which a drop of one over 20 MB needs.
+    pub fn uploads_files(&self) -> bool {
+        self.welcome()
+            .is_some_and(|w| w.minor >= cellix_wire::files::SINCE)
+    }
+
+    /// An upload of `size` bytes with `sent` of them held, for a scene to picture.
+    #[cfg(feature = "visual")]
+    pub fn picture_upload(&mut self, name: &str, size: u64, sent: u64) {
+        self.uploads = crate::files::Uploads::picture(name, size);
+        self.uploaded = sent;
+    }
+
+    /// Files dropped to go up to the workspace.
+    pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
+        self.uploaded = 0;
+        let steps = self.uploads.add(paths);
+        self.apply_uploads(steps);
+    }
+
+    /// The person cancelled the upload.
+    pub fn cancel_upload(&mut self) {
+        let steps = self.uploads.cancel();
+        self.apply_uploads(steps);
+    }
+
+    /// The file going up, with how much of it the server has and its size, for a progress line.
+    pub fn upload_progress(&self) -> Option<(String, u64, u64)> {
+        self.uploads
+            .progress(self.uploaded)
+            .map(|(name, sent, size)| (name.to_string(), sent, size))
+    }
+
+    fn apply_uploads(&mut self, steps: Vec<crate::files::UpStep>) {
+        for step in steps {
+            match step {
+                crate::files::UpStep::Send(request) => {
+                    self.send(&ClientMsg::Files(request));
+                }
+                crate::files::UpStep::Said(said) => self.heard.push(Heard::Said(said)),
+            }
         }
     }
 
@@ -426,6 +557,7 @@ impl CellixView {
                 ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
                 ServerMsg::Pointer(pointer) => self.pointer = pointer,
                 ServerMsg::Title(title) => self.title = Some(title),
+                ServerMsg::Files(reply) => self.files_reply(reply),
                 #[cfg(target_os = "macos")]
                 ServerMsg::Browser { url, driver } if self.native_browser() => {
                     self.browser.request(url, driver)
@@ -963,9 +1095,14 @@ pub(crate) mod fake {
 
     /// The server's yes, as `runtime`.
     pub fn welcome(runtime: &str) -> ServerMsg {
+        welcome_at(runtime, cellix_wire::MINOR)
+    }
+
+    /// The same, from a server of wire `minor`.
+    pub fn welcome_at(runtime: &str, minor: u16) -> ServerMsg {
         ServerMsg::Welcome(Welcome {
             major: cellix_wire::MAJOR,
-            minor: cellix_wire::MINOR,
+            minor,
             version: "0.38.0".into(),
             runtime: runtime.into(),
             view: 1,

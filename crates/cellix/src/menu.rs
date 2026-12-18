@@ -78,6 +78,8 @@ pub enum Action {
     },
     PasteFiles(PathBuf),
     Reveal(PathBuf),
+    /// A file to reveal, open with its app or download, on the window's own computer (#106).
+    OfferFile(cellix_wire::files::Open, PathBuf),
     /// Opens a link's address as a click on it does: in the side pane's browser where there
     /// is one, the system's otherwise.
     OpenLink(String),

@@ -2,6 +2,7 @@ mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
+use cellix_wire::files::Open;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -22275,7 +22276,7 @@ impl App {
                 format!("Cut {n} Files"),
             ),
         };
-        let items = vec![
+        let mut items = vec![
             MenuItem::new("New File", MenuAction::NewFile(dir.clone())),
             MenuItem::new("New Folder", MenuAction::NewFolder(dir.clone())),
             MenuItem::new("Rename", MenuAction::Rename(target.clone()))
@@ -22321,6 +22322,39 @@ impl App {
                 },
             ),
         ];
+        // What opens on the window's own computer is offered to a window that can.
+        if self.view.files_to_client && one {
+            items.push(
+                MenuItem::new(
+                    "Reveal in Finder",
+                    MenuAction::OfferFile(Open::Reveal, target.clone()),
+                )
+                .after_rule()
+                .when(entry),
+            );
+            items.push(
+                MenuItem::new(
+                    "Open with Default App",
+                    MenuAction::OfferFile(Open::DefaultApp, target.clone()),
+                )
+                .when(target.is_file()),
+            );
+            if is_web_page(&target) {
+                items.push(MenuItem::new(
+                    "Open in Browser",
+                    MenuAction::OfferFile(Open::Browser, target.clone()),
+                ));
+            }
+            if self.view.files_remote {
+                items.push(
+                    MenuItem::new(
+                        "Download…",
+                        MenuAction::OfferFile(Open::Download, target.clone()),
+                    )
+                    .when(entry),
+                );
+            }
+        }
         self.show_menu((x, y), items);
     }
 
@@ -22352,7 +22386,7 @@ impl App {
             let fallback = PathBuf::new();
             action(path.clone().unwrap_or(fallback))
         };
-        let items = vec![
+        let mut items = vec![
             MenuItem::new("Close", MenuAction::CloseTab(index)),
             MenuItem::new("Close Others", MenuAction::CloseOtherTabs(index)).when(others),
             MenuItem::new("Close All", MenuAction::CloseAllTabs),
@@ -22366,6 +22400,25 @@ impl App {
                 .when(path.is_some()),
             MenuItem::new("Reveal in Sidebar", on_file(MenuAction::Reveal)).when(path.is_some()),
         ];
+        if let (true, Some(file)) = (self.view.files_to_client, &path) {
+            items.push(
+                MenuItem::new(
+                    "Reveal in Finder",
+                    MenuAction::OfferFile(Open::Reveal, file.clone()),
+                )
+                .after_rule(),
+            );
+            items.push(MenuItem::new(
+                "Open with Default App",
+                MenuAction::OfferFile(Open::DefaultApp, file.clone()),
+            ));
+            if is_web_page(file) {
+                items.push(MenuItem::new(
+                    "Open in Browser",
+                    MenuAction::OfferFile(Open::Browser, file.clone()),
+                ));
+            }
+        }
         self.show_menu((x, y), items);
     }
 
@@ -22958,6 +23011,7 @@ impl App {
             MenuAction::CopyFile { paths, cut } => self.copy_files(paths, cut),
             MenuAction::PasteFiles(dir) => self.paste_files_into_checked(dir),
             MenuAction::Reveal(path) => self.reveal_in_sidebar(&path),
+            MenuAction::OfferFile(action, path) => self.view.file_offer = Some((action, path)),
             MenuAction::OpenLink(address) => {
                 // From peek, where the page may open in the side pane under it.
                 self.peek = None;
@@ -23722,6 +23776,31 @@ impl App {
             .selected
             .and_then(|index| self.explorer.entries.get(index))
             .map(|entry| entry.path.clone())
+    }
+
+    /// The folder an upload from this window lands in: the one chosen in the Explorer, or the
+    /// folder a chosen file is in, else the workspace's own.
+    pub(crate) fn upload_dir(&self) -> PathBuf {
+        let root = self.workspace.root().to_path_buf();
+        match self.explorer_chosen() {
+            Some(chosen) if chosen.is_dir() && chosen.starts_with(&root) => chosen,
+            Some(chosen) => chosen
+                .parent()
+                .filter(|p| p.starts_with(&root))
+                .map_or(root, Path::to_path_buf),
+            None => root,
+        }
+    }
+
+    /// A file this window uploaded is in the workspace now: say where, and show it.
+    pub(crate) fn uploaded(&mut self, path: &Path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let at = self.relative(path);
+        self.say(format!("Uploaded {name} to {at}"));
+        self.reveal_in_sidebar(path);
     }
 
     /// Copies or cuts the files selected in the Explorer, to paste into a folder there.
@@ -30964,6 +31043,16 @@ impl App {
         grid.lift_since(buttons, raise);
     }
 }
+/// A file a browser shows as it is: a page or a picture it draws itself.
+fn is_web_page(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "html" | "htm" | "xhtml" | "svg"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

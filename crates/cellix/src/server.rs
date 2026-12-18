@@ -24,6 +24,7 @@ use crate::App;
 use crate::app::view::{Outgoing, ViewId};
 
 #[cfg(unix)]
+mod files;
 mod headless;
 pub mod input;
 mod profile;
@@ -115,6 +116,10 @@ struct Client {
     caps: Caps,
     /// The protocol minor it said in its `Hello`.
     minor: u16,
+    /// Its link to the workspace is another machine's.
+    link_remote: bool,
+    /// Its files, copied between it and the workspace: one upload and one download at a time (#106).
+    files: files::Files,
     /// The grid it holds: the last one sent, with the number of the frame that made it.
     sender: grid::Sender,
     facts: Option<ViewFacts>,
@@ -506,6 +511,9 @@ impl Core {
         self.app.with_view(view, |app| {
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
+            app.view.files_to_client =
+                hello.client == ClientKind::Desktop && hello.minor >= cellix_wire::files::SINCE;
+            app.view.files_remote = hello.display.link == cellix_wire::Link::Remote;
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
             app.view.terminal_clipboard = hello.caps.clipboard_read
@@ -573,6 +581,8 @@ impl Core {
             kind: hello.client,
             caps: hello.caps,
             minor: hello.minor,
+            link_remote: hello.display.link == cellix_wire::Link::Remote,
+            files: files::Files::default(),
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
@@ -884,6 +894,26 @@ impl Core {
             ClientMsg::Forwards(forwards) => self.app.with_view(view, |app| {
                 app.view.forwards = forwards.into_iter().map(|f| (f.remote, f.local)).collect();
             }),
+            // From a client older than the messages, never sent: ignored if one is.
+            ClientMsg::Files(_) if self.clients[index].minor < cellix_wire::files::SINCE => {}
+            ClientMsg::Files(request) => {
+                // An upload lands where the Explorer has a folder chosen, else the workspace's.
+                let dest = match request {
+                    cellix_wire::files::Request::Upload { .. } => {
+                        self.app.with_view(view, |app| app.upload_dir())
+                    }
+                    _ => self.root.clone(),
+                };
+                let client = &mut self.clients[index];
+                let reply = client.files.request(&dest, request);
+                let published = client.files.take_published();
+                if let Some(reply) = reply {
+                    client.send(&ServerMsg::Files(reply));
+                }
+                if let Some(path) = published {
+                    self.app.with_view(view, |app| app.uploaded(&path));
+                }
+            }
             ClientMsg::Chrome(chrome) => self.app.set_chrome(view, &chrome),
             ClientMsg::Command(command) => self.command(index, command),
         }
@@ -1081,6 +1111,7 @@ impl Core {
             .map(|view| self.app.take_outgoing(view))
             .collect();
         let none = cellix_wire::DisplayChange::default();
+        let root = self.root.clone();
         for (client, out) in self.clients.iter_mut().zip(outs) {
             if out.detach {
                 client.quit = QuitResult::Kept;
@@ -1095,6 +1126,20 @@ impl Core {
                 && client.minor >= 19
             {
                 client.send(&ServerMsg::StopForward(port));
+            }
+            if let Some((action, path)) = out.file_offer
+                && client.minor >= cellix_wire::files::SINCE
+            {
+                let reply = if client.link_remote {
+                    client.files.offer(&root, action, path, None)
+                } else {
+                    // Its computer is this one: it opens the path itself.
+                    cellix_wire::files::Reply::Open {
+                        action,
+                        target: path.display().to_string(),
+                    }
+                };
+                client.send(&ServerMsg::Files(reply));
             }
             if let Some((url, driver)) = out.page_request
                 && client.caps.browser

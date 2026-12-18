@@ -5191,3 +5191,11 @@ Each finding was shown by a test that failed first, then fixed.
   - A document command is refused past the revision it was sent at: a queued undo undid another writer's edit.
   - A folder's id names one life of it: gone from the disk or its parent's names, its id (and those under it) is retired, and the path made again is a new folder. A late Gone closed a folder the window had opened again.
 - Tests: six new (five in `server/state_tree_tests.rs`, one in `app/views_tests.rs`); the whole cellix library suite passes. Next: the window's `Look`, then the tab row.
+
+## #106 Opening happens on your computer (claude-ports, wire 1.18)
+
+- Reveal in Finder, Open with Default App and Open in Browser (pages: html, htm, xhtml, svg) in the Explorer and editor-tab menus run on the window's own computer. A remote file is copied down first (cache under Cellix Desktop's data dir `opened`, cleaned after 24 h); scripts, apps and executables are revealed, not opened. Download... (remote only) brings a file or folder to ~/Downloads without overwriting, then reveals it.
+- Dropping a file larger than 20 MB from Finder streams it to the server (progress banner with Cancel, 512 MiB most, folders refused); smaller drops keep the old paste path. It lands in the Explorer's chosen folder, else the workspace root, private until Commit, never over an existing name.
+- Wire 1.18: `cellix_wire::files` Request/Reply (`ClientMsg::Files`, `ServerMsg::Files`); golden `wire-1.19.bin` re-blessed. Server reads downloads relative to a held directory handle with no symlinks (new dependency: rustix, fs). Terminal windows never see any of this.
+- Proven: server and App tests, Desktop unit tests for the pull and upload machines, and a live test over SSH to Linux in Docker (file down with matching sha256, folder with an empty file, chunked upload, duplicate refused).
+- Unverified: Desktop's own pull and upload over a real SSH link (unit tests only); Windows and Linux Desktop opening by hand; the labels say Finder on every system; no linux-check by me. The upload banner shows a percent but no bar (ui-expert asked for one; the banner is shared with warnings).

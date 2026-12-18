@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 pub mod browser;
 mod conn;
+pub mod files;
 mod frames;
 pub mod grid;
 mod history;

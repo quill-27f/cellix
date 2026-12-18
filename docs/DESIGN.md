@@ -7270,3 +7270,7 @@ client that draws from state sends the same Acts. Open in browser is the browser
 `http://localhost:PORT`, which the window forwards where it must. Where the whole button
 words don't fit the pane they shorten to Open and Stop, and where even those would cover the
 number they appear only under the pointer.
+
+### Opening happens on your computer (#106)
+
+A file's Open, Reveal and Download run where the person sits: the server offers the file, Desktop pulls it in 512 KiB chunks into a cache it cleans, then hands it to the system. Uploads go the other way, one at a time, private until Commit. The server only reads inside the workspace and never follows a link. Terminal clients are not offered any of it.

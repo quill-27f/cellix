@@ -2090,6 +2090,17 @@ impl Terminal {
                 },
             );
         }
+        if let Some((name, sent, total)) = self.view.as_ref().and_then(|v| v.upload_progress()) {
+            let percent = (sent * 100).checked_div(total).unwrap_or(100);
+            let message = format!("Uploading {name} · {percent}%");
+            banner(ui, &mut |ui| {
+                if notice(ui, &message, &["Cancel"]).is_some()
+                    && let Some(view) = self.view.as_mut()
+                {
+                    view.cancel_upload();
+                }
+            });
+        }
         if let Some(message) = self.warning.clone() {
             banner(ui, &mut |ui| {
                 if notice(ui, &message, &["Dismiss"]).is_some() {

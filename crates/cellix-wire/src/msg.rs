@@ -466,6 +466,7 @@ pub enum WireCommand {
 pub enum ClientMsg {
     /// The first message on every connection. Frozen.
     Hello(Hello),
+    Files(crate::files::Request),
     Input(Input),
     /// The client's display changed: size, cell pixels, interface size, row height, tier, link.
     Resize(Display),
@@ -707,6 +708,7 @@ pub struct DisplayChange {
 pub enum ServerMsg {
     /// The answer to `Hello`. Frozen.
     Welcome(Welcome),
+    Files(crate::files::Reply),
     /// The answer to `Hello` when they can't talk. Frozen.
     Refused(Refused),
     Frame(Frame),

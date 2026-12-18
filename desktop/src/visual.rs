@@ -388,11 +388,14 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "window-keyboard"
         | "workspace-font-light"
         | "native-menu"
+        | "native-menu-light"
         | "native-palette"
         | "local-agents"
         | "agents"
         | "pair"
         | "cellix"
+        | "upload-dark"
+        | "upload-light"
         | "ports-dark"
         | "ports-light"
         | "shell"
@@ -621,7 +624,7 @@ if __name__ == "__main__":
                         ))));
                         RegionKind::Dialog
                     }
-                    "native-menu" => {
+                    "native-menu" | "native-menu-light" => {
                         let tab = view
                             .grid()
                             .unwrap()
@@ -685,6 +688,12 @@ if __name__ == "__main__":
                     } else {
                         client.send(b"\x1b[108;7u".to_vec());
                     }
+                }
+            }
+            if scene.starts_with("upload-") {
+                // A 300 MB file part way up: the line says how far, with Cancel.
+                if let Some(view) = client.visual_view() {
+                    view.picture_upload("orchard-survey.mov", 300 * 1024 * 1024, 123 * 1024 * 1024);
                 }
             }
             if scene.starts_with("ports") {

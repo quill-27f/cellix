@@ -96,6 +96,20 @@ impl Terminal {
         // Bound each batch comfortably below the frame limit, including names.
         let mut batch = Vec::new();
         let mut size = 0;
+        // A file over what a message carries goes up in pieces, to a server that takes them.
+        let (mut paths, large): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
+            p.metadata()
+                .map_or(true, |m| !m.is_file() || m.len() <= pictures::MOST)
+        });
+        if !large.is_empty() {
+            match self.view.as_mut() {
+                Some(view) if view.uploads_files() => {
+                    // The pointer goes where the drop was, as a drop's own message would say.
+                    view.upload(large);
+                }
+                _ => paths.extend(large),
+            }
+        }
         for path in paths {
             match file(&path) {
                 Ok(item) => {
@@ -279,6 +293,11 @@ mod tests {
     use std::{io::Write, os::unix::net::UnixStream};
 
     fn connected(local: bool) -> (Terminal, UnixStream) {
+        connected_at(local, cellix_wire::MINOR)
+    }
+
+    /// A window connected to a server of wire `minor`.
+    fn connected_at(local: bool, minor: u16) -> (Terminal, UnixStream) {
         let profile = if local {
             Profile::Local {
                 executable: "cellix".into(),
@@ -314,7 +333,7 @@ mod tests {
         term.view = Some(view);
         server
             .write_all(&fake::bytes(&[
-                fake::welcome(&"a".repeat(32)),
+                fake::welcome_at(&"a".repeat(32), minor),
                 fake::frame(&fake::grid("code"), 1),
             ]))
             .unwrap();
@@ -413,6 +432,7 @@ mod tests {
 
     #[test]
     fn a_desktop_drop_names_local_files_and_carries_only_bounded_files_elsewhere() {
+        // A server before 1.18 can't take a file in pieces: what's over 20 MB is refused.
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("two words.txt");
         std::fs::write(&path, "hello").unwrap();
@@ -422,7 +442,7 @@ mod tests {
             .set_len(pictures::MOST + 1)
             .unwrap();
         for local in [true, false] {
-            let (mut term, server) = connected(local);
+            let (mut term, server) = connected_at(local, 17);
             let name = path.display().to_string();
             let item = FileItem {
                 name: "two words.txt".into(),
@@ -458,5 +478,47 @@ mod tests {
                 assert!(term.warning.as_deref().unwrap().contains("over 20 MB"));
             }
         }
+    }
+
+    /// A file over 20 MB dropped on a server of 1.18 goes up in pieces, beginning with its name
+    /// and size, while the small one takes the message it always did; one over the stated limit
+    /// is refused and says so.
+    #[test]
+    fn a_file_over_20_mb_goes_up_in_pieces_to_a_server_that_takes_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let small = temp.path().join("two words.txt");
+        std::fs::write(&small, "hello").unwrap();
+        let large = temp.path().join("too big");
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(pictures::MOST + 1)
+            .unwrap();
+        let huge = temp.path().join("huge.mov");
+        std::fs::File::create(&huge)
+            .unwrap()
+            .set_len(cellix_wire::files::MAX_UPLOAD + 1)
+            .unwrap();
+        let (mut term, server) = connected_at(false, 18);
+        term.drop_paths(vec![small, large, huge], (1.25, 4.5));
+        assert_eq!(
+            read(&server),
+            ClientMsg::Files(cellix_wire::files::Request::Upload {
+                name: "too big".into(),
+                size: pictures::MOST + 1
+            })
+        );
+        let ClientMsg::Drop { items, .. } = read(&server) else {
+            panic!("the small file's drop")
+        };
+        assert_eq!(items.len(), 1);
+        // The server says it holds none yet: the first chunk goes, and the person can cancel.
+        let view = term.view.as_mut().unwrap();
+        assert_eq!(view.upload_progress().unwrap().0, "too big");
+        view.cancel_upload();
+        assert_eq!(
+            read(&server),
+            ClientMsg::Files(cellix_wire::files::Request::CancelUpload)
+        );
+        assert!(view.upload_progress().is_none());
     }
 }

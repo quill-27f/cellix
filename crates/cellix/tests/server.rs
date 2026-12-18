@@ -1671,3 +1671,178 @@ fn over_ssh_a_remote_dev_server_is_listed_opened_and_stopped() {
     let _ = ssh("pkill -f 'http.serve[r] 5173'; true").output();
     client.detach();
 }
+
+/// Presses the mouse `kinds` at the first place the screen says `words`, a little into them.
+fn press_words(client: &mut Client, words: &str, kinds: &[cellix_wire::MouseKind]) {
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once(words)?;
+            Some((before.chars().count() as f32 + 1.5, y as f32 + 0.5))
+        })
+        .unwrap_or_else(|| panic!("no {words:?} on\n{}", client.text()));
+    for kind in kinds {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind: *kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// The real thing, for #106: a Linux Cellix in a Docker sshd, reached over ssh as Desktop
+/// reaches a machine. A file in the workspace is offered through the Explorer's menu and comes
+/// down byte for byte, a folder with its empty files; and a file goes up in pieces and is
+/// there, whole, on the remote machine, never over one that is. Fixture as for Ports.
+#[test]
+#[ignore = "needs the Docker sshd fixture (CELLIX_PORTS_SSH)"]
+fn over_ssh_a_file_comes_down_and_one_goes_up() {
+    use cellix_wire::MouseKind;
+    use cellix_wire::files::{CHUNK, Open, Reply, Request};
+    use sha2::{Digest, Sha256};
+    let fixture = PathBuf::from(std::env::var("CELLIX_PORTS_SSH").expect("CELLIX_PORTS_SSH"));
+    let port = std::fs::read_to_string(fixture.join("port")).unwrap();
+    let ssh = |script: &str| {
+        let mut command = Command::new("ssh");
+        command
+            .arg("-i")
+            .arg(fixture.join("id"))
+            .args(["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
+            .arg("-o")
+            .arg(format!(
+                "UserKnownHostsFile={}",
+                fixture.join("known").display()
+            ))
+            .args(["-p", port.trim(), "dev@127.0.0.1"])
+            .arg(script);
+        command
+    };
+    let remote = |script: &str| {
+        let out = ssh(script).output().unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    remote(
+        "pkill -x cellix; rm -rf ~/work; mkdir -p ~/work/site/sub && head -c 1300000 /dev/urandom > ~/work/data.bin && echo hi > ~/work/site/index.html && : > ~/work/site/sub/empty.txt && echo ok",
+    );
+    let want = remote("sha256sum ~/work/data.bin | cut -d' ' -f1");
+    let mut client = Client::start(ssh("exec /opt/cellix/cellix attach --stdio ~/work"), &[], {
+        let ClientMsg::Hello(mut hello) = hello((120, 40), cellix_wire::MAJOR) else {
+            unreachable!()
+        };
+        hello.client = ClientKind::Desktop;
+        hello.display.link = cellix_wire::Link::Remote;
+        ClientMsg::Hello(hello)
+    });
+    client.wait_for("data.bin");
+
+    // The Explorer's menu on the file offers what opens on this computer, and Download here.
+    press_words(&mut client, "data.bin", &[MouseKind::Right, MouseKind::Up]);
+    client.wait_for("Open with Default App");
+    assert!(client.text().contains("Download…"), "{}", client.text());
+    press_words(&mut client, "Download…", &[MouseKind::Left, MouseKind::Up]);
+    let ServerMsg::Files(Reply::Offer { id, action, name }) =
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(Reply::Offer { .. })))
+    else {
+        unreachable!()
+    };
+    assert_eq!((action, name.as_str()), (Open::Download, "data.bin"));
+    let mut bytes = Vec::new();
+    loop {
+        client.send(&ClientMsg::Files(Request::Next { id }));
+        match client.wait_heard(|m| matches!(m, ServerMsg::Files(_))) {
+            ServerMsg::Files(Reply::Entry { size, .. }) => assert_eq!(size, Some(1_300_000)),
+            ServerMsg::Files(Reply::Data { bytes: more, .. }) => bytes.extend(more),
+            ServerMsg::Files(Reply::Done { .. }) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        want,
+        "the copy is the file"
+    );
+
+    // A folder comes with its shape, its empty file included.
+    press_words(&mut client, "site", &[MouseKind::Right, MouseKind::Up]);
+    client.wait_for("Download…");
+    press_words(&mut client, "Download…", &[MouseKind::Left, MouseKind::Up]);
+    let ServerMsg::Files(Reply::Offer { id, .. }) =
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(Reply::Offer { .. })))
+    else {
+        unreachable!()
+    };
+    let mut seen = std::collections::BTreeMap::new();
+    loop {
+        client.send(&ClientMsg::Files(Request::Next { id }));
+        match client.wait_heard(|m| matches!(m, ServerMsg::Files(_))) {
+            ServerMsg::Files(Reply::Entry { path, size, .. }) => {
+                seen.insert(path, size);
+            }
+            ServerMsg::Files(Reply::Data { .. }) => {}
+            ServerMsg::Files(Reply::Done { .. }) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(seen.get("index.html"), Some(&Some(3)), "{seen:?}");
+    assert_eq!(seen.get("sub/empty.txt"), Some(&Some(0)), "{seen:?}");
+    assert_eq!(seen.get("sub"), Some(&None), "{seen:?}");
+
+    // A file goes up in pieces, whole, into the workspace: the same bytes, a chunk at a time.
+    let up: Vec<u8> = (0..(CHUNK * 2 + 123))
+        .map(|n| (n * 7 % 251) as u8)
+        .collect();
+    let up_sha = format!("{:x}", Sha256::digest(&up));
+    client.send(&ClientMsg::Files(Request::Upload {
+        name: "up été.bin".into(),
+        size: up.len() as u64,
+    }));
+    let mut held = 0u64;
+    let mut reply = client.wait_heard(|m| matches!(m, ServerMsg::Files(_)));
+    for chunk in up.chunks(CHUNK) {
+        assert_eq!(reply, ServerMsg::Files(Reply::Written { bytes: held }));
+        client.send(&ClientMsg::Files(Request::Write(chunk.to_vec())));
+        held += chunk.len() as u64;
+        reply = client.wait_heard(|m| matches!(m, ServerMsg::Files(_)));
+    }
+    assert_eq!(reply, ServerMsg::Files(Reply::Written { bytes: held }));
+    assert_eq!(
+        remote("ls ~/work/site | grep -c 'up' || true"),
+        "0",
+        "nothing is there before Commit"
+    );
+    client.send(&ClientMsg::Files(Request::Commit));
+    assert_eq!(
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(_))),
+        ServerMsg::Files(Reply::Uploaded {
+            name: "up été.bin".into()
+        })
+    );
+    assert_eq!(
+        remote("sha256sum ~/work/site/up\\ été.bin | cut -d' ' -f1"),
+        up_sha
+    );
+    // It lands in the folder chosen in the Explorer, the one the folder was copied from.
+    client.wait_for("Uploaded up été.bin to site");
+    // A second one of the name is refused, and the first is left as it is.
+    client.send(&ClientMsg::Files(Request::Upload {
+        name: "up été.bin".into(),
+        size: 1,
+    }));
+    let ServerMsg::Files(Reply::UploadFailed { reason }) =
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(_)))
+    else {
+        panic!("not refused")
+    };
+    assert!(reason.contains("already exists"), "{reason}");
+    assert_eq!(
+        remote("sha256sum ~/work/site/up\\ été.bin | cut -d' ' -f1"),
+        up_sha
+    );
+    remote("pkill -x cellix; true");
+    client.detach();
+}
