@@ -11,15 +11,13 @@ impl App {
         let root = self.workspace.root();
         let tabs = (self.editors.iter().enumerate())
             .map(|(index, editor)| {
-                let path = editor.buffer.path().map_or_else(
-                    || editor.title(),
-                    |path| {
-                        path.strip_prefix(root)
-                            .unwrap_or(path)
-                            .to_string_lossy()
-                            .into_owned()
-                    },
-                );
+                // A tab with no file has no path: its title would be taken for a file's.
+                let path = editor.buffer.path().map_or_else(String::new, |path| {
+                    path.strip_prefix(root)
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .into_owned()
+                });
                 Tab {
                     id: editor.object,
                     label: editor.title(),
@@ -137,5 +135,30 @@ impl App {
             .find(|e| e.buffer.path() == Some(path.as_path()))
             .map(|e| e.object)
             .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tab with no file has an empty path, not its title: a test's output titled untitled
+    /// and a file named untitled were one path to a window, which then put the one's place
+    /// on the other after a restart (batch 5's review, 11).
+    #[test]
+    fn a_tab_with_no_file_has_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("untitled"), "a file\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("untitled")).unwrap();
+        let output = Buffer::from_text("$ cargo test\n");
+        let editor = Editor::new(output, app.view.measure.clone(), app.registry.clone());
+        app.editors.push(editor);
+        let shell = app.state_shell();
+        let tabs: Vec<_> = (shell.tabs.iter())
+            .map(|t| (t.label.as_str(), t.path.as_str()))
+            .collect();
+        assert_eq!(tabs, [("untitled", "untitled"), ("untitled", "")]);
     }
 }

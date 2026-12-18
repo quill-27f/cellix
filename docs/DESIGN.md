@@ -5363,7 +5363,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   front, and its scroll, caret and selection in each file, found again by path among the
   tabs the new server lists, since ids last only a server's life. Unsaved edits are the
   server's to keep. A file no tab has after the restart was renamed or deleted, and its pane
-  says so until the path comes back or another tab is picked there.
+  says so until the path comes back or another tab is picked there; Ctrl+Tab and
+  Ctrl+Shift+Tab from it go to the first and the last tab. Only a path that names one tab is
+  stood on: a tab with no file has an empty path, and a path two tabs share leaves the
+  server's front shown. Only the place goes across: the new connection's window starts when
+  its own server starts the state route, and on a server that doesn't, the window draws its
+  frames.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame

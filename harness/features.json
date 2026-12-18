@@ -14126,6 +14126,27 @@
     "passes": true
   },
   {
+    "id": "state-reconnect-to-frames",
+    "milestone": 17,
+    "title": "A state window reconnected to a server that draws frames only draws its frames and sends it the person's keys as input, carrying only where it stood across the reconnect",
+    "test": "a_state_window_reconnected_to_a_frames_only_server_draws_its_frames",
+    "passes": true
+  },
+  {
+    "id": "state-restore-unambiguous",
+    "milestone": 17,
+    "title": "A restored state window stands only where a path names one tab, and from a file gone after a restart Ctrl+Tab and Ctrl+Shift+Tab step to the first and last tab, the word that it's gone going when it comes back",
+    "test": "a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file",
+    "passes": true
+  },
+  {
+    "id": "state-pathless-tab",
+    "milestone": 17,
+    "title": "A tab with no file is listed to state windows with an empty path, not its title",
+    "test": "a_tab_with_no_file_has_no_path",
+    "passes": true
+  },
+  {
     "id": "state-resize-keeps-caret",
     "milestone": 17,
     "title": "A state window made shorter keeps the caret in view",

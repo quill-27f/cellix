@@ -645,6 +645,184 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
     assert!(rows.contains("renamed or deleted"), "{rows}");
 }
 
+/// A restored window stands only where a path names one tab: a tab with no file (its path
+/// empty) or a path two tabs share isn't guessed at. With the file in front gone, Ctrl+Tab and
+/// Ctrl+Shift+Tab step to the first and the last tab, and the word that it's gone goes as soon
+/// as it comes back. A pathless tab's view went to a file of its title, and Ctrl+Tab did
+/// nothing from a gone file (batch 5's review, 11).
+#[test]
+fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file() {
+    use crate::state::Client;
+    use cellix_wire::ServerMsg;
+
+    let text: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+    let start = |epoch| {
+        ServerMsg::StateStart(Start {
+            version: VERSION,
+            epoch,
+            kinds: Vec::new(),
+        })
+    };
+    let snapshot = |epoch, seq, tabs: Vec<Tab>, docs: Vec<ObjectId>| {
+        let mut objects = Vec::new();
+        if !tabs.is_empty() {
+            let active = tabs.first().map(|t| t.id);
+            objects.push(Object::Shell(Shell {
+                revision: seq,
+                tabs,
+                active,
+                ..Shell::default()
+            }));
+        }
+        for id in docs {
+            objects.push(Object::Document {
+                id,
+                head: head(&text, 1),
+                generation: 0,
+                chunks: vec![Chunk {
+                    first: 0,
+                    start: 0,
+                    text: text.clone(),
+                }],
+            });
+        }
+        ServerMsg::Snapshot(Snapshot {
+            epoch,
+            seq,
+            objects,
+            through: 0,
+        })
+    };
+    let status = |client: &mut Client| {
+        let mut grid = Grid::new(1, 1, TEXT);
+        client.draw(&mut grid);
+        let y = grid.height() - 1;
+        (0..grid.width())
+            .map(|x| grid.cell(x, y).symbol.clone())
+            .collect::<String>()
+    };
+    let key = |key, ctrl| Input::Key {
+        key,
+        mods: Mods {
+            ctrl,
+            ..Mods::default()
+        },
+        repeat: false,
+    };
+    let pathless = |id| Tab {
+        path: String::new(),
+        ..tab(id, "untitled", false)
+    };
+
+    // A test's output in front, titled untitled and with no file, beside a file named untitled;
+    // the person goes down in the output.
+    let mut client = Client::new((40, 8));
+    client.take(start(2));
+    client.take(snapshot(
+        2,
+        1,
+        vec![pathless(1), tab(2, "untitled", false)],
+        vec![1],
+    ));
+    for _ in 0..5 {
+        client.input(&key(Key::Down, false));
+    }
+    assert_eq!(client.window.panes[0].view().caret, (5, 0));
+    // With no path, the status row names it by its label.
+    assert!(
+        status(&mut client).contains(" untitled  Ln 6, Col 1"),
+        "{}",
+        status(&mut client)
+    );
+    // Restarted with the file alone: the output's place isn't the file's, and nothing is gone.
+    client.take(start(3));
+    client.take(snapshot(3, 1, vec![tab(30, "untitled", false)], vec![30]));
+    assert_eq!(client.window.active(), Some(30));
+    assert_eq!(
+        client.window.panes[0].view().caret,
+        (0, 0),
+        "the output's place"
+    );
+    assert!(
+        !status(&mut client).contains("renamed"),
+        "{}",
+        status(&mut client)
+    );
+
+    // The file untitled gone: Ctrl+Tab goes to the first tab, and on to a.txt. Then a server
+    // with two tabs of a.txt's path: neither is picked for it.
+    client.take(start(4));
+    client.take(snapshot(
+        4,
+        1,
+        vec![tab(40, "b.txt", false), tab(41, "a.txt", false)],
+        vec![41],
+    ));
+    assert_eq!(client.window.active(), None);
+    client.input(&key(Key::Tab, true));
+    assert_eq!(client.window.active(), Some(40));
+    client.input(&key(Key::Tab, true));
+    assert_eq!(client.window.active(), Some(41));
+    for _ in 0..5 {
+        client.input(&key(Key::Down, false));
+    }
+    client.take(start(5));
+    client.take(snapshot(
+        5,
+        1,
+        vec![tab(50, "a.txt", false), tab(51, "a.txt", false)],
+        vec![50, 51],
+    ));
+    assert_eq!(client.window.active(), Some(50), "the server's own front");
+    assert_eq!(
+        client.window.panes[0].view().caret,
+        (0, 0),
+        "a place guessed"
+    );
+
+    // a.txt gone, b.txt and c.txt left: Ctrl+Shift+Tab goes to the last tab.
+    client.input(&key(Key::Tab, true));
+    client.take(start(6));
+    client.take(snapshot(
+        6,
+        1,
+        vec![tab(60, "b.txt", false), tab(61, "c.txt", false)],
+        vec![],
+    ));
+    assert_eq!(client.window.active(), None);
+    assert!(status(&mut client).contains("renamed or deleted"));
+    client.input(&key(Key::BackTab, true));
+    assert_eq!(client.window.active(), Some(61));
+    // c.txt gone, b.txt and d.txt left: Ctrl+Tab goes to the first.
+    client.take(start(7));
+    client.take(snapshot(
+        7,
+        1,
+        vec![tab(70, "b.txt", false), tab(71, "d.txt", false)],
+        vec![],
+    ));
+    assert_eq!(client.window.active(), None);
+    client.input(&key(Key::Tab, true));
+    assert_eq!(client.window.active(), Some(70));
+
+    // b.txt gone, then back with no key pressed: the word that it's gone goes with it.
+    client.take(start(8));
+    client.take(snapshot(8, 1, vec![tab(80, "d.txt", false)], vec![]));
+    assert!(status(&mut client).contains("renamed or deleted"));
+    client.take(snapshot(
+        8,
+        2,
+        vec![tab(80, "d.txt", false), tab(81, "b.txt", false)],
+        vec![],
+    ));
+    assert_eq!(client.window.active(), Some(81));
+    assert!(
+        !status(&mut client).contains("renamed"),
+        "{}",
+        status(&mut client)
+    );
+}
+
 /// Typing over Select All replaces the whole document, though only its first screen is held:
 /// the edit is bytes 0 to its end at the selected revision, shown at once, and the server's
 /// answer leaves just what was typed. It sent nothing, the last line's end not being held

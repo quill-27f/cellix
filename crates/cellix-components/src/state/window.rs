@@ -31,6 +31,13 @@ pub(crate) const STATUS: Style = style(Rgb(204, 204, 204), Rgb(24, 24, 24));
 pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
 /// What a pane says of a file it showed that the server, restarted, has no tab of.
 const GONE: &str = "was renamed or deleted while the server restarted";
+
+/// What a kept path names among a new server's tabs.
+enum Found {
+    One(ObjectId),
+    Gone,
+    Many,
+}
 pub(crate) const MISSING: Style = style(Rgb(90, 90, 90), Rgb(30, 30, 30));
 
 const fn style(fg: Rgb, bg: Rgb) -> Style {
@@ -168,10 +175,12 @@ impl Window {
             // Its place hasn't been found again yet.
             return kept.clone();
         }
+        // A tab with no file has no path to be found by.
         let path = |id: ObjectId| {
             (replica.shell.tabs.iter())
                 .find(|t| t.id == id)
                 .map(|t| t.path.clone())
+                .filter(|path| !path.is_empty())
         };
         let panes = (self.panes.iter())
             .map(|pane| {
@@ -212,10 +221,19 @@ impl Window {
     /// where it stood in each. A file no tab has now was renamed or deleted, which its pane
     /// says until that path comes back or another tab is picked there.
     fn resume(&mut self, replica: &Replica) {
-        let id_of = |path: &str| {
-            (replica.shell.tabs.iter())
-                .find(|t| t.path == path)
-                .map(|t| t.id)
+        let found = |path: &str| {
+            let mut tabs =
+                (replica.shell.tabs.iter()).filter(|t| !path.is_empty() && t.path == path);
+            match (tabs.next(), tabs.next()) {
+                (Some(tab), None) => Found::One(tab.id),
+                (None, _) => Found::Gone,
+                (Some(_), Some(_)) => Found::Many,
+            }
+        };
+        // Only a path that names one tab is stood on: two of it would be a guess.
+        let id_of = |path: &str| match found(path) {
+            Found::One(id) => Some(id),
+            _ => None,
         };
         if let Some(kept) = self.kept.take() {
             for (pane, kept) in self.panes.iter_mut().zip(kept.panes) {
@@ -227,9 +245,11 @@ impl Window {
                 let Some(front) = kept.front else {
                     continue;
                 };
-                match id_of(&front) {
-                    Some(id) => pane.doc = Some(id),
-                    None => {
+                match found(&front) {
+                    Found::One(id) => pane.doc = Some(id),
+                    // Which of them was it isn't known: the server's own front is shown.
+                    Found::Many => {}
+                    Found::Gone => {
                         let view = (kept.views.iter())
                             .find(|(path, _)| *path == front)
                             .map_or_else(DocView::default, |(_, view)| *view);
@@ -255,6 +275,9 @@ impl Window {
         }
         if !gone.is_empty() {
             self.said = Some(format!("{} {}", gone.join(", "), GONE));
+        } else if self.said.as_ref().is_some_and(|said| said.ends_with(GONE)) {
+            // What was gone is back.
+            self.said = None;
         }
     }
 
@@ -503,9 +526,10 @@ impl Window {
         }
         let mut text = String::new();
         if let Some(id) = active {
+            // A tab with no file is named by its label.
             let path = (replica.shell.tabs.iter())
                 .find(|t| t.id == id)
-                .map_or("", |t| t.path.as_str());
+                .map_or("", |t| if t.path.is_empty() { &t.label } else { &t.path });
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
             text = format!(" {path}  Ln {}, Col {}", line + 1, column.saturating_add(1));
