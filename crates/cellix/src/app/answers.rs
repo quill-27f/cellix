@@ -17,6 +17,8 @@ pub(crate) struct Raised {
     pub view: ViewId,
     pub target: Option<(ObjectId, u64)>,
     pub dirty: Vec<(ObjectId, u64)>,
+    /// Asked again because what it was about changed since it was first asked.
+    pub reasked: bool,
 }
 
 impl App {
@@ -36,7 +38,26 @@ impl App {
             view: self.views.current,
             target,
             dirty: self.unsaved_now(),
+            reasked: false,
         });
+        self.question_seen.borrow_mut().clear();
+    }
+
+    /// This window has drawn the question being asked.
+    pub(super) fn saw_question(&self) {
+        let mut seen = self.question_seen.borrow_mut();
+        if !seen.contains(&self.views.current) {
+            seen.push(self.views.current);
+        }
+    }
+
+    /// Whether this window's key or click may answer the question: one asked again only
+    /// once this window has drawn it, so a key sent before it was shown, such as the second
+    /// n of one "nn", never answers a question its sender didn't see (Codex's batch 3
+    /// review, 1). A state window's answer names the question it answers, so it needs none.
+    pub(super) fn may_answer_here(&self) -> bool {
+        (self.raised.as_ref())
+            .is_none_or(|r| !r.reasked || self.question_seen.borrow().contains(&self.views.current))
     }
 
     /// Answers the question with its button at `index`, as the window that asked it would:
@@ -96,6 +117,9 @@ impl App {
                     let confirm = self.asking.take().expect("asked above");
                     self.put_question(confirm);
                 }
+            }
+            if let Some(raised) = self.raised.as_mut() {
+                raised.reasked = true;
             }
             Err("The files changed since this was asked: asked again".into())
         } else {

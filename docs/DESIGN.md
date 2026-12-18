@@ -5411,8 +5411,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
   file the question was about in front of it for that moment, and a choice that throws work
   away asks again where that work changed since it was asked (Quit's Don't Save: the whole
-  set of unsaved files and their revisions). Once it's answered or changed every window is
-  told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  set of unsaved files and their revisions). A frame window's key or click answers a
+  question asked again only once that window has drawn it, so the second n of one "nn"
+  never answers a question its sender didn't see. Once it's answered or changed every
+  window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
   case of its name, never reused) to the document it acts on: the acting view's pane shows
   that document for that moment only, the command runs where the palette could run it, and
   the pane goes back; one sent at a revision the document has moved past is refused, so a

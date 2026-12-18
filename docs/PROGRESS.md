@@ -5210,3 +5210,10 @@ Each finding was shown by a test that failed first, then fixed.
 - A busy pane tab's Stop question carried the tab's place in the dock. If a tab before it ended while the question was up, Stop stopped the session that had moved into that place. This is in 0.38. The answer now carries the session's `local_id` and finds it when answered. If that session has gone, Stop does nothing.
 - Test: `stop_stops_the_session_it_asked_about` asks about B among A–D, ends A, then answers (red: C was stopped). It then asks about D, lets D end first, and answers: nothing else stops.
 - Next: 3.1, a frame answer to a question asked again before that window has seen it.
+
+## 2026-12-18 · A frame answer waits for the question asked again to be shown (Codex's batch 3 review, 1)
+
+- A stale Don't Save asks again under a new id. A state window's answer names its question, but a frame window's keys acted on whatever question was current when each was handled. So one input of "nn" after another writer changed the file meant the first n asked again, and the second threw the newer edit away before any frame showed the new question. Two queued key messages did the same.
+- Now a question asked again carries `reasked`, and the app records which windows have drawn the current question. A frame window's key or click picks an answer to a re-asked question only once that window has drawn it. Esc and moving between buttons still work. A first question is answered as before, so typing ahead of its first frame still works.
+- Test: `a_frame_answer_waits_until_the_question_asked_again_is_shown` (red: "nn" closed a.txt and lost the edit). DESIGN's paragraph on the workspace question says so.
+- Next: 3.3, Quit's discard scoped to what it asked about.

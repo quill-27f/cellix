@@ -1845,6 +1845,8 @@ pub struct App {
     /// Who asked the question in `asking`, under what id, and of which file: a state window
     /// answers that question alone, as the window that asked it would.
     raised: Option<answers::Raised>,
+    /// The windows that have drawn the question in `asking` since it was asked.
+    question_seen: RefCell<Vec<view::ViewId>>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2236,6 +2238,7 @@ impl App {
             views: view::Views::default(),
             asking: None,
             raised: None,
+            question_seen: RefCell::new(Vec::new()),
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -9927,7 +9930,7 @@ impl App {
             }
             _ => None,
         };
-        let picked = picked.filter(|i| *i < count);
+        let picked = picked.filter(|i| *i < count && self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
@@ -22151,7 +22154,8 @@ impl App {
         let at = (x, fine + raise);
         let on = spots
             .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at));
+            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
+            .filter(|_| self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = on
             && let Err(why) = self.answer(index)
@@ -25979,6 +25983,7 @@ impl App {
             grid.caret = None;
             grid.cursor = None;
             self.draw_confirm(grid, confirm);
+            self.saw_question();
         }
     }
 

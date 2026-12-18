@@ -807,6 +807,37 @@ fn quit_asks_again_when_another_file_changes_after_the_question() {
     assert_eq!(again.title, "Save changes to 2 files?");
 }
 
+/// A frame window sends "nn" in one input after another writer changed a.txt: the first n
+/// finds the question out of date and asks again, and the second waits until a frame has
+/// shown that window the new question, so a.txt keeps the edit it was never asked about.
+/// Then n answers it (Codex's batch 3 review, 1).
+#[test]
+fn a_frame_answer_waits_until_the_question_asked_again_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut frame = super::state_harness::FrameClient::attach(&mut core, (80, 24));
+    let mut a = Raw::attach(&mut core);
+    let (a_txt, _, _) = close_a_beside_b(&mut core, &mut a);
+    frame.settle(&mut core);
+    // Another window types in a.txt while the question stands.
+    core.app_mut().state_edit(a_txt, 0, 0, "z").unwrap();
+    frame.send(&mut core, cellix_wire::Input::Text("nn".into()));
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "nothing closed unseen");
+    assert_eq!(text_of(&core, a_txt), "zxone\n", "the later edit kept");
+    assert!(
+        text(&frame).contains("Save changes to a.txt?"),
+        "asked again: {}",
+        text(&frame)
+    );
+    // Shown now, the new question is answered.
+    frame.send(&mut core, cellix_wire::Input::Text("n".into()));
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed once asked and seen");
+}
+
+fn text(frame: &super::state_harness::FrameClient) -> String {
+    super::state_harness::text_of(frame.mirror.grid())
+}
+
 /// A command sent at one revision of its file is refused once another writer has changed
 /// it: an undo doesn't undo someone else's edit.
 #[test]
