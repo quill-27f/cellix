@@ -265,9 +265,17 @@ impl App {
         }
     }
     /// A press on the list Desktop's workspace draws: the agent on that row is looked at, its
-    /// pane in front or, for a helper, its screen in peek. Returns whether it was on the list.
+    /// pane in front or, for a helper, its screen in peek. Returns whether it was on the list:
+    /// the rows it draws, not the header over them or the bar at the foot under them, whose
+    /// branch took no press while the list took every one in its columns (Codex's review of
+    /// batch 3, 9).
     pub(super) fn press_own_rail(&mut self, mouse: MouseEvent) -> bool {
-        if !self.own_rail() || self.overlay_is_open() || mouse.x >= self.agents_rail() {
+        let rows = 1..=self.own_rail_room() as u16;
+        if !self.own_rail()
+            || self.overlay_is_open()
+            || mouse.x >= self.agents_rail()
+            || !rows.contains(&mouse.y)
+        {
             return false;
         }
         let rows = self.own_rail_rows();
@@ -280,8 +288,7 @@ impl App {
                 let most = rows.len().saturating_sub(self.own_rail_room());
                 self.rail_top = (top + 3).min(most);
             }
-            // Only on a row it drew: the bar at the foot is under the list, not one of it.
-            MouseKind::Left if (1..=self.own_rail_room() as u16).contains(&mouse.y) => {
+            MouseKind::Left => {
                 if let Some((row, _)) = rows.get(top + usize::from(mouse.y - 1)) {
                     let id = row.session.clone();
                     self.look_at_agent(&id);

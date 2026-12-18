@@ -97,10 +97,10 @@ if [ "$slots" -eq 1 ]; then
   # whatever their pids; it holds its guard's start time, so a pid reused by a later
   # process can't keep a dead guard's place at the head of the queue.
   # Written whole under a name the scan skips, then renamed into place, so no other guard
-  # ever reads it half made (Codex's batch 2 review, 12). LC_ALL keeps ps's date the same
-  # for every guard reading it.
+  # ever reads it half made (Codex's batch 2 review, 12). TZ and LC_ALL keep ps's date the
+  # same for every guard reading it, whatever its own zone (batch 3 review, 12).
   ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$(printf '%07d' $$)
-  publish() { LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
+  publish() { TZ=UTC LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
   publish
 fi
 trap 'rm -f ${ticket:+"$ticket"}' EXIT
@@ -116,7 +116,7 @@ tickets() {
       if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
       continue
     fi
-    if [ "$(LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
+    if [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
       echo "$t"
     else
       rm -f "$t"
@@ -190,9 +190,32 @@ admit() {
     [ "${level:-1}" -lt 4 ] || reason="critical memory pressure"
     # Low on disk, first let go of this worktree's own incremental sessions that no build
     # has touched for 6 hours (they held 92 GB across worktrees on 2026-12-18), once a job.
-    if [ -z "${pruned:-}" ] && [ "${disk:-0}" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
-      pruned=$(find "$top/target" -maxdepth 6 -type d -path '*/incremental/*/s-*' -mmin +360 \
-        -prune -print 2>/dev/null | while read -r d; do rm -rf "$d" && echo x; done | wc -l | tr -d ' ')
+    # Only the sessions directly under a profile's incremental folder, removed by find itself,
+    # so no name is ever split or read back through the shell (Codex's batch 3 review, 6), and
+    # nothing at all when the disk can't be read.
+    case $disk in ''|*[!0-9]*) pruned=skipped ;; esac
+    if [ -z "${pruned:-}" ] && [ "$disk" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
+      pruned=0
+      # Cargo's own profiles only (a target triple or air's folder may sit between), no link
+      # anywhere on the way, and the root must resolve inside this worktree's target
+      # (Codex's batch 4 review, 4). Each removal that succeeds prints one x, so a name
+      # with a newline counts once and a failed removal not at all.
+      target=$(cd "$top/target" 2>/dev/null && pwd -P)
+      for root in "$top"/target/debug/incremental "$top"/target/release/incremental \
+        "$top"/target/*/debug/incremental "$top"/target/*/release/incremental; do
+        [ -n "$target" ] && [ -d "$root" ] || continue
+        linked=""
+        d=$root
+        while [ "$d" != "$top" ]; do [ -L "$d" ] && linked=1; d=$(dirname "$d"); done
+        [ -z "$linked" ] || continue
+        case $(cd "$root" && pwd -P) in "$target"/*) ;; *) continue ;; esac
+        # Cargo leaves .cargo-lock in every profile folder it builds into; a folder that only
+        # looks like one isn't pruned.
+        [ -e "$(dirname "$root")/.cargo-lock" ] || continue
+        n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +360 \
+          -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
+        pruned=$((pruned + n))
+      done
       printf '%s\t%s\t%s\tpruned %s stale incremental sessions at %s GB free\n' "$(date '+%F %T')" \
         "${label:-$1}" "$(pwd -P | sed 's|.*/||')" "$pruned" "${disk:-?}" >> "$log"
       disk=$(disk_gb)

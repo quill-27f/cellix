@@ -5556,6 +5556,8 @@ impl App {
                 paint.lift(cellix_render::units(SIDEBAR_RAISE));
             }
         }
+        // Its controls with it: Desktop lights the branch's picker over its region.
+        grid.lift_regions(from, on_it, cellix_render::units(SIDEBAR_RAISE));
     }
 
     /// A press or the pointer on the row of air under the views is on the heading under it,
@@ -24548,8 +24550,15 @@ impl App {
                     let header = (name.as_str(), self.branch.as_deref(), new_keys.as_deref());
                     let measure = &*self.view.measure;
                     let (tree, below) = self.timeline.split(area);
-                    self.explorer
-                        .draw(grid, tree, header, measure, self.view.hover, theme);
+                    let desktop = self.view.desktop;
+                    self.explorer.draw(
+                        grid,
+                        tree,
+                        header,
+                        (measure, desktop),
+                        self.view.hover,
+                        theme,
+                    );
                     if let Some(below) = below {
                         self.draw_timeline(grid, below);
                     }
@@ -37056,6 +37065,205 @@ chmod +x terminal-browser"#,
                 fine_y: y,
                 mods: Mods::default(),
             }));
+        }
+    }
+
+    /// To-do 122: the Explorer's header with a long folder's name and a branch. By the cells,
+    /// the name took the row, the branch showed its first letter with no "…", and its chip,
+    /// the whole name's width, ran past the sidebar into the editor. Now everything on the
+    /// header row stays inside the sidebar, the name gives way first, the branch keeps its
+    /// letters or ends in "…", and its chip is as wide as the words it holds, at every width,
+    /// painted and on cells.
+    #[test]
+    fn the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch() {
+        for cells in [false, true] {
+            for branch in ["mainline", "feature/harvest-planning-by-orchard-block"] {
+                for width in [20u16, 26, 34, 48, 70] {
+                    explorer_header_fits(cells, branch, width);
+                }
+            }
+        }
+    }
+
+    fn explorer_header_fits(cells: bool, branch: &str, width: u16) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("MusicAIPDomainIntelligenceDocs");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "notes\n").unwrap();
+        let mut app = App::new(root, (160, 30));
+        if !cells {
+            app.set_measure(Rc::new(
+                cellix_render::FontMeasure::new(16, 50).with_type_row(36),
+            ));
+        }
+        app.set_branch(branch);
+        app.set_sidebar_width(width);
+        let grid = screen(&app);
+        let area = app.sidebar_area().expect("the sidebar shows");
+        let y = area.y;
+        let unit = cellix_render::UNIT as f32;
+        let measure = app.view.measure.clone();
+        let right = f32::from(area.right());
+        let said = format!("cells {cells}, {branch}, {width} columns");
+        let on_row = |at: i32| (at as f32 / unit).round() as u16 == y;
+        let mut texts = Vec::new();
+        let mut panels = Vec::new();
+        for paint in &grid.paint {
+            match paint {
+                Paint::Text {
+                    x,
+                    y: at,
+                    text,
+                    font,
+                    ..
+                } if on_row(*at) => {
+                    let end = *x as f32 / unit + measure.width(text, *font);
+                    assert!(
+                        end <= right - 0.5,
+                        "{said}: {text:?} ends at {end}, past {right}"
+                    );
+                    texts.push((text.clone(), *font, *x as f32 / unit, *at));
+                }
+                Paint::Panel { bounds, .. }
+                    if on_row(bounds.y) && bounds.h < cellix_render::UNIT =>
+                {
+                    panels.push(*bounds);
+                }
+                _ => {}
+            }
+        }
+        // At rest the picker has no fill: a fill read as a chosen row.
+        assert!(panels.is_empty(), "{said}: filled at rest: {panels:?}");
+        let title = texts
+            .iter()
+            .find(|(_, font, _, _)| font.bold)
+            .unwrap_or_else(|| panic!("{said}: no title in {texts:?}"));
+        assert!(title.0.starts_with("MUSI"), "{said}: {:?}", title.0);
+        let shown = texts.iter().find(|(_, font, _, _)| !font.bold);
+        // The heading's words stand on one baseline, as drawn: the name's capitals and the
+        // branch's first letters, which have no tails, end on the same row of pixels.
+        if let (Some(shown), false) = (shown, cells) {
+            use cellix_render::{Rasterizer, SoftwareRasterizer};
+            let (wide, tall) = (16usize, 50usize);
+            let mut raster = SoftwareRasterizer::new(wide, tall)
+                .unwrap()
+                .with_type_row(36);
+            // The heading is raised into the row over it: picture both.
+            let rows: Vec<_> = [y - 1, y]
+                .iter()
+                .map(|row| raster.row(&grid, *row))
+                .collect();
+            let ground = app.view.theme.on_frame().sidebar.bg;
+            let foot = |from: f32, to: f32| {
+                let (from, to) = ((from * wide as f32) as usize, (to * wide as f32) as usize);
+                let mut last = None;
+                for (r, image) in rows.iter().enumerate() {
+                    for line in 0..image.height {
+                        let inked = (from..to.min(image.width)).any(|x| {
+                            let i = (line * image.width + x) * 3;
+                            let Rgb(gr, gg, gb) = ground;
+                            let px = (image.rgb[i], image.rgb[i + 1], image.rgb[i + 2]);
+                            px.0.abs_diff(gr)
+                                .max(px.1.abs_diff(gg))
+                                .max(px.2.abs_diff(gb))
+                                > 60
+                        });
+                        if inked {
+                            last = Some(r * tall + line);
+                        }
+                    }
+                }
+                last
+            };
+            let name_foot = foot(title.2, title.2 + 3.0);
+            let branch_foot = foot(shown.2, shown.2 + 1.5);
+            assert!(name_foot.is_some(), "{said}: no ink under the name");
+            assert_eq!(
+                name_foot, branch_foot,
+                "{said}: the heading's words stand on one line"
+            );
+        }
+        let picker = grid.regions().iter().find(|r| {
+            r.kind == cellix_render::RegionKind::StatusItem
+                && r.label.as_deref() == Some(crate::explorer::BRANCH_LABEL)
+        });
+        if width >= 26 {
+            let (text, font, x, _) = shown.unwrap_or_else(|| panic!("{said}: no branch shown"));
+            assert!(
+                text == branch || (text.contains('…') && text.chars().count() >= 3),
+                "{said}: the branch reads {text:?}"
+            );
+            if text != branch {
+                // Cut in its middle: its end, what tells branches apart, stays.
+                let tail: String = branch.chars().rev().take(2).collect();
+                let shown_tail: String = text.chars().rev().take(2).collect();
+                assert_eq!(
+                    shown_tail, tail,
+                    "{said}: the branch keeps its end: {text:?}"
+                );
+            }
+            if text != branch {
+                assert!(
+                    title.0.ends_with('…'),
+                    "{said}: the name gives way first: {:?}",
+                    title.0
+                );
+            }
+            // The picker's region is its chip: air and the branch's mark before the words, the
+            // chevron's room after them.
+            let chip = picker
+                .unwrap_or_else(|| panic!("{said}: no picker region"))
+                .bounds;
+            let (from, to) = (chip.x as f32 / unit, (chip.x + chip.w) as f32 / unit);
+            // Its region stands where its words do, raised with the heading: Desktop lights it.
+            let words_middle = title.3 as f32 / unit + 0.5;
+            let chip_middle = (chip.y as f32 + chip.h as f32 / 2.0) / unit;
+            assert!(
+                (words_middle - chip_middle).abs() < 0.05,
+                "{said}: the chip's middle {chip_middle}, the words' {words_middle}"
+            );
+            assert!(
+                to <= right - 0.5,
+                "{said}: the chip ends at {to}, past {right}"
+            );
+            let words = measure.width(text, *font);
+            assert!((x - from - 2.55).abs() < 0.05, "{said}: {from} before {x}");
+            if text == branch {
+                assert!(
+                    (to - (x + words) - (0.5 + 0.9 + 0.8)).abs() < 0.05,
+                    "{said}: the chip ends {} after the words",
+                    to - (x + words)
+                );
+            } else {
+                // Cut, it runs to the header's end, a column in from the sidebar's.
+                assert!(
+                    (to - (right - 1.0)).abs() < 0.05,
+                    "{said}: the chip ends at {to}"
+                );
+                assert!(
+                    x + words <= to - 2.0,
+                    "{said}: the words reach {}",
+                    x + words
+                );
+            }
+            if cells {
+                let row: String = (area.x..area.right())
+                    .map(|c| grid.cell(c, y).symbol.as_str().to_string())
+                    .collect();
+                assert!(row.contains(text.as_str()), "{said}: {row:?}");
+            }
+        }
+        if width >= 34 {
+            // The name gives way only to eight letters before the branch does.
+            let letters = title.0.trim_end_matches('…').chars().count();
+            assert!(letters >= 8, "{said}: the name reads {:?}", title.0);
+        }
+        if width >= 70 {
+            assert_eq!(
+                shown.map(|s| s.0.as_str()),
+                Some(branch),
+                "{said}: room for it whole"
+            );
         }
     }
 

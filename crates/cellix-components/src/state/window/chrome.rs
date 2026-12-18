@@ -5,7 +5,8 @@
 use cellix_render::{Bounds, Grid, Rect, RegionKind, region};
 use cellix_wire::state::ObjectId;
 
-use super::{Hit, STATUS, TAB, TAB_ACTIVE};
+use super::Hit;
+use crate::look::Look;
 use crate::state::replica::Replica;
 
 #[derive(Debug, Default)]
@@ -47,6 +48,7 @@ impl Chrome {
     /// Draws the tab row in `area`, `active` in front, and says where presses land.
     pub fn draw_tabs(
         &self,
+        look: Look,
         replica: &Replica,
         active: Option<ObjectId>,
         area: Rect,
@@ -59,7 +61,11 @@ impl Chrome {
             let Some(tab) = replica.shell.tabs.iter().find(|t| t.id == *id) else {
                 continue;
             };
-            let s = if Some(*id) == active { TAB_ACTIVE } else { TAB };
+            let s = if Some(*id) == active {
+                look.theme.tab_active
+            } else {
+                look.theme.tab
+            };
             let from = grid.paint.len();
             let start = x;
             x = grid.put_str(x, y, " ", s, w);
@@ -91,16 +97,16 @@ impl Chrome {
             }
         }
         for gap in x..w {
-            grid.put_str(gap, y, " ", TAB, w);
+            grid.put_str(gap, y, " ", look.theme.tab, w);
         }
     }
 
     /// Draws the status row in `area`: `text` from its left.
-    pub fn draw_status(&self, text: &str, area: Rect, grid: &mut Grid) {
-        let w = area.x + area.w;
+    pub fn draw_status(&self, look: Look, text: &str, area: Rect, grid: &mut Grid) {
+        let (w, status) = (area.x + area.w, look.theme.status);
         for x in area.x..w {
-            grid.put_str(x, area.y, " ", STATUS, w);
+            grid.put_str(x, area.y, " ", status, w);
         }
-        grid.put_str(area.x, area.y, text, STATUS, w);
+        grid.put_str(area.x, area.y, text, status, w);
     }
 }

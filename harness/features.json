@@ -14316,25 +14316,29 @@
     "milestone": 17,
     "title": "A terminal window on the state route draws in the real presentation loop, takes typing and a resize, and after cellix server restart reconnects on the state route with its notice gone and takes typing again",
     "test": "pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart",
-    "passes": true  },
+    "passes": true
+  },
   {
     "id": "state-wheel-scrolls-window",
     "milestone": 17,
     "title": "The wheel over a terminal window drawn from the workspace's data scrolls that window's own pane, which asks for the lines it now shows, rather than going to the server's view",
     "test": "the_wheel_scrolls_a_state_window_itself",
-    "passes": true  },
+    "passes": true
+  },
   {
     "id": "state-workspace-bar-row",
     "milestone": 17,
     "title": "A narrow window whose workspace bar has a row of its own keeps the window's size and the bar's row over a workspace drawn from data",
     "test": "a_state_workspace_leaves_the_bar_its_own_row",
-    "passes": true  },
+    "passes": true
+  },
   {
     "id": "state-unreadable-repaired-once",
     "milestone": 17,
     "title": "A snapshot holding something the window can't read is asked for again and the window stays on the state route if the repair reads; two unreadable in a row send it back to frames",
     "test": "one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames",
-    "passes": true  },
+    "passes": true
+  },
   {
     "id": "state-copy-waits-for-lines",
     "milestone": 17,
@@ -14396,6 +14400,27 @@
     "milestone": 17,
     "title": "A folder deleted, made again and opened again before the window heard it went: the late Gone is about the folder that went, the window and the server agree on what is open, and the new folder opens by its new id",
     "test": "a_late_gone_never_closes_a_folder_opened_again",
+    "passes": true
+  },
+  {
+    "id": "state-window-look",
+    "milestone": 17,
+    "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
+    "test": "the_chrome_is_drawn_in_the_window_s_theme",
+    "passes": true
+  },
+  {
+    "id": "explorer-header-fits",
+    "milestone": 17,
+    "title": "The Explorer's heading stays inside the sidebar: the folder's name gives way first, the branch's picker fits its words on the name's baseline (to-do 122)",
+    "test": "the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch",
+    "passes": true
+  },
+  {
+    "id": "eval-rescore-own-model",
+    "milestone": 17,
+    "title": "The harness eval rescores each record from its own model's run, not Sonnet's (Codex's review of batch 3, 11)",
+    "test": "the_eval_rescores_each_run_from_its_own_folder",
     "passes": true
   }
 ]

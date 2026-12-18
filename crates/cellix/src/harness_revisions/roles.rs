@@ -488,6 +488,26 @@ mod tests {
         }
     }
 
+    /// The eval's bookkeeping (`harness/eval/test_run.py`): a run is rescored from the project
+    /// its own model's run left, never Sonnet's for an Opus record (Codex's review of batch 3,
+    /// 11).
+    #[test]
+    fn the_eval_rescores_each_run_from_its_own_folder() {
+        let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../harness/eval/test_run.py");
+        let out = std::process::Command::new("python3")
+            .arg("-I")
+            .arg("-B")
+            .arg(&test)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// An independent review's lead and reviewer, each with its own stages and the agent its
     /// provider names; a single lead's one file. Neither holds a task. Each says how work
     /// reaches it and the one command that reports it done, and the lead isn't told to hand

@@ -13,7 +13,7 @@ mod prediction;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Rect, Rgb, Style};
+use cellix_render::{Grid, Measure, Rect, Rgb, Style};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
@@ -22,12 +22,11 @@ pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 
 use super::replica::{Applied, Doc, Replica};
+use crate::look::Look;
+use crate::theme::Theme;
 
 pub(crate) const TEXT: Style = style(Rgb(212, 212, 212), Rgb(30, 30, 30));
 pub(crate) const GUTTER: Style = style(Rgb(110, 118, 129), Rgb(30, 30, 30));
-pub(crate) const TAB: Style = style(Rgb(150, 150, 150), Rgb(45, 45, 45));
-pub(crate) const TAB_ACTIVE: Style = style(Rgb(255, 255, 255), Rgb(30, 30, 30));
-pub(crate) const STATUS: Style = style(Rgb(204, 204, 204), Rgb(24, 24, 24));
 pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
 pub(crate) const MISSING: Style = style(Rgb(90, 90, 90), Rgb(30, 30, 30));
 
@@ -91,6 +90,8 @@ pub struct Window {
     hits: Vec<(Rect, Hit)>,
     /// A word for the person on the status row, as a refused action's reason.
     pub said: Option<String>,
+    /// The person's theme, which the client sets from its own appearance.
+    pub theme: Theme,
     /// A copy waiting for lines of its selection that aren't held yet.
     copying: Option<Copying>,
 }
@@ -123,6 +124,7 @@ impl Window {
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
+            theme: Theme::default(),
             copying: None,
         };
         window.lay_out();
@@ -293,15 +295,20 @@ impl Window {
         }
     }
 
-    /// Draws the window into `grid`, at the window's size, and keeps where presses land.
-    pub fn draw(&mut self, replica: &Replica, grid: &mut Grid) {
+    /// Draws the window into `grid`, at the window's size, in its theme and with the client's
+    /// `measure`, and keeps where presses land.
+    pub fn draw(&mut self, replica: &Replica, grid: &mut Grid, measure: &dyn Measure) {
+        let theme = self.theme;
+        let look = Look {
+            theme: &theme,
+            measure,
+        };
         let (w, h) = self.size;
         *grid = Grid::new(w, h, TEXT);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
-        self.chrome
-            .draw_tabs(replica, active, layout.tabs, grid, &mut self.hits);
+        (self.chrome).draw_tabs(look, replica, active, layout.tabs, grid, &mut self.hits);
         for (i, area) in layout.panes.iter().enumerate() {
             let Some(id) = self.panes[i].doc else {
                 self.panes[i].set_area(*area);
@@ -335,7 +342,7 @@ impl Window {
             text.push_str("  ");
             text.push_str(said);
         }
-        self.chrome.draw_status(&text, layout.status, grid);
+        self.chrome.draw_status(look, &text, layout.status, grid);
     }
 
     /// What a press at a cell acts on, as the last draw laid it out.
@@ -350,8 +357,13 @@ impl Window {
         })
     }
 
-    /// Takes the person's input.
-    pub fn input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+    /// Takes the person's input, placed with the client's `measure`, as the window was drawn.
+    pub fn input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        _measure: &dyn Measure,
+    ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
         let mut out = match input {

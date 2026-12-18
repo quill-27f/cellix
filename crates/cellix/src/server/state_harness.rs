@@ -4,7 +4,7 @@
 
 use super::*;
 pub(crate) use cellix_components::state::{Client, Out, Problem};
-use cellix_render::{RegionKind, region};
+use cellix_render::{CellMeasure, RegionKind, region};
 pub(crate) use cellix_wire::{ClientConn, Input, Key, Mods, MouseKind};
 use cellix_wire::{Display, Pipe};
 
@@ -144,13 +144,13 @@ impl StateClient {
                 other => self.said.push(other),
             }
         }
-        self.state.draw(&mut self.grid);
+        self.state.draw(&mut self.grid, &CellMeasure);
     }
 
     pub(crate) fn input(&mut self, input: Input) {
-        let out = self.state.input(&input);
+        let out = self.state.input(&input, &CellMeasure);
         self.out(out);
-        self.state.draw(&mut self.grid);
+        self.state.draw(&mut self.grid, &CellMeasure);
     }
 
     pub(crate) fn key(&mut self, key: Key, ctrl: bool) {
