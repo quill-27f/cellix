@@ -21724,7 +21724,7 @@ impl App {
                 self.open_editor_menu(x, y, linked);
             }
             MouseKind::Left if in_sidebar && self.click_timeline(x, y) => {}
-            MouseKind::Left if in_sidebar && self.on_explorer_header(y) => {
+            MouseKind::Left if in_sidebar && self.on_explorer_header(mouse.fine_x, y) => {
                 self.run(Command::SwitchBranch);
             }
             MouseKind::Left if in_sidebar => self.click_explorer(y, mouse.mods),
@@ -21959,10 +21959,29 @@ impl App {
         count
     }
 
-    fn on_explorer_header(&self, y: u16) -> bool {
-        self.view.sidebar_view == SidebarView::Explorer
-            && self.branch.is_some()
-            && self.sidebar_area().is_some_and(|a| y == a.y)
+    /// Whether a press at (`x`, `y`) is on the Explorer's branch picker, as it's drawn: a press
+    /// beside it, or on a heading too narrow to show it, opened Switch Branch (Codex's review
+    /// of to-do 122).
+    fn on_explorer_header(&self, x: f32, y: u16) -> bool {
+        if self.view.sidebar_view != SidebarView::Explorer {
+            return false;
+        }
+        let Some(area) = self.sidebar_area().filter(|a| y == a.y) else {
+            return false;
+        };
+        let (tree, _) = self.timeline.split(area);
+        let name = self
+            .workspace
+            .root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let header = crate::explorer::header_layout(
+            tree,
+            &name.unwrap_or_default(),
+            self.branch.as_deref(),
+            &*self.view.measure,
+        );
+        header.on_branch(x)
     }
 
     fn overlay_mouse(&mut self, mouse: MouseEvent) {
@@ -37040,6 +37059,7 @@ chmod +x terminal-browser"#,
     fn the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch() {
         for cells in [false, true] {
             for branch in ["mainline", "feature/harvest-planning-by-orchard-block"] {
+                // 20 is a compact window's drawer: a sidebar beside a file is 26 at least.
                 for width in [20u16, 26, 34, 48, 70] {
                     explorer_header_fits(cells, branch, width);
                 }
@@ -37052,16 +37072,22 @@ chmod +x terminal-browser"#,
         let root = dir.path().join("MusicAIPDomainIntelligenceDocs");
         fs::create_dir(&root).unwrap();
         fs::write(root.join("notes.txt"), "notes\n").unwrap();
-        let mut app = App::new(root, (160, 30));
+        let drawer = width < SIDEBAR_MIN_WIDTH;
+        let mut app = App::new(root, (if drawer { width } else { 160 }, 30));
         if !cells {
             app.set_measure(Rc::new(
                 cellix_render::FontMeasure::new(16, 50).with_type_row(36),
             ));
         }
         app.set_branch(branch);
-        app.set_sidebar_width(width);
+        if drawer {
+            app.view.drawer = true;
+        } else {
+            app.set_sidebar_width(width);
+        }
         let grid = screen(&app);
         let area = app.sidebar_area().expect("the sidebar shows");
+        assert_eq!(area.w, width, "the heading is as wide as asked");
         let y = area.y;
         let unit = cellix_render::UNIT as f32;
         let measure = app.view.measure.clone();
@@ -37226,6 +37252,35 @@ chmod +x terminal-browser"#,
                 Some(branch),
                 "{said}: room for it whole"
             );
+        }
+        // A press opens Switch Branch on the picker as drawn, and not beside it on the name.
+        let press = |app: &mut App, x: f32| {
+            for kind in [MouseKind::Left, MouseKind::Up] {
+                app.handle(Event::Mouse(MouseEvent {
+                    kind,
+                    x: x as u16,
+                    y,
+                    fine_x: x,
+                    fine_y: f32::from(y) + 0.5,
+                    mods: Mods::default(),
+                }));
+            }
+            let opened = matches!(app.view.overlay, Overlay::Palette(_));
+            app.view.overlay = Overlay::None;
+            opened
+        };
+        let chip =
+            picker.map(|region| (region.bounds.x as f32 + region.bounds.w as f32 / 2.0) / unit);
+        assert!(
+            !press(&mut app, title.2 + 0.5),
+            "{said}: a press on the name"
+        );
+        match chip {
+            Some(middle) => assert!(press(&mut app, middle), "{said}: a press on the picker"),
+            None => {
+                let end = f32::from(area.right()) - 1.5;
+                assert!(!press(&mut app, end), "{said}: no picker, nothing to press");
+            }
         }
     }
 
