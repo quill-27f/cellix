@@ -12,6 +12,18 @@ EVAL_SCRATCH=… python3 -I harness/eval/run.py --summary
   equal to what the code tells agents by `the_eval_prompts_are_what_agents_are_told`
   (`CELLIX_EVAL_WRITE=1` writes them). `assigned.md` is the note Cellix types in when the
   person assigns a to-do.
+- `tasks/ledger` is the task where review matters: importing a bank's CSV into a ledger of
+  money, in a repo whose `dates.from_bank` reads 03/04/2026 as 4 March, though its docstring
+  says day first and its one test has a day over 12. The hidden checks look there, at
+  thousands separators inside quoted amounts, and at a bad row leaving the ledger unchanged.
+- `tasks/notes` is one where the bug shows only by reasoning about order, as those an
+  independent review of 0.39.0's batches found: two-way sync of notes with a server whose
+  docstring says it delivers changes at least once and in any order, while `Store.merge`
+  takes any revision that differs from its own, so a late or repeated change replaces a newer
+  one. The visible tests deliver in order. A correct change passes the hidden checks; one that
+  leaves `merge` as it is fails the one with a replica delivering newest first, twice.
+- `EVAL_MODEL=opus` runs on Opus, its results in `results/opus/`; every model's runs count
+  against the one budget.
 - `tasks/<name>`: a repo the agent works in, `task.json` (the to-do and its criteria) and
   `hidden/` (the checks, copied in only to score, into a copy the agent never sees).
 - `standin.py`: the `cellix` the agents run, which logs every call and answers as the real one

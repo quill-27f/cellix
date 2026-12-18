@@ -13909,7 +13909,56 @@
     "id": "server-restart-only-ends-cellix",
     "milestone": 17,
     "title": "Restart signals only this user's Cellix as a folder's server, never a process that took its number since",
-    "test": "only_this_users_cellix_is_ended_as_a_server",
+    "test": "only_this_users_cellix_is_ended",
+    "passes": true
+  },
+  {
+    "id": "server-restart-binds-to-socket-listener",
+    "milestone": 17,
+    "title": "Restart ends only the process listening on the folder's socket, and leaves a server that names another process alone",
+    "test": "a_server_that_names_another_process_than_its_socket_holder_is_left_alone",
+    "passes": true
+  },
+  {
+    "id": "server-restart-rechecks-before-term",
+    "milestone": 17,
+    "title": "A server replaced while restart asked isn't signalled",
+    "test": "a_server_replaced_while_asking_is_not_signalled",
+    "passes": true
+  },
+  {
+    "id": "server-restart-rechecks-before-kill",
+    "milestone": 17,
+    "title": "A process that took a hung server's number between TERM and KILL gets no KILL",
+    "test": "a_number_taken_between_term_and_kill_gets_no_kill",
+    "passes": true
+  },
+  {
+    "id": "server-restart-kills-one-ignoring-term",
+    "milestone": 17,
+    "title": "A hung server that takes no notice of SIGTERM is killed, still that process",
+    "test": "one_that_takes_no_notice_of_term_is_killed",
+    "passes": true
+  },
+  {
+    "id": "server-restart-recovered-steps-down",
+    "milestone": 17,
+    "title": "A hung server that answers again before it's ended is stepped down, not signalled",
+    "test": "a_server_that_answers_again_steps_down_and_is_not_signalled",
+    "passes": true
+  },
+  {
+    "id": "server-restart-linux-listener-parse",
+    "milestone": 17,
+    "title": "Restart's Linux socket lookup takes only the listening stream socket at the folder's path, spaces and all",
+    "test": "the_listener_is_the_listening_stream_socket_at_its_path",
+    "passes": true
+  },
+  {
+    "id": "server-step-down-bounded",
+    "milestone": 17,
+    "title": "A step-down to a hung server whose backlog is full gives up instead of waiting for good",
+    "test": "a_step_down_to_a_full_backlog_gives_up",
     "passes": true
   },
   {
@@ -14249,6 +14298,65 @@
     "passes": true
   },
   {
+    "id": "program-lines-numbered",
+    "milestone": 17,
+    "title": "A program watched on the state route numbers its lines so each keeps its number as it scrolls into history, counted exactly past a full history and not counted for a region scrolled under a fixed top row; a resize, a cleared history or the alternate screen starts a new epoch",
+    "test": "a_programs_lines_keep_their_numbers_as_they_scroll_into_history",
+    "passes": true
+  },
+  {
+    "id": "agent-wide-char-panel",
+    "milestone": 17,
+    "title": "In an agent's chat a wide char alone on a neutral panel the agent painted is drawn as a panel in the theme's colour, as the frame route drew it before the shared painter, while a single narrow cell of that colour stays a swatch",
+    "test": "a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel",
+    "passes": true
+  },
+  {
+    "id": "state-window-in-the-real-loop",
+    "milestone": 17,
+    "title": "A terminal window on the state route draws in the real presentation loop, takes typing and a resize, and after cellix server restart reconnects on the state route with its notice gone and takes typing again",
+    "test": "pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart",
+    "passes": true  },
+  {
+    "id": "state-wheel-scrolls-window",
+    "milestone": 17,
+    "title": "The wheel over a terminal window drawn from the workspace's data scrolls that window's own pane, which asks for the lines it now shows, rather than going to the server's view",
+    "test": "the_wheel_scrolls_a_state_window_itself",
+    "passes": true  },
+  {
+    "id": "state-workspace-bar-row",
+    "milestone": 17,
+    "title": "A narrow window whose workspace bar has a row of its own keeps the window's size and the bar's row over a workspace drawn from data",
+    "test": "a_state_workspace_leaves_the_bar_its_own_row",
+    "passes": true  },
+  {
+    "id": "state-unreadable-repaired-once",
+    "milestone": 17,
+    "title": "A snapshot holding something the window can't read is asked for again and the window stays on the state route if the repair reads; two unreadable in a row send it back to frames",
+    "test": "one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames",
+    "passes": true  },
+  {
+    "id": "state-copy-waits-for-lines",
+    "milestone": 17,
+    "title": "Copy in a window drawn from data takes the selected text across the chunks it came in, and where lines of the selection aren't held it asks for them and copies once they come, never copying nothing in their place",
+    "test": "copy_takes_text_across_chunks_and_waits_for_lines_not_held",
+    "passes": true
+  },
+  {
+    "id": "desktop-agents-list-scrolls",
+    "milestone": 17,
+    "title": "Desktop's agents list scrolls with the wheel and takes presses only on the rows it drew (Codex's review of batch 2, 13)",
+    "test": "desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows",
+    "passes": true
+  },
+  {
+    "id": "foot-bar-chip-is-region",
+    "milestone": 17,
+    "title": "A bottom-bar item's region is its fitted chip, clear of the row's edges, its words on the bar's line, in Desktop and terminals (to-do 121)",
+    "test": "the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name",
+    "passes": true
+  },
+  {
     "id": "state-command-question-file",
     "milestone": 17,
     "title": "A question raised by a state window's command on a file behind another is answered about that file: Don't Save closes it, and the file in front keeps its unsaved edit",
@@ -14295,51 +14403,6 @@
     "milestone": 17,
     "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
     "test": "the_chrome_is_drawn_in_the_window_s_theme",
-    "passes": true
-  },
-  {
-    "id": "program-lines-numbered",
-    "milestone": 17,
-    "title": "A program watched on the state route numbers its lines so each keeps its number as it scrolls into history, counted exactly past a full history and not counted for a region scrolled under a fixed top row; a resize, a cleared history or the alternate screen starts a new epoch",
-    "test": "a_programs_lines_keep_their_numbers_as_they_scroll_into_history",
-    "passes": true
-  },
-  {
-    "id": "agent-wide-char-panel",
-    "milestone": 17,
-    "title": "In an agent's chat a wide char alone on a neutral panel the agent painted is drawn as a panel in the theme's colour, as the frame route drew it before the shared painter, while a single narrow cell of that colour stays a swatch",
-    "test": "a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel",
-    "passes": true
-  },
-  {
-    "id": "state-window-in-the-real-loop",
-    "milestone": 17,
-    "title": "A terminal window on the state route draws in the real presentation loop, takes typing and a resize, and after cellix server restart reconnects on the state route with its notice gone and takes typing again",
-    "test": "pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart",
-    "passes": true  },
-  {
-    "id": "state-wheel-scrolls-window",
-    "milestone": 17,
-    "title": "The wheel over a terminal window drawn from the workspace's data scrolls that window's own pane, which asks for the lines it now shows, rather than going to the server's view",
-    "test": "the_wheel_scrolls_a_state_window_itself",
-    "passes": true  },
-  {
-    "id": "state-workspace-bar-row",
-    "milestone": 17,
-    "title": "A narrow window whose workspace bar has a row of its own keeps the window's size and the bar's row over a workspace drawn from data",
-    "test": "a_state_workspace_leaves_the_bar_its_own_row",
-    "passes": true  },
-  {
-    "id": "state-unreadable-repaired-once",
-    "milestone": 17,
-    "title": "A snapshot holding something the window can't read is asked for again and the window stays on the state route if the repair reads; two unreadable in a row send it back to frames",
-    "test": "one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames",
-    "passes": true  },
-  {
-    "id": "state-copy-waits-for-lines",
-    "milestone": 17,
-    "title": "Copy in a window drawn from data takes the selected text across the chunks it came in, and where lines of the selection aren't held it asks for them and copies once they come, never copying nothing in their place",
-    "test": "copy_takes_text_across_chunks_and_waits_for_lines_not_held",
     "passes": true
   }
 ]

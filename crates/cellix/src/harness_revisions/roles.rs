@@ -133,13 +133,22 @@ impl Review {
                 self.independent.join(" ")
             );
         }
-        if self.reviewer {
-            return "The reviewer is there for work the person asks to have reviewed, and for \
-                a change you judge risky enough to want a second look (a security boundary, \
-                data that can't be got back); it isn't needed for every change.\n\n"
-                .into();
-        }
-        String::new()
+        // Recommended, not required: dropping the required review cost nothing on small tasks
+        // (#123's eval), but an independent review of a batch of 0.39.0 found 13 bugs its
+        // authors and tests missed, three able to lose work.
+        let who = if self.reviewer {
+            "the reviewer, which is there for that and for work the person asks to have \
+             reviewed"
+        } else {
+            "a subagent of your own reading the change fresh against the criteria"
+        };
+        format!(
+            "For a large or risky change (a protocol or file format others read, data or money \
+             that can be lost, many files at once), also have it read by someone who didn't \
+             write it before you call it done: {who}. A fresh read finds what its author and \
+             the tests both miss; on a small change it costs more than it finds, so it isn't \
+             needed for every change, and it's your call.\n\n"
+        )
     }
 }
 
@@ -519,6 +528,8 @@ mod tests {
             "Your own subagents are fine",
             "`cellix agent send NAME",
             "Check finished work once, against its criteria",
+            "For a large or risky change",
+            "have it read by someone who didn't write it",
             "isn't needed for every change",
             "To-dos are optional",
             "`cellix harness pin N abc123`",
@@ -575,6 +586,12 @@ mod tests {
         );
         assert!(files[0].1.contains("no other roles: you do its work"));
         assert!(!files[0].1.contains("reviewer"), "{}", files[0].1);
+        // A risky change is still read fresh, by a subagent of its own.
+        assert!(
+            files[0]
+                .1
+                .contains("a subagent of your own reading the change fresh")
+        );
     }
 
     /// Science asks for an independent review: the lead is told to send finished work to the

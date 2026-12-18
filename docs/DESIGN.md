@@ -1722,6 +1722,17 @@ goes, at the next key. Until 0.10.0 a message kept 64 columns and no more: shari
 what BibTeX said lost its end, the name of the file it couldn't open, to the cursor's place in
 a window of 140 columns.
 
+Each item on the bar, the branch, the count of problems, the zoom, the workspaces, Compass, the
+bell, Settings and Quit, has one chip, measured round what it holds, and its control region is
+that chip. Desktop lights a control under its own pointer over the region at once, so the server
+fills a hovered item's chip only for terminals, and fills it in Desktop only while what it opens
+shows. By the cells the branch's region was a column a letter and the row's full height: Desktop
+lit a box wider than the name down to the window's foot, over the chip (to-do 121, 17 December
+2026). The branch's chip keeps as much air after the name as before the mark's ink, and where there are
+pictures what follows it starts two columns after the chip, measured: by its letters the hints
+stood 85 px after "mainline" and 28 after a long branch. On cells it's a column a letter, as
+drawn.
+
 ## Row height
 
 `row_height` is `airy`, `comfortable` or `terminal`, chosen on Settings' Appearance page under
@@ -6575,8 +6586,14 @@ the person keeps every approval they had (plans, accepting outcomes, pinned mode
   someone who didn't write the change), its own subagents included; to check finished work once
   against its criteria. A contract that asks for an independent review (science, publication)
   has it once, on finished work, with at most two rounds of fixes before the lead tells the
-  person what's open: the stage's cap, kept. Otherwise a reviewer role is there for work the
-  person asks to have reviewed and changes the lead judges risky. No step lists, no boosters,
+  person what's open: the stage's cap, kept. Otherwise a fresh read is recommended, not
+  required, for a large or risky change (a protocol or file format others read, data or money
+  that can be lost, many files at once): by the reviewer role where there is one, which is also
+  there for work the person asks to have reviewed, or by a subagent of the lead's own. Dropping
+  the required review cost nothing on the eval's small tasks, but an independent review of a
+  batch of 0.39.0 found 13 bugs its authors and tests missed, three able to lose work (claude-1,
+  18 December 2026); the eval's ledger task, with a bug seeded where the visible tests don't
+  look, measures it. No step lists, no boosters,
   and each rule says when it applies and why. `/claude-api prompt-audit` was run on these, the
   assignment note, the plan's fan-out words and the skills, and what it found was acted on.
 - **Role files written before** stay as they are, edited or not. A session started with one is
