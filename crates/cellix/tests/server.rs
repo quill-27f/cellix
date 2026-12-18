@@ -1077,6 +1077,272 @@ fn agent_state(place: &Place, name: &str) -> String {
     find(&listed, name).unwrap_or_default()
 }
 
+/// The place's folder socket, where its server listens: under the place's own TMPDIR, which
+/// isn't this test's.
+fn socket_of(place: &Place) -> PathBuf {
+    // SAFETY: getuid only reads this process's user.
+    let folder = place
+        .tmp
+        .join(format!("cellix-{}", unsafe { libc::getuid() }));
+    let sockets: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "sock")
+                && p.file_stem().is_some_and(|s| s.len() == 16)
+        })
+        .collect();
+    assert_eq!(sockets.len(), 1, "{sockets:?}");
+    sockets[0].clone()
+}
+
+/// A server stopped with SIGSTOP, as hung as one can be: it holds its socket, and accepts,
+/// reads and answers nothing. Ended when the test ends, even one that fails, as a stopped
+/// server never sees its folder go; not once the test has seen it ended, so a number taken by
+/// another process since is never signalled.
+struct Stopped(Option<u32>);
+
+impl Stopped {
+    fn new(pid: u32) -> Self {
+        // SAFETY: a signal to the test's own server.
+        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+        Self(Some(pid))
+    }
+
+    fn ended(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            // SAFETY: as above; stopped, it can't have ended and given its number away.
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        }
+    }
+}
+
+/// A server that's truly hung, stopped with SIGSTOP while an agent runs in it, isn't asked:
+/// its process is found from its socket, as the system says of a connection to it. Ended once
+/// confirmed, the agent runs on in its host, and answers from the new server (#116).
+#[test]
+fn server_restart_ends_a_stopped_server_and_its_agent_answers_from_the_new_one() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let helper = start_helper(&mut client, &place, "helper");
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let mut stopped = Stopped::new(pid);
+
+    let asked = server(&place, &["restart", &folder]);
+    let said = String::from_utf8_lossy(&asked.stderr).to_string();
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    assert!(
+        said.contains(&format!("(process {pid}) doesn't answer"))
+            && said.contains("helper keeps running"),
+        "{said}"
+    );
+    assert!(alive(pid), "not ended unconfirmed");
+
+    let restarted = server(&place, &["restart", "--force", &folder]);
+    let said = String::from_utf8_lossy(&restarted.stdout).to_string();
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert!(said.contains("helper kept running"), "{said}");
+    assert!(!alive(pid), "the stopped server was ended");
+    stopped.ended();
+    assert!(alive(helper), "the agent ran on");
+
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    wait_until("the new server never listed the agent", || {
+        server_ls(&place).first().is_some_and(|s| {
+            s["pid"].as_u64() != Some(u64::from(pid))
+                && s["running"] == serde_json::json!(["helper"])
+        })
+    });
+    let sent = place
+        .cellix()
+        .args(["agent", "send", "helper", "ping"])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    let expected = format!("answered-{helper}-ping");
+    wait_until("the agent never answered from the new server", || {
+        let read = place
+            .cellix()
+            .args(["agent", "read", "helper"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&read.stdout).contains(&expected)
+    });
+    assert_eq!(again.detach(), 0);
+    drop(client);
+}
+
+/// A hung server whose backlog is full, as when windows kept knocking: no connection can be
+/// made to it, refused at once on macOS and waited on for good on Linux. Restart doesn't wait
+/// on it: it finds the process holding the socket from outside, and ends it (#116).
+#[test]
+fn server_restart_ends_a_stopped_server_whose_backlog_is_full() {
+    // Room for a backlog of Linux's 4096.
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit and setrlimit read and write a local of their own type.
+    unsafe {
+        libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit);
+        limit.rlim_cur = limit.rlim_max.min(16_384);
+        libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+    }
+    let place = Place::new();
+    let canonical = dunce::canonicalize(&place.root).unwrap();
+    let folder = canonical.display().to_string();
+    let client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    wait_until("the server never listed", || !server_ls(&place).is_empty());
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let mut stopped = Stopped::new(pid);
+    let socket = socket_of(&place);
+    let mut knocks = Vec::new();
+    let full = loop {
+        match cellix_agent::route::connect_within(&socket, Duration::from_millis(500)) {
+            Ok(stream) => knocks.push(stream),
+            Err(e) => break e,
+        }
+        assert!(knocks.len() < 16_000, "the backlog never filled");
+    };
+    assert!(
+        matches!(
+            full.kind(),
+            std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut
+        ),
+        "{full} after {}",
+        knocks.len()
+    );
+
+    let began = Instant::now();
+    let restarted = server(&place, &["restart", "--force", &folder]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert!(
+        began.elapsed() < Duration::from_secs(60),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!alive(pid), "the stopped server was ended");
+    stopped.ended();
+    drop(knocks);
+    drop(client);
+}
+
+/// A server from before 0.39 doesn't say its facts, its process among them; restart finds its
+/// process from its socket, asks it to step down, as such a server understands, and a window
+/// then starts the new one (#116).
+#[test]
+fn server_restart_replaces_a_server_that_doesnt_say_its_process() {
+    let place = Place::new();
+    let canonical = dunce::canonicalize(&place.root).unwrap();
+    let folder = canonical.display().to_string();
+    let before = [("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST", "1")];
+    let mut client = Client::attach(&place, &[], &before, cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let listed = server_ls(&place);
+    assert!(
+        listed.first().is_none_or(|s| s["pid"].is_null()),
+        "{listed:?}"
+    );
+    let pid = cellix_agent::route::socket_peer(&socket_of(&place), Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    let restarted = server(&place, &["restart", &folder]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    client.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    wait_until("the old server never went", || !alive(pid));
+    assert_eq!(client.detach(), 0);
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    wait_until("the new server never said its process", || {
+        server_ls(&place)
+            .first()
+            .and_then(|s| s["pid"].as_u64())
+            .is_some_and(|p| p != u64::from(pid))
+    });
+    assert_eq!(again.detach(), 0);
+}
+
+/// Against a real Cellix 0.38.3, the program CELLIX_OLD_FOR_TEST names, as installed on a
+/// machine Desktop reaches: its server is replaced by this Cellix's restart, and a window of
+/// this Cellix then starts the new one (#116). Run by hand where it's installed:
+/// `CELLIX_OLD_FOR_TEST=/opt/homebrew/bin/cellix harness/x test -p cellix --test server --
+/// --ignored a_0_38_3`.
+#[test]
+#[ignore = "needs Cellix 0.38.3 installed, named by CELLIX_OLD_FOR_TEST"]
+fn server_restart_replaces_a_0_38_3_server() {
+    let old = std::env::var("CELLIX_OLD_FOR_TEST").expect("CELLIX_OLD_FOR_TEST");
+    let version = Command::new(&old).arg("--version").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&version.stdout).contains("0.38.3"),
+        "{version:?}"
+    );
+    let place = Place::new();
+    let canonical = dunce::canonicalize(&place.root).unwrap();
+    let folder = canonical.display().to_string();
+    // Its client starts its server, as a window of that version does.
+    let template = place.cellix();
+    let mut old_client = Command::new(&old);
+    for (key, value) in template.get_envs() {
+        match value {
+            Some(value) => old_client.env(key, value),
+            None => old_client.env_remove(key),
+        };
+    }
+    let mut old_client = old_client
+        .args(["attach", "--stdio"])
+        .arg(&canonical)
+        .current_dir(&canonical)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = old_client.stdin.take().unwrap();
+    cellix_wire::write(&mut input, &hello((100, 30), cellix_wire::MAJOR), false).unwrap();
+    input.flush().unwrap();
+    wait_until("the 0.38.3 server never answered", || {
+        !server_ls(&place).is_empty()
+    });
+    let pid = cellix_agent::route::socket_peer(&socket_of(&place), Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    // Its window is held still, or it would start its own Cellix's server again as this one
+    // goes: here that's still installed.
+    // SAFETY: a signal to the test's own child.
+    unsafe { libc::kill(old_client.id() as i32, libc::SIGSTOP) };
+    let restarted = server(&place, &["restart", &folder]);
+    let _ = old_client.kill();
+    let _ = old_client.wait();
+    drop(input);
+    assert!(restarted.status.success(), "{restarted:?}");
+    wait_until("the 0.38.3 server never went", || !alive(pid));
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    wait_until("this Cellix's server never answered", || {
+        server_ls(&place)
+            .first()
+            .is_some_and(|s| s["version"] == env!("CARGO_PKG_VERSION"))
+    });
+    assert_eq!(again.detach(), 0);
+}
+
 /// A folder out of reach, as behind an error a network home gives, keeps its server: it ends
 /// only once the folder isn't there, as when it's deleted.
 #[test]
@@ -1184,22 +1450,24 @@ fn server_restart_all_restarts_each_folders_server() {
             )
         });
     }
-    // Each comes back as a window reconnects.
-    let again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
-    let again_other = Client::attach_in(&place, &other, &[], &[], cellix_wire::MAJOR);
-    let after = server_ls(&place);
-    assert_eq!(after.len(), 2, "{after:?}");
-    assert!(
-        pids(&after).iter().all(|p| !pids(&before).contains(p)),
-        "{before:?} {after:?}"
-    );
+    // Each comes back as a window reconnects, once it's welcomed there.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let mut again_other = Client::attach_in(&place, &other, &[], &[], cellix_wire::MAJOR);
+    for client in [&mut again, &mut again_other] {
+        client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    }
+    wait_until("both servers were never listed anew", || {
+        let after = server_ls(&place);
+        after.len() == 2 && pids(&after).iter().all(|p| !pids(&before).contains(p))
+    });
     for client in [first, second, again, again_other] {
         assert_eq!(client.detach(), 0);
     }
 }
 
 /// `cellix server restart` on a server that's hung: asked to step down, it answers nothing and
-/// doesn't go, so it's ended and replaced, and the agent it ran goes on (#116).
+/// doesn't go. Ending it loses what it hadn't saved, so it's said, and done only once
+/// confirmed: then it's ended and replaced, and the agent it ran goes on (#116).
 #[test]
 fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
     let place = Place::new();
@@ -1208,10 +1476,27 @@ fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
     let mut client = Client::attach(&place, &[], &hang, cellix_wire::MAJOR);
     let helper = start_helper(&mut client, &place, "helper");
     let before = server_ls(&place)[0]["pid"].as_u64().unwrap();
-    let restarted = server(&place, &["restart", &folder.display().to_string()]);
+    let asked = server(&place, &["restart", &folder.display().to_string()]);
+    let said = String::from_utf8_lossy(&asked.stderr).to_string();
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    assert!(
+        said.contains("doesn't answer")
+            && said.contains("loses the edits it hadn't saved")
+            && said.contains("helper keeps running")
+            && said.contains("--force"),
+        "{said}"
+    );
+    assert!(alive(before as u32), "not ended unconfirmed");
+    let restarted = server(
+        &place,
+        &["restart", "--force", &folder.display().to_string()],
+    );
     let said = String::from_utf8_lossy(&restarted.stdout).to_string();
     assert!(restarted.status.success(), "{restarted:?}");
-    assert!(said.contains("didn't answer"), "{said}");
+    assert!(
+        said.contains("didn't answer") && said.contains("helper kept running"),
+        "{said}"
+    );
     assert!(!alive(before as u32), "the hung server was ended");
     assert!(alive(helper), "the agent ran on");
     let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);

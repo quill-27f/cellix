@@ -3685,6 +3685,79 @@ fn pty_agents_start_and_message_each_other_through_the_socket() {
         .status();
 }
 
+/// `cellix agent` run from a linked worktree of the project Cellix has open reaches that
+/// Cellix, as from the project's own folder. It said no Cellix had the folder open: it looked
+/// for a socket at the worktree, which no Cellix serves (to-do #124).
+#[test]
+#[cfg(unix)]
+fn pty_agent_commands_reach_the_cellix_from_a_linked_worktree() {
+    use std::process::{Command, Stdio};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let done = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "Start"]);
+    git(&["worktree", "add", "-q", ".claude/worktrees/x", "-b", "x"]);
+    let worktree = root.join(".claude/worktrees/x");
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let agent = |args: &[&str], folder: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("agent")
+            .args(args)
+            .current_dir(folder)
+            .env("XDG_CACHE_HOME", cache.path())
+            .stdin(Stdio::null());
+        for name in [
+            "CELLIX_NAME",
+            "CELLIX_HELD",
+            "CELLIX_WORKSPACE",
+            "CLAUDECODE",
+            "GEMINI_CLI",
+        ] {
+            command.env_remove(name);
+        }
+        command.output().unwrap()
+    };
+    let text = |out: &std::process::Output| {
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said + &String::from_utf8_lossy(&out.stderr)
+    };
+    let mut screen = Screen::start_with(&root, &[], &[("XDG_CACHE_HOME", cache.path())]);
+    screen.wait_for("hello.txt");
+    let listed = agent(&["ls"], &worktree);
+    assert_eq!(listed.status.code(), Some(0), "{}", text(&listed));
+    let list: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(list.is_array(), "{list}");
+    // A message for nobody is refused by the Cellix it reached, for the agent it names.
+    let sent = agent(&["send", "nobody", "hi"], &worktree);
+    assert!(
+        !text(&sent).contains("no Cellix has this folder open"),
+        "{}",
+        text(&sent)
+    );
+    assert_eq!(
+        sent.status.code(),
+        Some(3),
+        "no such agent: {}",
+        text(&sent)
+    );
+    drop(screen);
+    let _ = Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
+
 /// A stand-in helper that answers its lead through Cellix: told `relay X`, it sends the lead
 /// `pong X` with `cellix agent send`, as an agent reporting back does.
 #[cfg(unix)]
@@ -3814,6 +3887,117 @@ fn agents_keep_talking_after_the_cellix_hangs_up() {
         assert_eq!(stopped.status.code(), Some(0), "{}", text(&stopped));
     }
     drop(next);
+    let _ = Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
+
+/// An agent that starts others when told: `start NAME PROGRAM` as itself, and `start-own NAME
+/// PROGRAM` with its name put aside, as `env -u CELLIX_NAME` does.
+const FAKE_STARTER: &str = r#"#!/bin/sh
+printf 'starter up\n'
+while IFS= read -r line; do
+  printf 'got: %s\n' "$line"
+  case "$line" in
+    start-own\ *) set -- ${line#start-own }; env -u CELLIX_NAME cellix agent run --name "$1" "$2" >/dev/null && printf 'started %s\n' "$1" ;;
+    start\ *) set -- ${line#start }; cellix agent run --name "$1" "$2" >/dev/null && printf 'started %s\n' "$1" ;;
+  esac
+done
+"#;
+
+/// An agent that puts its name aside to start one, `env -u CELLIX_NAME cellix agent run …`,
+/// starts it for the person: no parent, so a tab of its own. Its call was still found to come
+/// from its session by where that's held, and it was recorded as the parent all the same (to-do
+/// #128). One it starts as itself is its helper, as before.
+#[test]
+#[cfg(unix)]
+fn pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    for (name, script) in [("fake-agent", FAKE_AGENT), ("fake-starter", FAKE_STARTER)] {
+        let path = root.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let agent = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("agent")
+            .args(args)
+            .current_dir(&root)
+            .env("XDG_CACHE_HOME", cache.path())
+            .stdin(Stdio::null());
+        for name in ["CELLIX_NAME", "CELLIX_HELD", "CLAUDECODE", "GEMINI_CLI"] {
+            command.env_remove(name);
+        }
+        command.output().unwrap()
+    };
+    let text = |out: &std::process::Output| {
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said + &String::from_utf8_lossy(&out.stderr)
+    };
+    let reads = |name: &str, want: &str| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let read = agent(&["read", name]);
+            if text(&read).contains(want) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{name} never said {want:?}: {}",
+                text(&read)
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let env = [("XDG_CACHE_HOME", cache.path())];
+    let mut screen = Screen::start_with(&root, &[], &env);
+    screen.wait_for("hello.txt");
+    // The person lets agents here start others without asking, once.
+    let starter = root.join("fake-starter").display().to_string();
+    let started = std::thread::scope(|scope| {
+        let starting = scope.spawn(|| agent(&["run", "--name", "lead", starter.as_str()]));
+        screen.wait_for("Always Allow Here");
+        let contents = screen.contents();
+        let row = contents
+            .lines()
+            .position(|l| l.contains("Always Allow Here"))
+            .unwrap();
+        let line = contents.lines().nth(row).unwrap();
+        let column = line[..line.find("Always Allow Here").unwrap()]
+            .chars()
+            .count()
+            + 2;
+        let (row, column) = (row + 1, column + 1);
+        screen.send(format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m").as_bytes());
+        screen.wait_gone("wants to start");
+        starting.join().unwrap()
+    });
+    assert_eq!(started.status.code(), Some(0), "{}", text(&started));
+    reads("lead", "starter up");
+    let fake = root.join("fake-agent").display().to_string();
+    for (line, name) in [("start", "kid"), ("start-own", "own")] {
+        let sent = agent(&["send", "lead", &format!("{line} {name} {fake}")]);
+        assert_eq!(sent.status.code(), Some(0), "{}", text(&sent));
+        reads("lead", &format!("started {name}"));
+    }
+    let listed = agent(&["ls"]);
+    let list: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let parent = |name: &str| {
+        let member = list.as_array().unwrap().iter().find(|m| m["name"] == name);
+        member.unwrap_or_else(|| panic!("no {name}: {list}"))["parent"].clone()
+    };
+    assert_eq!(parent("kid"), "lead", "{list}");
+    assert!(parent("own").is_null(), "{list}");
+    for name in ["kid", "own", "lead"] {
+        let _ = agent(&["stop", name]);
+    }
+    drop(screen);
     let _ = Command::new("pkill")
         .args(["-f", &cache.path().display().to_string()])
         .status();
@@ -5986,7 +6170,7 @@ fn approving_a_harness_writes_its_roles_and_keeps_edited_ones() {
     assert!(lead.starts_with("---\nagent: codex\n"), "{lead}");
     assert!(lead.contains("\nname: Project lead\n"), "{lead}");
     assert!(lead.contains(&format!("revision {head}")), "{lead}");
-    assert!(lead.contains("cellix harness native inbox"), "{lead}");
+    assert!(lead.contains("cellix harness done N"), "{lead}");
     let reviewer = std::fs::read_to_string(roles.join("reviewer.md")).unwrap();
     assert!(reviewer.starts_with("---\nagent: claude\n"), "{reviewer}");
     assert!(reviewer.contains("\nname: Reviewer\n"), "{reviewer}");
@@ -8264,10 +8448,10 @@ while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); don
         turn.starts_with("You are the project lead") && turn.contains(args[3]),
         "{turn}"
     );
-    // Work starts two ways, both at once: typed to it, or a to-do assigned (13 December 2026:
-    // the lead pinned work and waited for it to be assigned).
+    // Work starts two ways: typed to it, or a to-do assigned (13 December 2026: the lead
+    // pinned work and waited for it to be assigned).
     assert!(
-        turn.contains("they type to you here what to do, or they assign you a to-do"),
+        turn.contains("they type it to you here, or they assign you a to-do"),
         "{turn}"
     );
     assert!(!turn.contains("Take no work that isn't assigned"), "{turn}");
@@ -9060,14 +9244,19 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         shown["leader"], shown["worker"],
         "the lead does it: {shown}"
     );
-    // The lead's tab is told at once, rather than finding it the next time it looks.
+    // The lead's tab is told at once what the work is, rather than finding it the next time
+    // it looks, with its pace and the one command that reports it done: no inbox to read
+    // first (17 December 2026).
     let typed = home.path().join("typed");
     let until = Instant::now() + WAIT;
     loop {
         let text = std::fs::read_to_string(&typed).unwrap_or_default();
-        if text.contains("“Calibrate the scale” is assigned to you in the harness: start on it now")
-            && text.contains("cellix harness native inbox")
-            && text.contains("Run it as a team:")
+        if text.contains("The person assigned you #")
+            && text.contains("“Calibrate the scale”, in the harness.")
+            && text.contains("Pace: the person asks you to take the time the work needs.")
+            && text.contains("cellix harness done ")
+            && text.contains("The person chose a team for it:")
+            && !text.contains("cellix harness native inbox")
         {
             break;
         }
@@ -9368,6 +9557,33 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
         inbox.contains("\"next\":\"pull\"") || inbox.contains("\"next\": \"pull\""),
         "{inbox}"
     );
+    // The reviewer reports it done in one command, by the to-do's number, from its own
+    // process: Cellix pulls, acknowledges and finishes it as the five commands did.
+    let did = run(
+        "reviewer",
+        "cellix harness done 3 --summary 'The offset holds' --artifact calibration.txt\n",
+    );
+    assert!(did.ends_with("exit=0\n"), "{did}");
+    assert!(did.contains("#3 is reported done"), "{did}");
+    assert_eq!(json(&["native", "show", &review])["state"], "reported");
+    // What stops an agent reaches the person in Manage harness, under Now, until cleared.
+    let did = run(
+        "reviewer",
+        "cellix harness report 'The scale fixture is missing' --task 3\n",
+    );
+    assert!(did.ends_with("exit=0\n"), "{did}");
+    screen.wait_for("REPORTED BY AGENTS");
+    screen.wait_for("The scale fixture is missing");
+    click_in_row(&mut screen, "· about #3", "[Clear");
+    let until = Instant::now() + WAIT;
+    while screen.contents().contains("The scale fixture is missing") {
+        assert!(
+            Instant::now() < until,
+            "not cleared:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The Brief's Give, to the harness's lead from its ▾, makes the recommendation a to-do pinned
@@ -10526,6 +10742,92 @@ fn pty_the_palette_restarts_the_workspace_server_and_the_window_follows() {
     screen.wait_gone("Reconnecting");
     screen.send(b"again ");
     screen.wait_for("kept again hello from a file");
+    screen.close();
+    let _ = screen.wait_end();
+}
+
+/// A terminal window on the state route (#115, `CELLIX_STATE=on`) draws the file from the
+/// server's data in the real presentation loop, takes typing and a resize, and after `cellix
+/// server restart` reconnects on the state route and takes typing again (Codex's batch 1
+/// review, 1 and 2).
+#[test]
+#[cfg(unix)]
+fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
+    let dir = project();
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new("process")),
+            ("CELLIX_STATE", Path::new("on")),
+        ],
+        (Colour::default(), Answers::default()),
+        (100, 30),
+    );
+    screen.wait_for("hello from a file");
+    screen.send(b"kept ");
+    screen.wait_for("kept hello from a file");
+    let (rows, cols) = (20, 70);
+    let pty = screen.pty.as_ref().unwrap();
+    pty.master
+        .resize(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    screen
+        .parser
+        .lock()
+        .unwrap()
+        .screen_mut()
+        .set_size(rows, cols);
+    screen.send(b"small ");
+    screen.wait_for("kept small hello from a file");
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("server")
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    let server = || -> serde_json::Value {
+        let listed = cli(&["ls", "--json"]);
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        servers[0].clone()
+    };
+    let before = server()["pid"].as_u64().unwrap();
+    let restarted = cli(&["restart"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    // Typing waits while the window reconnects: it's back once the new server lists it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let now = server();
+        if now["pid"].as_u64().is_some_and(|p| p != before) && now["windows"].as_u64() >= Some(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window never came back: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    screen.wait_gone("Reconnecting");
+    screen.send(b"again ");
+    // Where the caret comes back isn't kept yet: the window starts afresh on a new server.
+    screen.wait_for("again ");
+    assert!(
+        screen.contents().contains("kept small hello from a file"),
+        "{}",
+        screen.contents()
+    );
     screen.close();
     let _ = screen.wait_end();
 }

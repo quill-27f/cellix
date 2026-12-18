@@ -80,6 +80,30 @@ impl Folders {
         id
     }
 
+    /// Ends a folder's identity, and those of the folders in it: a folder gone from the disk
+    /// or from its parent's names is never that folder again. One made at its path later is
+    /// a new folder with a new id, so a Gone a window reads late is only ever about the
+    /// folder that went, never one it opened since.
+    fn retire(&mut self, id: ObjectId) {
+        if id == TREE {
+            return;
+        }
+        let Some((path, _)) = self.paths.remove(&id) else {
+            return;
+        };
+        self.listed.remove(&id);
+        if self.ids.get(&path) == Some(&id) {
+            self.ids.remove(&path);
+        }
+        let below: Vec<ObjectId> = (self.paths.iter())
+            .filter(|(_, (inner, _))| inner.starts_with(&path))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in below {
+            self.retire(id);
+        }
+    }
+
     /// The names in a folder as the disk has them: each name, whether it's a folder and
     /// whether it's ignored. None if it isn't a folder any more. Runs on any thread.
     fn read(root: &Path, path: &Path, ignored: bool) -> Option<Vec<(String, bool, bool)>> {
@@ -123,7 +147,10 @@ impl Folders {
     fn current(&mut self, app: &App, id: ObjectId, now: Instant) -> Option<&Listed> {
         if !self.listed.contains_key(&id) {
             let (path, ignored) = self.paths.get(&id)?.clone();
-            let read = Self::read(app.workspace.root(), &path, ignored)?;
+            let Some(read) = Self::read(app.workspace.root(), &path, ignored) else {
+                self.retire(id);
+                return None;
+            };
             let entries = self.entries(app, &path, read);
             self.revision += 1;
             let folder = Folder {
@@ -197,11 +224,19 @@ impl Folders {
             }
             let Some(read) = read else {
                 // Gone from the disk: each window watching it is told so.
-                self.listed.remove(&id);
+                self.retire(id);
                 changed = true;
                 continue;
             };
             let entries = self.entries(app, &path, read);
+            // A folder in it that went, or is a file now, is gone for good.
+            let went: Vec<ObjectId> = (self.listed[&id].folder.entries.iter())
+                .filter(|old| old.dir && !entries.iter().any(|e| e.dir && e.id == old.id))
+                .map(|old| old.id)
+                .collect();
+            for gone in went {
+                self.retire(gone);
+            }
             let listed = self.listed.get_mut(&id).expect("held above");
             let (set, removed) = differ(&listed.folder.entries, &entries);
             if set.is_empty() && removed.is_empty() {
@@ -252,7 +287,8 @@ fn differ(old: &[Entry], new: &[Entry]) -> (Vec<Entry>, Vec<String>) {
     (set, removed)
 }
 
-/// The question the workspace is asking, with an identity that changes when it does.
+/// The question the workspace is asking, under the id the workspace gave it when it was
+/// asked: a question asked again in the same words is a new one.
 #[derive(Debug, Default)]
 pub(super) struct Asking {
     current: Option<Question>,
@@ -261,22 +297,12 @@ pub(super) struct Asking {
 impl Asking {
     /// The question now, from the workspace's.
     pub fn now(&mut self, app: &App) -> Option<&Question> {
-        let asked = app.state_question();
-        let same = |q: &Question, a: &Asked| {
-            q.title == a.title && q.detail == a.detail && q.buttons == a.buttons
-        };
-        match (&self.current, asked) {
-            (_, None) => self.current = None,
-            (Some(q), Some(a)) if same(q, &a) => {}
-            (_, Some(a)) => {
-                self.current = Some(Question {
-                    id: crate::editor::next_object(),
-                    title: a.title,
-                    detail: a.detail,
-                    buttons: a.buttons,
-                })
-            }
-        }
+        self.current = app.state_question().map(|a: Asked| Question {
+            id: a.id,
+            title: a.title,
+            detail: a.detail,
+            buttons: a.buttons,
+        });
         self.current.as_ref()
     }
 
@@ -284,10 +310,6 @@ impl Asking {
     pub fn moved(&mut self, app: &App) -> bool {
         let before = self.current.as_ref().map(|q| q.id);
         before != self.now(app).map(|q| q.id)
-    }
-
-    pub fn id(&self) -> Option<ObjectId> {
-        self.current.as_ref().map(|q| q.id)
     }
 }
 
@@ -298,6 +320,9 @@ pub(super) struct TreeLink {
     on: bool,
     /// Folders it was told of: what it may watch.
     known: HashSet<ObjectId>,
+    /// Folders it watched that were gone when a snapshot was made, which a snapshot can't
+    /// say: the next delta does.
+    gone: Vec<ObjectId>,
     /// Folders it watches, with the revision it holds, none until sent.
     watched: HashMap<ObjectId, Option<u64>>,
     question: Option<ObjectId>,
@@ -361,6 +386,7 @@ impl TreeLink {
                 }
                 None => {
                     self.watched.remove(&id);
+                    self.gone.push(id);
                 }
             }
         }
@@ -384,6 +410,7 @@ impl TreeLink {
         if !self.on {
             return out;
         }
+        out.extend(self.gone.drain(..).map(Change::Gone));
         let ids: Vec<(ObjectId, Option<u64>)> =
             self.watched.iter().map(|(id, held)| (*id, *held)).collect();
         for (id, held) in ids {

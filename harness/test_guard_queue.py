@@ -29,11 +29,11 @@ class Queue(unittest.TestCase):
             job.wait()
         self.dir.cleanup()
 
-    def start(self, name, slots, seconds, slot_load="1000"):
+    def start(self, name, slots, seconds, slot_load="1000", **extra):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CELLIX_GUARD") and k != "CI"}
         env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
-                   CELLIX_GUARD_SLOT_LOAD=slot_load)
+                   CELLIX_GUARD_SLOT_LOAD=slot_load, **extra)
         job = subprocess.Popen(
             ["bash", GUARD, "--label", name, "--",
              "sh", "-c", f'echo {name} >> "$0"; sleep {seconds}', self.order],
@@ -111,6 +111,62 @@ class Queue(unittest.TestCase):
         self.assertEqual(label, "beside")
         self.assertTrue(why.startswith("waiting: load "), why)
         self.assertNotIn("beside", self.started())
+
+    def test_a_ticket_whose_pid_now_belongs_to_another_process_holds_nobody_up(self):
+        # Codex's batch 1 review, 13: a dead guard's pid reused by a live process kept its
+        # ticket at the head of the queue for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        with open(os.path.join(queue, f"0000000001.000000-{other.pid:07d}"), "w") as f:
+            f.write("a start time that isn't this process's\n")
+        self.start("heavy", 1, 0)
+        self.until_started("heavy", within=10)
+
+    def test_an_older_guards_empty_ticket_keeps_its_place_while_its_guard_runs(self):
+        # Codex's batch 2 review, 12: worktrees that haven't merged this write empty tickets,
+        # and dropping them as stale would leave their heavy runs waiting for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        open(os.path.join(queue, f"1-{older.pid:07d}"), "w").close()
+        self.start("heavy", 1, 0)
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
+
+    def test_a_waiting_guard_puts_back_its_own_ticket_if_it_vanishes(self):
+        # claude-desk's heavy run waited 45 minutes after an older guard dropped its ticket.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        self.start("holder", 2, 4)
+        self.until_started("holder")
+        self.start("heavy", 1, 0)
+        deadline = time.monotonic() + 10
+        while not [t for t in os.listdir(queue) if not t.startswith(".")]:
+            self.assertLess(time.monotonic(), deadline, "the heavy run never queued")
+            time.sleep(0.05)
+        for t in os.listdir(queue):
+            os.remove(os.path.join(queue, t))
+        self.until_started("heavy", within=20)
+
+    def test_low_disk_prunes_only_stale_incremental_sessions_of_its_own_worktree(self):
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        stale, fresh = os.path.join(crate, "s-old"), os.path.join(crate, "s-new")
+        for d in (stale, fresh):
+            os.makedirs(d)
+            open(os.path.join(d, "dep-graph.bin"), "w").close()
+        hours_ago = time.time() - 7 * 3600
+        os.utime(stale, (hours_ago, hours_ago))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(stale))
+        self.assertTrue(os.path.exists(fresh))
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn("pruned 1 stale incremental sessions", log)
 
 
 if __name__ == "__main__":

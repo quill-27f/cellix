@@ -45,7 +45,7 @@ impl App {
         self.state_index(id).map(|i| &self.editors[i].buffer)
     }
 
-    fn state_index(&self, id: ObjectId) -> Option<usize> {
+    pub(super) fn state_index(&self, id: ObjectId) -> Option<usize> {
         self.editors.iter().position(|e| e.object == id)
     }
 

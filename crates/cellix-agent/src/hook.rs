@@ -186,6 +186,28 @@ pub fn workspaces(folder: &std::path::Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The folders a Cellix for `folder` might be serving, to reach it: as `workspaces`, then,
+/// from a linked worktree, its main checkout, which the Cellix that has the project open
+/// serves. In a worktree both of `workspaces` are the worktree itself, so `cellix agent send`
+/// from one said no Cellix had the folder, and an agent started there (`cellix agent run
+/// --cwd`) was never heard to be ready (to-do #124). What's logged stays where `workspaces`
+/// and `project_root` put it.
+pub fn sockets(folder: &std::path::Path) -> Vec<PathBuf> {
+    let mut roots = workspaces(folder);
+    if let Some(main) = main_of(&roots)
+        && !roots.contains(&main)
+    {
+        roots.push(main);
+    }
+    roots
+}
+
+/// The main checkout of the repository the last of `roots` is in, as Cellix has its path.
+fn main_of(roots: &[PathBuf]) -> Option<PathBuf> {
+    let main = cellix_review::main_checkout(roots.last()?)?;
+    Some(dunce::canonicalize(&main).unwrap_or(main))
+}
+
 /// The workspace an agent in a worktree of its own belongs to: set by the Cellix that started it
 /// there, whose socket serves the project's folder and not the worktree's. Its hooks still log
 /// in the worktree, where its turns are; only what they tell Cellix goes to the workspace.
@@ -194,7 +216,10 @@ pub const WORKSPACE_VAR: &str = "CELLIX_WORKSPACE";
 fn ask(roots: &[PathBuf], line: &str) -> Option<String> {
     let workspace = std::env::var_os(WORKSPACE_VAR).map(PathBuf::from);
     let workspace = workspace.filter(|w| w.is_absolute() && !roots.contains(w));
-    (roots.iter().chain(workspace.as_ref())).find_map(|root| request(root, line).ok())
+    // From a linked worktree, the Cellix with the project open serves its main checkout:
+    // asked last, and looked for only when the others don't answer (to-do #124).
+    let main = std::iter::once_with(|| main_of(roots).filter(|m| !roots.contains(m))).flatten();
+    (roots.iter().cloned().chain(workspace).chain(main)).find_map(|root| request(&root, line).ok())
 }
 
 /// The agent's own id for the session a hook is about.
@@ -767,11 +792,58 @@ fn on_prompt(roots: &[PathBuf], input: &Value) -> Option<String> {
         context.push_str(&thread.message());
         context.push('\n');
     }
+    if let Some(pace) = pace(roots) {
+        context.push_str(&pace);
+        context.push('\n');
+    }
     if context.is_empty() {
         return None;
     }
     let output = json!({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
+        "additionalContext": context,
+    }});
+    Some(output.to_string())
+}
+
+/// What this agent is to be told of its pace on the harness's work it holds, as Cellix says it
+/// now and then: the person's choice of fast or thorough, any time limit, and the time gone.
+/// A model shown the time it has and the time gone paces itself (Anthropic's "Unhobbling
+/// agent harnesses"); Cellix says it at most every quarter of an hour, so it costs little.
+fn pace(roots: &[PathBuf]) -> Option<String> {
+    let name = own_name()?;
+    let told = ask(roots, &format!("pace {name}"))?;
+    (!told.trim().is_empty() && !told.starts_with("error")).then_some(told)
+}
+
+/// The name Cellix gave this agent's session. A unit test reads the name it set, not that of
+/// the session the tests run in, which an agent's own tests would otherwise ask its Cellix
+/// with.
+fn own_name() -> Option<String> {
+    #[cfg(test)]
+    return tests::OWN_NAME.with(|name| name.borrow().clone());
+    #[cfg(not(test))]
+    std::env::var(crate::team::NAME_VAR)
+        .ok()
+        .filter(|n| !n.is_empty())
+}
+
+/// After a tool call, the same word of pace as a prompt carries, for an agent at work for long
+/// stretches without a prompt. Only Claude Code's PostToolUse is known to take context back;
+/// the others hear it with their next prompt.
+fn on_tool_context(roots: &[PathBuf], input: &Value, done: bool) -> Option<String> {
+    if agent_of(input) != "Claude Code" {
+        return None;
+    }
+    let context = pace(roots)?;
+    // Answered under the event it was run for: a failed call's is PostToolUseFailure.
+    let event = if done {
+        "PostToolUse"
+    } else {
+        "PostToolUseFailure"
+    };
+    let output = json!({"hookSpecificOutput": {
+        "hookEventName": event,
         "additionalContext": context,
     }});
     Some(output.to_string())
@@ -1716,8 +1788,10 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         "notify" if idles(&input) => tell(&roots, &input, AgentState::Idle, "Waiting for you"),
         // A sign-in or an answered question: nothing to answer, so the state stays as it was.
         "notify" => {}
-        "tool-done" => on_tool(&roots, &input, true),
-        "tool-failed" => on_tool(&roots, &input, false),
+        "tool-done" | "tool-failed" => {
+            on_tool(&roots, &input, kind == "tool-done");
+            return on_tool_context(&roots, &input, kind == "tool-done");
+        }
         // Cursor's stop says how the turn ended: it failed, or was stopped, or it finished.
         "stop" if input["status"] == "error" => {
             tell(&roots, &input, AgentState::Idle, &failure_words(&input));
@@ -1751,6 +1825,12 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        /// The name `own_name` gives in a test: none, unless the test sets one.
+        pub(super) static OWN_NAME: std::cell::RefCell<Option<String>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     #[test]
     fn a_held_agent_leaves_word_of_how_to_resume_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -2102,6 +2182,113 @@ mod tests {
         let hook = input(&root, json!({"prompt": "Explain this"}));
         let output = handle_as("Claude Code", "prompt", &hook, false).unwrap();
         assert!(output.contains("a.rs line 3: why?"), "{output}");
+    }
+
+    /// An agent working in a linked worktree of the project Cellix has open reaches that
+    /// Cellix: its session's start is heard as ready, which `cellix agent run --cwd` waits on,
+    /// and the commands find its socket from there. Both looked only at the worktree itself,
+    /// which no Cellix serves (to-do #124). Its to-dos are still kept where they were.
+    #[test]
+    fn an_agent_in_a_linked_worktree_reaches_the_cellix_with_the_project_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().canonicalize().unwrap().join("project");
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| {
+            let done = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .current_dir(&main)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}: {done:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(main.join("README.md"), "# Project\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "Start"]);
+        git(&["worktree", "add", "-q", ".claude/worktrees/x", "-b", "x"]);
+        let worktree = main.join(".claude/worktrees/x");
+        assert!(
+            !workspaces(&worktree).contains(&main),
+            "{:?}",
+            workspaces(&worktree)
+        );
+        assert_eq!(sockets(&worktree).last(), Some(&main));
+        assert_eq!(
+            sockets(&main),
+            workspaces(&main),
+            "nothing added outside a worktree"
+        );
+        assert_eq!(project_root(&workspaces(&worktree)), Some(worktree.clone()));
+
+        let shared: SharedComments = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = start(&main, shared).unwrap();
+        handle("session-start", &input(&worktree, json!({})));
+        let heard = next_event(&server, Duration::from_secs(5)).expect("not heard");
+        assert_eq!(heard.state, AgentState::Idle, "{heard:?}");
+    }
+
+    /// An agent holding harness work hears its pace from Cellix, by the name Cellix gave it:
+    /// with its next prompt, and in Claude Code after a tool call too, since a long stretch
+    /// of work has no prompt. Cellix saying nothing adds nothing.
+    #[test]
+    fn an_agent_holding_harness_work_hears_its_pace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let shared: SharedComments = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = start(&root, shared).unwrap();
+        OWN_NAME.with(|name| *name.borrow_mut() = Some("lead-1".into()));
+        let told = "On #3 “Weigh the sample”: Pace: the person asks you to take the time the work needs. There's no time limit; you've been on it 20 min.";
+        let answering = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            while let Ok(request) = server.requests.recv_timeout(Duration::from_secs(3)) {
+                match request {
+                    Request::Pace { name, reply } => {
+                        // The third ask is within the quarter of an hour: nothing to say.
+                        let _ = reply.send(if asked.len() < 2 {
+                            told.into()
+                        } else {
+                            String::new()
+                        });
+                        asked.push(name);
+                    }
+                    Request::TakeThreads(reply) => {
+                        let _ = reply.send("[]".to_string());
+                    }
+                    _ => {}
+                }
+            }
+            asked
+        });
+        let tool = input(
+            &root,
+            json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        );
+        let out: Value = serde_json::from_str(&handle("tool-done", &tool).unwrap()).unwrap();
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], told);
+        // A failed call's hook is answered under its own event's name: Claude Code runs it for
+        // PostToolUseFailure, and an answer named PostToolUse is one it didn't ask for (Codex's
+        // review of batch 2, 15).
+        let failed: Value = serde_json::from_str(&handle("tool-failed", &tool).unwrap()).unwrap();
+        assert_eq!(
+            failed["hookSpecificOutput"]["hookEventName"],
+            "PostToolUseFailure"
+        );
+        assert_eq!(failed["hookSpecificOutput"]["additionalContext"], told);
+        assert_eq!(
+            handle("prompt", &input(&root, json!({"prompt": "go on"}))),
+            None
+        );
+        OWN_NAME.with(|name| *name.borrow_mut() = None);
+        assert_eq!(answering.join().unwrap(), ["lead-1", "lead-1", "lead-1"]);
     }
 
     /// Ask Agent on one comment's card types that comment in, and its prompt goes alone: the

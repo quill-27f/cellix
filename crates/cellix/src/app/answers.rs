@@ -1,0 +1,119 @@
+//! Answering the workspace's question, from any window on either route: a key or a click in
+//! a frame window, or an answer from a state window. Every answer goes through `answer`, so
+//! a choice acts on what the question was about, in the window that asked it, never on what
+//! happens to be in front of the window answering (#130), and a choice that throws work away
+//! is made again if that work changed since it was asked.
+
+use super::view::ViewId;
+use super::*;
+use cellix_wire::state::ObjectId;
+
+/// Who asked the workspace's question: a fresh id for each question asked, the window that
+/// asked it, the file in front of that window then, at its revision, and every unsaved file
+/// at its revision, which Quit's Don't Save would throw away.
+#[derive(Clone, Debug)]
+pub(crate) struct Raised {
+    pub id: ObjectId,
+    pub view: ViewId,
+    pub target: Option<(ObjectId, u64)>,
+    pub dirty: Vec<(ObjectId, u64)>,
+}
+
+impl App {
+    /// Every unsaved file, at its revision.
+    pub(super) fn unsaved_now(&self) -> Vec<(ObjectId, u64)> {
+        (self.editors.iter())
+            .filter(|e| e.buffer.is_dirty())
+            .map(|e| (e.object, e.buffer.revision()))
+            .collect()
+    }
+
+    /// Who is asking the question just put: this window, with its file in front.
+    pub(super) fn raise(&mut self) {
+        let target = (self.editors.get(self.active())).map(|e| (e.object, e.buffer.revision()));
+        self.raised = Some(Raised {
+            id: crate::editor::next_object(),
+            view: self.views.current,
+            target,
+            dirty: self.unsaved_now(),
+        });
+    }
+
+    /// Answers the question with its button at `index`, as the window that asked it would:
+    /// under that window's view, with the file the question was about in front of it for
+    /// that moment. Says why where it can't: the question asked again, or the file closed.
+    pub(super) fn answer(&mut self, index: usize) -> Result<(), String> {
+        let count = self.asking.as_ref().map_or(0, |c| c.buttons.len());
+        if index >= count {
+            return Err("That question has no such answer".into());
+        }
+        let Some(raised) = self.raised.clone() else {
+            // Asked before questions had askers (nothing does now): as it always was.
+            let confirm = self.asking.take().expect("counted above");
+            self.choose(confirm.buttons[index].1.clone());
+            return Ok(());
+        };
+        self.with_view(raised.view, |app| app.answer_raised(raised, index))
+    }
+
+    fn answer_raised(&mut self, raised: Raised, index: usize) -> Result<(), String> {
+        let choice = (self.asking.as_ref())
+            .map(|c| c.buttons[index].1.clone())
+            .ok_or("That question was answered")?;
+        if matches!(choice, Choice::Cancel) {
+            self.asking = None;
+            self.raised = None;
+            self.choose(choice);
+            return Ok(());
+        }
+        let target =
+            (raised.target).map(|(object, _)| self.editors.iter().position(|e| e.object == object));
+        if target == Some(None) {
+            self.asking = None;
+            self.raised = None;
+            return Err("That file was closed already".into());
+        }
+        let target = target.flatten();
+        let revision = |at: usize| self.editors[at].buffer.revision();
+        // What a choice would throw away is what the question showed, and no more.
+        let changed = match &choice {
+            Choice::Discard(Leaving::Quit) => self.unsaved_now() != raised.dirty,
+            Choice::Discard(Leaving::CloseTab) | Choice::Reload => target
+                .zip(raised.target)
+                .is_some_and(|(at, (_, was))| revision(at) != was),
+            _ => false,
+        };
+        let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
+        let was = (self.panes.get(focus).and_then(|i| self.editors.get(*i))).map(|e| e.object);
+        if let (Some(at), Some(slot)) = (target, self.panes.get_mut(focus)) {
+            *slot = at;
+        }
+        let result = if changed {
+            // Asked again about the files as they are now, under a new id.
+            match choice {
+                Choice::Discard(leaving) => self.confirm_leaving(leaving),
+                _ => {
+                    let confirm = self.asking.take().expect("asked above");
+                    self.put_question(confirm);
+                }
+            }
+            Err("The files changed since this was asked: asked again".into())
+        } else {
+            self.asking = None;
+            self.raised = None;
+            self.choose(choice);
+            Ok(())
+        };
+        // The pane shows what it showed, found again by its file, since the choice may
+        // have closed one.
+        let back = was.and_then(|object| self.editors.iter().position(|e| e.object == object));
+        if let (Some(back), Some(slot)) = (back, self.panes.get_mut(focus)) {
+            *slot = back;
+        }
+        let last = self.editors.len().saturating_sub(1);
+        for pane in &mut self.panes {
+            *pane = (*pane).min(last);
+        }
+        result
+    }
+}

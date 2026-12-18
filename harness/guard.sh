@@ -93,8 +93,15 @@ queue=$state/queue
 mkdir -p "$queue"
 ticket=""
 if [ "$slots" -eq 1 ]; then
-  ticket=$queue/$(date +%s)-$(printf '%07d' $$)
-  : > "$ticket"
+  # Named by the moment it came, to the microsecond, so two in one second keep their order
+  # whatever their pids; it holds its guard's start time, so a pid reused by a later
+  # process can't keep a dead guard's place at the head of the queue.
+  # Written whole under a name the scan skips, then renamed into place, so no other guard
+  # ever reads it half made (Codex's batch 2 review, 12). LC_ALL keeps ps's date the same
+  # for every guard reading it.
+  ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$(printf '%07d' $$)
+  publish() { LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
+  publish
 fi
 trap 'rm -f ${ticket:+"$ticket"}' EXIT
 # Prints the live tickets, oldest first, and drops those whose guard has gone.
@@ -102,7 +109,18 @@ tickets() {
   for t in "$queue"/*; do
     [ -e "$t" ] || continue
     p=${t##*-}; p=$((10#$p))
-    if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+    held=$(cat "$t" 2>/dev/null)
+    if [ -z "$held" ]; then
+      # An empty ticket is an older guard's (worktrees that haven't merged this): it holds
+      # its place while its pid runs.
+      if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+      continue
+    fi
+    if [ "$(LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
+      echo "$t"
+    else
+      rm -f "$t"
+    fi
   done | sort
 }
 # Whether a ticket other than this job's own waits.
@@ -114,6 +132,9 @@ slot=1
 acquire() {
   while :; do
     slot=1
+    # A ticket that vanished while its guard waits (an older guard once dropped live ones)
+    # goes back under its own name, so the job keeps its place in the queue.
+    if [ -n "$ticket" ] && [ ! -e "$ticket" ]; then publish; fi
     if [ -n "$ticket" ] && [ "$(tickets | head -1)" != "$ticket" ]; then
       slot=$((slots + 1))
     elif [ -z "$ticket" ] && others_wait; then
@@ -167,6 +188,15 @@ admit() {
       if over "$load" "$limit"; then reason="load ${load}, a second job waits for under ${limit}"; fi
     fi
     [ "${level:-1}" -lt 4 ] || reason="critical memory pressure"
+    # Low on disk, first let go of this worktree's own incremental sessions that no build
+    # has touched for 6 hours (they held 92 GB across worktrees on 2026-12-18), once a job.
+    if [ -z "${pruned:-}" ] && [ "${disk:-0}" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
+      pruned=$(find "$top/target" -maxdepth 6 -type d -path '*/incremental/*/s-*' -mmin +360 \
+        -prune -print 2>/dev/null | while read -r d; do rm -rf "$d" && echo x; done | wc -l | tr -d ' ')
+      printf '%s\t%s\t%s\tpruned %s stale incremental sessions at %s GB free\n' "$(date '+%F %T')" \
+        "${label:-$1}" "$(pwd -P | sed 's|.*/||')" "$pruned" "${disk:-?}" >> "$log"
+      disk=$(disk_gb)
+    fi
     [ "${disk:-0}" -ge 20 ] || reason="disk free ${disk:-?} GB"
     if [ "$gpu" = 1 ] && [ "$(gpu_stat 'Device Utilization %')" -ge 70 ] 2>/dev/null; then
       reason="GPU busy"

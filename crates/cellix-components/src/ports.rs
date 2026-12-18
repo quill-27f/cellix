@@ -3,7 +3,11 @@
 //! lays out and draws the same rows; a press resolves to `(id, action)`, so a window that
 //! draws from state can send it as it is.
 
+use cellix_render::{Grid, Measure, Rect, Style};
 use serde::{Deserialize, Serialize};
+
+use crate::measures;
+use crate::theme::{Theme, readable};
 
 /// A port something of the workspace listens on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -99,6 +103,213 @@ pub fn rows(listeners: &[Listener], forwards: &[(u16, u16)]) -> Vec<PortRow> {
     }
     rows.sort_by_key(|r| r.id);
     rows
+}
+
+/// Where a row's buttons stand, first to last, and whether they say the short words.
+pub struct PortButtons(pub Vec<(PortAction, Rect)>, pub bool);
+
+impl PortButtons {
+    /// What a button says: the short word where the list is narrow.
+    pub fn say(&self, action: PortAction) -> &'static str {
+        if self.1 {
+            action.short()
+        } else {
+            action.label()
+        }
+    }
+
+    /// The action whose button holds the cell, if one does.
+    pub fn at(&self, x: u16, y: u16) -> Option<PortAction> {
+        self.0
+            .iter()
+            .find(|(_, chip)| chip.contains(x, y))
+            .map(|(action, _)| *action)
+    }
+}
+
+/// The list as a window draws and presses it: the rows, how far they're scrolled, where they
+/// go and where the pointer is.
+pub struct PortsView<'a> {
+    pub rows: &'a [PortRow],
+    /// The first row shown.
+    pub top: usize,
+    /// Where the rows go.
+    pub screen: Rect,
+    /// The whole pane, for the band under a row the pointer is on.
+    pub pane: Rect,
+    /// The pane's edge, in the screen's pixels, for that band.
+    pub edge: f32,
+    pub hover: Option<(u16, u16)>,
+}
+
+impl PortsView<'_> {
+    /// The row at `y` and where its buttons stand, the last at the row's end. The number
+    /// always keeps its place: a button that would cover it isn't drawn, the last button
+    /// (Stop forwarding) the last to go. Where the whole words don't fit, the short ones go
+    /// in; where even those would leave too little for the number and where it goes, they
+    /// wait for the pointer, since what a row says outranks what it can do.
+    pub fn buttons_at(&self, y: u16, measure: &dyn Measure) -> Option<(&PortRow, PortButtons)> {
+        let screen = self.screen;
+        let line = y.checked_sub(screen.y).filter(|_| y < screen.bottom())?;
+        let row = self.rows.get(self.top + line as usize)?;
+        let least = screen.x + 2 + row.id.to_string().len() as u16 + 2;
+        let lay = |short: bool| {
+            let mut right = screen.right().saturating_sub(2);
+            let mut placed = Vec::new();
+            let mut all = true;
+            for action in row.actions().into_iter().rev() {
+                let words = if short {
+                    action.short()
+                } else {
+                    action.label()
+                };
+                let w = measures::button_cells(words, measure).chars().count() as u16;
+                if right.saturating_sub(w) < least {
+                    all = false;
+                    break;
+                }
+                right = right.saturating_sub(w);
+                placed.push((action, Rect::new(right, y, w, 1)));
+                right = right.saturating_sub(2);
+            }
+            placed.reverse();
+            (placed, all)
+        };
+        // The whole words where they and the forward both fit, else the short ones where those
+        // do; where neither leaves the forward room, the buttons wait for the pointer, whole
+        // where they fit the row at all, else short and as many as fit.
+        let (forward, _) = row.parts();
+        let said = format!("{}{forward}", row.id);
+        let leaves_room = |placed: &[(PortAction, Rect)]| {
+            let first = placed.first().map_or(screen.right(), |(_, r)| r.x);
+            let room = f32::from(first.saturating_sub(2).saturating_sub(screen.x + 2));
+            measures::elide(&said, room, measure) == said
+        };
+        let (whole, whole_all) = lay(false);
+        let (short, short_all) = lay(true);
+        let (placed, short) = if whole_all && leaves_room(&whole) {
+            (whole, false)
+        } else if short_all && leaves_room(&short) {
+            (short, true)
+        } else if !self.pointed(y) {
+            (Vec::new(), false)
+        } else if whole_all {
+            (whole, false)
+        } else {
+            (short, true)
+        };
+        Some((row, PortButtons(placed, short)))
+    }
+
+    fn pointed(&self, y: u16) -> bool {
+        self.hover
+            .is_some_and(|h| Rect::new(self.screen.x, y, self.screen.w, 1).contains(h.0, h.1))
+    }
+
+    /// What a press at the cell does: the row's id and the action of the button pressed.
+    pub fn press(&self, x: u16, y: u16, measure: &dyn Measure) -> Option<(u16, PortAction)> {
+        let (row, buttons) = self.buttons_at(y, measure)?;
+        buttons.at(x, y).map(|action| (row.id, action))
+    }
+
+    /// Draws the list.
+    pub fn draw(&self, grid: &mut Grid, theme: &Theme, measure: &dyn Measure) {
+        let screen = self.screen;
+        grid.fill(screen, theme.sidebar);
+        let quiet = Style {
+            fg: theme.gutter.fg,
+            ..theme.sidebar
+        };
+        if self.rows.is_empty() {
+            grid.label(
+                screen.x + 2,
+                screen.y + 1,
+                "Nothing here listens on a port",
+                quiet,
+                screen.right(),
+            );
+            return;
+        }
+        for (index, _) in self
+            .rows
+            .iter()
+            .skip(self.top)
+            .take(screen.h as usize)
+            .enumerate()
+        {
+            let y = screen.y + index as u16;
+            let Some((row, buttons)) = self.buttons_at(y, measure) else {
+                continue;
+            };
+            let end = buttons
+                .0
+                .first()
+                .map_or(screen.right(), |(_, r)| r.x.saturating_sub(2));
+            let pointed = self.pointed(y);
+            if pointed {
+                let pane = self.pane;
+                let whole = Rect::new(pane.x, y, pane.right().saturating_sub(pane.x), 1);
+                let band = measures::band(whole, self.edge, 0.0, measure);
+                grid.panel(band, 12, Some(theme.row_hover), None);
+            }
+            let words = Style {
+                fg: if pointed {
+                    readable(theme.gutter.fg, theme.row_hover, 5.0)
+                } else {
+                    theme.gutter.fg
+                },
+                ..theme.sidebar
+            };
+            let number = Style {
+                fg: theme.text.fg,
+                ..theme.sidebar
+            };
+            let next = grid.label(screen.x + 2, y, &row.id.to_string(), number, end);
+            let (forward, who) = row.parts();
+            let room = f32::from(end.saturating_sub(next));
+            // Where it's forwarded outranks who listens: the program goes first when short.
+            let both = format!("{forward}{who}");
+            let mut said = measures::elide(&both, room, measure);
+            if said != both && !forward.is_empty() {
+                said = measures::elide(&forward, room, measure);
+            }
+            grid.label(next, y, &said, words, end);
+            for &(action, chip) in &buttons.0 {
+                self.draw_button(grid, theme, measure, chip, buttons.say(action));
+            }
+        }
+    }
+
+    /// A quiet button at the end of a row, lighter under the pointer, as Problems' Ask Agent.
+    fn draw_button(
+        &self,
+        grid: &mut Grid,
+        theme: &Theme,
+        measure: &dyn Measure,
+        chip: Rect,
+        words: &str,
+    ) {
+        let quiet = theme.quiet_button(theme.row_hover);
+        let on_it = self.hover.is_some_and(|h| chip.contains(h.0, h.1));
+        let fill = if on_it {
+            theme.quiet_button(quiet)
+        } else {
+            quiet
+        };
+        let cells = measures::button_cells(words, measure);
+        let style = Style {
+            fg: theme.text.fg,
+            bg: if measure.in_cells() {
+                fill
+            } else {
+                theme.sidebar.bg
+            },
+            ..theme.sidebar
+        };
+        let from = grid.painted_so_far();
+        grid.row_button((chip.x, chip.y), &cells, words, fill, style);
+        grid.lift_since(from, measures::row_button_foot_lift(measure));
+    }
 }
 
 #[cfg(test)]

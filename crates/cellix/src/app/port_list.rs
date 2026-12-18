@@ -6,7 +6,7 @@
 use super::*;
 use crate::clash::Tab;
 use crate::ports::{self, Listener};
-use cellix_components::ports::{self as model, PortAction, PortRow};
+use cellix_components::ports::{self as model, PortAction, PortRow, PortsView};
 
 /// How often it looks while the tab stands.
 const EVERY: std::time::Duration = std::time::Duration::from_secs(3);
@@ -18,20 +18,6 @@ pub(super) struct Watch {
     last: Option<std::time::Instant>,
     /// What listens now, as the last look found.
     pub now: Vec<Listener>,
-}
-
-/// Where a row's buttons stand, first to last.
-pub(super) struct PortButtons(pub Vec<(PortAction, Rect)>, pub bool);
-
-impl PortButtons {
-    /// What a button says: the short word where the list is narrow.
-    pub fn say(&self, action: PortAction) -> &'static str {
-        if self.1 {
-            action.short()
-        } else {
-            action.label()
-        }
-    }
 }
 
 impl App {
@@ -85,7 +71,23 @@ impl App {
 
     /// The rows: every port listened on, then forwards of ports nothing listens on now.
     pub(super) fn port_rows(&self) -> Vec<PortRow> {
-        model::rows(&self.ports.now, &self.view.forwards)
+        model::rows(&self.ports.now, &self.forwards())
+    }
+
+    /// The forwards this window reported; for a picture of the list in the tour, whose
+    /// terminal client forwards nothing, `CELLIX_TEST_FORWARDS=5173:51173,8080:51080` stands in.
+    fn forwards(&self) -> Vec<(u16, u16)> {
+        if !self.view.forwards.is_empty() {
+            return self.view.forwards.clone();
+        }
+        std::env::var("CELLIX_TEST_FORWARDS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|pair| {
+                let (remote, local) = pair.split_once(':')?;
+                Some((remote.parse().ok()?, local.parse().ok()?))
+            })
+            .collect()
     }
 
     pub(super) fn ports_screen(&self) -> Option<Rect> {
@@ -116,172 +118,59 @@ impl App {
         self.ports.last = None;
     }
 
-    /// Where the buttons of the row at `y` stand, the last at the row's end.
-    pub(super) fn port_buttons_at(&self, y: u16) -> Option<(PortRow, PortButtons)> {
+    /// The list as it's drawn and pressed here.
+    fn ports_view<'a>(&self, rows: &'a [PortRow]) -> Option<PortsView<'a>> {
+        let screen = self.ports_screen()?;
+        let pane = self.dock_area().unwrap_or(screen);
+        Some(PortsView {
+            rows,
+            top: self.ports_top(),
+            screen,
+            pane,
+            edge: self.pane_edge(),
+            hover: self.view.hover,
+        })
+    }
+
+    /// The row at `y` and where its buttons stand: none where something stands over the list.
+    #[cfg(test)]
+    pub(super) fn port_buttons_at(
+        &self,
+        y: u16,
+    ) -> Option<(PortRow, cellix_components::ports::PortButtons)> {
         if self.dock.front != Front::Ports || !self.nothing_over() {
             return None;
         }
-        let screen = self.ports_screen()?;
-        let line = y.checked_sub(screen.y).filter(|_| y < screen.bottom())?;
-        let row = self
-            .port_rows()
-            .into_iter()
-            .nth(self.ports_top() + line as usize)?;
-        let measure = &*self.view.measure;
-        // The number always keeps its place: a button that would cover it isn't drawn, the
-        // last button (Stop forwarding) first to stay. Where the whole words don't fit, the
-        // short ones go in.
-        let least = screen.x + 2 + row.id.to_string().len() as u16 + 2;
-        let lay = |short: bool| {
-            let mut right = screen.right().saturating_sub(2);
-            let mut placed = Vec::new();
-            let mut all = true;
-            for action in row.actions().into_iter().rev() {
-                let words = if short {
-                    action.short()
-                } else {
-                    action.label()
-                };
-                let w = measures::button_cells(words, measure).chars().count() as u16;
-                if right.saturating_sub(w) < least {
-                    all = false;
-                    break;
-                }
-                right = right.saturating_sub(w);
-                placed.push((action, Rect::new(right, y, w, 1)));
-                right = right.saturating_sub(2);
-            }
-            placed.reverse();
-            (placed, all)
-        };
-        let (mut placed, whole) = lay(false);
-        let mut short = false;
-        if !whole {
-            let (words, all) = lay(true);
-            if all {
-                (placed, short) = (words, true);
-            }
-        }
-        // Where the buttons would leave too little for the number and where it goes, they
-        // wait for the pointer: what the row says outranks what it can do.
-        let first = placed.first().map_or(screen.right(), |(_, r)| r.x);
-        let (forward, _) = row.parts();
-        let said = format!("{}{forward}", row.id);
-        let room = f32::from(first.saturating_sub(2).saturating_sub(screen.x + 2));
-        let crowded = crate::context::elide(&said, room, measure) != said;
-        let pointed = self
-            .view
-            .hover
-            .is_some_and(|h| Rect::new(screen.x, y, screen.w, 1).contains(h.0, h.1));
-        if crowded && !pointed {
-            placed.clear();
-        }
-        Some((row, PortButtons(placed, short)))
+        let rows = self.port_rows();
+        let view = self.ports_view(&rows)?;
+        let (row, buttons) = view.buttons_at(y, &*self.view.measure)?;
+        Some((row.clone(), buttons))
     }
 
     pub(super) fn draw_ports(&self, grid: &mut Grid, screen: Rect) {
-        let theme = &self.view.theme;
-        grid.fill(screen, theme.sidebar);
-        let quiet = Style {
-            fg: theme.gutter.fg,
-            ..theme.sidebar
-        };
         let rows = self.port_rows();
-        if rows.is_empty() {
-            grid.label(
-                screen.x + 2,
-                screen.y + 1,
-                "Nothing here listens on a port",
-                quiet,
-                screen.right(),
-            );
+        let Some(mut view) = self.ports_view(&rows) else {
             return;
-        }
-        for (index, row) in rows
-            .iter()
-            .skip(self.ports_top())
-            .take(screen.h as usize)
-            .enumerate()
-        {
-            let y = screen.y + index as u16;
-            let buttons = self.port_buttons_at(y);
-            let end = buttons
-                .as_ref()
-                .and_then(|(_, b)| b.0.first().map(|(_, r)| r.x.saturating_sub(2)))
-                .unwrap_or(screen.right());
-            let pointed = self
-                .view
-                .hover
-                .is_some_and(|h| Rect::new(screen.x, y, screen.w, 1).contains(h.0, h.1));
-            if pointed {
-                let pane = self.dock_area().unwrap_or(screen);
-                let whole = Rect::new(pane.x, y, pane.right().saturating_sub(pane.x), 1);
-                let band = measures::band(whole, self.pane_edge(), 0.0, &*self.view.measure);
-                grid.panel(band, 12, Some(theme.row_hover), None);
-            }
-            let words = Style {
-                fg: if pointed {
-                    crate::theme::readable(theme.gutter.fg, theme.row_hover, 5.0)
-                } else {
-                    theme.gutter.fg
-                },
-                ..theme.sidebar
-            };
-            let number = Style {
-                fg: theme.text.fg,
-                ..theme.sidebar
-            };
-            let next = grid.label(screen.x + 2, y, &row.id.to_string(), number, end);
-            let (forward, who) = row.parts();
-            let room = f32::from(end.saturating_sub(next));
-            let measure = &*self.view.measure;
-            // Where it's forwarded outranks who listens: the program goes first when short.
-            let both = format!("{forward}{who}");
-            let mut said = crate::context::elide(&both, room, measure);
-            if said != both && !forward.is_empty() {
-                said = crate::context::elide(&forward, room, measure);
-            }
-            grid.label(next, y, &said, words, end);
-            if let Some((_, buttons)) = buttons {
-                for &(action, chip) in &buttons.0 {
-                    self.draw_port_button(grid, chip, buttons.say(action));
-                }
-            }
-        }
-    }
-
-    /// A quiet button at the end of a row, lighter under the pointer, as Problems' Ask Agent.
-    fn draw_port_button(&self, grid: &mut Grid, chip: Rect, words: &str) {
-        let theme = &self.view.theme;
-        let quiet = theme.quiet_button(theme.row_hover);
-        let on_it = self.view.hover.is_some_and(|h| chip.contains(h.0, h.1));
-        let fill = if on_it {
-            theme.quiet_button(quiet)
-        } else {
-            quiet
         };
-        let cells = measures::button_cells(words, &*self.view.measure);
-        let style = Style {
-            fg: theme.text.fg,
-            bg: if self.view.measure.in_cells() {
-                fill
-            } else {
-                theme.sidebar.bg
-            },
-            ..theme.sidebar
-        };
-        let from = grid.painted_so_far();
-        grid.row_button((chip.x, chip.y), &cells, words, fill, style);
-        grid.lift_since(from, measures::row_button_foot_lift(&*self.view.measure));
+        view.screen = screen;
+        // Buttons answer the pointer only where nothing stands over the list.
+        if !self.nothing_over() {
+            view.hover = None;
+        }
+        view.draw(grid, &self.view.theme, &*self.view.measure);
     }
 
     /// A press on the list: a button does what it says.
     pub(super) fn ports_press(&mut self, x: u16, y: u16) {
-        let Some((row, buttons)) = self.port_buttons_at(y) else {
+        if self.dock.front != Front::Ports || !self.nothing_over() {
+            return;
+        }
+        let rows = self.port_rows();
+        let Some(view) = self.ports_view(&rows) else {
             return;
         };
-        if let Some((action, _)) = buttons.0.into_iter().find(|(_, chip)| chip.contains(x, y)) {
-            self.port_act(row.id, action);
+        if let Some((id, action)) = view.press(x, y, &*self.view.measure) {
+            self.port_act(id, action);
         }
     }
 

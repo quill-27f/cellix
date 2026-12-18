@@ -20,7 +20,12 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .tempdir()?
         .keep()
         .canonicalize()?
-        .join("orchard");
+        // The person's long folder, for the Explorer's header (to-do 122).
+        .join(if scene.starts_with("tree-header") {
+            "MusicAIPDomainIntelligenceDocs"
+        } else {
+            "orchard"
+        });
     std::fs::create_dir(&dir)?;
     if scene == "compass" {
         let config = home.join(".config/cellix");
@@ -388,6 +393,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "agents"
         | "pair"
         | "cellix"
+        | "ports-dark"
+        | "ports-light"
         | "shell"
         | "compass"
         | "split"
@@ -397,7 +404,14 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "close"
         | "machine"
         | "exit"
-        | "remove" => {
+        | "remove"
+        | "bar-hover-light"
+        | "bar-hover-dark"
+        | "tree-header-hover-light"
+        | "tree-header-hover-dark"
+        | "tree-header-narrow-light"
+        | "tree-header-tiny-light"
+        | "tree-header-wide-light" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -418,6 +432,20 @@ if __name__ == "__main__":
         print(f"Ready to pick · {block}")
 "#,
             )?;
+            if scene.starts_with("bar-hover") || scene.starts_with("tree-header") {
+                // The person's pictures: a branch named mainline, nothing open, the pointer
+                // on the branch (to-do 121); a long folder's header (122).
+                let branch = if scene.starts_with("tree-header") {
+                    "feature/harvest-planning-by-orchard-block"
+                } else {
+                    "mainline"
+                };
+                let made = std::process::Command::new("git")
+                    .args(["init", "-q", "-b", branch])
+                    .current_dir(&dir)
+                    .status()?;
+                assert!(made.success());
+            }
             let profile = if scene != "shell" {
                 Profile::Local {
                     executable: std::env::current_dir()?.join("target/debug/cellix"),
@@ -446,11 +474,15 @@ if __name__ == "__main__":
             if let Some(view) = client.visual_view() {
                 use cellix_wire::{ClientMsg, WireCommand};
                 let action = if scene == "local-agents" {
-                    WireCommand::Run("Agent: List Agents".into())
+                    Some(WireCommand::Run("Agent: List Agents".into()))
+                } else if scene.starts_with("bar-hover") || scene.starts_with("tree-header") {
+                    None
                 } else {
-                    WireCommand::OpenFile("harvest.py".into())
+                    Some(WireCommand::OpenFile("harvest.py".into()))
                 };
-                assert!(view.send(&ClientMsg::Command(action)));
+                if let Some(action) = action {
+                    assert!(view.send(&ClientMsg::Command(action)));
+                }
                 if scene != "compass" {
                     settle(ctx, &mut client);
                 }
@@ -655,6 +687,39 @@ if __name__ == "__main__":
                     }
                 }
             }
+            if scene.starts_with("ports") {
+                // A window that forwards two ports of the workspace's machine, and the Ports
+                // tab those rows stand in.
+                if let Some(view) = client.visual_view() {
+                    use cellix_wire::{ClientMsg, Forward, WireCommand};
+                    view.send(&ClientMsg::Forwards(vec![
+                        Forward {
+                            remote: 5173,
+                            local: 51173,
+                        },
+                        Forward {
+                            remote: 8080,
+                            local: 51080,
+                        },
+                    ]));
+                    view.send(&ClientMsg::Command(WireCommand::Run(
+                        "View: Show Ports".into(),
+                    )));
+                }
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                while !client
+                    .visual_view()
+                    .and_then(|v| v.grid())
+                    .is_some_and(|grid| grid.text().contains("localhost:51080"))
+                {
+                    client.tick(ctx);
+                    assert!(
+                        std::time::Instant::now() < until,
+                        "the Ports tab never listed the forwards"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
             if scene == "shell" {
                 settle(ctx, &mut client);
             }
@@ -670,6 +735,44 @@ if __name__ == "__main__":
             app.select(0);
             if notices {
                 app.tabs[0].client.show_notices();
+            }
+            if scene.starts_with("tree-header") {
+                // The sidebar dragged narrow or wide by its edge, as a person drags it.
+                let columns = if scene.contains("tiny") {
+                    20.0
+                } else if scene.contains("narrow") {
+                    30.0
+                } else {
+                    62.0
+                };
+                drag_sidebar(ctx, &mut app.tabs[0].client, columns);
+            }
+            // The pointer resting on the bottom bar's branch, or the Explorer's branch picker.
+            let point = if scene.starts_with("bar-hover") {
+                Some("mainline")
+            } else if scene.starts_with("tree-header-hover") {
+                Some("Switch Branch")
+            } else {
+                None
+            };
+            if let Some(label) = point {
+                *POINT_AT.lock().unwrap() = Some(label);
+                let tab = &mut app.tabs[0];
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                while !tab
+                    .client
+                    .visual_view()
+                    .and_then(|v| v.grid())
+                    .is_some_and(|grid| {
+                        grid.regions()
+                            .iter()
+                            .any(|r| r.label.as_deref() == Some(label))
+                    })
+                {
+                    tab.client.tick(ctx);
+                    assert!(std::time::Instant::now() < until, "no {label} to point at");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
             }
             match scene {
                 "restart-dark" | "restart-light" => {
@@ -1075,4 +1178,100 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
     }
+}
+
+/// A scene's pointer, resting on the status item of this label as a person's would: Desktop
+/// lights what's under its own pointer (to-do 121).
+pub(crate) static POINT_AT: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Moves the pointer onto `POINT_AT`'s item, where the scene asked for one.
+pub(super) fn rest_pointer(ctx: &Context, app: &mut Desktop, raw: &mut egui::RawInput) {
+    let Some(label) = *POINT_AT.lock().unwrap() else {
+        return;
+    };
+    let current = app.current;
+    let Some(view) = app
+        .tabs
+        .get_mut(current)
+        .and_then(|t| t.client.visual_view())
+    else {
+        return;
+    };
+    let Some(layout) = view.layout() else {
+        return;
+    };
+    let Some((r, drop)) = view.grid().and_then(|grid| {
+        let r = grid
+            .regions()
+            .iter()
+            .find(|r| r.label.as_deref() == Some(label))?;
+        // The foot's rows stand lower, in the pixels under the grid, as Desktop finds them.
+        let row = (r.bounds.y / cellix_render::UNIT).clamp(0, i32::from(grid.height()) - 1);
+        let (_, drop) =
+            crate::grid_paint::stand(grid.height(), grid.foot, layout.under, row as u16);
+        Some((r.clone(), drop))
+    }) else {
+        return;
+    };
+    let unit = cellix_render::UNIT as f32;
+    let x = (r.bounds.x as f32 + r.bounds.w as f32 / 2.0) / unit * layout.cell.width as f32;
+    let y =
+        (r.bounds.y as f32 + r.bounds.h as f32 / 2.0) / unit * layout.cell.row as f32 + drop as f32;
+    let at = layout.origin + egui::vec2(x, y) / layout.scale;
+    raw.events.push(egui::Event::PointerMoved(at));
+    // eframe's own capture comes on the second pass, before the grid has been laid out and
+    // the pointer put on it: the scene takes its picture once the pointer has rested a while,
+    // with the server's echo of it in, as the browser scenes take theirs.
+    static RESTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let rested = RESTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    if rested == 30 {
+        browser_capture(ctx);
+    }
+    let _ = rested;
+    ctx.request_repaint();
+}
+
+/// Drags the sidebar's edge to `columns`, as a person does, and waits for the header to draw.
+fn drag_sidebar(ctx: &Context, client: &mut Terminal, columns: f32) {
+    use cellix_render::RegionKind;
+    use cellix_wire::{ClientMsg, Input, Mods, MouseKind};
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let edge = loop {
+        client.tick(ctx);
+        let found = client
+            .visual_view()
+            .and_then(|v| v.grid())
+            .and_then(|grid| {
+                grid.regions()
+                    .iter()
+                    .filter(|r| r.kind == RegionKind::Sash { across: false })
+                    .min_by_key(|r| r.bounds.x)
+                    .map(|r| r.bounds)
+            });
+        if let Some(edge) = found {
+            break edge;
+        }
+        assert!(std::time::Instant::now() < until, "no sidebar edge");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let unit = cellix_render::UNIT as f32;
+    let x = (edge.x as f32 + edge.w as f32 / 2.0) / unit;
+    let y = (edge.y as f32 + edge.h as f32 / 2.0) / unit;
+    let view = client.visual_view().unwrap();
+    for (kind, x) in [
+        (MouseKind::Left, x),
+        (MouseKind::Drag, (x + columns) / 2.0),
+        (MouseKind::Drag, columns),
+        (MouseKind::Up, columns),
+    ] {
+        assert!(view.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        })));
+    }
+    settle(ctx, client);
 }

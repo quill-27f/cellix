@@ -148,6 +148,10 @@ pub struct CellixView {
     /// Desktop's theme setting, said in each Hello.
     theme: Option<String>,
     remote: bool,
+    /// The forwards the server holds for this connection (`ClientMsg::Forwards`, 1.19): none
+    /// before the first report, so an empty list is never sent.
+    #[cfg(target_os = "macos")]
+    forwards_sent: Vec<(u16, u16)>,
     #[cfg(target_os = "macos")]
     pub(crate) browser: crate::browser::Browser,
 }
@@ -198,6 +202,8 @@ impl CellixView {
             theme,
             remote,
             #[cfg(target_os = "macos")]
+            #[cfg(target_os = "macos")]
+            forwards_sent: Vec::new(),
             browser: Default::default(),
         }
     }
@@ -465,10 +471,12 @@ impl CellixView {
                 | ServerMsg::Reply(_)
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
-                // A Ports row's Stop forwarding: this window's tunnel cancels it once the
-                // browser offers that (#110); until then nothing is forwarded to cancel.
-                | ServerMsg::StopForward(_)
                 | ServerMsg::Unknown => {}
+                // A Ports row's Stop forwarding: this window's tunnel cancels its route.
+                #[cfg(target_os = "macos")]
+                ServerMsg::StopForward(port) => self.browser.stop_forward(port),
+                #[cfg(not(target_os = "macos"))]
+                ServerMsg::StopForward(_) => {}
             }
         }
         // The last frame taken is acknowledged: the server sends the next as it is then.
@@ -493,6 +501,7 @@ impl CellixView {
         if self.link.as_ref().is_none_or(Link::closed) {
             self.browser.profile_disconnected(ctx);
             self.browser.reset_actions();
+            self.forwards_sent.clear();
         } else {
             if self.remote
                 && let Some(request) = self.browser.sync_profile(ctx)
@@ -503,8 +512,29 @@ impl CellixView {
             for reply in self.browser.replies() {
                 self.send(&ClientMsg::Command(reply));
             }
+            self.report_forwards();
         }
         std::mem::take(&mut self.heard)
+    }
+
+    /// Tells a 1.19 server which remote ports this window forwards, when that changes, for its
+    /// Ports list. An older server is never sent it.
+    #[cfg(target_os = "macos")]
+    fn report_forwards(&mut self) {
+        if !self.remote || self.welcome().is_none_or(|w| w.minor < 19) {
+            return;
+        }
+        let forwards = self.browser.forwards();
+        if self.forwards_sent == forwards {
+            return;
+        }
+        let list = forwards
+            .iter()
+            .map(|&(remote, local)| cellix_wire::Forward { remote, local })
+            .collect();
+        if self.send(&ClientMsg::Forwards(list)) {
+            self.forwards_sent = forwards;
+        }
     }
 
     /// The server may be on another machine with completely different
@@ -674,7 +704,7 @@ impl CellixView {
         self.blink_since = Instant::now();
     }
 
-    #[cfg(all(test, unix, feature = "cli-smoke"))]
+    #[cfg(any(all(test, unix, feature = "cli-smoke"), all(feature = "visual", unix)))]
     pub fn layout(&self) -> Option<Layout> {
         self.layout
     }

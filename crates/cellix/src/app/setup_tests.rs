@@ -646,7 +646,7 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
         "Done 0 of 0",
         "nothing given out yet",
         "HARNESS SETTINGS",
-        "Pause, who leads, agents it can use, replace or remove",
+        "Pause, pace, who leads, agents it can use, replace or remove",
         "[Close]",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
@@ -1223,14 +1223,16 @@ fn a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do() {
     fs::write(folder.join("lead.md"), &old_lead).unwrap();
     fs::write(folder.join("reviewer.md"), old_reviewer).unwrap();
 
-    // The lead's first turn: both ways, start at once, nothing waited on.
+    // The lead's first turn: both ways, nothing waited on, done reported in one command.
     let turn = crate::harness_revisions::roles::first_turn(&root, &revision).unwrap();
     for words in [
         "You are the project lead",
-        "they type to you here what to do, or they assign you a to-do in Manage harness",
-        "Start on either at once",
+        "they type it to you here, or they assign you a to-do in Manage harness",
+        "Doing the work yourself is usually cheapest",
         "`cellix agent send NAME",
         "To-dos are optional",
+        "`cellix harness done N --summary",
+        "With nothing assigned and nothing typed to you yet, start nothing",
         "ask the person what to work on: they can tell you here, or assign you a to-do",
     ] {
         assert!(turn.contains(words), "{words:?} missing:\n{turn}");
@@ -1272,9 +1274,9 @@ fn a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do() {
     let said = heard(&mut app, &file);
     for words in [
         "You are the reviewer role",
-        "the lead sends it to you here",
+        "the lead sends it here",
         "a to-do is assigned to you in the harness",
-        "Start on any of them at once",
+        "`cellix harness done N --summary",
     ] {
         assert!(said.contains(words), "{words:?} missing: {said}");
     }
@@ -1810,9 +1812,106 @@ fn manage_harness_says_what_goes_on_now_and_the_one_press_next() {
     let text = screen(&app).text();
     assert!(!text.contains("WHO LEADS"), "{text}");
     assert!(
-        text.contains("Pause, who leads, agents it can use"),
+        text.contains("Pause, pace, who leads, agents it can use"),
         "{text}"
     );
+}
+
+/// What an agent reports wrong (`cellix harness report`) shows under Now, with who said it,
+/// when and about which to-do, until the person clears it; and Harness settings' Pace and
+/// Time limit change what an agent given work is told from then on (to-do #123).
+#[cfg(unix)]
+#[test]
+fn manage_harness_shows_what_agents_report_and_sets_the_pace() {
+    use crate::harness_revisions::pace::{Mode, Pace};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    crate::harness_revisions::problems::report(
+        &root,
+        "claude-2",
+        Some("3"),
+        "data/prices-2026.csv isn't in the repository",
+    )
+    .unwrap();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::ManageProjectHarness);
+    let text = screen(&app).text();
+    for words in [
+        "REPORTED BY AGENTS",
+        "claude-2 · ",
+        "· about #3",
+        "data/prices-2026.csv isn't in the repository",
+        "[Clear]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Under Now, where the person looks first, and above Team.
+    let at = |words: &str| {
+        text.find(words)
+            .unwrap_or_else(|| panic!("{words}:\n{text}"))
+    };
+    assert!(at("NOW") < at("REPORTED BY AGENTS"), "{text}");
+    assert!(at("REPORTED BY AGENTS") < at("TEAM"), "{text}");
+    press(&mut app, "[Clear]");
+    let text = screen(&app).text();
+    assert!(!text.contains("REPORTED BY AGENTS"), "{text}");
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    assert!(history.open_problems().is_empty());
+
+    // The pace: the time the work needs, no limit, until the person picks.
+    unfold(&mut app);
+    let text = screen(&app).text();
+    for words in [
+        "Pace",
+        "Take the time needed",
+        "Finish fast",
+        "Time limit",
+        "None",
+        "4 h",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    press(&mut app, "Finish fast");
+    let spot = on_row(&screen(&app), "Time limit", "2 h");
+    click(&mut app, spot);
+    let pace = crate::harness_revisions::History::read(&root)
+        .unwrap()
+        .pace();
+    assert_eq!(
+        pace,
+        Pace {
+            mode: Mode::Fast,
+            limit_minutes: Some(120)
+        }
+    );
+    // An agent given work is told it with the work.
+    let revision = crate::harness_revisions::History::read(&root)
+        .unwrap()
+        .head()
+        .unwrap()
+        .to_string();
+    let task =
+        cellix_review::todos::add(&root, "Weigh the sample", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    let note = crate::harness_revisions::manage::assigned_note(&root, &task).unwrap();
+    for words in [
+        "The person assigned you #",
+        "“Weigh the sample”, in the harness.",
+        "the person wants this finished fast",
+        "Plan for 2 h in all.",
+        "`cellix harness done ",
+    ] {
+        assert!(note.contains(words), "{words:?} missing:\n{note}");
+    }
+    // And back to the time it needs, the limit kept.
+    press(&mut app, "Take the time needed");
+    let pace = crate::harness_revisions::History::read(&root)
+        .unwrap()
+        .pace();
+    assert_eq!(pace.mode, Mode::Thorough);
+    assert_eq!(pace.limit_minutes, Some(120));
 }
 
 /// To assign's rows carry Give: one press asks in the foot as Assign… did, to the session the

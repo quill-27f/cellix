@@ -2301,7 +2301,12 @@ impl App {
     /// The Compass item: its mark and name, and what needs the person in the colour that
     /// says so, with the needs-you dot the bar's other word of it has. Quiet when nothing
     /// does.
-    pub(super) fn draw_status_compass(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
+    pub(super) fn draw_status_compass(
+        &self,
+        grid: &mut Grid,
+        (at, end): (u16, u16),
+        y: u16,
+    ) -> Bounds {
         let theme = &self.view.theme;
         let bar = theme.status;
         let hovered = self
@@ -2318,11 +2323,10 @@ impl App {
         } else {
             status_chip(self.view.measure.as_ref())
         };
-        if hovered || showing {
-            let fill = if showing { theme.tint } else { theme.row_hover };
-            let left = at as f32 + 0.4;
-            let right = end as f32 - 0.4;
-            let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+        let left = at as f32 + 0.4;
+        let right = end as f32 - 0.4;
+        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+        if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
         }
         let color = if hovered || showing {
@@ -2354,6 +2358,7 @@ impl App {
             };
             grid.label_at(x + 1.2, cell + 2, y, &needs, said, end, 90);
         }
+        chip
     }
 }
 

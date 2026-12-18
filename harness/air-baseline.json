@@ -381,6 +381,15 @@
     "'on papers/scanned-figure.pdf, page 1' right of a line": 2,
     "ink at 576x2400 above a line": 1
   },
+  "175-ports-wide": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-hover": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-light": {
+    "'Stop forwarding' above a line": 3
+  },
   "176-review-suggested": {
     "'/// Returned when the queue is full.' left of a line": 0,
     "'/// Returned when the queue is full.' right of a line": 0,
@@ -645,6 +654,18 @@
   },
   "331-setup-sign-in-narrow": {
     "'led×er' above a line": 5
+  },
+  "332-manage-harness-reported": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "333-manage-harness-reported-72": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "334-manage-harness-pace": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "335-manage-harness-pace-72": {
+    "'▾ HARNESS SETTINGS' below a line": 0
   },
   "34-hover-header": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -3842,6 +3863,14 @@
   "desktop-offline-browser": {
     "ink at 1024x224 above a line": 1,
     "ink at 960x192 right of a line": 0
+  },
+  "desktop-ports-dark": {
+    "ink at 1920x832 above a line": 3,
+    "ink at 1920x896 above a line": 3
+  },
+  "desktop-ports-light": {
+    "ink at 1920x832 above a line": 3,
+    "ink at 1920x896 above a line": 3
   },
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
