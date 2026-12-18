@@ -287,7 +287,8 @@ stop_tree() {
   signal_tree -KILL
 }
 
-# Ends what the job left running and logs each one. Prints how many it ended.
+# Ends what the job left running and logs each one. Prints how many it ended, or "failed"
+# when the reaper couldn't look.
 reap() {
   [ "${CELLIX_GUARD_REAP:-1}" = 1 ] || { echo 0; return; }
   for other in "$state"/lock "$state"/lock.*; do
@@ -306,7 +307,7 @@ reap() {
     printf '%s\t%s\t%s\treaper failed (exit %s): what the job left running is unknown\n' \
       "$(date '+%F %T')" "${label:-$job}" "$(pwd -P | sed 's|.*/||')" "$reaped" >> "$log"
     echo "guard: the reaper failed (exit $reaped), so what the job left running is unknown" >&2
-    echo 1
+    echo failed
     return
   fi
   [ -n "$ended" ] || { echo 0; return; }
@@ -428,7 +429,13 @@ else
   record "$1" "$code" ok
 fi
 left=$(reap)
-if [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
+if [ "$left" = failed ]; then
+  # Not a count: nothing was ended, and what's running is unknown.
+  if [ "$code" = 0 ]; then
+    echo "guard: the job passed, but what it left running couldn't be looked for: failing it" >&2
+    code=70
+  fi
+elif [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
   echo "guard: the job passed but left $left program(s) built here running, ended now and listed in $log: a test that leaves one running is a bug" >&2
   code=70
 fi

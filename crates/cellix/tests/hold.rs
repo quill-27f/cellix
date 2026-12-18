@@ -183,8 +183,10 @@ fn a_host_keeps_the_name_of_the_test_that_started_it() {
         .spawn()
         .unwrap();
     // Serving: its socket answers, so it watches the socket and has written what it keeps.
+    // Asked only by connecting: left_running would clear away a socket that didn't answer
+    // yet, and the host would end with it.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while hold::left_running(&folder).is_empty() {
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
         if let Some(status) = host.try_wait().unwrap() {
             panic!("the host ended before serving: {status}");
         }

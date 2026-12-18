@@ -57,15 +57,17 @@ class Reap(unittest.TestCase):
         with open(self.pids) as f:
             return [int(p) for p in f.read().split()]
 
-    def guard(self, script, grace="3"):
+    def guard(self, script, grace="3", timeout=300, path=None):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": grace, "CELLIX_GUARD_WAIT": "120",
                "CELLIX_GUARD_SLOTS": "1"}
+        if path:
+            env["PATH"] = f"{path}:{env['PATH']}"
         env.pop("CI", None)
         # Started apart, as a server is: the job's own shell is long gone when it's looked for.
         job = f"( {script} > /dev/null 2>&1 & echo $! >> {self.pids} ); exit 0"
         return subprocess.run([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
                               cwd=self.repo, capture_output=True, text=True, env=env,
-                              timeout=300)
+                              timeout=timeout)
 
     def logged(self):
         if not os.path.exists(self.log):
@@ -143,11 +145,51 @@ class Reap(unittest.TestCase):
         cache = os.path.join(run, ".cacheAb12Cd")
         socket = os.path.join(cache, "cellix", "sessions", "ed57f2053e43c550", "1-2.sock")
         with open(cache + ".test", "w") as f:
-            f.write("terminal::a_leaky_one::workspace")
-        ran = self.guard(f"{host} session-host {socket}")
+            f.write("terminal::a_leaky_one::workspace\nand a second line")
+        # Another whose cache left no name: nothing else is taken for one, not a file of the
+        # same kind further up.
+        unnamed = os.path.join(run, ".cacheEf34Gh", "cellix", "sessions", "ed57", "3-2.sock")
+        with open(run + ".test", "w") as f:
+            f.write("a decoy")
+        ran = self.guard(f"{host} session-host {socket} & {host} session-host {unnamed}")
         self.assertEqual(ran.returncode, 70, ran.stderr)
-        self.assertIn(f"session-host {socket} (started by test terminal::a_leaky_one::workspace)",
-                      self.logged())
+        logged = self.logged()
+        self.assertIn(f"session-host {socket} (started by test terminal::a_leaky_one::workspace)\n",
+                      logged)
+        self.assertIn(f"session-host {unnamed}\n", logged)
+        self.assertNotIn("decoy", logged)
+        self.assertNotIn("second line", logged)
+
+    def test_a_name_that_isnt_a_file_stops_nothing(self):
+        # A pipe where a name would be is passed by: opening it to read would wait forever,
+        # before anything left running was ended.
+        host = self.fake_host()
+        folder = os.path.join(self.repo, "sessions")
+        os.makedirs(folder)
+        sockets = [os.path.join(folder, f"{n}-2.sock") for n in (1, 3)]
+        os.mkfifo(os.path.join(folder, "1-2.test"))
+        ran = self.guard(f"{host} session-host {sockets[0]} & {host} session-host {sockets[1]}",
+                         timeout=90)
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        for socket in sockets:
+            self.assertIn(f"session-host {socket}\n", self.logged())
+        out = subprocess.run(["pgrep", "-f", f"^{host} session-host"], capture_output=True,
+                             text=True)
+        self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
+
+    def test_a_listing_that_failed_is_not_taken_for_nothing_left(self):
+        # ps answering the guard but not the reaper's listing: what's running is unknown, which
+        # fails the job and says so, never as a count of what was ended.
+        stand_in = os.path.join(self.repo, "bin")
+        os.makedirs(stand_in)
+        with open(os.path.join(stand_in, "ps"), "w") as f:
+            f.write('#!/bin/sh\ncase "$*" in *uid=*) exit 1 ;; esac\nexec /bin/ps "$@"\n')
+        os.chmod(os.path.join(stand_in, "ps"), 0o755)
+        ran = self.guard("true", path=stand_in)
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        self.assertIn("reaper failed (exit 3)", self.logged())
+        self.assertIn("couldn't be looked for", ran.stderr)
+        self.assertNotIn("left 1 program", ran.stderr)
 
     def test_a_name_that_isnt_text_stops_nothing(self):
         # The name is the bytes a host was given; one that isn't UTF-8 is said as best it can

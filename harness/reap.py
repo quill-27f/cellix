@@ -16,6 +16,7 @@ environment can't be read back: the program it runs is what says whose it is.
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -31,6 +32,18 @@ def seconds(etime):
     for part in etime.split(":"):
         total = total * 60 + int(part)
     return days * 86400 + total
+
+
+class Unlisted(Exception):
+    """`ps` couldn't list processes: what's running is unknown, not nothing."""
+
+
+def listing(*columns):
+    """Every process, with `columns`, as `ps` lists them; Unlisted if it couldn't."""
+    ran = subprocess.run(["ps", "-A", "-o", ",".join(columns)], capture_output=True, text=True)
+    if ran.returncode != 0:
+        raise Unlisted(f"ps exited {ran.returncode}: {ran.stderr.strip()}")
+    return ran.stdout
 
 
 def lsof(pid, kind):
@@ -58,8 +71,7 @@ def leftovers(top, start, spare):
     places = [os.path.join(os.path.realpath(top), t) + os.sep
               for t in ("target", os.path.join("desktop", "target"))]
     now = time.time()
-    out = subprocess.run(["ps", "-A", "-o", "pid=,uid=,etime=,comm="],
-                         capture_output=True, text=True).stdout
+    out = listing("pid=", "uid=", "etime=", "comm=")
     found = []
     for line in out.splitlines():
         fields = line.split(None, 3)
@@ -78,8 +90,7 @@ def leftovers(top, start, spare):
 
 def descendants(pid):
     """pid's children, theirs and on, with their commands."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="],
-                         capture_output=True, text=True).stdout
+    out = listing("pid=", "ppid=", "command=")
     children = {}
     for line in out.splitlines():
         fields = line.split(None, 2)
@@ -93,20 +104,44 @@ def descendants(pid):
     return found
 
 
+MOST = 512
+
+
+def marker(path):
+    """The first line of a `.test` file, if it's a regular file: opened without blocking or
+    following a link, so a pipe or a device there can't hold the sweep up, and read only so
+    far, so nothing there can fill the log."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return ""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return ""
+        data = os.read(fd, MOST)
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
+    lines = data.decode("utf-8", "replace").splitlines()
+    return lines[0].strip() if lines else ""
+
+
 def named(socket):
-    """The test that started a host, kept in a `.test` file beside its socket (the host writes
-    it from CELLIX_TEST_NAME) or beside a folder it's in (a Desktop test's own cache, whose
-    name stays in the run's cache when the folder goes with the test). Read as bytes, so a
-    name that isn't UTF-8 can't stop the sweep."""
-    path = os.path.splitext(socket)[0]
-    while path and path != os.path.dirname(path):
-        try:
-            with open(path + ".test", "rb") as f:
-                return f.read().decode("utf-8", "replace").strip()
-        except OSError:
-            pass
-        path = os.path.dirname(path)
-    return ""
+    """The test that started a host. Looked for in two places only: beside its socket, where
+    the host writes it from CELLIX_TEST_NAME, and beside a Desktop test's own cache, in the
+    run's cache, where it stays when the cache goes with the test. That cache is the folder
+    the socket's path names as `<cache>/cellix/sessions/<project>/<socket>`."""
+    beside = marker(os.path.splitext(socket)[0] + ".test")
+    if beside:
+        return beside
+    sessions = os.path.dirname(os.path.dirname(socket))
+    cellix = os.path.dirname(sessions)
+    cache = os.path.dirname(cellix)
+    if (os.path.basename(sessions), os.path.basename(cellix)) != ("sessions", "cellix") \
+            or not os.path.basename(cache).startswith(".cache"):
+        return ""
+    return marker(cache + ".test")
 
 
 def held(command):
@@ -181,8 +216,17 @@ def main():
             except ProcessLookupError:
                 pass
     for pid, cwd, command in ended:
-        print(f"{pid}\t{cwd}\t{command}")
+        print(f"{pid}\t{one_line(cwd)}\t{one_line(command)}")
+
+
+def one_line(text):
+    """A log record's field: on one line, with no tab to split it."""
+    return "".join(" " if c < " " or c == "\x7f" else c for c in text)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Unlisted as e:
+        print(f"reap.py: couldn't look for what was left running: {e}", file=sys.stderr)
+        sys.exit(3)

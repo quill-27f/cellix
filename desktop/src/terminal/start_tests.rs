@@ -187,7 +187,7 @@ pub(super) fn a_test_workspace_keeps_its_own_cache() {
     let name = format!("{}::workspace", thread::current().name().unwrap());
     // The test's part on a thread of its own, whose end stands for the test's.
     let inner = name.clone();
-    let (cache, socket, program) = thread::Builder::new()
+    let (cache, sentinel, socket, program) = thread::Builder::new()
         .name(name.clone())
         .spawn(move || {
             let dir = tempfile::tempdir().unwrap();
@@ -242,6 +242,9 @@ pub(super) fn a_test_workspace_keeps_its_own_cache() {
             };
             until(&mut term, "opened", &mut |t| t.live());
             let cache = crate::recovery::test_cache::own().expect("the test's own cache");
+            // In it, so its going is seen even if something makes the folder again after.
+            let sentinel = cache.join("made-by-this-test");
+            std::fs::write(&sentinel, "").unwrap();
             // A shell, held by a host, as the ones left running were.
             let view = term.view.as_mut().unwrap();
             assert!(view.send(&cellix_wire::ClientMsg::Command(
@@ -281,7 +284,7 @@ pub(super) fn a_test_workspace_keeps_its_own_cache() {
             assert!(host_running(&socket), "no host for {}", socket.display());
             assert!(running(program));
             drop(term);
-            (cache, socket, program)
+            (cache, sentinel, socket, program)
         })
         .unwrap()
         .join()
@@ -289,7 +292,11 @@ pub(super) fn a_test_workspace_keeps_its_own_cache() {
     // Not in the run's cache, and gone with the test, its host and its program with it.
     let run = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from);
     assert!(run.is_none_or(|run| !socket.starts_with(run.join("cellix"))));
-    assert!(!cache.exists(), "{} outlived its test", cache.display());
+    // What's ending may write there again and make the folder anew, as the server does with
+    // its state: here one has.
+    std::fs::create_dir_all(cache.join("cellix")).unwrap();
+    assert!(!sentinel.exists(), "{} outlived its test", cache.display());
+    assert!(!socket.exists(), "{} outlived its test", socket.display());
     // Its name stays beside it, for a host that ran on all the same.
     let mut beside = cache.as_os_str().to_owned();
     beside.push(".test");
@@ -310,10 +317,10 @@ pub(super) fn a_test_workspace_keeps_its_own_cache() {
 
 /// Whether a host serves `socket`: a process whose command names it, which no other can.
 fn host_running(socket: &Path) -> bool {
-    let listed = std::process::Command::new("ps")
-        .args(["-A", "-o", "command="])
-        .output()
-        .unwrap();
+    host_running_by("ps", socket)
+}
+
+fn host_running_by(ps: &str, socket: &Path) -> bool {
     // By its last two parts, which are unique, since the host may name /tmp as /private/tmp.
     let parts: Vec<_> = socket.iter().rev().take(2).collect();
     let wanted = format!(
@@ -321,15 +328,43 @@ fn host_running(socket: &Path) -> bool {
         parts[1].to_string_lossy(),
         parts[0].to_string_lossy()
     );
-    String::from_utf8_lossy(&listed.stdout)
+    processes(ps, "command=")
         .lines()
         .any(|line| line.contains(" session-host ") && line.trim_end().ends_with(&wanted))
 }
 
 /// Whether process `pid` is there, as `ps` lists it.
 fn running(pid: u32) -> bool {
-    std::process::Command::new("ps")
-        .args(["-o", "pid=", "-p", &pid.to_string()])
-        .output()
-        .is_ok_and(|out| out.status.success())
+    running_by("ps", pid)
+}
+
+fn running_by(ps: &str, pid: u32) -> bool {
+    let pid = pid.to_string();
+    processes(ps, "pid=").lines().any(|line| line.trim() == pid)
+}
+
+/// Every process, with one column, as `ps` lists them. A listing that failed panics: what's
+/// running is unknown then, which isn't "gone".
+fn processes(ps: &str, column: &str) -> String {
+    let listed = std::process::Command::new(ps)
+        .args(["-A", "-o", column])
+        .output();
+    match listed {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        other => panic!("inconclusive: {ps} couldn't list processes: {other:?}"),
+    }
+}
+
+/// A `ps` that couldn't list processes says nothing about what's running: the test's checks
+/// that a host and its shell have gone call that inconclusive, never gone.
+#[test]
+fn a_process_listing_that_failed_is_inconclusive() {
+    let inconclusive = |check: &dyn Fn() -> bool| {
+        let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check))
+            .expect_err("a failed listing was read as an answer");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("inconclusive"), "{said}");
+    };
+    inconclusive(&|| host_running_by("false", Path::new("/a/b.sock")));
+    inconclusive(&|| running_by("false", std::process::id()));
 }
