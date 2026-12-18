@@ -14194,5 +14194,26 @@
     "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
     "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
     "passes": true
+  },
+  {
+    "id": "state-program-numbered-lines",
+    "milestone": 17,
+    "title": "A program a state window watches comes to it as its head and numbered lines, the same rows the frame route paints, and output that scrolls sends only the lines that changed",
+    "test": "a_watched_program_comes_to_a_state_window_as_numbered_lines",
+    "passes": true
+  },
+  {
+    "id": "state-program-replica",
+    "milestone": 17,
+    "title": "A state window holds a program's lines by number: what it neither watches nor shows goes, a new numbering drops all, and a line its head doesn't number refuses the batch",
+    "test": "a_programs_lines_are_held_by_number_and_go_with_their_epoch",
+    "passes": true
+  },
+  {
+    "id": "wire-1-23-old-window",
+    "milestone": 17,
+    "title": "A state window from before 1.23 is told of no programs",
+    "test": "a_window_from_before_programs_is_not_told_of_them",
+    "passes": true
   }
 ]

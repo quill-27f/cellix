@@ -30,6 +30,7 @@ mod profile;
 #[cfg(unix)]
 mod serve;
 mod state;
+mod state_program;
 mod state_tree;
 #[cfg(unix)]
 pub(crate) use serve::Preparing;
@@ -524,6 +525,7 @@ impl Core {
             self.links += 1;
             let mut new = state::Link::new(self.links, self.links);
             new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
+            new.programs = state_program::ProgramLink::new(hello.minor >= state::PROGRAM_MINOR);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -719,6 +721,8 @@ impl Core {
                     link.watch(watch);
                     client.stale = true;
                 }
+                // A program watched is numbered from now, before anything is sent of it.
+                self.count_watched();
                 return;
             }
             ClientMsg::Applied { seq } => {
@@ -1240,7 +1244,17 @@ impl Core {
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's
     /// question. Says whether the question changed.
+    /// Numbers the lines of the programs state clients watch, and only those (1.23).
+    fn count_watched(&mut self) {
+        let watched: std::collections::HashSet<_> = (self.clients.iter())
+            .filter_map(|c| c.state.as_ref())
+            .flat_map(|link| link.programs.watching())
+            .collect();
+        self.app.state_count(&watched);
+    }
+
     fn look_for_state(&mut self, now: Instant) -> bool {
+        self.count_watched();
         let watched: std::collections::HashSet<_> = (self.clients.iter())
             .filter_map(|c| c.state.as_ref())
             .flat_map(|link| link.tree.watching())
@@ -1418,6 +1432,8 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
 
 #[cfg(test)]
 pub(crate) mod state_harness;
+#[cfg(test)]
+mod state_program_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! a window sends as actions. Nothing here draws.
 
 use super::*;
-use cellix_wire::state::{ObjectId, Shell, Tab};
+use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 
 impl App {
     /// The open documents, with the one in front of the current view as the hint.
@@ -36,7 +36,48 @@ impl App {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             branch: self.branch.clone(),
+            programs: self.state_programs(),
         }
+    }
+
+    /// The side pane's programs in its order, with what their tabs are drawn from (1.23).
+    fn state_programs(&self) -> Vec<ProgramTab> {
+        let sessions = &self.dock.sessions;
+        let names = crate::dock::names_of(sessions);
+        (sessions.iter().zip(names))
+            .map(|(session, (label, whole))| ProgramTab {
+                id: session.object,
+                label,
+                whole,
+                serial: session.serial(),
+                name: session.name.clone(),
+                agent: session.agent_in_front().map(str::to_string),
+                shell: session.shell,
+                task: session.task(),
+                browser: session.browser,
+                running: session.running_program().is_some(),
+                exited: session.exited,
+                context: (session.usage.as_ref()).and_then(|u| u.percent()),
+                mark: session.mark().map(|mark| match mark {
+                    crate::dock::TabMark::Working => Mark::Working,
+                    crate::dock::TabMark::NeedsYou => Mark::NeedsYou,
+                    crate::dock::TabMark::Done => Mark::Done,
+                }),
+                acp: session.acp.is_some(),
+            })
+            .collect()
+    }
+
+    /// Numbers the lines of the programs in `watched`, and stops numbering the rest.
+    pub(crate) fn state_count(&mut self, watched: &std::collections::HashSet<ObjectId>) {
+        for session in &mut self.dock.sessions {
+            session.count_lines(watched.contains(&session.object));
+        }
+    }
+
+    /// A program in the side pane by its identity on the state route.
+    pub(crate) fn state_session(&self, id: ObjectId) -> Option<&crate::dock::Session> {
+        self.dock.sessions.iter().find(|s| s.object == id)
     }
 
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {

@@ -11,6 +11,9 @@ use cellix_wire::state::{
 };
 
 mod folders;
+mod programs;
+
+pub use programs::Prog;
 
 /// Why a batch wasn't applied, and what the window does about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -451,6 +454,8 @@ pub struct Replica {
     open_folders: HashSet<ObjectId>,
     /// The workspace's questions waiting for an answer, in the order asked (1.16).
     pub questions: Vec<Question>,
+    /// The programs this window watches (1.23).
+    programs: HashMap<ObjectId, Prog>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
@@ -472,6 +477,10 @@ pub struct Applied {
     pub questions: bool,
     /// Chunks were let go, so their lines are to be asked for again.
     pub dropped: Vec<ObjectId>,
+    /// Programs whose head or lines came or changed (1.23).
+    pub programs: Vec<ObjectId>,
+    /// Text programs asked this window to copy (OSC 52), in order (1.23).
+    pub copies: Vec<(ObjectId, String)>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
 }
@@ -541,6 +550,52 @@ impl Replica {
         self.unwatch(id)
     }
 
+    /// A program this window watches, once it has been sent.
+    pub fn program(&self, id: ObjectId) -> Option<&Prog> {
+        self.programs.get(&id).filter(|p| p.known)
+    }
+
+    /// A watch of a program: the server sends its head and screen, and the lines of `ranges`
+    /// not held (its history, as the window scrolls back). Lines held outside them and the
+    /// screen are let go. Before its head comes, `ranges` may be one empty run: a program is
+    /// watched while its ranges aren't an empty list.
+    pub fn watch_program(&mut self, id: ObjectId, ranges: Vec<Lines>) -> Watch {
+        let generation = self.generations.entry(id).or_default();
+        *generation += 1;
+        let generation = *generation;
+        let prog = self.programs.entry(id).or_insert_with(Prog::unknown);
+        prog.generation = generation;
+        prog.evict(&ranges);
+        let need: Vec<Lines> = if !prog.known {
+            ranges.iter().filter(|r| !r.is_empty()).copied().collect()
+        } else {
+            let numbered = prog.numbered();
+            (ranges.iter())
+                .map(|r| Lines::new(r.start.max(numbered.start), r.end.min(numbered.end)))
+                .flat_map(|r| prog.missing(r))
+                .collect()
+        };
+        prog.ask(need.clone());
+        let ranges = if ranges.is_empty() {
+            vec![Lines::new(0, 0)]
+        } else {
+            ranges
+        };
+        Watch {
+            id,
+            generation,
+            ranges,
+            need,
+            resolution: 0,
+        }
+    }
+
+    /// Lets go of a program: the server stops sending it.
+    pub fn unwatch_program(&mut self, id: ObjectId) -> Watch {
+        self.programs.remove(&id);
+        self.unwatch(id)
+    }
+
     /// Bytes of document text held, over every document.
     pub fn held_bytes(&self) -> usize {
         self.docs.values().map(Doc::held_bytes).sum()
@@ -603,6 +658,7 @@ impl Replica {
         let mut docs = Vec::new();
         let mut folders = Vec::new();
         let mut questions = Vec::new();
+        let mut programs = Vec::new();
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -629,6 +685,18 @@ impl Replica {
                     folders.push(folder);
                 }
                 Object::Question(question) => questions.push(question),
+                Object::Program {
+                    id,
+                    head,
+                    generation,
+                    lines,
+                } => {
+                    let mut prog = Prog::new(head);
+                    prog.generation = self.generations.get(&id).copied().unwrap_or(generation);
+                    prog.take(lines)
+                        .map_err(|why| Problem::Resync { ids: vec![id], why })?;
+                    programs.push((id, prog));
+                }
                 Object::Unknown(_) => unknown = true,
             }
         }
@@ -654,6 +722,8 @@ impl Replica {
             applied.shell = true;
             self.docs
                 .retain(|id, _| self.shell.tabs.iter().any(|t| t.id == *id));
+            self.programs
+                .retain(|id, _| self.shell.programs.iter().any(|p| p.id == *id));
             // A whole snapshot carries every open question and every folder watched.
             self.questions = std::mem::take(&mut questions);
             applied.questions = true;
@@ -674,6 +744,13 @@ impl Replica {
         for (id, doc) in docs {
             self.docs.insert(id, doc);
             applied.docs.push(id);
+        }
+        for (id, mut prog) in programs {
+            if let Some(old) = self.programs.get(&id) {
+                prog.follow(old);
+                self.programs.insert(id, prog);
+                applied.programs.push(id);
+            }
         }
         self.seq = snapshot.seq;
         self.through = self.through.max(snapshot.through);
@@ -703,6 +780,7 @@ impl Replica {
         let mut shell = None;
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
         let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
+        let mut program_work: HashMap<ObjectId, Prog> = HashMap::new();
         let mut questions: Option<Vec<Question>> = None;
         let mut gone = Vec::new();
         let mut applied = Applied {
@@ -790,6 +868,7 @@ impl Replica {
                 Change::Gone(id) => {
                     work.remove(&id);
                     folder_work.remove(&id);
+                    program_work.remove(&id);
                     let asked = questions.get_or_insert_with(|| self.questions.clone());
                     if asked.iter().any(|q| q.id == id) {
                         asked.retain(|q| q.id != id);
@@ -840,6 +919,44 @@ impl Replica {
                     upsert(asked, question);
                     applied.questions = true;
                 }
+                Change::Program { id, head } => {
+                    let Some(prog) = staged(&mut program_work, &self.programs, id) else {
+                        continue;
+                    };
+                    prog.take_head(head);
+                    if !applied.programs.contains(&id) {
+                        applied.programs.push(id);
+                    }
+                }
+                Change::Lines { id, lines, .. } => {
+                    let Some(prog) = staged(&mut program_work, &self.programs, id) else {
+                        continue;
+                    };
+                    if !prog.known {
+                        return Err(bad(id, "lines of a program before its head"));
+                    }
+                    prog.take(lines).map_err(|why| bad(id, &why))?;
+                    if !applied.programs.contains(&id) {
+                        applied.programs.push(id);
+                    }
+                }
+                Change::Found { id, epoch, found } => {
+                    if let Some(prog) = staged(&mut program_work, &self.programs, id) {
+                        prog.found = Some((epoch, found));
+                        if !applied.programs.contains(&id) {
+                            applied.programs.push(id);
+                        }
+                    }
+                }
+                Change::Pictures { id, placed } => {
+                    if let Some(prog) = staged(&mut program_work, &self.programs, id) {
+                        prog.placed = placed;
+                        if !applied.programs.contains(&id) {
+                            applied.programs.push(id);
+                        }
+                    }
+                }
+                Change::Copy { id, text } => applied.copies.push((id, text)),
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);
@@ -858,6 +975,7 @@ impl Replica {
             self.docs.insert(id, doc);
         }
         self.folders.extend(folder_work);
+        self.programs.extend(program_work);
         if let Some(questions) = questions {
             self.questions = questions;
         }
@@ -868,6 +986,8 @@ impl Replica {
                 self.open_folders.remove(&id);
             }
             applied.folders.retain(|f| *f != id);
+            self.programs.remove(&id);
+            applied.programs.retain(|p| *p != id);
         }
         self.seq = delta.seq;
         self.through = self.through.max(delta.through);
@@ -884,11 +1004,11 @@ fn upsert(questions: &mut Vec<Question>, question: Question) {
 }
 
 /// A document's working copy within a batch: the held one, copied once.
-fn staged<'a>(
-    work: &'a mut HashMap<ObjectId, Doc>,
-    held: &HashMap<ObjectId, Doc>,
+fn staged<'a, T: Clone>(
+    work: &'a mut HashMap<ObjectId, T>,
+    held: &HashMap<ObjectId, T>,
     id: ObjectId,
-) -> Option<&'a mut Doc> {
+) -> Option<&'a mut T> {
     match work.entry(id) {
         std::collections::hash_map::Entry::Occupied(entry) => Some(entry.into_mut()),
         std::collections::hash_map::Entry::Vacant(entry) => {

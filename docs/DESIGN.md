@@ -5415,6 +5415,18 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it only where it could run from the palette, refusing it with the reason otherwise.
   `Discard` closes a document without saving, after the window's own Save / Don't Save
   dialog. A peer older than 1.16 is sent none of these kinds.
+- **Wire 1.23: programs.** The `Shell` lists the side pane's programs (`ProgramTab`: what
+  each tab is drawn from, its mark, agent and context). A program is an object with an id
+  from the same space (`Session::object`); a window watches it and is sent its `Head` (size,
+  numbering, cursor, title, bells, modes it draws by) and its lines as `program::Row`s, each
+  by its number (see the numbering above). The screen always goes; history only as a watch's
+  ranges ask. Per window the server keeps a hash of each line it sent and sends a line again
+  only when its content differs, comparing every line the window holds, not only the
+  screen's. The window holds exactly the screen and what it watches, which is what the
+  server compares; a new epoch drops all of it. A program no window watches is not numbered
+  and sends nothing. The kinds for Find, pictures, OSC 52 copies and input (`Key`, `Paste`,
+  `Mouse`, `Resize`, `Focus`, `Find`) are in 1.23's wire and come in the commits after. A
+  peer older than 1.23 is told of no programs.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

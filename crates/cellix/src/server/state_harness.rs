@@ -64,6 +64,8 @@ pub(crate) struct StateClient {
     /// The longest message that came, as the wire frames it plain.
     pub(crate) largest: usize,
     pub(crate) streams: (cellix_wire::Encoder, cellix_wire::Encoder),
+    /// Program lines sent to it, over every batch (1.23).
+    pub(crate) program_lines: usize,
 }
 
 /// The bytes a message takes on the wire: plain, and on a remote link through `stream`.
@@ -110,6 +112,7 @@ impl StateClient {
             down: [0; 2],
             largest: 0,
             streams: streams(),
+            program_lines: 0,
         }
     }
 
@@ -139,6 +142,7 @@ impl StateClient {
             if matches!(msg, ServerMsg::Delta(_)) && std::mem::take(&mut self.drop_next) {
                 continue;
             }
+            self.program_lines += program_lines(&msg);
             match msg {
                 msg if Client::wants(&msg) => {
                     let out = self.state.take(msg);
@@ -191,6 +195,26 @@ impl StateClient {
         (self.state.replica.shell.tabs.iter())
             .find(|t| t.id == id)
             .map(|t| t.label.clone())
+    }
+}
+
+/// Program lines a message carries.
+fn program_lines(msg: &ServerMsg) -> usize {
+    use cellix_wire::state::{Change, Object};
+    match msg {
+        ServerMsg::Snapshot(s) => (s.objects.iter())
+            .map(|o| match o {
+                Object::Program { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum(),
+        ServerMsg::Delta(d) => (d.changes.iter())
+            .map(|c| match c {
+                Change::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum(),
+        _ => 0,
     }
 }
 

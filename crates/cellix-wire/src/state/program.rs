@@ -1,6 +1,7 @@
 //! A program in a terminal pane, as data (#115 step 4): the rows of its screen and history as
 //! runs of styled text, with colours as the program named them, so the window that draws them
-//! picks what each looks like in its own theme. See `docs/plans/client-drawing.md` §8.
+//! picks what each looks like in its own theme, with the head that says how they're numbered
+//! and what else the window draws. See `docs/plans/client-drawing.md` §8.
 
 use serde::{Deserialize, Serialize};
 
@@ -115,6 +116,91 @@ impl Row {
         }
         text
     }
+}
+
+/// A program's head: all a window needs besides its lines, sent whole when any of it changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Head {
+    /// Its screen, as the window that sizes it last set it.
+    pub columns: u16,
+    pub rows: u16,
+    /// How its lines are numbered: the screen's top row is line `base`, the `history` lines
+    /// above it count down to `base - history`. A line keeps its number as it scrolls into
+    /// history until `epoch` changes, and then every line held of it goes.
+    pub epoch: u32,
+    pub base: u32,
+    pub history: u32,
+    /// On the alternate screen, which keeps no history: the wheel goes to the program.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub alternate: bool,
+    /// Where its cursor is, on the screen, unless it hid it.
+    pub cursor: Option<Cursor>,
+    /// It takes the mouse: presses, drags and the wheel go to it rather than selecting.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mouse: bool,
+    /// What it calls itself (OSC 0 and 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Bells it has rung: a window rings each one it sees the count rise by.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub bells: u32,
+    /// It has ended, its last screen kept.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub exited: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub column: u16,
+    pub row: u16,
+    pub shape: Shape,
+    pub blinks: bool,
+}
+
+/// The cursor's shape as the program asked for it (DECSCUSR).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shape {
+    #[default]
+    Block,
+    Bar,
+    Underline,
+    /// A newer peer's: drawn as a block.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Line `at` of a program, as `Head` numbers them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    pub at: u32,
+    pub row: Row,
+}
+
+/// Where Find found the words, on line `line` from `column`, `columns` wide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub line: u32,
+    pub column: u16,
+    pub columns: u16,
+}
+
+/// A picture the program showed (kitty graphics, OSC 7501), its bitmap sent once as a
+/// `ServerMsg::Bitmap`, placed at a line and column, `columns` by `rows` cells.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placed {
+    pub bitmap: u64,
+    pub line: u32,
+    pub column: u16,
+    pub columns: f32,
+    pub rows: f32,
+    /// Where it starts within its first cell, as parts of a cell.
+    pub offset: (f32, f32),
+    /// Under the text when below zero.
+    pub layer: i32,
+}
+
+fn is_zero32(n: &u32) -> bool {
+    *n == 0
 }
 
 fn is_default(colour: &Colour) -> bool {
