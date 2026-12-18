@@ -4985,3 +4985,9 @@ given out, which Doing then lists one after the other.
 
 - The Open in Desktop test copied the entire debug application to a new executable path in each disposable home. Link the tested GUI and CLI into one stable directory under target for both launches. Keep the links for identical bytes even when Cargo replaces the build outputs. Each run still gets its own home, browser data, project and close signal.
 - Two full browser runs opened the original page. Both files matched the built binaries byte for byte and retained their device and inode across runs. This checks path reuse. The effect on syspolicyd is unmeasured. Next are per-machine extension permissions.
+
+## 2026-12-18 · Keep a stopped forward's port out of reuse, and never forward an address twice (#117, review 5.12)
+
+- A stopped forward's local port stays bound and unlisted, so a page still open on it can't reach a different service, and `original` still maps it back to the old address. Retired ports are kept up to 64, oldest dropped first.
+- Opening an address whose stop is still running now waits for it. If SSH refuses, the first listener is reused. If SSH cancels, a new forward starts then. Tests: `a_stopped_forwards_port_is_not_given_to_the_next_service`, `opening_an_address_waits_for_its_stop_instead_of_forwarding_it_twice`, both red first.
+- Unverified: Linux check (batch rule). The Ports list must still call `settle_forwards` each frame.
