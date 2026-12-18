@@ -460,7 +460,10 @@ fn each_of_several_agents_typed_at_shells_prompts_is_its_own_tabs() {
         |i: usize, state: AgentState, detail: &str| news(&id(i), Some(pids[i]), state, detail);
     app.serve(state(asking, AgentState::NeedsYou, "Allow Bash?"));
     app.serve(state(behind, AgentState::Idle, "Finished"));
-    assert_eq!(app.dock.sessions[asking].mark(), Some(TabMark::NeedsYou));
+    assert_eq!(
+        app.dock.sessions[asking].mark(),
+        Some(TabMark::NeedsYou { question: false })
+    );
     assert_eq!(app.dock.sessions[behind].mark(), Some(TabMark::Done));
     assert_eq!(app.dock.sessions[front].mark(), Some(TabMark::Working));
     let urgency = |app: &App, i: usize| {

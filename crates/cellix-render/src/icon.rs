@@ -155,6 +155,13 @@ pub enum Icon {
     /// a wide one and a narrow one. The side pane's layouts, which `Table` (a grid of equal
     /// cells) read as.
     Layout = 106,
+    /// A tab's mark of what its agent wants (#127), on the dot's own footprint, 12 of 24
+    /// parts: a ring round a dot for leave to give, and the dot with a question mark, a cross
+    /// or a tick cut out of it.
+    MarkApproval = 107,
+    MarkQuestion = 108,
+    MarkFailed = 109,
+    MarkDone = 110,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -923,6 +930,36 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
         }
         Icon::Radio => ring(p, (12.0, 12.0), 7.5),
         Icon::RadioOn => ring(p, (12.0, 12.0), 7.5).min(circle(p, (12.0, 12.0)) - 3.6),
+        // A tab's marks (#127): each no wider than the dot they stand in for.
+        Icon::MarkApproval => ring(p, (12.0, 12.0), 5.0).min(circle(p, (12.0, 12.0)) - 1.7),
+        Icon::MarkQuestion => cut(
+            disc(p, (12.0, 12.0), 5.6),
+            path(
+                p,
+                &[
+                    (10.5, 10.4),
+                    (10.9, 9.5),
+                    (12.0, 9.1),
+                    (13.1, 9.5),
+                    (13.5, 10.4),
+                    (13.0, 11.3),
+                    (12.0, 11.9),
+                    (12.0, 12.8),
+                ],
+            )
+            .min(segment(p, (12.0, 14.8), (12.0, 14.9))),
+            0.75,
+        ),
+        Icon::MarkFailed => cut(
+            disc(p, (12.0, 12.0), 5.6),
+            segment(p, (9.9, 9.9), (14.1, 14.1)).min(segment(p, (14.1, 9.9), (9.9, 14.1))),
+            0.75,
+        ),
+        Icon::MarkDone => cut(
+            disc(p, (12.0, 12.0), 5.6),
+            path(p, &[(9.4, 12.2), (11.2, 14.0), (14.7, 10.3)]),
+            0.75,
+        ),
         // A folder's shape, filled: its tab at the top left, and the body under it.
         Icon::FolderFilled => {
             solid(p, (3.0, 4.2), (10.5, 9.0), 1.6).min(solid(p, (3.0, 7.2), (21.0, 19.4), 2.0))
@@ -1236,6 +1273,10 @@ mod tests {
             Icon::Radio,
             Icon::RadioOn,
             Icon::CircleX,
+            Icon::MarkApproval,
+            Icon::MarkQuestion,
+            Icon::MarkFailed,
+            Icon::MarkDone,
             Icon::HidePane,
             Icon::HidePanel,
             Icon::ShowPane,

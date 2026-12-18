@@ -25,6 +25,9 @@ pub struct Theme {
     pub accept_tint: Rgb,
     /// What wants the reviewer: an agent waiting, a failed step.
     pub attention: Rgb,
+    /// What waits for the person's leave: an agent asking to run something, a plan to
+    /// approve. Amber, clear of a failure's red in both themes (#127).
+    pub approval: Rgb,
     pub keyword: Rgb,
     pub string: Rgb,
     pub comment: Rgb,
@@ -511,6 +514,9 @@ impl Theme {
             tint: mix(base, accent, 0.13),
             accept_tint: mix(base, wash_green, 0.15),
             attention: peach,
+            // Brighter than git_modified's brown, which a news bell wears (the ui-expert's
+            // review of #127), and 4.5 to 1 for white words on it.
+            approval: Rgb(0x9A, 0x67, 0x00),
             keyword: mauve,
             string: green,
             comment: third,
@@ -678,6 +684,7 @@ impl Default for Theme {
             tint: picked(sheet),
             accept_tint: mix(sheet, green, 0.15),
             attention: blocked,
+            approval: Rgb(0xE3, 0xA9, 0x3E),
             keyword: mauve,
             string: leaf,
             comment: third,

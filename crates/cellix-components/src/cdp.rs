@@ -9,16 +9,91 @@ pub use document::{Console, Context, Document, act, current};
 mod tree;
 use cellix_wire::browser::{
     Verb,
-    computer::{Button, Input},
+    computer::{Button, Capture, Emulation, Input},
     site,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
 
+/// How a tab has been told to look and behave for a check. The host keeps one per tab, because
+/// DevTools drops every override when its session ends; `act` applies it again at the start of
+/// each session, so emulation lasts until `Reset` or until the tab closes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Emulated {
+    /// Width, height, device pixel ratio in hundredths, mobile, touch.
+    pub viewport: Option<(u32, u32, u16, bool, bool)>,
+    pub dark: bool,
+    pub reduced_motion: bool,
+    pub forced_colors: bool,
+    pub print: bool,
+    pub cpu: Option<u8>,
+    /// Offline, latency, down, up.
+    pub network: Option<(bool, u32, u32, u32)>,
+    /// Latitude and longitude in millionths of a degree.
+    pub geo: Option<(i32, i32)>,
+    pub timezone: Option<String>,
+    pub locale: Option<String>,
+}
+
+impl Emulated {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What the person sees on the tab while it is emulated.
+    pub fn summary(&self) -> String {
+        let mut parts = vec![];
+        if let Some((w, h, ..)) = self.viewport {
+            parts.push(format!("{w}×{h}"));
+        }
+        for (on, name) in [
+            (self.dark, "dark"),
+            (self.reduced_motion, "reduced motion"),
+            (self.forced_colors, "forced colors"),
+            (self.print, "print"),
+        ] {
+            if on {
+                parts.push(name.into());
+            }
+        }
+        if let Some(rate) = self.cpu {
+            parts.push(format!("CPU ÷{rate}"));
+        }
+        if let Some((offline, ..)) = self.network {
+            parts.push(if offline { "offline" } else { "slow network" }.into());
+        }
+        if self.geo.is_some() {
+            parts.push("location".into());
+        }
+        if let Some(zone) = &self.timezone {
+            parts.push(zone.clone());
+        }
+        if let Some(tag) = &self.locale {
+            parts.push(tag.clone());
+        }
+        parts.join(" · ")
+    }
+
+    fn media(&self) -> Value {
+        let mut features = vec![];
+        let mut add = |name: &str, on: bool, value: &str| {
+            if on {
+                features.push(json!({"name":name,"value":value}));
+            }
+        };
+        add("prefers-color-scheme", self.dark, "dark");
+        add("prefers-reduced-motion", self.reduced_motion, "reduce");
+        add("forced-colors", self.forced_colors, "active");
+        json!({"media":if self.print {"print"} else {""},"features":features})
+    }
+}
+
 pub trait Transport {
     /// Check cancellation before every command, including after a wait.
     fn request(&mut self, method: &'static str, params: Value) -> Result<Value, String>;
     fn console(&mut self) -> &mut Console;
+    /// The tab's emulation, kept by the host for as long as the tab lives.
+    fn emulated(&mut self) -> &mut Emulated;
     /// Notify the host of the focused field without exposing its value.
     fn highlight(&mut self, _bounds: [f64; 4]) {}
     fn cancelled(&self) -> bool;
@@ -218,6 +293,153 @@ impl<'a, T: Transport> Page<'a, T> {
             .to_owned())
     }
 
+    /// Send everything the tab is meant to be emulating.
+    fn apply(&mut self) -> Result<(), String> {
+        let e = self.transport.emulated().clone();
+        if let Some((width, height, dpr, mobile, touch)) = e.viewport {
+            self.send(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width":width,"height":height,"deviceScaleFactor":f64::from(dpr)/100.,"mobile":mobile}),
+            )?;
+            self.send(
+                "Emulation.setTouchEmulationEnabled",
+                json!({"enabled":touch,"maxTouchPoints":if touch {5} else {1}}),
+            )?;
+            self.send(
+                "Emulation.setEmitTouchEventsForMouse",
+                json!({"enabled":touch}),
+            )?;
+        }
+        if e.dark || e.reduced_motion || e.forced_colors || e.print {
+            self.send("Emulation.setEmulatedMedia", e.media())?;
+        }
+        if let Some(rate) = e.cpu {
+            self.send("Emulation.setCPUThrottlingRate", json!({"rate":rate}))?;
+        }
+        if let Some((offline, latency, down, up)) = e.network {
+            self.send(
+                "Network.emulateNetworkConditions",
+                json!({"offline":offline,"latency":latency,
+                "downloadThroughput":down,"uploadThroughput":up}),
+            )?;
+        }
+        if let Some((lat, lon)) = e.geo {
+            self.send(
+                "Emulation.setGeolocationOverride",
+                json!({"latitude":f64::from(lat)/1e6,"longitude":f64::from(lon)/1e6,"accuracy":10}),
+            )?;
+        }
+        if let Some(id) = e.timezone {
+            self.send("Emulation.setTimezoneOverride", json!({"timezoneId":id}))?;
+        }
+        if let Some(tag) = e.locale {
+            self.send("Emulation.setLocaleOverride", json!({"locale":tag}))?;
+        }
+        Ok(())
+    }
+
+    fn emulate(&mut self, what: &Emulation) -> Result<String, String> {
+        if matches!(what, Emulation::Reset) {
+            *self.transport.emulated() = Emulated::default();
+            self.send("Emulation.clearDeviceMetricsOverride", json!({}))?;
+            self.send(
+                "Emulation.setTouchEmulationEnabled",
+                json!({"enabled":false}),
+            )?;
+            self.send(
+                "Emulation.setEmitTouchEventsForMouse",
+                json!({"enabled":false}),
+            )?;
+            self.send("Emulation.setEmulatedMedia", Emulated::default().media())?;
+            self.send("Emulation.setCPUThrottlingRate", json!({"rate":1}))?;
+            self.send(
+                "Network.emulateNetworkConditions",
+                json!({"offline":false,"latency":0,
+                "downloadThroughput":-1,"uploadThroughput":-1}),
+            )?;
+            self.send("Emulation.setGeolocationOverride", json!({}))?;
+            self.send("Emulation.setTimezoneOverride", json!({"timezoneId":""}))?;
+            self.send("Emulation.setLocaleOverride", json!({"locale":""}))?;
+            return Ok("Emulation cleared".into());
+        }
+        let e = self.transport.emulated();
+        match what {
+            Emulation::Viewport {
+                width,
+                height,
+                dpr,
+                mobile,
+                touch,
+            } => e.viewport = Some((*width, *height, *dpr, *mobile, *touch)),
+            Emulation::ColorScheme { dark } => e.dark = *dark,
+            Emulation::ReducedMotion { on } => e.reduced_motion = *on,
+            Emulation::ForcedColors { on } => e.forced_colors = *on,
+            Emulation::Print { on } => e.print = *on,
+            Emulation::Cpu { rate } => e.cpu = (*rate > 1).then_some(*rate),
+            Emulation::Network {
+                offline,
+                latency,
+                down,
+                up,
+            } => e.network = Some((*offline, *latency, *down, *up)),
+            Emulation::Geo { lat, lon } => e.geo = Some((*lat, *lon)),
+            Emulation::Timezone { id } => e.timezone = Some(id.clone()),
+            Emulation::Locale { tag } => e.locale = Some(tag.clone()),
+            Emulation::Reset => {}
+        }
+        self.apply()?;
+        Ok("Emulating".into())
+    }
+
+    /// A screenshot beyond the viewport: the whole page, or one element. The size is in CSS
+    /// pixels, one image pixel each, and bounded like every other capture.
+    fn capture_beyond(&mut self, what: &Capture) -> Result<String, String> {
+        let dpr = self
+            .evaluate("[innerWidth,innerHeight,devicePixelRatio,scrollX,scrollY]".into())?[2]
+            .as_f64()
+            .filter(|n| *n > 0.)
+            .ok_or("No device scale")?;
+        let (x, y, width, height) = match what {
+            Capture::Full => {
+                let size = &self.send("Page.getLayoutMetrics", json!({}))?["cssContentSize"];
+                let (w, h) = (
+                    size["width"].as_f64().ok_or("No page size")?,
+                    size["height"].as_f64().ok_or("No page size")?,
+                );
+                (0., 0., w, h)
+            }
+            Capture::Element { selector } => {
+                let mut action = json!({"measure":true});
+                if let Some(id) = selector.strip_prefix("@e") {
+                    action["ref"] = json!(
+                        id.parse::<u32>()
+                            .map_err(|_| "Expected a reference from tree")?
+                    );
+                } else {
+                    action["selector"] = json!(selector);
+                }
+                let b = self.inspect(action)?["box"].take();
+                let n = |i: usize| b[i].as_f64().ok_or("This element has no size");
+                (n(0)?, n(1)?, n(2)? - n(0)?, n(3)? - n(1)?)
+            }
+        };
+        if width < 1. || height < 1. {
+            return Err("There is nothing to capture".into());
+        }
+        if width * height > 32_000_000. {
+            return Err("Capture a smaller region".into());
+        }
+        let image = self.send(
+            "Page.captureScreenshot",
+            json!({"format":"png","clip":{"x":x,"y":y,"width":width,"height":height,"scale":1./dpr},
+            "captureBeyondViewport":true,"fromSurface":true}),
+        )?;
+        Ok(image["data"]
+            .as_str()
+            .ok_or("Missing screenshot")?
+            .to_owned())
+    }
+
     fn history(&mut self, forward: bool) -> Result<String, String> {
         let h = self.send("Page.getNavigationHistory", json!({}))?;
         let index = h["currentIndex"].as_i64().ok_or("No history")? + if forward { 1 } else { -1 };
@@ -309,6 +531,8 @@ impl<'a, T: Transport> Page<'a, T> {
                 Ok("Ready".into())
             }
             Input::Zoom { from, to } => self.capture(Some((*from, *to))),
+            Input::Emulate { emulation } => self.emulate(emulation),
+            Input::Capture { capture } => self.capture_beyond(capture),
             Input::Back | Input::Forward => self.history(matches!(input, Input::Forward)),
             Input::InteractiveTree => self.tree(None, true),
         }

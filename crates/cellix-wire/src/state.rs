@@ -124,7 +124,7 @@ pub struct Watch {
 pub struct Tab {
     pub id: ObjectId,
     pub label: String,
-    /// From the workspace's folder, or absolute outside it.
+    /// From the workspace's folder, or absolute outside it; empty for a tab with no file.
     pub path: String,
     pub dirty: bool,
     /// A remote doc's file, kept in step with a shared document: drawn with a cloud (1.16).

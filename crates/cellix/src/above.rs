@@ -426,6 +426,111 @@ struct Ink<'g> {
     spots: Vec<(Rect, Hit)>,
 }
 
+/// The size of a pill's verb, of the words'.
+const PILL_WORDS: u8 = 72;
+
+/// What a notification wants of the person as a pill of its colour, its shape and its verb in
+/// it (#127). Every pill is as wide as the widest verb's, so the titles after them line up,
+/// and keeps more than 8 px of air before its shape and after its verb.
+pub(crate) struct WantPill {
+    want: cellix_components::want::Want,
+    x: u16,
+    /// Columns it takes, the title starting a column after.
+    pub(crate) cells: u16,
+    wide: f32,
+    in_cells: bool,
+}
+
+pub(crate) fn want_pill(
+    measure: &dyn Measure,
+    x: u16,
+    want: cellix_components::want::Want,
+) -> WantPill {
+    use cellix_components::want::Want;
+    if measure.in_cells() {
+        let most = Want::ALL.iter().map(|w| w.verb().len()).max().unwrap_or(0) as u16;
+        return WantPill {
+            want,
+            x,
+            cells: most + 2,
+            wide: f32::from(most + 2),
+            in_cells: true,
+        };
+    }
+    let verbs = (Want::ALL.iter())
+        .map(|w| measure.width(w.verb(), font(PILL_WORDS, false)))
+        .fold(0.0, f32::max);
+    // Air, the shape, a gap, the verb, air.
+    let wide = PILL_AIR + PILL_SHAPE + PILL_GAP + verbs + PILL_AIR;
+    WantPill {
+        want,
+        x,
+        cells: wide.ceil() as u16,
+        wide,
+        in_cells: false,
+    }
+}
+
+/// Columns of air either end of a pill, the shape's and the gap after it.
+const PILL_AIR: f32 = 0.7;
+const PILL_SHAPE: f32 = 1.0;
+const PILL_GAP: f32 = 0.35;
+
+impl WantPill {
+    pub(crate) fn draw(&self, grid: &mut Grid, y: u16, theme: &Theme, ground: Rgb) {
+        let colour = self.want.colour(theme);
+        let left = f32::from(self.x);
+        if self.in_cells {
+            // A console's font: the shape's character and the verb, in its colour.
+            let style = Style {
+                fg: colour,
+                bg: ground,
+                bold: true,
+                ..theme.text
+            };
+            let said = format!("{} {}", self.want.mark(), self.want.verb());
+            grid.put_str(self.x, y, &said, style, self.x + self.cells);
+            return;
+        }
+        // Tall enough that its words keep 8 px over and under them on the terminal's line.
+        let bounds = Bounds::cells(left, f32::from(y) + 0.1, self.wide, 0.8);
+        grid.panel(bounds, 50, Some(colour), None);
+        let ink = self.want.ink(theme);
+        // The shape as the tabs and Desktop draw it, a disc with its mark cut out, about the
+        // verb's height (the ui-expert's review: an outline the capitals' size read apart).
+        let side = 0.72;
+        let middle = left + PILL_AIR + PILL_SHAPE / 2.0;
+        grid.paint.push(cellix_render::Paint::Icon {
+            bounds: Bounds::cells(
+                middle - side,
+                f32::from(y) + 0.5 - side / 2.0,
+                side * 2.0,
+                side,
+            ),
+            icon: self.want.mark_icon(),
+            color: ink,
+        });
+        let words = left + PILL_AIR + PILL_SHAPE + PILL_GAP;
+        // Its cells keep the row's own ground: in the pill's colour, they painted a square
+        // block over the round pill (the ui-expert's review of #127).
+        let style = Style {
+            fg: ink,
+            bg: ground,
+            bold: false,
+            ..theme.text
+        };
+        grid.label_at(
+            words,
+            words.floor() as u16,
+            y,
+            self.want.verb(),
+            style,
+            self.x + self.cells,
+            PILL_WORDS,
+        );
+    }
+}
+
 fn font(size: u8, bold: bool) -> Font {
     Font {
         size,
@@ -1508,28 +1613,14 @@ fn notification(
     let ground = if on { theme.row_hover } else { ink.ground };
     let saved = ink.ground;
     ink.ground = ground;
-    let color = item.kind.colour(theme);
+    // What it wants of the person, in a pill of its colour: its shape and its verb (#127).
+    let pill = want_pill(ink.measure, x, item.kind.want());
     if let Some(y) = ink.y(r)
         && let Some(grid) = ink.grid.as_deref_mut()
     {
-        if !ink.measure.in_cells() {
-            let square = Bounds::cells(f32::from(x) - 0.1, f32::from(y) + 0.06, 2.2, 0.88);
-            grid.panel(square, 26, Some(mix(ground, color, 0.15)), None);
-        }
-        let style = Style {
-            bg: ground,
-            ..theme.text
-        };
-        let mark = Rect::new(x, y, 2, 1);
-        crate::toolbar::draw_icon(
-            grid,
-            (item.kind.icon(), crate::dock::ACTION_ICON * 0.8),
-            mark,
-            color,
-            style,
-        );
+        pill.draw(grid, y, theme, ground);
     }
-    let text_x = x + 4;
+    let text_x = x + pill.cells + 1;
     // At the end of the first line: how long ago, or under the pointer the button and the ×.
     let title_end = if on {
         // What Compass has for the person goes when it's answered there, so it has no ×: the
@@ -1729,6 +1820,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
     r += 1;
     for kind in [
         Kind::Permission,
+        Kind::Question,
         Kind::Plan,
         Kind::Reply,
         Kind::TestFailed,
@@ -1739,13 +1831,13 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
     ] {
         let words = match kind {
             Kind::Permission => "An agent asks permission to run something",
+            Kind::Question => "An agent asks you a question",
             Kind::Plan => "A plan is ready for you to review",
             Kind::Reply => "An agent answers one of your comments",
             Kind::TestFailed => "A test run fails",
             Kind::Finished => "An agent finishes its turn",
             Kind::Context => "An agent's context nears compaction",
             Kind::Clash => "Two agents meet on a port or a file",
-
             Kind::Compass => "A tracked project has a decision for you in Compass",
         };
         if let Some(y) = ink.y(r)
