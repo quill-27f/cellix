@@ -116,7 +116,10 @@ tickets() {
       if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
       continue
     fi
-    if [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
+    # In UTC, or in local time as a batch 3 guard writes it: comparing in UTC alone dropped
+    # those guards' live tickets (claude-1, 18 December 2026; the same fix as batch 5's).
+    if [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ] ||
+      [ "$(LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
       echo "$t"
     else
       rm -f "$t"

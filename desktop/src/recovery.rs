@@ -263,6 +263,35 @@ pub fn warm_shell_path() {
     });
 }
 
+/// A test's workspace servers keep their sessions in a cache of the test's own, beside its
+/// project, gone when the test's thread ends: in the run's shared cache, a host a test left
+/// outlived the test's folder, holding a shell, until the guard ended it (18 December 2026).
+/// A host ends once its socket's folder goes, so one a test leaves now ends with the test.
+/// Only where the test hasn't chosen a cache: the run's is the one harness/x gives, the same
+/// folder as TMPDIR, and a test that sets its own (the finder's) keeps it.
+#[cfg(test)]
+pub(crate) mod test_cache {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static OWN: RefCell<Option<tempfile::TempDir>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn own() -> Option<PathBuf> {
+        if std::env::var_os("XDG_CACHE_HOME") != std::env::var_os("TMPDIR") {
+            return None;
+        }
+        OWN.with(|own| {
+            let mut own = own.borrow_mut();
+            if own.is_none() {
+                *own = tempfile::Builder::new().prefix(".cache").tempdir().ok();
+            }
+            own.as_ref().map(|dir| dir.path().to_owned())
+        })
+    }
+}
+
 fn local_command(executable: &std::path::Path) -> Command {
     #[cfg(target_os = "macos")]
     {
@@ -422,6 +451,10 @@ impl Profile {
                     local_command(executable)
                 };
                 cmd.args(mode).arg(theme).arg(directory);
+                #[cfg(test)]
+                if let Some(cache) = test_cache::own() {
+                    cmd.env("XDG_CACHE_HOME", cache);
+                }
                 Some(cmd)
             }
             Self::RemoteCommand {

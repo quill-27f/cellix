@@ -155,6 +155,60 @@ fn a_host_whose_socket_is_gone_ends_its_program() {
     }
 }
 
+/// A host started under a test keeps the test's name beside its socket, from
+/// `CELLIX_TEST_NAME`, so one left running says in the guard's log which test left it: two
+/// that Desktop's tests left held a shell in a removed folder, named only by that folder.
+#[test]
+fn a_host_keeps_the_name_of_the_test_that_started_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let socket = folder.join("1-2.sock");
+    let named = job("Named", "echo up; sleep 600", &work);
+    std::fs::write(
+        socket.with_extension("json"),
+        serde_json::to_vec(&named).unwrap(),
+    )
+    .unwrap();
+    // It may carry on in a job of its own (launchd's), so it's known by what it runs.
+    let mut started = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .arg("session-host")
+        .arg(&socket)
+        .env("CELLIX_TEST_NAME", "desktop::tests::a_leaky_one")
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (said, pid) = loop {
+        let said = std::fs::read_to_string(socket.with_extension("test"));
+        let pid = std::fs::read_to_string(socket.with_extension("pid"));
+        if let (Ok(said), Ok(pid)) = (said, pid) {
+            break (said, pid.trim().parse::<i32>().unwrap());
+        }
+        assert!(Instant::now() < deadline, "the host kept no name");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(said, "desktop::tests::a_leaky_one");
+    // SAFETY: signal 0 only asks whether the process is there.
+    let running = || unsafe { libc::kill(pid, 0) } == 0;
+    assert!(running());
+    // Its socket's folder gone, as a test's cache going takes it, it ends and takes its files.
+    std::fs::remove_dir_all(&folder).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while running() {
+        if Instant::now() > deadline {
+            // SAFETY: ends what this test started.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("the host ran on with its socket gone");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = started.wait();
+}
+
 #[test]
 fn a_dead_host_leaves_nothing_behind() {
     let dir = tempfile::tempdir().unwrap();

@@ -105,7 +105,15 @@ def held(command):
             job = json.load(f)
     except (OSError, ValueError):
         return ""
-    return f"{' '.join(job.get('argv', []))} in {job.get('folder', '?')}"
+    said = f"{' '.join(job.get('argv', []))} in {job.get('folder', '?')}"
+    # The test that started it, as the host wrote it from CELLIX_TEST_NAME: the folder alone
+    # didn't say which of Desktop's tests left two hosts running (18 December 2026).
+    try:
+        with open(os.path.splitext(socket)[0] + ".test") as f:
+            said += f", started by test {f.read().strip()}"
+    except OSError:
+        pass
+    return said
 
 
 def alive(pid):

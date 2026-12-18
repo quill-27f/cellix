@@ -13792,6 +13792,21 @@
     "where": "desktop"
   },
   {
+    "id": "desktop-test-workspace-own-cache",
+    "milestone": 17,
+    "title": "A Desktop test's workspace keeps its sessions in a cache of the test's own, and a host it starts carries the test's name and ends with the test",
+    "test": "a_test_workspace_keeps_a_cache_of_its_own_and_its_host_ends_with_the_test",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "host-keeps-test-name",
+    "milestone": 17,
+    "title": "A session host started under a test keeps the test's name beside its socket, for the guard's log",
+    "test": "a_host_keeps_the_name_of_the_test_that_started_it",
+    "passes": true
+  },
+  {
     "id": "terminal-slow-start-said",
     "milestone": 17,
     "title": "A terminal's first open says the workspace server is starting until the workspace draws",

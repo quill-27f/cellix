@@ -1,6 +1,7 @@
 """The guard ends what a job left running from programs built in its worktree, logs each, and
 fails a job that passed but left one; it leaves alone what ended by itself in time and what was
 running before the job began."""
+import json
 import os
 import platform
 import shutil
@@ -103,6 +104,27 @@ class Reap(unittest.TestCase):
         ran = self.guard(f"{self.program} 1", grace="5")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertNotIn("left running", self.logged())
+
+    def test_a_host_left_running_names_the_test_that_started_it(self):
+        # Desktop's tests left a Cellix host running twice, named only by the shell it held in
+        # a folder since removed (18 December 2026): the host keeps the test's name beside its
+        # socket, from CELLIX_TEST_NAME, and the log line says it.
+        source = os.path.join(self.repo, "host.c")
+        with open(source, "w") as f:
+            f.write("#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n")
+        host = os.path.join(self.repo, "target", "debug", "cellix")
+        subprocess.run(["cc", "-o", host, source], check=True)
+        folder = os.path.join(self.repo, "sessions")
+        os.makedirs(folder)
+        socket = os.path.join(folder, "1-2.sock")
+        with open(os.path.join(folder, "1-2.json"), "w") as f:
+            json.dump({"argv": ["/bin/zsh"], "folder": "/tmp/.tmpAbc"}, f)
+        with open(os.path.join(folder, "1-2.test"), "w") as f:
+            f.write("tests::a_leaky_one\n")
+        ran = self.guard(f"{host} session-host {socket}")
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        self.assertIn("(holding: /bin/zsh in /tmp/.tmpAbc, started by test tests::a_leaky_one)",
+                      self.logged())
 
     def test_what_ran_before_the_job_is_left_alone(self):
         before = subprocess.Popen([self.program, "120"])

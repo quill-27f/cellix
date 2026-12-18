@@ -3027,6 +3027,15 @@ computers on one machine; all see its output, and the program takes the size of 
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
 leave its own session id beside it.
 
+In tests only: a host started under a test keeps the test's name beside its socket
+(`CELLIX_TEST_NAME`, which Desktop's tests set to the running test's name on what they start), so
+one a test leaves running is named in the guard's log (`harness/reap.py`); it changes nothing
+else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
+test's own, beside its project and gone when the test's thread ends, unless the test chose a
+cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
+where in the test's own its socket's folder goes with the test and it ends, as any host does.
+People's Cellix keeps their own cache, and nothing reads the name.
+
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
 when that terminal goes. On macOS every process an app starts stays in the app's launchd job and

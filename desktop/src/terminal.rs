@@ -133,6 +133,11 @@ impl Pty {
         ] {
             cmd.env_remove(name);
         }
+        // As over the wire (wire_link.rs): a host a test leaves running says which test.
+        #[cfg(test)]
+        if let Some(name) = std::thread::current().name() {
+            cmd.env("CELLIX_TEST_NAME", name);
+        }
         cmd.env("CELLIX_DESKTOP_PIXELS", if pixels { "1" } else { "0" });
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");

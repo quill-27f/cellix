@@ -174,3 +174,95 @@ fn the_view_follows_a_restarted_server_by_itself() {
     });
     term.disconnect();
 }
+
+/// A test's workspace keeps its sessions in a cache of the test's own, not the run's, and a
+/// shell it starts is held by a host named for the test, which ends when the test does: in
+/// the run's shared cache such a host outlived its test, holding a shell in a removed folder,
+/// until the guard ended it, and the guard's log said only that (18 December 2026).
+#[test]
+fn a_test_workspace_keeps_a_cache_of_its_own_and_its_host_ends_with_the_test() {
+    let name = format!("{}::workspace", std::thread::current().name().unwrap());
+    // The test's part on a thread of its own, whose end stands for the test's.
+    let inner = name.clone();
+    let (cache, socket, pid) = std::thread::Builder::new()
+        .name(name.clone())
+        .spawn(move || {
+            let dir = tempfile::tempdir().unwrap();
+            let project = dir.path().canonicalize().unwrap();
+            let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/debug/cellix")
+                .canonicalize()
+                .unwrap();
+            let ctx = Context::default();
+            let mut term = Terminal::new(
+                Profile::Local {
+                    executable: bin,
+                    directory: project,
+                    theme: "dark".into(),
+                },
+                None,
+            );
+            for _ in 0..250 {
+                term.tick(&ctx);
+                if term.live() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(term.live(), "{}", term.diagnostics());
+            let cache = crate::recovery::test_cache::own().expect("the test's own cache");
+            // A shell, held by a host, as the ones left running were.
+            let view = term.view.as_mut().unwrap();
+            assert!(view.send(&cellix_wire::ClientMsg::Command(
+                cellix_wire::WireCommand::StartAgent("shell".into())
+            )));
+            let sessions = cache.join("cellix/sessions");
+            let held = || {
+                std::fs::read_dir(&sessions)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+                    .map(|e| e.path())
+                    .find(|p| p.extension().is_some_and(|e| e == "test"))
+                    // Its pid comes a moment after its name.
+                    .filter(|p| p.with_extension("pid").exists())
+            };
+            let mut named = None;
+            for _ in 0..500 {
+                term.tick(&ctx);
+                named = held();
+                if named.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let named = named.unwrap_or_else(|| panic!("no host named in {}", sessions.display()));
+            assert_eq!(std::fs::read_to_string(&named).unwrap(), inner);
+            let pid: i32 = std::fs::read_to_string(named.with_extension("pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            drop(term);
+            (cache, named.with_extension("sock"), pid)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    // Not in the run's cache, and gone with the test, its host with it.
+    let run = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from);
+    assert!(run.is_none_or(|run| !socket.starts_with(run.join("cellix"))));
+    assert!(!cache.exists(), "{} outlived its test", cache.display());
+    // SAFETY: signal 0 only asks whether the process is there.
+    let running = || unsafe { libc::kill(pid, 0) } == 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while running() {
+        if std::time::Instant::now() > deadline {
+            // SAFETY: ends what this test started.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("the host ran on after its test");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
