@@ -7157,3 +7157,15 @@ The client reads its own VS Code folder on request. Only converted preferences
 cross the connection. The workspace accepts a fixed list of editor preferences.
 Cursor blink, editing mode and bindings are saved by the client. A changed
 keyboard goes back only to its window, which can update its other tabs.
+
+**Ports.** The Ports tab of the side pane lists what the workspace's programs listen on and
+what this window forwards to its own computer. The server finds the listeners, as the port
+clash check does, and draws the list; a window that forwards over SSH (Desktop) reports its
+forwards with `Forwards`, and Stop forwarding comes back to that window alone as
+`StopForward`, because forwards belong to the window and its machine, not the workspace. Both
+messages are sent only to a peer that has them (1.19). A row is `PortRow` in
+`cellix-components::ports`: the remote port is its id, and a press is (id, action), so a
+client that draws from state sends the same Acts. Open in browser is the browser's own open of
+`http://localhost:PORT`, which the window forwards where it must. Where the whole button
+words don't fit the pane they shorten to Open and Stop, and where even those would cover the
+number they appear only under the pointer.

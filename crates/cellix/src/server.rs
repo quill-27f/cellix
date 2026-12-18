@@ -113,6 +113,8 @@ struct Client {
     view: ViewId,
     kind: ClientKind,
     caps: Caps,
+    /// The protocol minor it said in its `Hello`.
+    minor: u16,
     /// The grid it holds: the last one sent, with the number of the frame that made it.
     sender: grid::Sender,
     facts: Option<ViewFacts>,
@@ -570,6 +572,7 @@ impl Core {
             view,
             kind: hello.client,
             caps: hello.caps,
+            minor: hello.minor,
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
@@ -876,6 +879,11 @@ impl Core {
             ClientMsg::Transfer(body) => {
                 self.app.with_view(view, |app| app.transfer_message(&body))
             }
+            // From a client older than the message, never sent: ignored if one is.
+            ClientMsg::Forwards(_) if self.clients[index].minor < 19 => {}
+            ClientMsg::Forwards(forwards) => self.app.with_view(view, |app| {
+                app.view.forwards = forwards.into_iter().map(|f| (f.remote, f.local)).collect();
+            }),
             ClientMsg::Chrome(chrome) => self.app.set_chrome(view, &chrome),
             ClientMsg::Command(command) => self.command(index, command),
         }
@@ -1081,6 +1089,12 @@ impl Core {
                 && client.caps.browser
             {
                 client.send(&ServerMsg::BrowserAction(task));
+            }
+            // Only a client of 1.19 or later reports forwards, so only it can stop one.
+            if let Some(port) = out.stop_forward
+                && client.minor >= 19
+            {
+                client.send(&ServerMsg::StopForward(port));
             }
             if let Some((url, driver)) = out.page_request
                 && client.caps.browser

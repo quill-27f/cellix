@@ -79,6 +79,7 @@ const AGENTS_WIDTH: u16 = 12;
 const PREVIEW_WIDTH: u16 = 13;
 const LOG_WIDTH: u16 = 9;
 const PROBLEMS_WIDTH: u16 = 14;
+const PORTS_WIDTH: u16 = 11;
 /// Where a tab's parts start, in cells: its mark's box where every tab's is
 /// (`measures::TAB_MARK`), its ink about 18 px in, as far as its ×'s ink is from its other
 /// end (`HUG_CLOSE`), and 8 px past the sheet's line for the first tab, whose sheet starts
@@ -679,6 +680,7 @@ fn view_icon(view: Front) -> Icon {
         Front::Comments => Icon::Comment,
         Front::Pdf => Icon::Picture,
         Front::Problems => Icon::CircleX,
+        Front::Ports => Icon::Globe,
         _ => Icon::Log,
     }
 }
@@ -2919,12 +2921,14 @@ pub enum Front {
     Problems,
     /// What can be started, and what's running elsewhere.
     Agents,
+    /// The ports the workspace's programs listen on, and those forwarded here.
+    Ports,
 }
 
 /// How far each view of the pane has scrolled, in its own rows. They're kept in one place and
 /// turned one way, so a view can't be left out of scrolling, or scroll past its end.
 #[derive(Default)]
-pub struct Tops([usize; 6]);
+pub struct Tops([usize; 7]);
 
 impl Tops {
     pub fn of(&self, view: Front) -> usize {
@@ -2984,6 +2988,8 @@ pub struct Dock {
     pub log: Vec<String>,
     /// Whether the problems have a tab.
     pub problems: bool,
+    /// Whether the ports have a tab.
+    pub ports: bool,
     pub log_folder: std::path::PathBuf,
     /// Whether the list of agents has a tab.
     pub agents_tab: bool,
@@ -3075,12 +3081,13 @@ pub fn names_of(sessions: &[Session]) -> Vec<(String, String)> {
 const FAILED_START: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The views' tabs in the order they come in until one is dragged.
-const VIEW_ORDER: [Front; 5] = [
+const VIEW_ORDER: [Front; 6] = [
     Front::Comments,
     Front::Agents,
     Front::Pdf,
     Front::Log,
     Front::Problems,
+    Front::Ports,
 ];
 
 impl Dock {
@@ -3258,6 +3265,7 @@ impl Dock {
             (self.pdf.is_some(), Front::Pdf),
             (!self.log.is_empty(), Front::Log),
             (self.problems, Front::Problems),
+            (self.ports, Front::Ports),
         ];
         let left = standing.into_iter().find(|(open, _)| *open);
         self.front = match (self.active, left) {
@@ -3311,6 +3319,9 @@ impl Dock {
         }
         if self.problems {
             views.push((Front::Problems, "Problems", PROBLEMS_WIDTH));
+        }
+        if self.ports {
+            views.push((Front::Ports, "Ports", PORTS_WIDTH));
         }
         // A sort that keeps ties in place, so views never dragged keep their own order.
         let rank = |front: &Front| self.view_order.iter().position(|v| v == front);
@@ -4108,6 +4119,7 @@ impl Dock {
             }
             Front::Log => self.log.clear(),
             Front::Problems => self.problems = false,
+            Front::Ports => self.ports = false,
             Front::Agents => self.agents_tab = false,
             Front::Comments => self.comments_tab = false,
             Front::Session => {}

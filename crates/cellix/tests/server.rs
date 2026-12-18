@@ -107,9 +107,13 @@ struct Client {
 }
 
 fn hello(size: (u16, u16), major: u16) -> ClientMsg {
+    hello_minor(size, major, cellix_wire::MINOR)
+}
+
+fn hello_minor(size: (u16, u16), major: u16, minor: u16) -> ClientMsg {
     ClientMsg::Hello(Hello {
         major,
-        minor: cellix_wire::MINOR,
+        minor,
         version: "test".into(),
         client: ClientKind::Test,
         runtime: None,
@@ -138,12 +142,30 @@ impl Client {
         env: &[(&str, &str)],
         major: u16,
     ) -> Self {
+        Self::attach_as(place, folder, args, env, major, cellix_wire::MINOR)
+    }
+
+    /// Attached as a client of wire `minor`: an older Desktop than this build.
+    fn attach_as(
+        place: &Place,
+        folder: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        major: u16,
+        minor: u16,
+    ) -> Self {
         let mut command = place.cellix();
         command
             .args(["attach", "--stdio"])
             .args(args)
             .arg(folder)
-            .envs(env.iter().copied())
+            .envs(env.iter().copied());
+        Self::start(command, args, hello_minor((100, 30), major, minor))
+    }
+
+    /// Attached through `command`, which speaks the bridge's wire on its stdio.
+    fn start(mut command: Command, args: &[&str], hello: ClientMsg) -> Self {
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -169,7 +191,7 @@ impl Client {
                 }
             }
         });
-        cellix_wire::write(&mut input, &hello((100, 30), major), false).unwrap();
+        cellix_wire::write(&mut input, &hello, false).unwrap();
         input.flush().unwrap();
         Self {
             child,
@@ -1201,4 +1223,166 @@ fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
             .is_some_and(|p| p != before)
     });
     assert_eq!(again.detach(), 0);
+}
+
+/// Points at the row of `port`, waits for its button `label`, and presses it.
+fn press_port_button(client: &mut Client, port: u16, label: &str) {
+    let find = |client: &Client, words: &str| {
+        client.text().lines().enumerate().find_map(|(y, row)| {
+            if !row.contains(&port.to_string()) {
+                return None;
+            }
+            let (before, _) = row.split_once(words)?;
+            Some((before.chars().count() as f32, y as f32 + 0.5))
+        })
+    };
+    let (x, y) = find(client, &port.to_string()).expect("the port's row");
+    let point = |client: &mut Client, kind, x: f32| {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    };
+    // A narrow pane shows a row's buttons under the pointer.
+    point(client, cellix_wire::MouseKind::Move, x + 0.5);
+    client.wait_for(label);
+    let (x, _) = find(client, label).unwrap();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        point(client, kind, x + 2.5);
+    }
+}
+
+/// A window that forwards a port tells the server, and the server's Ports list shows where;
+/// its Stop forwarding comes back to that window alone, as a message to cancel it.
+#[test]
+fn a_window_s_forwards_are_listed_and_stopped_by_that_window() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_for("Cellix");
+    client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]));
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "View: Show Ports".into(),
+    )));
+    client.wait_for("localhost:51001");
+    press_port_button(&mut client, 5173, "[Stop");
+    let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
+    assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
+    client.detach();
+}
+
+/// A window from before 1.19 forwards no port the server hears of, and is sent no message it
+/// doesn't know: its forwards are ignored, and it is never told to stop one.
+#[test]
+fn a_window_before_1_19_is_neither_listed_nor_told_to_stop_a_forward() {
+    let place = Place::new();
+    let mut client = Client::attach_as(&place, &place.root, &[], &[], cellix_wire::MAJOR, 18);
+    client.wait_for("Cellix");
+    client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]));
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "View: Show Ports".into(),
+    )));
+    client.wait_for("Ports");
+    // Let a few frames come: the forward must not turn up.
+    let until = Instant::now() + Duration::from_secs(2);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        if let Ok(msg) = client.said.recv_timeout(left) {
+            client.take(msg);
+        }
+    }
+    assert!(
+        !client.text().contains("localhost:51001"),
+        "{}",
+        client.text()
+    );
+    assert!(
+        !client
+            .heard
+            .iter()
+            .any(|m| matches!(m, ServerMsg::StopForward(_))),
+        "{:?}",
+        client.heard
+    );
+    client.detach();
+}
+
+/// The real thing: a Linux Cellix in a Docker sshd, reached over ssh as Desktop reaches a
+/// machine. A dev server starts there, shows in the Ports list, opens, and stops forwarding.
+/// Needs the fixture: `CELLIX_PORTS_SSH` names a directory holding `id` (a key), `known`
+/// and the container's port in `port`; the container's `/opt/cellix/cellix` is the Linux build.
+#[test]
+#[ignore = "needs the Docker sshd fixture (CELLIX_PORTS_SSH)"]
+fn over_ssh_a_remote_dev_server_is_listed_opened_and_stopped() {
+    let fixture = PathBuf::from(std::env::var("CELLIX_PORTS_SSH").expect("CELLIX_PORTS_SSH"));
+    let port = std::fs::read_to_string(fixture.join("port")).unwrap();
+    let ssh = |script: &str| {
+        let mut command = Command::new("ssh");
+        command
+            .arg("-i")
+            .arg(fixture.join("id"))
+            .args(["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
+            .arg("-o")
+            .arg(format!(
+                "UserKnownHostsFile={}",
+                fixture.join("known").display()
+            ))
+            .args(["-p", port.trim(), "dev@127.0.0.1"])
+            .arg(script);
+        command
+    };
+    let run = ssh("rm -rf ~/work && mkdir ~/work && echo hi > ~/work/index.html; pkill -f 'http.serve[r] 5173'; true")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let mut client = Client::start(ssh("exec /opt/cellix/cellix attach --stdio ~/work"), &[], {
+        // Desktop's own hello: a window with a browser of its own.
+        let ClientMsg::Hello(mut hello) = hello((100, 30), cellix_wire::MAJOR) else {
+            unreachable!()
+        };
+        hello.client = ClientKind::Desktop;
+        hello.caps.browser = true;
+        ClientMsg::Hello(hello)
+    });
+    client.wait_for("Cellix");
+    // A dev server in the workspace's own terminal, as a person starts one.
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "Terminal: New Terminal".into(),
+    )));
+    client.wait_for("$");
+    for c in "python3 -m http.server 5173\r".chars() {
+        client.key(c);
+    }
+    wait_until("the dev server never listened", || {
+        ssh("ss -ltn | grep -q ':5173 '")
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "View: Show Ports".into(),
+    )));
+    client.wait_for("python3");
+    client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51173,
+    }]));
+    client.wait_for("localhost:51173");
+    press_port_button(&mut client, 5173, "[Open");
+    let opened = client.wait_heard(|m| matches!(m, ServerMsg::Browser { .. }));
+    assert!(
+        format!("{opened:?}").contains("localhost:5173"),
+        "{opened:?}"
+    );
+    press_port_button(&mut client, 5173, "[Stop");
+    let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
+    assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
+    let _ = ssh("pkill -f 'http.serve[r] 5173'; true").output();
+    client.detach();
 }

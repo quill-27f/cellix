@@ -2066,6 +2066,8 @@ impl Remote {
             | ServerMsg::Snapshot(_)
             | ServerMsg::Delta(_)
             | ServerMsg::Reply(_)
+            // A terminal client forwards no ports of its own.
+            | ServerMsg::StopForward(_)
             | ServerMsg::Unknown => {}
         }
     }

@@ -94,6 +94,7 @@ mod layer;
 pub(crate) mod layouts;
 mod links;
 mod peek;
+mod port_list;
 mod remote;
 mod report;
 mod reviewer;
@@ -2144,6 +2145,8 @@ pub struct App {
     agent_program: Option<String>,
     /// Where the agents here meet on a port or a file, and the look for it under way.
     clashes: clashes::Watch,
+    /// What listens on a port here, for the Ports tab.
+    ports: port_list::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
@@ -2318,6 +2321,7 @@ impl App {
             #[cfg(test)]
             agent_program: None,
             clashes: clashes::Watch::default(),
+            ports: port_list::Watch::default(),
             #[cfg(test)]
             turn_at: None,
             kept_names: std::collections::BTreeMap::new(),
@@ -4281,7 +4285,7 @@ impl App {
             self.say(error);
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let clashed = self.poll_clashes();
+        let clashed = self.poll_clashes() | self.poll_ports();
         let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
@@ -12234,6 +12238,7 @@ impl App {
             Command::ToggleTerminal => self.toggle_terminal(),
             Command::NewTerminal => self.open_agent(crate::agents::SHELL.1),
             Command::ShowBrowser => self.show_browser(),
+            Command::ShowPorts => self.toggle_ports(),
             Command::ShowInbox => self.ask_above(crate::above::Tab::Notifications),
             Command::ShowWorkspaces => self.ask_above(crate::above::Tab::Workspaces),
             Command::ShowComments if self.dock.showing(Front::Comments) => {
@@ -15655,6 +15660,12 @@ impl App {
             self.dock.tops.wheel(view, up, limit);
             return true;
         }
+        if self.dock.front == Front::Ports {
+            if mouse.kind == MouseKind::Left {
+                self.ports_press(x, y);
+            }
+            return true;
+        }
         if self.dock.front == Front::Problems {
             if mouse.kind == MouseKind::Left {
                 match self.problem_ask_at(y) {
@@ -16711,6 +16722,10 @@ impl App {
         }
         if self.dock.front == Front::Problems {
             self.draw_problems(grid, under_strip(screen));
+            return;
+        }
+        if self.dock.front == Front::Ports {
+            self.draw_ports(grid, under_strip(screen));
             return;
         }
         if self.dock.front == Front::Comments {
@@ -27954,6 +27969,7 @@ impl App {
         let panel = self.dock_panel()?;
         let limit = match self.dock.front {
             Front::Problems => (self.problems_last(), 3),
+            Front::Ports => (self.ports_last(), 3),
             Front::Log => (self.dock.log_last(panel.h), 3),
             Front::Comments => {
                 let (listed, resolved) = self.shown_threads();
@@ -30304,6 +30320,8 @@ mod page_look_tests;
 mod page_numbers_tests;
 #[cfg(test)]
 mod pane_tab_tests;
+#[cfg(test)]
+mod port_tests;
 #[cfg(test)]
 mod remote_tests;
 #[cfg(test)]

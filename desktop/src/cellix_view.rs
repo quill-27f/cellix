@@ -465,6 +465,9 @@ impl CellixView {
                 | ServerMsg::Reply(_)
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
+                // A Ports row's Stop forwarding: this window's tunnel cancels it once the
+                // browser offers that (#110); until then nothing is forwarded to cancel.
+                | ServerMsg::StopForward(_)
                 | ServerMsg::Unknown => {}
             }
         }

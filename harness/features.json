@@ -14044,5 +14044,19 @@
     "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
     "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
     "passes": true
+  },
+  {
+    "id": "ports-list",
+    "milestone": 17,
+    "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",
+    "test": "a_forwarded_port_shows_where_and_can_be_stopped",
+    "passes": true
+  },
+  {
+    "id": "ports-wire-1-19",
+    "milestone": 17,
+    "title": "A window of 1.19 reports its forwards and is told to stop one; a window before 1.19 is neither listed nor sent the message",
+    "test": "a_window_before_1_19_is_neither_listed_nor_told_to_stop_a_forward",
+    "passes": true
   }
 ]

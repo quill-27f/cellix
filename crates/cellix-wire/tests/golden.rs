@@ -126,6 +126,12 @@ fn golden_bytes() -> Vec<u8> {
     });
     cellix_wire::write(&mut out, &request, false).unwrap();
     cellix_wire::write(&mut out, &reply, false).unwrap();
+    let forwards = ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]);
+    cellix_wire::write(&mut out, &forwards, false).unwrap();
+    cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
     let mut grid = golden_grid();
     grid.tag_since(
         0,

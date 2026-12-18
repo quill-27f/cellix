@@ -6,6 +6,7 @@ pub mod field;
 pub mod icons;
 pub mod keys;
 pub mod measures;
+pub mod ports;
 pub mod state;
 pub mod support;
 pub mod terminal;
