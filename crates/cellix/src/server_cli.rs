@@ -24,6 +24,9 @@ Exit codes: 0 done, 1 failed, 2 usage, 3 no server runs there,
             5 not restarted: its server doesn't answer and ending it wasn't confirmed
 ";
 
+#[cfg(unix)]
+mod ending;
+
 /// Exit codes a script can rely on.
 pub mod code {
     pub const DONE: u8 = 0;
@@ -297,108 +300,6 @@ fn not_running(folder: &Path) -> (u8, String) {
     )
 }
 
-/// The process listening on the folder's socket, as the system says, for a server that
-/// doesn't answer: from a connection to it, or, where none can be made as when a hung server's
-/// backlog is full, from what holds the socket. None where nothing does. The reason where
-/// connecting waited and nothing says what holds it.
-#[cfg(unix)]
-fn listener(folder: &Path) -> Result<Option<u32>, String> {
-    use std::io::ErrorKind;
-    match cellix_agent::route::listener_pid(folder, PROBE) {
-        Ok(pid) => Ok(pid),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => {
-            let socket = cellix_agent::socket_path(folder);
-            match holding(&socket)[..] {
-                [pid] => Ok(Some(pid)),
-                _ if e.kind() == ErrorKind::TimedOut => Err(e.to_string()),
-                // Refused, with nothing holding it: a socket left from a server that ended.
-                _ => Ok(None),
-            }
-        }
-    }
-}
-
-/// The processes holding the Unix socket at `socket` open: what listens on it.
-#[cfg(target_os = "macos")]
-fn holding(socket: &Path) -> Vec<u32> {
-    let listed = std::process::Command::new("/usr/sbin/lsof")
-        .arg("-t")
-        .arg(socket)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    listed
-        .map(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter_map(|l| l.trim().parse().ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The processes holding the Unix socket at `socket` open: its inode, from the system's list
-/// of sockets, then the processes of this user's with a descriptor on it.
-#[cfg(target_os = "linux")]
-fn holding(socket: &Path) -> Vec<u32> {
-    let Ok(sockets) = std::fs::read_to_string("/proc/net/unix") else {
-        return Vec::new();
-    };
-    // `Num RefCount Protocol Flags Type St Inode Path`, the path last, if bound.
-    let Some(inode) = sockets.lines().skip(1).find_map(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        (fields.len() >= 8 && Path::new(fields[7]) == socket).then(|| fields[6].to_string())
-    }) else {
-        return Vec::new();
-    };
-    let want = format!("socket:[{inode}]");
-    let mut found = Vec::new();
-    for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = process.file_name().to_str().and_then(|n| n.parse().ok()) else {
-            continue;
-        };
-        let fds = std::fs::read_dir(process.path().join("fd"));
-        if fds
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to.as_os_str() == want.as_str()))
-        {
-            found.push(pid);
-        }
-    }
-    found
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn holding(_socket: &Path) -> Vec<u32> {
-    Vec::new()
-}
-
-/// Says why process `pid` isn't to be signalled as the folder's server: another user's, or
-/// not a Cellix, as when the number was freed and taken by another program since.
-#[cfg(unix)]
-fn not_ours(pid: u32) -> Option<String> {
-    // SAFETY: getuid only reads this process's user.
-    let me = unsafe { libc::getuid() };
-    match crate::hold::owner_of(pid) {
-        Some(owner) if owner == me => {}
-        Some(_) => return Some("it's another user's".into()),
-        None => return Some("the system doesn't say whose it is".into()),
-    }
-    let Some(program) = crate::hold::program_of(pid) else {
-        return Some("the system doesn't say what it runs".into());
-    };
-    let name = program.file_name().map(|n| {
-        n.to_string_lossy()
-            .trim_end_matches(" (deleted)")
-            .to_string()
-    });
-    (name.as_deref() != Some("cellix"))
-        .then(|| format!("it runs {}, not Cellix", program.display()))
-}
-
 /// What runs in the folder's side pane, by name, as its hosts say: what goes on when its
 /// server is ended.
 #[cfg(unix)]
@@ -409,13 +310,19 @@ fn running_in(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Ends the folder's server, process `pid`, which doesn't answer: once confirmed, in a
-/// terminal or by `force`, as what it hadn't saved is lost. Never a process that isn't this
-/// user's Cellix.
+/// Ends `target`, the folder's server, which doesn't answer: once confirmed, in a terminal or
+/// by `force`, as what it hadn't saved is lost, and only while it's still that process, this
+/// user's Cellix (`ending`).
 #[cfg(unix)]
-fn end_hung(folder: &Path, pid: u32, force: bool) -> Result<(), (u8, String)> {
+fn end_hung(
+    folder: &Path,
+    target: &ending::Ident,
+    force: bool,
+) -> Result<ending::Went, (u8, String)> {
     use std::io::IsTerminal;
-    if let Some(why) = not_ours(pid) {
+    let procs = ending::System;
+    let pid = target.pid;
+    if let Some(why) = ending::not_ours(target, ending::Processes::me(&procs)) {
         return Err((
             code::FAILED,
             format!(
@@ -455,17 +362,14 @@ fn end_hung(folder: &Path, pid: u32, force: bool) -> Result<(), (u8, String)> {
             ),
         ));
     }
-    end(pid);
-    if !gone_within(pid, std::time::Duration::ZERO) {
-        return Err((
+    let answers = || cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
+    let step_down = || crate::server::step_down(folder);
+    ending::end_confirmed(&procs, target, answers, step_down, STEP_DOWN).map_err(|why| {
+        (
             code::FAILED,
-            format!(
-                "process {pid}, the server for {}, didn't end",
-                folder.display()
-            ),
-        ));
-    }
-    Ok(())
+            format!("{why}, the server for {}", folder.display()),
+        )
+    })
 }
 
 /// Steps the server down, keeping its sessions and writing what's unsaved, and starts the
@@ -474,44 +378,47 @@ fn end_hung(folder: &Path, pid: u32, force: bool) -> Result<(), (u8, String)> {
 #[cfg(unix)]
 fn restart(folder: &Path, force: bool) -> Result<String, (u8, String)> {
     let answering = cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
-    // Its process as it says, or as the system says of its socket: one from before it said
-    // its own, as 0.38, or one that's hung and says nothing.
+    let procs = ending::System;
+    // The server is the process listening on its socket, as the system says: what answers on
+    // it, whatever it says of itself, and one that's hung and says nothing. What it says of
+    // itself only has to agree.
+    let listener = match ending::listener(&procs, folder, PROBE) {
+        Ok(listener) => listener,
+        Err(why) if !answering => {
+            return Err((
+                code::FAILED,
+                format!(
+                    "the server for {} doesn't answer, and {why}. Find its process with \
+                     `ps -ax | grep 'cellix serve'`, end it, and open the workspace again",
+                    folder.display()
+                ),
+            ));
+        }
+        Err(_) => None,
+    };
     let said = answering
         .then(|| cellix_agent::route::server_facts(folder).map(|f| f.pid))
         .flatten();
-    let before = match said {
-        Some(pid) => Some(pid),
-        None => match listener(folder) {
-            Ok(pid) => pid,
-            Err(why) if !answering => {
-                return Err((
-                    code::FAILED,
-                    format!(
-                        "the server for {} doesn't answer, and {why}. Find its process with \
-                         `ps -ax | grep 'cellix serve'`, end it, and open the workspace again",
-                        folder.display()
-                    ),
-                ));
-            }
-            Err(_) => None,
-        },
-    };
+    let before = ending::bound(listener, said).map_err(|why| {
+        (
+            code::FAILED,
+            format!("the server for {} was left alone: {why}", folder.display()),
+        )
+    })?;
     // One that's hung answers nothing and doesn't go: it's ended, as Force Quit ends an app,
     // once that's confirmed. Its agents run in hosts of their own and go on.
     let mut ended = false;
     if !answering {
-        let Some(pid) = before else {
+        let Some(target) = &before else {
             return Err(not_running(folder));
         };
-        end_hung(folder, pid, force)?;
-        ended = true;
+        ended = end_hung(folder, target, force)? == ending::Went::Ended;
     } else {
         let stepped = crate::server::step_down(folder);
-        if let Some(pid) = before
-            && !gone_within(pid, STEP_DOWN)
+        if let Some(target) = &before
+            && !ending::gone_within(&procs, target, STEP_DOWN)
         {
-            end_hung(folder, pid, force)?;
-            ended = true;
+            ended = end_hung(folder, target, force)? == ending::Went::Ended;
         } else if !stepped {
             return Err((
                 code::FAILED,
@@ -560,7 +467,7 @@ fn restart(folder: &Path, force: bool) -> Result<String, (u8, String)> {
             running_in(folder).join(", ")
         ));
     }
-    Ok(match (after, before) {
+    Ok(match (after, before.map(|b| b.pid)) {
         (Some(after), Some(before)) if after.pid != before => format!(
             "Restarted {} with Cellix {} (process {} was {before})",
             folder.display(),
@@ -574,32 +481,6 @@ fn restart(folder: &Path, force: bool) -> Result<String, (u8, String)> {
 /// How long a server has to go once asked to step down.
 #[cfg(unix)]
 const STEP_DOWN: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Whether process `pid` is gone within `wait`.
-#[cfg(unix)]
-fn gone_within(pid: u32, wait: std::time::Duration) -> bool {
-    let until = std::time::Instant::now() + wait;
-    // SAFETY: kill with signal 0 only asks whether the process is there.
-    while unsafe { libc::kill(pid as i32, 0) } == 0 {
-        if std::time::Instant::now() > until {
-            return false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    true
-}
-
-/// Ends a server that didn't go: asked first, then made to.
-#[cfg(unix)]
-fn end(pid: u32) {
-    // SAFETY: signals to the server's own process.
-    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-    if !gone_within(pid, std::time::Duration::from_secs(5)) {
-        // SAFETY: as above.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-        gone_within(pid, std::time::Duration::from_secs(5));
-    }
-}
 
 /// Ends the server and what runs in it, once confirmed where agents or jobs run.
 #[cfg(unix)]
@@ -643,17 +524,6 @@ fn stop(folder: &Path, yes: bool) -> Result<String, (u8, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Only this user's Cellix is signalled as a folder's server: not the test, which is this
-    /// user's but not Cellix, as a number freed and taken by another program would be, and not
-    /// the system's first process, which is another user's.
-    #[test]
-    #[cfg(unix)]
-    fn only_this_users_cellix_is_ended_as_a_server() {
-        let me = not_ours(std::process::id()).unwrap();
-        assert!(me.contains("not Cellix"), "{me}");
-        assert!(not_ours(1).is_some());
-    }
 
     #[test]
     fn how_long_a_server_has_run_is_said_in_its_largest_units() {

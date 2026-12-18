@@ -150,6 +150,33 @@ pub fn owner_of(_pid: u32) -> Option<u32> {
     None
 }
 
+/// When process `pid` started, in the system's own units: what tells it from a process that
+/// took its number after it ended.
+#[cfg(target_os = "linux")]
+pub fn started_of(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (name) state ppid ...`, the name can hold brackets: its start time is the 22nd
+    // field, the 20th after the name.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn started_of(pid: u32) -> Option<u64> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: as `front_group`'s.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size) };
+    (read == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn started_of(_pid: u32) -> Option<u64> {
+    None
+}
+
 /// The program file process `pid` runs, where the system says. On Linux one an upgrade has
 /// since taken away ends in " (deleted)".
 #[cfg(target_os = "linux")]
