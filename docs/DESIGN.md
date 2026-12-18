@@ -3034,7 +3034,10 @@ else a host does. And a Local workspace a Desktop test opens keeps its sessions 
 test's own, beside its project and gone when the test's thread ends, unless the test chose a
 cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
 where in the test's own its socket's folder goes with the test and it ends, as any host does.
-People's Cellix keeps their own cache, and nothing reads the name.
+That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
+that ran on all the same is still named once the folder has gone; the reaper looks for a `.test`
+beside the socket, then beside each folder above it. People's Cellix keeps their own cache, and
+nothing reads the name.
 
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does

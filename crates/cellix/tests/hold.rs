@@ -174,39 +174,59 @@ fn a_host_keeps_the_name_of_the_test_that_started_it() {
         serde_json::to_vec(&named).unwrap(),
     )
     .unwrap();
-    // It may carry on in a job of its own (launchd's), so it's known by what it runs.
-    let mut started = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+    // Started here, the host is this child: its exit is read from it, never from a number
+    // that could be another process's by then.
+    let mut host = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
         .arg("session-host")
         .arg(&socket)
         .env("CELLIX_TEST_NAME", "desktop::tests::a_leaky_one")
         .spawn()
         .unwrap();
+    // Serving: its socket answers, so it watches the socket and has written what it keeps.
     let deadline = Instant::now() + Duration::from_secs(10);
-    let (said, pid) = loop {
-        let said = std::fs::read_to_string(socket.with_extension("test"));
-        let pid = std::fs::read_to_string(socket.with_extension("pid"));
-        if let (Ok(said), Ok(pid)) = (said, pid) {
-            break (said, pid.trim().parse::<i32>().unwrap());
+    while hold::left_running(&folder).is_empty() {
+        if let Some(status) = host.try_wait().unwrap() {
+            panic!("the host ended before serving: {status}");
         }
-        assert!(Instant::now() < deadline, "the host kept no name");
+        assert!(Instant::now() < deadline, "the host never answered");
         std::thread::sleep(Duration::from_millis(20));
-    };
+    }
+    let said =
+        std::fs::read_to_string(socket.with_extension("test")).expect("the host kept no name");
     assert_eq!(said, "desktop::tests::a_leaky_one");
+    let program: i32 = std::fs::read_to_string(socket.with_extension("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
     // SAFETY: signal 0 only asks whether the process is there.
-    let running = || unsafe { libc::kill(pid, 0) } == 0;
-    assert!(running());
-    // Its socket's folder gone, as a test's cache going takes it, it ends and takes its files.
+    let program_running = || unsafe { libc::kill(program, 0) } == 0;
+    assert!(program_running());
+    // Its socket's folder gone, as a test's cache going takes it: the host ends by itself,
+    // as it does when it finishes, and its program ends with it.
     std::fs::remove_dir_all(&folder).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while running() {
+    let status = loop {
+        if let Some(status) = host.try_wait().unwrap() {
+            break status;
+        }
         if Instant::now() > deadline {
-            // SAFETY: ends what this test started.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            // Its own child, not yet waited for, so the number is still the host's.
+            let _ = host.kill();
+            let _ = host.wait();
             panic!("the host ran on with its socket gone");
         }
         std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "the host ended with {status}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while program_running() {
+        assert!(
+            Instant::now() < deadline,
+            "the program ran on after its host ended"
+        );
+        std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = started.wait();
 }
 
 #[test]

@@ -126,6 +126,52 @@ class Reap(unittest.TestCase):
         self.assertIn("(holding: /bin/zsh in /tmp/.tmpAbc, started by test tests::a_leaky_one)",
                       self.logged())
 
+    def fake_host(self):
+        source = os.path.join(self.repo, "host.c")
+        with open(source, "w") as f:
+            f.write("#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n")
+        host = os.path.join(self.repo, "target", "debug", "cellix")
+        subprocess.run(["cc", "-o", host, source], check=True)
+        return host
+
+    def test_a_host_whose_test_cache_went_is_still_named(self):
+        # A Desktop test's own cache goes with the test, and everything beside the socket with
+        # it: the test's name kept beside that folder, in the run's cache, still names it.
+        host = self.fake_host()
+        run = os.path.join(self.repo, "run")
+        os.makedirs(run)
+        cache = os.path.join(run, ".cacheAb12Cd")
+        socket = os.path.join(cache, "cellix", "sessions", "ed57f2053e43c550", "1-2.sock")
+        with open(cache + ".test", "w") as f:
+            f.write("terminal::a_leaky_one::workspace")
+        ran = self.guard(f"{host} session-host {socket}")
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        self.assertIn(f"session-host {socket} (started by test terminal::a_leaky_one::workspace)",
+                      self.logged())
+
+    def test_a_name_that_isnt_text_stops_nothing(self):
+        # The name is the bytes a host was given; one that isn't UTF-8 is said as best it can
+        # be, and every other leftover is still ended and logged.
+        host = self.fake_host()
+        folder = os.path.join(self.repo, "sessions")
+        os.makedirs(folder)
+        sockets = [os.path.join(folder, f"{n}-2.sock") for n in (1, 3)]
+        with open(os.path.join(folder, "1-2.json"), "w") as f:
+            json.dump({"argv": ["/bin/zsh"], "folder": "/tmp/.tmpAbc"}, f)
+        with open(os.path.join(folder, "1-2.test"), "wb") as f:
+            f.write(b"tests::bad\xffname")
+        with open(os.path.join(folder, "3-2.json"), "wb") as f:
+            f.write(b"\xff not json")
+        ran = self.guard(f"{host} session-host {sockets[0]} & {host} session-host {sockets[1]}")
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        logged = self.logged()
+        self.assertIn(f"session-host {sockets[0]} (holding: /bin/zsh in /tmp/.tmpAbc, "
+                      "started by test tests::bad\ufffdname)", logged)
+        self.assertIn(f"session-host {sockets[1]}", logged)
+        out = subprocess.run(["pgrep", "-f", f"^{host} session-host"], capture_output=True,
+                             text=True)
+        self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
+
     def test_what_ran_before_the_job_is_left_alone(self):
         before = subprocess.Popen([self.program, "120"])
         try:

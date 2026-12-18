@@ -3205,6 +3205,16 @@ fn a_clipboard_notice_says_who_asked_and_what() {
     assert!(!offered_message(false, "a\x1b[31mb").contains('\x1b'));
 }
 
+/// A Local workspace a test opens keeps its sessions in a cache of the test's own, and a host
+/// it starts is named for the test and ends with it (`start_tests` has the body).
+#[test]
+#[cfg(unix)]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn a_test_workspace_keeps_a_cache_of_its_own_and_its_host_ends_with_the_test() {
+    #[cfg(feature = "cli-smoke")]
+    start_tests::a_test_workspace_keeps_its_own_cache();
+}
+
 #[test]
 #[cfg(all(unix, feature = "cli-smoke"))]
 fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {

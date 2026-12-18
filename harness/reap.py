@@ -93,27 +93,42 @@ def descendants(pid):
     return found
 
 
+def named(socket):
+    """The test that started a host, kept in a `.test` file beside its socket (the host writes
+    it from CELLIX_TEST_NAME) or beside a folder it's in (a Desktop test's own cache, whose
+    name stays in the run's cache when the folder goes with the test). Read as bytes, so a
+    name that isn't UTF-8 can't stop the sweep."""
+    path = os.path.splitext(socket)[0]
+    while path and path != os.path.dirname(path):
+        try:
+            with open(path + ".test", "rb") as f:
+                return f.read().decode("utf-8", "replace").strip()
+        except OSError:
+            pass
+        path = os.path.dirname(path)
+    return ""
+
+
 def held(command):
-    """What a Cellix session host was running, from the job beside its socket: what names
-    the test that left it."""
+    """What a Cellix session host was running, from the job beside its socket, and the test
+    that started it: what names the test that left it."""
     words = command.split()
     if "session-host" not in words or words.index("session-host") + 1 >= len(words):
         return ""
     socket = words[words.index("session-host") + 1]
+    said = []
     try:
-        with open(os.path.splitext(socket)[0] + ".json") as f:
+        with open(os.path.splitext(socket)[0] + ".json", "rb") as f:
             job = json.load(f)
-    except (OSError, ValueError):
-        return ""
-    said = f"{' '.join(job.get('argv', []))} in {job.get('folder', '?')}"
-    # The test that started it, as the host wrote it from CELLIX_TEST_NAME: the folder alone
-    # didn't say which of Desktop's tests left two hosts running (18 December 2026).
-    try:
-        with open(os.path.splitext(socket)[0] + ".test") as f:
-            said += f", started by test {f.read().strip()}"
-    except OSError:
+        said.append(f"holding: {' '.join(job.get('argv', []))} in {job.get('folder', '?')}")
+    except (OSError, ValueError, AttributeError):
         pass
-    return said
+    # The folder alone didn't say which of Desktop's tests left two hosts running
+    # (18 December 2026).
+    test = named(socket)
+    if test:
+        said.append(f"started by test {test}")
+    return ", ".join(said)
 
 
 def alive(pid):
@@ -140,9 +155,12 @@ def main():
                                  capture_output=True, text=True).stdout.strip()
         under = descendants(pid)
         said = command or "?"
-        running = held(command)
+        try:
+            running = held(command)
+        except Exception as e:  # what it held is only words in the log: it's ended all the same
+            running = f"what it held couldn't be read: {e!r}"
         if running:
-            said += f" (holding: {running})"
+            said += f" ({running})"
         if under:
             said += " (running: " + "; ".join(c for _, c in under) + ")"
         ended.append((pid, lsof(pid, "cwd") or "?", said))

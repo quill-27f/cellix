@@ -300,6 +300,15 @@ reap() {
     fi
   done
   ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}")
+  reaped=$?
+  # A reaper that failed found nothing it could say: not the same as nothing left running.
+  if [ "$reaped" != 0 ]; then
+    printf '%s\t%s\t%s\treaper failed (exit %s): what the job left running is unknown\n' \
+      "$(date '+%F %T')" "${label:-$job}" "$(pwd -P | sed 's|.*/||')" "$reaped" >> "$log"
+    echo "guard: the reaper failed (exit $reaped), so what the job left running is unknown" >&2
+    echo 1
+    return
+  fi
   [ -n "$ended" ] || { echo 0; return; }
   printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r pid cwd command; do
     printf '%s\t%s\t%s\tleft running, ended: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \

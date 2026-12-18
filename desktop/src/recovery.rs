@@ -269,6 +269,9 @@ pub fn warm_shell_path() {
 /// A host ends once its socket's folder goes, so one a test leaves now ends with the test.
 /// Only where the test hasn't chosen a cache: the run's is the one harness/x gives, the same
 /// folder as TMPDIR, and a test that sets its own (the finder's) keeps it.
+/// The test's name is kept beside the folder, as `<folder>.test` in the run's cache, which
+/// outlives it: a host that ran on all the same is still named in the guard's log
+/// (`harness/reap.py`), where a name inside the folder went with it.
 #[cfg(test)]
 pub(crate) mod test_cache {
     use std::cell::RefCell;
@@ -286,6 +289,11 @@ pub(crate) mod test_cache {
             let mut own = own.borrow_mut();
             if own.is_none() {
                 *own = tempfile::Builder::new().prefix(".cache").tempdir().ok();
+                if let (Some(dir), Some(test)) = (own.as_ref(), std::thread::current().name()) {
+                    let mut beside = dir.path().as_os_str().to_owned();
+                    beside.push(".test");
+                    let _ = std::fs::write(beside, test);
+                }
             }
             own.as_ref().map(|dir| dir.path().to_owned())
         })
