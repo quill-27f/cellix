@@ -5229,3 +5229,9 @@ Each finding was shown by a test that failed first, then fixed.
 - A window that names a file, by a state command or by answering its question, acts on it in the focused pane for that moment. Closing that file closed the pane it was shown in for the moment, and putting back what the pane showed then wrote it over the split's other pane. Both places now go through one `App::in_front`, which, when the file shown for the moment took a pane with it, puts back every pane whose own file is still open, in order, with the focus on the same one.
 - Test: `closing_a_file_behind_a_split_keeps_the_split` closes a clean file by command and an unsaved one by Don't Save from another window, and checks both panes' files (red: the clean close already left one pane).
 - Next: 3.8, folder polling without the quadratic search.
+
+## 2026-12-18 · Folder polling without the quadratic searches (Codex's batch 3 review, 8)
+
+- Retiring a folder scanned every known folder, then retired each folder found under it the same way, so a folder holding 4,000 known folders took 4,001 passes. Now `Folders::retire_all` takes every folder to retire at once and makes one pass, retiring a folder if it or a folder above it is one of them. A poll finds the folders that went from a set of the new listing's folder ids, not by searching the new listing for each old one, and retires them together.
+- Test: `retiring_a_big_folder_looks_over_the_folders_once` retires a folder holding 4,000 known folders and counts passes (red: 4,001), and checks only the folder outside it is left.
+- Unverified by a test: the set for a poll's folders that went has no timing test. Next: the Look follow-up (the pane drawn from its Look), then tabs.

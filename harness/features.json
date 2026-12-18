@@ -14439,5 +14439,12 @@
     "title": "Closing a file that isn't in a pane, by another window's command or its Don't Save, closes that file alone: a split keeps both its panes and what each showed",
     "test": "closing_a_file_behind_a_split_keeps_the_split",
     "passes": true
+  },
+  {
+    "id": "tree-retire-one-pass",
+    "milestone": 17,
+    "title": "A folder that goes from the tree is retired with everything in it in one pass over the folders the server knows, not one for each folder in it, and a listing's folders that went are found from a set, not by searching the new listing for each",
+    "test": "retiring_a_big_folder_looks_over_the_folders_once",
+    "passes": true
   }
 ]
