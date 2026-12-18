@@ -14086,5 +14086,12 @@
     "title": "Every sign that something needs the person is approval's amber, the tab's dot and the words at the foot alike; red is for a failure only (#131)",
     "test": "a_dark_window_wears_herdrs_graphite",
     "passes": true
+  },
+  {
+    "id": "notice-question-shared-older-server",
+    "milestone": 17,
+    "title": "A question in a window's shared inbox reaches each folder's server in a kind it reads: a request for leave below 1.21 and before the Welcome, a question from 1.21 (#127, Codex's batch 6 review)",
+    "test": "a_shared_question_reaches_each_server_in_a_kind_it_reads",
+    "passes": true
   }
 ]
