@@ -5349,11 +5349,42 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
   route.
+- A state window is laid out in parts (step 4's first commit): `Chrome` has the tab row in
+  this window's own order and the status row, each `Pane` one document's lines with its own
+  scroll, caret and selection per document, and `Prediction` the edits waiting for the server.
+  `Window::layout` gives each part its area, `Window::watch` asks for every document a pane
+  shows and lets go of the rest, and a press goes to the part it lands in. A new surface is a
+  part beside these.
+- Every client takes the state route through one `state::Client` (replica, window, and the
+  messages they answer with): the terminal window, Desktop next, and the tests' state client.
+  The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
+  once the server starts the route it draws the `Window`, sends it the person's keys, mouse
+  and pasted text, and connects again on frames after a second unreadable snapshot.
+- A program's screen travels as rows of runs of one look (`state::program`), with colours as
+  the program named them, so the window's theme decides what they look like.
+  `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
+  route draws its panes through it too, from `Session::shown_rows`. The program object
+  (wire 1.17) is in the plan's §8.
+- **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
+  from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
+  incomplete marks, the folder's name and the branch. A window asks for a folder's entries
+  by watching its id (the root is `TREE`); the server lists it on that first watch, then
+  every 2 s on a thread of its own, never on the loop, and keeps no listing no window
+  watches. What changed goes as `Entries` (names set and removed, against the revision the
+  window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
+  again. Entries are sorted folders first, then by name; a replica refuses a batch whose
+  folder breaks that order. The question the workspace is asking (`Confirm`) is a
+  `Question` object every window gets: answering it is an `Act` on its id, and once it's
+  answered or changed every window is told `Gone`. A command goes as its stable id
+  (`commands::IDS`, snake case of its name, never reused) to `SHELL`, and the server runs
+  it only where it could run from the palette, refusing it with the reason otherwise.
+  `Discard` closes a document without saving, after the window's own Save / Don't Save
+  dialog. A peer older than 1.16 is sent none of these kinds.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
   highlighting, suggestions, find, splits, the side pane, Review and every other surface,
-  and the terminal client and Desktop themselves, which still take frames. Undo after a
+  and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 
 ## Milestones

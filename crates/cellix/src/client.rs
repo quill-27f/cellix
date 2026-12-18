@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use cellix_components::state;
 use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Grid, Measure, Rect, Style};
 use cellix_wire as wire;
@@ -1057,6 +1058,11 @@ pub struct Remote {
     said: RefCell<Vec<String>>,
     chrome: Chrome,
     blink: Blink,
+    /// The window drawn from the workspace's data, once the server started the state route
+    /// (#115). Until then, and without it, the window shows the server's frames.
+    state: RefCell<Option<state::Client>>,
+    /// The state route spoke something this window can't read: it connects again on frames.
+    frames_only: bool,
     /// What came for the terminal.
     clipboard: Option<String>,
     terminal: Vec<String>,
@@ -1143,7 +1149,7 @@ impl Remote {
             display.clone(),
         );
         remote.runtime = runtime.map(str::to_string);
-        remote.send(hello(display, runtime, &remote.settings));
+        remote.send(hello(display, runtime, &remote.settings, state_offered()));
         remote
     }
 
@@ -1191,6 +1197,8 @@ impl Remote {
                 since: Cell::new(Instant::now()),
             },
             settings,
+            state: RefCell::new(None),
+            frames_only: false,
             clipboard: None,
             terminal: Vec::new(),
             pointer: wire::Pointer::Default,
@@ -1257,7 +1265,11 @@ impl Remote {
         if let Some(preparing) = preparing {
             let mut said = Vec::new();
             let settings = crate::settings::Settings::load(root);
-            wire::write(&mut said, &hello(display.clone(), None, &settings), false)?;
+            wire::write(
+                &mut said,
+                &hello(display.clone(), None, &settings, state_offered()),
+                false,
+            )?;
             if let Some(reached) = preparing.finish(root, &said) {
                 return Self::from_answer(root, display, None, reached, settings);
             }
@@ -1279,7 +1291,7 @@ impl Remote {
         let settings = crate::settings::Settings::load(root);
         wire::write(
             &mut said,
-            &hello(display.clone(), runtime, &settings),
+            &hello(display.clone(), runtime, &settings, state_offered()),
             false,
         )?;
         let reached = crate::server::reach_saying(root, &said, runtime, starting)?;
@@ -1341,8 +1353,76 @@ impl Remote {
 
     pub fn send(&mut self, msg: ClientMsg) {
         self.flush_wheel();
+        let Some(msg) = self.state_input(msg) else {
+            return;
+        };
         // A connection that's gone shows as closed at the next poll.
         let _ = self.conn.send(&msg);
+    }
+
+    /// Whether the window draws from the workspace's data.
+    fn drawing_state(&self) -> bool {
+        self.state
+            .borrow()
+            .as_ref()
+            .is_some_and(state::Client::started)
+    }
+
+    /// Takes a message of the state route into the window, or hands it back.
+    fn take_state(&mut self, msg: ServerMsg) -> Option<ServerMsg> {
+        if !state::Client::wants(&msg) {
+            return Some(msg);
+        }
+        let size = self.size();
+        let state = self
+            .state
+            .get_mut()
+            .get_or_insert_with(|| state::Client::new(size));
+        let out = state.take(msg);
+        let unreadable = state.unreadable();
+        self.state_out(out);
+        if unreadable {
+            // Twice something it can't read: the frames still say everything.
+            self.frames_only = true;
+            *self.state.get_mut() = None;
+            #[cfg(unix)]
+            self.reconnect(false);
+        }
+        self.changed = true;
+        None
+    }
+
+    /// The person's input, to the window drawn from data: what it can do itself it does, and
+    /// what changes the workspace goes as actions. Anything else goes on to the server.
+    fn state_input(&mut self, msg: ClientMsg) -> Option<ClientMsg> {
+        if !self.drawing_state() {
+            return Some(msg);
+        }
+        let input = match msg {
+            ClientMsg::Input(input) => input,
+            ClientMsg::Paste(wire::Paste::Text(text)) => wire::Input::Text(text),
+            other => return Some(other),
+        };
+        let out = self
+            .state
+            .get_mut()
+            .as_mut()
+            .map(|state| state.input(&input))
+            .unwrap_or_default();
+        self.state_out(out);
+        self.changed = true;
+        None
+    }
+
+    fn state_out(&mut self, out: Vec<state::Out>) {
+        for out in out {
+            match out {
+                state::Out::Send(msg) => {
+                    let _ = self.conn.send(&msg);
+                }
+                state::Out::Clipboard(text) => self.clipboard = Some(text),
+            }
+        }
     }
 
     fn command(&mut self, command: WireCommand) {
@@ -1384,6 +1464,7 @@ impl Remote {
                 self.last_press = Some(Instant::now());
                 self.blink.restart();
                 if self.facts.shortcut_actions
+                    && !self.drawing_state()
                     && let Some(name) = self.keys.action(key)
                 {
                     self.send(ClientMsg::Command(wire::WireCommand::Shortcut(name.into())));
@@ -1418,6 +1499,10 @@ impl Remote {
                 if (self.display.cols, self.display.rows) != (width, height) {
                     self.display.cols = width;
                     self.display.rows = height;
+                    let out = (self.state.get_mut().as_mut())
+                        .map(|state| state.resize((width, height)))
+                        .unwrap_or_default();
+                    self.state_out(out);
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
                     // fit() may have sent this just after the server took its turn.
@@ -1470,7 +1555,10 @@ impl Remote {
     /// Copies the last frame into `grid`, which is the window's size: rows under the
     /// workspace's (the bar's) are the frame's colour, as `App::draw` fills them.
     fn draw(&self, grid: &mut Grid) {
-        self.draw_frame(grid);
+        match self.state.borrow_mut().as_mut() {
+            Some(state) if state.started() => state.draw(grid),
+            _ => self.draw_frame(grid),
+        }
         grid.cursor_blinks &= self.blink.live && self.blink.focused;
         if let Some(notice) = &self.notice {
             grid.edge = Some(self.theme.activity.bg);
@@ -1639,7 +1727,13 @@ impl Remote {
     fn reconnect(&mut self, replace: bool) {
         let root = self.root.clone();
         let runtime = self.runtime.clone();
-        let greeting = hello(self.display.clone(), runtime.as_deref(), &self.settings);
+        let state = if self.frames_only { 0 } else { state_offered() };
+        let greeting = hello(
+            self.display.clone(),
+            runtime.as_deref(),
+            &self.settings,
+            state,
+        );
         let (send, receive) = std::sync::mpsc::channel();
         self.connecting = Some(receive);
         self.starting = Default::default();
@@ -1835,6 +1929,10 @@ impl Remote {
         if display == self.display {
             return;
         }
+        let out = (self.state.get_mut().as_mut())
+            .map(|state| state.resize((display.cols, display.rows)))
+            .unwrap_or_default();
+        self.state_out(out);
         self.display = display.clone();
         self.send(ClientMsg::Resize(display));
         if self.core.is_some() {
@@ -1843,6 +1941,9 @@ impl Remote {
     }
 
     fn take(&mut self, msg: ServerMsg) {
+        let Some(msg) = self.take_state(msg) else {
+            return;
+        };
         match msg {
             ServerMsg::Welcome(welcome) => {
                 self.welcome = Some(welcome);
@@ -2333,11 +2434,32 @@ impl Remote {
     }
 }
 
+/// The state version this window offers: none unless `CELLIX_STATE=on`, until the state
+/// route draws every surface (#115 step 6).
+fn state_offered() -> u16 {
+    #[cfg(test)]
+    if OFFER_STATE.with(Cell::get) {
+        return wire::state::VERSION;
+    }
+    if std::env::var("CELLIX_STATE").as_deref() == Ok("on") {
+        wire::state::VERSION
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's windows on this thread offer state, as `CELLIX_STATE=on` would.
+    pub(crate) static OFFER_STATE: Cell<bool> = const { Cell::new(false) };
+}
+
 /// What a terminal client says first.
 fn hello(
     mut display: wire::Display,
     runtime: Option<&str>,
     settings: &crate::settings::Settings,
+    state: u16,
 ) -> ClientMsg {
     display.notify = Some(settings.notify.unwrap_or(true));
     display.keyboard = Some(wire::Keyboard {
@@ -2365,7 +2487,7 @@ fn hello(
             bitmaps: true,
             clipboard_read,
             files: false,
-            state: 0,
+            state,
         },
     })
 }
@@ -2580,6 +2702,54 @@ fn listed_out(row: &Listed, at: Instant) -> wire::InboxItem {
 mod tests {
     use super::*;
 
+    /// A terminal window that offers state (#115) draws the workspace from its data: the file
+    /// shows from the lines the server sent, a typed letter shows before the server answers
+    /// and reaches the server's buffer, and the server draws no frame for this window.
+    #[test]
+    fn a_terminal_offering_state_draws_the_file_and_types_into_it() {
+        use crate::server::state_harness::{buffer_text, text_of};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("notes.txt")).unwrap();
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        OFFER_STATE.with(|offer| offer.set(true));
+        let remote = Remote::in_process(core.clone(), &display);
+        OFFER_STATE.with(|offer| offer.set(false));
+        let mut space = Space::Remote(Box::new(remote.unwrap()));
+        let drawn = |space: &Space| {
+            let mut grid = Grid::new(80, 20, Style::default());
+            space.draw(&mut grid);
+            text_of(&grid)
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        while !drawn(&space).contains("two") {
+            assert!(Instant::now() < deadline, "{}", drawn(&space));
+            space.poll();
+        }
+        assert_eq!(core.borrow().state_clients(), 1);
+
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('X'))));
+        assert!(drawn(&space).contains("Xone"), "{}", drawn(&space));
+        while buffer_text(&core.borrow(), "notes.txt") != "Xone\ntwo\n" {
+            assert!(
+                Instant::now() < deadline,
+                "{}",
+                buffer_text(&core.borrow(), "notes.txt")
+            );
+            space.poll();
+        }
+        space.poll();
+        assert!(drawn(&space).contains("Xone"), "{}", drawn(&space));
+        assert_eq!(core.borrow().grid_draws(), 0);
+    }
+
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
         let dir = tempfile::tempdir().unwrap();
         let (mut server, client) = wire::Pipe::pair();
@@ -2621,7 +2791,7 @@ mod tests {
         );
         assert_eq!(stored.notify, Some(false));
         assert!(!dir.path().join(".cellix/settings.json").exists());
-        let ClientMsg::Hello(again) = hello(wire::Display::default(), None, &stored) else {
+        let ClientMsg::Hello(again) = hello(wire::Display::default(), None, &stored, 0) else {
             unreachable!()
         };
         assert_eq!(again.display.notify, Some(false));

@@ -14072,5 +14072,61 @@
     "title": "A buffer keeps its latest changes in bytes, and replaying them from an earlier revision gives today's text through typing, several cursors, undo and redo; past a reload it can't",
     "test": "the_journal_replays_every_change_in_bytes",
     "passes": true
+  },
+  {
+    "id": "state-window-panes",
+    "milestone": 17,
+    "title": "A state window is laid out in parts: the tab and status rows, and panes side by side each on its own document; it watches every document a pane shows, a press in a pane gives it the keyboard, and a document no pane shows is let go",
+    "test": "panes_side_by_side_watch_both_documents",
+    "passes": true
+  },
+  {
+    "id": "state-terminal-client",
+    "milestone": 17,
+    "title": "The terminal window offers state with CELLIX_STATE=on and then draws the workspace from its data through the same state client as the tests: the file shows from the lines sent, a typed letter shows before the server answers and reaches its buffer, and the server draws no frame for that window",
+    "test": "a_terminal_offering_state_draws_the_file_and_types_into_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-rows-one-painter",
+    "milestone": 17,
+    "title": "A program's screen is rows of styled runs as data, with colours as the program named them and every attribute (underline kinds, strike, links, wide chars, combining marks), and one painter draws them for the frame route and the state route alike: rows sent through the wire's encoding draw the same cell for cell as the screen",
+    "test": "a_programs_rows_as_data_draw_as_its_screen_does",
+    "passes": true
+  },
+  {
+    "id": "state-folders",
+    "milestone": 17,
+    "title": "A state window is sent a folder's entries only when it opens that folder, sorted folders first, and a file added there as one name, not the folder again; the server lists it on that first watch and keeps no listing once no window watches it",
+    "test": "a_window_is_sent_the_folders_it_opens_and_the_server_keeps_none_it_closed",
+    "passes": true
+  },
+  {
+    "id": "state-folder-changes",
+    "milestone": 17,
+    "title": "On the state route a folder of 5,000 files costs its names once; afterwards a new file costs a few hundred bytes as the names that changed, and relisting a folder runs on a thread of its own, not on the server's loop",
+    "test": "a_large_folder_costs_its_names_once_then_what_changed",
+    "passes": true
+  },
+  {
+    "id": "state-questions",
+    "milestone": 17,
+    "title": "The question a workspace asks (Save / Don't Save and the like) reaches every state window as data, any of them can answer it, and once it's answered it goes from all of them",
+    "test": "a_question_reaches_every_window_and_goes_from_all_once_answered",
+    "passes": true
+  },
+  {
+    "id": "state-commands",
+    "milestone": 17,
+    "title": "A state window runs a command by its stable id, which the server refuses with a reason where it couldn't run from the palette, and Discard closes an unsaved document without saving it",
+    "test": "a_command_goes_by_id_and_discard_closes_unsaved",
+    "passes": true
+  },
+  {
+    "id": "wire-1-16-shell",
+    "milestone": 17,
+    "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
+    "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
+    "passes": true
   }
 ]

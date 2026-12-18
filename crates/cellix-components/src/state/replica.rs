@@ -3,12 +3,14 @@
 //! batch it builds on, each object's revision and the bounds of what is held, and only
 //! then does it replace what the window draws from.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Head, Lines, Object, ObjectId, Shell, Snapshot, Start, Watch, break_ends,
-    ends_with_break, without_break,
+    Change, Chunk, Delta, Folder, Head, Lines, Object, ObjectId, Question, Shell, Snapshot, Start,
+    Watch, break_ends, ends_with_break, without_break,
 };
+
+mod folders;
 
 /// Why a batch wasn't applied, and what the window does about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -370,6 +372,12 @@ pub struct Replica {
     pub kinds: Vec<String>,
     pub shell: Shell,
     docs: HashMap<ObjectId, Doc>,
+    /// The tree's folders this window opened and has been sent (1.16).
+    folders: HashMap<ObjectId, Folder>,
+    /// The folders watched: one sent after it was let go is passed over.
+    open_folders: HashSet<ObjectId>,
+    /// The workspace's questions waiting for an answer, in the order asked (1.16).
+    pub questions: Vec<Question>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
@@ -385,6 +393,10 @@ pub struct Applied {
     pub seq: u64,
     pub shell: bool,
     pub docs: Vec<ObjectId>,
+    /// Folders that came or changed (1.16).
+    pub folders: Vec<ObjectId>,
+    /// A question came, changed or went (1.16).
+    pub questions: bool,
     /// Chunks were let go, so their lines are to be asked for again.
     pub dropped: Vec<ObjectId>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
@@ -422,6 +434,38 @@ impl Replica {
 
     pub fn doc_mut(&mut self, id: ObjectId) -> Option<&mut Doc> {
         self.docs.get_mut(&id)
+    }
+
+    /// A folder of the tree, if it is open here and has been sent.
+    pub fn folder(&self, id: ObjectId) -> Option<&Folder> {
+        self.folders.get(&id)
+    }
+
+    /// Whether a folder is watched, sent or not.
+    pub fn folder_open(&self, id: ObjectId) -> bool {
+        self.open_folders.contains(&id)
+    }
+
+    /// A watch of a folder the window opened: the server sends it whole, then its changes.
+    pub fn watch_folder(&mut self, id: ObjectId) -> Watch {
+        self.open_folders.insert(id);
+        let generation = self.generations.entry(id).or_default();
+        *generation += 1;
+        let all = vec![Lines::new(0, u32::MAX)];
+        Watch {
+            id,
+            generation: *generation,
+            ranges: all.clone(),
+            need: all,
+            resolution: 0,
+        }
+    }
+
+    /// Lets go of a folder the window closed, and of what it held of it.
+    pub fn unwatch_folder(&mut self, id: ObjectId) -> Watch {
+        self.open_folders.remove(&id);
+        self.folders.remove(&id);
+        self.unwatch(id)
     }
 
     /// Bytes of document text held, over every document.
@@ -483,6 +527,8 @@ impl Replica {
         }
         let mut shell = None;
         let mut docs = Vec::new();
+        let mut folders = Vec::new();
+        let mut questions = Vec::new();
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -501,6 +547,14 @@ impl Replica {
                     }
                     docs.push((id, doc));
                 }
+                Object::Folder(folder) => {
+                    folders::check(&folder).map_err(|why| Problem::Resync {
+                        ids: vec![folder.id],
+                        why,
+                    })?;
+                    folders.push(folder);
+                }
+                Object::Question(question) => questions.push(question),
                 Object::Unknown(_) => unknown = true,
             }
         }
@@ -526,6 +580,22 @@ impl Replica {
             applied.shell = true;
             self.docs
                 .retain(|id, _| self.shell.tabs.iter().any(|t| t.id == *id));
+            // A whole snapshot carries every open question and every folder watched.
+            self.questions = std::mem::take(&mut questions);
+            applied.questions = true;
+            self.folders.clear();
+        }
+        if !questions.is_empty() {
+            for question in questions {
+                upsert(&mut self.questions, question);
+            }
+            applied.questions = true;
+        }
+        for folder in folders {
+            if self.open_folders.contains(&folder.id) {
+                applied.folders.push(folder.id);
+                self.folders.insert(folder.id, folder);
+            }
         }
         for (id, doc) in docs {
             self.docs.insert(id, doc);
@@ -558,6 +628,8 @@ impl Replica {
         }
         let mut shell = None;
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
+        let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
+        let mut questions: Option<Vec<Question>> = None;
         let mut gone = Vec::new();
         let mut applied = Applied {
             seq: delta.seq,
@@ -643,7 +715,56 @@ impl Replica {
                 }
                 Change::Gone(id) => {
                     work.remove(&id);
+                    folder_work.remove(&id);
+                    let asked = questions.get_or_insert_with(|| self.questions.clone());
+                    if asked.iter().any(|q| q.id == id) {
+                        asked.retain(|q| q.id != id);
+                        applied.questions = true;
+                    }
                     gone.push(id);
+                }
+                Change::Folder(folder) => {
+                    if !self.open_folders.contains(&folder.id) {
+                        // Let go of here since.
+                        continue;
+                    }
+                    folders::check(&folder).map_err(|why| bad(folder.id, &why))?;
+                    if !applied.folders.contains(&folder.id) {
+                        applied.folders.push(folder.id);
+                    }
+                    folder_work.insert(folder.id, folder);
+                }
+                Change::Entries {
+                    id,
+                    from,
+                    to,
+                    set,
+                    removed,
+                } => {
+                    if !self.open_folders.contains(&id) {
+                        continue;
+                    }
+                    let folder = match folder_work.entry(id) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            let held = (self.folders.get(&id))
+                                .ok_or_else(|| bad(id, "changes to a folder never sent"))?;
+                            e.insert(held.clone())
+                        }
+                    };
+                    if folder.revision != from || to < from {
+                        return Err(bad(id, "changes to a folder at another revision"));
+                    }
+                    folders::entries(folder, set, &removed).map_err(|why| bad(id, &why))?;
+                    folder.revision = to;
+                    if !applied.folders.contains(&id) {
+                        applied.folders.push(id);
+                    }
+                }
+                Change::Question(question) => {
+                    let asked = questions.get_or_insert_with(|| self.questions.clone());
+                    upsert(asked, question);
+                    applied.questions = true;
                 }
                 Change::Unknown(_) => {
                     return Err(Problem::Resync {
@@ -660,13 +781,29 @@ impl Replica {
         for (id, doc) in work {
             self.docs.insert(id, doc);
         }
+        self.folders.extend(folder_work);
+        if let Some(questions) = questions {
+            self.questions = questions;
+        }
         for id in gone {
             self.docs.remove(&id);
             applied.docs.retain(|d| *d != id);
+            if self.folders.remove(&id).is_some() {
+                self.open_folders.remove(&id);
+            }
+            applied.folders.retain(|f| *f != id);
         }
         self.seq = delta.seq;
         self.through = self.through.max(delta.through);
         Ok(Some(applied))
+    }
+}
+
+/// Puts a question in, in place of the one of its identity or after the others.
+fn upsert(questions: &mut Vec<Question>, question: Question) {
+    match questions.iter_mut().find(|q| q.id == question.id) {
+        Some(held) => *held = question,
+        None => questions.push(question),
     }
 }
 

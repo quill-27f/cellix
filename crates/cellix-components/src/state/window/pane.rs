@@ -1,0 +1,268 @@
+//! An editor pane: one document's numbered lines in an area of the window, with this pane's
+//! own scroll, caret and selection for each document it has shown. The window gives it the
+//! document as the person sees it (the replica with the pending edits on it) to draw and to
+//! move in; what changes the workspace goes out through the window.
+
+use std::collections::HashMap;
+
+use cellix_render::{Bounds, Grid, Rect, RegionKind};
+use cellix_wire::Key;
+use cellix_wire::state::{Lines, ObjectId};
+
+use super::{GUTTER, MISSING, SELECTED, TEXT};
+use crate::state::replica::Doc;
+
+/// A place in a document, by line and column in chars.
+pub type Place = (u32, usize);
+
+/// Where a pane stands in one document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DocView {
+    pub top: u32,
+    pub caret: Place,
+    pub anchor: Option<Place>,
+}
+
+#[derive(Debug, Default)]
+pub struct Pane {
+    /// The document it shows.
+    pub doc: Option<ObjectId>,
+    views: HashMap<ObjectId, DocView>,
+    /// Where it was last drawn, and where its text starts.
+    area: Rect,
+    text_left: u16,
+}
+
+impl Pane {
+    pub fn showing(doc: Option<ObjectId>) -> Self {
+        Self {
+            doc,
+            ..Self::default()
+        }
+    }
+
+    /// Where it stands in the document it shows.
+    pub fn view(&self) -> DocView {
+        self.doc
+            .and_then(|id| self.views.get(&id).copied())
+            .unwrap_or_default()
+    }
+
+    pub fn view_mut(&mut self) -> Option<&mut DocView> {
+        let id = self.doc?;
+        Some(self.views.entry(id).or_default())
+    }
+
+    pub fn area(&self) -> Rect {
+        self.area
+    }
+
+    /// Where the window lays it out, before it's drawn there.
+    pub fn set_area(&mut self, area: Rect) {
+        self.area = area;
+    }
+
+    /// Lets go of what it kept for documents no longer open.
+    pub fn keep(&mut self, open: &[ObjectId]) {
+        self.views.retain(|id, _| open.contains(id));
+    }
+
+    /// Rows of text it shows.
+    pub fn rows(&self) -> u32 {
+        u32::from(self.area.h.max(1))
+    }
+
+    /// The lines to hold about its view, a screen either side, and those within which it
+    /// needn't ask again: half a screen either side.
+    pub fn wanted(&self, lines: u32) -> (Lines, Lines) {
+        let (top, rows) = (self.view().top, self.rows());
+        let wanted = Lines::new(top.saturating_sub(rows), (top + 2 * rows).min(lines));
+        let comfortable = Lines::new(
+            top.saturating_sub(rows / 2),
+            (top + rows + rows / 2).min(lines),
+        );
+        (wanted, comfortable)
+    }
+
+    /// Keeps the scroll and caret inside the document.
+    pub fn clamp(&mut self, doc: &Doc) {
+        let rows = self.rows();
+        let Some(view) = self.view_mut() else {
+            return;
+        };
+        let last = doc.head.lines.saturating_sub(1);
+        view.top = view
+            .top
+            .min(doc.head.lines.saturating_sub(rows.min(doc.head.lines)));
+        view.caret.0 = view.caret.0.min(last);
+        if let Some(text) = doc.line(view.caret.0) {
+            view.caret.1 = view.caret.1.min(text.chars().count());
+        }
+    }
+
+    /// Draws `doc` in `area`, with the caret if the pane has the keyboard.
+    pub fn draw(&mut self, doc: &Doc, area: Rect, focused: bool, grid: &mut Grid) {
+        self.area = area;
+        let Some(id) = self.doc else {
+            return;
+        };
+        let view = self.view();
+        let right = area.right();
+        let digits = doc.head.lines.max(1).to_string().len().max(3) as u16;
+        let gutter = digits + 2;
+        self.text_left = area.x + gutter;
+        let selection = view.anchor.filter(|a| *a != view.caret).map(|a| {
+            if a < view.caret {
+                (a, view.caret)
+            } else {
+                (view.caret, a)
+            }
+        });
+        let from = grid.paint.len();
+        for row in 0..area.h {
+            let line = view.top + u32::from(row);
+            let y = area.y + row;
+            if line >= doc.head.lines {
+                break;
+            }
+            let number = format!("{:>width$}  ", line + 1, width = digits as usize);
+            grid.put_str(area.x, y, &number, GUTTER, self.text_left);
+            match doc.line(line) {
+                Some(text) => {
+                    let mut x = self.text_left;
+                    for (column, c) in text.chars().enumerate() {
+                        let chosen = selection
+                            .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
+                        let s = if chosen { SELECTED } else { TEXT };
+                        x = grid.put_str(x, y, c.encode_utf8(&mut [0; 4]), s, right);
+                        if x >= right {
+                            break;
+                        }
+                    }
+                }
+                None => {
+                    grid.put_str(self.text_left, y, "…", MISSING, right);
+                }
+            }
+        }
+        grid.tag_since(
+            from,
+            RegionKind::ScrollArea {
+                content_rows: doc.head.lines,
+                top: view.top,
+            },
+            Bounds::cells(
+                f32::from(area.x),
+                f32::from(area.y),
+                f32::from(area.w),
+                f32::from(area.h),
+            ),
+            id,
+        );
+        let rows = u32::from(area.h);
+        if focused && view.caret.0 >= view.top && view.caret.0 < view.top + rows {
+            let y = area.y + (view.caret.0 - view.top) as u16;
+            let x = doc.line(view.caret.0).map_or(0, |text| {
+                use unicode_width::UnicodeWidthStr;
+                let before: String = text.chars().take(view.caret.1).collect();
+                before.width() as u16
+            });
+            grid.cursor = Some(((self.text_left + x).min(right.saturating_sub(1)), y));
+        }
+    }
+
+    /// The place in the text at a cell of its area, as last drawn.
+    pub fn place_at(&self, x: u16, y: u16) -> Option<Place> {
+        if !self.area.contains(x, y) || x < self.text_left {
+            return None;
+        }
+        let line = self.view().top + u32::from(y - self.area.y);
+        Some((line, usize::from(x - self.text_left)))
+    }
+
+    pub fn scroll(&mut self, total: u32, lines: i64) {
+        let rows = self.rows();
+        let most = total.saturating_sub(rows.min(total));
+        if let Some(view) = self.view_mut() {
+            view.top = (i64::from(view.top) + lines).clamp(0, i64::from(most)) as u32;
+        }
+    }
+
+    /// Moves the caret by a key, extending the selection with Shift, and scrolls to it.
+    pub fn step(&mut self, doc: &Doc, key: Key, extend: bool) {
+        let rows = self.rows();
+        let Some(view) = self.view_mut() else {
+            return;
+        };
+        let (mut line, mut column) = view.caret;
+        let len = |line| doc.line(line).map_or(0, |t| t.chars().count());
+        let last = doc.head.lines.saturating_sub(1);
+        match key {
+            Key::Left if column > 0 => column -= 1,
+            Key::Left if line > 0 => {
+                line -= 1;
+                column = len(line);
+            }
+            Key::Right if column < len(line) => column += 1,
+            Key::Right if line < last => {
+                line += 1;
+                column = 0;
+            }
+            Key::Up => line = line.saturating_sub(1),
+            Key::Down => line = (line + 1).min(last),
+            Key::Home => column = 0,
+            Key::End => column = len(line),
+            _ => {}
+        }
+        column = column.min(len(line));
+        let anchor = view.anchor.unwrap_or(view.caret);
+        view.anchor = extend.then_some(anchor);
+        view.caret = (line, column);
+        if line < view.top {
+            view.top = line;
+        } else if line >= view.top + rows {
+            view.top = line + 1 - rows;
+        }
+    }
+
+    pub fn select_all(&mut self, doc: &Doc) {
+        let last = doc.head.lines.saturating_sub(1);
+        let end = doc.line(last).map_or(0, |t| t.chars().count());
+        if let Some(view) = self.view_mut() {
+            view.anchor = Some((0, 0));
+            view.caret = (last, end);
+        }
+    }
+
+    /// Puts the caret at a place; with `extend`, the selection reaches it.
+    pub fn place(&mut self, at: Place, extend: bool) {
+        if let Some(view) = self.view_mut() {
+            let anchor = view.anchor.unwrap_or(view.caret);
+            view.caret = at;
+            view.anchor = extend.then_some(anchor);
+        }
+    }
+
+    /// The selection's bytes in `doc`, or the caret's.
+    pub fn range(&self, doc: &Doc) -> Option<(u64, u64)> {
+        let view = self.view();
+        let caret = doc.byte_at(view.caret.0, view.caret.1)?;
+        let anchor = match view.anchor {
+            Some((line, column)) => doc.byte_at(line, column)?,
+            None => caret,
+        };
+        Some((caret.min(anchor), caret.max(anchor)))
+    }
+
+    /// After an edit: the caret to `at`, the selection gone, and the caret in view.
+    pub fn after_edit(&mut self, at: Place) {
+        let rows = self.rows();
+        if let Some(view) = self.view_mut() {
+            view.caret = at;
+            view.anchor = None;
+            if at.0 >= view.top + rows {
+                view.top = at.0 + 1 - rows;
+            }
+        }
+    }
+}

@@ -37,8 +37,10 @@ fn holding(text: &str) -> Replica {
                         label: "a.txt".into(),
                         path: "a.txt".into(),
                         dirty: false,
+                        ..Tab::default()
                     }],
                     active: Some(DOC),
+                    ..Shell::default()
                 }),
                 Object::Document {
                     id: DOC,
@@ -377,4 +379,200 @@ fn an_empty_document_has_one_empty_line() {
     let doc = replica.doc(DOC).unwrap();
     assert_eq!(doc.head, head("hi", 2));
     assert_eq!(doc.missing(Lines::new(0, 1)), [Lines::new(0, 1)]);
+}
+
+fn entry(name: &str, dir: bool, id: ObjectId) -> cellix_wire::state::Entry {
+    cellix_wire::state::Entry {
+        name: name.into(),
+        dir,
+        ignored: false,
+        status: None,
+        id,
+    }
+}
+
+fn names(replica: &Replica, id: ObjectId) -> Vec<String> {
+    (replica.folder(id).unwrap().entries.iter())
+        .map(|e| e.name.clone())
+        .collect()
+}
+
+/// The tree's folder after the window opened it and was sent it, after batch 2.
+fn with_tree() -> Replica {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = holding("a\n");
+    replica.watch_folder(TREE);
+    replica
+        .delta(delta(
+            1,
+            vec![Change::Folder(Folder {
+                id: TREE,
+                path: String::new(),
+                revision: 1,
+                entries: vec![entry("src", true, 30), entry("a.txt", false, 0)],
+            })],
+        ))
+        .unwrap()
+        .unwrap();
+    replica
+}
+
+/// A folder's names change in order and keep the tree's order: one that came takes its
+/// place, one that changed is replaced, one that went goes.
+#[test]
+fn a_folder_s_names_change_in_the_tree_s_order() {
+    use cellix_wire::state::TREE;
+    let mut replica = with_tree();
+    assert_eq!(names(&replica, TREE), ["src", "a.txt"]);
+    let mut changed = entry("a.txt", false, 0);
+    changed.status = Some('M');
+    let applied = replica
+        .delta(delta(
+            2,
+            vec![Change::Entries {
+                id: TREE,
+                from: 1,
+                to: 2,
+                set: vec![entry("b.txt", false, 0), entry("docs", true, 31), changed],
+                removed: Vec::new(),
+            }],
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.folders, [TREE]);
+    assert_eq!(names(&replica, TREE), ["docs", "src", "a.txt", "b.txt"]);
+    assert_eq!(replica.folder(TREE).unwrap().entries[2].status, Some('M'));
+    replica
+        .delta(delta(
+            3,
+            vec![Change::Entries {
+                id: TREE,
+                from: 2,
+                to: 3,
+                set: Vec::new(),
+                removed: vec!["src".into()],
+            }],
+        ))
+        .unwrap();
+    assert_eq!(names(&replica, TREE), ["docs", "a.txt", "b.txt"]);
+}
+
+/// A batch whose folder change doesn't fit what is held changes nothing, the documents in
+/// it included: names from another revision, a name going that isn't held, a folder out of
+/// order or with a name twice, and a file with a folder's identity.
+#[test]
+fn a_folder_change_that_does_not_fit_changes_nothing() {
+    use cellix_wire::state::{Folder, TREE};
+    let base = with_tree();
+    let entries = |from, set, removed: Vec<&str>| Change::Entries {
+        id: TREE,
+        from,
+        to: from + 1,
+        set,
+        removed: removed.into_iter().map(String::from).collect(),
+    };
+    let whole_folder = |entries| {
+        Change::Folder(Folder {
+            id: TREE,
+            path: String::new(),
+            revision: 9,
+            entries,
+        })
+    };
+    let bad = [
+        entries(5, vec![entry("c.txt", false, 0)], Vec::new()),
+        entries(1, Vec::new(), vec!["nothing.txt"]),
+        entries(1, vec![entry("x", false, 44)], Vec::new()),
+        whole_folder(vec![entry("b", false, 0), entry("a", false, 0)]),
+        whole_folder(vec![entry("a", false, 0), entry("a", false, 0)]),
+        whole_folder(vec![entry("../up", false, 0)]),
+    ];
+    for change in bad {
+        let mut replica = base.clone();
+        let problem = replica
+            .delta(delta(2, vec![splice(1, 0, 0, 2, "x"), change.clone()]))
+            .unwrap_err();
+        assert!(
+            matches!(problem, Problem::Resync { ref ids, .. } if ids == &[TREE]),
+            "{change:?}: {problem:?}"
+        );
+        assert_eq!(names(&replica, TREE), ["src", "a.txt"], "{change:?}");
+        assert_eq!(whole(&replica), "a\n", "the splice beside it stays out");
+        assert_eq!(replica.seq, 2);
+    }
+}
+
+/// A folder let go of is held no more, and one sent after that is passed over.
+#[test]
+fn a_folder_let_go_of_is_not_taken_again() {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = with_tree();
+    let watch = replica.unwatch_folder(TREE);
+    assert!(watch.ranges.is_empty());
+    assert!(replica.folder(TREE).is_none());
+    replica
+        .delta(delta(
+            2,
+            vec![Change::Folder(Folder {
+                id: TREE,
+                path: String::new(),
+                revision: 2,
+                entries: Vec::new(),
+            })],
+        ))
+        .unwrap();
+    assert!(replica.folder(TREE).is_none() && !replica.folder_open(TREE));
+}
+
+/// A question comes, is asked again in other words in its place, and goes when answered;
+/// a whole snapshot holds exactly the questions it carries.
+#[test]
+fn a_question_comes_changes_and_goes() {
+    use cellix_wire::state::{Button, Question};
+    let ask = |id, title: &str| Question {
+        id,
+        title: title.into(),
+        detail: String::new(),
+        buttons: vec![Button {
+            label: "OK".into(),
+            destructive: false,
+        }],
+    };
+    let mut replica = holding("a\n");
+    let applied = replica
+        .delta(delta(1, vec![Change::Question(ask(40, "First?"))]))
+        .unwrap()
+        .unwrap();
+    assert!(applied.questions);
+    replica
+        .delta(delta(
+            2,
+            vec![
+                Change::Question(ask(41, "Second?")),
+                Change::Question(ask(40, "First, again?")),
+            ],
+        ))
+        .unwrap();
+    let titles = |r: &Replica| {
+        r.questions
+            .iter()
+            .map(|q| q.title.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&replica), ["First, again?", "Second?"]);
+    replica.delta(delta(3, vec![Change::Gone(40)])).unwrap();
+    assert_eq!(titles(&replica), ["Second?"]);
+    // A snapshot of everything holds what it carries, and no more.
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 9,
+            objects: vec![
+                Object::Shell(replica.shell.clone()),
+                Object::Question(ask(42, "Third?")),
+            ],
+            through: 0,
+        })
+        .unwrap();
+    assert_eq!(titles(&replica), ["Third?"]);
 }
