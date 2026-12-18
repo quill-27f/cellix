@@ -3832,6 +3832,27 @@ It's per project, where the task log is. Notifications, above the workspaces, al
 every workspace's finished turns and what needs the person, by when; the queue is the review
 side of the same work, by what changed.
 
+### What a notification wants (#127)
+
+Every notification says at a glance what it wants of the person, one of four, the same in
+Desktop, a pixel terminal and the cell tier (`cellix_components::want::Want`, the person's
+pick of three options on 18 December 2026): approval to give (a request for leave, a plan,
+Compass's yes), a question to answer, something that failed (a test run, two agents meeting),
+and something done (a finished turn, a reply, context news). Each has one colour from the
+theme, approval's amber (`Theme::approval`, apart from failure's red) and the accent, the red
+and the green; a verb in a pill of that colour, APPROVE, ANSWER, FAILED, DONE; and a shape of
+its own, a ring round a dot, a question mark, a cross, a tick, so the four differ without
+colour. A row leads with its pill, every pill as wide as the widest verb's so the titles line
+up, with more than 8 px of air before the shape and after the verb; on cells the pill is the
+shape's character and the verb (`◉ APPROVE`, `? ANSWER`, `✗ FAILED`, `✓ DONE`; a plain
+console's font shows `* ? x V`). An agent's tab
+shows the same shape where its dot was, and a turn cut short shows the cross. A system
+notification can't be coloured, so its words start with what it wants: "Needs approval: …",
+"Question: …". A question is its own kind on the wire from 1.21; a client before that is sent
+it as a request for leave, which it raises as needing the person. Claude Code's
+AskUserQuestion is the question its hook can tell apart; Codex's and Gemini's hooks ask through
+permission or notification events that don't say, so theirs show as approval.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit

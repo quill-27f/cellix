@@ -15029,7 +15029,7 @@ impl App {
     /// A mark can arrive before an agent's own question, especially on
     /// rejoining. Once that question is known it replaces the generic row.
     fn tab_asks_on_its_own(&self, index: usize, session: &Session) -> bool {
-        session.mark() == Some(crate::dock::TabMark::NeedsYou)
+        matches!(session.mark(), Some(crate::dock::TabMark::NeedsYou { .. }))
             && !(session.card && self.inbox.items.iter().any(|w| w.key.starts_with("start:")))
             && !self.agents.running.iter().any(|a| {
                 a.state == cellix_agent::AgentState::NeedsYou
@@ -15060,6 +15060,14 @@ impl App {
         })
     }
 
+    /// Whether `agent` asks from a tab of the Agent Client Protocol's.
+    fn asks_over_acp(&self, agent: &str) -> bool {
+        (self.agents.running.iter())
+            .filter(|a| a.agent == agent)
+            .filter_map(|a| self.agent_tab(&a.session))
+            .any(|i| self.dock.sessions.get(i).is_some_and(|s| s.acp.is_some()))
+    }
+
     /// Makes the inbox's asks square with who is asking: one for each agent or tab that is,
     /// and none for one that has gone on, ended or closed. The bell, the bar, the tile and the
     /// Agents icon's alert then count one list.
@@ -15067,7 +15075,7 @@ impl App {
         for (key, agent, detail) in self.asks_not_noted() {
             let generic = detail.is_empty() || detail == "Needs your attention";
             self.inbox.note(Waiting {
-                kind: Waits::Permission,
+                kind: asked_kind(&agent, &detail, self.asks_over_acp(&agent)),
                 key,
                 title: if generic {
                     format!("{agent} needs you")
@@ -16751,7 +16759,9 @@ impl App {
                 self.inset_program(grid, screen, from);
                 self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
-                    self.draw_asking_line(grid, screen, &line);
+                    let mark = (session.mark())
+                        .unwrap_or(crate::dock::TabMark::NeedsYou { question: false });
+                    self.draw_asking_line(grid, screen, (&line, mark));
                 }
                 if session.stopped.is_some() || session.browser_failure.is_some() {
                     self.draw_stopped(grid);
@@ -16823,7 +16833,7 @@ impl App {
     pub(crate) fn asking_line(&self, index: usize) -> Option<String> {
         use cellix_agent::AgentState;
         let session = self.dock.sessions.get(index)?;
-        if session.mark() != Some(crate::dock::TabMark::NeedsYou) || session.card {
+        if !matches!(session.mark(), Some(crate::dock::TabMark::NeedsYou { .. })) || session.card {
             return None;
         }
         let news = (self.agents.running.iter())
@@ -16848,7 +16858,12 @@ impl App {
     /// The line at the top of an asking agent's pane, over the program's first row as the
     /// Find bar is: its dot and what it asks, on the attention colour's wash, so the pane says
     /// the agent waits and on what, not only a dot on its tab (to-do 64).
-    fn draw_asking_line(&self, grid: &mut Grid, screen: Rect, line: &str) {
+    fn draw_asking_line(
+        &self,
+        grid: &mut Grid,
+        screen: Rect,
+        (line, session_mark): (&str, crate::dock::TabMark),
+    ) {
         if screen.h < 3 || screen.w < 12 {
             return;
         }
@@ -16873,13 +16888,7 @@ impl App {
         }
         let x = screen.x + 1;
         let mark = (f32::from(x), x);
-        crate::dock::draw_mark_in(
-            grid,
-            (mark, screen.y),
-            crate::dock::TabMark::NeedsYou,
-            style,
-            theme,
-        );
+        crate::dock::draw_mark_in(grid, (mark, screen.y), session_mark, style, theme);
         let at = x + 2;
         grid.label_at(
             f32::from(at),
@@ -19531,6 +19540,9 @@ impl App {
         // A turn cut short, by the API or an error, says "Stopped…": its tab says Failed
         // until the agent goes on.
         session.failed = event.state == AgentState::Idle && event.detail.starts_with("Stopped");
+        session.question = event.state == AgentState::NeedsYou
+            && asked_kind(&event.agent, &event.detail, session.acp.is_some())
+                == crate::inbox::Kind::Question;
         match event.state {
             AgentState::Working | AgentState::NeedsYou => session.done_unseen = false,
             AgentState::Idle if finished => session.done_unseen = !front,
@@ -19766,10 +19778,10 @@ impl App {
                 let tab = self
                     .tab_of(event)
                     .map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
-                self.inbox.note_question(
-                    item(Waits::Permission, asking, title, detail),
-                    tab.as_deref(),
-                );
+                let acp = (self.tab_of(event)).is_some_and(|i| self.dock.sessions[i].acp.is_some());
+                let kind = asked_kind(&event.agent, &event.detail, acp);
+                self.inbox
+                    .note_question(item(kind, asking, title, detail), tab.as_deref());
             }
             AgentState::Idle if event.detail == "Finished" => {
                 self.inbox.drop_key(&asking);
@@ -30215,6 +30227,19 @@ struct KeptFile {
     /// The size its tab's words were zoomed to, in percent, when not their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zoom: Option<u16>,
+}
+
+/// What an agent's ask wants: a question to answer where its hook said it asks one, as
+/// Claude Code's AskUserQuestion is worded ("Claude Code asks: …"), and leave otherwise.
+/// Codex's and Gemini's hooks don't tell a question from a request for leave (#127).
+/// An agent over the Agent Client Protocol asks only for leave, though its card's words read
+/// the same: `acp` says the ask came from one.
+fn asked_kind(agent: &str, words: &str, acp: bool) -> crate::inbox::Kind {
+    if !acp && words.starts_with(&format!("{agent} asks: ")) {
+        crate::inbox::Kind::Question
+    } else {
+        crate::inbox::Kind::Permission
+    }
 }
 
 fn fnv_bytes(bytes: &[u8]) -> u64 {

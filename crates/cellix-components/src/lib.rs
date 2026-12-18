@@ -11,3 +11,4 @@ pub mod support;
 pub mod terminal;
 pub mod theme;
 pub mod vscode_import;
+pub mod want;

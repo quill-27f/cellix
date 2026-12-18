@@ -2627,6 +2627,7 @@ fn kind_in(kind: wire::InboxKind) -> Option<crate::inbox::Kind> {
         wire::InboxKind::Context => Kind::Context,
         wire::InboxKind::Compass => Kind::Compass,
         wire::InboxKind::Clash => Kind::Clash,
+        wire::InboxKind::Question => Kind::Question,
         wire::InboxKind::Unknown => return None,
     })
 }
@@ -2642,6 +2643,7 @@ fn kind_out(kind: crate::inbox::Kind) -> wire::InboxKind {
         Kind::Context => wire::InboxKind::Context,
         Kind::Compass => wire::InboxKind::Compass,
         Kind::Clash => wire::InboxKind::Clash,
+        Kind::Question => wire::InboxKind::Question,
     }
 }
 

@@ -1865,7 +1865,7 @@ impl App {
 pub(super) fn tab_word(session: &crate::dock::Session) -> &'static str {
     match session.mark() {
         Some(crate::dock::TabMark::Working) => "working",
-        Some(crate::dock::TabMark::NeedsYou) => "needs you",
+        Some(crate::dock::TabMark::NeedsYou { .. }) => "needs you",
         _ => "free",
     }
 }

@@ -14058,5 +14058,26 @@
     "title": "The Explorer's heading stays inside the sidebar: the folder's name gives way first, the branch's picker fits its words on the name's baseline (to-do 122)",
     "test": "the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch",
     "passes": true
+  },
+  {
+    "id": "notice-kind-pill",
+    "milestone": 17,
+    "title": "Each notification leads with a pill of what it wants (approve, answer, failed, done), one width, its shape and verb, on pixels and cells (#127)",
+    "test": "each_notification_says_what_it_wants_in_a_pill_of_one_width",
+    "passes": true
+  },
+  {
+    "id": "notice-kind-contrast",
+    "milestone": 17,
+    "title": "Each kind's colour reads: its pill's words at 4.5:1 and its shape at 3:1 in both themes, approval's amber apart from failure's red (#127)",
+    "test": "each_kind_reads_on_its_pill_and_its_ground_in_both_themes",
+    "passes": true
+  },
+  {
+    "id": "notice-question-older-peer",
+    "milestone": 17,
+    "title": "An agent's question is its own kind from wire 1.21, sent to an older client as a request for leave (#127)",
+    "test": "a_question_reaches_an_older_client_as_a_request_for_leave",
+    "passes": true
   }
 ]

@@ -439,6 +439,8 @@ pub struct Session {
     /// Its agent's last turn was cut short, by the API or an error, and it hasn't started
     /// another: its tab says "Failed".
     pub failed: bool,
+    /// What its agent asks is a question to answer, not leave (#127).
+    pub question: bool,
     /// Its agent's context is past `transcript::WARN` and the person has been told it will
     /// compact soon; until it's under again.
     pub context_warned: bool,
@@ -559,10 +561,27 @@ pub enum Doing {
 pub enum TabMark {
     /// Turning, in the accent.
     Working,
-    /// A dot in the attention colour: it's asking.
-    NeedsYou,
-    /// A dot in green: it finished while its tab wasn't in front.
+    /// It's asking: for leave, a ring round a dot in amber, or a question to answer, a
+    /// question mark in the accent (#127).
+    NeedsYou { question: bool },
+    /// A tick in green: it finished while its tab wasn't in front.
     Done,
+    /// A cross in red: its last turn was cut short, until it goes on.
+    Failed,
+}
+
+impl TabMark {
+    /// What the mark says the agent wants of the person, as every notification says it (#127).
+    pub fn want(self) -> Option<cellix_components::want::Want> {
+        use cellix_components::want::Want;
+        match self {
+            TabMark::Working => None,
+            TabMark::NeedsYou { question: false } => Some(Want::Approval),
+            TabMark::NeedsYou { question: true } => Some(Want::Question),
+            TabMark::Done => Some(Want::Done),
+            TabMark::Failed => Some(Want::Failed),
+        }
+    }
 }
 
 /// Glyphs an agent puts before its title to show it's busy, as Claude Code's turning star
@@ -699,11 +718,7 @@ pub fn icon_colour(icon: Icon, theme: &Theme) -> Rgb {
 /// The colour of a tab's mark: the accent while it works, the attention colour when it asks,
 /// and green when it's done.
 pub fn mark_colour(mark: TabMark, theme: &Theme) -> Rgb {
-    match mark {
-        TabMark::Working => theme.accent,
-        TabMark::NeedsYou => theme.attention,
-        TabMark::Done => theme.git_added,
-    }
+    mark.want().map_or(theme.accent, |want| want.colour(theme))
 }
 
 /// Numbers sessions, for those with no host to name them.
@@ -915,6 +930,7 @@ impl Session {
             queued: Vec::new(),
             done_unseen: false,
             failed: false,
+            question: false,
             context_warned: false,
             card: false,
             member: None,
@@ -1170,7 +1186,7 @@ impl Session {
         // Its start of another waits on the person's Allow or Deny: it turned, and the tile
         // said "working", while the card asked (0.11.0's release review, 170).
         if self.card {
-            return Some(TabMark::NeedsYou);
+            return Some(TabMark::NeedsYou { question: false });
         }
         // A task turns until it ends, as VS Code's terminal tab does.
         if self.task() {
@@ -1178,12 +1194,15 @@ impl Session {
         }
         match self.doing {
             Doing::Working => Some(TabMark::Working),
-            Doing::NeedsYou => Some(TabMark::NeedsYou),
+            Doing::NeedsYou => Some(TabMark::NeedsYou {
+                question: self.question,
+            }),
             // A shell running a command turns, as an agent at work does; an agent in front of
             // it that its hooks report for says what they say.
             Doing::Idle if self.running_program().is_some() && !self.heard() => {
                 Some(TabMark::Working)
             }
+            Doing::Idle if self.failed => Some(TabMark::Failed),
             Doing::Idle => self.done_unseen.then_some(TabMark::Done),
         }
     }
@@ -1195,9 +1214,10 @@ impl Session {
     /// spacing. Nothing while it's idle.
     pub fn state_word(&self) -> Option<&'static str> {
         match self.mark() {
-            Some(TabMark::NeedsYou) => Some("Needs you"),
+            Some(TabMark::NeedsYou { .. }) => Some("Needs you"),
             Some(TabMark::Working) => Some("Running"),
             Some(TabMark::Done) => Some("Done"),
+            Some(TabMark::Failed) => Some("Failed"),
             None if self.failed && !self.exited => Some("Failed"),
             None => None,
         }
@@ -5234,9 +5254,24 @@ pub(crate) fn draw_mark_in(
     theme: &Theme,
 ) {
     let color = mark_colour(mark, theme);
-    match mark {
-        TabMark::Working => grid.spinner_in(at, y, MARK_SIZE, color, style),
-        TabMark::NeedsYou | TabMark::Done => grid.dot_in(at, y, MARK_SIZE, color, style),
+    match mark.want() {
+        None => grid.spinner_in(at, y, MARK_SIZE, color, style),
+        // The shape of what it wants, where the dot was: a ring round a dot, a question mark,
+        // a tick, a cross (#127).
+        Some(want) => {
+            let (x, cell) = at;
+            let style = Style {
+                fg: color,
+                painted: true,
+                ..style
+            };
+            grid.glyph_in((x, cell), y, (want.mark_icon(), color), want.mark(), style);
+            if let Some(cellix_render::Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
+                let size = MARK_SIZE;
+                // The dot's own square: the mark is no wider than the dot it stands in for.
+                *bounds = cellix_render::Bounds::cells(x, y as f32 + (1.0 - size) / 2.0, 2.0, size);
+            }
+        }
     }
 }
 
