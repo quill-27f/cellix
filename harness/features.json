@@ -14142,5 +14142,12 @@
     "title": "A folder deleted, made again and opened again before the window heard it went: the late Gone is about the folder that went, the window and the server agree on what is open, and the new folder opens by its new id",
     "test": "a_late_gone_never_closes_a_folder_opened_again",
     "passes": true
+  },
+  {
+    "id": "state-window-look",
+    "milestone": 17,
+    "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
+    "test": "the_chrome_is_drawn_in_the_window_s_theme",
+    "passes": true
   }
 ]

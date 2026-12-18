@@ -5068,3 +5068,7 @@ given out, which Doing then lists one after the other.
   - A document command is refused past the revision it was sent at: a queued undo undid another writer's edit.
   - A folder's id names one life of it: gone from the disk or its parent's names, its id (and those under it) is retired, and the path made again is a new folder. A late Gone closed a folder the window had opened again.
 - Tests: six new (five in `server/state_tree_tests.rs`, one in `app/views_tests.rs`); the whole cellix library suite passes. Next: the window's `Look`, then the tab row.
+## 2026-12-17 · A state window draws in its person's theme, with its client's measure (#115 step 4)
+
+- `cellix_components::look::Look` is what a window draws with: the theme, and the measure. `Window` has `theme`, which the terminal client sets from its own appearance at each draw; `Window::draw` and `Window::input` (and `state::Client`'s) take the client's measure, since `FontMeasure` keeps `RefCell` caches and can't be shared across threads. `Chrome` draws the tab and status rows in the theme's `tab`, `tab_active` and `status`, in place of fixed colours. Pane drawing takes the `Look` next (claude-state).
+- Test: `the_chrome_is_drawn_in_the_window_s_theme`, dark and light, red against the fixed colours first. Unverified: nothing uses the measure yet; the tab row is still the step 3 sketch, not App's. Next: the tab row through one shared component on both routes, then the folder relist driven by the file watcher.

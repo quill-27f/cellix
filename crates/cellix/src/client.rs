@@ -1403,11 +1403,12 @@ impl Remote {
             ClientMsg::Paste(wire::Paste::Text(text)) => wire::Input::Text(text),
             other => return Some(other),
         };
+        let measure = self.measure.clone();
         let out = self
             .state
             .get_mut()
             .as_mut()
-            .map(|state| state.input(&input))
+            .map(|state| state.input(&input, measure.as_ref()))
             .unwrap_or_default();
         self.state_out(out);
         self.changed = true;
@@ -1556,7 +1557,11 @@ impl Remote {
     /// workspace's (the bar's) are the frame's colour, as `App::draw` fills them.
     fn draw(&self, grid: &mut Grid) {
         match self.state.borrow_mut().as_mut() {
-            Some(state) if state.started() => state.draw(grid),
+            Some(state) if state.started() => {
+                // The person's own appearance and fonts, never the server's.
+                state.window.theme = self.theme;
+                state.draw(grid, self.measure.as_ref());
+            }
             _ => self.draw_frame(grid),
         }
         grid.cursor_blinks &= self.blink.live && self.blink.focused;

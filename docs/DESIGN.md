@@ -5365,6 +5365,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
   route draws its panes through it too, from `Session::shown_rows`. The program object
   (wire 1.17) is in the plan's §8.
+- A window draws in its own `theme`, which its client sets from the person's appearance,
+  and with the client's measure, lent for each draw and input as a `Look` (theme and
+  measure) rather than kept: a font measure keeps caches that can't cross threads, and a
+  window may live on another. Every part draws through the `Look` it's handed.
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
