@@ -14453,5 +14453,12 @@
     "title": "A state window's pane draws its lines, line numbers, selection and the space below them in the window's own theme, dark or light, as its tabs and status row do, with no colours of its own",
     "test": "the_pane_is_drawn_in_the_window_s_theme",
     "passes": true
+  },
+  {
+    "id": "reask-shown-on-ack",
+    "milestone": 17,
+    "title": "A question asked again says that what it's about changed, and a server's frame window answers it by key or click only once it has acknowledged the frame showing it: two n's across server steps with that frame never delivered close nothing, and n answers once it's shown",
+    "test": "a_frame_answer_waits_until_the_window_has_acknowledged_the_question_asked_again",
+    "passes": true
   }
 ]

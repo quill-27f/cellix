@@ -1845,8 +1845,14 @@ pub struct App {
     /// Who asked the question in `asking`, under what id, and of which file: a state window
     /// answers that question alone, as the window that asked it would.
     raised: Option<answers::Raised>,
-    /// The windows that have drawn the question in `asking` since it was asked.
+    /// The windows that have been shown the question in `asking` since it was asked.
     question_seen: RefCell<Vec<view::ViewId>>,
+    /// Where windows are another process's (the server's App): the question each window's
+    /// last draw showed, by its id, until the server says whether that window has it.
+    question_drawn: RefCell<Vec<(view::ViewId, cellix_wire::state::ObjectId)>>,
+    /// A drawn question counts as shown only once the window acknowledges the frame that
+    /// showed it, as the server's windows do; a window this process draws has it at once.
+    pub(crate) shown_on_ack: bool,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2242,6 +2248,8 @@ impl App {
             asking: None,
             raised: None,
             question_seen: RefCell::new(Vec::new()),
+            question_drawn: RefCell::new(Vec::new()),
+            shown_on_ack: false,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
