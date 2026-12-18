@@ -52,8 +52,15 @@ impl Client {
         let mut out = Vec::new();
         match msg {
             ServerMsg::StateStart(start) => {
+                // Again, after a reconnect or a restart: the window stands where it stood,
+                // found by path among the new server's tabs.
+                let kept = (self.replica.started()).then(|| self.window.kept(&self.replica));
+                let size = self.window.size;
                 self.replica = Replica::new(&start);
-                self.window = Window::new(self.window.size, start.epoch);
+                self.window = match kept {
+                    Some(kept) => Window::resumed(size, start.epoch, kept),
+                    None => Window::new(size, start.epoch),
+                };
             }
             ServerMsg::Snapshot(snapshot) => {
                 let seq = snapshot.seq;

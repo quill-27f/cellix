@@ -29,6 +29,8 @@ pub(crate) const TAB: Style = style(Rgb(150, 150, 150), Rgb(45, 45, 45));
 pub(crate) const TAB_ACTIVE: Style = style(Rgb(255, 255, 255), Rgb(30, 30, 30));
 pub(crate) const STATUS: Style = style(Rgb(204, 204, 204), Rgb(24, 24, 24));
 pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
+/// What a pane says of a file it showed that the server, restarted, has no tab of.
+const GONE: &str = "was renamed or deleted while the server restarted";
 pub(crate) const MISSING: Style = style(Rgb(90, 90, 90), Rgb(30, 30, 30));
 
 const fn style(fg: Rgb, bg: Rgb) -> Style {
@@ -93,6 +95,26 @@ pub struct Window {
     pub said: Option<String>,
     /// A copy waiting for lines of its selection that aren't held yet.
     copying: Option<Copying>,
+    /// Where it stood on the server before, to stand there again once this one lists its
+    /// tabs.
+    kept: Option<Kept>,
+}
+
+/// Where a window stood, by path: a new server gives its documents new ids, so this is how a
+/// window finds its place again after a restart (`Window::kept`, `Window::resumed`). Within
+/// one server's life the paths lead to the same ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    focus: usize,
+    panes: Vec<KeptPane>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct KeptPane {
+    /// The file in front, by path.
+    front: Option<String>,
+    /// Where it stood in each file it has shown.
+    views: Vec<(String, DocView)>,
 }
 
 /// A selection to copy once all its lines are held, if its document hasn't changed by then.
@@ -124,9 +146,106 @@ impl Window {
             hits: Vec::new(),
             said: None,
             copying: None,
+            kept: None,
         };
         window.lay_out();
         window
+    }
+
+    /// Where it stands now, by path, for a window on the next server.
+    pub fn kept(&self, replica: &Replica) -> Kept {
+        if let Some(kept) = &self.kept {
+            // Its place hasn't been found again yet.
+            return kept.clone();
+        }
+        let path = |id: ObjectId| {
+            (replica.shell.tabs.iter())
+                .find(|t| t.id == id)
+                .map(|t| t.path.clone())
+        };
+        let panes = (self.panes.iter())
+            .map(|pane| {
+                let mut views: Vec<(String, DocView)> = (pane.views())
+                    .filter_map(|(id, view)| Some((path(id)?, view)))
+                    .collect();
+                let front = match (pane.doc, &pane.gone) {
+                    (Some(id), _) => path(id),
+                    (None, Some((path, view))) => {
+                        views.push((path.clone(), *view));
+                        Some(path.clone())
+                    }
+                    (None, None) => None,
+                };
+                KeptPane { front, views }
+            })
+            .collect();
+        Kept {
+            focus: self.focus,
+            panes,
+        }
+    }
+
+    /// A window on a new server that stands where `kept` stood, once the server lists its
+    /// tabs.
+    pub fn resumed(size: (u16, u16), epoch: u64, kept: Kept) -> Self {
+        let mut window = Self::new(size, epoch);
+        window.panes = (0..kept.panes.len().max(1))
+            .map(|_| Pane::default())
+            .collect();
+        window.focus = kept.focus.min(window.panes.len() - 1);
+        window.kept = Some(kept);
+        window.lay_out();
+        window
+    }
+
+    /// Finds the kept place among the tabs the server lists: each pane's file in front and
+    /// where it stood in each. A file no tab has now was renamed or deleted, which its pane
+    /// says until that path comes back or another tab is picked there.
+    fn resume(&mut self, replica: &Replica) {
+        let id_of = |path: &str| {
+            (replica.shell.tabs.iter())
+                .find(|t| t.path == path)
+                .map(|t| t.id)
+        };
+        if let Some(kept) = self.kept.take() {
+            for (pane, kept) in self.panes.iter_mut().zip(kept.panes) {
+                for (path, view) in &kept.views {
+                    if let Some(id) = id_of(path) {
+                        pane.set_view(id, *view);
+                    }
+                }
+                let Some(front) = kept.front else {
+                    continue;
+                };
+                match id_of(&front) {
+                    Some(id) => pane.doc = Some(id),
+                    None => {
+                        let view = (kept.views.iter())
+                            .find(|(path, _)| *path == front)
+                            .map_or_else(DocView::default, |(_, view)| *view);
+                        pane.doc = None;
+                        pane.gone = Some((front, view));
+                    }
+                }
+            }
+        }
+        let mut gone = Vec::new();
+        for pane in &mut self.panes {
+            let Some((path, view)) = pane.gone.clone() else {
+                continue;
+            };
+            match id_of(&path) {
+                Some(id) if pane.doc.is_none() => {
+                    pane.set_view(id, view);
+                    pane.doc = Some(id);
+                    pane.gone = None;
+                }
+                _ => gone.push(path),
+            }
+        }
+        if !gone.is_empty() {
+            self.said = Some(format!("{} {}", gone.join(", "), GONE));
+        }
     }
 
     /// The document in the pane with the keyboard.
@@ -136,6 +255,9 @@ impl Window {
 
     fn set_active(&mut self, id: Option<ObjectId>) {
         if let Some(pane) = self.panes.get_mut(self.focus) {
+            if id.is_some() {
+                pane.gone = None;
+            }
             pane.doc = id;
         }
     }
@@ -184,7 +306,11 @@ impl Window {
                 }
             }
             let shown = self.chrome.take_shell(replica, self.active());
-            self.set_active(shown);
+            // A pane saying its file is gone keeps saying so until it comes back.
+            if self.panes.get(self.focus).is_none_or(|p| p.gone.is_none()) {
+                self.set_active(shown);
+            }
+            self.resume(replica);
         }
         for id in &applied.dropped {
             self.watched.remove(id);
@@ -225,9 +351,11 @@ impl Window {
             let Some(id) = pane.doc else {
                 continue;
             };
+            // Not known yet, its lines are asked for where the pane stands, which is a kept
+            // place after a restart.
             let lines = match replica.doc(id) {
                 Some(doc) if doc.known => doc.head.lines,
-                _ => 2 * pane.rows(),
+                _ => pane.view().top.saturating_add(2 * pane.rows()),
             };
             let want = pane.wanted(lines);
             match shown.iter_mut().find(|(d, _)| *d == id) {
@@ -285,8 +413,9 @@ impl Window {
     fn clamp(&mut self, replica: &Replica) {
         self.lay_out();
         for i in 0..self.panes.len() {
+            // One not known yet has no length to keep the place inside.
             if let Some(id) = self.panes[i].doc
-                && let Some(doc) = self.shown(replica, id)
+                && let Some(doc) = self.shown(replica, id).filter(|d| d.known)
             {
                 self.panes[i].clamp(&doc);
             }
@@ -305,6 +434,11 @@ impl Window {
         for (i, area) in layout.panes.iter().enumerate() {
             let Some(id) = self.panes[i].doc else {
                 self.panes[i].set_area(*area);
+                if let Some((path, _)) = &self.panes[i].gone {
+                    let right = area.right();
+                    grid.put_str(area.x + 1, area.y, path, TEXT, right);
+                    grid.put_str(area.x + 1, area.y + 1, GONE, MISSING, right);
+                }
                 continue;
             };
             if let Some(doc) = self.shown(replica, id) {

@@ -500,3 +500,147 @@ fn copy_takes_text_across_chunks_and_waits_for_lines_not_held() {
     );
     assert_eq!(f.copied, [&short[at(1)..at(8) + 2]]);
 }
+
+/// A restart of the server feels like nothing happened: the window keeps the tab in front, its
+/// scroll, caret and selection, found again by path since a new server gives new ids, and a
+/// file renamed or deleted meanwhile is said where it was shown, not left a blank pane. It
+/// started afresh, its caret at the top (batch 1's finding 2).
+#[test]
+fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
+    use crate::state::Client;
+    use cellix_wire::ServerMsg;
+
+    let text: String = (1..=100).map(|n| format!("line {n}\n")).collect();
+    let start = |epoch| {
+        ServerMsg::StateStart(Start {
+            version: VERSION,
+            epoch,
+            kinds: Vec::new(),
+        })
+    };
+    let snapshot = |epoch, seq, tabs: Vec<Tab>, docs: Vec<ObjectId>| {
+        let mut objects = Vec::new();
+        if !tabs.is_empty() {
+            let active = tabs.first().map(|t| t.id);
+            objects.push(Object::Shell(Shell {
+                revision: 1,
+                tabs,
+                active,
+                ..Shell::default()
+            }));
+        }
+        for id in docs {
+            objects.push(Object::Document {
+                id,
+                head: head(&text, 1),
+                generation: 0,
+                chunks: vec![Chunk {
+                    first: 0,
+                    start: 0,
+                    text: text.clone(),
+                }],
+            });
+        }
+        ServerMsg::Snapshot(Snapshot {
+            epoch,
+            seq,
+            objects,
+            through: 0,
+        })
+    };
+    let drawn = |client: &mut Client| {
+        let mut grid = Grid::new(1, 1, TEXT);
+        client.draw(&mut grid);
+        (0..grid.height())
+            .map(|y| {
+                (0..grid.width())
+                    .map(|x| grid.cell(x, y).symbol.clone())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let shift = |key| Input::Key {
+        key,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    };
+    let watched = |out: &[Out]| -> Vec<(ObjectId, Vec<Lines>)> {
+        (out.iter())
+            .filter_map(|o| match o {
+                Out::Send(ClientMsg::Watch(w)) if !w.ranges.is_empty() => {
+                    Some((w.id, w.ranges.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    // On the first server: a.txt in front, b.txt beside it; the person goes down to line 46
+    // and selects its first three letters.
+    let mut client = Client::new((40, 8));
+    client.take(start(2));
+    client.take(snapshot(
+        2,
+        1,
+        vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        vec![A],
+    ));
+    for _ in 0..45 {
+        client.input(&Input::Key {
+            key: Key::Down,
+            mods: Mods::default(),
+            repeat: false,
+        });
+    }
+    // The lines it stands on, as the server sends what's watched.
+    client.take(snapshot(2, 2, vec![], vec![A]));
+    for _ in 0..3 {
+        client.input(&shift(Key::Right));
+    }
+    let before = client.window.panes[0].view();
+    assert_eq!(before.caret, (45, 3));
+    assert_eq!(before.anchor, Some((45, 0)));
+    assert!(before.top > 30, "{before:?}");
+    let rows = drawn(&mut client);
+    let first = rows[1].clone();
+    assert!(
+        first.contains(&format!("line {}", before.top + 1)),
+        "{rows:?}"
+    );
+
+    // The server restarts: new ids, the tabs in another order, b.txt the server's front.
+    client.take(start(3));
+    let out = client.take(snapshot(
+        3,
+        1,
+        vec![tab(31, "b.txt", false), tab(30, "a.txt", false)],
+        vec![],
+    ));
+    assert_eq!(client.window.active(), Some(30), "a.txt in front again");
+    let asked = watched(&out);
+    assert!(
+        asked.iter().any(|(id, r)| *id == 30
+            && r.iter()
+                .any(|l| l.start <= before.top && before.top < l.end)),
+        "its lines are asked for where it stood: {asked:?}"
+    );
+    client.take(snapshot(3, 2, vec![], vec![30]));
+    assert_eq!(
+        client.window.panes[0].view(),
+        before,
+        "scroll, caret and selection"
+    );
+    let rows = drawn(&mut client);
+    assert_eq!(rows[1], first, "the same first line");
+    assert!(rows.last().unwrap().contains("Ln 46, Col 4"), "{rows:?}");
+
+    // Restarted again with a.txt gone: the pane says so, and so does the status row.
+    client.take(start(4));
+    client.take(snapshot(4, 1, vec![tab(41, "b.txt", false)], vec![]));
+    let rows = drawn(&mut client).join("\n");
+    assert!(rows.contains("a.txt"), "{rows}");
+    assert!(rows.contains("renamed or deleted"), "{rows}");
+}

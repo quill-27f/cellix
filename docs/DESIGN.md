@@ -5345,6 +5345,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   plus the window's own unconfirmed edits; the server moves it past others' edits since, and
   refuses an overlap as `Conflict`. Each splice says which of the window's actions made it
   (`by`), so the window drops what's confirmed and moves what's pending past the rest.
+- A window keeps its place across a reconnect and a server restart: each pane's file in
+  front, and its scroll, caret and selection in each file, found again by path among the
+  tabs the new server lists, since ids last only a server's life. Unsaved edits are the
+  server's to keep. A file no tab has after the restart was renamed or deleted, and its pane
+  says so until the path comes back or another tab is picked there.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame

@@ -10492,9 +10492,11 @@ fn pty_a_window_reconnects_by_itself_after_cellix_server_restart() {
 #[cfg(unix)]
 fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
     let dir = project();
+    let long: String = (1..=80).map(|n| format!("row {n}\n")).collect();
+    std::fs::write(dir.path().join("long.txt"), long).unwrap();
     let mut screen = Screen::start_at(
         dir.path(),
-        &["hello.txt"],
+        &["long.txt"],
         &[
             ("CELLIX_APART", Path::new("session")),
             ("CELLIX_SERVER", Path::new("process")),
@@ -10503,9 +10505,14 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
         (Colour::default(), Answers::default()),
         (100, 30),
     );
-    screen.wait_for("hello from a file");
+    screen.wait_for("row 1");
+    // Down to row 41, so the window is scrolled.
+    for _ in 0..40 {
+        screen.send(b"\x1b[B");
+    }
+    screen.wait_for("Ln 41");
     screen.send(b"kept ");
-    screen.wait_for("kept hello from a file");
+    screen.wait_for("kept row 41");
     let (rows, cols) = (20, 70);
     let pty = screen.pty.as_ref().unwrap();
     pty.master
@@ -10523,7 +10530,10 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
         .screen_mut()
         .set_size(rows, cols);
     screen.send(b"small ");
-    screen.wait_for("kept small hello from a file");
+    screen.wait_for("kept small row 41");
+    let first = |screen: &Screen| screen.contents().lines().nth(1).unwrap_or("").to_string();
+    let shown = first(&screen);
+    assert!(!shown.contains("row 1 "), "scrolled: {}", screen.contents());
     let cli = |args: &[&str]| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
         command
@@ -10558,14 +10568,19 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
         std::thread::sleep(Duration::from_millis(100));
     }
     screen.wait_gone("Reconnecting");
+    // The same first line shown, and the caret where it was: typing goes on from it.
+    let deadline = Instant::now() + WAIT;
+    while first(&screen) != shown {
+        assert!(
+            Instant::now() < deadline,
+            "{shown:?} isn't the first line again:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     screen.send(b"again ");
-    // Where the caret comes back isn't kept yet: the window starts afresh on a new server.
-    screen.wait_for("again ");
-    assert!(
-        screen.contents().contains("kept small hello from a file"),
-        "{}",
-        screen.contents()
-    );
+    screen.wait_for("kept small again row 41");
+    assert_eq!(first(&screen), shown, "{}", screen.contents());
     screen.close();
     let _ = screen.wait_end();
 }

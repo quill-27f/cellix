@@ -14063,6 +14063,13 @@
     "passes": true
   },
   {
+    "id": "state-window-keeps-place-across-restart",
+    "milestone": 17,
+    "title": "A window drawn from data keeps its place when the server restarts: the tab in front, its scroll, caret and selection, found again by path among the new server's tabs, and a file renamed or deleted meanwhile is said in its pane instead of a blank one",
+    "test": "a_window_keeps_its_place_by_path_when_the_server_restarts",
+    "passes": true
+  },
+  {
     "id": "state-folders",
     "milestone": 17,
     "title": "A state window is sent a folder's entries only when it opens that folder, sorted folders first, and a file added there as one name, not the folder again; the server lists it on that first watch and keeps no listing once no window watches it",

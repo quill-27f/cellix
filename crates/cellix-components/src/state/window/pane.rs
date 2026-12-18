@@ -31,6 +31,10 @@ pub struct Pane {
     /// Where it was last drawn, and where its text starts.
     area: Rect,
     text_left: u16,
+    /// The file it showed before the server restarted, by path, and where it stood in it,
+    /// while the new server has no tab of that path: renamed or deleted meanwhile, which it
+    /// says in its place.
+    pub gone: Option<(String, DocView)>,
 }
 
 impl Pane {
@@ -51,6 +55,15 @@ impl Pane {
     pub fn view_mut(&mut self) -> Option<&mut DocView> {
         let id = self.doc?;
         Some(self.views.entry(id).or_default())
+    }
+
+    /// Where it stands in each document it has shown.
+    pub fn views(&self) -> impl Iterator<Item = (ObjectId, DocView)> + '_ {
+        self.views.iter().map(|(id, view)| (*id, *view))
+    }
+
+    pub fn set_view(&mut self, id: ObjectId, view: DocView) {
+        self.views.insert(id, view);
     }
 
     pub fn area(&self) -> Rect {

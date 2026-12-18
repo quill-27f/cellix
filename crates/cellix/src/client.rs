@@ -1801,6 +1801,10 @@ impl Remote {
                 fresh.terminal_clipboard = self.terminal_clipboard;
                 fresh.restarted = self.restarted;
                 fresh.pending_files = std::mem::take(&mut self.pending_files);
+                // The state window goes on, so the server's start finds where it stood; and
+                // one that fell back to frames stays on them.
+                *fresh.state.get_mut() = self.state.get_mut().take();
+                fresh.frames_only = self.frames_only;
                 *self = fresh;
                 if self.welcome.is_some() {
                     self.notice = Some(Notice::Connecting);
