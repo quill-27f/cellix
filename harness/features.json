@@ -14051,5 +14051,12 @@
     "title": "A bottom-bar item's region is its fitted chip, clear of the row's edges, its words on the bar's line, in Desktop and terminals (to-do 121)",
     "test": "the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name",
     "passes": true
+  },
+  {
+    "id": "explorer-header-fits",
+    "milestone": 17,
+    "title": "The Explorer's heading stays inside the sidebar: the folder's name gives way first, the branch's picker fits its words on the name's baseline (to-do 122)",
+    "test": "the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch",
+    "passes": true
   }
 ]

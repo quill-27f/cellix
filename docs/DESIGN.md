@@ -2010,6 +2010,24 @@ and a press on the row of air counts as one on the heading (`on_sidebar_heading`
 sidebar has a row less for its list. What a view says when it has nothing to list wraps
 inside the sidebar, with two columns clear at its far edge.
 
+The Explorer's heading is measured as it's drawn and stays inside the sidebar, a column clear of
+its edge (`explorer::header_layout`). The folder's name gives way first, cut with "…" down to
+eight letters; the branch then, cut in its middle so its end, what tells branches apart, stays
+("feature/harv…orchard-block"); the name to four letters only where the branch would keep fewer
+than six; and where not a letter of the branch fits, the name has the row. The branch's picker
+is the bottom bar's branch button with a chevron, as it opens a list: the branch's mark and
+name, no fill at rest, where a fill read as a chosen row in the light theme, and lit under the
+pointer as the bar's items are, its region its chip and its chip the bar's height. The
+heading's words share one baseline: the branch's, a size over the name's, is raised a device
+pixel (`BRANCH_BASELINE`) with its chip, as each centred by its own size stood a pixel apart.
+A cut is moved to a "/" or "-" within three letters, so neither end is a piece of a word. On
+cells the picker stands two columns after the name, with "▾" after the branch. A
+whole branch's chip is as wide as its mark and words; a cut one's runs to the heading's end. Counted by the cells, a long
+folder's name pushed the branch to "m", with its chip still the whole name's width, past the
+sidebar into the editor (to-do 122, 17 December 2026); the first fix's four letters of the
+name read as nothing, and a branch cut at its end lost its distinguishing part (the
+ui-expert's review).
+
 A file's icon says its kind, as an icon theme's does: a disc with the letter cut out for Rust
 and Python, Markdown's mark, git's diamond, braces for JSON, brackets for a config, angle
 brackets for other code, and a page for the rest, each in its kind's colour. Folders are
