@@ -14070,6 +14070,76 @@
     "passes": true
   },
   {
+    "id": "state-large-copy-paged",
+    "milestone": 17,
+    "title": "Copying a file larger than a batch may carry on the state route comes in batches each within the budget, the whole text reaches the clipboard, and the window holds a screen's worth once it's copied",
+    "test": "a_large_copy_comes_in_batches_within_the_budget",
+    "passes": true
+  },
+  {
+    "id": "state-copy-lets-go",
+    "milestone": 17,
+    "title": "A copy waiting for lines lets go of them once it's copied or can't be, so the window watches what its panes show again",
+    "test": "a_copy_lets_go_of_the_lines_it_asked_for_once_done",
+    "passes": true
+  },
+  {
+    "id": "state-select-all-typed-over",
+    "milestone": 17,
+    "title": "Typing over Select All replaces the whole document on the state route, its lines held or not, shown at once and confirmed by the server",
+    "test": "typing_over_select_all_replaces_the_whole_document_with_lines_not_held",
+    "passes": true
+  },
+  {
+    "id": "program-numbering-every-flush",
+    "milestone": 17,
+    "title": "A program's line numbers follow every flush of its parser, an update ended by its time included, and a cleared history split across reads or held in an update starts a new epoch",
+    "test": "every_flush_of_the_parser_is_counted_and_a_split_clear_seen",
+    "passes": true
+  },
+  {
+    "id": "state-chunk-keeps-the-rest",
+    "milestone": 17,
+    "title": "A chunk that overlaps part of what a state window holds replaces only its own lines, keeping those before and after it",
+    "test": "a_chunk_over_part_of_what_is_held_keeps_the_rest",
+    "passes": true
+  },
+  {
+    "id": "state-typing-waits-for-line",
+    "milestone": 17,
+    "title": "Typing where the caret's line isn't held yet waits for that line and goes in order once it comes, never dropped",
+    "test": "typing_waits_for_the_carets_line",
+    "passes": true
+  },
+  {
+    "id": "state-typing-waits-without-asking-again",
+    "milestone": 17,
+    "title": "Typing that waits for a line already on its way doesn't ask for it again, which would drop the answer coming, and the status row says it's waiting for the file's lines",
+    "test": "typing_waiting_for_a_line_on_its_way_doesnt_ask_again",
+    "passes": true
+  },
+  {
+    "id": "keys-after-a-resize-arrive",
+    "milestone": 17,
+    "title": "Keys typed just after the window is resized all arrive at once: on macOS crossterm's input source dropped the keys' readiness when a resize came in the same batch (cellix-crossterm carries the fix)",
+    "test": "pty_keys_typed_just_after_a_resize_all_arrive",
+    "passes": true
+  },
+  {
+    "id": "state-resize-keeps-caret",
+    "milestone": 17,
+    "title": "A state window made shorter keeps the caret in view",
+    "test": "a_shorter_window_keeps_the_caret_in_view",
+    "passes": true
+  },
+  {
+    "id": "state-typing-after-resize",
+    "milestone": 17,
+    "title": "In the terminal, typing at once after a state window scrolled down and was resized lands at the caret",
+    "test": "typing_after_a_resize_lands_at_the_caret",
+    "passes": true
+  },
+  {
     "id": "state-folders",
     "milestone": 17,
     "title": "A state window is sent a folder's entries only when it opens that folder, sorted folders first, and a file added there as one name, not the folder again; the server lists it on that first watch and keeps no listing once no window watches it",
@@ -14102,13 +14172,6 @@
     "milestone": 17,
     "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
     "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
-    "passes": true
-  },
-  {
-    "id": "keys-after-a-resize-arrive",
-    "milestone": 17,
-    "title": "Keys typed just after the window is resized all arrive at once: on macOS crossterm's input source dropped the keys' readiness when a resize came in the same batch (cellix-crossterm carries the fix)",
-    "test": "pty_keys_typed_just_after_a_resize_all_arrive",
     "passes": true
   }
 ]

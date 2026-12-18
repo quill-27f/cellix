@@ -60,6 +60,25 @@ impl Held {
         self.chunk.first + self.lines()
     }
 
+    /// Its lines within `keep`, cut at line boundaries, if any.
+    fn part(&self, keep: Lines) -> Option<Held> {
+        let first = self.chunk.first.max(keep.start);
+        let last = self.last().min(keep.end);
+        if first >= last {
+            return None;
+        }
+        let from = self.starts[(first - self.chunk.first) as usize];
+        let to = (self.starts)
+            .get((last - self.chunk.first) as usize)
+            .copied()
+            .unwrap_or(self.chunk.text.len());
+        Some(Held::new(Chunk {
+            first,
+            start: self.chunk.start + from as u64,
+            text: self.chunk.text[from..to].to_string(),
+        }))
+    }
+
     /// Line `n` of the chunk, without its line end.
     fn line(&self, n: usize) -> &str {
         let text = &self.chunk.text;
@@ -78,6 +97,8 @@ pub struct Doc {
     /// The newest watch sent for it.
     pub generation: u32,
     held: Vec<Held>,
+    /// Lines the newest watch asked for that haven't come yet.
+    coming: Vec<Lines>,
 }
 
 impl Doc {
@@ -87,7 +108,13 @@ impl Doc {
             known: true,
             generation: 0,
             held: Vec::new(),
+            coming: Vec::new(),
         }
+    }
+
+    /// Whether `line` was asked for by the newest watch and is on its way.
+    pub fn coming(&self, line: u32) -> bool {
+        self.coming.iter().any(|c| c.start <= line && line < c.end)
     }
 
     /// Whether `line` is the empty line after a document's last line end, or the one line of
@@ -216,28 +243,25 @@ impl Doc {
         self.held.iter().map(|h| h.chunk.text.len()).sum()
     }
 
-    /// Lets go of everything outside `keep`, whole chunks at a time, as a window does under
-    /// its memory budget. A chunk is cut at line boundaries.
-    pub fn evict(&mut self, keep: Lines) {
-        let mut kept = Vec::new();
-        for held in self.held.drain(..) {
-            let first = held.chunk.first.max(keep.start);
-            let last = held.last().min(keep.end);
-            if first >= last {
-                continue;
+    /// Lets go of everything outside the ranges `keep`, as a window does under its memory
+    /// budget. A chunk is cut at line boundaries.
+    pub fn evict(&mut self, keep: &[Lines]) {
+        let mut keep = keep.to_vec();
+        keep.sort_by_key(|k| k.start);
+        let mut merged: Vec<Lines> = Vec::with_capacity(keep.len());
+        for k in keep {
+            match merged.last_mut() {
+                Some(last) if k.start <= last.end => last.end = last.end.max(k.end),
+                _ => merged.push(k),
             }
-            let from = held.starts[(first - held.chunk.first) as usize];
-            let to = (held.starts)
-                .get((last - held.chunk.first) as usize)
-                .copied()
-                .unwrap_or(held.chunk.text.len());
-            kept.push(Held::new(Chunk {
-                first,
-                start: held.chunk.start + from as u64,
-                text: held.chunk.text[from..to].to_string(),
-            }));
         }
-        self.held = kept;
+        let keep = merged;
+        let held = std::mem::take(&mut self.held);
+        self.held = (held.iter())
+            .flat_map(|h| keep.iter().filter_map(|k| h.part(*k)))
+            .collect();
+        self.held.sort_by_key(|h| h.chunk.first);
+        self.join();
     }
 
     fn check_chunk(&self, chunk: &Chunk) -> Result<(), String> {
@@ -264,8 +288,26 @@ impl Doc {
         self.check_chunk(&chunk)?;
         let new = Held::new(chunk);
         let (first, last) = (new.chunk.first, new.last());
-        self.held
-            .retain(|h| h.last() <= first || h.chunk.first >= last);
+        // What came is no longer on its way.
+        self.coming = (self.coming.iter())
+            .flat_map(|c| {
+                [
+                    Lines::new(c.start, c.end.min(first)),
+                    Lines::new(c.start.max(last), c.end),
+                ]
+            })
+            .filter(|c| c.start < c.end)
+            .collect();
+        // What it overlaps is replaced line for line: the lines held before and after it stay.
+        let held = std::mem::take(&mut self.held);
+        for h in held {
+            if h.last() <= first || h.chunk.first >= last {
+                self.held.push(h);
+                continue;
+            }
+            self.held.extend(h.part(Lines::new(h.chunk.first, first)));
+            self.held.extend(h.part(Lines::new(last, h.last())));
+        }
         // A neighbour must agree on where the new one starts or ends.
         for h in &self.held {
             if h.last() == first && h.chunk.end() != new.chunk.start
@@ -305,6 +347,20 @@ impl Doc {
             return Err("a splice past the document's end".into());
         }
         let bytes = self.head.bytes - remove + insert.len() as u64;
+        if at == 0 && end == self.head.bytes {
+            // The whole document replaced: all of it is known again, as what was put in.
+            self.held.clear();
+            self.head.bytes = bytes;
+            self.head.lines = lines.max(1);
+            if !insert.is_empty() {
+                self.take(Chunk {
+                    first: 0,
+                    start: 0,
+                    text: insert.to_string(),
+                })?;
+            }
+            return Ok(());
+        }
         let shift_bytes = insert.len() as i64 - remove as i64;
         let shift_lines = i64::from(lines.max(1)) - i64::from(self.head.lines);
         let total_bytes = self.head.bytes;
@@ -366,6 +422,11 @@ impl Doc {
 
     /// Applies an edit made here, counting the lines it leaves as the server would.
     pub fn splice_text(&mut self, at: u64, remove: u64, insert: &str) -> Result<(), String> {
+        if at == 0 && remove == self.head.bytes {
+            // The whole of it, held or not: what's left is what was put in.
+            let lines = break_ends(insert).count() as u32 + 1;
+            return self.splice(at, remove, lines, insert);
+        }
         let removed = self.text(at, at + remove).ok_or("not held")?;
         let lines = i64::from(self.head.lines) - break_ends(&removed).count() as i64
             + break_ends(insert).count() as i64;
@@ -499,14 +560,15 @@ impl Replica {
         let generation = self.generations.entry(id).or_default();
         *generation += 1;
         doc.generation = *generation;
-        if let (Some(first), Some(last)) = (ranges.first(), ranges.last()) {
-            doc.evict(Lines::new(first.start, last.end));
+        if !ranges.is_empty() {
+            doc.evict(&ranges);
         }
-        let need = if !doc.known {
+        let need: Vec<Lines> = if !doc.known {
             ranges.clone()
         } else {
             ranges.iter().flat_map(|r| doc.missing(*r)).collect()
         };
+        doc.coming = need.clone();
         Watch {
             id,
             generation: doc.generation,

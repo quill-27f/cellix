@@ -2817,6 +2817,31 @@ mod tests {
         until_drawn(&mut space, "row 70");
     }
 
+    /// Typing just after the window is made shorter lands where the caret is, scrolled
+    /// down a file: the restart PTY test lost "small " typed after its resize now and then.
+    #[test]
+    fn typing_after_a_resize_lands_at_the_caret() {
+        use crate::server::state_harness::buffer_text;
+        let text: String = (1..=80).map(|n| format!("row {n}\n")).collect();
+        let (_dir, core, mut space) = state_window(&text);
+        until_drawn(&mut space, "row 5");
+        for _ in 0..40 {
+            space.handle(Event::Key(KeyEvent::plain(Key::Down)));
+        }
+        for c in "kept ".chars() {
+            space.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        space.handle(Event::Resize(70, 12));
+        for c in "small ".chars() {
+            space.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        while !buffer_text(&core.borrow(), "notes.txt").contains("kept small row 41") {
+            assert!(Instant::now() < deadline, "{}", drawn(&space));
+            space.poll();
+        }
+    }
+
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
         let dir = tempfile::tempdir().unwrap();
         let (mut server, client) = wire::Pipe::pair();

@@ -509,7 +509,22 @@ struct Counting {
     limit: usize,
     /// The main screen's limit was raised and not yet put back.
     lifted: bool,
+    /// The last bytes of what came before, so a sequence split across reads is still seen.
+    tail: Vec<u8>,
+    /// A clear or a switch of screen was seen in text the parser still holds, in a
+    /// synchronized update: lines can't be followed once it's flushed.
+    unfollowable: bool,
 }
+
+/// What, in a program's output, leaves lines that can't be followed by their numbers: a
+/// cleared history, a reset, and the alternate screen's switches.
+const UNFOLLOWABLE: [&[u8]; 5] = [
+    b"\x1b[3J",
+    b"\x1bc",
+    b"\x1b[?1049",
+    b"\x1b[?1047",
+    b"\x1b[?47",
+];
 
 /// A person's typing into a session, as it holds back what agents send it.
 #[derive(Clone, Copy, Debug, Default)]
@@ -963,6 +978,8 @@ impl Session {
                 numbering: Numbering::default(),
                 limit: term_config().scrolling_history,
                 lifted: false,
+                tail: Vec::new(),
+                unfollowable: false,
             },
         }
     }
@@ -1492,7 +1509,7 @@ impl Session {
                 Piece::Graphics(command) => {
                     // Text inside a synchronized update waits in the parser, cursor moves
                     // included, and a picture goes wherever the cursor is.
-                    self.parser.stop_sync(&mut self.term);
+                    self.stop_sync();
                     let mut outcome = self.protocol.command(&command);
                     if past {
                         outcome.reply = None;
@@ -1529,10 +1546,16 @@ impl Session {
             .update_deadline()
             .is_some_and(|deadline| now >= deadline)
         {
-            self.parser.stop_sync(&mut self.term);
+            self.stop_sync();
             return true;
         }
         false
+    }
+
+    /// Flushes the text a synchronized update holds onto the screen, counting the lines it
+    /// scrolls as `advance` counts them.
+    fn stop_sync(&mut self) {
+        self.counted(&[], |session| session.parser.stop_sync(&mut session.term));
     }
 
     /// What the terminal emulator would answer of what it was just shown, which isn't answered
@@ -2575,9 +2598,18 @@ impl Session {
     }
 
     /// Passes what the program wrote to the terminal, counting the lines that scroll into its
-    /// history. The main screen's history may hold `COUNT_ROOM` lines past its limit while
-    /// counted, so every line that goes in adds one to it; the oldest go in a batch.
+    /// history.
     fn advance(&mut self, bytes: &[u8]) {
+        self.counted(bytes, |session| {
+            session.parser.advance(&mut session.term, bytes)
+        });
+    }
+
+    /// Runs `flush`, which puts what the program wrote, `bytes`, or text the parser held, on
+    /// the screen, counting the lines that scroll into its history. The main screen's history
+    /// may hold `COUNT_ROOM` lines past its limit while counted, so every line that goes in
+    /// adds one to it; the oldest go in a batch.
+    fn counted(&mut self, bytes: &[u8], flush: impl FnOnce(&mut Self)) {
         let alternate = |term: &Term<Events>| term.mode().contains(TermMode::ALT_SCREEN);
         let main = !alternate(&self.term);
         let (limit, on) = (self.counting.limit, self.counting.on);
@@ -2591,26 +2623,34 @@ impl Session {
             }
             self.counting.lifted = on;
         }
+        let seen = self.unfollowable_in(bytes);
         let before = self.term.grid().history_size();
-        self.parser.advance(&mut self.term, bytes);
+        flush(self);
         if !on {
             return;
         }
+        self.counting.unfollowable |= seen;
         let after = self.term.grid().history_size();
         // Gone to the other screen and maybe back: the main one's history may have moved
         // while it wasn't the one to count.
-        let switched = main == alternate(&self.term)
-            || [&b"\x1b[?1049"[..], b"\x1b[?1047", b"\x1b[?47"]
-                .iter()
-                .any(|s| contains(bytes, s));
+        let switched = main == alternate(&self.term);
+        if self.counting.unfollowable {
+            // Until the parser lets go of what it holds, the clear may be yet to come.
+            if !self.updating() {
+                self.counting.unfollowable = false;
+                self.renumber();
+            } else if after != before {
+                self.renumber();
+            }
+            return;
+        }
         if !main && !switched {
             return;
         }
-        let cleared = contains(bytes, b"\x1b[3J") || contains(bytes, b"\x1bc");
         let base = after
             .checked_sub(before)
             // At the room's end lines may have gone uncounted.
-            .filter(|_| !switched && !cleared && after < limit + COUNT_ROOM)
+            .filter(|_| !switched && after < limit + COUNT_ROOM)
             .and_then(|grown| u32::try_from(grown).ok())
             .and_then(|grown| self.counting.numbering.base.checked_add(grown))
             .filter(|base| *base < u32::MAX / 2);
@@ -2618,6 +2658,23 @@ impl Session {
             Some(base) => self.counting.numbering.base = base,
             None => self.renumber(),
         }
+    }
+
+    /// Whether `bytes`, after what came before them, hold what leaves lines that can't be
+    /// followed, a sequence split across reads included. Keeps their end for the next.
+    fn unfollowable_in(&mut self, bytes: &[u8]) -> bool {
+        const KEEP: usize = 6;
+        let tail = &mut self.counting.tail;
+        let mut seam = std::mem::take(tail);
+        seam.extend_from_slice(&bytes[..bytes.len().min(KEEP)]);
+        let seen = (UNFOLLOWABLE.iter()).any(|s| contains(bytes, s) || contains(&seam, s));
+        let kept = if bytes.len() >= KEEP {
+            &bytes[bytes.len() - KEEP..]
+        } else {
+            &seam[seam.len().saturating_sub(KEEP)..]
+        };
+        *tail = kept.to_vec();
+        seen
     }
 
     /// Line `line` as the state route numbers it, as data: in the history or on the screen.
@@ -5714,6 +5771,79 @@ mod tests {
         assert_eq!(session.history(), 0);
         feed(&mut session, "\x1b[?1049l");
         assert_eq!(epochs(&session), before + 4, "and off it");
+    }
+
+    /// Every flush of the parser is counted: a synchronized update whose time ran out numbers
+    /// its lines as one that ended does, and a cleared history starts a new epoch whether its
+    /// sequence came split across reads or held in an update, though as many lines follow it
+    /// as were there. Only the parser's `advance` was counted, and the clear only looked for
+    /// in one read (Codex's batch 2 review, 11).
+    #[test]
+    fn every_flush_of_the_parser_is_counted_and_a_split_clear_seen() {
+        let theme = Theme::named(Some("dark"));
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        let start = || {
+            let (program, mut session) = fed();
+            session.count_lines(true);
+            (program, session)
+        };
+        let feed = |program: &crate::wake::Feed, session: &mut Session, out: &str| {
+            assert!(program.send(out.as_bytes().to_vec()));
+            session.poll(&theme);
+        };
+        let text = |session: &Session, line: u32| session.row(line).map(|row| row.text());
+        let lines = |from: u32, to: u32, word: &str| -> String {
+            (from..to).map(|n| format!("{word} {n}\r\n")).collect()
+        };
+
+        // An update that ends, and one whose time runs out: the same numbers, the same lines.
+        let numbered = |ended: bool| {
+            let (program, mut session) = start();
+            feed(&program, &mut session, &lines(0, 3, "a"));
+            let update = format!("\x1b[?2026h{}", lines(0, 20, "u"));
+            feed(&program, &mut session, &update);
+            if ended {
+                feed(&program, &mut session, "\x1b[?2026l");
+            } else {
+                assert!(session.end_overdue_update(later), "its time ran out");
+            }
+            let n = session.numbering();
+            let from = n.base.saturating_sub(session.history());
+            let shown: Vec<_> = (from..n.base + 4).map(|l| text(&session, l)).collect();
+            (n, shown)
+        };
+        let (ended, timed_out) = (numbered(true), numbered(false));
+        assert!(ended.1.iter().all(Option::is_some), "{ended:?}");
+        assert_eq!(timed_out, ended);
+
+        // A clear split across reads, with as many lines after it as there were.
+        let (program, mut session) = start();
+        feed(&program, &mut session, &lines(0, 50, "a"));
+        let before = session.numbering();
+        feed(&program, &mut session, "b\r\n\x1b[3");
+        let history = session.history();
+        feed(
+            &program,
+            &mut session,
+            &format!("J{}", lines(0, history + 1, "c")),
+        );
+        assert!(session.history() >= history);
+        assert_ne!(
+            session.numbering().epoch,
+            before.epoch,
+            "split across reads"
+        );
+
+        // A clear held in an update, flushed when its time runs out.
+        let (program, mut session) = start();
+        feed(&program, &mut session, &lines(0, 50, "a"));
+        let before = session.numbering();
+        let history = session.history();
+        let update = format!("\x1b[?2026h\x1b[3J{}", lines(0, history + 5, "c"));
+        feed(&program, &mut session, &update);
+        assert!(session.end_overdue_update(later));
+        assert!(session.history() >= history);
+        assert_ne!(session.numbering().epoch, before.epoch, "held in an update");
     }
 
     /// What the state route sends of a program's screen draws the same, cell for cell, as the

@@ -644,3 +644,274 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
     assert!(rows.contains("a.txt"), "{rows}");
     assert!(rows.contains("renamed or deleted"), "{rows}");
 }
+
+/// Typing over Select All replaces the whole document, though only its first screen is held:
+/// the edit is bytes 0 to its end at the selected revision, shown at once, and the server's
+/// answer leaves just what was typed. It sent nothing, the last line's end not being held
+/// (Codex's batch 2 review, 10).
+#[test]
+fn typing_over_select_all_replaces_the_whole_document_with_lines_not_held() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.key(Key::Char('a'), true);
+    f.key(Key::Char('X'), false);
+    let acts = f.acts();
+    assert_eq!(acts.len(), 1, "{:?}", f.sent);
+    assert_eq!(acts[0].revision, 1);
+    assert_eq!(
+        acts[0].action,
+        Action::Edit {
+            at: 0,
+            remove: text.len() as u64,
+            insert: "X".into()
+        }
+    );
+    assert_eq!(f.shown(0), "X", "shown at once");
+    assert_eq!(f.shown(1), "", "nothing after it");
+    assert!(f.row(7).contains("Ln 1, Col 2"), "{}", f.row(7));
+    // The server's answer: one line left.
+    f.batch(
+        1,
+        vec![Change::Splice {
+            id: A,
+            from: 1,
+            to: 2,
+            at: 0,
+            remove: text.len() as u64,
+            lines: 1,
+            insert: "X".into(),
+            by: 1,
+        }],
+    );
+    assert_eq!(f.window.pending(), 0);
+    assert_eq!(f.replica.doc(A).unwrap().line(0), Some("X"));
+    assert_eq!(f.shown(0), "X");
+}
+
+/// A copy's lines are let go once it's copied, or once it can't be: the window watched the
+/// whole selection after and stayed pinned to it, every view inside what was asked (Codex's
+/// batch 2 review, 9).
+#[test]
+fn a_copy_lets_go_of_the_lines_it_asked_for_once_done() {
+    let text: String = (0..200).map(|n| format!("line {n}\n")).collect();
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let narrow = |f: &Fixture| {
+        let watch = (f.sent.iter().rev())
+            .find_map(|m| match m {
+                ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+                _ => None,
+            })
+            .expect("a watch");
+        // What the pane shows, and the caret's own line, where the selection ended.
+        watch
+            .ranges
+            .iter()
+            .all(|r| r.end <= 20 || r.end - r.start == 1)
+    };
+    for changed in [false, true] {
+        let mut f = held_in(&text, &[(0, 12)]);
+        f.window.panes[0].place((1, 0), false);
+        f.window.panes[0].place((150, 2), true);
+        f.key(Key::Char('c'), true);
+        assert!(!narrow(&f), "the selection's lines asked for");
+        let generation = f.replica.doc(A).unwrap().generation;
+        let changes = if changed {
+            // Someone types at the top first: the copy can't be made.
+            vec![f.splice(0, 0, "y", 0)]
+        } else {
+            vec![Change::Chunk {
+                id: A,
+                generation,
+                revision: 1,
+                chunk: Chunk {
+                    first: 12,
+                    start: starts[12] as u64,
+                    text: text[starts[12]..starts[151]].into(),
+                },
+            }]
+        };
+        f.sent.clear();
+        f.batch(0, changes);
+        assert_eq!(f.copied.len(), usize::from(!changed), "{:?}", f.copied);
+        assert!(narrow(&f), "let go of: {:?}", f.sent);
+        assert!(
+            f.replica.doc(A).unwrap().held_bytes() < text.len() / 4,
+            "held {} bytes",
+            f.replica.doc(A).unwrap().held_bytes()
+        );
+    }
+}
+
+/// A window made shorter keeps the caret in view, as an editor does: the caret on a row past
+/// the new height was left off the screen, and what was typed there with it, until the next
+/// key moved it (the restart PTY test, when its resize came before its typing).
+#[test]
+fn a_shorter_window_keeps_the_caret_in_view() {
+    let text: String = (0..100).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    // The line's number, in the gutter, whether its text is held or not.
+    let numbered = |f: &Fixture| f.grid.text().contains(" 26  ");
+    let out = f.window.resize(&mut f.replica, (40, 30));
+    f.take(out);
+    f.window.panes[0].place((25, 2), false);
+    f.draw();
+    assert!(numbered(&f), "{}", f.grid.text());
+    let out = f.window.resize(&mut f.replica, (40, 8));
+    f.take(out);
+    f.draw();
+    let view = f.window.panes[0].view();
+    assert!(
+        view.top <= 25 && 25 < view.top + f.window.panes[0].rows(),
+        "{view:?}"
+    );
+    assert!(numbered(&f), "{}", f.grid.text());
+}
+
+/// Typing where the caret's line isn't held yet waits for that line, and goes in order once
+/// it comes, keys after it waiting behind it. It was dropped: keys typed after the caret ran
+/// ahead of the lines, or after a resize, were lost (the restart PTY test).
+#[test]
+fn typing_waits_for_the_carets_line() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.window.panes[0].place((40, 0), false);
+    f.key(Key::Char('a'), false);
+    f.key(Key::Char('b'), false);
+    f.key(Key::Right, false);
+    f.key(Key::Char('c'), false);
+    assert!(f.acts().is_empty(), "nothing edited yet: {:?}", f.sent);
+    let watch = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("a watch");
+    assert!(
+        watch.need.iter().any(|r| r.start <= 40 && 40 < r.end),
+        "the caret's line asked for: {watch:?}"
+    );
+    f.batch(
+        0,
+        vec![Change::Chunk {
+            id: A,
+            generation: watch.generation,
+            revision: 1,
+            chunk: Chunk {
+                first: 30,
+                start: starts[30] as u64,
+                text: text[starts[30]..starts[50]].into(),
+            },
+        }],
+    );
+    let at = starts[40] as u64;
+    let edits: Vec<_> = (f.acts().iter())
+        .map(|a| match &a.action {
+            Action::Edit { at, insert, .. } => (*at, insert.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            (at, "a".to_string()),
+            (at + 1, "b".to_string()),
+            (at + 3, "c".to_string())
+        ]
+    );
+    let shown = f.window.panes[0].view();
+    assert_eq!(shown.caret, (40, 4));
+
+    // A line that came and went is asked for again once typing waits on it, though the
+    // window had asked for it: nothing else would bring it, and the typing would wait for
+    // good.
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.window.panes[0].place((40, 0), false);
+    f.key(Key::Right, false);
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(
+        0,
+        vec![Change::Chunk {
+            id: A,
+            generation,
+            revision: 1,
+            chunk: Chunk {
+                first: 30,
+                start: starts[30] as u64,
+                text: text[starts[30]..starts[50]].into(),
+            },
+        }],
+    );
+    let doc = f.replica.doc_mut(A).unwrap();
+    doc.evict(&[Lines::new(0, 12)]);
+    assert!(
+        doc.line(40).is_none() && !doc.coming(40),
+        "gone, and not on its way"
+    );
+    f.sent.clear();
+    f.key(Key::Char('a'), false);
+    let again = (f.sent.iter())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("asked again");
+    assert!(
+        again.need.iter().any(|r| r.start <= 40 && 40 < r.end),
+        "{again:?}"
+    );
+}
+
+/// Typing that waits for a line already on its way doesn't ask for it again each time a
+/// batch comes: asking again makes the answer on its way an older watch's, which is dropped,
+/// so under load every answer was overtaken by the next question and the typing waited for
+/// good (the restart PTY test, in verify).
+#[test]
+fn typing_waiting_for_a_line_on_its_way_doesnt_ask_again() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.window.panes[0].place((40, 0), false);
+    f.key(Key::Char('a'), false);
+    let watches = |f: &Fixture| {
+        (f.sent.iter())
+            .filter(|m| matches!(m, ClientMsg::Watch(w) if w.id == A))
+            .count()
+    };
+    let asked = watches(&f);
+    assert!(asked >= 1);
+    assert!(f.row(7).contains("Waiting"), "it says so: {}", f.row(7));
+    let generation = f.replica.doc(A).unwrap().generation;
+    let chunk = |generation, first: usize, end: usize| Change::Chunk {
+        id: A,
+        generation,
+        revision: 1,
+        chunk: Chunk {
+            first: first as u32,
+            start: starts[first] as u64,
+            text: text[starts[first]..starts[end]].into(),
+        },
+    };
+    // Something else comes first, here lines far from the caret: the line is still on its
+    // way, so nothing is asked again.
+    f.batch(0, vec![chunk(generation, 12, 14)]);
+    f.key(Key::Char('b'), false);
+    assert_eq!(watches(&f), asked, "{:?}", f.sent);
+    // Its answer comes, and the typing goes in.
+    f.batch(0, vec![chunk(generation, 30, 50)]);
+    let at = starts[40] as u64;
+    let edits: Vec<_> = (f.acts().iter())
+        .map(|a| match &a.action {
+            Action::Edit { at, insert, .. } => (*at, insert.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(edits, [(at, "a".to_string()), (at + 1, "b".to_string())]);
+    assert!(!f.row(7).contains("Waiting"), "{}", f.row(7));
+}

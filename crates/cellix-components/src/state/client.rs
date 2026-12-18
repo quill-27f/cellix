@@ -114,8 +114,7 @@ impl Client {
         if self.window.size == size {
             return Vec::new();
         }
-        self.window.size = size;
-        self.window.watch(&mut self.replica)
+        self.window.resize(&mut self.replica, size)
     }
 
     pub fn draw(&mut self, grid: &mut Grid) {

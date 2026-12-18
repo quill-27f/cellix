@@ -98,7 +98,15 @@ pub struct Window {
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
+    /// Input that came while the caret's line was on its way, in order, to take once it's
+    /// here: typing there was dropped.
+    waiting: Vec<Input>,
+    /// The input just taken edits where a line isn't held yet.
+    blocked: bool,
 }
+
+/// The most input that waits for lines; past it, it's dropped and the window says so.
+const WAITING_MOST: usize = 4096;
 
 /// Where a window stood, by path: a new server gives its documents new ids, so this is how a
 /// window finds its place again after a restart (`Window::kept`, `Window::resumed`). Within
@@ -147,6 +155,8 @@ impl Window {
             said: None,
             copying: None,
             kept: None,
+            waiting: Vec::new(),
+            blocked: false,
         };
         window.lay_out();
         window
@@ -294,6 +304,27 @@ impl Window {
         }
     }
 
+    /// The window's new size: each pane whose caret was in view keeps it in view, and asks
+    /// for the lines it now wants.
+    pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
+        self.lay_out();
+        let shown: Vec<bool> = (self.panes.iter())
+            .map(|pane| {
+                let view = pane.view();
+                view.caret.0 >= view.top && view.caret.0 < view.top + pane.rows()
+            })
+            .collect();
+        self.size = size;
+        self.lay_out();
+        for (pane, shown) in self.panes.iter_mut().zip(shown) {
+            if shown {
+                pane.show_caret();
+            }
+        }
+        self.clamp(replica);
+        self.watch(replica)
+    }
+
     /// Takes in what a batch changed, and says what to ask for.
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
@@ -317,6 +348,8 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(self.replay(replica));
+        self.clamp(replica);
         out.extend(self.watch(replica));
         out
     }
@@ -327,13 +360,22 @@ impl Window {
         let copying = self.copying?;
         let doc = self.shown(replica, copying.id)?;
         if doc.head.revision != copying.revision {
-            self.copying = None;
+            self.done_copying();
             self.said = Some("The text changed before it was copied: copy it again".into());
             return None;
         }
         let text = Self::text_of(&doc, copying.from, copying.to)?;
-        self.copying = None;
+        self.done_copying();
         Some(Out::Clipboard(text))
+    }
+
+    /// Lets go of a copy that waited for lines, and of the lines it asked for: what's
+    /// watched of its document is asked for again as the panes want it, so the window
+    /// doesn't stay pinned to the whole selection.
+    fn done_copying(&mut self) {
+        if let Some(copying) = self.copying.take() {
+            self.watched.remove(&copying.id);
+        }
     }
 
     /// The text between two places, if every line of it is held.
@@ -347,7 +389,7 @@ impl Window {
         let mut out = Vec::new();
         // Each shown document, with every pane's wanted and comfortable lines.
         let mut shown: Vec<(ObjectId, Vec<(Lines, Lines)>)> = Vec::new();
-        for pane in &self.panes {
+        for (i, pane) in self.panes.iter().enumerate() {
             let Some(id) = pane.doc else {
                 continue;
             };
@@ -357,10 +399,16 @@ impl Window {
                 Some(doc) if doc.known => doc.head.lines,
                 _ => pane.view().top.saturating_add(2 * pane.rows()),
             };
-            let want = pane.wanted(lines);
+            let mut want = vec![pane.wanted(lines)];
+            // The caret's line, where typing goes, though scrolled away from it.
+            if i == self.focus {
+                let line = pane.view().caret.0;
+                let caret = Lines::new(line, line.saturating_add(1));
+                want.push((caret, caret));
+            }
             match shown.iter_mut().find(|(d, _)| *d == id) {
-                Some((_, wants)) => wants.push(want),
-                None => shown.push((id, vec![want])),
+                Some((_, wants)) => wants.extend(want),
+                None => shown.push((id, want)),
             }
         }
         // A waiting copy wants all its lines.
@@ -465,6 +513,9 @@ impl Window {
                 text.push_str("  ·");
             }
         }
+        if !self.waiting.is_empty() {
+            text.push_str("  Waiting for the file's lines…");
+        }
         if let Some(said) = &self.said {
             text.push_str("  ");
             text.push_str(said);
@@ -488,7 +539,62 @@ impl Window {
     pub fn input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
         self.said = None;
         self.lay_out();
-        let mut out = match input {
+        let mut out = Vec::new();
+        if self.waiting.is_empty() {
+            self.blocked = false;
+            out = self.take_input(replica, input);
+        }
+        // An edit where the caret's line isn't here yet waits for it, and what comes after it
+        // waits behind it.
+        let blocked = std::mem::take(&mut self.blocked);
+        if blocked {
+            self.ask_for_caret(replica);
+        }
+        if blocked || !self.waiting.is_empty() {
+            if self.waiting.len() < WAITING_MOST {
+                self.waiting.push(input.clone());
+            } else {
+                self.said =
+                    Some("The file's lines are slow to come: some keys were dropped".into());
+            }
+        }
+        self.clamp(replica);
+        out.extend(self.watch(replica));
+        out
+    }
+
+    /// Takes the input that waited, in order, as far as the lines it edits are here.
+    fn replay(&mut self, replica: &mut Replica) -> Vec<Out> {
+        let mut out = Vec::new();
+        let mut rest = std::mem::take(&mut self.waiting).into_iter();
+        while let Some(input) = rest.next() {
+            self.blocked = false;
+            out.extend(self.take_input(replica, &input));
+            if std::mem::take(&mut self.blocked) {
+                self.waiting.push(input);
+                self.waiting.extend(rest);
+                self.ask_for_caret(replica);
+                break;
+            }
+        }
+        out
+    }
+
+    /// Where input waits for the caret's line and it isn't on its way, asks for it again,
+    /// though it was asked for: it may have been let go since. Not where it's on its way,
+    /// since asking again makes the answer coming an older watch's, which is dropped.
+    fn ask_for_caret(&mut self, replica: &Replica) {
+        let Some(id) = self.active() else {
+            return;
+        };
+        let line = self.panes[self.focus].view().caret.0;
+        if !replica.doc(id).is_some_and(|d| d.coming(line)) {
+            self.watched.remove(&id);
+        }
+    }
+
+    fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+        match input {
             Input::Text(text) => self.type_text(replica, text),
             Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
             Input::Mouse {
@@ -498,10 +604,7 @@ impl Window {
                 steps,
                 mods,
             } => self.mouse(replica, *kind, (*x, *y), *steps, *mods),
-        };
-        self.clamp(replica);
-        out.extend(self.watch(replica));
-        out
+        }
     }
 
     fn key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Vec<Out> {
@@ -616,9 +719,10 @@ impl Window {
         let doc = self.shown(replica, id)?;
         let (from, to) = self.panes[self.focus].selection()?;
         if let Some(text) = Self::text_of(&doc, from, to) {
-            self.copying = None;
+            self.done_copying();
             return Some(Out::Clipboard(text));
         }
+        self.done_copying();
         self.copying = Some(Copying {
             id,
             revision: doc.head.revision,
@@ -674,6 +778,8 @@ impl Window {
             return Vec::new();
         };
         let Some((from, to)) = self.panes[self.focus].range(&doc) else {
+            // The caret's line isn't here yet: the input waits for it.
+            self.blocked = true;
             return Vec::new();
         };
         let Some((at, end, insert)) = make(&doc, from, to) else {

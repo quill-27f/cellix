@@ -5388,7 +5388,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
   The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
   counted, never from content or the display offset; what can't be followed starts a new
-  epoch.
+  epoch. Every flush of the parser is counted, a synchronized update's end by time or by a
+  picture as much as `advance`, and a clear or switch of screen is looked for across read
+  boundaries and in text an update holds, which starts the epoch once it's flushed.
+- A state window's batches carry at most `BATCH_TEXT_MOST` (8 MiB) of lines; what a watch asks
+  for past that goes in the batches after, as the client applies them, and a new watch keeps
+  only what's still owed inside its lines. A copy asks for its selection's lines and lets go
+  of them once copied or given up.
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
