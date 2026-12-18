@@ -562,6 +562,35 @@ fn a_waiting_agent_says_so_in_its_tab_and_its_pane() {
         app.theme().sidebar.bg,
         "on its wash"
     );
+    // With pictures its wash runs from the sheet's line to the pane's end, as the program
+    // under it now stands a column further in: it started 27 px in and ran flush to the
+    // right (ui-expert, the 7 px inset's review).
+    app.set_measure(std::rc::Rc::new(
+        cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+    ));
+    let pane = app.dock_area().unwrap();
+    let ground = crate::theme::mix(app.theme().sidebar.bg, app.theme().attention, 0.22);
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    let band = (grid.paint.iter())
+        .find_map(|p| match p {
+            cellix_render::Paint::Panel {
+                bounds,
+                fill: Some(fill),
+                ..
+            } if *fill == ground => Some(*bounds),
+            _ => None,
+        })
+        .expect("the wash");
+    let unit = cellix_render::UNIT as f32;
+    let left = f32::from(pane.x) + super::SHEET_EDGE;
+    assert_eq!(band.x as f32 / unit, left, "from the sheet's line");
+    assert_eq!(
+        (band.x + band.w) as f32 / unit,
+        f32::from(pane.right()),
+        "to the pane's end"
+    );
+    app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
 
     // Answered, it goes, and the tab says it's at work again.
     app.serve(said(AgentState::Working, "Working"));

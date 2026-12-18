@@ -14419,8 +14419,22 @@
   {
     "id": "eval-rescore-own-model",
     "milestone": 17,
-    "title": "The harness eval rescores each record from its own model's run, not Sonnet's (Codex's review of batch 3, 11)",
+    "title": "The harness eval rescores each record from its own model's run, not Sonnet's, and never a run outside its scratch folder (Codex's reviews of batch 3, 11, and batch 4, 5)",
     "test": "the_eval_rescores_each_run_from_its_own_folder",
+    "passes": true
+  },
+  {
+    "id": "notebook-save-on-leaving",
+    "milestone": 17,
+    "title": "Save in Close Tab's and Quit's question writes a notebook through its notebook, as its JSON with its outputs and counts, never the editable page it's shown as",
+    "test": "saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs",
+    "passes": true
+  },
+  {
+    "id": "side-pane-program-air",
+    "milestone": 17,
+    "title": "With pictures, a program in the pane beside the file stands at least 16 px clear of its sheet's line, as one in the agents layout does of its border, with the pane on either side; on cells it keeps the one column it had",
+    "test": "a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line",
     "passes": true
   }
 ]

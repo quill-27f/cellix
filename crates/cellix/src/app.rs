@@ -15278,7 +15278,8 @@ impl App {
                         Self::program_size(
                             (
                                 r.w.saturating_sub(
-                                    1 + u16::from(air && r.right() >= self.view.size.0),
+                                    (inside[at].x - r.x)
+                                        + u16::from(air && r.right() >= self.view.size.0),
                                 )
                                 .max(1),
                                 r.h.saturating_sub(1),
@@ -16768,7 +16769,7 @@ impl App {
                 self.inset_program(grid, screen, from);
                 self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
-                    self.draw_asking_line(grid, screen, &line);
+                    self.draw_asking_line(grid, (area, screen), &line);
                 }
                 if session.stopped.is_some() || session.browser_failure.is_some() {
                     self.draw_stopped(grid);
@@ -16865,13 +16866,20 @@ impl App {
     /// The line at the top of an asking agent's pane, over the program's first row as the
     /// Find bar is: its dot and what it asks, on the attention colour's wash, so the pane says
     /// the agent waits and on what, not only a dot on its tab (to-do 64).
-    fn draw_asking_line(&self, grid: &mut Grid, screen: Rect, line: &str) {
+    fn draw_asking_line(&self, grid: &mut Grid, (area, screen): (Rect, Rect), line: &str) {
         if screen.h < 3 || screen.w < 12 {
             return;
         }
         let theme = &self.view.theme;
         let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
-        let row = Rect::new(screen.x, screen.y, screen.w, 1);
+        // Beside the file, where the program keeps its air from the sheet's line, the wash
+        // runs from that line, as it does to the pane's end on the right.
+        let (from, left) = if !self.agents_layout() && self.sheet_air(area) > 1 {
+            (area.x + 1, f32::from(area.x) + SHEET_EDGE)
+        } else {
+            (screen.x, f32::from(screen.x))
+        };
+        let row = Rect::new(from, screen.y, screen.right() - from, 1);
         let style = Style {
             fg: theme.text.fg,
             bg: ground,
@@ -16880,12 +16888,8 @@ impl App {
         };
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
-            let band = Bounds::cells(
-                f32::from(screen.x),
-                f32::from(screen.y),
-                f32::from(screen.w),
-                1.0,
-            );
+            let right = f32::from(screen.right());
+            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;
@@ -17447,7 +17451,9 @@ impl App {
                 if editor.conflict {
                     return Err(io::Error::other("Resolve the change on disk first"));
                 }
-                editor.buffer.save()?;
+                // Through the editor, as Save writes it: a notebook as its JSON, never the
+                // page it's edited as.
+                editor.save()?;
             }
         }
         Ok(())
@@ -21756,7 +21762,7 @@ impl App {
                 self.open_editor_menu(x, y, linked);
             }
             MouseKind::Left if in_sidebar && self.click_timeline(x, y) => {}
-            MouseKind::Left if in_sidebar && self.on_explorer_header(y) => {
+            MouseKind::Left if in_sidebar && self.on_explorer_header(mouse.fine_x, y) => {
                 self.run(Command::SwitchBranch);
             }
             MouseKind::Left if in_sidebar => self.click_explorer(y, mouse.mods),
@@ -21991,10 +21997,29 @@ impl App {
         count
     }
 
-    fn on_explorer_header(&self, y: u16) -> bool {
-        self.view.sidebar_view == SidebarView::Explorer
-            && self.branch.is_some()
-            && self.sidebar_area().is_some_and(|a| y == a.y)
+    /// Whether a press at (`x`, `y`) is on the Explorer's branch picker, as it's drawn: a press
+    /// beside it, or on a heading too narrow to show it, opened Switch Branch (Codex's review
+    /// of to-do 122).
+    fn on_explorer_header(&self, x: f32, y: u16) -> bool {
+        if self.view.sidebar_view != SidebarView::Explorer {
+            return false;
+        }
+        let Some(area) = self.sidebar_area().filter(|a| y == a.y) else {
+            return false;
+        };
+        let (tree, _) = self.timeline.split(area);
+        let name = self
+            .workspace
+            .root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let header = crate::explorer::header_layout(
+            tree,
+            &name.unwrap_or_default(),
+            self.branch.as_deref(),
+            &*self.view.measure,
+        );
+        header.on_branch(x)
     }
 
     fn overlay_mouse(&mut self, mouse: MouseEvent) {
@@ -37078,6 +37103,7 @@ chmod +x terminal-browser"#,
     fn the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch() {
         for cells in [false, true] {
             for branch in ["mainline", "feature/harvest-planning-by-orchard-block"] {
+                // 20 is a compact window's drawer: a sidebar beside a file is 26 at least.
                 for width in [20u16, 26, 34, 48, 70] {
                     explorer_header_fits(cells, branch, width);
                 }
@@ -37090,16 +37116,22 @@ chmod +x terminal-browser"#,
         let root = dir.path().join("MusicAIPDomainIntelligenceDocs");
         fs::create_dir(&root).unwrap();
         fs::write(root.join("notes.txt"), "notes\n").unwrap();
-        let mut app = App::new(root, (160, 30));
+        let drawer = width < SIDEBAR_MIN_WIDTH;
+        let mut app = App::new(root, (if drawer { width } else { 160 }, 30));
         if !cells {
             app.set_measure(Rc::new(
                 cellix_render::FontMeasure::new(16, 50).with_type_row(36),
             ));
         }
         app.set_branch(branch);
-        app.set_sidebar_width(width);
+        if drawer {
+            app.view.drawer = true;
+        } else {
+            app.set_sidebar_width(width);
+        }
         let grid = screen(&app);
         let area = app.sidebar_area().expect("the sidebar shows");
+        assert_eq!(area.w, width, "the heading is as wide as asked");
         let y = area.y;
         let unit = cellix_render::UNIT as f32;
         let measure = app.view.measure.clone();
@@ -37264,6 +37296,35 @@ chmod +x terminal-browser"#,
                 Some(branch),
                 "{said}: room for it whole"
             );
+        }
+        // A press opens Switch Branch on the picker as drawn, and not beside it on the name.
+        let press = |app: &mut App, x: f32| {
+            for kind in [MouseKind::Left, MouseKind::Up] {
+                app.handle(Event::Mouse(MouseEvent {
+                    kind,
+                    x: x as u16,
+                    y,
+                    fine_x: x,
+                    fine_y: f32::from(y) + 0.5,
+                    mods: Mods::default(),
+                }));
+            }
+            let opened = matches!(app.view.overlay, Overlay::Palette(_));
+            app.view.overlay = Overlay::None;
+            opened
+        };
+        let chip =
+            picker.map(|region| (region.bounds.x as f32 + region.bounds.w as f32 / 2.0) / unit);
+        assert!(
+            !press(&mut app, title.2 + 0.5),
+            "{said}: a press on the name"
+        );
+        match chip {
+            Some(middle) => assert!(press(&mut app, middle), "{said}: a press on the picker"),
+            None => {
+                let end = f32::from(area.right()) - 1.5;
+                assert!(!press(&mut app, end), "{said}: no picker, nothing to press");
+            }
         }
     }
 
@@ -42710,6 +42771,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(json["nbformat_minor"], 5);
         assert!(!app.editors[0].buffer.is_dirty());
         assert!(screen(&app).text().contains("epoch one loss"));
+    }
+
+    /// Close Tab's and Quit's Save write a notebook as Save does, through its notebook: its
+    /// JSON with its outputs and counts, never the editable page it's shown as (Codex's batch
+    /// 3 review, 2).
+    #[test]
+    fn saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs() {
+        for leaving in [Command::CloseTab, Command::Quit] {
+            let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+            let (x, y) = find(&screen(&app), "train()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "re");
+            app.run(leaving);
+            assert!(
+                screen(&app).text().contains("Save changes to"),
+                "{leaving:?}"
+            );
+            typed(&mut app, "y");
+            enter(&mut app);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            let json: Value = serde_json::from_str(&saved)
+                .unwrap_or_else(|e| panic!("{leaving:?} wrote no notebook ({e}): {saved}"));
+            let cell = &json["cells"][1];
+            assert_eq!(cell["outputs"].as_array().unwrap().len(), 2, "{saved}");
+            assert_eq!(cell["source"], json!(["import torch\n", "retrain()"]));
+            assert_eq!(cell["execution_count"], 3);
+        }
     }
 
     #[test]

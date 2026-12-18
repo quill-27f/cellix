@@ -1230,6 +1230,15 @@ impl eframe::App for Desktop {
         browser::market::tick(ctx);
         #[cfg(target_os = "macos")]
         browser::remote::poll_offline(ctx);
+        // A scene that took its own picture closes, its tabs let go first so nothing asks.
+        #[cfg(all(feature = "visual", unix, not(target_os = "macos")))]
+        if visual::CAPTURE_READY.load(std::sync::atomic::Ordering::Acquire) {
+            self.tabs.clear();
+            self.split = None;
+            self.page = Page::Home;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         #[cfg(all(feature = "visual", target_os = "macos"))]
         {
             let close = std::env::var_os("CELLIX_VISUAL_CLOSE");
@@ -1274,6 +1283,12 @@ impl eframe::App for Desktop {
         }
     }
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        // A design board for the person to pick from, in place of the window.
+        #[cfg(all(feature = "visual", unix))]
+        if let Some((option, light)) = *visual::BOARD.lock().unwrap() {
+            design127::board(ui, option, light);
+            return;
+        }
         #[cfg(target_os = "macos")]
         browser::in_window(_frame, || self.draw(ui));
         #[cfg(not(target_os = "macos"))]
@@ -1285,5 +1300,7 @@ impl eframe::App for Desktop {
 #[cfg(test)]
 mod tests;
 
+#[cfg(all(feature = "visual", unix))]
+mod design127;
 #[cfg(all(feature = "visual", unix))]
 mod visual;

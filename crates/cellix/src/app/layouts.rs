@@ -333,13 +333,33 @@ impl App {
         if self.agents_layout() && r.w > 2 * air + 2 {
             Rect::new(r.x + air, r.y + 1, r.w - 2 * air, r.h.saturating_sub(1))
         } else {
+            let left = self.sheet_air(r);
             Rect::new(
-                r.x + 1,
+                r.x + left,
                 r.y + 1,
-                r.w.saturating_sub(1),
+                r.w.saturating_sub(left),
                 r.h.saturating_sub(1),
             )
         }
+    }
+    /// Columns from a pane's left edge to its program beside the file: one, the frame's
+    /// own. With pictures the pane's sheet starts half way across that column, which left
+    /// the program half a column less the line from it, 7 px in the tour; there it keeps
+    /// `PROGRAM_AIR` from the line, as the agents layout keeps from its border (#126).
+    pub(super) fn sheet_air(&self, r: Rect) -> u16 {
+        let measure = &*self.view.measure;
+        let Some((col, _)) = measure.cell_pixels().filter(|(w, _)| *w > 0) else {
+            return 1;
+        };
+        let at_sheet_edge = self
+            .dock_area()
+            .is_some_and(|a| a.x == r.x && a.w > SHEET_GAP);
+        if measure.in_cells() || self.dock_under() || !at_sheet_edge {
+            return 1;
+        }
+        let line = measures::line_pixels(measure);
+        let air = ((f32::from(PROGRAM_AIR) + line) / col as f32 + SHEET_EDGE).ceil() as u16;
+        if r.w > 2 * air + 2 { air.max(1) } else { 1 }
     }
     /// Rows past a pane's last that its sheet takes: what the line between it and the pane
     /// under it has beyond one column's width in pixels, so the gap is the same down as across.

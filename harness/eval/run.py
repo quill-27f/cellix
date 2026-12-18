@@ -66,8 +66,18 @@ def record_path(condition, task, repeat, model=None):
 def run_dir(condition, task, repeat, model):
     # Where a run's project is, made and rescored alike: another model's beside Sonnet's with
     # its name on (rescoring read Sonnet's for every model; Codex's review of batch 3, 11).
+    # Folders in it are removed, and a rescored record's fields name it: only a condition and
+    # task the eval runs, a repeat from 1 and the model running, and only a folder right in
+    # scratch, not one linked out of it (Codex's review of batch 4, 5).
+    if condition not in CONDITIONS or task not in TASKS or model != MODEL:
+        raise ValueError(f"not a run of this eval: {condition!r}, {task!r}, {model!r}")
+    if type(repeat) is not int or repeat < 1:
+        raise ValueError(f"not a repeat: {repeat!r}")
     named = f"{condition}-{task}-{repeat}" + ("" if model == "sonnet" else f"-{model}")
-    return os.path.join(scratch(), named)
+    run = os.path.join(scratch(), named)
+    if os.path.dirname(os.path.realpath(run)) != os.path.realpath(scratch()):
+        raise ValueError(f"{run} leads out of {scratch()}")
+    return run
 
 
 def spent():
@@ -421,8 +431,12 @@ def main():
             path = os.path.join(results_dir(), name)
             with open(path, encoding="utf-8") as f:
                 record = json.load(f)
-            run = run_dir(record["condition"], record["task"], record["repeat"],
-                          record.get("model", "sonnet"))
+            try:
+                run = run_dir(record.get("condition"), record.get("task"), record.get("repeat"),
+                              record.get("model", "sonnet"))
+            except ValueError as e:
+                print(f"{name}: not rescored, {e}", file=sys.stderr)
+                continue
             turns = [{"name": t["agent"], "result": {"result": t["said"]}} for t in record["turns"]]
             record.update(score(run, record["task"], None, turns))
             with open(path, "w", encoding="utf-8") as f:

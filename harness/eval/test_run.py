@@ -49,12 +49,50 @@ class Rescore(unittest.TestCase):
                 with open(os.path.join(folder, "after-notes-1.json")) as f:
                     self.assertIs(json.load(f)["hidden_pass"], passes, model)
 
+    def test_a_record_naming_a_run_outside_scratch_is_never_scored(self):
+        # A record's fields build the path score removes a folder in: one that leaves scratch,
+        # names what the eval doesn't run, or a run that links out of it is skipped, before
+        # anything is removed (Codex's review of batch 4, 5).
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as scratch, \
+                tempfile.TemporaryDirectory() as outside:
+            folder = os.path.join(here, "results")
+            os.makedirs(folder)
+            os.makedirs(os.path.join(outside, "check"))
+            os.symlink(outside, os.path.join(scratch, "after-notes-2"))
+            good = {"condition": "after", "task": "notes", "repeat": 1, "model": "sonnet"}
+            os.makedirs(os.path.join(scratch, "after-notes-1"))
+            bad = [{"condition": "../" + os.path.basename(outside)}, {"condition": outside},
+                   {"task": "../../x"}, {"task": "nope"}, {"repeat": "1/../.."}, {"repeat": 0},
+                   {"repeat": True}, {"model": "../opus"}, {"model": "opus"}, {"repeat": 2}]
+            for n, change in enumerate(bad):
+                with open(os.path.join(folder, f"bad-{n}.json"), "w") as f:
+                    json.dump({**good, **change, "turns": []}, f)
+            with open(os.path.join(folder, "good.json"), "w") as f:
+                json.dump({**good, "turns": []}, f)
+            scored = []
+
+            def score(path, task, spec, turns):
+                scored.append(path)
+                return {"hidden_pass": True}
+
+            with mock.patch.multiple(run, HERE=here, MODEL="sonnet", score=score,
+                                     summary=lambda: None), \
+                    mock.patch.dict(os.environ, {"EVAL_SCRATCH": scratch}), \
+                    mock.patch.object(sys, "argv", ["run.py", "--rescore"]), \
+                    redirect_stdout(io.StringIO()), mock.patch.object(sys, "stderr", io.StringIO()):
+                run.main()
+            self.assertEqual(scored, [os.path.join(scratch, "after-notes-1")])
+            self.assertTrue(os.path.isdir(os.path.join(outside, "check")))
+            for n in range(len(bad)):
+                with open(os.path.join(folder, f"bad-{n}.json")) as f:
+                    self.assertNotIn("hidden_pass", json.load(f), bad[n])
+
     def test_a_run_is_made_where_it_is_rescored(self):
         with mock.patch.dict(os.environ, {"EVAL_SCRATCH": "/scratch"}):
-            self.assertEqual(run.run_dir("before", "export", 2, "opus"),
-                             "/scratch/before-export-2-opus")
-            self.assertEqual(run.run_dir("before", "export", 2, "sonnet"),
-                             "/scratch/before-export-2")
+            for model, named in (("opus", "before-export-2-opus"), ("sonnet", "before-export-2")):
+                with mock.patch.object(run, "MODEL", model):
+                    self.assertEqual(run.run_dir("before", "export", 2, model),
+                                     "/scratch/" + named)
 
 
 if __name__ == "__main__":

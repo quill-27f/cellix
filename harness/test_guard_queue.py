@@ -212,6 +212,26 @@ class Queue(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(lookalike, "keep")))
         self.assertTrue(os.path.exists(os.path.join(foreign, "keep")))
 
+    def test_a_ticket_in_the_systems_zone_keeps_its_place_whatever_the_readers_zone(self):
+        # Guards before 2026-12-18 08:00 wrote start times in the system's zone. Read in UTC
+        # alone, their live tickets were dropped and a heavy run lost its turn for 90 minutes.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        system_zone = {k: v for k, v in os.environ.items() if k != "TZ"}
+        started = subprocess.run(["ps", "-o", "lstart=", "-p", str(older.pid)],
+                                 env={**system_zone, "LC_ALL": "C"},
+                                 capture_output=True, text=True, check=True).stdout
+        with open(os.path.join(queue, f"0000000001.000000-{older.pid:07d}"), "w") as f:
+            f.write(started)
+        self.start("heavy", 1, 0, TZ="UTC")
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
+
 
 if __name__ == "__main__":
     unittest.main()
