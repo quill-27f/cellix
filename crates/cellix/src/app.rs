@@ -933,6 +933,8 @@ enum Choice {
     /// Receive a file from the terminal's machine into this folder, replacing or keeping both
     /// where its name is already taken.
     ReceiveFile(String, PathBuf, crate::files::Conflict),
+    /// Stop the pane's session with this `local_id`, if it's still there. By its id, not its
+    /// place: a tab before it may go while the question is up (Codex's batch 3 review, 4).
     CloseSession(usize),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
@@ -9797,7 +9799,11 @@ impl App {
                 self.stop_confirmed = true;
                 self.run(Command::Quit);
             }
-            Choice::CloseSession(index) => self.dock.close(index),
+            Choice::CloseSession(id) => {
+                if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
+                    self.dock.close(at);
+                }
+            }
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),
@@ -15429,12 +15435,13 @@ impl App {
             return;
         }
         let name = self.dock.sessions[index].name.clone();
+        let id = self.dock.sessions[index].local_id;
         self.put_question(Confirm {
             title: format!("Stop {name}?"),
             detail: "What it's doing will stop.".to_string(),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
-                ("Stop", Choice::CloseSession(index)),
+                ("Stop", Choice::CloseSession(id)),
             ],
             selected: 0,
         });
@@ -37848,8 +37855,45 @@ chmod +x terminal-browser"#,
             assert!(app.dock.sessions.is_empty());
             return;
         };
-        app.choose(Choice::CloseSession(0));
+        app.choose(Choice::CloseSession(app.dock.sessions[0].local_id));
         assert!(app.dock.sessions.is_empty());
+    }
+
+    /// Stop asks about one session and stops that one wherever its tab is by the answer:
+    /// after a tab before it ends, Stop doesn't stop the session now in its place, and once
+    /// the one asked about has gone, it stops nothing (Codex's batch 3 review, 4).
+    #[test]
+    fn stop_stops_the_session_it_asked_about() {
+        let (_dir, mut app) = project();
+        let root = app.workspace.root().to_path_buf();
+        for name in ["A", "B", "C", "D"] {
+            let script = format!("echo ready-{name}; sleep 30");
+            let argv = ["sh".to_string(), "-c".to_string(), script];
+            app.start_session(name, &argv, &[], &root);
+            shows(&mut app, &format!("ready-{name}"));
+        }
+        let names = |app: &App| -> Vec<String> {
+            app.dock.sessions.iter().map(|s| s.name.clone()).collect()
+        };
+        let stop = |app: &App| {
+            let asking = app.asking.as_ref().expect("it asks first");
+            (asking.buttons.iter())
+                .position(|(label, _)| *label == "Stop")
+                .expect("a Stop button")
+        };
+        // B is asked about; A, before it, ends before the answer.
+        app.close_session_tab(1);
+        let button = stop(&app);
+        app.dock.close(0);
+        assert_eq!(names(&app), ["B", "C", "D"]);
+        app.answer(button).unwrap();
+        assert_eq!(names(&app), ["C", "D"], "B stopped, and C kept");
+        // D is asked about and ends by itself before the answer: nothing else stops.
+        app.close_session_tab(1);
+        let button = stop(&app);
+        app.dock.close(1);
+        app.answer(button).unwrap();
+        assert_eq!(names(&app), ["C"], "nothing in D's place stopped");
     }
 
     #[test]

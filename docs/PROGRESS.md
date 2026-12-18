@@ -5204,3 +5204,9 @@ Each finding was shown by a test that failed first, then fixed.
 - Test: `saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs` edits a notebook's cell, then takes Close Tab → Save and Quit → Save, and parses what was written (red: Close Tab wrote the page).
 - Not changed: an IDE `saveDocument` from Claude Code still calls `Buffer::save` and has the same fault for a notebook. Next: 3.4, Stop by the session rather than its place.
 
+
+## 2026-12-18 · Stop stops the session it asked about (Codex's batch 3 review, 4)
+
+- A busy pane tab's Stop question carried the tab's place in the dock. If a tab before it ended while the question was up, Stop stopped the session that had moved into that place. This is in 0.38. The answer now carries the session's `local_id` and finds it when answered. If that session has gone, Stop does nothing.
+- Test: `stop_stops_the_session_it_asked_about` asks about B among A–D, ends A, then answers (red: C was stopped). It then asks about D, lets D end first, and answers: nothing else stops.
+- Next: 3.1, a frame answer to a question asked again before that window has seen it.
