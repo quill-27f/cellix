@@ -145,7 +145,7 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
-    for msg in golden_state() {
+    for msg in golden_state().into_iter().chain(golden_tree()) {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
             Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -186,8 +186,10 @@ fn golden_state() -> Vec<Either> {
             label: "main.rs".into(),
             path: "src/main.rs".into(),
             dirty: false,
+            ..Tab::default()
         }],
         active: Some(7),
+        ..Shell::default()
     };
     let head = Head {
         revision: 1,
@@ -296,9 +298,124 @@ fn golden_state() -> Vec<Either> {
     ]
 }
 
+/// The tree and a question on the state route (1.16): a folder watched and sent whole, a
+/// name that came, a question, its answer, its going, a command by id and a discard.
+fn golden_tree() -> Vec<Either> {
+    use cellix_wire::state::{
+        Act, Action, Button, Change, Delta, Entry, Folder, Lines, Question, Shell, TREE, Tab, Watch,
+    };
+    let file = |name: &str, status| Entry {
+        name: name.into(),
+        dir: false,
+        ignored: false,
+        status,
+        id: 0,
+    };
+    let question = Question {
+        id: 40,
+        title: "Save changes to main.rs?".into(),
+        detail: "Your changes will be lost if you don't save them.".into(),
+        buttons: vec![
+            Button {
+                label: "Save".into(),
+                destructive: false,
+            },
+            Button {
+                label: "Discard".into(),
+                destructive: true,
+            },
+        ],
+    };
+    let act = |serial, target, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target,
+            revision: 0,
+            action,
+        }))
+    };
+    vec![
+        Either::Client(ClientMsg::Watch(Watch {
+            id: TREE,
+            generation: 1,
+            ranges: vec![Lines::new(0, u32::MAX)],
+            need: vec![Lines::new(0, u32::MAX)],
+            resolution: 0,
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 3,
+            seq: 4,
+            through: 2,
+            changes: vec![
+                Change::Shell(Shell {
+                    revision: 5,
+                    tabs: vec![Tab {
+                        id: 7,
+                        label: "main.rs".into(),
+                        path: "src/main.rs".into(),
+                        dirty: true,
+                        remote: true,
+                        incomplete: true,
+                    }],
+                    active: None,
+                    root: "golden".into(),
+                    branch: Some("main".into()),
+                }),
+                Change::Folder(Folder {
+                    id: TREE,
+                    path: String::new(),
+                    revision: 1,
+                    entries: vec![
+                        Entry {
+                            name: "src".into(),
+                            dir: true,
+                            ignored: false,
+                            status: Some('M'),
+                            id: 30,
+                        },
+                        file("Cargo.toml", None),
+                    ],
+                }),
+            ],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 4,
+            seq: 5,
+            through: 2,
+            changes: vec![
+                Change::Entries {
+                    id: TREE,
+                    from: 1,
+                    to: 2,
+                    set: vec![file("README.md", Some('?'))],
+                    removed: vec!["Cargo.toml".into()],
+                },
+                Change::Question(question),
+            ],
+        })),
+        act(3, 40, Action::Answer(1)),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 5,
+            seq: 6,
+            through: 3,
+            changes: vec![Change::Gone(40)],
+        })),
+        act(
+            4,
+            cellix_wire::state::SHELL,
+            Action::Command("toggle_sidebar".into()),
+        ),
+        act(5, 7, Action::Discard),
+    ]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
-    for msg in golden_state() {
+    for msg in golden_state().into_iter().chain(golden_tree()) {
         match msg {
             Either::Client(msg) => {
                 let bytes = cellix_wire::encode(&msg).unwrap();
@@ -556,4 +673,85 @@ fn an_older_hello_never_opts_a_window_into_web_pages() {
     assert!(hello.caps.regions);
     assert!(!hello.caps.browser);
     assert!(!hello.caps.grid_history);
+}
+
+/// A tab and the shell as 1.13 had them.
+#[derive(Serialize, serde::Deserialize, Debug, PartialEq)]
+struct OldTab {
+    id: u64,
+    label: String,
+    path: String,
+    dirty: bool,
+}
+
+#[derive(Serialize, serde::Deserialize, Debug, PartialEq)]
+struct OldShell {
+    revision: u64,
+    tabs: Vec<OldTab>,
+    active: Option<u64>,
+}
+
+/// 1.16's facts on a tab and the shell are fields a 1.13 window passes over, and a 1.13
+/// server's shell reads on 1.16 with them at their defaults: neither side needs the other's
+/// version to read the shell.
+#[test]
+fn a_shell_reads_across_1_13_and_1_16_both_ways() {
+    use cellix_wire::state::{Shell, Tab};
+    let new = Shell {
+        revision: 2,
+        tabs: vec![Tab {
+            id: 7,
+            label: "main.rs".into(),
+            path: "src/main.rs".into(),
+            dirty: true,
+            remote: true,
+            incomplete: true,
+        }],
+        active: Some(7),
+        root: "golden".into(),
+        branch: Some("main".into()),
+    };
+    let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
+    assert_eq!(
+        old,
+        OldShell {
+            revision: 2,
+            tabs: vec![OldTab {
+                id: 7,
+                label: "main.rs".into(),
+                path: "src/main.rs".into(),
+                dirty: true,
+            }],
+            active: Some(7),
+        }
+    );
+    let back: Shell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&old).unwrap()).unwrap();
+    assert_eq!(
+        back,
+        Shell {
+            tabs: vec![Tab {
+                remote: false,
+                incomplete: false,
+                ..new.tabs[0].clone()
+            }],
+            root: String::new(),
+            branch: None,
+            ..new
+        }
+    );
+    // A 1.13 shell, as its golden file holds it, still encodes to the same bytes.
+    let plain = Shell {
+        root: String::new(),
+        branch: None,
+        tabs: vec![Tab {
+            remote: false,
+            incomplete: false,
+            ..back.tabs[0].clone()
+        }],
+        ..back
+    };
+    assert_eq!(
+        rmp_serde::to_vec_named(&plain).unwrap(),
+        rmp_serde::to_vec_named(&old).unwrap()
+    );
 }

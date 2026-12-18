@@ -9,8 +9,8 @@ impl App {
     /// The open documents, with the one in front of the current view as the hint.
     pub(crate) fn state_shell(&self) -> Shell {
         let root = self.workspace.root();
-        let tabs = (self.editors.iter())
-            .map(|editor| {
+        let tabs = (self.editors.iter().enumerate())
+            .map(|(index, editor)| {
                 let path = editor.buffer.path().map_or_else(
                     || editor.title(),
                     |path| {
@@ -25,6 +25,8 @@ impl App {
                     label: editor.title(),
                     path,
                     dirty: editor.buffer.is_dirty(),
+                    remote: self.tab_is_remote(index),
+                    incomplete: editor.buffer.incomplete(),
                 }
             })
             .collect();
@@ -32,6 +34,10 @@ impl App {
             revision: 0,
             tabs,
             active: self.editors.get(self.active()).map(|e| e.object),
+            root: (root.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            branch: self.branch.clone(),
         }
     }
 

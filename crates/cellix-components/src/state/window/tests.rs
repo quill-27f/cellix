@@ -34,6 +34,7 @@ fn tab(id: ObjectId, label: &str, dirty: bool) -> Tab {
         label: label.into(),
         path: label.into(),
         dirty,
+        ..Tab::default()
     }
 }
 
@@ -53,6 +54,7 @@ fn fixture(text: &str) -> Fixture {
                     revision: 1,
                     tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
                     active: Some(A),
+                    ..Shell::default()
                 }),
                 Object::Document {
                     id: A,
@@ -413,6 +415,7 @@ fn held_in(text: &str, parts: &[(u32, u32)]) -> Fixture {
                     revision: 2,
                     tabs: vec![tab(A, "a.txt", false)],
                     active: Some(A),
+                    ..Shell::default()
                 }),
                 Object::Document {
                     id: A,

@@ -30,6 +30,7 @@ mod profile;
 #[cfg(unix)]
 mod serve;
 mod state;
+mod state_tree;
 #[cfg(unix)]
 pub(crate) use serve::Preparing;
 #[cfg(unix)]
@@ -182,8 +183,9 @@ pub struct Core {
     /// Connections and clients, shared with whatever hands connections over, which counts
     /// one as it comes: the folder's route, which lives while any is attached.
     count: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-    /// Who made the edits state clients sent, to tell each its own.
-    origins: state::Origins,
+    /// What the server keeps for all state clients: who made the edits they sent, the tree's
+    /// folders and the workspace's question.
+    shared: state::Shared,
     /// Numbers for state connections, and the state epochs.
     links: u64,
     /// Grids drawn for clients: with only state clients attached, it stays where it was.
@@ -223,7 +225,7 @@ impl Core {
             returning: false,
             ended: None,
             count: None,
-            origins: state::Origins::default(),
+            shared: state::Shared::default(),
             links: 0,
             grid_draws: 0,
         }
@@ -332,6 +334,8 @@ impl Core {
             };
         }
         let mut changed = self.serve();
+        // What a look at the folders state clients watch found, as soon as it has.
+        changed |= self.shared.folders.poll(&self.app);
         if now >= self.tick_at {
             self.tick_at = now + TICK;
             let sizing = self.app.sizing_view();
@@ -342,6 +346,7 @@ impl Core {
                 self.app.keep_now();
             }
             changed |= self.behind || self.drawn_mark != Some(mark);
+            changed |= self.look_for_state(now);
         }
         if changed {
             self.behind = false;
@@ -518,8 +523,10 @@ impl Core {
         if state::offered(&hello) {
             self.links += 1;
             let mut new = state::Link::new(self.links, self.links);
+            new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
             let rows = hello.display.rows;
-            let first = self.app.with_view(view, |app| new.first(app, rows));
+            let shared = &mut self.shared;
+            let first = self.app.with_view(view, |app| new.first(app, shared, rows));
             if conn.send(&ServerMsg::StateStart(new.start())).is_err()
                 || conn.send(&ServerMsg::Snapshot(first)).is_err()
             {
@@ -734,13 +741,13 @@ impl Core {
                 let Core {
                     app,
                     clients,
-                    origins,
+                    shared,
                     ..
                 } = self;
                 let Some(link) = clients[index].state.as_mut() else {
                     return;
                 };
-                app.with_view(view, |app| link.act(app, origins, act));
+                app.with_view(view, |app| link.act(app, shared, act));
                 self.input_order += 1;
                 self.clients[index].last_input = self.input_order;
                 self.clients[index].echo = true;
@@ -755,6 +762,12 @@ impl Core {
                 return;
             }
             ClientMsg::Shutdown { keep_sessions } => {
+                // A test's hung server: it answers nothing more, and doesn't go.
+                if std::env::var_os("CELLIX_SERVER_HANG_FOR_TEST").is_some() {
+                    loop {
+                        std::thread::sleep(Duration::from_secs(3600));
+                    }
+                }
                 let reason = if keep_sessions {
                     ByeReason::Upgrading
                 } else {
@@ -1225,12 +1238,23 @@ impl Core {
         None
     }
 
+    /// Starts listing again the folders state clients watch, and looks at the workspace's
+    /// question. Says whether the question changed.
+    fn look_for_state(&mut self, now: Instant) -> bool {
+        let watched: std::collections::HashSet<_> = (self.clients.iter())
+            .filter_map(|c| c.state.as_ref())
+            .flat_map(|link| link.tree.watching())
+            .collect();
+        self.shared.folders.look(&self.app, &watched, now);
+        self.shared.asking.moved(&self.app)
+    }
+
     /// Sends a state client what changed in what it watches, as soon as it has room.
     fn state_for(&mut self, index: usize) {
         let Core {
             app,
             clients,
-            origins,
+            shared,
             ..
         } = self;
         let client = &mut clients[index];
@@ -1241,7 +1265,7 @@ impl Core {
         let Some(link) = client.state.as_mut() else {
             return;
         };
-        let (out, owed) = app.with_view(view, |app| link.due(app, origins));
+        let (out, owed) = app.with_view(view, |app| link.due(app, shared));
         client.stale = owed;
         for msg in &out {
             if !client.send(msg) {
@@ -1396,5 +1420,7 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
 pub(crate) mod state_harness;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod state_tree_tests;
 #[cfg(test)]
 mod tests;

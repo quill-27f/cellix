@@ -48,10 +48,15 @@ pub struct Server {
     pub uptime: Option<u64>,
 }
 
+/// How long `cellix server` gives each server to answer a look.
+#[cfg(unix)]
+const PROBE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The servers that answer on this machine.
 #[cfg(unix)]
 pub fn servers() -> Vec<Server> {
-    let found = crate::hold::desktop_sessions().unwrap_or_default();
+    // A server on a busy machine can take a moment to answer: a one-off list waits for it.
+    let found = crate::hold::sessions_answering(PROBE).unwrap_or_default();
     found
         .into_iter()
         .map(|(folder, runtime)| {
@@ -271,7 +276,7 @@ fn each(
 
 #[cfg(unix)]
 fn running_here(folder: &Path) -> Result<(), (u8, String)> {
-    match cellix_agent::route::running_runtime(folder) {
+    match cellix_agent::route::running_runtime_within(folder, PROBE) {
         Some(_) => Ok(()),
         None => Err((
             code::NOT_RUNNING,
@@ -286,7 +291,16 @@ fn running_here(folder: &Path) -> Result<(), (u8, String)> {
 fn restart(folder: &Path) -> Result<String, (u8, String)> {
     running_here(folder)?;
     let before = cellix_agent::route::server_facts(folder).map(|f| f.pid);
-    if !crate::server::step_down(folder) {
+    let stepped = crate::server::step_down(folder);
+    // One that's hung answers nothing and doesn't go: it's ended, as Force Quit ends an app.
+    // Its agents run in hosts of their own and go on; what it hadn't written is lost.
+    let mut ended = false;
+    if let Some(pid) = before
+        && !gone_within(pid, STEP_DOWN)
+    {
+        end(pid);
+        ended = true;
+    } else if !stepped {
         return Err((
             code::FAILED,
             format!("the server for {} didn't step down", folder.display()),
@@ -307,6 +321,12 @@ fn restart(folder: &Path) -> Result<String, (u8, String)> {
     let reached = crate::server::reach(folder, &hello, None).map_err(failed)?;
     drop(reached);
     let after = cellix_agent::route::server_facts(folder);
+    if ended {
+        return Ok(format!(
+            "Restarted {}: its server didn't answer, so it was ended; agents ran on",
+            folder.display()
+        ));
+    }
     Ok(match (after, before) {
         (Some(after), Some(before)) if after.pid != before => format!(
             "Restarted {} with Cellix {} (process {} was {before})",
@@ -316,6 +336,36 @@ fn restart(folder: &Path) -> Result<String, (u8, String)> {
         ),
         _ => format!("Restarted {}", folder.display()),
     })
+}
+
+/// How long a server has to go once asked to step down.
+#[cfg(unix)]
+const STEP_DOWN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether process `pid` is gone within `wait`.
+#[cfg(unix)]
+fn gone_within(pid: u32, wait: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + wait;
+    // SAFETY: kill with signal 0 only asks whether the process is there.
+    while unsafe { libc::kill(pid as i32, 0) } == 0 {
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
+}
+
+/// Ends a server that didn't go: asked first, then made to.
+#[cfg(unix)]
+fn end(pid: u32) {
+    // SAFETY: signals to the server's own process.
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    if !gone_within(pid, std::time::Duration::from_secs(5)) {
+        // SAFETY: as above.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        gone_within(pid, std::time::Duration::from_secs(5));
+    }
 }
 
 /// Ends the server and what runs in it, once confirmed where agents or jobs run.

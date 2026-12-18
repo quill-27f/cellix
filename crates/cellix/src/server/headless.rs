@@ -35,17 +35,36 @@ pub fn start_headless() -> io::Result<()> {
 
 /// The route counts a client before handing over its connection. The core releases
 /// that count when the client goes. Delay loading files and sessions until a client
-/// actually needs the workspace.
+/// actually needs the workspace. Once `gone` is set, the workspace's folder was deleted or
+/// moved away: it ends what's idle, and itself once nothing's kept (`App::end_idle_sessions`).
 pub fn run_headless(
     incoming: Receiver<Stream<ServerMsg, ClientMsg>>,
     count: Arc<AtomicUsize>,
     running: &AtomicBool,
     route_done: &AtomicBool,
+    gone: &AtomicBool,
     make: impl FnOnce() -> io::Result<Core>,
 ) -> io::Result<()> {
     let mut make = Some(make);
     let mut core: Option<Core> = None;
+    let mut kept_before: Vec<String> = Vec::new();
     loop {
+        if gone.load(Ordering::SeqCst) {
+            // Never made, it never saw its sessions say what they're doing: they're left to
+            // run, as a hang-up leaves them.
+            let Some(server) = &mut core else {
+                return Ok(());
+            };
+            let kept = server.app_mut().end_idle_sessions();
+            if kept.is_empty() {
+                server.shutdown(true, ByeReason::Shutdown);
+                return Ok(());
+            }
+            if kept != kept_before {
+                server.app_mut().note_kept(&kept);
+                kept_before = kept;
+            }
+        }
         if STOPPED.load(Ordering::Relaxed) || route_done.load(Ordering::SeqCst) {
             if let Some(core) = &mut core {
                 let reason = if !STOPPED.load(Ordering::Relaxed) && core.clients() > 0 {
@@ -181,6 +200,7 @@ mod tests {
         run_headless(
             rx,
             count.clone(),
+            &AtomicBool::new(false),
             &AtomicBool::new(false),
             &AtomicBool::new(false),
             || Ok(Core::new(crate::App::new(root.clone(), (80, 24)), None)),
