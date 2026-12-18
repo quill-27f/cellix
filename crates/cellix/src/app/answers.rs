@@ -104,40 +104,66 @@ impl App {
                 .is_some_and(|(at, (_, was))| revision(at) != was),
             _ => false,
         };
+        self.in_front(target, |app| {
+            if changed {
+                // Asked again about the files as they are now, under a new id.
+                match choice {
+                    Choice::Discard(leaving) => app.confirm_leaving(leaving),
+                    _ => {
+                        let confirm = app.asking.take().expect("asked above");
+                        app.put_question(confirm);
+                    }
+                }
+                if let Some(raised) = app.raised.as_mut() {
+                    raised.reasked = true;
+                }
+                Err("The files changed since this was asked: asked again".into())
+            } else {
+                app.asking = None;
+                app.raised = None;
+                app.choose(choice);
+                Ok(())
+            }
+        })
+    }
+
+    /// Runs `f` with editor `index` in this view's focused pane for that moment, as a window
+    /// that named a file acts on it there, then shows the panes as they were, each found again
+    /// by its file, since `f` may have opened or closed files. A file shown only for that
+    /// moment and closed by `f` takes no pane with it: the split around it stays, and only a
+    /// pane whose own file closed goes (Codex's batch 3 review, 7).
+    pub(super) fn in_front<R>(&mut self, index: Option<usize>, f: impl FnOnce(&mut App) -> R) -> R {
         let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
-        let was = (self.panes.get(focus).and_then(|i| self.editors.get(*i))).map(|e| e.object);
-        if let (Some(at), Some(slot)) = (target, self.panes.get_mut(focus)) {
+        let objects: Vec<Option<ObjectId>> = (self.panes.iter())
+            .map(|i| self.editors.get(*i).map(|e| e.object))
+            .collect();
+        let swapped = index.is_some_and(|at| self.panes.get(focus) != Some(&at));
+        if let (Some(at), Some(slot)) = (index, self.panes.get_mut(focus)) {
             *slot = at;
         }
-        let result = if changed {
-            // Asked again about the files as they are now, under a new id.
-            match choice {
-                Choice::Discard(leaving) => self.confirm_leaving(leaving),
-                _ => {
-                    let confirm = self.asking.take().expect("asked above");
-                    self.put_question(confirm);
-                }
-            }
-            if let Some(raised) = self.raised.as_mut() {
-                raised.reasked = true;
-            }
-            Err("The files changed since this was asked: asked again".into())
-        } else {
-            self.asking = None;
-            self.raised = None;
-            self.choose(choice);
-            Ok(())
+        let out = f(self);
+        let find = |app: &App, object: Option<ObjectId>| {
+            object.and_then(|o| app.editors.iter().position(|e| e.object == o))
         };
-        // The pane shows what it showed, found again by its file, since the choice may
-        // have closed one.
-        let back = was.and_then(|object| self.editors.iter().position(|e| e.object == object));
-        if let (Some(back), Some(slot)) = (back, self.panes.get_mut(focus)) {
+        if swapped && self.panes.len() < objects.len() {
+            let kept: Vec<usize> = objects.iter().filter_map(|o| find(self, *o)).collect();
+            if !kept.is_empty() {
+                let before = objects[..focus]
+                    .iter()
+                    .filter(|o| find(self, **o).is_some());
+                self.view.focus = before.count().min(kept.len() - 1);
+                self.panes = kept;
+            }
+        } else if let (Some(back), Some(slot)) = (
+            find(self, objects.get(focus).copied().flatten()),
+            self.panes.get_mut(focus),
+        ) {
             *slot = back;
         }
         let last = self.editors.len().saturating_sub(1);
         for pane in &mut self.panes {
             *pane = (*pane).min(last);
         }
-        result
+        out
     }
 }

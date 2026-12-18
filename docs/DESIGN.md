@@ -5418,7 +5418,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
   case of its name, never reused) to the document it acts on: the acting view's pane shows
   that document for that moment only, the command runs where the palette could run it, and
-  the pane goes back; one sent at a revision the document has moved past is refused, so a
+  the pane goes back (`App::in_front`, as for an answer: closing a document shown only for
+  that moment takes no pane with it, so a split keeps both its panes); one sent at a revision the document has moved past is refused, so a
   queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
   surface that sends it, tested. `Discard` closes a document without saving, after the
   window's own Save / Don't Save dialog, at the revision the window decided at and no

@@ -5223,3 +5223,9 @@ Each finding was shown by a test that failed first, then fixed.
 - Don't Save on Quit set a workspace-wide `discarded` flag, and nothing reset it. Every unsaved edit was then left out of what's kept for next time, including an edit the server took after the answer (a state link's queued Edit), and edits made after Keep Running and a reconnect. Now the answer records the unsaved files at the revisions it was answered at, the set the answer already checks. Only a file still at one of those revisions is left out. An edit since, in that file or another, is kept.
 - Test: `edits_after_quit_s_don_t_save_are_kept` answers Don't Save, then edits another file through the state route before finishing (red: nothing came back). It then does the same with a later edit in the file it asked about.
 - Not done: the server still takes edits on a link after its window answers Quit. They are now kept, not lost, so this is left for the departing-link work. Next: 3.7, closing a file behind a split.
+
+## 2026-12-18 · Closing a file behind a split keeps the split (Codex's batch 3 review, 7)
+
+- A window that names a file, by a state command or by answering its question, acts on it in the focused pane for that moment. Closing that file closed the pane it was shown in for the moment, and putting back what the pane showed then wrote it over the split's other pane. Both places now go through one `App::in_front`, which, when the file shown for the moment took a pane with it, puts back every pane whose own file is still open, in order, with the focus on the same one.
+- Test: `closing_a_file_behind_a_split_keeps_the_split` closes a clean file by command and an unsaved one by Don't Save from another window, and checks both panes' files (red: the clean close already left one pane).
+- Next: 3.8, folder polling without the quadratic search.

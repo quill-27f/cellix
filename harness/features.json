@@ -14432,5 +14432,12 @@
     "title": "Quit's Don't Save throws away only the unsaved edits it asked about, at their revisions: an edit made after the answer, in another file or the same one, is kept for next time",
     "test": "edits_after_quit_s_don_t_save_are_kept",
     "passes": true
+  },
+  {
+    "id": "split-kept-closing-behind",
+    "milestone": 17,
+    "title": "Closing a file that isn't in a pane, by another window's command or its Don't Save, closes that file alone: a split keeps both its panes and what each showed",
+    "test": "closing_a_file_behind_a_split_keeps_the_split",
+    "passes": true
   }
 ]
