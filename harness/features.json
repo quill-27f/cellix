@@ -14072,5 +14072,12 @@
     "title": "Desktop's agents list scrolls with the wheel and takes presses only on the rows it drew (Codex's review of batch 2, 13)",
     "test": "desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows",
     "passes": true
+  },
+  {
+    "id": "eval-rescore-own-model",
+    "milestone": 17,
+    "title": "The harness eval rescores each record from its own model's run, not Sonnet's (Codex's review of batch 3, 11)",
+    "test": "the_eval_rescores_each_run_from_its_own_folder",
+    "passes": true
   }
 ]

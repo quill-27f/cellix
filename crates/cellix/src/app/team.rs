@@ -1780,6 +1780,21 @@ mod tests {
         // A press on the bar under the list opens nothing.
         click(&mut app, (x, foot));
         assert!(app.peek.is_none(), "{:?} opened from the foot", app.peek);
+        // The branch on that bar, under the list's columns, takes its press: Switch Branch
+        // opens (Codex's review of batch 3, 9: the list took every press in its columns).
+        app.branch = Some("main".into());
+        let (at, _) = app.status_branch().unwrap();
+        assert!(
+            at + 1 < app.agents_rail(),
+            "the branch at {at} isn't under the list"
+        );
+        click(&mut app, (at + 1, foot));
+        assert!(
+            matches!(app.view.overlay, Overlay::Palette(_)),
+            "the branch didn't open Switch Branch: {}",
+            screen(&app).text()
+        );
+        app.view.overlay = Overlay::None;
         // The wheel brings the last helper up, and a press on it opens it.
         for _ in 0..2 {
             app.handle(Event::Mouse(MouseEvent {
