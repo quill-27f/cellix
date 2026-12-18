@@ -314,9 +314,9 @@ impl App {
                 handed.push_str(" The harness is paused: they go out once the person resumes it.");
             }
             handed.push_str(
-                " Each step that waits goes out as what it waits on is done. Don't do these steps \
-                 yourself: you're told as each one finishes, and `cellix agent read NAME` reads a \
-                 role's report.",
+                " Each step that waits goes out as what it waits on is done. The steps given out \
+                 are under way in other sessions, so doing one yourself would do it twice; you're \
+                 told as each one finishes, and `cellix agent read NAME` reads a role's report.",
             );
             let said = if started.len() > 1 {
                 fanout::together(&started)
@@ -617,7 +617,7 @@ impl App {
             let (finished, count) = (out.run.finished(), out.run.steps.len());
             let now = if finished {
                 format!(
-                    "All {count} steps of the plan are done. Check the work together, and have it reviewed before you call it done."
+                    "All {count} steps of the plan are done. Check the finished work against the plan's criteria once."
                 )
             } else {
                 format!("Now: {}.", out.run.status_by_name())

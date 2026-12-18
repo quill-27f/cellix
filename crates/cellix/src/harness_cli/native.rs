@@ -322,6 +322,133 @@ pub(super) fn command(args: &[&str]) -> io::Result<String> {
     Ok(serde_json::to_string_pretty(&value)?)
 }
 
+/// The option `name`'s value, taken out of `args`.
+fn take<'a>(args: &mut Vec<&'a str>, name: &str) -> io::Result<Option<&'a str>> {
+    let Some(at) = args.iter().position(|a| *a == name) else {
+        return Ok(None);
+    };
+    if at + 1 >= args.len() {
+        return Err(io::Error::other(format!("{name} needs a value")));
+    }
+    let value = args.remove(at + 1);
+    args.remove(at);
+    Ok(Some(value))
+}
+
+/// `cellix harness done N --summary TEXT [--artifact PATH]...`: reports work assigned to this
+/// session done, in one command, for the person to accept. Cellix takes it through the
+/// delivery steps the harness keeps (pull, acknowledge, finish), which an agent ran one by one
+/// until 17 December 2026 and still can.
+pub(super) fn done(args: &[&str]) -> io::Result<String> {
+    let mut args = args.to_vec();
+    let dir = take(&mut args, "--workspace")?;
+    let summary = take(&mut args, "--summary")?
+        .ok_or_else(|| io::Error::other("say what you did with --summary \"…\""))?;
+    let mut artifacts = Vec::new();
+    while let Some(path) = take(&mut args, "--artifact")? {
+        artifacts.push(path.into());
+    }
+    let [key] = args.as_slice() else {
+        return Err(io::Error::other(
+            "usage: cellix harness done N --summary \"what you did\" [--artifact PATH]...",
+        ));
+    };
+    let root = super::workspace_root(dir)?;
+    let log = cellix::harness_revisions::work_log(&root)?;
+    let item = cellix_review::todos::find(&log.items, key)
+        .ok_or_else(|| io::Error::other(format!("no to-do {key} in this workspace")))?;
+    let number = format!("#{}", item.number);
+    let inbox = scheduler::request(&root, &Request::Inbox)?;
+    let mine = (inbox["tasks"].as_array().into_iter().flatten())
+        .find(|t| t["task"] == item.id.as_str() && t["worker"] == true)
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "{number} isn't assigned to you in the harness, so there's nothing to report \
+                 done: tell the person in your reply"
+            ))
+        })?;
+    let attempt = mine["attempt"].as_u64().unwrap_or(1) as u32;
+    let steps: &[Action] = match mine["delivery"].as_str() {
+        Some("delegated") => &[Action::Pull, Action::Acknowledge, Action::Finish],
+        Some("offered") => &[Action::Acknowledge, Action::Finish],
+        Some("acknowledged") => &[Action::Finish],
+        Some("reported") => &[],
+        Some("bound") => {
+            return Err(io::Error::other(format!(
+                "{number} hasn't been handed to you yet: the lead hands it on"
+            )));
+        }
+        _ => {
+            return Err(io::Error::other(format!(
+                "{number} can't be reported now: {}",
+                mine["delivery"]
+            )));
+        }
+    };
+    let report = scheduler::WorkerReport {
+        summary: summary.into(),
+        artifacts,
+    };
+    for action in steps {
+        scheduler::request(
+            &root,
+            &Request::Deliver {
+                action: *action,
+                task: item.id.clone(),
+                attempt,
+                report: (*action == Action::Finish).then(|| report.clone()),
+            },
+        )?;
+    }
+    Ok(format!(
+        "{number} is reported done. The person sees it in Manage harness to accept."
+    ))
+}
+
+/// `cellix harness report "what's wrong" [--task N]`: tells the person what stops this agent,
+/// in Manage harness. Who reports is the name Cellix gave the session (`$CELLIX_NAME`).
+pub(super) fn report(args: &[&str]) -> io::Result<String> {
+    let mut args = args.to_vec();
+    let dir = take(&mut args, "--workspace")?;
+    let task = take(&mut args, "--task")?;
+    let text = args.join(" ");
+    let root = super::workspace_root(dir)?;
+    let by = std::env::var("CELLIX_NAME").unwrap_or_default();
+    cellix::harness_revisions::problems::report(&root, &by, task, &text)?;
+    Ok("Reported. The person sees it in Manage harness.".into())
+}
+
+/// `cellix harness pace [thorough|fast] [--limit MINUTES|none]`: what Manage harness's Pace
+/// and Time limit set, for SSH and scripts. With nothing to change, says what it is.
+pub(super) fn pace(args: &[&str]) -> io::Result<String> {
+    use cellix::harness_revisions::pace::{self, Mode};
+    let mut args = args.to_vec();
+    let root = super::workspace_root(take(&mut args, "--workspace")?)?;
+    let mut chosen = cellix::harness_revisions::History::read(&root)?.pace();
+    if let Some(limit) = take(&mut args, "--limit")? {
+        chosen.limit_minutes = match limit {
+            "none" => None,
+            minutes => Some(
+                minutes
+                    .parse()
+                    .map_err(|_| io::Error::other("give the limit in minutes, or none"))?,
+            ),
+        };
+    }
+    match args.as_slice() {
+        [] => {}
+        ["thorough"] => chosen.mode = Mode::Thorough,
+        ["fast"] => chosen.mode = Mode::Fast,
+        _ => {
+            return Err(io::Error::other(
+                "usage: cellix harness pace [thorough|fast] [--limit MINUTES|none]",
+            ));
+        }
+    }
+    pace::set(&root, chosen)?;
+    Ok(pace::words(chosen, None))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

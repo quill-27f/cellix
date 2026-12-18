@@ -112,6 +112,33 @@ class Queue(unittest.TestCase):
         self.assertTrue(why.startswith("waiting: load "), why)
         self.assertNotIn("beside", self.started())
 
+    def test_a_ticket_whose_pid_now_belongs_to_another_process_holds_nobody_up(self):
+        # Codex's batch 1 review, 13: a dead guard's pid reused by a live process kept its
+        # ticket at the head of the queue for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        with open(os.path.join(queue, f"0000000001.000000-{other.pid:07d}"), "w") as f:
+            f.write("a start time that isn't this process's\n")
+        self.start("heavy", 1, 0)
+        self.until_started("heavy", within=10)
+
+    def test_an_older_guards_empty_ticket_keeps_its_place_while_its_guard_runs(self):
+        # Codex's batch 2 review, 12: worktrees that haven't merged this write empty tickets,
+        # and dropping them as stale would leave their heavy runs waiting for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        open(os.path.join(queue, f"1-{older.pid:07d}"), "w").close()
+        self.start("heavy", 1, 0)
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
+
 
 if __name__ == "__main__":
     unittest.main()

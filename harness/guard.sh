@@ -93,8 +93,15 @@ queue=$state/queue
 mkdir -p "$queue"
 ticket=""
 if [ "$slots" -eq 1 ]; then
-  ticket=$queue/$(date +%s)-$(printf '%07d' $$)
-  : > "$ticket"
+  # Named by the moment it came, to the microsecond, so two in one second keep their order
+  # whatever their pids; it holds its guard's start time, so a pid reused by a later
+  # process can't keep a dead guard's place at the head of the queue.
+  # Written whole under a name the scan skips, then renamed into place, so no other guard
+  # ever reads it half made (Codex's batch 2 review, 12). LC_ALL keeps ps's date the same
+  # for every guard reading it.
+  ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$(printf '%07d' $$)
+  LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$"
+  mv -f "$queue/.new-$$" "$ticket"
 fi
 trap 'rm -f ${ticket:+"$ticket"}' EXIT
 # Prints the live tickets, oldest first, and drops those whose guard has gone.
@@ -102,7 +109,18 @@ tickets() {
   for t in "$queue"/*; do
     [ -e "$t" ] || continue
     p=${t##*-}; p=$((10#$p))
-    if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+    held=$(cat "$t" 2>/dev/null)
+    if [ -z "$held" ]; then
+      # An empty ticket is an older guard's (worktrees that haven't merged this): it holds
+      # its place while its pid runs.
+      if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+      continue
+    fi
+    if [ "$(LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
+      echo "$t"
+    else
+      rm -f "$t"
+    fi
   done | sort
 }
 # Whether a ticket other than this job's own waits.

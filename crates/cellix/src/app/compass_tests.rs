@@ -4607,7 +4607,24 @@ fn the_summary_keeps_itself_current_within_the_days_cap() {
     app.settings_page = None;
 
     // On: the evidence that moved while it was off starts the agent, once.
-    assert!(started_by_itself(&mut app, Duration::from_secs(30)));
+    let started = started_by_itself(&mut app, Duration::from_secs(30));
+    let root = app.workspace.root().to_path_buf();
+    assert!(
+        started,
+        "Compass never started the agent: a_day={} fresh={} current={:?} briefing={} catch_up={} \
+         project={:?} watch={:?} brief={} tracked={}",
+        app.compass.summaries_a_day,
+        app.compass.fresh,
+        app.compass.current_syntheses,
+        app.briefing.is_some(),
+        app.catch_up.is_some(),
+        app.compass
+            .project(&root)
+            .map(|p| p.brief_synthesis.is_some()),
+        app.compass.watch,
+        app.compass.briefs.contains_key(&root),
+        app.compass.tracked(&root).is_some(),
+    );
     let auto = || {
         let lines = model::load(dir.path());
         brief_synthesis::auto_requests_since(&lines, 0)

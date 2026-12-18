@@ -1321,7 +1321,11 @@ impl Remote {
 
     fn flush_wheel(&mut self) {
         if let Some((mouse, steps)) = self.wheel.take() {
-            let _ = self.conn.send(&ClientMsg::Input(mouse_out(mouse, steps)));
+            // A window drawn from data scrolls itself, as it takes every other input.
+            let Some(msg) = self.state_input(ClientMsg::Input(mouse_out(mouse, steps))) else {
+                return;
+            };
+            let _ = self.conn.send(&msg);
         }
     }
 
@@ -1378,8 +1382,17 @@ impl Remote {
             .state
             .get_mut()
             .get_or_insert_with(|| state::Client::new(size));
+        let snapshot = matches!(msg, ServerMsg::Snapshot(_));
+        let problems = state.problems.len();
         let out = state.take(msg);
         let unreadable = state.unreadable();
+        // The workspace is back once a snapshot of it is applied, as a frame says it is.
+        if snapshot
+            && state.problems.len() == problems
+            && matches!(self.notice, Some(Notice::Connecting | Notice::Starting))
+        {
+            self.notice = None;
+        }
         self.state_out(out);
         if unreadable {
             // Twice something it can't read: the frames still say everything.
@@ -1442,7 +1455,9 @@ impl Remote {
     /// A change to the workspace bar can take or give a row as a dialog opens.
     /// A click on the previous frame would land a row away on the server.
     pub(crate) fn frame_fits(&self) -> bool {
+        // A window drawn from data draws at any size: no frame comes for it.
         self.notice.is_some()
+            || self.drawing_state()
             || (self.seq != 0 && self.size() == (self.grid.width(), self.grid.height()))
     }
 
@@ -1560,7 +1575,10 @@ impl Remote {
             Some(state) if state.started() => {
                 // The person's own appearance and fonts, never the server's.
                 state.window.theme = self.theme;
-                state.draw(grid, self.measure.as_ref());
+                // The window draws at its own size, which leaves the workspace bar its row.
+                let mut drawn = Grid::new(1, 1, self.theme.activity);
+                state.draw(&mut drawn, self.measure.as_ref());
+                fit(&drawn, grid, self.theme.activity);
             }
             _ => self.draw_frame(grid),
         }
@@ -1598,28 +1616,7 @@ impl Remote {
     }
 
     fn draw_frame(&self, grid: &mut Grid) {
-        let (width, height) = (grid.width(), grid.height());
-        if (width, height) == (self.grid.width(), self.grid.height()) {
-            *grid = self.grid.clone();
-            return;
-        }
-        let mut parts = self.grid.to_parts();
-        let mut cells = Grid::new(width, height, self.theme.activity)
-            .to_parts()
-            .cells;
-        let from = usize::from(parts.width);
-        let wide = usize::from(width.min(parts.width));
-        for (y, row) in parts.cells.chunks(from.max(1)).enumerate() {
-            if y >= usize::from(height) {
-                break;
-            }
-            let at = y * usize::from(width);
-            cells[at..at + wide].clone_from_slice(&row[..wide]);
-        }
-        parts.width = width;
-        parts.height = height;
-        parts.cells = cells;
-        *grid = Grid::from_parts(parts);
+        fit(&self.grid, grid, self.theme.activity);
     }
 
     /// The notice over the workspace, drawn as the workspace's own dialogs are: its title,
@@ -2453,6 +2450,30 @@ fn state_offered() -> u16 {
     }
 }
 
+/// `drawn` in `grid`'s place at `grid`'s size, from its top left: what it lacks is `ground`.
+fn fit(drawn: &Grid, grid: &mut Grid, ground: Style) {
+    let (width, height) = (grid.width(), grid.height());
+    if (width, height) == (drawn.width(), drawn.height()) {
+        *grid = drawn.clone();
+        return;
+    }
+    let mut parts = drawn.to_parts();
+    let mut cells = Grid::new(width, height, ground).to_parts().cells;
+    let from = usize::from(parts.width);
+    let wide = usize::from(width.min(parts.width));
+    for (y, row) in parts.cells.chunks(from.max(1)).enumerate() {
+        if y >= usize::from(height) {
+            break;
+        }
+        let at = y * usize::from(width);
+        cells[at..at + wide].clone_from_slice(&row[..wide]);
+    }
+    parts.width = width;
+    parts.height = height;
+    parts.cells = cells;
+    *grid = Grid::from_parts(parts);
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test's windows on this thread offer state, as `CELLIX_STATE=on` would.
@@ -2710,12 +2731,12 @@ mod tests {
     /// A terminal window that offers state (#115) draws the workspace from its data: the file
     /// shows from the lines the server sent, a typed letter shows before the server answers
     /// and reaches the server's buffer, and the server draws no frame for this window.
-    #[test]
-    fn a_terminal_offering_state_draws_the_file_and_types_into_it() {
-        use crate::server::state_harness::{buffer_text, text_of};
+    /// A terminal window that offers state, on an in-process server with `notes.txt` open
+    /// holding `text`.
+    fn state_window(text: &str) -> (tempfile::TempDir, Rc<RefCell<crate::server::Core>>, Space) {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
-        std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(root.join("notes.txt"), text).unwrap();
         let mut app = App::new(root.clone(), (80, 20));
         app.open(&root.join("notes.txt")).unwrap();
         let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
@@ -2727,18 +2748,34 @@ mod tests {
         OFFER_STATE.with(|offer| offer.set(true));
         let remote = Remote::in_process(core.clone(), &display);
         OFFER_STATE.with(|offer| offer.set(false));
-        let mut space = Space::Remote(Box::new(remote.unwrap()));
-        let drawn = |space: &Space| {
-            let mut grid = Grid::new(80, 20, Style::default());
-            space.draw(&mut grid);
-            text_of(&grid)
-        };
+        (dir, core, Space::Remote(Box::new(remote.unwrap())))
+    }
+
+    fn drawn(space: &Space) -> String {
+        let mut grid = Grid::new(80, 20, Style::default());
+        space.draw(&mut grid);
+        crate::server::state_harness::text_of(&grid)
+    }
+
+    /// Polls until the window shows `words`.
+    fn until_drawn(space: &mut Space, words: &str) {
         let deadline = Instant::now() + std::time::Duration::from_secs(60);
-        while !drawn(&space).contains("two") {
-            assert!(Instant::now() < deadline, "{}", drawn(&space));
+        while !drawn(space).contains(words) {
+            assert!(Instant::now() < deadline, "no {words:?}: {}", drawn(space));
             space.poll();
         }
+    }
+
+    #[test]
+    fn a_terminal_offering_state_draws_the_file_and_types_into_it() {
+        use crate::server::state_harness::buffer_text;
+        let (_dir, core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
         assert_eq!(core.borrow().state_clients(), 1);
+        // What the terminal's own loop asks before it shows a whole frame (Codex's batch 1
+        // review, 1): a window drawn from data has no frame to wait for.
+        assert!(matches!(&space, Space::Remote(remote) if remote.frame_fits()));
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
 
         space.handle(Event::Key(KeyEvent::plain(Key::Char('X'))));
         assert!(drawn(&space).contains("Xone"), "{}", drawn(&space));
@@ -2753,6 +2790,30 @@ mod tests {
         space.poll();
         assert!(drawn(&space).contains("Xone"), "{}", drawn(&space));
         assert_eq!(core.borrow().grid_draws(), 0);
+    }
+
+    /// The wheel over a window drawn from data scrolls that window's pane, which then watches
+    /// the lines it shows, rather than going to the server's own view (Codex's batch 1
+    /// review, 5).
+    #[test]
+    fn the_wheel_scrolls_a_state_window_itself() {
+        let text: String = (1..=200).map(|n| format!("row {n}\n")).collect();
+        let (_dir, _core, mut space) = state_window(&text);
+        until_drawn(&mut space, "row 5");
+        let wheel = Event::Mouse(MouseEvent {
+            kind: MouseKind::ScrollDown,
+            x: 20,
+            y: 8,
+            fine_x: 20.5,
+            fine_y: 8.5,
+            mods: Default::default(),
+        });
+        // Twenty steps of three lines, as fast as a wheel turns, so they go as one batch.
+        for _ in 0..20 {
+            space.handle(wheel.clone());
+        }
+        space.poll();
+        until_drawn(&mut space, "row 70");
     }
 
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
@@ -2774,6 +2835,64 @@ mod tests {
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         assert!(!space.poll());
         (dir, server, space)
+    }
+
+    /// A snapshot holding something this window can't read is asked for again, and the
+    /// window stays on the state route if the repair reads; only a second unreadable one in
+    /// a row sends it back to frames (Codex's batch 1 review, 9).
+    #[test]
+    fn one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames() {
+        use wire::state::{Object, Shell, Snapshot, Start};
+        OFFER_STATE.with(|offer| offer.set(true));
+        let (_dir, mut server, mut space) = terminal_link();
+        OFFER_STATE.with(|offer| offer.set(false));
+        let snapshot = |seq, objects| {
+            ServerMsg::Snapshot(Snapshot {
+                epoch: 1,
+                seq,
+                objects,
+                through: 0,
+            })
+        };
+        let unknown = || vec![Object::Unknown(rmpv::Value::from("Fold"))];
+        let shell = || vec![Object::Shell(Shell::default())];
+        let said = |server: &mut wire::ServerConn| {
+            std::iter::from_fn(|| server.try_recv()).collect::<Vec<_>>()
+        };
+        let on_state = |space: &Space| match space {
+            Space::Remote(remote) => remote.state.borrow().is_some() && !remote.frames_only,
+            Space::Local(_) => false,
+        };
+        server
+            .send(&ServerMsg::StateStart(Start {
+                version: wire::state::VERSION,
+                epoch: 1,
+                kinds: vec!["Shell".into()],
+            }))
+            .unwrap();
+        server.send(&snapshot(1, unknown())).unwrap();
+        space.poll();
+        let back = said(&mut server);
+        assert!(
+            back.iter().any(|m| matches!(m, ClientMsg::Resync(_))),
+            "{back:?}"
+        );
+        assert!(on_state(&space), "one unreadable snapshot is repaired");
+
+        server.send(&snapshot(2, shell())).unwrap();
+        space.poll();
+        let back = said(&mut server);
+        assert!(
+            back.iter()
+                .any(|m| matches!(m, ClientMsg::Applied { seq: 2 })),
+            "{back:?}"
+        );
+        assert!(on_state(&space));
+
+        server.send(&snapshot(3, unknown())).unwrap();
+        server.send(&snapshot(4, unknown())).unwrap();
+        space.poll();
+        assert!(!on_state(&space), "two in a row go back to frames");
     }
 
     #[test]

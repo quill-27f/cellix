@@ -89,7 +89,7 @@ fn workspace(root: &Path) -> io::Result<Core> {
     let mut app = App::new(root.to_path_buf(), (80, 24));
     app.restore_state();
     let modes = (false, app.agents_may_start(), false);
-    let never = || Err(io::Error::other("the server holds the route itself"));
+    let never = || -> io::Result<()> { Err(io::Error::other("the server holds the route itself")) };
     let (server, _) = cellix_agent::attach(root, app.comments.clone(), modes, never)?;
     if let Some(words) = server.words() {
         app.attach_team(words);
@@ -197,7 +197,7 @@ pub fn launch(root: &Path) -> io::Result<()> {
 }
 
 /// `launch`, and what it started, to tell a server that's still starting from one that ended.
-fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
+pub(crate) fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
     let program = crate::hold::own_program()?;
     let (_, started) = crate::apart::start_watched(
         &program,

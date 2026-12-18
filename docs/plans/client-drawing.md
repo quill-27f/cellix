@@ -426,29 +426,38 @@ with its id from the same counter.
   (`Session::shown_rows`) and paints them with it, so the two can't drift. The grid can't yet
   show strike, the kind of underline, its colour or a link; they travel already and are drawn
   once the grid can.
-- **Head.** Size, title, bell, alternate screen, whether the program takes the mouse, cursor
-  place, shape and blink, how many history lines are held, and a history epoch. Clipboard
-  writes the program asks for (OSC 52) are asked of the window, as frames do.
-- **Changes.** `ProgramHead`, `Shift { by }` (the screen moved `by` rows into history),
-  `Rows` (the rows that differ from the window's copy after the shift), and `Pictures`
-  (placements; the pictures themselves go once each by content hash through the bitmap
-  ledger, with a size cap, dropped once off-screen and evicted). History comes only on a
-  watch of its lines. A program no window shows sends nothing. On being shown again, one
-  snapshot goes. The server keeps parsing every program's output and keeps telling when one
-  needs the person or has finished.
-- **Counting the shift.** alacritty doesn't count lines scrolled into history. While history
-  isn't full, its growth is the count. Once full, `display_offset` is held at 1 while output
-  is parsed, and alacritty raises it by each scroll. Either count is then checked against
-  content: the old screen's top rows must equal the new history's newest. If the check
-  fails, the history epoch goes up, and the window drops what history it held and asks
-  again. The screen rows are diffed against the window's shifted copy, so a wrong count
-  only costs bytes.
-- **Input, never predicted.** `Key`, `Text` (typed or pasted) and `Mouse` are encoded on the
+- **Head.** Size, title, bell count, alternate screen, whether the program takes the mouse,
+  cursor place, shape and blink, whether it has ended, and how its lines are numbered (below).
+  Clipboard writes the program asks for (OSC 52) are asked of the window, as frames do.
+- **Numbered lines.** The screen's top row is line `base`, the rows under it count on, and the
+  `history` lines above it count down to `base - history`. A line keeps its number as it
+  scrolls into history, so a window keeps every line it holds by number and nothing moves
+  when output scrolls: the head's new `base` says where the screen now starts, and only rows
+  whose content differs from the window's copy at that number are sent. When the numbering
+  can't be kept, the `epoch` goes up and the window drops all it held.
+- **Changes.** `Program` (the head, whole), `Lines` (numbered rows that changed, or that a watch
+  asked for), `Found`, `Copy` and `Pictures` (placements; the pictures themselves go once each
+  by content hash through the bitmap ledger, with a size cap, dropped once off-screen and
+  evicted). History comes only on a watch of its lines. A program no window shows sends
+  nothing. On being shown again, one snapshot goes. The server keeps parsing every program's
+  output and keeps telling when one needs the person or has finished.
+- **Counting, exactly.** alacritty doesn't count lines scrolled into history, but its history
+  grows by one for each, until it reaches its limit. While a window watches a program, the
+  main screen's limit is raised by `COUNT_ROOM` (1024) lines around every chunk of output, so
+  growth is the count; once half that room is used, the oldest lines go in one batch, which
+  keeps alacritty from reallocating on every chunk. Scrolling a region that doesn't start at
+  the top moves nothing into history and counts nothing, which the first plan's offset trick
+  (holding `display_offset` at 1) would have over-counted. A new epoch starts, with `base` at the
+  history's size, on a resize (lines reflow), a cleared history (`ESC [3J`, `ESC c`), a move to
+  or from the alternate screen, a chunk that fills the whole room, and before the numbers
+  near `u32::MAX / 2`. A server's link still compares by content the rows it sent that moved
+  into history, and sends again any that changed before they scrolled.
+- **Input, never predicted.** `Key`, `Paste`, `Mouse` and `Focus` are encoded on the
   server against the program's live modes: application cursor, bracketed paste, kitty
   keyboard flags and focus reports. `Resize` comes only from the view that sizes, as now.
 - **The window's own.** Selection, scrolled-back viewport, Find marks and copy. Copying
-  rows it doesn't hold, and Find across history, are queries answered on the server, so a
-  100,000-line history is never pulled.
+  rows it doesn't hold asks for them by number; Find across history is an action answered on
+  the server with where the words are, so a 100,000-line history is never pulled.
 - **Pace.** A fast program coalesces to the latest rows for each window. A slow reader gets
   the newest state, never a queue. A test with a slow reader reports bytes and the server's
   memory.

@@ -120,6 +120,8 @@ struct Cell<'a> {
     column: usize,
     text: String,
     style: &'a CellStyle,
+    /// Two columns wide: its right half is a cell of its own background.
+    wide: bool,
 }
 
 static BLANK: CellStyle = CellStyle {
@@ -149,6 +151,7 @@ fn cells(row: Option<&Row>, width: usize) -> Vec<Cell<'_>> {
                 column,
                 text,
                 style: &span.style,
+                wide: span.wide,
             });
             column += step;
         }
@@ -158,6 +161,7 @@ fn cells(row: Option<&Row>, width: usize) -> Vec<Cell<'_>> {
             column,
             text: " ".to_string(),
             style: &BLANK,
+            wide: false,
         });
         column += 1;
     }
@@ -194,13 +198,15 @@ pub fn draw_rows(
             let mut bg = colour(style.bg, theme, look.ground);
             // On restore an agent may repaint a whole prompt in its launch
             // palette. Reinterpret neutral panel runs at draw time, including
-            // their padding. Keep single-cell swatches and saturated fills.
+            // their padding. Keep single-cell swatches and saturated fills. A
+            // wide char is a run of two columns of its background by itself.
             let adapt = look.agent && !style.has(flags::HIDDEN | flags::INVERSE);
             let default_bg = style.bg == Colour::Default;
             let panel = adapt
                 && matches!(style.bg, Colour::Rgb(..) | Colour::Indexed(16..))
                 && stale_panel(bg, theme.is_light())
-                && ((i > 0 && cells[i - 1].style.bg == style.bg)
+                && (cell.wide
+                    || (i > 0 && cells[i - 1].style.bg == style.bg)
                     || cells.get(i + 1).is_some_and(|c| c.style.bg == style.bg)
                     || style.fg == Colour::Default);
             if panel {

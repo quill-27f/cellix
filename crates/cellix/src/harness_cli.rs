@@ -42,13 +42,16 @@ Unix approval records:
        cellix harness pin TODO REVISION_ID [--after TODO]...
        cellix harness preflight TODO_ID
        cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION [--depends ID]... [--requires ID]... [--capable ID]...
+       cellix harness done TODO --summary TEXT [--artifact PATH]... [--workspace DIR]
+       cellix harness report TEXT [--task TODO] [--workspace DIR]
+       cellix harness pace [thorough|fast] [--limit MINUTES|none]
        cellix harness native inbox [--workspace DIR]
        cellix harness native show TODO_ID
        cellix harness external authorize GRANT PARTICIPANT PROVIDER lead|worker|both [--capability ID]... [--worktree DIR]
        cellix harness external list
        cellix harness external revoke GRANT
        cellix harness assignment bind TODO_ID LEAD WORKER [OPTIONS]
-       cellix harness native delegate|pull|ack|finish TODO_ID ATTEMPT [--workspace DIR]
+       cellix harness native delegate|pull|ack|finish TODO_ID ATTEMPT [--workspace DIR]  (done does these)
        cellix harness native sync-todo TODO_ID ATTEMPT
        cellix harness native reconcile TODO_ID REASON
        cellix harness control
@@ -87,7 +90,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                     .map_err(|e| format!("{file} isn't a proposal Cellix accepts: {e}"))?;
                 let path = std::path::absolute(file).map_err(|e| e.to_string())?;
                 let root = workspace_root(None).map_err(|e| e.to_string())?;
-                let mut tried = cellix_agent::hook::workspaces(&root);
+                let mut tried = cellix_agent::hook::sockets(&root);
                 tried.dedup();
                 let line = format!("harness-setup {}", path.display());
                 let answer = tried
@@ -164,6 +167,12 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                     .map_err(|e| e.to_string())?;
                 serde_json::to_string_pretty(&messages).map_err(|e| e.to_string())
             }
+            #[cfg(unix)]
+            ["done", rest @ ..] => native::done(rest).map_err(|e| e.to_string()),
+            #[cfg(unix)]
+            ["report", rest @ ..] => native::report(rest).map_err(|e| e.to_string()),
+            #[cfg(unix)]
+            ["pace", rest @ ..] => native::pace(rest).map_err(|e| e.to_string()),
             #[cfg(unix)]
             ["native" | "assignment", rest @ ..] => {
                 native::command(rest).map_err(|e| e.to_string())

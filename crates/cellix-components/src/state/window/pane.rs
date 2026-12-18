@@ -227,7 +227,8 @@ impl Pane {
 
     pub fn select_all(&mut self, doc: &Doc) {
         let last = doc.head.lines.saturating_sub(1);
-        let end = doc.line(last).map_or(0, |t| t.chars().count());
+        // A last line not held yet ends where it ends, once it comes.
+        let end = doc.line(last).map_or(usize::MAX, |t| t.chars().count());
         if let Some(view) = self.view_mut() {
             view.anchor = Some((0, 0));
             view.caret = (last, end);
@@ -244,6 +245,13 @@ impl Pane {
     }
 
     /// The selection's bytes in `doc`, or the caret's.
+    /// The selection's ends, first first, if there is one.
+    pub fn selection(&self) -> Option<(Place, Place)> {
+        let view = self.view();
+        let anchor = view.anchor.filter(|a| *a != view.caret)?;
+        Some((anchor.min(view.caret), anchor.max(view.caret)))
+    }
+
     pub fn range(&self, doc: &Doc) -> Option<(u64, u64)> {
         let view = self.view();
         let caret = doc.byte_at(view.caret.0, view.caret.1)?;
