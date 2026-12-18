@@ -183,6 +183,12 @@ pub enum Request {
     Threads(Sender<String>),
     /// Wants the comments no agent has seen, as JSON, and marks them seen.
     TakeThreads(Sender<String>),
+    /// Wants what the agent called `name` is to be told of its pace on the harness's work it
+    /// holds: the person's choice and the time gone, now and then, or nothing.
+    Pace {
+        name: String,
+        reply: Sender<String>,
+    },
     /// Wants everything no agent has had yet, as JSON comments, and takes nothing: the
     /// review's comments on code and the comments on documents, which are threads.
     Waiting(Sender<String>),
@@ -433,6 +439,12 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
             Ok(waiting
                 .recv_timeout(ANSWER_TIME)
                 .unwrap_or_else(|_| "[]".to_string()))
+        }
+        (Some("pace"), Some(name)) => {
+            let (reply, told) = channel();
+            let name = name.trim().to_string();
+            ask(requests, Request::Pace { name, reply });
+            Ok(told.recv_timeout(ANSWER_TIME).unwrap_or_default())
         }
         (Some("take-threads"), None) => {
             let (reply, threads) = channel();

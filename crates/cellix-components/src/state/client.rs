@@ -1,0 +1,117 @@
+//! A client's side of the state route, the same in the terminal, Desktop and the tests: it
+//! takes the server's state messages into the replica, lets the window follow them, and says
+//! what goes back. The transport and the presenting of the grid are the caller's.
+
+use cellix_render::Grid;
+use cellix_wire::state::Resync;
+use cellix_wire::{ClientMsg, Input, ServerMsg};
+
+use super::{Out, Problem, Replica, Window};
+
+#[derive(Debug, Default)]
+pub struct Client {
+    pub replica: Replica,
+    pub window: Window,
+    /// What was wrong with batches that came, oldest first, for tests and logs.
+    pub problems: Vec<Problem>,
+}
+
+impl Client {
+    pub fn new(size: (u16, u16)) -> Self {
+        Self {
+            window: Window::new(size, 0),
+            ..Self::default()
+        }
+    }
+
+    /// The server has started the state route, so the window draws.
+    pub fn started(&self) -> bool {
+        self.replica.started()
+    }
+
+    /// The server spoke a state this side can't read, twice: the caller connects again on
+    /// frames.
+    pub fn unreadable(&self) -> bool {
+        self.replica.unreadable()
+    }
+
+    /// Whether a message is the state route's, for `take`.
+    pub fn wants(msg: &ServerMsg) -> bool {
+        matches!(
+            msg,
+            ServerMsg::StateStart(_)
+                | ServerMsg::Snapshot(_)
+                | ServerMsg::Delta(_)
+                | ServerMsg::Reply(_)
+        )
+    }
+
+    /// Takes one of the state route's messages and says what to send and copy. Any other
+    /// message is left to the caller, and taking one here does nothing.
+    pub fn take(&mut self, msg: ServerMsg) -> Vec<Out> {
+        let mut out = Vec::new();
+        match msg {
+            ServerMsg::StateStart(start) => {
+                self.replica = Replica::new(&start);
+                self.window = Window::new(self.window.size, start.epoch);
+            }
+            ServerMsg::Snapshot(snapshot) => {
+                let seq = snapshot.seq;
+                match self.replica.snapshot(snapshot) {
+                    Ok(applied) => {
+                        out = self.window.applied(&mut self.replica, &applied);
+                        out.push(Out::Send(ClientMsg::Applied { seq }));
+                    }
+                    // Another epoch's: the reconnect under way brings its own.
+                    Err(Problem::Epoch) => self.problems.push(Problem::Epoch),
+                    Err(problem) => {
+                        out.push(self.resync());
+                        self.problems.push(problem);
+                    }
+                }
+            }
+            ServerMsg::Delta(delta) => match self.replica.delta(delta) {
+                Ok(Some(applied)) => {
+                    let seq = applied.seq;
+                    out = self.window.applied(&mut self.replica, &applied);
+                    out.push(Out::Send(ClientMsg::Applied { seq }));
+                }
+                Ok(None) => {}
+                Err(Problem::Epoch) => self.problems.push(Problem::Epoch),
+                Err(problem) => {
+                    out.push(self.resync());
+                    self.problems.push(problem);
+                }
+            },
+            ServerMsg::Reply(reply) => self.window.reply(&reply),
+            _ => {}
+        }
+        out
+    }
+
+    /// Asks for everything again after the last batch that fitted.
+    fn resync(&self) -> Out {
+        Out::Send(ClientMsg::Resync(Resync {
+            last_good: self.replica.seq,
+            ids: Vec::new(),
+        }))
+    }
+
+    /// Takes the person's input.
+    pub fn input(&mut self, input: &Input) -> Vec<Out> {
+        self.window.input(&mut self.replica, input)
+    }
+
+    /// The window's new size, and the lines it now wants.
+    pub fn resize(&mut self, size: (u16, u16)) -> Vec<Out> {
+        if self.window.size == size {
+            return Vec::new();
+        }
+        self.window.size = size;
+        self.window.watch(&mut self.replica)
+    }
+
+    pub fn draw(&mut self, grid: &mut Grid) {
+        self.window.draw(&self.replica, grid);
+    }
+}

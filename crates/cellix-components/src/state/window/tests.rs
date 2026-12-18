@@ -5,6 +5,7 @@ use cellix_wire::state::{
 };
 
 use super::*;
+use cellix_render::{RegionKind, region};
 
 const A: ObjectId = 7;
 const B: ObjectId = 8;
@@ -33,6 +34,7 @@ fn tab(id: ObjectId, label: &str, dirty: bool) -> Tab {
         label: label.into(),
         path: label.into(),
         dirty,
+        ..Tab::default()
     }
 }
 
@@ -52,6 +54,7 @@ fn fixture(text: &str) -> Fixture {
                     revision: 1,
                     tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
                     active: Some(A),
+                    ..Shell::default()
                 }),
                 Object::Document {
                     id: A,
@@ -344,4 +347,156 @@ fn copy_gives_the_selected_text_and_save_is_an_action() {
     assert_eq!(f.copied, ["alpha\nbeta\n"]);
     f.key(Key::Char('s'), true);
     assert_eq!(f.acts().last().unwrap().action, Action::Save);
+}
+
+/// Two panes side by side, each on its own document: the window watches both, a press in a
+/// pane gives it the keyboard and its document the front tab, and a document no pane shows
+/// any more is let go.
+#[test]
+fn panes_side_by_side_watch_both_documents() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.sent.clear();
+    f.window.panes.push(Pane::showing(Some(B)));
+    let out = f.window.watch(&mut f.replica);
+    f.take(out);
+    f.draw();
+    let watches = |f: &Fixture| -> Vec<(ObjectId, bool)> {
+        (f.sent.iter())
+            .filter_map(|m| match m {
+                ClientMsg::Watch(w) => Some((w.id, w.ranges.is_empty())),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(watches(&f), [(B, false)], "B asked for, A still held");
+    let layout = f.window.layout();
+    assert_eq!(layout.panes.len(), 2);
+    assert_eq!(layout.panes[0].w + layout.panes[1].w, 40);
+    assert!(f.row(1).starts_with("  1  alpha"), "{}", f.row(1));
+    let right = layout.panes[1];
+    f.press(right.x + 6, right.y);
+    assert_eq!((f.window.focus, f.window.active()), (1, Some(B)));
+    let front: Vec<_> = (f.grid.regions().iter())
+        .filter(|r| matches!(r.kind, RegionKind::Tab { .. }) && r.state & region::SELECTED != 0)
+        .filter_map(|r| r.label.clone())
+        .collect();
+    assert_eq!(front, ["b.txt"]);
+    // The right pane shows A too: B is let go, A asked for no more than it holds.
+    f.sent.clear();
+    f.window.panes[1].doc = Some(A);
+    let out = f.window.watch(&mut f.replica);
+    f.take(out);
+    assert_eq!(watches(&f), [(B, true)]);
+}
+
+/// A window holding lines `parts` of `text` as document A, each part a chunk of its own.
+fn held_in(text: &str, parts: &[(u32, u32)]) -> Fixture {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let chunks = (parts.iter())
+        .map(|&(first, end)| {
+            let (from, to) = (starts[first as usize], starts[end as usize]);
+            Chunk {
+                first,
+                start: from as u64,
+                text: text[from..to].into(),
+            }
+        })
+        .collect();
+    let mut f = fixture("x\n");
+    let applied = f
+        .replica
+        .snapshot(Snapshot {
+            epoch: 2,
+            seq: 2,
+            objects: vec![
+                Object::Shell(Shell {
+                    revision: 2,
+                    tabs: vec![tab(A, "a.txt", false)],
+                    active: Some(A),
+                    ..Shell::default()
+                }),
+                Object::Document {
+                    id: A,
+                    head: head(text, 1),
+                    generation: 0,
+                    chunks,
+                },
+            ],
+            through: 0,
+        })
+        .unwrap();
+    f.seq = 2;
+    let out = f.window.applied(&mut f.replica, &applied);
+    f.take(out);
+    f.draw();
+    f.sent.clear();
+    f
+}
+
+/// Copy takes the selected text across the chunks it was sent in, and where lines of the
+/// selection aren't held yet it asks for them and copies once they come, never copying
+/// nothing in their place (Codex's batch 1 review, 11).
+#[test]
+fn copy_takes_text_across_chunks_and_waits_for_lines_not_held() {
+    // Held in two chunks with no gap, inside what the window watches: copied at once.
+    let short: String = (0..10).map(|n| format!("line {n}\n")).collect();
+    let mut f = held_in(&short, &[(0, 5), (5, 10)]);
+    f.key(Key::Char('a'), true);
+    f.key(Key::Char('c'), true);
+    assert_eq!(f.copied, [short.as_str()]);
+
+    // Lines 12 on aren't held: they're asked for, and the copy waits for them.
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let mut f = held_in(&text, &[(0, 5), (5, 12)]);
+    f.key(Key::Char('a'), true);
+    f.key(Key::Char('c'), true);
+    assert!(f.copied.is_empty(), "not all of it is here: {:?}", f.copied);
+    let watch = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("the missing lines asked for");
+    assert_eq!(watch.need, [Lines::new(12, 61)]);
+    let first_12: String = (0..12).map(|n| format!("line {n}\n")).collect();
+    f.batch(
+        0,
+        vec![Change::Chunk {
+            id: A,
+            generation: watch.generation,
+            revision: 1,
+            chunk: Chunk {
+                first: 12,
+                start: first_12.len() as u64,
+                text: text[first_12.len()..].into(),
+            },
+        }],
+    );
+    assert_eq!(f.copied, [text], "copied once all of it came");
+
+    // Both ends held and lines between them on their way: never an empty clipboard in their
+    // place, and the copy once they come.
+    let mut f = held_in(&short, &[(0, 4), (7, 10)]);
+    f.window.panes[0].place((1, 0), false);
+    f.window.panes[0].place((8, 2), true);
+    f.key(Key::Char('c'), true);
+    assert!(f.copied.is_empty(), "{:?}", f.copied);
+    let generation = f.replica.doc(A).unwrap().generation;
+    let at = |line: usize| short.match_indices('\n').nth(line - 1).unwrap().0 + 1;
+    f.batch(
+        0,
+        vec![Change::Chunk {
+            id: A,
+            generation,
+            revision: 1,
+            chunk: Chunk {
+                first: 4,
+                start: at(4) as u64,
+                text: short[at(4)..at(7)].into(),
+            },
+        }],
+    );
+    assert_eq!(f.copied, [&short[at(1)..at(8) + 2]]);
 }

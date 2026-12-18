@@ -1,0 +1,144 @@
+"""The guard hands the first slot to heavy runs in the order they came.
+
+On 2026-12-17 heavy runs (CELLIX_GUARD_SLOTS=1) waited over an hour: jobs allowed beside
+another retried as often and moved into the first slot the moment it freed.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard.sh")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "the guard's probes are macOS only")
+class Queue(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = self.dir.name
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        self.order = os.path.join(self.root, "order")
+        self.jobs = []
+
+    def tearDown(self):
+        for job in self.jobs:
+            if job.poll() is None:
+                job.kill()
+            job.wait()
+        self.dir.cleanup()
+
+    def start(self, name, slots, seconds, slot_load="1000"):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CELLIX_GUARD") and k != "CI"}
+        env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
+                   CELLIX_GUARD_SLOT_LOAD=slot_load)
+        job = subprocess.Popen(
+            ["bash", GUARD, "--label", name, "--",
+             "sh", "-c", f'echo {name} >> "$0"; sleep {seconds}', self.order],
+            cwd=self.root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.jobs.append(job)
+        return job
+
+    def started(self):
+        try:
+            with open(self.order) as f:
+                return f.read().split()
+        except FileNotFoundError:
+            return []
+
+    def until_started(self, name, within=30):
+        deadline = time.monotonic() + within
+        while name not in self.started():
+            self.assertLess(time.monotonic(), deadline, f"{name} never started: {self.started()}")
+            time.sleep(0.1)
+
+    def test_a_heavy_run_takes_the_first_slot_before_later_jobs_beside_another(self):
+        self.start("first", 2, 3)
+        self.until_started("first")
+        self.start("beside", 2, 40)
+        self.until_started("beside")
+        self.start("heavy", 1, 1)
+        lights = [f"light{i}" for i in range(4)]
+        for name in lights:
+            time.sleep(0.5)
+            self.start(name, 2, 1)
+        for name in ["heavy"] + lights:
+            self.until_started(name, within=60)
+        order = self.started()
+        for name in lights:
+            self.assertLess(order.index("heavy"), order.index(name), order)
+
+    def test_heavy_runs_start_in_the_order_they_came(self):
+        self.start("holder", 2, 3)
+        self.until_started("holder")
+        heavies = [f"heavy{i}" for i in range(4)]
+        for name in heavies:
+            self.start(name, 1, 0.5)
+            time.sleep(0.5)
+        for name in heavies:
+            self.until_started(name, within=60)
+        order = [n for n in self.started() if n in heavies]
+        self.assertEqual(order, heavies)
+
+    def test_a_ticket_left_by_a_dead_guard_holds_nobody_up(self):
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        dead = subprocess.Popen(["true"]); dead.wait()
+        open(os.path.join(queue, f"1-{dead.pid:07d}"), "w").close()
+        self.start("heavy", 1, 0)
+        self.until_started("heavy", within=10)
+        self.start("light", 2, 0)
+        self.until_started("light", within=10)
+
+    def test_a_waiting_job_says_why_in_the_shared_log(self):
+        # Every job sat 90 minutes on 19 GB of disk with the reason only in its own output.
+        self.start("holder", 2, 30)
+        self.until_started("holder")
+        self.start("beside", 2, 0, slot_load="0")
+        log = os.path.join(self.root, ".git", "cellix-guard", "guard.log")
+        deadline = time.monotonic() + 20
+        while True:
+            lines = open(log).read().splitlines() if os.path.exists(log) else []
+            waits = [l for l in lines if "\twaiting: " in l]
+            if waits:
+                break
+            self.assertLess(time.monotonic(), deadline, lines)
+            time.sleep(0.1)
+        self.assertEqual(len(waits), 1, waits)
+        when, label, tree, why = waits[0].split("\t")
+        self.assertEqual(label, "beside")
+        self.assertTrue(why.startswith("waiting: load "), why)
+        self.assertNotIn("beside", self.started())
+
+    def test_a_ticket_whose_pid_now_belongs_to_another_process_holds_nobody_up(self):
+        # Codex's batch 1 review, 13: a dead guard's pid reused by a live process kept its
+        # ticket at the head of the queue for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        with open(os.path.join(queue, f"0000000001.000000-{other.pid:07d}"), "w") as f:
+            f.write("a start time that isn't this process's\n")
+        self.start("heavy", 1, 0)
+        self.until_started("heavy", within=10)
+
+    def test_an_older_guards_empty_ticket_keeps_its_place_while_its_guard_runs(self):
+        # Codex's batch 2 review, 12: worktrees that haven't merged this write empty tickets,
+        # and dropping them as stale would leave their heavy runs waiting for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        open(os.path.join(queue, f"1-{older.pid:07d}"), "w").close()
+        self.start("heavy", 1, 0)
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,7 +80,27 @@ impl Workspace {
         out
     }
 
-    fn collect(&self, dir: &Path, depth: usize, ignored: bool, out: &mut Vec<Entry>) {
+    /// The names in one folder, as the tree lists them: folders first, then files, each by
+    /// name, marked ignored as the tree marks them. `ignored` says the folder is itself
+    /// ignored, or inside one. Nothing under it is listed.
+    pub fn children(&self, dir: &Path, ignored: bool) -> Vec<Entry> {
+        (self.listing(dir, ignored).into_iter())
+            .map(|(path, is_dir, ignored)| Entry {
+                name: path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                expanded: is_dir && self.expanded.contains(&path),
+                path,
+                depth: 0,
+                is_dir,
+                ignored,
+            })
+            .collect()
+    }
+
+    /// A folder's names as paths, whether each is a folder and whether it is ignored.
+    fn listing(&self, dir: &Path, ignored: bool) -> Vec<(PathBuf, bool, bool)> {
         // What a search would walk into here. Inside an ignored folder, nothing is.
         let kept: BTreeSet<PathBuf> = if ignored {
             BTreeSet::new()
@@ -110,9 +130,17 @@ impl Workspace {
             b.1.cmp(&a.1)
                 .then_with(|| a.0.file_name().cmp(&b.0.file_name()))
         });
-        for (path, is_dir) in children {
+        (children.into_iter())
+            .map(|(path, is_dir)| {
+                let ignored = !kept.contains(&path);
+                (path, is_dir, ignored)
+            })
+            .collect()
+    }
+
+    fn collect(&self, dir: &Path, depth: usize, ignored: bool, out: &mut Vec<Entry>) {
+        for (path, is_dir, ignored) in self.listing(dir, ignored) {
             let expanded = is_dir && self.expanded.contains(&path);
-            let ignored = !kept.contains(&path);
             out.push(Entry {
                 name: path
                     .file_name()

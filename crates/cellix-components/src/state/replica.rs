@@ -3,12 +3,14 @@
 //! batch it builds on, each object's revision and the bounds of what is held, and only
 //! then does it replace what the window draws from.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Head, Lines, Object, ObjectId, Shell, Snapshot, Start, Watch, break_ends,
-    ends_with_break, without_break,
+    Change, Chunk, Delta, Folder, Head, Lines, Object, ObjectId, Question, Shell, Snapshot, Start,
+    Watch, break_ends, ends_with_break, without_break,
 };
+
+mod folders;
 
 /// Why a batch wasn't applied, and what the window does about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,19 +154,31 @@ impl Doc {
         (self.head.bytes == 0 && at == 0).then_some((0, 0))
     }
 
-    /// The text of bytes `from..to`, if one held chunk has all of it.
-    pub fn text(&self, from: u64, to: u64) -> Option<&str> {
-        if from == to {
-            return Some("");
+    /// The text of bytes `from..to`, if the held chunks have all of it, however many it was
+    /// sent in.
+    pub fn text(&self, from: u64, to: u64) -> Option<String> {
+        if from >= to {
+            return Some(String::new());
         }
-        let held = self
-            .held
-            .iter()
-            .find(|h| h.chunk.start <= from && to <= h.chunk.end())?;
-        let start = held.chunk.start;
-        held.chunk
-            .text
-            .get((from - start) as usize..(to - start) as usize)
+        let mut text = String::new();
+        let mut at = from;
+        for held in &self.held {
+            let (start, end) = (held.chunk.start, held.chunk.end());
+            if end <= at || start > at {
+                continue;
+            }
+            let stop = to.min(end);
+            text.push_str(
+                held.chunk
+                    .text
+                    .get((at - start) as usize..(stop - start) as usize)?,
+            );
+            at = stop;
+            if at == to {
+                return Some(text);
+            }
+        }
+        None
     }
 
     /// The parts of `want` not held.
@@ -353,7 +367,7 @@ impl Doc {
     /// Applies an edit made here, counting the lines it leaves as the server would.
     pub fn splice_text(&mut self, at: u64, remove: u64, insert: &str) -> Result<(), String> {
         let removed = self.text(at, at + remove).ok_or("not held")?;
-        let lines = i64::from(self.head.lines) - break_ends(removed).count() as i64
+        let lines = i64::from(self.head.lines) - break_ends(&removed).count() as i64
             + break_ends(insert).count() as i64;
         self.splice(at, remove, lines.max(1) as u32, insert)
     }
@@ -370,12 +384,21 @@ pub struct Replica {
     pub kinds: Vec<String>,
     pub shell: Shell,
     docs: HashMap<ObjectId, Doc>,
+    /// The tree's folders this window opened and has been sent (1.16).
+    folders: HashMap<ObjectId, Folder>,
+    /// The folders watched: one sent after it was let go is passed over.
+    open_folders: HashSet<ObjectId>,
+    /// Folders watched since their last whole listing: changes from a watch before are
+    /// passed over until the server sends them whole again, as it does on a new watch.
+    awaiting: HashSet<ObjectId>,
+    /// The workspace's questions waiting for an answer, in the order asked (1.16).
+    pub questions: Vec<Question>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
-    /// Whether the last repair still held something unreadable: once more, and the window
-    /// goes back to frames.
-    unreadable: bool,
+    /// Snapshots in a row that held something unreadable: the first is asked for again, and
+    /// after a second the window goes back to frames.
+    unreadable: u8,
     started: bool,
 }
 
@@ -385,6 +408,10 @@ pub struct Applied {
     pub seq: u64,
     pub shell: bool,
     pub docs: Vec<ObjectId>,
+    /// Folders that came or changed (1.16).
+    pub folders: Vec<ObjectId>,
+    /// A question came, changed or went (1.16).
+    pub questions: bool,
     /// Chunks were let go, so their lines are to be asked for again.
     pub dropped: Vec<ObjectId>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
@@ -422,6 +449,40 @@ impl Replica {
 
     pub fn doc_mut(&mut self, id: ObjectId) -> Option<&mut Doc> {
         self.docs.get_mut(&id)
+    }
+
+    /// A folder of the tree, if it is open here and has been sent.
+    pub fn folder(&self, id: ObjectId) -> Option<&Folder> {
+        self.folders.get(&id)
+    }
+
+    /// Whether a folder is watched, sent or not.
+    pub fn folder_open(&self, id: ObjectId) -> bool {
+        self.open_folders.contains(&id)
+    }
+
+    /// A watch of a folder the window opened: the server sends it whole, then its changes.
+    pub fn watch_folder(&mut self, id: ObjectId) -> Watch {
+        self.open_folders.insert(id);
+        self.awaiting.insert(id);
+        let generation = self.generations.entry(id).or_default();
+        *generation += 1;
+        let all = vec![Lines::new(0, u32::MAX)];
+        Watch {
+            id,
+            generation: *generation,
+            ranges: all.clone(),
+            need: all,
+            resolution: 0,
+        }
+    }
+
+    /// Lets go of a folder the window closed, and of what it held of it.
+    pub fn unwatch_folder(&mut self, id: ObjectId) -> Watch {
+        self.open_folders.remove(&id);
+        self.awaiting.remove(&id);
+        self.folders.remove(&id);
+        self.unwatch(id)
     }
 
     /// Bytes of document text held, over every document.
@@ -483,6 +544,8 @@ impl Replica {
         }
         let mut shell = None;
         let mut docs = Vec::new();
+        let mut folders = Vec::new();
+        let mut questions = Vec::new();
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -501,12 +564,20 @@ impl Replica {
                     }
                     docs.push((id, doc));
                 }
+                Object::Folder(folder) => {
+                    folders::check(&folder).map_err(|why| Problem::Resync {
+                        ids: vec![folder.id],
+                        why,
+                    })?;
+                    folders.push(folder);
+                }
+                Object::Question(question) => questions.push(question),
                 Object::Unknown(_) => unknown = true,
             }
         }
         if unknown {
-            let again = self.unreadable;
-            self.unreadable = true;
+            let again = self.unreadable > 0;
+            self.unreadable = self.unreadable.saturating_add(1);
             return Err(Problem::Resync {
                 ids: Vec::new(),
                 why: if again {
@@ -516,7 +587,7 @@ impl Replica {
                 },
             });
         }
-        self.unreadable = false;
+        self.unreadable = 0;
         let mut applied = Applied {
             seq: snapshot.seq,
             ..Applied::default()
@@ -526,6 +597,25 @@ impl Replica {
             applied.shell = true;
             self.docs
                 .retain(|id, _| self.shell.tabs.iter().any(|t| t.id == *id));
+            // A whole snapshot carries every open question and every folder watched.
+            self.questions = std::mem::take(&mut questions);
+            applied.questions = true;
+            self.folders.clear();
+            // Each open folder waits for its whole listing again: those carried here have it.
+            self.awaiting.extend(self.open_folders.iter().copied());
+        }
+        if !questions.is_empty() {
+            for question in questions {
+                upsert(&mut self.questions, question);
+            }
+            applied.questions = true;
+        }
+        for folder in folders {
+            if self.open_folders.contains(&folder.id) {
+                self.awaiting.remove(&folder.id);
+                applied.folders.push(folder.id);
+                self.folders.insert(folder.id, folder);
+            }
         }
         for (id, doc) in docs {
             self.docs.insert(id, doc);
@@ -539,7 +629,7 @@ impl Replica {
     /// Whether the replica gave up on reading this server's state: the window goes back to
     /// frames.
     pub fn unreadable(&self) -> bool {
-        self.unreadable
+        self.unreadable >= 2
     }
 
     /// Applies a delta whole, or nothing of it.
@@ -558,6 +648,8 @@ impl Replica {
         }
         let mut shell = None;
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
+        let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
+        let mut questions: Option<Vec<Question>> = None;
         let mut gone = Vec::new();
         let mut applied = Applied {
             seq: delta.seq,
@@ -643,9 +735,62 @@ impl Replica {
                 }
                 Change::Gone(id) => {
                     work.remove(&id);
+                    folder_work.remove(&id);
+                    let asked = questions.get_or_insert_with(|| self.questions.clone());
+                    if asked.iter().any(|q| q.id == id) {
+                        asked.retain(|q| q.id != id);
+                        applied.questions = true;
+                    }
                     gone.push(id);
                 }
+                Change::Folder(folder) => {
+                    if !self.open_folders.contains(&folder.id) {
+                        // Let go of here since.
+                        continue;
+                    }
+                    folders::check(&folder).map_err(|why| bad(folder.id, &why))?;
+                    if !applied.folders.contains(&folder.id) {
+                        applied.folders.push(folder.id);
+                    }
+                    folder_work.insert(folder.id, folder);
+                }
+                Change::Entries {
+                    id,
+                    from,
+                    to,
+                    set,
+                    removed,
+                } => {
+                    // Let go of since, or opened again and waiting to be sent whole.
+                    let whole = folder_work.contains_key(&id);
+                    if !self.open_folders.contains(&id) || (self.awaiting.contains(&id) && !whole) {
+                        continue;
+                    }
+                    let folder = match folder_work.entry(id) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            let held = (self.folders.get(&id))
+                                .ok_or_else(|| bad(id, "changes to a folder never sent"))?;
+                            e.insert(held.clone())
+                        }
+                    };
+                    if folder.revision != from || to < from {
+                        return Err(bad(id, "changes to a folder at another revision"));
+                    }
+                    folders::entries(folder, set, &removed).map_err(|why| bad(id, &why))?;
+                    folder.revision = to;
+                    if !applied.folders.contains(&id) {
+                        applied.folders.push(id);
+                    }
+                }
+                Change::Question(question) => {
+                    let asked = questions.get_or_insert_with(|| self.questions.clone());
+                    upsert(asked, question);
+                    applied.questions = true;
+                }
                 Change::Unknown(_) => {
+                    // The snapshot asked for is the repair: unreadable too, and it gives up.
+                    self.unreadable = self.unreadable.max(1);
                     return Err(Problem::Resync {
                         ids: Vec::new(),
                         why: "a change this window can't read".into(),
@@ -660,13 +805,33 @@ impl Replica {
         for (id, doc) in work {
             self.docs.insert(id, doc);
         }
+        for id in folder_work.keys() {
+            self.awaiting.remove(id);
+        }
+        self.folders.extend(folder_work);
+        if let Some(questions) = questions {
+            self.questions = questions;
+        }
         for id in gone {
             self.docs.remove(&id);
             applied.docs.retain(|d| *d != id);
+            // Gone before its listing came as much as after: closed, never open and empty.
+            self.folders.remove(&id);
+            self.open_folders.remove(&id);
+            self.awaiting.remove(&id);
+            applied.folders.retain(|f| *f != id);
         }
         self.seq = delta.seq;
         self.through = self.through.max(delta.through);
         Ok(Some(applied))
+    }
+}
+
+/// Puts a question in, in place of the one of its identity or after the others.
+fn upsert(questions: &mut Vec<Question>, question: Question) {
+    match questions.iter_mut().find(|q| q.id == question.id) {
+        Some(held) => *held = question,
+        None => questions.push(question),
     }
 }
 

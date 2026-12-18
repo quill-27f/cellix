@@ -249,6 +249,34 @@ impl Tunnel {
         }
     }
 
+    /// Established routes as (remote port, local port).
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn forwards(&self) -> Vec<(u16, u16)> {
+        self.routes
+            .iter()
+            .map(|r| (r.target.port, r.port))
+            .collect()
+    }
+
+    /// Cancel every established route to this remote port, off the UI thread.
+    /// Returns whether one was removed.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn stop(&mut self, remote_port: u16) -> bool {
+        let (stopped, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.routes)
+            .into_iter()
+            .partition(|r| r.target.port == remote_port);
+        self.routes = kept;
+        let found = !stopped.is_empty();
+        if found {
+            std::thread::spawn(move || {
+                for route in stopped {
+                    route.cancel();
+                }
+            });
+        }
+        found
+    }
+
     pub fn ports(&self) -> String {
         let mut listeners = self
             .routes
@@ -400,6 +428,26 @@ pub(super) mod tests {
         for other in ["http://127.0.0.1:55002/", "https://example.test:55001/"] {
             assert_eq!(tunnel.original(other), other);
         }
+    }
+
+    #[test]
+    fn forwards_list_established_routes_and_stop_removes_one() {
+        let mut tunnel = Tunnel::default();
+        for (origin, port) in [
+            ("http://127.0.0.1:8080", 55301),
+            ("http://localhost:3000", 55302),
+        ] {
+            tunnel.routes.push(Route {
+                socket: PathBuf::new(),
+                target: Destination::local(&Url::parse(origin).unwrap()).unwrap(),
+                port,
+            });
+        }
+        assert_eq!(tunnel.forwards(), vec![(8080, 55301), (3000, 55302)]);
+        assert!(!tunnel.stop(9999));
+        assert!(tunnel.stop(8080));
+        assert_eq!(tunnel.forwards(), vec![(3000, 55302)]);
+        assert!(!tunnel.ports().contains("55301"));
     }
 
     #[test]

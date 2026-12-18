@@ -116,6 +116,33 @@ its median didn't: one set of 30, so it is to be repeated before it counts as a 
 over 5%. Over SSH every case now sits within about 30 ms of the added delay, where the
 development builds above were 200–240 ms over it.
 
+**The letter's p95 repeated, 17:35:31–17:41:18Z.** I ran two more alternating sets of 30
+letters per build per link, with the same binaries, local and at +100 ms. The other agents
+started no guard job for the whole run. At the start the one-minute load was 2.78 and
+syspolicyd 1.7%; at the end, 1.87 and 80%. Beside individual runs, syspolicyd ranged
+1.6–106%. Log: `target/115-baseline/repeat.log`.
+
+| Letter p95, 0.38.3 · candidate | Local | SSH +100 ms |
+|---|---:|---:|
+| First set (above) | 29.7 · 39.0 | 139.5 · 168.2 |
+| Repeat, set 1 | 37.3 · 36.8 | 135.2 · 155.4 |
+| Repeat, set 2 | 35.2 · 37.3 | 169.0 · 156.0 |
+| Repeat, both (60 each) | 35.2 · 36.8 | 153.9 · 155.4 |
+
+The medians stay together: 14.5 · 15.2 ms local and 128.9 · 129.2 ms at +100, with
+bytes the same in both builds. Within a set, either build can be the slower one, by up to
+the first set's gap. So the first set's rise was noise, and no regression is recorded. In
+both builds, the slow letters locally are mostly the same keys in each run of ten. That is
+structure in the trace, not in either build. For a notch over the 60, the p95 is 30.0 ·
+12.7 ms local and 131.4 · 142.2 ms at +100, which is also inside the spread between sets.
+
+A read-only review found nothing on the keystroke path between 0.38.3 and bcf2d57c that
+costs extra on some keys. The driver times up to the first decoded frame, so it doesn't
+cover the client's presenting. That leaves the server, where each changed step is
+constant-time per key. Step 3's own changes are not in bcf2d57c: the edit journal and the
+state branches in `draw_for`. Their frame-route cost is measured at step 4's landing
+against this table.
+
 ### Targets for the same trace
 
 - Locally and at both added RTTs, cached editor scroll and eligible key echo reach a
@@ -382,3 +409,57 @@ frames, so a state client in this step sees one file's tabs and text only.
   interest, disconnect and resync), and the same scripted actions on a frame
   client and a state client against two servers, comparing document text,
   what a press on a tab picked, copied text and the files on disk.
+
+## 8. Programs on the state route (step 4, wire 1.17)
+
+Agreed with the lead on 2026-12-17. A program in a terminal pane is an object like a document,
+with its id from the same counter.
+
+- **Rows as data.** A row is runs of cells of one look (`state::program::Span`): its text,
+  one char a cell, two columns each in a wide run, and marks that join the cell before them.
+  A look keeps the colours as the program named them (`Default`, `Dim`, one of the 256, or
+  RGB), so the window's own theme decides what they look like. It also keeps every attribute
+  a terminal draws: bold, dim, italic, five kinds of underline and their colour, strike,
+  inverse, hidden, and the OSC 8 link. Blank cells at a row's end aren't sent.
+- **One painter.** `cellix_components::terminal::draw_rows` paints rows into the grid for both
+  routes. The frame route now turns its emulator's screen into the same rows
+  (`Session::shown_rows`) and paints them with it, so the two can't drift. The grid can't yet
+  show strike, the kind of underline, its colour or a link; they travel already and are drawn
+  once the grid can.
+- **Head.** Size, title, bell count, alternate screen, whether the program takes the mouse,
+  cursor place, shape and blink, whether it has ended, and how its lines are numbered (below).
+  Clipboard writes the program asks for (OSC 52) are asked of the window, as frames do.
+- **Numbered lines.** The screen's top row is line `base`, the rows under it count on, and the
+  `history` lines above it count down to `base - history`. A line keeps its number as it
+  scrolls into history, so a window keeps every line it holds by number and nothing moves
+  when output scrolls: the head's new `base` says where the screen now starts, and only rows
+  whose content differs from the window's copy at that number are sent. When the numbering
+  can't be kept, the `epoch` goes up and the window drops all it held.
+- **Changes.** `Program` (the head, whole), `Lines` (numbered rows that changed, or that a watch
+  asked for), `Found`, `Copy` and `Pictures` (placements; the pictures themselves go once each
+  by content hash through the bitmap ledger, with a size cap, dropped once off-screen and
+  evicted). History comes only on a watch of its lines. A program no window shows sends
+  nothing. On being shown again, one snapshot goes. The server keeps parsing every program's
+  output and keeps telling when one needs the person or has finished.
+- **Counting, exactly.** alacritty doesn't count lines scrolled into history, but its history
+  grows by one for each, until it reaches its limit. While a window watches a program, the
+  main screen's limit is raised by `COUNT_ROOM` (1024) lines around every chunk of output, so
+  growth is the count; once half that room is used, the oldest lines go in one batch, which
+  keeps alacritty from reallocating on every chunk. Scrolling a region that doesn't start at
+  the top moves nothing into history and counts nothing, which the first plan's offset trick
+  (holding `display_offset` at 1) would have over-counted. A new epoch starts, with `base` at the
+  history's size, on a resize (lines reflow), a cleared history (`ESC [3J`, `ESC c`), a move to
+  or from the alternate screen, a chunk that fills the whole room, and before the numbers
+  near `u32::MAX / 2`. A server's link still compares by content the rows it sent that moved
+  into history, and sends again any that changed before they scrolled.
+- **Input, never predicted.** `Key`, `Paste`, `Mouse` and `Focus` are encoded on the
+  server against the program's live modes: application cursor, bracketed paste, kitty
+  keyboard flags and focus reports. `Resize` comes only from the view that sizes, as now.
+- **The window's own.** Selection, scrolled-back viewport, Find marks and copy. Copying
+  rows it doesn't hold asks for them by number; Find across history is an action answered on
+  the server with where the words are, so a 100,000-line history is never pulled.
+- **Pace.** A fast program coalesces to the latest rows for each window. A slow reader gets
+  the newest state, never a queue. A test with a slow reader reports bytes and the server's
+  memory.
+- **Tests.** A golden `wire-1.17.bin` and mixed versions. Both routes are compared over a
+  scripted full-screen session (as vim, less or htop draw), scrollback, resize and selection.

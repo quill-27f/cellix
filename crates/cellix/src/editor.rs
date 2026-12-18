@@ -30,7 +30,7 @@ use crate::rendered::{
 };
 use crate::rows::{CodeRow, Rows};
 use crate::snippets::Snippet;
-use crate::theme::Theme;
+use crate::theme::{KindColours, Theme};
 
 /// The most header lines sticky scroll keeps at the top, as VS Code's default.
 pub const STICKY_LINES: usize = 5;

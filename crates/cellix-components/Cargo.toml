@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 sha2 = "0.10"
 url = "2"
+cellix-core = { path = "../cellix-core", version = "0.38.3" }
 cellix-wire = { path = "../cellix-wire", version = "0.38.3" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

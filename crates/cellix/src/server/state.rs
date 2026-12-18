@@ -5,13 +5,28 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use std::time::Instant;
+
 use cellix_core::Buffer;
 use cellix_wire::state::{
     Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Reply, Shell,
     Snapshot, Start, VERSION, Watch,
 };
 
+use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
+
+/// The first minor whose clients read folders and questions.
+pub(super) const TREE_MINOR: u16 = 16;
+
+/// What the server keeps for every state client together: who made which edits, the tree's
+/// folders and the workspace's question.
+#[derive(Debug, Default)]
+pub(super) struct Shared {
+    pub origins: Origins,
+    pub folders: Folders,
+    pub asking: Asking,
+}
 
 /// Batches a state client may have unapplied, as frames.
 const IN_FLIGHT: u64 = 3;
@@ -55,6 +70,8 @@ pub(super) struct Link {
     replies: Vec<Reply>,
     /// A snapshot was asked for.
     resync: bool,
+    /// The tree's folders and the questions this client was told of (1.16).
+    pub tree: TreeLink,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -130,20 +147,25 @@ impl Link {
             watched: HashMap::new(),
             replies: Vec::new(),
             resync: false,
+            tree: TreeLink::default(),
         }
     }
 
     pub fn start(&self) -> Start {
+        let mut kinds = vec!["Shell".into(), "Document".into()];
+        if self.tree.on() {
+            kinds.extend(["Folder".into(), "Question".into()]);
+        }
         Start {
             version: VERSION,
             epoch: self.epoch,
-            kinds: vec!["Shell".into(), "Document".into()],
+            kinds,
         }
     }
 
     /// The first snapshot: the shell, and the document in front with a screen and more of
     /// its lines, so the window shows it without asking first.
-    pub fn first(&mut self, app: &App, rows: u16) -> Snapshot {
+    pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
         let shell = app.state_shell();
         if let Some(id) = shell.active
             && let Some(buffer) = app.state_buffer(id)
@@ -159,10 +181,10 @@ impl Link {
                 },
             );
         }
-        self.snapshot(app, shell)
+        self.snapshot(app, shared, shell)
     }
 
-    fn snapshot(&mut self, app: &App, mut shell: Shell) -> Snapshot {
+    fn snapshot(&mut self, app: &App, shared: &mut Shared, mut shell: Shell) -> Snapshot {
         self.shell_revision += 1;
         shell.revision = self.shell_revision;
         let mut objects = vec![Object::Shell(shell.clone())];
@@ -188,6 +210,12 @@ impl Link {
         for id in gone {
             self.watched.remove(&id);
         }
+        objects.extend((self.tree).objects(
+            app,
+            &mut shared.folders,
+            &mut shared.asking,
+            Instant::now(),
+        ));
         self.seq += 1;
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
@@ -202,6 +230,9 @@ impl Link {
     }
 
     pub fn watch(&mut self, watch: Watch) {
+        if self.tree.watch(&watch) {
+            return;
+        }
         if watch.ranges.is_empty() {
             self.watched.remove(&watch.id);
             return;
@@ -231,27 +262,35 @@ impl Link {
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
     /// the last batch. Replies go after the batch they follow. With too many batches
     /// unapplied nothing goes, and it says it's still owed.
-    pub fn due(&mut self, app: &App, origins: &Origins) -> (Vec<cellix_wire::ServerMsg>, bool) {
+    pub fn due(&mut self, app: &App, shared: &mut Shared) -> (Vec<cellix_wire::ServerMsg>, bool) {
         use cellix_wire::ServerMsg;
         let mut out = Vec::new();
         if self.resync {
             let shell = app.state_shell();
-            out.push(ServerMsg::Snapshot(self.snapshot(app, shell)));
+            out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
         } else if self.seq - self.acked >= IN_FLIGHT {
             return (out, true);
-        } else if let Some(delta) = self.delta(app, origins) {
+        } else if let Some(delta) = self.delta(app, shared) {
             out.push(ServerMsg::Delta(delta));
         }
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         (out, false)
     }
 
-    fn delta(&mut self, app: &App, origins: &Origins) -> Option<Delta> {
+    fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
+        let origins = &shared.origins;
         let mut changes = Vec::new();
         let mut shell = app.state_shell();
         shell.active = None;
-        let tabs_changed = self.shell.as_ref().is_none_or(|s| s.tabs != shell.tabs);
-        if tabs_changed {
+        // Anything the shell carries, the branch as much as the tabs.
+        let changed = (self.shell.as_ref()).is_none_or(|s| {
+            let was = Shell {
+                revision: shell.revision,
+                ..s.clone()
+            };
+            was != shell
+        });
+        if changed {
             self.shell_revision += 1;
             shell.revision = self.shell_revision;
             self.shell = Some(shell.clone());
@@ -315,6 +354,12 @@ impl Link {
         for id in gone {
             self.watched.remove(&id);
         }
+        changes.extend((self.tree).changes(
+            app,
+            &mut shared.folders,
+            &mut shared.asking,
+            Instant::now(),
+        ));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }
@@ -332,7 +377,8 @@ impl Link {
 
     /// Takes an action under this client's view. Edits are moved past others' edits made
     /// since the revision it was composed against.
-    pub fn act(&mut self, app: &mut App, origins: &mut Origins, act: Act) {
+    pub fn act(&mut self, app: &mut App, shared: &mut Shared, act: Act) {
+        let origins = &mut shared.origins;
         if act.epoch != self.epoch || act.serial <= self.through {
             return;
         }
@@ -358,6 +404,19 @@ impl Link {
             Action::Open(name) => app
                 .state_open(&name)
                 .map(|_| ())
+                .map_err(|why| (Outcome::Rejected, why)),
+            // 1.16's actions, from a window that reads 1.16's kinds alone.
+            Action::Command(_) | Action::Discard | Action::Answer(_) if !self.tree.on() => {
+                Err((Outcome::Rejected, "Not something this server does".into()))
+            }
+            Action::Command(command) => app
+                .state_command(id, &command)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Discard => app
+                .state_discard(id, act.revision)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Answer(index) => app
+                .state_answer(id, index)
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Unknown(_) => Err((Outcome::Rejected, "Not something this server does".into())),
         };

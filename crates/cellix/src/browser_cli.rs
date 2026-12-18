@@ -173,7 +173,7 @@ fn perform(args: &[&str]) -> Result<(), String> {
     );
     let root = super::workspace_root(None).map_err(|e| e.to_string())?;
     let mut response = None;
-    for workspace in cellix_agent::hook::workspaces(&root) {
+    for workspace in cellix_agent::hook::sockets(&root) {
         match cellix_agent::request(&workspace, &message) {
             Ok(reply) => {
                 response = Some(reply);

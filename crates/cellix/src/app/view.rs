@@ -915,6 +915,14 @@ impl App {
     pub(super) fn put_question(&mut self, confirm: Confirm) {
         self.view.overlay = Overlay::None;
         self.asking = Some(confirm);
+        // Each question asked is a new one, even in the same words as the last, with the
+        // window that asked it and the file in front of it then.
+        let target = (self.editors.get(self.active())).map(|e| (e.object, e.buffer.revision()));
+        self.raised = Some(state_surfaces::Raised {
+            id: crate::editor::next_object(),
+            view: self.views.current,
+            target,
+        });
     }
 
     /// The theme chosen for this window: its client's own, else the workspace's setting.

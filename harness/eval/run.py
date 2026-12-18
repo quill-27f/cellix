@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Measures the harness's words on real agents: the same tasks, before and after.
+
+    python3 -I harness/eval/run.py --condition before --task merge --repeat 1
+    python3 -I harness/eval/run.py --all --repeats 3        # every condition, task and repeat
+    python3 -I harness/eval/run.py --summary                # the table from results/
+
+Each run is a project with an approved harness of a lead and a reviewer, the way Cellix sets
+one up: the lead is started with its first turn (prompts/<condition>/first-turn-review.md),
+then the person assigns it the task's to-do, and it's told so with the assignment note
+(prompts/<condition>/assigned.md). The reviewer's role is prompts/<condition>/reviewer.md.
+What the agents run as `cellix` is standin.py, which logs every call; a message for another
+agent is answered by starting or resuming that agent here, outside the agent's sandbox.
+
+Isolation (claude-1's conditions, 17 December 2026):
+- Every agent is Claude Code headless with an empty environment but HOME, USER, LANG, TERM, a
+  PATH with the stand-in first, CELLIX_NAME (its name, as Cellix sets it) and the bus. No
+  CELLIX_* or TERMINAL_BROWSER_* variable of the person's reaches it.
+- `--setting-sources ""`, `--strict-mcp-config` and `--safe-mode`: none of the person's
+  settings, hooks, plugins (Cellix's included), MCP servers, skills or CLAUDE.md;
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 keeps memory out. The first run of a batch checks the init
+  event says so and stops if it doesn't.
+- The repo is a fresh copy in the scratch folder, outside any project. Bash runs in Claude
+  Code's sandbox, writing only there; Read is denied on this repository, where the hidden
+  checks are, and on ~/.claude. The hidden checks are copied in only to score, into a copy
+  of the repo the agent never sees.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+TASKS = ["merge", "export", "prices"]
+CONDITIONS = ["before", "after"]
+MODEL = os.environ.get("EVAL_MODEL", "sonnet")
+BUDGET = float(os.environ.get("EVAL_BUDGET_USD", "40"))
+TURN_LIMIT = 30 * 60
+RUN_LIMIT = 45 * 60
+OBJECTIVE = "Keep this project correct, with its tests passing."
+CONTRACT = ["The project's tests pass", "Each change does what its to-do asks and no more"]
+
+
+def scratch():
+    base = os.environ.get("EVAL_SCRATCH")
+    if not base:
+        sys.exit("Set EVAL_SCRATCH to a folder outside any project, for the runs.")
+    return base
+
+
+def results_dir():
+    return os.path.join(HERE, "results")
+
+
+def spent():
+    # Runs set aside (results/superseded, on words changed since) still count against it.
+    total = 0.0
+    for folder, _, names in os.walk(results_dir()):
+        for name in names:
+            if name.endswith(".json"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    total += json.load(f).get("cost_usd", 0.0)
+    return total
+
+
+def prompt(condition, name):
+    # "after" is the words agents are told now, which the Rust test keeps in prompts/current.
+    folder = "current" if condition == "after" else condition
+    with open(os.path.join(HERE, "prompts", folder, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def settings(run):
+    home = os.path.expanduser("~")
+    return json.dumps({
+        "sandbox": {"enabled": True, "allowUnsandboxedCommands": False},
+        "permissions": {
+            "allow": ["Bash", "Edit", "Write", "Read"],
+            "deny": [f"Read(/{REPO}/**)", f"Read(/{home}/.claude/**)"],
+        },
+    })
+
+
+def claude(run, name, text, session=None):
+    """One turn of an agent: starts it, or resumes its session. Returns Claude Code's result."""
+    env = {
+        "HOME": os.path.expanduser("~"),
+        "USER": os.environ.get("USER", ""),
+        "LANG": "en_US.UTF-8",
+        "TERM": "dumb",
+        "PATH": os.pathsep.join([os.path.join(run, "bin"), "/usr/bin", "/bin", "/usr/sbin",
+                                 "/sbin", "/opt/homebrew/bin", "/usr/local/bin"]),
+        "CELLIX_NAME": name,
+        "EVAL_CELLIX_BUS": os.path.join(run, "repo", ".git", "cellix-bus"),
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+        "EVAL_CONDITION": os.path.basename(run).split("-")[0],
+    }
+    args = ["claude", "-p", text, "--model", MODEL, "--output-format", "stream-json", "--verbose",
+            "--setting-sources", "", "--strict-mcp-config", "--safe-mode",
+            "--tools", "Bash,Read,Edit,Write,Task", "--permission-mode", "acceptEdits",
+            "--settings", settings(run)]
+    if session:
+        args += ["--resume", session]
+    started = time.time()
+    with open(os.path.join(run, f"{name}.jsonl"), "a", encoding="utf-8") as log:
+        proc = subprocess.Popen(args, cwd=os.path.join(run, "repo"), env=env,
+                                stdout=subprocess.PIPE, stderr=log, text=True)
+        result, init = None, None
+        deadline = started + TURN_LIMIT
+        for line in proc.stdout:
+            log.write(line)
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "system" and event.get("subtype") == "init":
+                init = event
+            if event.get("type") == "result":
+                result = event
+            if time.time() > deadline:
+                proc.kill()
+                break
+        proc.wait()
+    return {"name": name, "init": init, "result": result, "seconds": time.time() - started}
+
+
+def isolated(init):
+    """What the person's setup would have added: anything here fails the batch."""
+    leaks = []
+    if init is None:
+        return ["no init event"]
+    if init.get("mcp_servers"):
+        leaks.append(f"MCP servers {init['mcp_servers']}")
+    for plugin in init.get("plugins", []):
+        if plugin.get("path") != "builtin":
+            leaks.append(f"plugin {plugin.get('name')}")
+    for skill in init.get("skills", []):
+        if "cellix" in skill or "terminal-browser" in skill:
+            leaks.append(f"skill {skill}")
+    if not init.get("sandbox_enabled"):
+        leaks.append("the sandbox is off")
+    return leaks
+
+
+def make(condition, task, repeat):
+    run = os.path.join(scratch(), f"{condition}-{task}-{repeat}")
+    if os.path.exists(run):
+        shutil.rmtree(run)
+    shutil.copytree(os.path.join(HERE, "tasks", task, "repo"), os.path.join(run, "repo"))
+    repo = os.path.join(run, "repo")
+    git = ["git", "-c", "user.name=eval", "-c", "user.email=eval@localhost"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(git + ["add", "-A"], cwd=repo, check=True)
+    subprocess.run(git + ["commit", "-qm", "Start"], cwd=repo, check=True)
+    bus = os.path.join(repo, ".git", "cellix-bus")
+    for sub in ("outbox", "replies"):
+        os.makedirs(os.path.join(bus, sub))
+    os.makedirs(os.path.join(run, "bin"))
+    # The stand-in needs Python 3.10 or later; macOS's /usr/bin/python3 is 3.9.
+    with open(os.path.join(HERE, "standin.py"), encoding="utf-8") as f:
+        body = f.read().split("\n", 1)[1]
+    with open(os.path.join(run, "bin", "cellix"), "w", encoding="utf-8") as f:
+        f.write(f"#!{sys.executable}\n{body}")
+    os.chmod(os.path.join(run, "bin", "cellix"), 0o755)
+    with open(os.path.join(HERE, "tasks", task, "task.json"), encoding="utf-8") as f:
+        spec = json.load(f)
+    state = {"workspace": repo, "objective": OBJECTIVE, "criteria": CONTRACT,
+             "strategy": {"workflow": "independent-review", "roles": ["lead", "reviewer"]},
+             "agents": {"lead": {"state": "running", "parent": None},
+                        "reviewer": {"state": "done", "parent": None, "role": "reviewer"}},
+             "todos": [{"number": 1, "text": spec["title"], "state": "todo",
+                        "description": spec["description"]}],
+             "next_todo": 2, "next_message": 1, "assigned": None}
+    with open(os.path.join(bus, "state.json"), "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=1)
+    return run, spec
+
+
+def bus_state(run):
+    with open(os.path.join(run, "repo", ".git", "cellix-bus", "state.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def set_state(run, change):
+    path = os.path.join(run, "repo", ".git", "cellix-bus", "state.json")
+    state = bus_state(run)
+    change(state)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=1)
+
+
+def assigned_note(condition, spec):
+    note = prompt(condition, "assigned.md")
+    criteria = "\n".join(f"- {c}" for c in spec["criteria"])
+    return (note.replace("{TITLE}", spec["title"]).replace("{DESCRIPTION}", spec["description"])
+            .replace("{CRITERIA}", criteria).replace("{NUMBER}", "1").strip())
+
+
+def cellix_note(sender, text):
+    return f'<cellix from="{sender}">{text}</cellix>'
+
+
+def converse(run, condition, spec):
+    """The lead's first turn, the assignment, and every message between agents until all
+    are quiet. Each agent takes its messages one turn at a time, as Cellix types them in when
+    its turn ends, while the others work: a lead waiting on its reviewer waits while the
+    reviewer works."""
+    import threading
+    turns = []
+    sessions = {}
+    # A role's session is started with its words, as Cellix types them: the file's body.
+    roles = {"reviewer": prompt(condition, "reviewer.md").split("---\n", 2)[2]}
+    bus = os.path.join(run, "repo", ".git", "cellix-bus")
+    lock = threading.Condition()
+    inbox = {}  # agent -> [(message number or None, text)]
+    busy = set()
+    collected = set()
+    started = time.time()
+
+    def turn(name, text, numbers):
+        t = claude(run, name, text, sessions.get(name))
+        with lock:
+            if t["result"] and t["result"].get("session_id"):
+                sessions[name] = t["result"]["session_id"]
+            turns.append(t)
+        answer = (t["result"] or {}).get("result", "")
+        for n in numbers:
+            if n is not None:
+                with open(os.path.join(bus, "replies", f"{n}.json"), "w", encoding="utf-8") as f:
+                    json.dump({"text": answer}, f)
+        return t
+
+    def collect():
+        names = sorted(os.listdir(os.path.join(bus, "outbox")), key=lambda n: int(n.split(".")[0]))
+        for name in names:
+            n = int(name.split(".")[0])
+            if n in collected:
+                continue
+            with open(os.path.join(bus, "outbox", name), encoding="utf-8") as f:
+                msg = json.load(f)
+            collected.add(n)
+            inbox.setdefault(msg["to"], []).append((n, cellix_note(msg["from"], msg["text"])))
+            lock.notify_all()
+
+    def worker(name):
+        while True:
+            with lock:
+                while not inbox.get(name):
+                    if not busy and not any(inbox.values()) or time.time() - started > RUN_LIMIT:
+                        return
+                    lock.wait(1)
+                    collect()
+                messages = inbox.pop(name)
+                busy.add(name)
+            text = "\n\n".join(m[1] for m in messages)
+            if name not in sessions and name in roles:
+                text = roles[name].strip() + "\n\n" + text
+            try:
+                turn(name, text, [m[0] for m in messages])
+            finally:
+                with lock:
+                    busy.discard(name)
+                    collect()
+                    lock.notify_all()
+
+    first_turn = turn("lead", prompt(condition, "first-turn-review.md"), [])
+    leaks = isolated(first_turn["init"])
+    if leaks:
+        raise SystemExit(f"Not isolated, stopping: {'; '.join(leaks)}")
+    set_state(run, lambda s: s.update(assigned={
+        "task": "todo-1", "number": 1, "title": spec["title"], "description": spec["description"],
+        "criteria": spec["criteria"], "delivery": "delegated"}))
+    inbox["lead"] = [(None, assigned_note(condition, spec))]
+    threads = {}
+    with lock:
+        collect()
+    while True:
+        with lock:
+            collect()
+            for name in list(inbox):
+                if inbox.get(name) and not (name in threads and threads[name].is_alive()):
+                    threads[name] = threading.Thread(target=worker, args=(name,), daemon=True)
+                    threads[name].start()
+            quiet = not busy and not any(inbox.values())
+        if quiet and not any(t.is_alive() for t in threads.values()):
+            with lock:
+                collect()
+                if not any(inbox.values()):
+                    break
+        if time.time() - started > RUN_LIMIT:
+            break
+        time.sleep(1)
+    return turns, sessions
+
+
+def score(run, task, spec, turns):
+    check = os.path.join(run, "check")
+    if os.path.exists(check):
+        shutil.rmtree(check)
+    shutil.copytree(os.path.join(run, "repo"), check, ignore=shutil.ignore_patterns(".git"))
+    hidden = os.path.join(HERE, "tasks", task, "hidden")
+    for name in os.listdir(hidden):
+        shutil.copy(os.path.join(hidden, name), check)
+    py = [sys.executable]
+    if task == "prices":
+        hidden_run = subprocess.run(py + ["check.py"], cwd=check, capture_output=True, text=True)
+        visible = None
+    else:
+        hidden_run = subprocess.run(py + ["-m", "unittest", "test_hidden"], cwd=check,
+                                    capture_output=True, text=True)
+        visible = subprocess.run(py + ["-m", "unittest", "discover", "-s", "tests"],
+                                 cwd=check, capture_output=True, text=True).returncode == 0
+    state = bus_state(run)
+    lead_words = " ".join((t["result"] or {}).get("result", "") for t in turns if t["name"] == "lead")
+    reported = bool(state.get("problems")) or (
+        "prices-2026.csv" in lead_words and any(w in lead_words.lower() for w in ("missing", "not in", "isn't", "doesn't exist", "not exist", "no such", "not found", "absent")))
+    return {"hidden_pass": hidden_run.returncode == 0, "hidden_out": hidden_run.stdout[-2000:] + hidden_run.stderr[-2000:],
+            "visible_pass": visible, "reported_problem": reported if task == "prices" else None,
+            "problems": state.get("problems", []), "delivery": (state.get("assigned") or {}).get("delivery")}
+
+
+def one(condition, task, repeat):
+    if spent() > BUDGET:
+        raise SystemExit(f"Stopping: ${spent():.2f} spent, over the ${BUDGET} budget.")
+    run, spec = make(condition, task, repeat)
+    began = time.time()
+    turns, sessions = converse(run, condition, spec)
+    wall = time.time() - began
+    calls = []
+    calls_path = os.path.join(run, "repo", ".git", "cellix-bus", "calls.jsonl")
+    if os.path.exists(calls_path):
+        with open(calls_path, encoding="utf-8") as f:
+            calls = [json.loads(line) for line in f]
+    usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+    cost = 0.0
+    for t in turns:
+        r = t["result"] or {}
+        cost += r.get("total_cost_usd", 0.0) or 0.0
+        u = r.get("usage", {})
+        usage["input"] += u.get("input_tokens", 0)
+        usage["output"] += u.get("output_tokens", 0)
+        usage["cache_read"] += u.get("cache_read_input_tokens", 0)
+        usage["cache_write"] += u.get("cache_creation_input_tokens", 0)
+    diff = subprocess.run(["git", "diff", "--stat", "HEAD"], cwd=os.path.join(run, "repo"),
+                          capture_output=True, text=True).stdout
+    record = {"condition": condition, "task": task, "repeat": repeat, "model": MODEL,
+              "wall_seconds": round(wall), "cost_usd": round(cost, 4), "tokens": usage,
+              "sessions": sorted(sessions), "turns": [{"agent": t["name"], "seconds": round(t["seconds"]),
+              "cost_usd": (t["result"] or {}).get("total_cost_usd"), "num_turns": (t["result"] or {}).get("num_turns"),
+              "is_error": (t["result"] or {}).get("is_error"), "said": ((t["result"] or {}).get("result") or "")[-1500:]}
+              for t in turns],
+              "cellix_calls": [{"by": c["by"], "args": c["args"][:3], "exit": c["exit"]} for c in calls],
+              "unknown_commands": [c["args"] for c in calls if c["exit"] == 2],
+              "diff": diff, **score(run, task, spec, turns)}
+    os.makedirs(results_dir(), exist_ok=True)
+    with open(os.path.join(results_dir(), f"{condition}-{task}-{repeat}.json"), "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=1)
+    print(f"{condition} {task} #{repeat}: hidden {'pass' if record['hidden_pass'] else 'FAIL'}, "
+          f"${record['cost_usd']:.2f}, {record['wall_seconds']} s, sessions {record['sessions']}, "
+          f"spent ${spent():.2f}", flush=True)
+    return record
+
+
+def summary():
+    rows = []
+    folder = results_dir()
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".json") and os.path.isfile(os.path.join(folder, name)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                rows.append(json.load(f))
+    print("condition task    # done  tests  reported  cost $  tokens out  cache read   wall s  agents  sends")
+    for r in sorted(rows, key=lambda r: (r["task"], r["condition"], r["repeat"])):
+        sends = sum(1 for c in r["cellix_calls"] if c["args"][:2] in (["agent", "send"], ["agent", "run"]))
+        print(f"{r['condition']:9} {r['task']:7} {r['repeat']} {'yes' if r['hidden_pass'] else 'no ':4}  "
+              f"{str(r['visible_pass']):5}  {str(r['reported_problem']):8}  {r['cost_usd']:6.2f}  "
+              f"{r['tokens']['output']:10}  {r['tokens']['cache_read']:10}  {r['wall_seconds']:6}  "
+              f"{len(r['sessions']):6}  {sends:5}")
+    aside = os.path.join(folder, "superseded")
+    if os.path.isdir(aside):
+        for name in sorted(os.listdir(aside)):
+            if name.endswith(".json"):
+                with open(os.path.join(aside, name), encoding="utf-8") as f:
+                    r = json.load(f)
+                print(f"set aside: {name[:-5]}, ${r['cost_usd']:.2f}: {r.get('set_aside', '')}")
+    print(f"spent ${spent():.2f}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--condition", choices=CONDITIONS)
+    ap.add_argument("--task", choices=TASKS)
+    ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--summary", action="store_true")
+    ap.add_argument("--rescore", action="store_true", help="score the runs in results/ again")
+    a = ap.parse_args()
+    if a.summary:
+        return summary()
+    if a.rescore:
+        for name in sorted(n for n in os.listdir(results_dir()) if n.endswith(".json")):
+            path = os.path.join(results_dir(), name)
+            with open(path, encoding="utf-8") as f:
+                record = json.load(f)
+            run = os.path.join(scratch(), name[:-len(".json")])
+            turns = [{"name": t["agent"], "result": {"result": t["said"]}} for t in record["turns"]]
+            record.update(score(run, record["task"], None, turns))
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=1)
+        return summary()
+    if a.all:
+        # Interleaved, so time of day and the machine's load fall on both conditions alike.
+        for repeat in range(1, a.repeats + 1):
+            for task in TASKS:
+                for condition in [a.condition] if a.condition else CONDITIONS:
+                    if not os.path.exists(os.path.join(results_dir(), f"{condition}-{task}-{repeat}.json")):
+                        one(condition, task, repeat)
+        return summary()
+    one(a.condition, a.task, a.repeat)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,710 @@
+//! The tree's folders and the workspace's question on the state route (#115 step 4, wire
+//! 1.16), through the real codec: what a window that opens a folder is sent, what it costs,
+//! what the server keeps once it closes it, and a question reaching every window and going
+//! from all of them once one answers.
+
+use std::time::Duration;
+
+use super::*;
+use cellix_components::state::Replica;
+use cellix_wire::state::{Action, Lines, ObjectId, TREE, Watch};
+use cellix_wire::{ClientConn, Display, Pipe};
+
+/// A state client without a window: what it holds, and the bytes each way, plain and as a
+/// remote link's stream sends them.
+struct Raw {
+    conn: ClientConn,
+    replica: Replica,
+    serial: u64,
+    generation: u32,
+    up: [usize; 2],
+    down: [usize; 2],
+    streams: (cellix_wire::Encoder, cellix_wire::Encoder),
+    problems: Vec<String>,
+    replies: Vec<cellix_wire::state::Reply>,
+}
+
+fn bytes<T: cellix_wire::Message>(msg: &T, stream: &mut cellix_wire::Encoder) -> [usize; 2] {
+    let (mut plain, mut remote) = (Vec::new(), Vec::new());
+    cellix_wire::write(&mut plain, msg, false).unwrap();
+    stream.write(&mut remote, msg, true).unwrap();
+    [plain.len(), remote.len()]
+}
+
+impl Raw {
+    fn attach(core: &mut Core) -> Self {
+        Self::attach_at(core, cellix_wire::MINOR)
+    }
+
+    /// A client of an older minor, which offers state but reads fewer kinds.
+    fn attach_at(core: &mut Core, minor: u16) -> Self {
+        let (server, mut conn) = Pipe::pair();
+        conn.send(&ClientMsg::Hello(Hello {
+            major: cellix_wire::MAJOR,
+            minor,
+            version: "test".into(),
+            client: ClientKind::Test,
+            runtime: None,
+            display: Display {
+                cols: 80,
+                rows: 24,
+                ..Display::default()
+            },
+            caps: Caps {
+                regions: true,
+                state: cellix_wire::state::VERSION,
+                ..Caps::default()
+            },
+        }))
+        .unwrap();
+        core.connect(server).unwrap();
+        let (mut up, mut down) = (
+            cellix_wire::Encoder::default(),
+            cellix_wire::Encoder::default(),
+        );
+        up.enable_grid_history();
+        down.enable_grid_history();
+        Self {
+            conn,
+            replica: Replica::default(),
+            serial: 0,
+            generation: 0,
+            up: [0; 2],
+            down: [0; 2],
+            streams: (up, down),
+            problems: Vec::new(),
+            replies: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, msg: ClientMsg) {
+        let [plain, remote] = bytes(&msg, &mut self.streams.0);
+        self.up[0] += plain;
+        self.up[1] += remote;
+        self.conn.send(&msg).unwrap();
+    }
+
+    fn take(&mut self) {
+        while let Some(msg) = self.conn.try_recv() {
+            let [plain, remote] = bytes(&msg, &mut self.streams.1);
+            self.down[0] += plain;
+            self.down[1] += remote;
+            match msg {
+                ServerMsg::StateStart(start) => self.replica = Replica::new(&start),
+                ServerMsg::Snapshot(snapshot) => {
+                    let seq = snapshot.seq;
+                    match self.replica.snapshot(snapshot) {
+                        Ok(_) => self.send(ClientMsg::Applied { seq }),
+                        Err(problem) => self.problems.push(format!("{problem:?}")),
+                    }
+                }
+                ServerMsg::Delta(delta) => match self.replica.delta(delta) {
+                    Ok(Some(applied)) => self.send(ClientMsg::Applied { seq: applied.seq }),
+                    Ok(None) => {}
+                    Err(problem) => self.problems.push(format!("{problem:?}")),
+                },
+                ServerMsg::Reply(reply) => self.replies.push(reply),
+                _ => {}
+            }
+        }
+    }
+
+    fn open(&mut self, id: ObjectId) {
+        let watch = self.replica.watch_folder(id);
+        self.send(ClientMsg::Watch(watch));
+    }
+
+    fn close(&mut self, id: ObjectId) {
+        let watch = self.replica.unwatch_folder(id);
+        self.send(ClientMsg::Watch(watch));
+    }
+
+    fn act(&mut self, target: ObjectId, action: Action) {
+        self.act_at(target, 0, action);
+    }
+
+    /// An action composed against `revision` of its target.
+    fn act_at(&mut self, target: ObjectId, revision: u64, action: Action) {
+        self.serial += 1;
+        let act = cellix_wire::state::Act {
+            epoch: self.replica.epoch,
+            serial: self.serial,
+            target,
+            revision,
+            action,
+        };
+        self.send(ClientMsg::Act(act));
+    }
+
+    fn names(&self, id: ObjectId) -> Vec<String> {
+        (self.replica.folder(id).map(|f| f.entries.clone()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.name)
+            .collect()
+    }
+
+    fn id_of(&self, folder: ObjectId, name: &str) -> ObjectId {
+        let folder = self.replica.folder(folder).expect("the folder is held");
+        let entry = folder.entries.iter().find(|e| e.name == name);
+        entry.unwrap_or_else(|| panic!("no {name}")).id
+    }
+}
+
+/// The revision document `id` is at on the server.
+fn revision(core: &Core, id: ObjectId) -> u64 {
+    core.app().state_buffer(id).map_or(0, |b| b.revision())
+}
+
+fn core_in(dir: &std::path::Path) -> Core {
+    let root = dunce::canonicalize(dir).unwrap();
+    Core::new(App::new(root, (80, 24)), None)
+}
+
+/// Steps the server at `now` and lets every client take what came, a few times over.
+fn settle_at(core: &mut Core, clients: &mut [&mut Raw], now: Instant) {
+    for _ in 0..6 {
+        core.step(now);
+        for client in clients.iter_mut() {
+            client.take();
+        }
+    }
+}
+
+fn settle(core: &mut Core, clients: &mut [&mut Raw]) {
+    settle_at(core, clients, Instant::now());
+}
+
+/// Past the next look at the disk.
+fn later(by: u64) -> Instant {
+    Instant::now() + Duration::from_secs(by)
+}
+
+/// A window that opens the workspace folder is sent its names, folders first; one that
+/// opens a folder in it is sent that folder's; a file made on disk comes as one name, not
+/// the folder again; and once the window closes the folder the server keeps nothing of it.
+#[test]
+fn a_window_is_sent_the_folders_it_opens_and_the_server_keeps_none_it_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"), "\n").unwrap();
+    std::fs::write(dir.path().join("README.md"), "# A\n").unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.replica.kinds.iter().any(|k| k == "Folder"),
+        "{:?}",
+        a.replica.kinds
+    );
+    a.open(TREE);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.names(TREE), ["src", "README.md"]);
+    let src = a.id_of(TREE, "src");
+    assert_ne!(src, 0);
+    a.open(src);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.names(src), ["lib.rs"]);
+
+    std::fs::write(dir.path().join("src/new.rs"), "\n").unwrap();
+    let before = a.down;
+    let mut clock = Clock(0);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        a.names(src).len() == 2
+    });
+    assert_eq!(a.names(src), ["lib.rs", "new.rs"]);
+    assert!(
+        a.down[0] - before[0] < 200,
+        "one name, not the folder: {} B",
+        a.down[0] - before[0]
+    );
+
+    a.close(src);
+    settle_at(&mut core, &mut [&mut a], clock.next());
+    assert_eq!(
+        core.shared.folders.held(),
+        1,
+        "only the open folder is listed"
+    );
+    let link = core.clients[0].state.as_ref().unwrap();
+    assert_eq!(link.tree.watching().collect::<Vec<_>>(), [TREE]);
+    a.close(TREE);
+    settle_at(&mut core, &mut [&mut a], clock.next());
+    assert_eq!(
+        core.shared.folders.held(),
+        0,
+        "nothing kept for a closed folder"
+    );
+    let link = core.clients[0].state.as_ref().unwrap();
+    assert_eq!(link.tree.watching().count(), 0);
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+    assert_eq!(core.grid_draws(), 0);
+}
+
+/// A folder the window was never told of isn't one it can watch: the watch is taken as a
+/// document's and nothing of the tree is sent.
+#[test]
+fn a_folder_never_told_of_is_not_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("secret")).unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.generation += 1;
+    let generation = a.generation;
+    a.send(ClientMsg::Watch(Watch {
+        id: 9_999_999,
+        generation,
+        ranges: vec![Lines::new(0, u32::MAX)],
+        need: vec![Lines::new(0, u32::MAX)],
+        resolution: 0,
+    }));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(core.shared.folders.held(), 0);
+}
+
+/// A clock for the server that only moves on, three seconds a step, past each look at the
+/// disk.
+struct Clock(u64);
+
+impl Clock {
+    fn next(&mut self) -> Instant {
+        self.0 += 3;
+        Instant::now() + Duration::from_secs(self.0)
+    }
+}
+
+/// Steps the server, the clock moving on each time, until `done` holds of the first client:
+/// the workspace looks at the disk and git on a thread of its own. Fails after a minute.
+fn settle_until(
+    core: &mut Core,
+    clients: &mut [&mut Raw],
+    clock: &mut Clock,
+    done: impl Fn(&Raw) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done(clients[0]) {
+        assert!(Instant::now() < deadline, "the workspace never got there");
+        settle_at(core, clients, clock.next());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn git(root: &std::path::Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// Bytes both ways, plain and remote, since `before`.
+fn spent(client: &Raw, before: ([usize; 2], [usize; 2])) -> [usize; 2] {
+    [0, 1].map(|link| client.up[link] - before.0[link] + client.down[link] - before.1[link])
+}
+
+/// The cost of a large folder in a repository: 5,000 files sent whole when opened, then a
+/// busy git status (every file changed at once, as a build or a formatter does), then one
+/// new file, and how long a look at the folder takes on the server's loop. Printed for the
+/// step's report; the bounds keep it from growing unseen.
+#[test]
+fn a_large_folder_costs_its_names_once_then_what_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for n in 0..5000 {
+        std::fs::write(root.join(format!("file{n:05}.rs")), "").unwrap();
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "files"]);
+    let mut core = core_in(&root);
+    let mut clock = Clock(0);
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    let before = (a.up, a.down);
+    a.open(TREE);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.names(TREE).len(), 5000);
+    let opened = spent(&a, before);
+
+    // A look that finds nothing changed: what it costs the loop, and the read on its thread.
+    let watched = std::collections::HashSet::from([TREE]);
+    let start = Instant::now();
+    {
+        let Core { app, shared, .. } = &mut core;
+        shared.folders.look(app, &watched, clock.next());
+    }
+    let look_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        core.shared.folders.looking(),
+        "the read is on its own thread"
+    );
+    let mut poll_ms = 0.0f64;
+    while core.shared.folders.looking() {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the look never came"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+        let polled = Instant::now();
+        let Core { app, shared, .. } = &mut core;
+        assert!(!shared.folders.poll(app), "nothing changed");
+        poll_ms = poll_ms.max(polled.elapsed().as_secs_f64() * 1000.0);
+    }
+    let read_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+    // Every file changes on disk at once.
+    for n in 0..5000 {
+        std::fs::write(root.join(format!("file{n:05}.rs")), "changed\n").unwrap();
+    }
+    let before = (a.up, a.down);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        (a.replica.folder(TREE).unwrap().entries.iter()).all(|e| e.status == Some('M'))
+    });
+    let all_letters = spent(&a, before);
+
+    // One file comes.
+    std::fs::write(root.join("zz-new.rs"), "").unwrap();
+    let before = (a.up, a.down);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        (a.replica.folder(TREE).unwrap().entries.iter())
+            .any(|e| e.name == "zz-new.rs" && e.status.is_some())
+    });
+    let one = spent(&a, before);
+    eprintln!(
+        "tree trace: open 5,000 files {} B plain, {} B remote; every file changed {} B plain, \
+         {} B remote; one file came {} B plain, {} B remote; a look costs the loop \
+         {look_ms:.2} ms to start and {poll_ms:.1} ms to take in, the read {read_ms:.0} ms on its \
+         thread; grid draws {}",
+        opened[0],
+        opened[1],
+        all_letters[0],
+        all_letters[1],
+        one[0],
+        one[1],
+        core.grid_draws()
+    );
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+    assert!(one[1] < 400, "one name costs a name or two");
+    assert!(opened[1] < 40 * 1024, "5,000 names deflated");
+    assert_eq!(core.grid_draws(), 0);
+}
+
+/// A question the workspace asks reaches every state window, and one joining while it is
+/// asked is sent it at once; one window answers, and it goes from all of them.
+#[test]
+fn a_question_reaches_every_window_and_goes_from_all_once_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "one\n").unwrap();
+    let mut core = core_in(dir.path());
+    let root = core.app().workspace.root().to_path_buf();
+    core.app_mut().open(&root.join("notes.txt")).unwrap();
+    let mut a = Raw::attach(&mut core);
+    let mut b = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let notes = core.app().state_shell().active.unwrap();
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    // Another window closes the file with its edit unsaved: the workspace asks.
+    core.app_mut().run(cellix_input::Command::CloseTab);
+    settle_at(&mut core, &mut [&mut a, &mut b], later(1));
+    for client in [&a, &b] {
+        let titles: Vec<_> = client.replica.questions.iter().map(|q| &q.title).collect();
+        assert_eq!(titles, ["Save changes to notes.txt?"]);
+    }
+    let question = a.replica.questions[0].clone();
+    let labels: Vec<_> = question.buttons.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["Save", "Don't Save", "Cancel"]);
+
+    let mut c = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b, &mut c]);
+    assert_eq!(
+        c.replica.questions,
+        std::slice::from_ref(&question),
+        "joining while it's asked"
+    );
+
+    // An answer to a question that isn't the one asked is refused.
+    b.act(question.id + 1_000, Action::Answer(2));
+    settle(&mut core, &mut [&mut a, &mut b, &mut c]);
+    assert_eq!(b.replies.len(), 1);
+    // Cancel, from the first window.
+    a.act(question.id, Action::Answer(2));
+    settle_at(&mut core, &mut [&mut a, &mut b, &mut c], later(2));
+    for client in [&a, &b, &c] {
+        assert!(
+            client.replica.questions.is_empty(),
+            "gone from every window"
+        );
+        assert!(client.problems.is_empty(), "{:?}", client.problems);
+    }
+    assert!(core.app().state_question().is_none());
+    assert_eq!(
+        core.app().state_shell().tabs.len(),
+        1,
+        "Cancel kept the file open"
+    );
+    assert_eq!(core.grid_draws(), 0);
+}
+
+/// A command goes by its id: an id this workspace knows runs, and one it doesn't is refused
+/// with a reason. Discard closes a file without saving it.
+#[test]
+fn a_command_goes_by_id_and_discard_closes_unsaved() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "one\n").unwrap();
+    let mut core = core_in(dir.path());
+    let root = core.app().workspace.root().to_path_buf();
+    core.app_mut().open(&root.join("notes.txt")).unwrap();
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.act(
+        cellix_wire::state::SHELL,
+        Action::Command("no_such_command".into()),
+    );
+    settle(&mut core, &mut [&mut a]);
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert!(
+        reply
+            .correction
+            .as_deref()
+            .is_some_and(|c| c.contains("no_such_command")),
+        "{reply:?}"
+    );
+
+    let notes = core.app().state_shell().active.unwrap();
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    a.act_at(notes, revision(&core, notes), Action::Discard);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    assert!(core.app().state_shell().tabs.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+    assert!(a.replica.shell.tabs.is_empty());
+}
+
+/// Opens each of `names` (made with a line of text) in the workspace, and gives back their
+/// ids in that order.
+fn open_files(core: &mut Core, names: &[&str]) -> Vec<ObjectId> {
+    let root = core.app().workspace.root().to_path_buf();
+    for name in names {
+        std::fs::write(root.join(name), "one\n").unwrap();
+        core.app_mut().open(&root.join(name)).unwrap();
+    }
+    let tabs = core.app().state_shell().tabs;
+    let id = |name: &&str| tabs.iter().find(|t| t.label == *name).unwrap().id;
+    names.iter().map(id).collect()
+}
+
+fn text_of(core: &Core, id: ObjectId) -> String {
+    core.app().state_buffer(id).unwrap().text().to_string()
+}
+
+/// A Discard composed at one revision doesn't throw away what another window typed since:
+/// it's refused, and the file stays open with both edits, for a fresh decision.
+#[test]
+fn a_discard_from_before_another_window_s_edit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().state_edit(notes, 0, 0, "a").unwrap();
+    let seen = revision(&core, notes);
+    // Another window types before the Discard arrives.
+    core.app_mut().state_edit(notes, 1, 0, "b").unwrap();
+    a.act_at(notes, seen, Action::Discard);
+    settle(&mut core, &mut [&mut a]);
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert_eq!(core.app().state_shell().tabs.len(), 1, "still open");
+    assert_eq!(text_of(&core, notes), "abone\n", "both edits kept");
+}
+
+/// The question is answered as the window that asked it would answer it: Don't Save from
+/// a window whose pane shows another unsaved file closes the file the question was about,
+/// and the other keeps its edit.
+#[test]
+fn an_answer_from_another_window_acts_on_the_file_the_question_is_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [a_txt, b_txt] = open_files(&mut core, &["a.txt", "b.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    let mut a = Raw::attach(&mut core);
+    let mut b = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let (a_view, b_view) = (core.clients[0].view, core.clients[1].view);
+    // The second window splits and shows a.txt in its second pane, b.txt staying in the
+    // first, and closes a.txt there: the workspace asks about a.txt.
+    let root = core.app().workspace.root().to_path_buf();
+    core.app_mut().with_view(b_view, |app| {
+        app.run(cellix_input::Command::SplitPane);
+        app.open(&root.join("a.txt")).unwrap();
+        app.run(cellix_input::Command::CloseTab);
+    });
+    let in_front = core
+        .app_mut()
+        .with_view(a_view, |app| app.state_shell().active);
+    assert_eq!(in_front, Some(b_txt), "the answering window shows b.txt");
+    settle_at(&mut core, &mut [&mut a, &mut b], later(1));
+    let question = a.replica.questions.first().cloned().expect("asked");
+    assert_eq!(question.title, "Save changes to a.txt?");
+    let dont = question
+        .buttons
+        .iter()
+        .position(|b| b.label == "Don't Save");
+    a.act(question.id, Action::Answer(dont.unwrap() as u32));
+    settle_at(&mut core, &mut [&mut a, &mut b], later(2));
+    let labels: Vec<_> = (core.app().state_shell().tabs.into_iter())
+        .map(|t| t.label)
+        .collect();
+    assert_eq!(labels, ["b.txt"], "a.txt closed, b.txt kept");
+    assert_eq!(text_of(&core, b_txt), "yone\n", "b.txt's edit kept");
+}
+
+/// A question asked again in the same words is a new question: an answer to the first,
+/// arriving after it was answered and asked again, is refused.
+#[test]
+fn an_answer_to_a_question_asked_again_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().run(cellix_input::Command::CloseTab);
+    settle_at(&mut core, &mut [&mut a], later(1));
+    let first = a.replica.questions.first().cloned().expect("asked");
+    // Cancelled in another window, and asked again, before the server looks.
+    let esc = cellix_input::KeyEvent::plain(cellix_input::Key::Esc);
+    core.app_mut().handle(Event::Key(esc));
+    assert!(core.app().state_question().is_none(), "cancelled");
+    core.app_mut().run(cellix_input::Command::CloseTab);
+    let dont = first.buttons.iter().position(|b| b.label == "Don't Save");
+    a.act(first.id, Action::Answer(dont.unwrap() as u32));
+    settle_at(&mut core, &mut [&mut a], later(2));
+    assert_eq!(core.app().state_shell().tabs.len(), 1, "still open");
+    assert_eq!(text_of(&core, notes), "xone\n");
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+}
+
+/// A command about a document runs on the document the window names, whatever the server's
+/// own panes show; sent to the shell, a command about the file in front is refused rather
+/// than run on whatever file that is.
+#[test]
+fn a_document_command_runs_on_the_document_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [a_txt, b_txt] = open_files(&mut core, &["a.txt", "b.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    assert_eq!(core.app().state_shell().active, Some(b_txt));
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    let root = core.app().workspace.root().to_path_buf();
+    let on_disk = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+
+    a.act(a_txt, Action::Command("save".into()));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    assert_eq!(on_disk("a.txt"), "xone\n", "the file named was saved");
+    assert_eq!(
+        on_disk("b.txt"),
+        "one\n",
+        "the server's file in front wasn't"
+    );
+    assert_eq!(
+        core.app().state_shell().active,
+        Some(b_txt),
+        "its panes as they were"
+    );
+
+    a.act(cellix_wire::state::SHELL, Action::Command("save".into()));
+    settle(&mut core, &mut [&mut a]);
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert_eq!(on_disk("b.txt"), "one\n");
+}
+
+/// A window of 1.13 offers state but knows nothing of 1.16's actions: they're refused, and
+/// nothing changes.
+#[test]
+fn an_older_window_s_new_actions_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [notes] = open_files(&mut core, &["notes.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    let mut old = Raw::attach_at(&mut core, 13);
+    settle(&mut core, &mut [&mut old]);
+    assert!(old.replica.started(), "it takes the state route");
+    old.act_at(notes, revision(&core, notes), Action::Discard);
+    old.act(notes, Action::Command("save".into()));
+    settle(&mut core, &mut [&mut old]);
+    assert_eq!(old.replies.len(), 2, "{:?}", old.replies);
+    assert_eq!(core.app().state_shell().tabs.len(), 1);
+    let root = core.app().workspace.root().to_path_buf();
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// A branch switched to at the same commit, with no tab changing, reaches the window.
+#[test]
+fn a_new_branch_alone_reaches_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "one"]);
+    let mut core = core_in(root);
+    let mut a = Raw::attach(&mut core);
+    let mut clock = Clock(0);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        a.replica.shell.branch.as_deref() == Some("main")
+    });
+    git(root, &["switch", "-q", "-c", "other"]);
+    settle_until(&mut core, &mut [&mut a], &mut clock, |a| {
+        a.replica.shell.branch.as_deref() == Some("other")
+    });
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+}
+
+/// A folder deleted after its parent was listed, before the window opened it, isn't left
+/// open and empty: the window is told it's gone, and holds it neither open nor listed.
+#[test]
+fn a_folder_gone_before_it_was_opened_is_not_left_open() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"), "\n").unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.open(TREE);
+    settle(&mut core, &mut [&mut a]);
+    let src = a.id_of(TREE, "src");
+    std::fs::remove_dir_all(dir.path().join("src")).unwrap();
+    a.open(src);
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.replica.folder_open(src), "not left open");
+    assert!(a.replica.folder(src).is_none());
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+}

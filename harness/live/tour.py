@@ -2184,6 +2184,11 @@ def team_scenes(scratch):
         ("173-peek-narrow", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Keep as Tab"], ["wait", 0.8]], {"size": "100x40"}),
         # Ctrl+click on the helper's name in the lead's own words opens it the same way.
         ("174-name-peek", [*allowed, ["until", "Asked reviewer"], ["ctrl", *ON("Asked reviewer", 7)], ["until", "Keep as Tab"], ["wait", 0.8]], {}),
+        # The agents layout's list keeps the helper right under its agent, and a press on it
+        # shows it over the panes, where nothing drew it (to-do #128).
+        ("175-layout-helper", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["wait", 0.8]], {"size": "180x44"}),
+        # The list's row, the last that says it: the lead's own words say "reviewer" first.
+        ("176-layout-peek", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["click", *ON("reviewer", 1, 0, -1)], ["until", "Keep as Tab"], ["wait", 0.8]], {"size": "180x44"}),
     ]
     # The broker socket is keyed by workspace path under TMPDIR. Separate
     # caches alone cannot keep a previous scene's helper out of this one.
@@ -3119,6 +3124,8 @@ def compass_scenes(scratch):
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
              "298-manage-harness-settings", "299-manage-harness-settings-72",
+             "332-manage-harness-reported", "333-manage-harness-reported-72",
+             "334-manage-harness-pace", "335-manage-harness-pace-72",
              "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
@@ -3302,6 +3309,8 @@ def compass_scenes(scratch):
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
                                               "296-manage-harness-lead-failed", "297-manage-harness-assigned",
                                               "298-manage-harness-settings", "299-manage-harness-settings-72",
+                                              "332-manage-harness-reported", "333-manage-harness-reported-72",
+                                              "334-manage-harness-pace", "335-manage-harness-pace-72",
                                               "310-plan-steps-fan-out", "311-manage-harness-plan-steps",
                                               "312-manage-harness-assign-team"}:
         approved_brief_scene(scratch, brief)
@@ -3498,6 +3507,26 @@ def approved_brief_scene(scratch, brief):
            ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{failing}:{os.environ['PATH']}"},
           expect="failed to start")
+    # What an agent reported wrong with its setup, under Now until it's cleared, wide and at
+    # 72 columns; and Harness settings' Pace with Finish fast and a time limit picked (to-do
+    # #123). Set back after, for the scenes that follow.
+    subprocess.run([*cli, "report", "data/invoices-2026-03.csv isn't in the repository, so the "
+                    "March invoices can't be reconciled. Copy it in from the finance share, or "
+                    "tell me where it is.", "--task", "1"],
+                   cwd=root, env={**env, "CELLIX_NAME": "codex-1"}, check=True,
+                   stdout=subprocess.DEVNULL)
+    for scene, size in [("332-manage-harness-reported", "150x44"),
+                        ("333-manage-harness-reported-72", "72x44")]:
+        shoot(scene, [*manage, ["until", "REPORTED BY AGENTS"], ["wait", 0.4]],
+              cwd=root, size=size, expect="REPORTED BY AGENTS")
+    subprocess.run([*cli, "pace", "fast", "--limit", "120"], cwd=root, env=env, check=True,
+                   stdout=subprocess.DEVNULL)
+    for scene, size in [("334-manage-harness-pace", "150x44"), ("335-manage-harness-pace-72", "72x44")]:
+        shoot(scene, [*manage, ["click", *ON("HARNESS SETTINGS")], ["until", "WHO LEADS"],
+                      ["wheel", *ON("HOW IT'S GOING"), 4], ["until", "Time limit"], ["wait", 0.4]],
+              cwd=root, size=size, expect="Time limit")
+    subprocess.run([*cli, "pace", "thorough", "--limit", "none"], cwd=root, env=env, check=True,
+                   stdout=subprocess.DEVNULL)
     # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
     # Asked only: confirming takes off the harness the scenes after these use.
     ended = [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 20], ["until", "Remove…"], ["wait", 0.4]]

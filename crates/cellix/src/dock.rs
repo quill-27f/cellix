@@ -19,13 +19,14 @@ use alacritty_terminal::vte::ansi::{
 use cellix_input::{Key, KeyEvent, MouseKind};
 use cellix_render::{Bitmap, Bounds, Grid, Icon, Paint, Rect, Rgb, Style};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
-use unicode_width::UnicodeWidthStr;
 
 use crate::hold::Held;
 use crate::kitty::{Delete, Outcome, Piece, Protocol, Scanner, Shown};
 use crate::pdfview::PdfView;
 use crate::theme::Theme;
 use crate::threads::Draft;
+use cellix_components::terminal;
+use cellix_wire::state::program;
 
 /// How a terminal pane starts: its cursor a block that blinks, as every caret in Cellix does,
 /// until its program asks for a steady one (DECSCUSR 2, 4 or 6, or `CSI ? 12 l`). DECSCUSR 0
@@ -38,6 +39,20 @@ fn term_config() -> Config {
         },
         ..Config::default()
     }
+}
+
+/// Lines a counted program's history may grow past its limit, so that every line scrolled into
+/// it is counted (#115): the oldest go in a batch once half of this is used.
+pub(crate) const COUNT_ROOM: usize = 1024;
+
+/// How the state route numbers a program's lines (#115, `docs/plans/client-drawing.md` §8):
+/// the screen's top row is line `base`, the rows under it count on from there, and the history
+/// above it counts down to 0. A line keeps its number as it scrolls into history until the
+/// epoch changes, which starts the numbers again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Numbering {
+    pub epoch: u32,
+    pub base: u32,
 }
 
 /// Columns the file beside the pane keeps, and the pane's own least, at the width it opens.
@@ -179,45 +194,6 @@ const HIDE_RADIUS: u8 = 30;
 pub const BROWSER: &str = "Browser";
 /// Pictures kept per session, oldest going first.
 const MAX_PICTURES: usize = 512;
-
-/// Light and dark versions of the sixteen colours, chosen to read on the sheet. The dark ones
-/// are graphite's, herdr's default dark terminal colours.
-const DARK: [Rgb; 16] = [
-    Rgb(0x45, 0x48, 0x4f),
-    Rgb(0xdc, 0x8c, 0x95),
-    Rgb(0xa6, 0xbd, 0x91),
-    Rgb(0xd8, 0xbe, 0x87),
-    Rgb(0x96, 0xb2, 0xd7),
-    Rgb(0xb5, 0xa2, 0xce),
-    Rgb(0x8c, 0xbd, 0xc3),
-    Rgb(0xd2, 0xd4, 0xd9),
-    Rgb(0x81, 0x87, 0x93),
-    Rgb(0xf0, 0xa5, 0xad),
-    Rgb(0xba, 0xd5, 0xa2),
-    Rgb(0xea, 0xd2, 0xa1),
-    Rgb(0xb0, 0xcb, 0xef),
-    Rgb(0xcb, 0xb7, 0xe6),
-    Rgb(0xa4, 0xd5, 0xdb),
-    Rgb(0xf0, 0xf0, 0xf2),
-];
-const LIGHT: [Rgb; 16] = [
-    Rgb(0x4c, 0x4f, 0x69),
-    Rgb(0xd2, 0x0f, 0x39),
-    Rgb(0x2f, 0x8a, 0x2b),
-    Rgb(0xa8, 0x6a, 0x0a),
-    Rgb(0x1e, 0x66, 0xf5),
-    Rgb(0x88, 0x39, 0xef),
-    Rgb(0x13, 0x87, 0x8f),
-    Rgb(0x9c, 0xa0, 0xb0),
-    Rgb(0x6c, 0x6f, 0x85),
-    Rgb(0xd2, 0x0f, 0x39),
-    Rgb(0x2f, 0x8a, 0x2b),
-    Rgb(0xa8, 0x6a, 0x0a),
-    Rgb(0x1e, 0x66, 0xf5),
-    Rgb(0x88, 0x39, 0xef),
-    Rgb(0x13, 0x87, 0x8f),
-    Rgb(0xbc, 0xc0, 0xcc),
-];
 
 /// What the terminal state machine has to say, collected for the next poll.
 #[derive(Clone, Default)]
@@ -520,6 +496,19 @@ pub struct Session {
     /// An agent spoken to over the Agent Client Protocol rather than run in a terminal: the
     /// tab is its conversation, drawn by Cellix (`acp.rs`, `app/acp_tab.rs`).
     pub acp: Option<Box<crate::acp::Tab>>,
+    /// Its lines numbered for windows on the state route that watch it.
+    counting: Counting,
+}
+
+/// Whether a session's lines are numbered, and how far.
+#[derive(Debug)]
+struct Counting {
+    on: bool,
+    numbering: Numbering,
+    /// The history it keeps, which its main screen's may pass by `COUNT_ROOM` while counted.
+    limit: usize,
+    /// The main screen's limit was raised and not yet put back.
+    lifted: bool,
 }
 
 /// A person's typing into a session, as it holds back what agents send it.
@@ -969,6 +958,12 @@ impl Session {
             rejoined: false,
             watching: false,
             acp: None,
+            counting: Counting {
+                on: false,
+                numbering: Numbering::default(),
+                limit: term_config().scrolling_history,
+                lifted: false,
+            },
         }
     }
 
@@ -1480,7 +1475,7 @@ impl Session {
                     self.answer_about_cells(&text, past);
                     self.forget_on_clear(&text);
                     let (was, held) = (self.updating(), self.parser.sync_bytes_count());
-                    self.parser.advance(&mut self.term, &text);
+                    self.advance(&text);
                     if past {
                         self.forget_answers();
                     }
@@ -1650,7 +1645,7 @@ impl Session {
         });
         if !shown.cursor_stays {
             let down = "\r\n".repeat(rows.ceil() as usize);
-            self.parser.advance(&mut self.term, down.as_bytes());
+            self.advance(down.as_bytes());
         }
     }
 
@@ -1896,6 +1891,7 @@ impl Session {
             columns: columns as usize,
             lines: rows as usize,
         });
+        self.renumber();
     }
 
     /// The columns and rows the program was last given.
@@ -1924,6 +1920,8 @@ impl Session {
             columns: size.0 as usize,
             lines: size.1 as usize,
         });
+        // Reflowed, its lines aren't the ones a window holds.
+        self.renumber();
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -2521,18 +2519,6 @@ impl Session {
             .collect()
     }
 
-    fn color(&self, color: Color, theme: &Theme, default: Rgb) -> Rgb {
-        let palette = palette_of(theme);
-        match color {
-            Color::Spec(c) => Rgb(c.r, c.g, c.b),
-            Color::Indexed(index) => indexed(index, palette),
-            Color::Named(NamedColor::Foreground | NamedColor::BrightForeground) => default,
-            Color::Named(NamedColor::Background | NamedColor::Cursor) => default,
-            Color::Named(NamedColor::DimForeground) => theme.gutter.fg,
-            Color::Named(named) => palette.get(named as usize).copied().unwrap_or(default),
-        }
-    }
-
     /// Draws what it shows on `area`. `keys` says whether the person's keys come to it: its
     /// cursor shows only then, as its program is told (`tell_keys`), so the block a shell
     /// shows and the one Claude Code draws for itself come and go together.
@@ -2554,13 +2540,126 @@ impl Session {
         shown.then_some((area.x + x, area.y + y))
     }
 
+    /// Whether it's drawn as an agent's chat, whose neutral panels take the theme's colours.
+    pub fn drawn_as_agent(&self) -> bool {
+        self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some()
+    }
+
+    /// The rows it shows now, top first, as data: what the state route sends and what both
+    /// routes draw (`cellix_components::terminal`).
+    /// Starts or stops numbering its lines, as windows on the state route start and stop
+    /// watching it. Started, the numbers begin again.
+    pub fn count_lines(&mut self, on: bool) {
+        if on && !self.counting.on {
+            self.counting.on = true;
+            self.renumber();
+        }
+        self.counting.on = on;
+    }
+
+    pub fn numbering(&self) -> Numbering {
+        self.counting.numbering
+    }
+
+    /// A new epoch: the lines are numbered again from the start of the history there is.
+    fn renumber(&mut self) {
+        let history = self.history();
+        let numbering = &mut self.counting.numbering;
+        numbering.epoch = numbering.epoch.wrapping_add(1);
+        numbering.base = history;
+    }
+
+    /// Lines in its history: none on the alternate screen.
+    pub fn history(&self) -> u32 {
+        u32::try_from(self.term.grid().history_size()).unwrap_or(u32::MAX)
+    }
+
+    /// Passes what the program wrote to the terminal, counting the lines that scroll into its
+    /// history. The main screen's history may hold `COUNT_ROOM` lines past its limit while
+    /// counted, so every line that goes in adds one to it; the oldest go in a batch.
+    fn advance(&mut self, bytes: &[u8]) {
+        let alternate = |term: &Term<Events>| term.mode().contains(TermMode::ALT_SCREEN);
+        let main = !alternate(&self.term);
+        let (limit, on) = (self.counting.limit, self.counting.on);
+        if main && (on || self.counting.lifted) {
+            let grid = self.term.grid_mut();
+            if !on || grid.history_size() > limit + COUNT_ROOM / 2 {
+                grid.update_history(limit);
+            }
+            if on {
+                grid.update_history(limit + COUNT_ROOM);
+            }
+            self.counting.lifted = on;
+        }
+        let before = self.term.grid().history_size();
+        self.parser.advance(&mut self.term, bytes);
+        if !on {
+            return;
+        }
+        let after = self.term.grid().history_size();
+        // Gone to the other screen and maybe back: the main one's history may have moved
+        // while it wasn't the one to count.
+        let switched = main == alternate(&self.term)
+            || [&b"\x1b[?1049"[..], b"\x1b[?1047", b"\x1b[?47"]
+                .iter()
+                .any(|s| contains(bytes, s));
+        if !main && !switched {
+            return;
+        }
+        let cleared = contains(bytes, b"\x1b[3J") || contains(bytes, b"\x1bc");
+        let base = after
+            .checked_sub(before)
+            // At the room's end lines may have gone uncounted.
+            .filter(|_| !switched && !cleared && after < limit + COUNT_ROOM)
+            .and_then(|grown| u32::try_from(grown).ok())
+            .and_then(|grown| self.counting.numbering.base.checked_add(grown))
+            .filter(|base| *base < u32::MAX / 2);
+        match base {
+            Some(base) => self.counting.numbering.base = base,
+            None => self.renumber(),
+        }
+    }
+
+    /// Line `line` as the state route numbers it, as data: in the history or on the screen.
+    pub fn row(&self, line: u32) -> Option<program::Row> {
+        let grid = self.term.grid();
+        let at = i64::from(line) - i64::from(self.counting.numbering.base);
+        let history = grid.history_size() as i64;
+        if at < -history || at >= grid.screen_lines() as i64 {
+            return None;
+        }
+        let row = &grid[Line(at as i32)];
+        let cells = (0..grid.columns())
+            .filter_map(|column| shown_cell(&row[Column(column)]))
+            .collect();
+        Some(row_of(cells))
+    }
+
+    pub fn shown_rows(&self) -> Vec<program::Row> {
+        let content = self.term.renderable_content();
+        let offset = content.display_offset as i32;
+        let lines = self.term.screen_lines();
+        let mut rows: Vec<Vec<ShownCell>> = vec![Vec::new(); lines];
+        for indexed in content.display_iter {
+            let (point, cell) = (indexed.point, indexed.cell);
+            let Some(row) = usize::try_from(point.line.0 + offset)
+                .ok()
+                .and_then(|y| rows.get_mut(y))
+            else {
+                continue;
+            };
+            row.extend(shown_cell(cell));
+        }
+        rows.into_iter().map(row_of).collect()
+    }
+
     /// `draw`, on `ground` where the program leaves its own background, as on a card.
     pub fn draw_on(&self, grid: &mut Grid, area: Rect, theme: &Theme, (keys, ground): (bool, Rgb)) {
         grid.fill(
             area,
             Style {
                 bg: ground,
-                ..pane_of(theme)
+                ..terminal::pane_of(theme)
             },
         );
         let selection = self.ordered().filter(|(a, b)| a != b);
@@ -2582,110 +2681,39 @@ impl Session {
             let index = self.found.iter().position(on)?;
             Some(Some(index) == self.found_at)
         };
+        let mark = |x: u16, y: u16| match found(x, y) {
+            Some(true) => Some(theme.current_match()),
+            Some(false) => Some(theme.found),
+            None => picked(x, y).then_some(theme.selection),
+        };
         let cursor = content.cursor;
         let show_cursor = keys
             && content.mode.contains(TermMode::SHOW_CURSOR)
             && cursor.shape != CursorShape::Hidden
             && offset == 0;
-        let agent = self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some();
-        let mut shades = std::collections::HashMap::new();
-        for indexed in content.display_iter {
-            let (point, cell) = (indexed.point, indexed.cell);
-            let (x, y) = (point.column.0 as u16, (point.line.0 + offset) as u16);
-            if x >= area.w || y >= area.h {
-                continue;
-            }
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let mut fg = self.color(cell.fg, theme, theme.text.fg);
-            let mut bg = self.color(cell.bg, theme, ground);
-            // On restore an agent may repaint a whole prompt in its launch
-            // palette. Reinterpret neutral panel runs at draw time, including
-            // their padding. Keep single-cell swatches and saturated fills.
-            let adapt = agent && !cell.flags.intersects(Flags::HIDDEN | Flags::INVERSE);
-            let default_bg = matches!(cell.bg, Color::Named(NamedColor::Background));
-            let panel = adapt
-                && matches!(cell.bg, Color::Spec(_) | Color::Indexed(16..))
-                && stale_panel(bg, theme.is_light())
-                && {
-                    let row = &self.term.grid()[point.line];
-                    let col = point.column.0;
-                    (col > 0 && row[Column(col - 1)].bg == cell.bg)
-                        || (col + 1 < self.term.columns() && row[Column(col + 1)].bg == cell.bg)
-                        || cell.fg == Color::Named(NamedColor::Foreground)
-                };
-            if panel {
-                bg = theme.row_hover;
-            }
-            if cell.flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            if cell.flags.contains(Flags::DIM) {
-                fg = theme.gutter.fg;
-            }
-            if adapt && cell.c != ' ' && (default_bg || panel) && fg != theme.text.fg {
-                fg = *shades
-                    .entry((fg, bg))
-                    .or_insert_with(|| crate::theme::readable(fg, bg, 4.5));
-            }
-            if picked(x, y) {
-                bg = theme.selection;
-            }
-            match found(x, y) {
-                Some(true) => bg = theme.current_match(),
-                Some(false) => bg = theme.found,
-                None => {}
-            }
-            let at_cursor = show_cursor
-                && point.line == cursor.point.line
-                && point.column == cursor.point.column;
-            let style = Style {
-                fg,
-                bg,
-                bold: cell.flags.contains(Flags::BOLD),
-                italic: cell.flags.contains(Flags::ITALIC),
-                underline: cell.flags.intersects(Flags::ALL_UNDERLINES),
-                painted: false,
-            };
-            let mut text = [0; 4];
-            let shown: &str = if cell.c == '\0' {
-                " "
-            } else {
-                cell.c.encode_utf8(&mut text)
-            };
-            if UnicodeWidthStr::width(shown) == 0 {
-                continue;
-            }
-            let (column, row) = (area.x + x, area.y + y);
-            if !at_cursor {
-                grid.put_str(column, row, shown, style, area.right());
-                continue;
-            }
-            // The cursor is its cell inverted, and what draws the grid knows both looks: the
-            // half of a blink it's away shows the cell's own, and the cell tier puts the
-            // terminal's own cursor there instead, blinking as its program asked.
-            grid.put_str(column, row, shown, style, area.right());
-            let off = grid.cell(column, row).clone();
-            let inverted = Style {
-                fg: theme.sidebar.bg,
-                bg: theme.text.fg,
-                ..style
-            };
-            grid.put_str(column, row, shown, inverted, area.right());
-            let asked = self.term.cursor_style();
-            grid.term_cursors.push(cellix_render::TermCursor {
-                at: (column, row),
-                on: grid.cell(column, row).clone(),
-                off,
-                shape: match asked.shape {
-                    CursorShape::Underline => cellix_render::CursorShape::Underline,
-                    CursorShape::Beam => cellix_render::CursorShape::Bar,
-                    _ => cellix_render::CursorShape::Block,
-                },
-                blinks: asked.blinking,
-            });
-        }
+        let asked = self.term.cursor_style();
+        let cursor = show_cursor
+            .then(|| {
+                let x = u16::try_from(cursor.point.column.0).ok()?;
+                let y = u16::try_from(cursor.point.line.0).ok()?;
+                Some(terminal::Cursor {
+                    at: (x, y),
+                    shape: match asked.shape {
+                        CursorShape::Underline => cellix_render::CursorShape::Underline,
+                        CursorShape::Beam => cellix_render::CursorShape::Bar,
+                        _ => cellix_render::CursorShape::Block,
+                    },
+                    blinks: asked.blinking,
+                })
+            })
+            .flatten();
+        let look = terminal::Look {
+            theme,
+            ground,
+            agent: self.drawn_as_agent(),
+        };
+        let columns = u16::try_from(self.term.columns()).unwrap_or(u16::MAX);
+        terminal::draw_rows(grid, area, columns, &self.shown_rows(), &look, mark, cursor);
         // The match Find is on is ringed too where there are pixels, as in a file.
         let current = self.found_at.and_then(|at| self.found.get(at));
         if let Some(&(line, column, columns)) = current {
@@ -2753,24 +2781,90 @@ impl Drop for Session {
     }
 }
 
-// Chat surfaces are nearly neutral, including the slightly blue tinted
-// backgrounds of Claude Code. Never transform a colored diff or badge here.
-fn stale_panel(Rgb(r, g, b): Rgb, light: bool) -> bool {
-    let low = r.min(g).min(b);
-    let high = r.max(g).max(b);
-    high - low <= 32 && if light { high <= 100 } else { low >= 175 }
-}
-
-fn palette_of(theme: &Theme) -> &'static [Rgb; 16] {
-    if theme.is_light() { &LIGHT } else { &DARK }
-}
-
-/// What a session is drawn on: the pane's own colour, with the text's.
-fn pane_of(theme: &Theme) -> Style {
-    Style {
-        fg: theme.text.fg,
-        ..theme.sidebar
+/// A colour as the program named it, for the window to draw in its theme.
+fn colour_of(color: Color) -> program::Colour {
+    match color {
+        Color::Spec(c) => program::Colour::Rgb(c.r, c.g, c.b),
+        Color::Indexed(index) => program::Colour::Indexed(index),
+        Color::Named(NamedColor::DimForeground) => program::Colour::Dim,
+        Color::Named(named) if (named as usize) < 16 => program::Colour::Indexed(named as u8),
+        Color::Named(_) => program::Colour::Default,
     }
+}
+
+/// A cell's look, as data.
+fn cell_style(cell: &alacritty_terminal::term::cell::Cell) -> program::CellStyle {
+    use program::flags as f;
+    let pairs = [
+        (Flags::BOLD, f::BOLD),
+        (Flags::DIM, f::DIM),
+        (Flags::ITALIC, f::ITALIC),
+        (Flags::UNDERLINE, f::UNDERLINE),
+        (Flags::DOUBLE_UNDERLINE, f::DOUBLE_UNDERLINE),
+        (Flags::UNDERCURL, f::UNDERCURL),
+        (Flags::DOTTED_UNDERLINE, f::DOTTED_UNDERLINE),
+        (Flags::DASHED_UNDERLINE, f::DASHED_UNDERLINE),
+        (Flags::STRIKEOUT, f::STRIKE),
+        (Flags::INVERSE, f::INVERSE),
+        (Flags::HIDDEN, f::HIDDEN),
+    ];
+    program::CellStyle {
+        fg: colour_of(cell.fg),
+        bg: colour_of(cell.bg),
+        flags: pairs
+            .iter()
+            .filter(|(flag, _)| cell.flags.contains(*flag))
+            .fold(0, |all, (_, bit)| all | bit),
+        underline: cell.underline_color().map(colour_of),
+        link: cell.hyperlink().map(|link| link.uri().to_string()),
+    }
+}
+
+/// A cell as the screen shows it: its char, look, whether it's wide, and the marks on it.
+type ShownCell = (char, program::CellStyle, bool, Vec<char>);
+
+/// A cell as data, unless it's a wide char's right half.
+fn shown_cell(cell: &alacritty_terminal::term::cell::Cell) -> Option<ShownCell> {
+    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+        return None;
+    }
+    let marks = cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default();
+    Some((
+        cell.c,
+        cell_style(cell),
+        cell.flags.contains(Flags::WIDE_CHAR),
+        marks,
+    ))
+}
+
+/// Cells of a row as runs of one look and width, without the blank ones at its end.
+fn row_of(mut cells: Vec<ShownCell>) -> program::Row {
+    while cells.last().is_some_and(|(c, style, wide, marks)| {
+        matches!(c, ' ' | '\0') && !wide && marks.is_empty() && *style == Default::default()
+    }) {
+        cells.pop();
+    }
+    let mut spans: Vec<program::Span> = Vec::new();
+    for (c, style, wide, marks) in cells {
+        let joins = spans
+            .last()
+            .is_some_and(|span| span.style == style && span.wide == wide);
+        if !joins {
+            spans.push(program::Span {
+                text: String::new(),
+                style,
+                wide,
+                marks: Vec::new(),
+            });
+        }
+        let span = spans.last_mut().expect("pushed above");
+        if !marks.is_empty() {
+            let at = span.text.chars().count() as u16;
+            span.marks.push((at, marks.into_iter().collect()));
+        }
+        span.text.push(c);
+    }
+    program::Row { spans }
 }
 
 /// The colour a program asks for. Programs read the background to choose their own look, so
@@ -2780,7 +2874,7 @@ fn asked_colour(index: usize, theme: &Theme) -> Rgb {
         _ if index == NamedColor::Background as usize => theme.sidebar.bg,
         _ if index == NamedColor::Foreground as usize => theme.text.fg,
         _ if index == NamedColor::Cursor as usize => theme.text.fg,
-        _ => indexed(index.min(255) as u8, palette_of(theme)),
+        _ => terminal::indexed(index.min(255) as u8, terminal::palette_of(theme)),
     }
 }
 
@@ -2834,22 +2928,6 @@ fn contains(text: &[u8], wanted: &[u8]) -> bool {
 
 fn failed(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
-}
-
-/// The 256 colour table: the sixteen, a cube, and a run of greys.
-fn indexed(index: u8, palette: &[Rgb; 16]) -> Rgb {
-    match index {
-        0..=15 => palette[index as usize],
-        16..=231 => {
-            let level = |n: u8| if n == 0 { 0 } else { 55 + n * 40 };
-            let n = index - 16;
-            Rgb(level(n / 36), level(n / 6 % 6), level(n % 6))
-        }
-        _ => {
-            let grey = 8 + (index - 232) * 10;
-            Rgb(grey, grey, grey)
-        }
-    }
 }
 
 /// The bytes a terminal sends for a key.
@@ -4195,7 +4273,7 @@ impl Dock {
         theme: &Theme,
     ) {
         grid.fill(screen, theme.sidebar);
-        let palette = palette_of(theme);
+        let palette = terminal::palette_of(theme);
         let top = self.log_top(screen.h);
         let lines = self.log.iter().skip(top).take(screen.h as usize);
         for (row, line) in lines.enumerate() {
@@ -5315,6 +5393,7 @@ pub fn pasteable(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cellix_components::terminal::{DARK, LIGHT, indexed};
 
     /// An agent's title, as Claude Code and Codex set it, is its name once the glyph that
     /// says it's busy is off the front: one of them, and the spaces after it, and no more.
@@ -5561,6 +5640,192 @@ mod tests {
         (sender, session)
     }
 
+    /// The state route numbers a program's lines so that a window keeps those it holds as they
+    /// scroll into history (#115): each line keeps its number, counted exactly after the
+    /// history is full and when the program scrolls only part of its screen, and a new epoch
+    /// starts where lines can't be followed: a cleared history, a resize, the alternate screen.
+    #[test]
+    fn a_programs_lines_keep_their_numbers_as_they_scroll_into_history() {
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        session.count_lines(true);
+        let feed = |session: &mut Session, out: &str| {
+            assert!(program.send(out.as_bytes().to_vec()));
+            session.poll(&theme);
+        };
+        let text = |session: &Session, line: u32| session.row(line).map(|row| row.text());
+        let start = session.numbering();
+        feed(&mut session, "line 1\r\nline 2\r\nline 3\r\n");
+        assert_eq!(session.numbering(), start, "nothing scrolled yet");
+        assert_eq!(text(&session, start.base).as_deref(), Some("line 1"));
+
+        // Past a full history, a hundred lines at a time as a busy program writes them: the
+        // screen's five rows end with the cursor's empty one, so each line after the fourth
+        // pushed one into history.
+        let mut written = 3;
+        for _ in 0..120 {
+            let lines: String = (0..100)
+                .map(|n| format!("n {}\r\n", written + 1 + n))
+                .collect();
+            written += 100;
+            feed(&mut session, &lines);
+        }
+        let now = session.numbering();
+        assert_eq!(now.epoch, start.epoch, "every line was counted");
+        assert_eq!(now.base, start.base + written - 4);
+        assert_eq!(
+            text(&session, now.base).as_deref(),
+            Some(format!("n {}", written - 3).as_str())
+        );
+        assert_eq!(
+            text(&session, now.base - 9000).as_deref(),
+            Some(format!("n {}", written - 9003).as_str())
+        );
+        assert!(session.history() as usize <= 10_000 + COUNT_ROOM);
+
+        // A program that scrolls the rows under a fixed top row moves nothing into history.
+        feed(&mut session, "\x1b[2;5r\x1b[5;1Hx\r\ny\r\nz\r\n\x1b[r");
+        assert_eq!(session.numbering(), now);
+        assert_eq!(
+            text(&session, now.base).as_deref(),
+            Some(format!("n {}", written - 3).as_str()),
+            "the fixed row stays"
+        );
+        feed(&mut session, "\x1b[5;1H\r\nlast\r\n");
+        assert_eq!(session.numbering().base, now.base + 2);
+        // "last" was written on the bottom row and moved up one by the line after it.
+        assert_eq!(text(&session, now.base + 2 + 3).as_deref(), Some("last"));
+
+        // Lines that can't be followed start a new epoch, numbered from the history's start.
+        let epochs = |session: &Session| session.numbering().epoch;
+        let before = epochs(&session);
+        feed(&mut session, "\x1b[3J");
+        assert_eq!(epochs(&session), before + 1, "a cleared history");
+        assert_eq!(session.numbering().base, session.history());
+        session.resize((30, 5), (10, 20));
+        assert_eq!(epochs(&session), before + 2, "a resize");
+        feed(&mut session, "\x1b[?1049h");
+        assert_eq!(epochs(&session), before + 3, "onto the alternate screen");
+        feed(
+            &mut session,
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n",
+        );
+        assert_eq!(epochs(&session), before + 3, "which keeps no history");
+        assert_eq!(session.history(), 0);
+        feed(&mut session, "\x1b[?1049l");
+        assert_eq!(epochs(&session), before + 4, "and off it");
+    }
+
+    /// What the state route sends of a program's screen draws the same, cell for cell, as the
+    /// frame route draws the screen itself, after the rows went through the wire's encoding:
+    /// colours by number and by RGB, bold, inverse, dim, underlines, strike, a wide char, a
+    /// combining mark and a link (#115).
+    #[test]
+    fn a_programs_rows_as_data_draw_as_its_screen_does() {
+        use program::{Colour, flags};
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        let output = concat!(
+            "\x1b[31mred\x1b[0m \x1b[38;2;10;200;30;1mbold rgb\x1b[0m \x1b[7minv\x1b[0m\r\n",
+            "\x1b[2mdim\x1b[0m \x1b[4:3mcurly\x1b[0m \x1b[9mstrike\x1b[0m \u{6f22}\u{5b57} e\u{301}!\r\n",
+            "\x1b]8;;https://example.com/\x1b\\link\x1b]8;;\x1b\\ \x1b[48;5;236m panel \x1b[0m end",
+        );
+        assert!(program.send(output.as_bytes().to_vec()));
+        session.poll(&theme);
+        let area = Rect::new(0, 0, 40, 5);
+        let mut frame = Grid::new(40, 5, Style::default());
+        session.draw(&mut frame, area, &theme, false);
+
+        let rows = session.shown_rows();
+        let sent = cellix_wire::encode(&rows).unwrap();
+        let rows: Vec<program::Row> = cellix_wire::decode(&sent).unwrap();
+        let mut state = Grid::new(40, 5, Style::default());
+        state.fill(
+            area,
+            Style {
+                bg: theme.sidebar.bg,
+                ..terminal::pane_of(&theme)
+            },
+        );
+        let look = terminal::Look {
+            theme: &theme,
+            ground: theme.sidebar.bg,
+            agent: session.drawn_as_agent(),
+        };
+        terminal::draw_rows(&mut state, area, 40, &rows, &look, |_, _| None, None);
+        assert_eq!(state, frame, "{}\n---\n{}", state.text(), frame.text());
+
+        let style_of = |row: usize, text: &str| {
+            let span = rows[row].spans.iter().find(|s| s.text.contains(text));
+            span.unwrap_or_else(|| panic!("{text} in {:?}", rows[row]))
+                .clone()
+        };
+        assert_eq!(style_of(0, "red").style.fg, Colour::Indexed(1));
+        let bold = style_of(0, "bold rgb").style;
+        assert_eq!(bold.fg, Colour::Rgb(10, 200, 30));
+        assert!(bold.has(flags::BOLD));
+        assert!(style_of(0, "inv").style.has(flags::INVERSE));
+        assert!(style_of(1, "dim").style.has(flags::DIM));
+        assert!(style_of(1, "curly").style.has(flags::UNDERCURL));
+        assert!(style_of(1, "strike").style.has(flags::STRIKE));
+        let wide = style_of(1, "\u{6f22}");
+        assert!(wide.wide);
+        assert_eq!(wide.text, "\u{6f22}\u{5b57}");
+        let accented = style_of(1, "e!");
+        let e = accented.text.chars().position(|c| c == 'e').unwrap() as u16;
+        assert_eq!(accented.marks, vec![(e, "\u{301}".to_string())]);
+        assert_eq!(
+            rows[1].text().trim_end(),
+            "dim curly strike \u{6f22}\u{5b57} e\u{301}!"
+        );
+        let link = style_of(2, "link").style.link;
+        assert_eq!(link.as_deref(), Some("https://example.com/"));
+        assert_eq!(style_of(2, "panel").style.bg, Colour::Indexed(236));
+        assert!(rows[3].spans.is_empty(), "a blank row is sent as nothing");
+    }
+
+    /// In an agent's chat a neutral panel the agent painted in its launch colours is drawn in
+    /// the theme's, and a wide char is a run of two cells of its own background, so one alone
+    /// on such a panel is a panel too, as the frame route drew it before the shared painter.
+    /// A single narrow cell of that colour stays a swatch (Codex's batch 1 review, 12).
+    #[test]
+    fn a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel() {
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        assert!(session.drawn_as_agent());
+        let pale = "\x1b[31;48;2;230;230;230m";
+        let output = format!("a{pale}\u{6f22}\x1b[0mb\r\na{pale}X\x1b[0mb");
+        assert!(program.send(output.into_bytes()));
+        session.poll(&theme);
+        let mut grid = Grid::new(40, 5, Style::default());
+        session.draw(&mut grid, Rect::new(0, 0, 40, 5), &theme, false);
+        assert_eq!(grid.cell(1, 0).symbol, "\u{6f22}");
+        assert_eq!(
+            grid.cell(1, 0).style.bg,
+            theme.row_hover,
+            "the wide char's panel"
+        );
+        assert_eq!(grid.cell(1, 1).symbol, "X");
+        assert_eq!(
+            grid.cell(1, 1).style.bg,
+            Rgb(230, 230, 230),
+            "a swatch stays"
+        );
+
+        // A run cut by a pane narrower than the program is a panel at the pane's edge too.
+        let (program, mut session) = fed();
+        let output = format!("\x1b[1;20H{pale}XY\x1b[0m");
+        assert!(program.send(output.into_bytes()));
+        session.poll(&theme);
+        let mut grid = Grid::new(40, 5, Style::default());
+        session.draw(&mut grid, Rect::new(0, 0, 20, 5), &theme, false);
+        assert_eq!(grid.cell(19, 0).symbol, "X");
+        assert_eq!(
+            grid.cell(19, 0).style.bg,
+            theme.row_hover,
+            "the run's first cell"
+        );
+    }
     /// A program that begins a synchronized update and never ends it, as one killed halfway
     /// through does: what it wrote is held, which changes nothing on screen, until the
     /// update's time is up. Then it shows, with nothing more coming.

@@ -103,6 +103,7 @@ mod setup_ui;
 mod side;
 mod start;
 mod state;
+pub(crate) mod state_surfaces;
 mod team;
 mod todos_form;
 pub mod view;
@@ -1832,6 +1833,9 @@ pub struct App {
     /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
     /// over every window: any of them answers it, and the first answer closes it everywhere.
     asking: Option<Confirm>,
+    /// Who asked the question in `asking`, under what id, and of which file: a state window
+    /// answers that question alone, as the window that asked it would.
+    raised: Option<state_surfaces::Raised>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2065,6 +2069,9 @@ pub struct App {
     /// The prompts typed in to go on their own, by `cellix_agent::prompt_key`: one comment
     /// asked about from its card. The prompt hook asks, and hands that prompt nothing else.
     alone: Vec<u64>,
+    /// When each agent holding harness work was last told its pace, in milliseconds, by its
+    /// name: told at most every quarter of an hour (`Request::Pace`).
+    pace_told: HashMap<String, u64>,
     /// A `Z` typed in Neovim's normal mode, waiting to see if it's `ZZ` or `ZQ`.
     neovim_z: bool,
     /// A review check waiting for an agent to be started.
@@ -2216,6 +2223,7 @@ impl App {
             panes: vec![0],
             views: view::Views::default(),
             asking: None,
+            raised: None,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2236,6 +2244,7 @@ impl App {
             checks: checks::Checks::default(),
             comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
+            pace_told: HashMap::new(),
             pending_review: None,
             neovim_z: false,
             finding: None,
@@ -19306,6 +19315,9 @@ impl App {
                 }
                 let _ = reply.send(found.is_some());
             }
+            Request::Pace { name, reply } => {
+                let _ = reply.send(self.pace_for(&name));
+            }
             Request::TakeThreads(reply) => {
                 let mut sent = Vec::new();
                 for thread in self.threads.iter_mut().filter(|t| t.waiting()) {
@@ -20119,6 +20131,15 @@ impl App {
                     .or(named)
                     .or_else(|| self.dock.sessions.iter().position(live))
                 {
+                    // A helper has no tab to bring forward: it's looked at in peek.
+                    Some(index)
+                        if !self.dock.sessions[index].tabbed
+                            && self.dock.sessions[index].called().is_some() =>
+                    {
+                        let name = self.dock.sessions[index].called().unwrap_or_default();
+                        let name = name.to_string();
+                        self.open_peek(&name);
+                    }
                     Some(index) => {
                         self.dock.active = Some(index);
                         self.dock.open = true;
@@ -21265,6 +21286,9 @@ impl App {
             && mouse.y == 0
         {
             self.press_agents_header(mouse.x);
+            return;
+        }
+        if self.press_own_rail(mouse) {
             return;
         }
 
@@ -24455,8 +24479,12 @@ impl App {
         grid.edge = Some(theme.activity.bg);
         if self.agents_layout() {
             self.draw_agents_header(grid);
+            self.draw_own_rail(grid);
             self.draw_dock(grid);
             self.draw_status(grid);
+            // A helper opened from the list is looked at here too: without it, its row's press
+            // opened peek and nothing showed it (to-do #128).
+            self.draw_peek(grid);
             self.draw_consent(grid);
             self.draw_tab_drag(grid);
             self.draw_overlay(grid);
