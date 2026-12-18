@@ -449,6 +449,9 @@ pub struct Replica {
     folders: HashMap<ObjectId, Folder>,
     /// The folders watched: one sent after it was let go is passed over.
     open_folders: HashSet<ObjectId>,
+    /// Folders watched since their last whole listing: changes from a watch before are
+    /// passed over until the server sends them whole again, as it does on a new watch.
+    awaiting: HashSet<ObjectId>,
     /// The workspace's questions waiting for an answer, in the order asked (1.16).
     pub questions: Vec<Question>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
@@ -522,6 +525,7 @@ impl Replica {
     /// A watch of a folder the window opened: the server sends it whole, then its changes.
     pub fn watch_folder(&mut self, id: ObjectId) -> Watch {
         self.open_folders.insert(id);
+        self.awaiting.insert(id);
         let generation = self.generations.entry(id).or_default();
         *generation += 1;
         let all = vec![Lines::new(0, u32::MAX)];
@@ -537,6 +541,7 @@ impl Replica {
     /// Lets go of a folder the window closed, and of what it held of it.
     pub fn unwatch_folder(&mut self, id: ObjectId) -> Watch {
         self.open_folders.remove(&id);
+        self.awaiting.remove(&id);
         self.folders.remove(&id);
         self.unwatch(id)
     }
@@ -658,6 +663,8 @@ impl Replica {
             self.questions = std::mem::take(&mut questions);
             applied.questions = true;
             self.folders.clear();
+            // Each open folder waits for its whole listing again: those carried here have it.
+            self.awaiting.extend(self.open_folders.iter().copied());
         }
         if !questions.is_empty() {
             for question in questions {
@@ -667,6 +674,7 @@ impl Replica {
         }
         for folder in folders {
             if self.open_folders.contains(&folder.id) {
+                self.awaiting.remove(&folder.id);
                 applied.folders.push(folder.id);
                 self.folders.insert(folder.id, folder);
             }
@@ -815,7 +823,9 @@ impl Replica {
                     set,
                     removed,
                 } => {
-                    if !self.open_folders.contains(&id) {
+                    // Let go of since, or opened again and waiting to be sent whole.
+                    let whole = folder_work.contains_key(&id);
+                    if !self.open_folders.contains(&id) || (self.awaiting.contains(&id) && !whole) {
                         continue;
                     }
                     let folder = match folder_work.entry(id) {
@@ -857,6 +867,9 @@ impl Replica {
         for (id, doc) in work {
             self.docs.insert(id, doc);
         }
+        for id in folder_work.keys() {
+            self.awaiting.remove(id);
+        }
         self.folders.extend(folder_work);
         if let Some(questions) = questions {
             self.questions = questions;
@@ -864,9 +877,10 @@ impl Replica {
         for id in gone {
             self.docs.remove(&id);
             applied.docs.retain(|d| *d != id);
-            if self.folders.remove(&id).is_some() {
-                self.open_folders.remove(&id);
-            }
+            // Gone before its listing came as much as after: closed, never open and empty.
+            self.folders.remove(&id);
+            self.open_folders.remove(&id);
+            self.awaiting.remove(&id);
             applied.folders.retain(|f| *f != id);
         }
         self.seq = delta.seq;

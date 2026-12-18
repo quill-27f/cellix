@@ -112,6 +112,17 @@ pub fn read(root: &Path) -> Result<Manage, String> {
             .filter(|(request, _)| request.approved_revision == id)
             .map(|(_, at)| at)
             .min(),
+        fast: history.pace().mode == super::pace::Mode::Fast,
+        limit: history.pace().limit_minutes,
+        problems: (history.open_problems().into_iter())
+            .map(|p| crate::setup_page::Reported {
+                id: p.id,
+                by: p.by.clone(),
+                task: p.task.clone(),
+                text: p.text.clone(),
+                at: p.at_unix_s,
+            })
+            .collect(),
     })
 }
 
@@ -241,7 +252,7 @@ pub fn assign(
     root: &Path,
     work: &Work,
     (leader, worker): (&crate::dock::Session, &crate::dock::Session),
-    (lead_tab, work_tab): (&str, &str),
+    (_lead_tab, work_tab): (&str, &str),
 ) -> Result<String, String> {
     use super::scheduler::{self, Constraints, Session};
     History::read(root)
@@ -263,12 +274,79 @@ pub fn assign(
     let grant = scheduler::prepare(root, &work.task, a.clone(), b.clone(), constraints)
         .map_err(|e| not_assigned(root, &e))?;
     scheduler::schedule(root, grant, a, b).map_err(|e| not_assigned(root, &e))?;
-    // The tabs as the person knows them, not the broker's names for them, in a short line.
-    Ok(if leader.called() == worker.called() {
-        format!("Gave “{}” to {lead_tab}.", work.title)
+    // The tab as the person knows it, not the broker's name for it, in a short line. Work
+    // for a role's own session goes to it, not through the lead's (17 December 2026).
+    Ok(format!("Gave “{}” to {work_tab}.", work.title))
+}
+
+/// What the session given `task` is told as Cellix types it in: the work itself, what done
+/// looks like and the pace, then the one command that reports it done. Until 17 December
+/// 2026 it was told only the to-do's title and to read its inbox, then to pull and
+/// acknowledge it before starting: three ways for work to reach an agent, where now it's
+/// the message.
+pub fn assigned_note(root: &Path, task: &str) -> Option<String> {
+    let history = History::read(root).ok()?;
+    let pin = history.pins.get(task)?;
+    let log = super::work_log(root).ok();
+    let item = log.iter().flat_map(|l| &l.items).find(|i| i.id == task);
+    let title = item.map_or(pin.outcome.as_str(), |i| i.text.as_str());
+    let (label, key) = match item {
+        Some(item) => (format!("#{}, ", item.number), item.number.to_string()),
+        None => (String::new(), task.to_string()),
+    };
+    let mut out = format!("The person assigned you {label}“{title}”, in the harness.");
+    let description = pin.description.trim();
+    if !description.is_empty() && description != title {
+        out.push_str(&format!("\n\n{description}"));
+    }
+    let criteria = pin.criteria();
+    if criteria.is_empty() {
+        out.push_str(&format!(
+            "\n\nIt's done when it meets the contract's criteria: `cellix harness revision {}` \
+             shows them.",
+            pin.revision
+        ));
     } else {
-        format!("Gave “{}” to {work_tab}, through {lead_tab}.", work.title)
-    })
+        out.push_str("\n\nIt's done when:");
+        for criterion in criteria {
+            out.push_str(&format!("\n- {criterion}"));
+        }
+    }
+    out.push_str(&format!(
+        "\n\n{}\n\nWhen it's done, report it with `cellix harness done {key} --summary \"what you \
+         did\"`.",
+        super::pace::words(history.pace(), None)
+    ));
+    Some(out)
+}
+
+/// What the session called `name` is told of its pace on the harness work it holds, at
+/// `now` (milliseconds): which to-do, the person's choice of pace and how long since it went
+/// out. Nothing for a session holding no work, or one given it under a quarter of an hour
+/// ago, which heard its pace with the work.
+pub fn pace_for(root: &Path, name: &str, now: u64) -> Option<String> {
+    let history = History::read(root).ok()?;
+    let binding = (history.bindings.values())
+        .filter_map(|entries| entries.last())
+        .find(|b| b.state.active() && b.worker.name == name)?;
+    let since = (binding.operator_scheduled_at).or_else(|| binding.events.first().map(|e| e.at))?;
+    let minutes = now.saturating_sub(since) / 60_000;
+    if minutes < 15 {
+        return None;
+    }
+    let log = super::work_log(root).ok();
+    let item = log
+        .iter()
+        .flat_map(|l| &l.items)
+        .find(|i| i.id == binding.task);
+    let which = item.map_or_else(
+        || "the harness work you hold".to_string(),
+        |i| format!("#{} “{}”", i.number, i.text),
+    );
+    Some(format!(
+        "On {which}: {}",
+        super::pace::words(history.pace(), Some(minutes))
+    ))
 }
 
 /// Why work wasn't given out, in the person's words: a harness that takes no more at once

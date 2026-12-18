@@ -260,7 +260,7 @@ fn approving_a_plan_gives_its_independent_steps_to_free_roles_at_once() {
         "step 2 waits on 1",
         "step 4 waits on 2 and 3",
         "Steps 1 and 3 started together: they don't depend on each other.",
-        "Don't do these steps yourself",
+        "under way in other sessions, so doing one yourself would do it twice",
     ] {
         assert!(handed.contains(words), "{words:?} missing: {handed}");
     }
@@ -601,9 +601,10 @@ fn assign_asks_whether_its_work_runs_as_subagents_or_a_team() {
     assert!(!shown.contains("As subagents:"), "{shown}");
 }
 
-/// What the lead is told with work Give gives out, as the person chose: as subagents, the
-/// role that takes it reports only to the lead; as a team, the roles open here are named to it
-/// to message each other. (The real binary's
+/// What the session given work is told of how it runs, as the person chose: as subagents,
+/// a role given work tells the lead when it's done and messages no other role, and the lead
+/// hearing it hands parts on to subagents that report only to it; as a team, the other roles
+/// open here, and the lead, are named to it to message each other. (The real binary's
 /// `a_pinned_to_do_is_given_to_the_lead_from_manage_harness` sees a team's words typed into the
 /// lead's tab.)
 #[test]
@@ -614,21 +615,23 @@ fn the_lead_is_told_how_assigned_work_runs() {
     let (app, roles) = opened(dir.path(), &root);
     let (lead, tester) = (roles.lead.as_str(), roles.tester.as_str());
     let told = app.assigned_how(Mode::Subagents, (lead, tester));
-    let words = format!("{tester} reports only to you, and doesn't message the other roles");
+    let words = format!("tell {lead} when it's done, with `cellix agent send {lead}");
     assert!(told.contains(&words), "{told}");
+    assert!(told.contains("don't message the other roles"), "{told}");
     let told = app.assigned_how(Mode::Subagents, (lead, lead));
     assert!(
-        told.contains("anyone you hand a part to reports only to you"),
+        told.contains("If you hand parts of it on, the person chose subagents for it: each reports only to you"),
         "{told}"
     );
     let told = app.assigned_how(Mode::Team, (lead, tester));
     for words in [
-        "Run it as a team: you and ",
+        "The person chose a team for it: you and ",
+        lead,
         roles.reviewer.as_str(),
-        roles.tester.as_str(),
         "message each other directly",
     ] {
         assert!(told.contains(words), "{words:?} missing: {told}");
     }
-    assert!(!told.contains(&format!("you and {lead}")), "{told}");
+    assert!(!told.contains(&format!("you and {tester}")), "{told}");
+    assert!(!told.contains(&format!(", {tester}")), "{told}");
 }

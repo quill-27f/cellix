@@ -47,8 +47,29 @@ const PASSIVE_PROTOCOL: u32 = 1;
 pub const VIEW: &str = "view 1";
 /// How long a window waits for a broker to say it's attached.
 const WELCOME_TIME: Duration = Duration::from_secs(2);
-/// How long a window waits for a broker it started to answer.
+/// How long a window waits for a broker it started to answer, when it can't tell whether that
+/// still runs.
 const START_TIME: Duration = Duration::from_secs(5);
+/// How long a window waits at most for a broker it started that still runs: a first start
+/// after an update, or one on a busy machine, took past the 5 s it once had, and the window
+/// then held the folder itself, without a server (`cellix::server::START_MOST`).
+const START_MOST: Duration = Duration::from_secs(60);
+
+/// What a window's `launch` started: whether it still runs, when that can be told.
+pub trait Launched {
+    /// `None` when it can't be told: the window then waits `START_TIME`, as it always did.
+    fn running(&self) -> Option<bool> {
+        None
+    }
+}
+
+impl Launched for () {}
+
+impl<F: Fn() -> Option<bool>> Launched for F {
+    fn running(&self) -> Option<bool> {
+        self()
+    }
+}
 /// How long a broker with nothing to do waits before it ends, so a window that's starting
 /// again, or a hook that's on its way, finds it.
 const IDLE: Duration = Duration::from_secs(2);
@@ -280,6 +301,9 @@ pub struct State {
     busy: usize,
     /// When it last had anything to do.
     idle_since: Option<Instant>,
+    /// It's ending, having had nothing to do: a window that comes now isn't welcomed into it,
+    /// and starts another.
+    ending: bool,
 }
 
 impl State {
@@ -355,16 +379,15 @@ pub fn serve(
         idle_since: Some(Instant::now()),
         ..State::default()
     }));
-    let ended = Arc::new(AtomicBool::new(false));
     ready(Windows(state.clone()));
     let desk = Arc::new(desk);
     {
-        let (state, ended, desk) = (state.clone(), ended.clone(), desk.clone());
+        let (state, desk) = (state.clone(), desk.clone());
+        // Each connection is answered, even one that came as this ends: dropped unread, a
+        // window took the silence for a Cellix from before brokers and held the folder itself.
+        // One that attaches then is told the broker is ending (`State::ending`).
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                if ended.load(Ordering::Relaxed) {
-                    return;
-                }
                 // Only this user's own programs: the sockets folder is closed to everyone else
                 // already, and this holds even if it weren't.
                 if !same_user(&stream) {
@@ -379,12 +402,24 @@ pub fn serve(
             }
         });
     }
+    // Ends under the lock a window attaches under, so none is welcomed into a broker that's
+    // going, removing the socket when it's still this broker's.
+    let end = |remove: bool| {
+        let mut held = state.lock().ok();
+        if let Some(state) = held.as_mut() {
+            state.ending = true;
+        }
+        if remove {
+            let _ = std::fs::remove_file(&path);
+        }
+        drop(held);
+    };
     loop {
         thread::sleep(Duration::from_millis(250));
         // Another took the path, as a Cellix from before brokers does: it's theirs now.
         let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| crate::stamp(&m) == made);
         if !ours {
-            ended.store(true, Ordering::Relaxed);
+            end(false);
             return Ok(());
         }
         // The server ended of its own accord: the folder is free for the next.
@@ -393,8 +428,7 @@ pub fn serve(
             .as_ref()
             .is_some_and(|d| d.stop.load(Ordering::Relaxed));
         if stopped {
-            ended.store(true, Ordering::Relaxed);
-            let _ = std::fs::remove_file(&path);
+            end(true);
             return Ok(());
         }
         let quiet = match state.lock() {
@@ -407,14 +441,23 @@ pub fn serve(
                     false
                 } else {
                     let since = *state.idle_since.get_or_insert_with(Instant::now);
-                    since.elapsed() >= IDLE
+                    // Decided and done under the lock a window attaches under: one accepted
+                    // as this ended was welcomed into a broker that was going, and found its
+                    // socket gone at its next request. (`end`, done here as the lock is held.)
+                    let quiet = since.elapsed() >= IDLE;
+                    if quiet {
+                        state.ending = true;
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    quiet
                 }
             }
-            Err(_) => true,
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                true
+            }
         };
         if quiet {
-            ended.store(true, Ordering::Relaxed);
-            let _ = std::fs::remove_file(&path);
             return Ok(());
         }
     }
@@ -520,7 +563,9 @@ fn request(
             .and_then(|desk| desk.showing.lock().ok().map(|s| *s))
             .unwrap_or_default()
     };
-    if line == SERVER {
+    // A test's server from before 0.39, which didn't know this request and passed it on as
+    // any other: what it said wasn't its facts.
+    if line == SERVER && std::env::var_os("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST").is_none() {
         let views = views();
         let facts = state.lock().map(|state| {
             let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
@@ -661,6 +706,19 @@ fn attached(
     }
     let id = {
         let mut state = state.lock().map_err(|_| io::Error::other("poisoned"))?;
+        if state.ending {
+            // With its runtime, so one asking for this runtime hears it's ending, not that
+            // it's another.
+            let runtime = state.runtime.clone();
+            drop(state);
+            return welcome(Welcome {
+                runtime,
+                attached: false,
+                protocol: PROTOCOL,
+                took: false,
+                error: "this folder's broker is ending".into(),
+            });
+        }
         // Validate on the same connection, before changing which window owns input.
         if expected.is_some_and(|id| id != state.runtime) {
             drop(state);
@@ -1012,13 +1070,13 @@ impl Drop for Link {
 /// what it lists. Says whether another window was in front until now. An `AddrInUse` error
 /// means a Cellix from before brokers serves the folder.
 #[cfg(unix)]
-pub(crate) fn attach(
+pub(crate) fn attach<L: Launched>(
     root: &Path,
     comments: SharedComments,
     requests: Sender<crate::Request>,
     (passive, always, pane): (bool, bool, bool),
     expected: Option<&str>,
-    launch: impl FnOnce() -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<L>,
 ) -> io::Result<(Link, bool)> {
     let path = crate::socket_path(root);
     if let Some(dir) = path.parent() {
@@ -1044,14 +1102,37 @@ pub(crate) fn attach(
     let (stream, reader, welcome) = match greeted {
         Some(greeted) => greeted,
         None => {
-            launch()?;
-            let deadline = Instant::now() + START_TIME;
+            let started = launch()?;
+            // Waited for while it runs, as a client waits for a server it started: given up
+            // on at once if it ended, and after a minute at most.
+            let began = Instant::now();
             loop {
                 match greet(&path, &attach, None) {
                     Ok(greeted) => break greeted,
                     Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
-                    Err(e) if Instant::now() > deadline => return Err(e),
-                    Err(_) => thread::sleep(Duration::from_millis(20)),
+                    Err(e) => {
+                        let running = started.running();
+                        if running == Some(false) {
+                            // Its socket may have come as it ended.
+                            match greet(&path, &attach, None) {
+                                Ok(greeted) => break greeted,
+                                Err(_) => {
+                                    return Err(io::Error::other(format!(
+                                        "the folder's broker ended as it started ({e})"
+                                    )));
+                                }
+                            }
+                        }
+                        let most = if running.is_some() {
+                            START_MOST
+                        } else {
+                            START_TIME
+                        };
+                        if began.elapsed() > most {
+                            return Err(e);
+                        }
+                        thread::sleep(Duration::from_millis(20));
+                    }
                 }
             }
         }
@@ -1110,13 +1191,50 @@ pub(crate) fn attach(
     ))
 }
 
+/// Connects to `path`, giving up after `wait`. A connection is made at once, or refused, except
+/// on Linux to a server that's hung with its backlog full: connect then waits for room that
+/// never comes, and `cellix server restart` hung with it.
+#[cfg(unix)]
+pub fn connect_within(path: &Path, wait: Duration) -> io::Result<std::os::unix::net::UnixStream> {
+    let (send, connected) = channel();
+    let path = path.to_path_buf();
+    // Left waiting if it doesn't finish: it ends with the connection, or the process.
+    thread::spawn(move || {
+        let _ = send.send(std::os::unix::net::UnixStream::connect(path));
+    });
+    connected.recv_timeout(wait).unwrap_or_else(|_| {
+        Err(io::Error::new(
+            ErrorKind::TimedOut,
+            "its socket takes no more connections",
+        ))
+    })
+}
+
+/// The process listening on `root`'s socket, as the system says of a connection to it: known
+/// from the moment the connection is made, before anything accepts it, so a server that's hung
+/// and answers nothing is found, as is one from before it said its own process. None where the
+/// system doesn't say. An error where nothing could connect: `NotFound` or `ConnectionRefused`
+/// where nothing listens or its backlog is full, `TimedOut` where connecting waited past `wait`.
+#[cfg(unix)]
+pub fn listener_pid(root: &Path, wait: Duration) -> io::Result<Option<u32>> {
+    socket_peer(&crate::socket_path(root), wait)
+}
+
+/// `listener_pid`, of the socket at `socket`.
+#[cfg(unix)]
+pub fn socket_peer(socket: &Path, wait: Duration) -> io::Result<Option<u32>> {
+    let stream = connect_within(socket, wait)?;
+    Ok(peer_pid(&stream).and_then(|pid| u32::try_from(pid).ok()))
+}
+
 /// What `root`'s server says of itself, asked without attaching: None where none answers in a
 /// moment, or one from before it said this.
 #[cfg(unix)]
 pub fn server_facts(root: &Path) -> Option<ServerFacts> {
-    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
     // A one-off look, as `cellix server ls` takes, can wait for a busy server.
-    let timeout = Some(Duration::from_secs(2));
+    let wait = Duration::from_secs(2);
+    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
+    let timeout = Some(wait);
     stream.set_read_timeout(timeout).ok()?;
     stream.set_write_timeout(timeout).ok()?;
     writeln!(stream, "{SERVER}").ok()?;
@@ -1151,7 +1269,7 @@ pub fn running_runtime(root: &Path) -> Option<String> {
 #[cfg(unix)]
 pub fn running_runtime_within(root: &Path, wait: Duration) -> Option<String> {
     use std::io::Read;
-    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
+    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
     let timeout = Some(wait);
     stream.set_read_timeout(timeout).ok()?;
     stream.set_write_timeout(timeout).ok()?;

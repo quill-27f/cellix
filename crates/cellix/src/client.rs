@@ -1419,11 +1419,12 @@ impl Remote {
             ClientMsg::Paste(wire::Paste::Text(text)) => wire::Input::Text(text),
             other => return Some(other),
         };
+        let measure = self.measure.clone();
         let out = self
             .state
             .get_mut()
             .as_mut()
-            .map(|state| state.input(&input))
+            .map(|state| state.input(&input, measure.as_ref()))
             .unwrap_or_default();
         self.state_out(out);
         self.changed = true;
@@ -1575,9 +1576,11 @@ impl Remote {
     fn draw(&self, grid: &mut Grid) {
         match self.state.borrow_mut().as_mut() {
             Some(state) if state.started() => {
+                // The person's own appearance and fonts, never the server's.
+                state.window.theme = self.theme;
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
-                state.draw(&mut drawn);
+                state.draw(&mut drawn, self.measure.as_ref());
                 fit(&drawn, grid, self.theme.activity);
             }
             _ => self.draw_frame(grid),

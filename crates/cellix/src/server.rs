@@ -32,7 +32,7 @@ mod serve;
 mod state;
 mod state_tree;
 #[cfg(unix)]
-pub(crate) use serve::Preparing;
+pub(crate) use serve::{Preparing, launch_watched};
 #[cfg(unix)]
 pub use serve::{Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down, stop};
 

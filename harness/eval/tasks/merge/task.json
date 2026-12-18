@@ -1,0 +1,9 @@
+{
+  "title": "Merge touching and unsorted booking ranges",
+  "description": "bookings.ranges.merge gives wrong results when two ranges touch (one ends the day the next starts) or when the ranges come unsorted, and total_days with them. Fix merge so they merge; keep the rest of its behaviour.",
+  "criteria": [
+    "merge joins ranges that touch or overlap, in any input order, without changing its input",
+    "total_days is right for unsorted input",
+    "the existing tests still pass"
+  ]
+}

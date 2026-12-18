@@ -424,7 +424,7 @@ impl App {
                 page.ask = None;
                 page.focus = None;
                 page.work_note = Some((said, false));
-                self.tell_assigned(&work.title, (leader, worker), lead_tab);
+                self.tell_assigned(work, (leader, worker), work_tab);
             }
             // The question goes: what it came to is said where it was pressed.
             Err(why) => {
@@ -435,39 +435,41 @@ impl App {
         }
     }
 
-    /// Tells the lead's tab that work was given out, as a message from Cellix, so it starts on
-    /// it now, rather than the next time it happens to look, and hands work for a session of
-    /// its own on to it with word that it's there. What came of telling it is heard in
+    /// Tells the session that takes the work, as a message from Cellix, what it is, what
+    /// done looks like and the pace, so it starts on it now rather than the next time it
+    /// happens to look (`manage::assigned_note`). Work for a role's own session goes to it
+    /// directly: until 17 December 2026 the lead was told to read its inbox and hand it on,
+    /// three steps where the message is one. What came of telling it is heard in
     /// `poll_setup` and said under To assign: a message waits while the person types in that
     /// tab, and one that waited past its time was dropped unseen, so assigned work sat in an
     /// inbox nobody looked at (13 December 2026).
-    fn tell_assigned(&mut self, title: &str, (leader, worker): (&str, &str), lead_tab: &str) {
-        let mut text = if leader == worker {
-            format!(
-                "“{title}” is assigned to you in the harness: start on it now. Run `cellix \
-                 harness native inbox` and take it, as its next action says."
-            )
-        } else {
-            format!(
-                "“{title}” is assigned in the harness, to {worker} through you: hand it on now. \
-                 Run `cellix harness native inbox` and hand it on as it says, then tell {worker} \
-                 with `cellix agent send {worker} \"Work is in your harness inbox: start on it \
-                 now\"`."
-            )
-        };
-        // How its roles work on it, as the person chose in the question.
+    fn tell_assigned(
+        &mut self,
+        work: &crate::setup_page::Work,
+        (leader, worker): (&str, &str),
+        work_tab: &str,
+    ) {
+        #[cfg(unix)]
+        let note =
+            crate::harness_revisions::manage::assigned_note(self.workspace.root(), &work.task);
+        #[cfg(not(unix))]
+        let note: Option<String> = None;
+        let mut text = note.unwrap_or_else(|| {
+            format!("The person assigned you “{}”, in the harness.", work.title)
+        });
+        // How the roles work on it, as the person chose in the question.
         let mode = self
             .setup_page
             .as_ref()
             .map(|p| p.give_as)
             .unwrap_or_default();
-        text.push(' ');
+        text.push_str("\n\n");
         text.push_str(&self.assigned_how(mode, (leader, worker)));
         let (reply, heard) = std::sync::mpsc::channel();
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
             call: cellix_agent::team::Call::Send {
-                name: leader.to_string(),
+                name: worker.to_string(),
                 text: cellix_agent::team::note(&text),
                 wait: false,
                 force: false,
@@ -477,12 +479,13 @@ impl App {
         };
         self.agent_call(asked, reply);
         if let Some(page) = &mut self.setup_page {
-            page.telling = Some((lead_tab.to_string(), heard));
+            page.telling = Some((work_tab.to_string(), heard));
         }
     }
 
-    /// What the lead is told of how the roles work on work given out: as subagents, each
-    /// reporting only to it; as a team, the roles open here messaging each other by name.
+    /// What the session given work is told of how the roles work on it, as the person chose:
+    /// as subagents, a part handed on reports only to whoever handed it; as a team, the roles
+    /// open here message each other by name.
     pub(super) fn assigned_how(
         &self,
         mode: crate::fanout::Mode,
@@ -490,38 +493,44 @@ impl App {
     ) -> String {
         use crate::fanout::Mode;
         match mode {
-            Mode::Subagents if leader == worker => "Run it as subagents: anyone you hand a part \
-                 to reports only to you, and doesn't message the others."
+            Mode::Subagents if leader == worker => "If you hand parts of it on, the person chose \
+                 subagents for it: each reports only to you and doesn't message the others."
                 .to_string(),
             Mode::Subagents => format!(
-                "Run it as subagents: {worker} reports only to you, and doesn't message the \
-                 other roles; tell it so."
+                "The person chose subagents for it: tell {leader} when it's done, with `cellix \
+                 agent send {leader} \"…\"`, and don't message the other roles."
             ),
             Mode::Team => {
-                let others: Vec<String> = (self.agents.team_tabs.iter())
-                    .filter_map(|(_, serial, _)| {
-                        let session = (self.dock.sessions.iter())
-                            .find(|s| s.serial() == *serial && !s.exited)?;
-                        let name = session.called()?;
-                        (name != leader).then(|| name.to_string())
-                    })
-                    .collect();
+                let mut others: Vec<String> = Vec::new();
+                if leader != worker {
+                    others.push(leader.to_string());
+                }
+                for (_, serial, _) in &self.agents.team_tabs {
+                    let session =
+                        (self.dock.sessions.iter()).find(|s| s.serial() == *serial && !s.exited);
+                    if let Some(name) = session.and_then(|s| s.called())
+                        && name != worker
+                        && !others.iter().any(|o| o == name)
+                    {
+                        others.push(name.to_string());
+                    }
+                }
                 let team = if others.is_empty() {
                     "the roles you start".to_string()
                 } else {
                     others.join(", ")
                 };
                 format!(
-                    "Run it as a team: you and {team} message each other directly with `cellix \
-                     agent send NAME \"…\"` where your work meets; tell each one you hand a part \
-                     to who else is on it."
+                    "The person chose a team for it: you and {team} message each other directly \
+                     with `cellix agent send NAME \"…\"` where your work meets; tell each one you \
+                     hand a part to who else is on it."
                 )
             }
         }
     }
 
-    /// Hears whether the lead's tab was told of work given out: says so under To assign, or,
-    /// where it wasn't, that the work is in its inbox and to tell it in its tab. True when it
+    /// Hears whether the tab given work was told of it: says so under To assign, or, where it
+    /// wasn't, that the work is in its inbox and to tell it in its tab. True when it
     /// heard.
     fn hear_told(&mut self) -> bool {
         use cellix_agent::team::{Answer, code};
@@ -654,6 +663,7 @@ impl App {
                     prompt: crate::harness_revisions::roles::prompt_first(
                         &parsed.prompt,
                         is_lead,
+                        proposal,
                         revision,
                     ),
                 });
@@ -773,6 +783,53 @@ impl App {
     }
 
     /// Picks the agent a role opens in, kept for every session on the machine.
+    /// What the agent called `name` is told of its pace on the harness work it holds: the
+    /// person's choice and the time gone (`manage::pace_for`), at most every quarter of an
+    /// hour, so a long stretch of work hears it now and then and costs little; nothing
+    /// otherwise.
+    pub(super) fn pace_for(&mut self, name: &str) -> String {
+        const EVERY_MS: u64 = 15 * 60_000;
+        let now = cellix_review::todos::now();
+        if (self.pace_told.get(name)).is_some_and(|told| now.saturating_sub(*told) < EVERY_MS) {
+            return String::new();
+        }
+        #[cfg(unix)]
+        let told = crate::harness_revisions::manage::pace_for(self.workspace.root(), name, now);
+        #[cfg(not(unix))]
+        let told: Option<String> = None;
+        let Some(told) = told else {
+            return String::new();
+        };
+        self.pace_told.insert(name.to_string(), now);
+        told
+    }
+
+    /// Makes a change to the approved harness that asks nothing first (a pace, a report
+    /// cleared), then reads the page again; one refused says why where the page's notes go.
+    fn change_harness(
+        &mut self,
+        change: impl FnOnce(&std::path::Path, &crate::setup_page::Manage) -> std::io::Result<()>,
+    ) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        let Some(manage) = page.manage.clone() else {
+            return;
+        };
+        let root = page.root.clone();
+        #[cfg(unix)]
+        match change(&root, &manage) {
+            Ok(()) => {
+                if let Ok(read) = crate::harness_revisions::manage::read(&root) {
+                    page.manage = Some(read);
+                }
+            }
+            Err(why) => page.note = Some((format!("Not changed: {why}."), true)),
+        }
+        #[cfg(not(unix))]
+        let _ = (change, manage, root);
+    }
+
     fn pick_team_agent(&mut self, stem: String, agent: &'static str) {
         if let Some(page) = &mut self.setup_page
             && let Some(role) = page.team.iter_mut().find(|r| r.stem == stem)
@@ -1398,6 +1455,36 @@ impl App {
                 }
             }
             SetupHit::Settings => page.settings_open = !page.settings_open,
+            #[cfg(unix)]
+            SetupHit::ClearProblem(id) => {
+                self.change_harness(|root, _| crate::harness_revisions::problems::clear(root, id))
+            }
+            #[cfg(unix)]
+            SetupHit::Fast(fast) => self.change_harness(move |root, m| {
+                use crate::harness_revisions::pace::{self, Mode, Pace};
+                let mode = if fast { Mode::Fast } else { Mode::Thorough };
+                pace::set(
+                    root,
+                    Pace {
+                        mode,
+                        limit_minutes: m.limit,
+                    },
+                )
+            }),
+            #[cfg(unix)]
+            SetupHit::Limit(limit) => self.change_harness(move |root, m| {
+                use crate::harness_revisions::pace::{self, Mode, Pace};
+                let mode = if m.fast { Mode::Fast } else { Mode::Thorough };
+                pace::set(
+                    root,
+                    Pace {
+                        mode,
+                        limit_minutes: limit,
+                    },
+                )
+            }),
+            #[cfg(not(unix))]
+            SetupHit::ClearProblem(_) | SetupHit::Fast(_) | SetupHit::Limit(_) => {}
             // The question's button keeps the keyboard, so Enter still gives the work out.
             SetupHit::GiveAs(mode) => {
                 page.give_as = mode;

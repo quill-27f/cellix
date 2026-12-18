@@ -5,7 +5,7 @@ use cellix_wire::state::{
 };
 
 use super::*;
-use cellix_render::{RegionKind, region};
+use cellix_render::{CellMeasure, RegionKind, region};
 
 const A: ObjectId = 7;
 const B: ObjectId = 8;
@@ -98,7 +98,7 @@ impl Fixture {
     }
 
     fn input(&mut self, input: Input) {
-        let out = self.window.input(&mut self.replica, &input);
+        let out = self.window.input(&mut self.replica, &input, &CellMeasure);
         self.take(out);
         self.draw();
     }
@@ -139,7 +139,8 @@ impl Fixture {
     }
 
     fn draw(&mut self) {
-        self.window.draw(&self.replica, &mut self.grid);
+        self.window
+            .draw(&self.replica, &mut self.grid, &CellMeasure);
     }
 
     /// The server's batch: these changes on top of the last.
@@ -389,6 +390,37 @@ fn panes_side_by_side_watch_both_documents() {
     assert_eq!(watches(&f), [(B, true)]);
 }
 
+/// The tab and status rows take the window's own theme, which its client sets from the
+/// person's appearance (plan §5), in the dark theme and the light alike.
+#[test]
+fn the_chrome_is_drawn_in_the_window_s_theme() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("one\ntwo\n");
+        f.window.theme = theme;
+        f.draw();
+        let (w, h) = f.window.size;
+        let row = f.grid.row_text(0);
+        let behind = row.find("b.txt").expect("b.txt's tab") as u16;
+        assert_eq!(
+            f.grid.cell(1, 0).style,
+            theme.tab_active,
+            "the tab in front"
+        );
+        assert_eq!(f.grid.cell(behind, 0).style, theme.tab, "a tab behind");
+        assert_eq!(
+            f.grid.cell(w - 1, 0).style,
+            theme.tab,
+            "the row after the tabs"
+        );
+        assert_eq!(f.grid.cell(0, h - 1).style, theme.status, "the status row");
+        assert_eq!(
+            f.grid.cell(w - 1, h - 1).style,
+            theme.status,
+            "the status row's end"
+        );
+    }
+}
+
 /// A window holding lines `parts` of `text` as document A, each part a chunk of its own.
 fn held_in(text: &str, parts: &[(u32, u32)]) -> Fixture {
     let starts: Vec<usize> = std::iter::once(0)
@@ -550,7 +582,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
     };
     let drawn = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, TEXT);
-        client.draw(&mut grid);
+        client.draw(&mut grid, &CellMeasure);
         (0..grid.height())
             .map(|y| {
                 (0..grid.width())
@@ -589,16 +621,19 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
         vec![A],
     ));
     for _ in 0..45 {
-        client.input(&Input::Key {
-            key: Key::Down,
-            mods: Mods::default(),
-            repeat: false,
-        });
+        client.input(
+            &Input::Key {
+                key: Key::Down,
+                mods: Mods::default(),
+                repeat: false,
+            },
+            &CellMeasure,
+        );
     }
     // The lines it stands on, as the server sends what's watched.
     client.take(snapshot(2, 2, vec![], vec![A]));
     for _ in 0..3 {
-        client.input(&shift(Key::Right));
+        client.input(&shift(Key::Right), &CellMeasure);
     }
     let before = client.window.panes[0].view();
     assert_eq!(before.caret, (45, 3));
@@ -695,7 +730,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     };
     let status = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, TEXT);
-        client.draw(&mut grid);
+        client.draw(&mut grid, &CellMeasure);
         let y = grid.height() - 1;
         (0..grid.width())
             .map(|x| grid.cell(x, y).symbol.clone())
@@ -725,7 +760,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         vec![1],
     ));
     for _ in 0..5 {
-        client.input(&key(Key::Down, false));
+        client.input(&key(Key::Down, false), &CellMeasure);
     }
     assert_eq!(client.window.panes[0].view().caret, (5, 0));
     // With no path, the status row names it by its label.
@@ -759,12 +794,12 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         vec![41],
     ));
     assert_eq!(client.window.active(), None);
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(40));
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(41));
     for _ in 0..5 {
-        client.input(&key(Key::Down, false));
+        client.input(&key(Key::Down, false), &CellMeasure);
     }
     client.take(start(5));
     client.take(snapshot(
@@ -781,7 +816,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     );
 
     // a.txt gone, b.txt and c.txt left: Ctrl+Shift+Tab goes to the last tab.
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     client.take(start(6));
     client.take(snapshot(
         6,
@@ -791,7 +826,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     ));
     assert_eq!(client.window.active(), None);
     assert!(status(&mut client).contains("renamed or deleted"));
-    client.input(&key(Key::BackTab, true));
+    client.input(&key(Key::BackTab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(61));
     // c.txt gone, b.txt and d.txt left: Ctrl+Tab goes to the first.
     client.take(start(7));
@@ -802,7 +837,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         vec![],
     ));
     assert_eq!(client.window.active(), None);
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(70));
 
     // b.txt gone, then back with no key pressed: the word that it's gone goes with it.

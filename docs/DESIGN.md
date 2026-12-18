@@ -1722,6 +1722,17 @@ goes, at the next key. Until 0.10.0 a message kept 64 columns and no more: shari
 what BibTeX said lost its end, the name of the file it couldn't open, to the cursor's place in
 a window of 140 columns.
 
+Each item on the bar, the branch, the count of problems, the zoom, the workspaces, Compass, the
+bell, Settings and Quit, has one chip, measured round what it holds, and its control region is
+that chip. Desktop lights a control under its own pointer over the region at once, so the server
+fills a hovered item's chip only for terminals, and fills it in Desktop only while what it opens
+shows. By the cells the branch's region was a column a letter and the row's full height: Desktop
+lit a box wider than the name down to the window's foot, over the chip (to-do 121, 17 December
+2026). The branch's chip keeps as much air after the name as before the mark's ink, and where there are
+pictures what follows it starts two columns after the chip, measured: by its letters the hints
+stood 85 px after "mainline" and 28 after a long branch. On cells it's a column a letter, as
+drawn.
+
 ## Row height
 
 `row_height` is `airy`, `comfortable` or `terminal`, chosen on Settings' Appearance page under
@@ -1998,6 +2009,24 @@ third point on trying 0.10.0). Only the heading's paint is raised
 and a press on the row of air counts as one on the heading (`on_sidebar_heading`). The
 sidebar has a row less for its list. What a view says when it has nothing to list wraps
 inside the sidebar, with two columns clear at its far edge.
+
+The Explorer's heading is measured as it's drawn and stays inside the sidebar, a column clear of
+its edge (`explorer::header_layout`). The folder's name gives way first, cut with "…" down to
+eight letters; the branch then, cut in its middle so its end, what tells branches apart, stays
+("feature/harv…orchard-block"); the name to four letters only where the branch would keep fewer
+than six; and where not a letter of the branch fits, the name has the row. The branch's picker
+is the bottom bar's branch button with a chevron, as it opens a list: the branch's mark and
+name, no fill at rest, where a fill read as a chosen row in the light theme, and lit under the
+pointer as the bar's items are, its region its chip and its chip the bar's height. The
+heading's words share one baseline: the branch's, a size over the name's, is raised a device
+pixel (`BRANCH_BASELINE`) with its chip, as each centred by its own size stood a pixel apart.
+A cut is moved to a "/" or "-" within three letters, so neither end is a piece of a word. On
+cells the picker stands two columns after the name, with "▾" after the branch. A
+whole branch's chip is as wide as its mark and words; a cut one's runs to the heading's end. Counted by the cells, a long
+folder's name pushed the branch to "m", with its chip still the whole name's width, past the
+sidebar into the editor (to-do 122, 17 December 2026); the first fix's four letters of the
+name read as nothing, and a branch cut at its end lost its distinguishing part (the
+ui-expert's review).
 
 A file's icon says its kind, as an icon theme's does: a disc with the letter cut out for Rust
 and Python, Markdown's mark, git's diamond, braces for JSON, brackets for a config, angle
@@ -3700,6 +3729,20 @@ keyboard and pastes go to it while it's open; a press outside it or its × close
 press does nothing else. Keep as Tab gives it a tab of its own, in front. A helper that outlives
 its agent gets one too.
 
+A helper is listed whatever its hooks manage (to-do #128, 17 December 2026). Its own row stands
+for it only once its hooks have said something; Claude Code's record of its process links it to
+its conversation earlier, and from a linked worktree its hooks never reached Cellix (#124), so
+seven helpers stood in neither list. A notification that asks for a helper opens it in peek too,
+not as the pane's tab, and peek is drawn in the agents layout as everywhere else (a press on a
+helper opened it where nothing showed it, so its permission prompt couldn't be answered). The
+agents layout's list keeps each agent's helpers right under it, in the side pane's order, and in
+Desktop the workspace draws that list itself, beside the panes: Desktop's sidebar lists
+workspaces, and with the list's room given to the panes the person saw four panes and no way to
+their agents (#129). The header counts sessions and helpers apart, "1 session · 8 helpers", where
+it said "1 sessions" over nine. An agent that puts its name aside to start one
+(`env -u CELLIX_NAME cellix agent run`) starts it for the person, with a tab of its own: its call
+is still known to come from its session, but a parent is only what a caller names itself.
+
 An agent's name in any terminal's text, as in what one agent said to another, is a way to it:
 Ctrl+click on the name of a live agent opens a helper in peek, over the tab where the name was,
 and brings one with a tab of its own to the front, as their rows in the Agents list do. Other
@@ -5389,6 +5432,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
   route draws its panes through it too, from `Session::shown_rows`. The program object
   (wire 1.17) is in the plan's §8.
+- A window draws in its own `theme`, which its client sets from the person's appearance,
+  and with the client's measure, lent for each draw and input as a `Look` (theme and
+  measure) rather than kept: a font measure keeps caches that can't cross threads, and a
+  window may live on another. Every part draws through the `Look` it's handed.
 - A watched program's lines are numbered, and each keeps its number as it scrolls into
   history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
   The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
@@ -5403,18 +5450,35 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
-  by watching its id (the root is `TREE`); the server lists it on that first watch, then
+  by watching its id (the root is `TREE`), an id that names one life of the folder: one gone
+  from the disk or its parent's names keeps its id retired, and one made at that path
+  again is a new folder, so a `Gone` is final; the server lists it on that first watch, then
   every 2 s on a thread of its own, never on the loop, and keeps no listing no window
   watches. What changed goes as `Entries` (names set and removed, against the revision the
   window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
   again. Entries are sorted folders first, then by name; a replica refuses a batch whose
   folder breaks that order. The question the workspace is asking (`Confirm`) is a
-  `Question` object every window gets: answering it is an `Act` on its id, and once it's
-  answered or changed every window is told `Gone`. A command goes as its stable id
-  (`commands::IDS`, snake case of its name, never reused) to `SHELL`, and the server runs
-  it only where it could run from the palette, refusing it with the reason otherwise.
-  `Discard` closes a document without saving, after the window's own Save / Don't Save
-  dialog. A peer older than 1.16 is sent none of these kinds.
+  `Question` object every window gets, under an id the workspace gives each question as
+  it's asked (the same words asked again are a new question): answering it is an `Act` on
+  that id. Every answer, a frame window's key or click as much as a state window's, goes
+  through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
+  file the question was about in front of it for that moment, and a choice that throws work
+  away asks again where that work changed since it was asked (Quit's Don't Save: the whole
+  set of unsaved files and their revisions). Once it's answered or changed every window is
+  told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  case of its name, never reused) to the document it acts on: the acting view's pane shows
+  that document for that moment only, the command runs where the palette could run it, and
+  the pane goes back; one sent at a revision the document has moved past is refused, so a
+  queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
+  surface that sends it, tested. `Discard` closes a document without saving, after the
+  window's own Save / Don't Save dialog, at the revision the window decided at and no
+  later. A peer older than 1.16 is sent none of these kinds, and its 1.16 actions are
+  refused.
+- A watched program's lines are numbered, and each keeps its number as it scrolls into
+  history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
+  The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
+  counted, never from content or the display offset; what can't be followed starts a new
+  epoch.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
@@ -6358,8 +6422,9 @@ project stands, what it would do first, and ask the person what to work on: type
 assigned). Its role names both ways and says to start on either at once: work typed to it
 needs no to-do, and comes from what the person says or, left to it, from the plans, progress
 notes, open to-dos and contract; a to-do assigned to it, which Cellix tells it of, goes through
-its inbox. It gives the other roles their parts with `cellix agent send`, `wait` and `read`,
-the reviewer reviewing what it changes before it calls the work done; to-dos are optional,
+its inbox. It may give the other roles parts with `cellix agent send`, `wait` and `read`, where
+a separate context is worth it (since 17 December 2026 its call, not a rule: see "The harness
+gets out of the agents' way" below); to-dos are optional,
 pinned with `cellix harness pin` for the person to follow and assign, and it never holds back
 work it was asked for until one is assigned. The other roles take work the lead sends them, the
 person types or the harness assigns, and answer whoever sent it (reversing 13 December's
@@ -6391,9 +6456,10 @@ recorded, can't delegate (`leadership::permits_binding`), so the page says to op
 first, which records it. The foot's button is the person's confirmation that
 `cellix harness native schedule` asks to be typed, the role's capabilities named in it: it reads
 both sessions from this window's tabs (`scheduler::Session::observed`) and records the binding
-ready to pull (`scheduler::prepare`, `schedule`), then types a note into the lead's tab, as
-`cellix agent send` would: the work is in its inbox, and where a session of its own takes it,
-to hand it on and tell that session with `cellix agent send`, each to start on it now. That
+ready to pull (`scheduler::prepare`, `schedule`), then types a note into the tab that takes it,
+as `cellix agent send` would: the work itself, what done looks like, the pace and the command
+that reports it done (`manage::assigned_note`; until 17 December 2026 the lead was told to read
+its inbox and hand the work on, to start on it now). That
 note waits up to ten minutes while the person types in the tab (it waited 120 s and was dropped
 unseen until 13 December 2026), and whether it reached the tab is said under To assign, with
 what to tell the lead where it didn't. What the press came to, given
@@ -6540,15 +6606,72 @@ project's and start it as any other:
   review").
 - The body: whose part it is and the approved revision (with `cellix harness revision ID` to
   read it), how it runs (a session of its own, or handed work by the lead), each of its stages
-  with when it comes and its outcome, and how to take assigned work: `cellix harness native
-  inbox`, then `delegate` for the lead, and `pull`, `ack` and `finish` for work of its own, with
-  `--workspace` from a linked worktree. It names no task, so it stays true as the work changes.
+  with when it comes and its outcome, how work reaches it, and the two commands it needs:
+  `cellix harness done N` to report assigned work done and `cellix harness report` for what stops
+  it, with `--workspace` from a linked worktree (until 17 December 2026, `inbox`, then `delegate`
+  for the lead, and `pull`, `ack` and `finish` in order, which still work). It names no task, so
+  it stays true as the work changes.
 
 A file already there is never written over, edited or not: approving again writes only what's
 missing, so the person's edits survive and a deleted role comes back. Files are written with
 `create_new`, which never follows a link at the name, into a `.cellix/roles` made one folder at a
 time that refuses a link on the way, so nothing lands outside the project. The approval stands
 whatever happens to the roles: one that can't be written is said on stderr, not an error.
+
+### The harness gets out of the agents' way (decided 17 December 2026, to-do #123)
+
+The harness was built for models that needed telling how to work: a lead that had to hand
+every part to a role ("Don't start helpers of your own to do another role's part", "Don't do
+those steps yourself"), a review of every change before it was called done, five bookkeeping
+commands in a fixed order (inbox, delegate, pull, ack, finish), and "at once" in place of a
+pace. Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)
+(8 December 2026) measured what such structure costs newer models: required delegation 55% more
+per task with no gain, a reviewer on every step 89% more, a booster 11% more, and a hidden,
+undersized budget finishing 41% of late tasks where a visible, fitting one finished all of
+them. Its advice is to give the goal, the reasons and what done looks like, check finished work
+once, show the resources, give a way to report a broken setup, and keep only the structure that
+enforces a real boundary or that measurement shows helps. Cellix's harness now does that, and
+the person keeps every approval they had (plans, accepting outcomes, pinned models).
+
+- **What agents are told** (`harness_revisions::roles`): how work reaches them; that doing the
+  work yourself is usually cheapest, and when another session is worth its cost (parts that
+  split cleanly and can run at once, a long search that would crowd its context, a check by
+  someone who didn't write the change), its own subagents included; to check finished work once
+  against its criteria. A contract that asks for an independent review (science, publication)
+  has it once, on finished work, with at most two rounds of fixes before the lead tells the
+  person what's open: the stage's cap, kept. Otherwise a fresh read is recommended, not
+  required, for a large or risky change (a protocol or file format others read, data or money
+  that can be lost, many files at once): by the reviewer role where there is one, which is also
+  there for work the person asks to have reviewed, or by a subagent of the lead's own. Dropping
+  the required review cost nothing on the eval's small tasks, but an independent review of a
+  batch of 0.39.0 found 13 bugs its authors and tests missed, three able to lose work (claude-1,
+  18 December 2026); the eval's ledger task, with a bug seeded where the visible tests don't
+  look, measures it. No step lists, no boosters,
+  and each rule says when it applies and why. `/claude-api prompt-audit` was run on these, the
+  assignment note, the plan's fan-out words and the skills, and what it found was acted on.
+- **Role files written before** stay as they are, edited or not. A session started with one is
+  told the words of now in place of the old (`roles::prompt_first`, which knows each earlier
+  text word for word, those of 13 to 17 December in `roles/before.rs`), and taking the harness
+  off still recognises them as approval's.
+- **One way in, one command out.** Assigned work reaches a session as a message typed into its
+  tab, carrying the work (`manage::assigned_note`), the same way the person and other agents
+  reach it; work for a role's own session goes to it directly, not through the lead.
+  `cellix harness done N --summary … [--artifact …]` reports it done, Cellix taking it through
+  the pull, acknowledge and finish the record keeps. The old commands stay, for one release, for
+  scripts and role files that name them.
+- **Pace** (`harness_revisions::pace`, Manage harness's Harness settings): Take the time needed
+  (the default) or Finish fast, and a time limit of none, 1, 2 or 4 hours. Agents are told it
+  with their work, and while a session holds harness work, its prompt hook (Claude Code, Codex,
+  Gemini) adds the to-do, the pace and the time gone, at most every quarter of an hour
+  (`Request::Pace`); Claude Code's hook after a tool call does too, as a long stretch of work
+  has no prompt.
+- **Reporting a broken setup**: `cellix harness report "what's wrong" [--task N]` records it
+  (`harness_revisions::problems`, schema 13 of the approval record) and Manage harness shows it
+  under Now, with who said it, when and about which to-do, until the person clears it. A report
+  is words, never an instruction: it changes no work, pin or approval. With no harness approved
+  there's nowhere to show it, and the agent is told to say it in its reply.
+- **Measured**: `harness/eval` runs real Claude Code sessions on the words before and now, on
+  the same tasks, and its results are in `docs/PROGRESS.md`.
 
 ## Desktop host
 
