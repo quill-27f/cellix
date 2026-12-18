@@ -3904,7 +3904,8 @@ it finds lands as suggestions, in Review under their lines and in Comments.
 Cellix keeps the open tabs, cursors and unsaved edits of each folder in `state.json` beside its
 sessions, written on the tick when they change and on exit, and opens them again on start, so a
 dropped connection or a restart loses no typing; edits made before the file changed on disk come
-back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits.
+back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits it
+asked about: an edit made after the answer, in any file, before the workspace has gone, is kept.
 
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is

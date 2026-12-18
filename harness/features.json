@@ -14425,5 +14425,12 @@
     "title": "A frame window's key or click answers a question asked again only once that window has drawn it: one input of \"nn\" after another writer changed the file asks again and closes nothing, and n answers once it's shown",
     "test": "a_frame_answer_waits_until_the_question_asked_again_is_shown",
     "passes": true
+  },
+  {
+    "id": "quit-discard-scoped",
+    "milestone": 17,
+    "title": "Quit's Don't Save throws away only the unsaved edits it asked about, at their revisions: an edit made after the answer, in another file or the same one, is kept for next time",
+    "test": "edits_after_quit_s_don_t_save_are_kept",
+    "passes": true
   }
 ]

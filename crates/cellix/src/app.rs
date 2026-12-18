@@ -2003,8 +2003,11 @@ pub struct App {
     /// The quit under way closes this workspace from its tile, on purpose, rather than
     /// quitting Cellix: what it stops is forgotten, as a closed tab's is.
     pub closing_workspace: bool,
-    /// The answer to quitting was not to save, so unsaved edits aren't kept for next time.
-    discarded: bool,
+    /// The unsaved files Quit's Don't Save threw away, at the revisions it was answered at:
+    /// those edits aren't kept for next time. An edit made since, in one of them or another
+    /// file, after Keep Running or a reconnect, is new work and is kept (Codex's batch 3
+    /// review, 3).
+    discarded: Vec<(cellix_wire::state::ObjectId, u64)>,
     /// Something for the workspaces around this one to do, taken by them.
     pub workspace_request: Option<WorkspaceRequest>,
     /// The Project setup page, while it's open: a harness's questions and its Review.
@@ -2282,7 +2285,7 @@ impl App {
             sync_result: None,
             keep_running: false,
             closing_workspace: false,
-            discarded: false,
+            discarded: Vec::new(),
             workspace_request: None,
             setup_page: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
@@ -9812,7 +9815,10 @@ impl App {
                 Err(error) => self.say(format!("Could not save: {error}")),
             },
             Choice::Discard(leaving) => {
-                self.discarded |= leaving == Leaving::Quit;
+                if leaving == Leaving::Quit {
+                    // What the question showed: the answer asks again if this changed.
+                    self.discarded = self.unsaved_now();
+                }
                 self.leave(leaving);
             }
             Choice::Delete(paths) => self.delete_paths(&paths),
@@ -20249,9 +20255,10 @@ impl App {
             .iter()
             .filter_map(|editor| {
                 let path = editor.buffer.path()?;
-                let unsaved =
-                    (editor.buffer.is_dirty() && !editor.buffer.incomplete() && !self.discarded)
-                        .then(|| editor.buffer.text());
+                let unsaved = (editor.buffer.is_dirty()
+                    && !editor.buffer.incomplete()
+                    && !self.thrown(editor))
+                .then(|| editor.buffer.text());
                 let (cursor, top) = editor
                     .restore_view
                     .unwrap_or((editor.selections.primary().head, editor.top));
@@ -20281,6 +20288,11 @@ impl App {
         }
     }
 
+    /// Whether `editor`'s unsaved edits are what Quit's Don't Save threw away, unchanged since.
+    fn thrown(&self, editor: &Editor) -> bool {
+        (self.discarded.iter()).any(|d| *d == (editor.object, editor.buffer.revision()))
+    }
+
     fn kept_pane(&self) -> KeptPane {
         KeptPane {
             splits: self.current_splits(),
@@ -20308,7 +20320,7 @@ impl App {
             let Some(path) = editor.buffer.path() else {
                 continue;
             };
-            let unsaved = editor.buffer.is_dirty() && !self.discarded;
+            let unsaved = editor.buffer.is_dirty() && !self.thrown(editor);
             let text = unsaved.then(|| editor.buffer.revision());
             let place = (editor.selections.primary().head, editor.top);
             (path, place, text, editor.zoom_asked()).hash(&mut mark);
@@ -36949,6 +36961,58 @@ chmod +x terminal-browser"#,
         assert_eq!(again.restore_state(), 0);
         assert_eq!(again.editors.len(), 1, "the tab still comes back");
         assert!(!again.editors[0].buffer.is_dirty());
+        let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
+    }
+
+    /// Quit's Don't Save throws away the unsaved edits it asked about and no others: an
+    /// edit made after the answer, before the workspace has gone, in another file or in the
+    /// same one, is kept for next time (Codex's batch 3 review, 3).
+    #[test]
+    fn edits_after_quit_s_don_t_save_are_kept() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        app.open(&root.join("alpha.txt")).unwrap();
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "THROWAWAY ");
+        let object = |app: &App, name: &str| {
+            let at = app.editors.iter().position(|e| e.title() == name);
+            app.editors[at.expect(name)].object
+        };
+        let alpha = object(&app, "alpha.txt");
+        app.run(Command::Quit);
+        let (x, y) = find(&screen(&app), "Don't Save");
+        app.handle(mouse(MouseKind::Left, x, y));
+        assert!(app.quit);
+        // Another window's edits, queued behind the answer, before the workspace goes.
+        app.state_edit(alpha, 0, 0, "KEEP ").unwrap();
+        app.finish().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1, "alpha.txt's edit came back");
+        let text = |app: &App, name: &str| {
+            let at = app.editors.iter().position(|e| e.title() == name);
+            app.editors[at.expect(name)].buffer.text()
+        };
+        assert!(text(&again, "alpha.txt").starts_with("KEEP "));
+        assert!(
+            !text(&again, "beta.rs").contains("THROWAWAY"),
+            "what it asked about went"
+        );
+        drop(again);
+        // And in the file it asked about: an edit after the answer is new work, kept.
+        let mut app = App::new(root.clone(), (100, 30));
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "THROWAWAY ");
+        let beta = object(&app, "beta.rs");
+        app.run(Command::Quit);
+        let (x, y) = find(&screen(&app), "Don't Save");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.state_edit(beta, 0, 0, "LATER ").unwrap();
+        app.finish().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1, "beta.rs's later edit came back");
+        assert!(text(&again, "beta.rs").starts_with("LATER "));
         let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
     }
 

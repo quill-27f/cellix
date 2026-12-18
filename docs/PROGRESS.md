@@ -5217,3 +5217,9 @@ Each finding was shown by a test that failed first, then fixed.
 - Now a question asked again carries `reasked`, and the app records which windows have drawn the current question. A frame window's key or click picks an answer to a re-asked question only once that window has drawn it. Esc and moving between buttons still work. A first question is answered as before, so typing ahead of its first frame still works.
 - Test: `a_frame_answer_waits_until_the_question_asked_again_is_shown` (red: "nn" closed a.txt and lost the edit). DESIGN's paragraph on the workspace question says so.
 - Next: 3.3, Quit's discard scoped to what it asked about.
+
+## 2026-12-18 · Quit's Don't Save throws away only what it asked about (Codex's batch 3 review, 3)
+
+- Don't Save on Quit set a workspace-wide `discarded` flag, and nothing reset it. Every unsaved edit was then left out of what's kept for next time, including an edit the server took after the answer (a state link's queued Edit), and edits made after Keep Running and a reconnect. Now the answer records the unsaved files at the revisions it was answered at, the set the answer already checks. Only a file still at one of those revisions is left out. An edit since, in that file or another, is kept.
+- Test: `edits_after_quit_s_don_t_save_are_kept` answers Don't Save, then edits another file through the state route before finishing (red: nothing came back). It then does the same with a later edit in the file it asked about.
+- Not done: the server still takes edits on a link after its window answers Quit. They are now kept, not lost, so this is left for the departing-link work. Next: 3.7, closing a file behind a split.
