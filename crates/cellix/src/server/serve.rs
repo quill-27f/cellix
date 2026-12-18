@@ -8,7 +8,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -21,6 +21,67 @@ use crate::App;
 /// How long the route has to let go of the socket once the server has ended.
 const LET_GO: Duration = Duration::from_secs(3);
 
+/// How often a server looks whether its workspace folder is still there.
+const FOLDER_LOOK: Duration = Duration::from_secs(2);
+
+/// The device the folder `path` is on.
+fn device(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| m.dev())
+}
+
+/// Whether `root`, on `device` when the server started, is gone for good: its lookup says it
+/// isn't there, and the nearest folder above it that is sits on that same device, as when it
+/// was deleted or moved away, with the folder that held it or not (a test's own temporary
+/// folder goes with its project). A volume that unmounted leaves the folder above it on another
+/// device, and a network home that didn't answer, or any other error (I/O, permissions), isn't
+/// "not there": the folder may come back, and the person would be surprised to find the
+/// server ended.
+fn folder_gone(root: &Path, device: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(root) {
+        Ok(_) => false,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut above = root.parent();
+            while let Some(folder) = above {
+                match std::fs::metadata(folder) {
+                    Ok(found) => return found.is_dir() && found.dev() == device,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => above = folder.parent(),
+                    Err(_) => return false,
+                }
+            }
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+/// Sets `went` once the folder has been gone (`folder_gone`) at two looks in a row: a project
+/// deleted or moved away, or a test's folder removed as the test ended. The server then ends
+/// what's idle, and itself once nothing's kept (`run_headless`). Its windows and agents kept
+/// it otherwise, and it looked at a folder that wasn't there, git and all, for hours.
+fn end_when_folder_goes(root: PathBuf, went: Arc<AtomicBool>) {
+    let Some(on) = device(&root) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut missing = 0;
+        loop {
+            std::thread::sleep(FOLDER_LOOK);
+            if !folder_gone(&root, on) {
+                missing = 0;
+                continue;
+            }
+            missing += 1;
+            if missing >= 2 {
+                went.store(true, Ordering::SeqCst);
+                crate::wake::poke();
+                return;
+            }
+        }
+    });
+}
+
 /// The workspace's App, made as a window makes it, attached to this process's own route as a
 /// window is: every request path (hooks, `cellix open`, plans, IDE calls) reaches it as it did
 /// a window's.
@@ -28,7 +89,7 @@ fn workspace(root: &Path) -> io::Result<Core> {
     let mut app = App::new(root.to_path_buf(), (80, 24));
     app.restore_state();
     let modes = (false, app.agents_may_start(), false);
-    let never = || Err(io::Error::other("the server holds the route itself"));
+    let never = || -> io::Result<()> { Err(io::Error::other("the server holds the route itself")) };
     let (server, _) = cellix_agent::attach(root, app.comments.clone(), modes, never)?;
     if let Some(words) = server.words() {
         app.attach_team(words);
@@ -106,7 +167,9 @@ pub fn run(root: &Path) -> io::Result<()> {
             .join()
             .map_err(|_| io::Error::other("workspace route panicked"))?;
     }
-    let ran = super::run_headless(incoming, count, &running, &route_done, || {
+    let went = Arc::new(AtomicBool::new(false));
+    end_when_folder_goes(root.clone(), went.clone());
+    let ran = super::run_headless(incoming, count, &running, &route_done, &went, || {
         let mut core = workspace(&root)?;
         core.showing = Some(showing);
         Ok(core)
@@ -134,7 +197,7 @@ pub fn launch(root: &Path) -> io::Result<()> {
 }
 
 /// `launch`, and what it started, to tell a server that's still starting from one that ended.
-fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
+pub(crate) fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
     let program = crate::hold::own_program()?;
     let (_, started) = crate::apart::start_watched(
         &program,
@@ -369,10 +432,27 @@ pub fn stop(root: &Path) -> bool {
 }
 
 fn shutdown(root: &Path, keep_sessions: bool) -> bool {
-    let Ok((reader, mut writer)) = connect(root) else {
+    shutdown_at(&cellix_agent::socket_path(root), keep_sessions)
+}
+
+/// How long asking a server to end waits on each step: to connect, to be heard, and for its
+/// answer.
+const ASK: Duration = Duration::from_secs(5);
+
+/// `shutdown`, of the server listening at `socket`. Each step is bounded: on Linux a connect to
+/// a hung server whose backlog is full waits for good, and restart waited with it.
+fn shutdown_at(socket: &Path, keep_sessions: bool) -> bool {
+    let Ok(mut writer) = cellix_agent::route::connect_within(socket, ASK) else {
         return false;
     };
-    let _ = reader.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = writer.set_write_timeout(Some(ASK));
+    if writeln!(writer, "{}", cellix_wire::GREETING).is_err() {
+        return false;
+    }
+    let Ok(reader) = writer.try_clone() else {
+        return false;
+    };
+    let _ = reader.set_read_timeout(Some(ASK));
     let hello = ClientMsg::Hello(cellix_wire::Hello {
         major: cellix_wire::MAJOR,
         minor: cellix_wire::MINOR,
@@ -407,4 +487,86 @@ fn shutdown(root: &Path, keep_sessions: bool) -> bool {
         reader.consume(n);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{device, folder_gone};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    /// A step-down to a server that's hung with its backlog full gives up, rather than wait on
+    /// the connection for good, as a connect there does on Linux.
+    #[test]
+    fn a_step_down_to_a_full_backlog_gives_up() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("hung.sock");
+        // A listener that never accepts, with the smallest backlog: as a server stopped dead.
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // SAFETY: listen again on the listener's own descriptor, only to shrink its backlog.
+        unsafe { libc::listen(std::os::fd::AsRawFd::as_raw_fd(&listener), 0) };
+        let mut knocks = Vec::new();
+        while let Ok(stream) =
+            cellix_agent::route::connect_within(&path, Duration::from_millis(300))
+        {
+            knocks.push(stream);
+            assert!(knocks.len() < 1000, "the backlog never filled");
+        }
+        let (said, heard) = std::sync::mpsc::channel();
+        let at = path.clone();
+        std::thread::spawn(move || {
+            let _ = said.send(super::shutdown_at(&at, true));
+        });
+        let stepped = heard
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the step-down waited on its connection");
+        assert!(!stepped);
+        drop(listener);
+    }
+
+    /// Gone only when its lookup says it isn't there and the nearest folder above it is on the
+    /// device it was on: deleted or moved, alone or with what held it. Behind an error, or
+    /// under a folder on another device, as on a volume that unmounted, it may come back.
+    #[test]
+    fn a_folder_is_gone_only_when_not_there_on_the_device_it_was_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let volume = dir.path().join("volume");
+        let root = volume.join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let on = device(&root).unwrap();
+        assert!(!folder_gone(&root, on), "there");
+        // Unreadable, as a network home that didn't answer: an error other than NotFound.
+        std::fs::set_permissions(&volume, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::fs::metadata(&root).is_err();
+        let gone = folder_gone(&root, on);
+        std::fs::set_permissions(&volume, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if denied {
+            assert!(!gone, "behind an error");
+        }
+        // Moved away with what held it, as a volume's folder is out of reach once it's
+        // unmounted: what's above is on another device then.
+        std::fs::rename(&volume, dir.path().join("away")).unwrap();
+        assert!(
+            !folder_gone(&root, on.wrapping_add(1)),
+            "under another device"
+        );
+        assert!(folder_gone(&root, on), "gone with what held it");
+        std::fs::rename(dir.path().join("away"), &volume).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+        assert!(folder_gone(&root, on), "deleted");
+        // The workspace is itself a volume's mount point (/Volumes/Ext), unmounted: the folder
+        // above it is there, on another device.
+        assert!(
+            !folder_gone(&root, on.wrapping_add(1)),
+            "a mount point, unmounted"
+        );
+        // On Linux a mount point stays as an empty folder on the disk it's on: a project in
+        // it, unmounted, finds that folder there, on another device.
+        std::fs::create_dir(&root).unwrap();
+        let project = root.join("project");
+        assert!(
+            !folder_gone(&project, on.wrapping_add(1)),
+            "under a mount point left as an empty folder"
+        );
+    }
 }

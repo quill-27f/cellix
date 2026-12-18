@@ -145,7 +145,364 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
+    for msg in golden_state().into_iter().chain(golden_tree()) {
+        match msg {
+            Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+            Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+        };
+    }
     out
+}
+
+enum Either {
+    Client(ClientMsg),
+    Server(ServerMsg),
+}
+
+/// A state window's conversation (1.13): its offer, the server's start and first snapshot,
+/// a watch, a typed letter and the delta that confirms it, an answer, an ack and a resync.
+fn golden_state() -> Vec<Either> {
+    use cellix_wire::state::{
+        Act, Action, Change, Chunk, Delta, Head, Lines, Object, Outcome, Reply, Resync, Shell,
+        Snapshot, Start, Tab, Watch,
+    };
+    let offer = ClientMsg::Hello(Hello {
+        major: cellix_wire::MAJOR,
+        minor: cellix_wire::MINOR,
+        version: "0.0.0".into(),
+        client: ClientKind::Test,
+        runtime: None,
+        display: Display::default(),
+        caps: Caps {
+            regions: true,
+            state: cellix_wire::state::VERSION,
+            ..Caps::default()
+        },
+    });
+    let shell = Shell {
+        revision: 3,
+        tabs: vec![Tab {
+            id: 7,
+            label: "main.rs".into(),
+            path: "src/main.rs".into(),
+            dirty: false,
+            ..Tab::default()
+        }],
+        active: Some(7),
+        ..Shell::default()
+    };
+    let head = Head {
+        revision: 1,
+        lines: 3,
+        bytes: 24,
+    };
+    vec![
+        Either::Client(offer),
+        Either::Server(ServerMsg::StateStart(Start {
+            version: cellix_wire::state::VERSION,
+            epoch: 9,
+            kinds: vec!["Shell".into(), "Document".into()],
+        })),
+        Either::Server(ServerMsg::Snapshot(Snapshot {
+            epoch: 9,
+            seq: 1,
+            objects: vec![
+                Object::Shell(shell.clone()),
+                Object::Document {
+                    id: 7,
+                    head: head.clone(),
+                    generation: 0,
+                    chunks: Vec::new(),
+                },
+            ],
+            through: 0,
+        })),
+        Either::Client(ClientMsg::Watch(Watch {
+            id: 7,
+            generation: 1,
+            ranges: vec![Lines::new(0, 40)],
+            need: vec![Lines::new(0, 40)],
+            resolution: 0,
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 1,
+            seq: 2,
+            through: 0,
+            changes: vec![Change::Chunk {
+                id: 7,
+                generation: 1,
+                revision: 1,
+                chunk: Chunk {
+                    first: 0,
+                    start: 0,
+                    text: "fn main() {\n    世界\n}\n".into(),
+                },
+            }],
+        })),
+        Either::Client(ClientMsg::Applied { seq: 2 }),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 1,
+            target: 7,
+            revision: 1,
+            action: Action::Edit {
+                at: 3,
+                remove: 0,
+                insert: "x".into(),
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 2,
+            seq: 3,
+            through: 1,
+            changes: vec![
+                Change::Splice {
+                    id: 7,
+                    from: 1,
+                    to: 2,
+                    at: 3,
+                    remove: 0,
+                    lines: 4,
+                    insert: "x".into(),
+                    by: 1,
+                },
+                Change::Shell(Shell {
+                    revision: 4,
+                    tabs: vec![Tab {
+                        dirty: true,
+                        ..shell.tabs[0].clone()
+                    }],
+                    ..shell
+                }),
+            ],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 2,
+            target: 7,
+            revision: 2,
+            action: Action::Save,
+        })),
+        Either::Server(ServerMsg::Reply(Reply {
+            serial: 2,
+            outcome: Outcome::Rejected,
+            revision: 2,
+            correction: Some("read only".into()),
+        })),
+        Either::Client(ClientMsg::Resync(Resync {
+            last_good: 3,
+            ids: vec![7],
+        })),
+    ]
+}
+
+/// The tree and a question on the state route (1.16): a folder watched and sent whole, a
+/// name that came, a question, its answer, its going, a command by id and a discard.
+fn golden_tree() -> Vec<Either> {
+    use cellix_wire::state::{
+        Act, Action, Button, Change, Delta, Entry, Folder, Lines, Question, Shell, TREE, Tab, Watch,
+    };
+    let file = |name: &str, status| Entry {
+        name: name.into(),
+        dir: false,
+        ignored: false,
+        status,
+        id: 0,
+    };
+    let question = Question {
+        id: 40,
+        title: "Save changes to main.rs?".into(),
+        detail: "Your changes will be lost if you don't save them.".into(),
+        buttons: vec![
+            Button {
+                label: "Save".into(),
+                destructive: false,
+            },
+            Button {
+                label: "Discard".into(),
+                destructive: true,
+            },
+        ],
+    };
+    let act = |serial, target, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target,
+            revision: 0,
+            action,
+        }))
+    };
+    vec![
+        Either::Client(ClientMsg::Watch(Watch {
+            id: TREE,
+            generation: 1,
+            ranges: vec![Lines::new(0, u32::MAX)],
+            need: vec![Lines::new(0, u32::MAX)],
+            resolution: 0,
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 3,
+            seq: 4,
+            through: 2,
+            changes: vec![
+                Change::Shell(Shell {
+                    revision: 5,
+                    tabs: vec![Tab {
+                        id: 7,
+                        label: "main.rs".into(),
+                        path: "src/main.rs".into(),
+                        dirty: true,
+                        remote: true,
+                        incomplete: true,
+                    }],
+                    active: None,
+                    root: "golden".into(),
+                    branch: Some("main".into()),
+                }),
+                Change::Folder(Folder {
+                    id: TREE,
+                    path: String::new(),
+                    revision: 1,
+                    entries: vec![
+                        Entry {
+                            name: "src".into(),
+                            dir: true,
+                            ignored: false,
+                            status: Some('M'),
+                            id: 30,
+                        },
+                        file("Cargo.toml", None),
+                    ],
+                }),
+            ],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 4,
+            seq: 5,
+            through: 2,
+            changes: vec![
+                Change::Entries {
+                    id: TREE,
+                    from: 1,
+                    to: 2,
+                    set: vec![file("README.md", Some('?'))],
+                    removed: vec!["Cargo.toml".into()],
+                },
+                Change::Question(question),
+            ],
+        })),
+        act(3, 40, Action::Answer(1)),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 5,
+            seq: 6,
+            through: 3,
+            changes: vec![Change::Gone(40)],
+        })),
+        act(
+            4,
+            cellix_wire::state::SHELL,
+            Action::Command("toggle_sidebar".into()),
+        ),
+        act(5, 7, Action::Discard),
+    ]
+}
+
+#[test]
+fn the_state_conversation_reads_back_as_it_was_written() {
+    for msg in golden_state().into_iter().chain(golden_tree()) {
+        match msg {
+            Either::Client(msg) => {
+                let bytes = cellix_wire::encode(&msg).unwrap();
+                assert_eq!(cellix_wire::decode::<ClientMsg>(&bytes).unwrap(), msg);
+            }
+            Either::Server(msg) => {
+                let bytes = cellix_wire::encode(&msg).unwrap();
+                assert_eq!(cellix_wire::decode::<ServerMsg>(&bytes).unwrap(), msg);
+            }
+        }
+    }
+}
+
+/// What a newer state version might send inside a batch.
+#[derive(Serialize)]
+enum NewerChange {
+    Fold { id: u64, lines: (u32, u32) },
+}
+
+/// A change a newer server adds reads as `Unknown` with the batch's other changes around it,
+/// so the replica can ask for a snapshot rather than lose the batch unseen; a field added to a
+/// known change is passed over; and a Hello from before 1.13 offers no state.
+#[test]
+fn a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands() {
+    use cellix_wire::state::{Change, Delta};
+    let splice = rmpv::Value::Map(vec![(
+        "Splice".into(),
+        rmpv::Value::Map(vec![
+            ("id".into(), 7.into()),
+            ("from".into(), 1.into()),
+            ("to".into(), 2.into()),
+            ("at".into(), 0.into()),
+            ("remove".into(), 0.into()),
+            ("lines".into(), 1.into()),
+            ("insert".into(), "a".into()),
+            ("author".into(), "newer".into()),
+        ]),
+    )]);
+    let delta = rmpv::Value::Map(vec![(
+        "Delta".into(),
+        rmpv::Value::Map(vec![
+            ("epoch".into(), 1.into()),
+            ("base".into(), 1.into()),
+            ("seq".into(), 2.into()),
+            ("through".into(), 0.into()),
+            (
+                "changes".into(),
+                rmpv::Value::Array(vec![
+                    value(&NewerChange::Fold {
+                        id: 7,
+                        lines: (1, 4),
+                    }),
+                    splice,
+                ]),
+            ),
+        ]),
+    )]);
+    let mut bytes = Vec::new();
+    rmpv::encode::write_value(&mut bytes, &delta).unwrap();
+    let ServerMsg::Delta(Delta { changes, .. }) = cellix_wire::decode::<ServerMsg>(&bytes).unwrap()
+    else {
+        panic!("a delta");
+    };
+    assert!(matches!(changes[0], Change::Unknown(_)), "{changes:?}");
+    assert_eq!(
+        changes[1],
+        Change::Splice {
+            id: 7,
+            from: 1,
+            to: 2,
+            at: 0,
+            remove: 0,
+            lines: 1,
+            insert: "a".into(),
+            by: 0,
+        }
+    );
+
+    // A 1.12 Hello's caps have no state field: they read as offering none.
+    let old = include_bytes!("golden/wire-1.12.bin");
+    let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut &old[..]) else {
+        panic!("a hello");
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode::<ClientMsg>(&payload).unwrap() else {
+        panic!("a hello");
+    };
+    assert_eq!(hello.caps.state, 0);
 }
 
 #[test]
@@ -176,6 +533,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.4.bin"), true);
     replay(include_bytes!("golden/wire-1.5.bin"), true);
     replay(include_bytes!("golden/wire-1.11.bin"), true);
+    replay(include_bytes!("golden/wire-1.12.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -315,4 +673,85 @@ fn an_older_hello_never_opts_a_window_into_web_pages() {
     assert!(hello.caps.regions);
     assert!(!hello.caps.browser);
     assert!(!hello.caps.grid_history);
+}
+
+/// A tab and the shell as 1.13 had them.
+#[derive(Serialize, serde::Deserialize, Debug, PartialEq)]
+struct OldTab {
+    id: u64,
+    label: String,
+    path: String,
+    dirty: bool,
+}
+
+#[derive(Serialize, serde::Deserialize, Debug, PartialEq)]
+struct OldShell {
+    revision: u64,
+    tabs: Vec<OldTab>,
+    active: Option<u64>,
+}
+
+/// 1.16's facts on a tab and the shell are fields a 1.13 window passes over, and a 1.13
+/// server's shell reads on 1.16 with them at their defaults: neither side needs the other's
+/// version to read the shell.
+#[test]
+fn a_shell_reads_across_1_13_and_1_16_both_ways() {
+    use cellix_wire::state::{Shell, Tab};
+    let new = Shell {
+        revision: 2,
+        tabs: vec![Tab {
+            id: 7,
+            label: "main.rs".into(),
+            path: "src/main.rs".into(),
+            dirty: true,
+            remote: true,
+            incomplete: true,
+        }],
+        active: Some(7),
+        root: "golden".into(),
+        branch: Some("main".into()),
+    };
+    let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
+    assert_eq!(
+        old,
+        OldShell {
+            revision: 2,
+            tabs: vec![OldTab {
+                id: 7,
+                label: "main.rs".into(),
+                path: "src/main.rs".into(),
+                dirty: true,
+            }],
+            active: Some(7),
+        }
+    );
+    let back: Shell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&old).unwrap()).unwrap();
+    assert_eq!(
+        back,
+        Shell {
+            tabs: vec![Tab {
+                remote: false,
+                incomplete: false,
+                ..new.tabs[0].clone()
+            }],
+            root: String::new(),
+            branch: None,
+            ..new
+        }
+    );
+    // A 1.13 shell, as its golden file holds it, still encodes to the same bytes.
+    let plain = Shell {
+        root: String::new(),
+        branch: None,
+        tabs: vec![Tab {
+            remote: false,
+            incomplete: false,
+            ..back.tabs[0].clone()
+        }],
+        ..back
+    };
+    assert_eq!(
+        rmp_serde::to_vec_named(&plain).unwrap(),
+        rmp_serde::to_vec_named(&old).unwrap()
+    );
 }

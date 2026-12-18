@@ -915,6 +915,9 @@ impl App {
     pub(super) fn put_question(&mut self, confirm: Confirm) {
         self.view.overlay = Overlay::None;
         self.asking = Some(confirm);
+        // Each question asked is a new one, even in the same words as the last, with the
+        // window that asked it and the files it's about.
+        self.raise();
     }
 
     /// The theme chosen for this window: its client's own, else the workspace's setting.

@@ -1,0 +1,626 @@
+//! A state window (#115): drawn from a `Replica` into the window's own grid, in parts laid
+//! out by the window. `Chrome` has the tab row and the status row, each `Pane` a document's
+//! lines, and `Prediction` the typed edits shown before the server has them. The window
+//! routes the person's input to its parts, watches every document a pane shows, and sends
+//! what changes the workspace as `Act`s.
+//!
+//! A surface of its own (a tree, a dialog, the palette) is another part beside these: it
+//! takes an area from `layout`, draws there, adds its hits, and says what it watches.
+
+mod chrome;
+mod pane;
+mod prediction;
+
+use std::collections::HashMap;
+
+use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply};
+use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
+
+pub use chrome::Chrome;
+pub use pane::{DocView, Pane, Place};
+pub use prediction::{Pending, Prediction};
+
+use super::replica::{Applied, Doc, Replica};
+use crate::look::Look;
+use crate::theme::Theme;
+
+pub(crate) const TEXT: Style = style(Rgb(212, 212, 212), Rgb(30, 30, 30));
+pub(crate) const GUTTER: Style = style(Rgb(110, 118, 129), Rgb(30, 30, 30));
+pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
+pub(crate) const MISSING: Style = style(Rgb(90, 90, 90), Rgb(30, 30, 30));
+
+const fn style(fg: Rgb, bg: Rgb) -> Style {
+    Style {
+        fg,
+        bg,
+        bold: false,
+        italic: false,
+        underline: false,
+        painted: false,
+    }
+}
+
+/// What a press at a place acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Tab(ObjectId),
+    Close(ObjectId),
+    /// A place in a pane's text, by line and column in chars.
+    Text {
+        pane: usize,
+        line: u32,
+        column: usize,
+    },
+}
+
+/// What the window hands its client.
+#[derive(Clone, Debug, PartialEq)]
+// A message is most of what goes out and is sent once, so it isn't boxed.
+#[allow(clippy::large_enum_variant)]
+pub enum Out {
+    Send(ClientMsg),
+    /// Text for the person's clipboard.
+    Clipboard(String),
+}
+
+/// Where each part of the window stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub tabs: Rect,
+    /// One area per pane, side by side.
+    pub panes: Vec<Rect>,
+    pub status: Rect,
+}
+
+/// One window's view of the workspace.
+#[derive(Debug)]
+pub struct Window {
+    pub size: (u16, u16),
+    epoch: u64,
+    serial: u64,
+    pub chrome: Chrome,
+    pub panes: Vec<Pane>,
+    /// The pane with the keyboard.
+    pub focus: usize,
+    pub prediction: Prediction,
+    /// What was last asked for of each document.
+    watched: HashMap<ObjectId, Vec<Lines>>,
+    /// Where each press lands, from the last draw.
+    hits: Vec<(Rect, Hit)>,
+    /// A word for the person on the status row, as a refused action's reason.
+    pub said: Option<String>,
+    /// The person's theme, which the client sets from its own appearance.
+    pub theme: Theme,
+    /// A copy waiting for lines of its selection that aren't held yet.
+    copying: Option<Copying>,
+}
+
+/// A selection to copy once all its lines are held, if its document hasn't changed by then.
+#[derive(Clone, Copy, Debug)]
+struct Copying {
+    id: ObjectId,
+    revision: u64,
+    from: Place,
+    to: Place,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self::new((80, 24), 0)
+    }
+}
+
+impl Window {
+    pub fn new(size: (u16, u16), epoch: u64) -> Self {
+        let mut window = Self {
+            size,
+            epoch,
+            serial: 0,
+            chrome: Chrome::default(),
+            panes: vec![Pane::default()],
+            focus: 0,
+            prediction: Prediction::default(),
+            watched: HashMap::new(),
+            hits: Vec::new(),
+            said: None,
+            theme: Theme::default(),
+            copying: None,
+        };
+        window.lay_out();
+        window
+    }
+
+    /// The document in the pane with the keyboard.
+    pub fn active(&self) -> Option<ObjectId> {
+        self.panes.get(self.focus).and_then(|p| p.doc)
+    }
+
+    fn set_active(&mut self, id: Option<ObjectId>) {
+        if let Some(pane) = self.panes.get_mut(self.focus) {
+            pane.doc = id;
+        }
+    }
+
+    /// Unconfirmed edits.
+    pub fn pending(&self) -> usize {
+        self.prediction.len()
+    }
+
+    /// The parts' areas: the tab row on top, the status row at the foot, and the panes side
+    /// by side between them.
+    pub fn layout(&self) -> Layout {
+        let (w, h) = self.size;
+        let body = Rect::new(0, 1, w, h.saturating_sub(2));
+        let n = self.panes.len().max(1) as u16;
+        let panes = (0..n)
+            .map(|i| {
+                let x = body.w * i / n;
+                let right = body.w * (i + 1) / n;
+                Rect::new(x, body.y, right - x, body.h)
+            })
+            .collect();
+        Layout {
+            tabs: Rect::new(0, 0, w, 1),
+            panes,
+            status: Rect::new(0, h.saturating_sub(1), w, 1),
+        }
+    }
+
+    fn lay_out(&mut self) {
+        let layout = self.layout();
+        for (pane, area) in self.panes.iter_mut().zip(layout.panes) {
+            pane.set_area(area);
+        }
+    }
+
+    /// Takes in what a batch changed, and says what to ask for.
+    pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        self.prediction.applied(replica, applied);
+        if applied.shell {
+            let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
+            for (i, pane) in self.panes.iter_mut().enumerate() {
+                pane.keep(&open);
+                if i != self.focus && pane.doc.is_some_and(|id| !open.contains(&id)) {
+                    pane.doc = None;
+                }
+            }
+            let shown = self.chrome.take_shell(replica, self.active());
+            self.set_active(shown);
+        }
+        for id in &applied.dropped {
+            self.watched.remove(id);
+        }
+        self.clamp(replica);
+        let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(self.watch(replica));
+        out
+    }
+
+    /// The waiting copy, once all its lines came; nothing, and a word, if the text changed
+    /// first.
+    fn copied(&mut self, replica: &Replica) -> Option<Out> {
+        let copying = self.copying?;
+        let doc = self.shown(replica, copying.id)?;
+        if doc.head.revision != copying.revision {
+            self.copying = None;
+            self.said = Some("The text changed before it was copied: copy it again".into());
+            return None;
+        }
+        let text = Self::text_of(&doc, copying.from, copying.to)?;
+        self.copying = None;
+        Some(Out::Clipboard(text))
+    }
+
+    /// The text between two places, if every line of it is held.
+    fn text_of(doc: &Doc, from: Place, to: Place) -> Option<String> {
+        doc.text(doc.byte_at(from.0, from.1)?, doc.byte_at(to.0, to.1)?)
+    }
+
+    /// Asks for what the panes lack of the documents they show, and lets go of the others.
+    pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
+        self.lay_out();
+        let mut out = Vec::new();
+        // Each shown document, with every pane's wanted and comfortable lines.
+        let mut shown: Vec<(ObjectId, Vec<(Lines, Lines)>)> = Vec::new();
+        for pane in &self.panes {
+            let Some(id) = pane.doc else {
+                continue;
+            };
+            let lines = match replica.doc(id) {
+                Some(doc) if doc.known => doc.head.lines,
+                _ => 2 * pane.rows(),
+            };
+            let want = pane.wanted(lines);
+            match shown.iter_mut().find(|(d, _)| *d == id) {
+                Some((_, wants)) => wants.push(want),
+                None => shown.push((id, vec![want])),
+            }
+        }
+        // A waiting copy wants all its lines.
+        if let Some(copying) = self.copying
+            && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == copying.id)
+        {
+            let lines = Lines::new(copying.from.0, copying.to.0 + 1);
+            wants.push((lines, lines));
+        }
+        let stale: Vec<ObjectId> = (self.watched.keys())
+            .filter(|id| !shown.iter().any(|(d, _)| d == *id))
+            .copied()
+            .collect();
+        for id in stale {
+            self.watched.remove(&id);
+            out.push(Out::Send(ClientMsg::Watch(replica.unwatch(id))));
+        }
+        for (id, wants) in shown {
+            // Asked again only once a view comes within half a screen of what was last
+            // asked for, so a run of wheel notches makes one request for a screen of lines,
+            // not one per notch, and none while that request is on its way.
+            let asked = self.watched.get(&id).is_some_and(|ranges| {
+                wants.iter().all(|(_, comfortable)| {
+                    ranges
+                        .iter()
+                        .any(|r| r.start <= comfortable.start && comfortable.end <= r.end)
+                })
+            });
+            if asked {
+                continue;
+            }
+            let ranges = merged(wants.into_iter().map(|(wanted, _)| wanted).collect());
+            self.watched.insert(id, ranges.clone());
+            out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
+        }
+        out
+    }
+
+    /// An answer the delta didn't carry: a refused edit stops prediction and says why.
+    pub fn reply(&mut self, reply: &Reply) {
+        if self.prediction.reply(reply) {
+            self.said = reply.correction.clone();
+        }
+    }
+
+    fn shown(&self, replica: &Replica, id: ObjectId) -> Option<Doc> {
+        self.prediction.shown(replica, id)
+    }
+
+    fn clamp(&mut self, replica: &Replica) {
+        self.lay_out();
+        for i in 0..self.panes.len() {
+            if let Some(id) = self.panes[i].doc
+                && let Some(doc) = self.shown(replica, id)
+            {
+                self.panes[i].clamp(&doc);
+            }
+        }
+    }
+
+    /// Draws the window into `grid`, at the window's size, in its theme and with the client's
+    /// `measure`, and keeps where presses land.
+    pub fn draw(&mut self, replica: &Replica, grid: &mut Grid, measure: &dyn Measure) {
+        let theme = self.theme;
+        let look = Look {
+            theme: &theme,
+            measure,
+        };
+        let (w, h) = self.size;
+        *grid = Grid::new(w, h, TEXT);
+        self.hits.clear();
+        let layout = self.layout();
+        let active = self.active();
+        (self.chrome).draw_tabs(look, replica, active, layout.tabs, grid, &mut self.hits);
+        for (i, area) in layout.panes.iter().enumerate() {
+            let Some(id) = self.panes[i].doc else {
+                self.panes[i].set_area(*area);
+                continue;
+            };
+            if let Some(doc) = self.shown(replica, id) {
+                self.panes[i].draw(&doc, *area, i == self.focus, grid);
+            }
+            self.hits.push((
+                *area,
+                Hit::Text {
+                    pane: i,
+                    line: 0,
+                    column: 0,
+                },
+            ));
+        }
+        let mut text = String::new();
+        if let Some(id) = active {
+            let path = (replica.shell.tabs.iter())
+                .find(|t| t.id == id)
+                .map_or("", |t| t.path.as_str());
+            let view = self.panes[self.focus].view();
+            let (line, column) = view.caret;
+            text = format!(" {path}  Ln {}, Col {}", line + 1, column.saturating_add(1));
+            if !self.prediction.is_empty() {
+                text.push_str("  ·");
+            }
+        }
+        if let Some(said) = &self.said {
+            text.push_str("  ");
+            text.push_str(said);
+        }
+        self.chrome.draw_status(look, &text, layout.status, grid);
+    }
+
+    /// What a press at a cell acts on, as the last draw laid it out.
+    pub fn hit(&self, x: u16, y: u16) -> Option<Hit> {
+        let (_, hit) = self.hits.iter().find(|(r, _)| r.contains(x, y))?;
+        Some(match *hit {
+            Hit::Text { pane, .. } => {
+                let (line, column) = self.panes[pane].place_at(x, y)?;
+                Hit::Text { pane, line, column }
+            }
+            other => other,
+        })
+    }
+
+    /// Takes the person's input, placed with the client's `measure`, as the window was drawn.
+    pub fn input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        _measure: &dyn Measure,
+    ) -> Vec<Out> {
+        self.said = None;
+        self.lay_out();
+        let mut out = match input {
+            Input::Text(text) => self.type_text(replica, text),
+            Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
+            Input::Mouse {
+                kind,
+                x,
+                y,
+                steps,
+                mods,
+            } => self.mouse(replica, *kind, (*x, *y), *steps, *mods),
+        };
+        self.clamp(replica);
+        out.extend(self.watch(replica));
+        out
+    }
+
+    fn key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Vec<Out> {
+        let command = mods.ctrl || mods.cmd;
+        if command {
+            return match key {
+                Key::Char('s') => self.act(replica, Action::Save),
+                Key::Char('w') => self.act(replica, Action::Close),
+                Key::Char('c') => self.copy(replica).into_iter().collect(),
+                Key::Char('a') => {
+                    if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
+                        self.panes[self.focus].select_all(&doc);
+                    }
+                    Vec::new()
+                }
+                Key::PageDown | Key::Tab => {
+                    let next = self.chrome.step(self.active(), 1);
+                    self.set_active(next.or(self.active()));
+                    Vec::new()
+                }
+                Key::PageUp | Key::BackTab => {
+                    let next = self.chrome.step(self.active(), -1);
+                    self.set_active(next.or(self.active()));
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
+        }
+        match key {
+            Key::Char(c) => self.type_text(replica, &c.to_string()),
+            Key::Enter => self.type_text(replica, "\n"),
+            Key::Tab => self.type_text(replica, "    "),
+            Key::Backspace => self.delete(replica, false),
+            Key::Delete => self.delete(replica, true),
+            Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
+                if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
+                    self.panes[self.focus].step(&doc, key, mods.shift);
+                }
+                Vec::new()
+            }
+            Key::PageDown | Key::PageUp => {
+                let rows = i64::from(self.panes[self.focus].rows());
+                let total = self.total(replica, self.focus);
+                let by = if key == Key::PageDown { rows } else { -rows };
+                self.panes[self.focus].scroll(total, by);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn total(&self, replica: &Replica, pane: usize) -> u32 {
+        (self.panes[pane].doc)
+            .and_then(|id| replica.doc(id))
+            .map_or(1, |d| d.head.lines)
+    }
+
+    fn mouse(
+        &mut self,
+        replica: &mut Replica,
+        kind: MouseKind,
+        (x, y): (f32, f32),
+        steps: u8,
+        mods: Mods,
+    ) -> Vec<Out> {
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        match kind {
+            MouseKind::ScrollDown | MouseKind::ScrollUp => {
+                let lines = 3 * i64::from(steps.max(1));
+                let lines = if kind == MouseKind::ScrollUp {
+                    -lines
+                } else {
+                    lines
+                };
+                // The pane under the pointer, as a wheel scrolls what it's over.
+                let pane = (self.panes.iter())
+                    .position(|p| p.area().contains(at.0, at.1))
+                    .unwrap_or(self.focus);
+                let total = self.total(replica, pane);
+                self.panes[pane].scroll(total, lines);
+                Vec::new()
+            }
+            MouseKind::Left => match self.hit(at.0, at.1) {
+                Some(Hit::Tab(id)) => {
+                    self.set_active(Some(id));
+                    Vec::new()
+                }
+                Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
+                Some(Hit::Text { pane, line, column }) => {
+                    self.focus = pane;
+                    self.panes[pane].place((line, column), mods.shift);
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+            MouseKind::Drag => {
+                if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)
+                    && pane == self.focus
+                {
+                    self.panes[pane].place((line, column), true);
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The selection's text for the clipboard, or, where lines of it aren't held, nothing
+    /// until they come: what's on the clipboard stays until then.
+    fn copy(&mut self, replica: &Replica) -> Option<Out> {
+        let id = self.active()?;
+        let doc = self.shown(replica, id)?;
+        let (from, to) = self.panes[self.focus].selection()?;
+        if let Some(text) = Self::text_of(&doc, from, to) {
+            self.copying = None;
+            return Some(Out::Clipboard(text));
+        }
+        self.copying = Some(Copying {
+            id,
+            revision: doc.head.revision,
+            from,
+            to,
+        });
+        None
+    }
+
+    fn type_text(&mut self, replica: &Replica, text: &str) -> Vec<Out> {
+        self.edit(replica, |_, from, to| Some((from, to, text.to_string())))
+    }
+
+    fn delete(&mut self, replica: &Replica, forward: bool) -> Vec<Out> {
+        self.edit(replica, |doc, from, to| {
+            if from < to {
+                return Some((from, to, String::new()));
+            }
+            let (line, column) = doc.position_of(from)?;
+            if forward {
+                let len = doc.line(line)?.chars().count();
+                let next = if column < len {
+                    doc.byte_at(line, column + 1)?
+                } else {
+                    doc.line_start(line + 1)?
+                };
+                (next > from).then(|| (from, next, String::new()))
+            } else {
+                let before = if column > 0 {
+                    doc.byte_at(line, column - 1)?
+                } else if line > 0 {
+                    let above = doc.line(line - 1)?.chars().count();
+                    doc.byte_at(line - 1, above)?
+                } else {
+                    return None;
+                };
+                Some((before, from, String::new()))
+            }
+        })
+    }
+
+    /// Makes an edit of the shown text at the focused pane's selection, shows it at once and
+    /// sends it.
+    fn edit(
+        &mut self,
+        replica: &Replica,
+        make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String)>,
+    ) -> Vec<Out> {
+        let Some(id) = self.active() else {
+            return Vec::new();
+        };
+        let Some(doc) = self.shown(replica, id) else {
+            return Vec::new();
+        };
+        let Some((from, to)) = self.panes[self.focus].range(&doc) else {
+            return Vec::new();
+        };
+        let Some((at, end, insert)) = make(&doc, from, to) else {
+            return Vec::new();
+        };
+        let revision = replica.doc(id).map_or(0, |d| d.head.revision);
+        self.serial += 1;
+        self.prediction.push(Pending {
+            serial: self.serial,
+            id,
+            at,
+            remove: end - at,
+            insert: insert.clone(),
+        });
+        // The caret goes after what was put in.
+        if let Some(shown) = self.shown(replica, id)
+            && let Some(caret) = shown.position_of(at + insert.len() as u64)
+        {
+            self.panes[self.focus].after_edit(caret);
+        }
+        vec![self.send(
+            id,
+            revision,
+            Action::Edit {
+                at,
+                remove: end - at,
+                insert,
+            },
+        )]
+    }
+
+    /// Acts on the focused pane's document.
+    fn act(&mut self, replica: &Replica, action: Action) -> Vec<Out> {
+        match self.active() {
+            Some(id) => self.act_on(replica, id, action),
+            None => Vec::new(),
+        }
+    }
+
+    /// Acts on an object, at the revision the replica holds of it.
+    pub fn act_on(&mut self, replica: &Replica, id: ObjectId, action: Action) -> Vec<Out> {
+        self.serial += 1;
+        let revision = replica.doc(id).map_or(0, |d| d.head.revision);
+        vec![self.send(id, revision, action)]
+    }
+
+    fn send(&self, target: ObjectId, revision: u64, action: Action) -> Out {
+        Out::Send(ClientMsg::Act(Act {
+            epoch: self.epoch,
+            serial: self.serial,
+            target,
+            revision,
+            action,
+        }))
+    }
+}
+
+/// Ranges sorted, with those that meet or overlap made one.
+fn merged(mut ranges: Vec<Lines>) -> Vec<Lines> {
+    ranges.sort_by_key(|r| r.start);
+    let mut out: Vec<Lines> = Vec::new();
+    for r in ranges {
+        match out.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

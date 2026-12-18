@@ -12629,8 +12629,8 @@
   {
     "id": "agents-desktop-width",
     "milestone": 16,
-    "title": "Desktop’s Agents layout uses the full width beside its own workspace list",
-    "test": "desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout",
+    "title": "Desktop’s Agents layout keeps the agents list beside its panes, drawn by the workspace (decided again for to-do #129)",
+    "test": "desktop_keeps_the_agents_list_beside_the_panes_in_the_agents_layout",
     "passes": true
   },
   {
@@ -13848,6 +13848,594 @@
     "test": "a_restarted_ssh_server_is_followed_without_its_old_identity",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "palette-restart-server",
+    "milestone": 17,
+    "title": "Server: Restart Workspace Server in the palette replaces the server, and the window follows it",
+    "test": "pty_the_palette_restarts_the_workspace_server_and_the_window_follows",
+    "passes": true
+  },
+  {
+    "id": "server-restart-hung",
+    "milestone": 17,
+    "title": "cellix server restart ends a server that won't step down once confirmed, saying what is lost, and its agents run on",
+    "test": "server_restart_ends_a_hung_server_and_the_agent_runs_on",
+    "passes": true
+  },
+  {
+    "id": "server-ends-when-folder-gone",
+    "milestone": 17,
+    "title": "A workspace server ends by itself once its folder is deleted, though a window is attached",
+    "test": "a_server_ends_when_its_folder_is_gone",
+    "passes": true
+  },
+  {
+    "id": "server-waits-for-unreachable-folder",
+    "milestone": 17,
+    "title": "A server whose folder is out of reach (an error, or under a folder on another device, as an unmounted volume leaves it) keeps running; deleted or moved, it ends",
+    "test": "a_server_waits_while_its_folder_is_out_of_reach_and_ends_once_its_deleted",
+    "passes": true
+  },
+  {
+    "id": "window-waits-for-its-broker",
+    "milestone": 17,
+    "title": "A window waits for the folder broker it started while that runs, and gives up at once on one that ended",
+    "test": "a_window_waits_for_the_broker_it_started_while_that_runs",
+    "passes": true
+  },
+  {
+    "id": "server-restart-ends-a-stopped-server",
+    "milestone": 17,
+    "title": "A server stopped dead is found from its socket and, confirmed, ended; its agent runs on and answers from the new server",
+    "test": "server_restart_ends_a_stopped_server_and_its_agent_answers_from_the_new_one",
+    "passes": true
+  },
+  {
+    "id": "server-restart-full-backlog",
+    "milestone": 17,
+    "title": "Restart ends a stopped server whose socket takes no more connections, without waiting on it",
+    "test": "server_restart_ends_a_stopped_server_whose_backlog_is_full",
+    "passes": true
+  },
+  {
+    "id": "server-restart-before-facts",
+    "milestone": 17,
+    "title": "Restart replaces a server from before servers said their process, found from its socket",
+    "test": "server_restart_replaces_a_server_that_doesnt_say_its_process",
+    "passes": true
+  },
+  {
+    "id": "server-restart-only-ends-cellix",
+    "milestone": 17,
+    "title": "Restart signals only this user's Cellix as a folder's server, never a process that took its number since",
+    "test": "only_this_users_cellix_is_ended",
+    "passes": true
+  },
+  {
+    "id": "server-restart-binds-to-socket-listener",
+    "milestone": 17,
+    "title": "Restart ends only the process listening on the folder's socket, and leaves a server that names another process alone",
+    "test": "a_server_that_names_another_process_than_its_socket_holder_is_left_alone",
+    "passes": true
+  },
+  {
+    "id": "server-restart-rechecks-before-term",
+    "milestone": 17,
+    "title": "A server replaced while restart asked isn't signalled",
+    "test": "a_server_replaced_while_asking_is_not_signalled",
+    "passes": true
+  },
+  {
+    "id": "server-restart-rechecks-before-kill",
+    "milestone": 17,
+    "title": "A process that took a hung server's number between TERM and KILL gets no KILL",
+    "test": "a_number_taken_between_term_and_kill_gets_no_kill",
+    "passes": true
+  },
+  {
+    "id": "server-restart-kills-one-ignoring-term",
+    "milestone": 17,
+    "title": "A hung server that takes no notice of SIGTERM is killed, still that process",
+    "test": "one_that_takes_no_notice_of_term_is_killed",
+    "passes": true
+  },
+  {
+    "id": "server-restart-recovered-steps-down",
+    "milestone": 17,
+    "title": "A hung server that answers again before it's ended is stepped down, not signalled",
+    "test": "a_server_that_answers_again_steps_down_and_is_not_signalled",
+    "passes": true
+  },
+  {
+    "id": "server-restart-linux-listener-parse",
+    "milestone": 17,
+    "title": "Restart's Linux socket lookup takes only the listening stream socket at the folder's path, spaces and all",
+    "test": "the_listener_is_the_listening_stream_socket_at_its_path",
+    "passes": true
+  },
+  {
+    "id": "server-step-down-bounded",
+    "milestone": 17,
+    "title": "A step-down to a hung server whose backlog is full gives up instead of waiting for good",
+    "test": "a_step_down_to_a_full_backlog_gives_up",
+    "passes": true
+  },
+  {
+    "id": "gone-folder-keeps-working-agents",
+    "milestone": 17,
+    "title": "Once its folder is deleted or moved, a server ends idle agents and shells at their prompt, and keeps a working one until it goes idle, saying so",
+    "test": "a_gone_folder_ends_an_idle_agent_and_keeps_a_working_one_until_its_idle",
+    "passes": true
+  },
+  {
+    "id": "state-route-data-not-frames",
+    "milestone": 17,
+    "title": "A window that offers state (wire 1.13) is sent the workspace's data and draws its own tabs and lines from it; a typed letter shows in its grid before the server answers, the server draws no grid for it, and an idle view is sent nothing",
+    "test": "a_state_client_is_sent_data_and_no_grid_is_drawn_for_it",
+    "passes": true
+  },
+  {
+    "id": "state-route-old-peers",
+    "milestone": 17,
+    "title": "A 1.12 client, or one that doesn't offer state, gets frames as before beside a state client on the same workspace",
+    "test": "an_older_or_plain_client_gets_frames_beside_a_state_client",
+    "passes": true
+  },
+  {
+    "id": "state-route-parity",
+    "milestone": 17,
+    "title": "The same scripted presses, typing, saves and copies on a frame client and a state client leave the same files, buffers, tab facts and copied text",
+    "test": "the_same_actions_on_frames_and_on_state_leave_the_same_workspace",
+    "passes": true
+  },
+  {
+    "id": "state-route-view-isolation",
+    "milestone": 17,
+    "title": "Two state windows on one workspace are each sent only the text of what they watch, and both the tabs' unsaved marks",
+    "test": "each_window_is_sent_only_what_it_watches",
+    "passes": true
+  },
+  {
+    "id": "state-route-resync",
+    "milestone": 17,
+    "title": "A lost batch is a gap: the state window asks again and a snapshot repairs it",
+    "test": "a_lost_batch_is_repaired_by_a_snapshot",
+    "passes": true
+  },
+  {
+    "id": "state-route-reconnect",
+    "milestone": 17,
+    "title": "A state window that goes and comes back starts from a new epoch's snapshot with what was done meanwhile",
+    "test": "a_window_that_comes_back_starts_from_a_new_snapshot",
+    "passes": true
+  },
+  {
+    "id": "state-route-two-writers",
+    "milestone": 17,
+    "title": "Edits from a frame window and a state window typed at once both land where each was typed; one that overlaps another's is refused as a conflict and the window shows what was kept",
+    "test": "two_writers_far_apart_both_land",
+    "passes": true
+  },
+  {
+    "id": "state-route-scroll-ranges",
+    "milestone": 17,
+    "title": "Scrolling a long file on the state route asks for the lines coming into view a screen at a time and keeps about three screens",
+    "test": "scrolling_asks_for_lines_and_keeps_few",
+    "passes": true
+  },
+  {
+    "id": "state-route-trace",
+    "milestone": 17,
+    "title": "On the state route a typed letter takes at most 100 bytes both ways and a wheel notch at most 120 on a remote link, and opening a 10.4 MB file sends a screen of it",
+    "test": "the_trace_on_the_state_route",
+    "passes": true
+  },
+  {
+    "id": "state-wire-golden",
+    "milestone": 17,
+    "title": "The state messages of wire 1.13 read back as written, and a change a newer server adds reads as unknown with the rest of its batch standing",
+    "test": "a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands",
+    "passes": true
+  },
+  {
+    "id": "state-wire-stream",
+    "milestone": 17,
+    "title": "On a remote state link the state messages share each direction's compression stream",
+    "test": "state_messages_share_the_stream_both_ways",
+    "passes": true
+  },
+  {
+    "id": "state-replica-atomic",
+    "milestone": 17,
+    "title": "A batch that doesn't fit what the window holds changes none of it",
+    "test": "a_batch_that_does_not_fit_changes_nothing",
+    "passes": true
+  },
+  {
+    "id": "state-replica-line-breaks",
+    "milestone": 17,
+    "title": "A state window breaks lines where the server's text does, CR, CR LF and line separators included",
+    "test": "every_line_break_the_server_counts_breaks_a_line_here",
+    "passes": true
+  },
+  {
+    "id": "state-window-rebase",
+    "milestone": 17,
+    "title": "A typed letter still waiting for the server moves past someone else's edit that arrives first, and one overlapping it stops the prediction",
+    "test": "someone_elses_edit_first_moves_the_pending_one",
+    "passes": true
+  },
+  {
+    "id": "buffer-journal",
+    "milestone": 17,
+    "title": "A buffer keeps its latest changes in bytes, and replaying them from an earlier revision gives today's text through typing, several cursors, undo and redo; past a reload it can't",
+    "test": "the_journal_replays_every_change_in_bytes",
+    "passes": true
+  },
+  {
+    "id": "state-window-panes",
+    "milestone": 17,
+    "title": "A state window is laid out in parts: the tab and status rows, and panes side by side each on its own document; it watches every document a pane shows, a press in a pane gives it the keyboard, and a document no pane shows is let go",
+    "test": "panes_side_by_side_watch_both_documents",
+    "passes": true
+  },
+  {
+    "id": "state-terminal-client",
+    "milestone": 17,
+    "title": "The terminal window offers state with CELLIX_STATE=on and then draws the workspace from its data through the same state client as the tests: the file shows from the lines sent, a typed letter shows before the server answers and reaches its buffer, and the server draws no frame for that window",
+    "test": "a_terminal_offering_state_draws_the_file_and_types_into_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-rows-one-painter",
+    "milestone": 17,
+    "title": "A program's screen is rows of styled runs as data, with colours as the program named them and every attribute (underline kinds, strike, links, wide chars, combining marks), and one painter draws them for the frame route and the state route alike: rows sent through the wire's encoding draw the same cell for cell as the screen",
+    "test": "a_programs_rows_as_data_draw_as_its_screen_does",
+    "passes": true
+  },
+  {
+    "id": "state-folders",
+    "milestone": 17,
+    "title": "A state window is sent a folder's entries only when it opens that folder, sorted folders first, and a file added there as one name, not the folder again; the server lists it on that first watch and keeps no listing once no window watches it",
+    "test": "a_window_is_sent_the_folders_it_opens_and_the_server_keeps_none_it_closed",
+    "passes": true
+  },
+  {
+    "id": "state-folder-changes",
+    "milestone": 17,
+    "title": "On the state route a folder of 5,000 files costs its names once; afterwards a new file costs a few hundred bytes as the names that changed, and relisting a folder runs on a thread of its own, not on the server's loop",
+    "test": "a_large_folder_costs_its_names_once_then_what_changed",
+    "passes": true
+  },
+  {
+    "id": "state-questions",
+    "milestone": 17,
+    "title": "The question a workspace asks (Save / Don't Save and the like) reaches every state window as data, any of them can answer it, and once it's answered it goes from all of them",
+    "test": "a_question_reaches_every_window_and_goes_from_all_once_answered",
+    "passes": true
+  },
+  {
+    "id": "state-commands",
+    "milestone": 17,
+    "title": "A state window runs a command by its stable id, which the server refuses with a reason where it couldn't run from the palette, and Discard closes an unsaved document without saving it",
+    "test": "a_command_goes_by_id_and_discard_closes_unsaved",
+    "passes": true
+  },
+  {
+    "id": "wire-1-16-shell",
+    "milestone": 17,
+    "title": "A 1.13 peer and a 1.16 peer read each other's Shell: the fields 1.16 adds (remote and incomplete tabs, the folder's name, the branch) are skipped by the old one and empty for the new",
+    "test": "a_shell_reads_across_1_13_and_1_16_both_ways",
+    "passes": true
+  },
+  {
+    "id": "harness-words-goal-not-steps",
+    "milestone": 17,
+    "title": "The harness tells its agents the goal, the reasons and what done looks like: delegating is the lead's call, finished work is checked once, and no steps are fixed",
+    "test": "each_role_says_its_stages_and_how_to_take_work",
+    "passes": true
+  },
+  {
+    "id": "harness-independent-review-once",
+    "milestone": 17,
+    "title": "A contract that asks for an independent review has it once, on finished work, with at most two rounds of fixes",
+    "test": "a_contract_that_asks_for_independent_review_has_it_once_on_finished_work",
+    "passes": true
+  },
+  {
+    "id": "harness-old-role-files-recognised",
+    "milestone": 17,
+    "title": "Role files approval wrote before the new words still count as the harness's own when it's taken off",
+    "test": "role_files_written_before_still_count_as_approvals",
+    "passes": true
+  },
+  {
+    "id": "harness-eval-prompts",
+    "milestone": 17,
+    "title": "The harness eval runs agents on exactly the words they're told, before and now",
+    "test": "the_eval_prompts_are_what_agents_are_told",
+    "passes": true
+  },
+  {
+    "id": "harness-agent-reports",
+    "milestone": 17,
+    "title": "An agent reports what stops it with `cellix harness report`, and the person clears it",
+    "test": "an_agent_reports_what_stops_it_and_the_person_clears_it",
+    "passes": true
+  },
+  {
+    "id": "harness-pace-words",
+    "milestone": 17,
+    "title": "An agent is told the person's pace, any time limit and the time gone",
+    "test": "an_agent_is_told_its_pace_and_the_time_gone",
+    "passes": true
+  },
+  {
+    "id": "harness-pace-elapsed",
+    "milestone": 17,
+    "title": "A session holding harness work hears its pace and the time gone every quarter of an hour",
+    "test": "work_out_is_told_its_pace_and_the_time_gone",
+    "passes": true
+  },
+  {
+    "id": "harness-manage-reports-pace",
+    "milestone": 17,
+    "title": "Manage harness shows what agents report under Now and sets the pace and time limit agents are told",
+    "test": "manage_harness_shows_what_agents_report_and_sets_the_pace",
+    "passes": true
+  },
+  {
+    "id": "harness-done-one-command",
+    "milestone": 17,
+    "title": "`cellix harness done N` reports assigned work done in one command from the agent's own session, and a report reaches Manage harness",
+    "test": "a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer",
+    "passes": true
+  },
+  {
+    "id": "harness-pace-hook",
+    "milestone": 17,
+    "title": "An agent holding harness work hears its pace and the time gone with a prompt, and in Claude Code after a tool call",
+    "test": "an_agent_holding_harness_work_hears_its_pace",
+    "passes": true
+  },
+  {
+    "id": "agent-cli-from-linked-worktree",
+    "milestone": 17,
+    "title": "`cellix agent` from a linked worktree reaches the Cellix that has the project open",
+    "test": "pty_agent_commands_reach_the_cellix_from_a_linked_worktree",
+    "passes": true
+  },
+  {
+    "id": "agent-ready-from-linked-worktree",
+    "milestone": 17,
+    "title": "An agent started in a linked worktree is heard as ready by the Cellix that has the project open",
+    "test": "an_agent_in_a_linked_worktree_reaches_the_cellix_with_the_project_open",
+    "passes": true
+  },
+  {
+    "id": "todo-describe-reads-show",
+    "milestone": 17,
+    "title": "`cellix todo describe N` with no words prints what it's about rather than clearing it, `describe N \"\"` clears it, and `cellix todo show N` says the whole to-do",
+    "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
+  },
+  {
+    "id": "helper-listed-before-hooks",
+    "milestone": 17,
+    "title": "A Claude Code helper linked to its conversation before its hooks report stands under its agent in the Agents list, once, and a press shows it",
+    "test": "a_claude_helper_stands_under_its_agent_before_and_after_its_hooks_report",
+    "passes": true
+  },
+  {
+    "id": "desktop-agents-list-and-helpers",
+    "milestone": 17,
+    "title": "Desktop's agents layout lists agents with their helpers under them beside the panes; a helper opens to its screen, takes keys, and Keep as Tab gives it a pane; the header counts helpers",
+    "test": "desktop_lists_agents_and_their_helpers_beside_the_panes_and_opens_a_helper",
+    "passes": true
+  },
+  {
+    "id": "agent-run-without-name-no-parent",
+    "milestone": 17,
+    "title": "An agent that starts one with its name put aside (env -u CELLIX_NAME) starts it for the person, with no parent",
+    "test": "pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons",
+    "passes": true
+  },
+  {
+    "id": "state-discard-revision",
+    "milestone": 17,
+    "title": "A Discard a state window composed at one revision is refused once another window has typed in that file since, which keeps both edits for a fresh decision",
+    "test": "a_discard_from_before_another_window_s_edit_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-answer-target",
+    "milestone": 17,
+    "title": "The workspace's question answered from another window acts as the window that asked would: Don't Save closes the file that window was closing, and the answering window's own unsaved file keeps its edit",
+    "test": "an_answer_from_another_window_acts_on_the_file_the_question_is_about",
+    "passes": true
+  },
+  {
+    "id": "state-question-asked-again",
+    "milestone": 17,
+    "title": "A question asked again in the same words is a new question: an answer to the first one, arriving after that, is refused and the file stays open",
+    "test": "an_answer_to_a_question_asked_again_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-command-document",
+    "milestone": 17,
+    "title": "A command from a state window runs on the document the window names, whatever the server's panes show, and leaves them as they were; sent to the shell, a command about a file is refused",
+    "test": "a_document_command_runs_on_the_document_named",
+    "passes": true
+  },
+  {
+    "id": "state-old-window-actions",
+    "milestone": 17,
+    "title": "A 1.13 state window's 1.16 actions (Discard, a command) are refused and change nothing",
+    "test": "an_older_window_s_new_actions_are_refused",
+    "passes": true
+  },
+  {
+    "id": "state-shell-branch",
+    "milestone": 17,
+    "title": "A branch switched to at the same commit, with no tab changing, reaches a state window's shell",
+    "test": "a_new_branch_alone_reaches_the_shell",
+    "passes": true
+  },
+  {
+    "id": "state-folder-gone-early",
+    "milestone": 17,
+    "title": "A folder deleted after its parent was listed and before a state window opened it isn't left open and empty in that window",
+    "test": "a_folder_gone_before_it_was_opened_is_not_left_open",
+    "passes": true
+  },
+  {
+    "id": "state-folder-reopened",
+    "milestone": 17,
+    "title": "A folder closed and opened again takes its whole listing first, passing over changes still on their way from the watch before",
+    "test": "a_folder_opened_again_takes_its_whole_listing_first",
+    "passes": true
+  },
+  {
+    "id": "program-lines-numbered",
+    "milestone": 17,
+    "title": "A program watched on the state route numbers its lines so each keeps its number as it scrolls into history, counted exactly past a full history and not counted for a region scrolled under a fixed top row; a resize, a cleared history or the alternate screen starts a new epoch",
+    "test": "a_programs_lines_keep_their_numbers_as_they_scroll_into_history",
+    "passes": true
+  },
+  {
+    "id": "agent-wide-char-panel",
+    "milestone": 17,
+    "title": "In an agent's chat a wide char alone on a neutral panel the agent painted is drawn as a panel in the theme's colour, as the frame route drew it before the shared painter, while a single narrow cell of that colour stays a swatch",
+    "test": "a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel",
+    "passes": true
+  },
+  {
+    "id": "state-window-in-the-real-loop",
+    "milestone": 17,
+    "title": "A terminal window on the state route draws in the real presentation loop, takes typing and a resize, and after cellix server restart reconnects on the state route with its notice gone and takes typing again",
+    "test": "pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart",
+    "passes": true
+  },
+  {
+    "id": "state-wheel-scrolls-window",
+    "milestone": 17,
+    "title": "The wheel over a terminal window drawn from the workspace's data scrolls that window's own pane, which asks for the lines it now shows, rather than going to the server's view",
+    "test": "the_wheel_scrolls_a_state_window_itself",
+    "passes": true
+  },
+  {
+    "id": "state-workspace-bar-row",
+    "milestone": 17,
+    "title": "A narrow window whose workspace bar has a row of its own keeps the window's size and the bar's row over a workspace drawn from data",
+    "test": "a_state_workspace_leaves_the_bar_its_own_row",
+    "passes": true
+  },
+  {
+    "id": "state-unreadable-repaired-once",
+    "milestone": 17,
+    "title": "A snapshot holding something the window can't read is asked for again and the window stays on the state route if the repair reads; two unreadable in a row send it back to frames",
+    "test": "one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames",
+    "passes": true
+  },
+  {
+    "id": "state-copy-waits-for-lines",
+    "milestone": 17,
+    "title": "Copy in a window drawn from data takes the selected text across the chunks it came in, and where lines of the selection aren't held it asks for them and copies once they come, never copying nothing in their place",
+    "test": "copy_takes_text_across_chunks_and_waits_for_lines_not_held",
+    "passes": true
+  },
+  {
+    "id": "desktop-agents-list-scrolls",
+    "milestone": 17,
+    "title": "Desktop's agents list scrolls with the wheel and takes presses only on the rows it drew (Codex's review of batch 2, 13)",
+    "test": "desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows",
+    "passes": true
+  },
+  {
+    "id": "foot-bar-chip-is-region",
+    "milestone": 17,
+    "title": "A bottom-bar item's region is its fitted chip, clear of the row's edges, its words on the bar's line, in Desktop and terminals (to-do 121)",
+    "test": "the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name",
+    "passes": true
+  },
+  {
+    "id": "state-command-question-file",
+    "milestone": 17,
+    "title": "A question raised by a state window's command on a file behind another is answered about that file: Don't Save closes it, and the file in front keeps its unsaved edit",
+    "test": "a_question_raised_by_a_command_is_answered_about_its_file",
+    "passes": true
+  },
+  {
+    "id": "frame-key-answer-file",
+    "milestone": 17,
+    "title": "A frame window's key answers the workspace's question about the file it was asked about, through the same check as a state window's answer, not about the file in front of it",
+    "test": "a_frame_key_answers_about_the_question_s_file",
+    "passes": true
+  },
+  {
+    "id": "two-frame-windows-dont-save",
+    "milestone": 17,
+    "title": "Of two frame windows on one workspace, one closes an unsaved file in a split and the other answers Don't Save: the file asked about closes, and the other window's unsaved file keeps its edit",
+    "test": "don_t_save_in_another_window_closes_the_file_asked_about",
+    "passes": true
+  },
+  {
+    "id": "quit-asks-again",
+    "milestone": 17,
+    "title": "Quit's Don't Save throws away only the unsaved files the question was asked about: a file edited after it appeared makes it ask again, and nothing quits or is lost",
+    "test": "quit_asks_again_when_another_file_changes_after_the_question",
+    "passes": true
+  },
+  {
+    "id": "state-command-revision",
+    "milestone": 17,
+    "title": "A command a state window sent at one revision of its file is refused once another writer has changed the file, so an undo never undoes someone else's edit",
+    "test": "a_command_from_before_another_edit_is_refused",
+    "passes": true
+  },
+  {
+    "id": "state-folder-late-gone",
+    "milestone": 17,
+    "title": "A folder deleted, made again and opened again before the window heard it went: the late Gone is about the folder that went, the window and the server agree on what is open, and the new folder opens by its new id",
+    "test": "a_late_gone_never_closes_a_folder_opened_again",
+    "passes": true
+  },
+  {
+    "id": "state-window-look",
+    "milestone": 17,
+    "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
+    "test": "the_chrome_is_drawn_in_the_window_s_theme",
+    "passes": true
+  },
+  {
+    "id": "explorer-header-fits",
+    "milestone": 17,
+    "title": "The Explorer's heading stays inside the sidebar: the folder's name gives way first, the branch's picker fits its words on the name's baseline (to-do 122)",
+    "test": "the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch",
+    "passes": true
+  },
+  {
+    "id": "eval-rescore-own-model",
+    "milestone": 17,
+    "title": "The harness eval rescores each record from its own model's run, not Sonnet's, and never a run outside its scratch folder (Codex's reviews of batch 3, 11, and batch 4, 5)",
+    "test": "the_eval_rescores_each_run_from_its_own_folder",
+    "passes": true
+  },
+  {
+    "id": "notebook-save-on-leaving",
+    "milestone": 17,
+    "title": "Save in Close Tab's and Quit's question writes a notebook through its notebook, as its JSON with its outputs and counts, never the editable page it's shown as",
+    "test": "saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs",
+    "passes": true
+  },
+  {
+    "id": "side-pane-program-air",
+    "milestone": 17,
+    "title": "With pictures, a program in the pane beside the file stands at least 16 px clear of its sheet's line, as one in the agents layout does of its border, with the pane on either side; on cells it keeps the one column it had",
+    "test": "a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line",
+    "passes": true
   },
   {
     "id": "browser-emulation-tab-state",

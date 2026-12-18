@@ -183,6 +183,12 @@ pub enum Request {
     Threads(Sender<String>),
     /// Wants the comments no agent has seen, as JSON, and marks them seen.
     TakeThreads(Sender<String>),
+    /// Wants what the agent called `name` is to be told of its pace on the harness's work it
+    /// holds: the person's choice and the time gone, now and then, or nothing.
+    Pace {
+        name: String,
+        reply: Sender<String>,
+    },
     /// Wants everything no agent has had yet, as JSON comments, and takes nothing: the
     /// review's comments on code and the comments on documents, which are threads.
     Waiting(Sender<String>),
@@ -433,6 +439,12 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
             Ok(waiting
                 .recv_timeout(ANSWER_TIME)
                 .unwrap_or_else(|_| "[]".to_string()))
+        }
+        (Some("pace"), Some(name)) => {
+            let (reply, told) = channel();
+            let name = name.trim().to_string();
+            ask(requests, Request::Pace { name, reply });
+            Ok(told.recv_timeout(ANSWER_TIME).unwrap_or_default())
         }
         (Some("take-threads"), None) => {
             let (reply, threads) = channel();
@@ -840,23 +852,23 @@ fn bind(
 /// holds the socket whatever becomes of the window. Says whether another window was in front
 /// until now. `AddrInUse` when a Cellix from before brokers holds the folder.
 #[cfg(unix)]
-pub fn attach(
+pub fn attach<L: route::Launched>(
     root: &Path,
     comments: SharedComments,
     modes: (bool, bool, bool),
-    launch: impl FnOnce() -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<L>,
 ) -> io::Result<(Server, bool)> {
     attach_runtime(root, comments, modes, None, launch)
 }
 
 /// A reconnect must reach the original broker and can never launch a replacement.
 #[cfg(unix)]
-pub fn attach_runtime(
+pub fn attach_runtime<L: route::Launched>(
     root: &Path,
     comments: SharedComments,
     modes: (bool, bool, bool),
     expected: Option<&str>,
-    launch: impl FnOnce() -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<L>,
 ) -> io::Result<(Server, bool)> {
     let (sender, requests) = channel();
     let (link, took) = route::attach(root, comments.clone(), sender, modes, expected, launch)?;
@@ -905,10 +917,10 @@ impl Server {
     /// `launch` where none answers, and ending one whose program an upgrade took away;
     /// `always` is whether agents here may always start others, as the window keeps it now.
     /// What the window says to it goes through `words` from now on.
-    pub fn attach_again(
+    pub fn attach_again<L: route::Launched>(
         &mut self,
         always: bool,
-        launch: impl FnOnce() -> io::Result<()>,
+        launch: impl FnOnce() -> io::Result<L>,
     ) -> io::Result<()> {
         let Some(rejoin) = &self.rejoin else {
             return Err(io::Error::other("not attached to a broker"));

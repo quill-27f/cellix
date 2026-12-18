@@ -12,7 +12,7 @@ use cellix_render::Grid;
 use tempfile::TempDir;
 
 use super::App;
-use crate::theme::Theme;
+use crate::theme::{KindColours, Theme};
 
 const PAPER: &str = "\\documentclass{article}
 \\usepackage{amsmath}

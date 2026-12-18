@@ -1,0 +1,1 @@
+<cellix>“{TITLE}” is assigned to you in the harness: start on it now. Run `cellix harness native inbox` and take it, as its next action says. Run it as subagents: anyone you hand a part to reports only to you, and doesn't message the others.</cellix>

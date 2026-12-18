@@ -53,6 +53,7 @@ fn hello() -> Hello {
             bitmaps: true,
             clipboard_read: true,
             files: true,
+            state: cellix_wire::state::VERSION,
         },
     }
 }
@@ -716,4 +717,85 @@ fn a_grid_stream_reads_each_update_without_waiting_for_the_next() {
             assert_eq!(client.recv_timeout(Duration::from_secs(5)), Some(msg));
         }
     }
+}
+
+/// On a remote state link a state window's messages and the server's batches each continue
+/// their direction's stream, and arrive as sent: a typed letter's action and its batch take
+/// a few dozen bytes once the stream has seen a few.
+#[test]
+fn state_messages_share_the_stream_both_ways() {
+    use cellix_wire::state::{Act, Action, Change, Delta};
+    let options = StreamOptions {
+        deflate: true,
+        armor: false,
+    };
+    let (up_reader, up_writer) = std::io::pipe().unwrap();
+    let (down_reader, down_writer) = std::io::pipe().unwrap();
+    let mut server: Stream<ServerMsg, ClientMsg> = Stream::new(up_reader, down_writer, options);
+    let mut client: Stream<ClientMsg, ServerMsg> = Stream::new(down_reader, up_writer, options);
+    server.enable_grid_history();
+    client.enable_grid_history();
+    let (mut up, mut down) = (
+        cellix_wire::Encoder::default(),
+        cellix_wire::Encoder::default(),
+    );
+    up.enable_grid_history();
+    down.enable_grid_history();
+    let mut sizes = Vec::new();
+    for serial in 1..=20u64 {
+        let act = ClientMsg::Act(Act {
+            epoch: 1,
+            serial,
+            target: 17,
+            revision: serial,
+            action: Action::Edit {
+                at: serial,
+                remove: 0,
+                insert: "x".into(),
+            },
+        });
+        let delta = ServerMsg::Delta(Delta {
+            epoch: 1,
+            base: serial,
+            seq: serial + 1,
+            through: serial,
+            changes: vec![Change::Splice {
+                id: 17,
+                from: serial,
+                to: serial + 1,
+                at: serial,
+                remove: 0,
+                lines: 160_001,
+                insert: "x".into(),
+                by: serial,
+            }],
+        });
+        client.send(&act).unwrap();
+        assert_eq!(
+            server.recv_timeout(Duration::from_secs(5)),
+            Some(act.clone())
+        );
+        server.send(&delta).unwrap();
+        assert_eq!(
+            client.recv_timeout(Duration::from_secs(5)),
+            Some(delta.clone())
+        );
+        let applied = ClientMsg::Applied { seq: serial + 1 };
+        client.send(&applied).unwrap();
+        assert_eq!(
+            server.recv_timeout(Duration::from_secs(5)),
+            Some(applied.clone())
+        );
+        // What the same three take on the wire, each direction its own stream.
+        let mut size = 0;
+        for msg in [&act, &applied] {
+            let mut bytes = Vec::new();
+            size += up.write(&mut bytes, msg, true).unwrap();
+        }
+        let mut bytes = Vec::new();
+        size += down.write(&mut bytes, &delta, true).unwrap();
+        sizes.push(size);
+    }
+    let late = &sizes[10..];
+    assert!(late.iter().all(|n| *n <= 100), "bytes per letter {sizes:?}");
 }

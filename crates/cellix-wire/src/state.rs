@@ -1,0 +1,378 @@
+//! The state route (wire 1.13): a window that draws its own grid is sent the workspace's
+//! data, not frames. The server says `StateStart` once both sides agreed on a version, then
+//! a `Snapshot` and `Delta`s in order; the client says what it wants to see with `Watch`,
+//! what the person did with `Act`, and which batch it has applied with `Applied`.
+//! See `docs/plans/client-drawing.md` §3 and §7.
+//!
+//! Every enum here ends in an `Unknown` arm that takes whatever a newer peer sent, with its
+//! data, so a batch with something new in it still reads and the replica can ask for a
+//! snapshot instead of dropping the batch unseen.
+
+use serde::{Deserialize, Serialize};
+
+pub mod program;
+
+/// The state version this side reads and writes.
+pub const VERSION: u16 = 1;
+
+/// An object's identity for the server's lifetime. Never an index into a list.
+pub type ObjectId = u64;
+
+/// The shell's identity: there is one per workspace.
+pub const SHELL: ObjectId = 1;
+
+/// The workspace folder's identity in the tree (1.16). Its subfolders are numbered as
+/// documents are, from the same count.
+pub const TREE: ObjectId = 2;
+
+/// The server's choice of the state route, after Welcome. Binds what follows to its runtime
+/// and view; a new epoch means everything held before is gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Start {
+    pub version: u16,
+    pub epoch: u64,
+    /// The kinds of object the server can send, as `Object`'s arms are named.
+    pub kinds: Vec<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Where each line break in `text` ends, as the server's text (ropey) counts them: `\n`,
+/// `\r\n` as one, a lone `\r`, and VT, FF, NEL, LS and PS. Both sides count lines this way.
+pub fn break_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let bytes = text.as_bytes();
+    text.char_indices().filter_map(move |(i, c)| match c {
+        '\n' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(i + c.len_utf8()),
+        '\r' if bytes.get(i + 1) != Some(&b'\n') => Some(i + 1),
+        _ => None,
+    })
+}
+
+/// Whether `text` ends in a line break, so what follows it starts a line. A `\r` at the end
+/// does, though a `\n` after it would make the pair one break.
+pub fn ends_with_break(text: &str) -> bool {
+    text.chars().next_back().is_some_and(|c| {
+        matches!(
+            c,
+            '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    })
+}
+
+/// A line's text without the break that ends it.
+pub fn without_break(line: &str) -> &str {
+    line.strip_suffix("\r\n")
+        .or_else(|| {
+            line.strip_suffix([
+                '\n', '\r', '\u{0B}', '\u{0C}', '\u{85}', '\u{2028}', '\u{2029}',
+            ])
+        })
+        .unwrap_or(line)
+}
+
+/// Lines `start..end` of a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Lines {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Lines {
+    pub fn new(start: u32, end: u32) -> Self {
+        Self {
+            start,
+            end: end.max(start),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.end <= self.start
+    }
+
+    pub fn len(&self) -> u32 {
+        self.end.saturating_sub(self.start)
+    }
+
+    pub fn contains(&self, line: u32) -> bool {
+        (self.start..self.end).contains(&line)
+    }
+}
+
+/// What a window wants of an object: it replaces what it wanted before, and an empty list of
+/// ranges lets go of it. While an object is watched the server sends every change to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Watch {
+    pub id: ObjectId,
+    /// Counts up with each watch of this object, so a late answer to an older one is known.
+    pub generation: u32,
+    /// The lines the window keeps: what a snapshot of it sends again.
+    pub ranges: Vec<Lines>,
+    /// The lines among them it doesn't hold, to send now.
+    pub need: Vec<Lines>,
+    /// For pictures and pages, the size bucket wanted; 0 for text.
+    pub resolution: u16,
+}
+
+/// A document tab's facts, as the shell lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: ObjectId,
+    pub label: String,
+    /// From the workspace's folder, or absolute outside it.
+    pub path: String,
+    pub dirty: bool,
+    /// A remote doc's file, kept in step with a shared document: drawn with a cloud (1.16).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub remote: bool,
+    /// The rest of the file is still being read (1.16).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub incomplete: bool,
+}
+
+/// The workspace's open documents.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shell {
+    pub revision: u64,
+    pub tabs: Vec<Tab>,
+    /// The document the server had in front when this was sent: a hint, which a window takes
+    /// once and then keeps its own choice.
+    pub active: Option<ObjectId>,
+    /// The workspace folder's name, for the tree's head (1.16).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub root: String,
+    /// The git branch checked out, if any (1.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+/// One name in a folder of the tree (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub dir: bool,
+    /// Named by `.gitignore`, or inside a folder that is: drawn dimmed.
+    pub ignored: bool,
+    /// Git's letter for it, or for what a folder holds.
+    pub status: Option<char>,
+    /// A folder's own identity, to watch it by; 0 for a file.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: ObjectId,
+}
+
+/// A folder of the workspace's tree as a window that opened it holds it: folders first,
+/// then files, each by name, as the tree shows them (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: ObjectId,
+    /// From the workspace folder; empty for the workspace folder itself.
+    pub path: String,
+    pub revision: u64,
+    pub entries: Vec<Entry>,
+}
+
+/// One answer a question offers (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub label: String,
+    /// It loses work, as Discard does: drawn as a warning.
+    pub destructive: bool,
+}
+
+/// A question the workspace asks every window until one of them answers it (1.16).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub id: ObjectId,
+    pub title: String,
+    pub detail: String,
+    pub buttons: Vec<Button>,
+}
+
+/// Whole lines of a document from `first`, with the byte offset of the first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chunk {
+    pub first: u32,
+    pub start: u64,
+    /// The lines with their line ends; the last line of the document may have none.
+    pub text: String,
+}
+
+impl Chunk {
+    /// How many lines it holds.
+    pub fn lines(&self) -> u32 {
+        let ends = break_ends(&self.text).count() as u32;
+        ends + u32::from(!self.text.is_empty() && !ends_with_break(&self.text))
+    }
+
+    pub fn end(&self) -> u64 {
+        self.start + self.text.len() as u64
+    }
+}
+
+/// A document's head: what a window needs before it has any of its lines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Head {
+    pub revision: u64,
+    /// Lines in the document; an empty one has one.
+    pub lines: u32,
+    pub bytes: u64,
+}
+
+/// An object as a snapshot carries it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Object {
+    Shell(Shell),
+    Document {
+        id: ObjectId,
+        head: Head,
+        /// The watch these chunks answer.
+        generation: u32,
+        chunks: Vec<Chunk>,
+    },
+    /// A folder the window opened (1.16).
+    Folder(Folder),
+    /// A question waiting for an answer (1.16).
+    Question(Question),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// A self-contained picture of what a window watches, sent first and to repair a gap.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub epoch: u64,
+    pub seq: u64,
+    pub objects: Vec<Object>,
+    /// The last `Act` serial taken in.
+    pub through: u64,
+}
+
+/// One change in a batch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Change {
+    /// The shell, whole: it is small.
+    Shell(Shell),
+    /// Bytes `at..at + remove` of revision `from` become `insert`, making revision `to`, of
+    /// `lines` lines.
+    Splice {
+        id: ObjectId,
+        from: u64,
+        to: u64,
+        at: u64,
+        remove: u64,
+        lines: u32,
+        insert: String,
+        /// The serial of this window's `Act` that made it; 0 for anyone else's edit.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        by: u64,
+    },
+    /// Lines the window asked for, at the document's current revision.
+    Chunk {
+        id: ObjectId,
+        generation: u32,
+        revision: u64,
+        chunk: Chunk,
+    },
+    /// The document changed in a way not sent as splices: everything held of it goes.
+    Invalidate { id: ObjectId, head: Head },
+    /// The object is gone, as a closed document, a folder let go or a question answered.
+    Gone(ObjectId),
+    /// A folder, whole: its first send to a window, or one changed past listing (1.16).
+    Folder(Folder),
+    /// Names of a folder at revision `from` changed or came (`set`) or went (`removed`),
+    /// making revision `to` (1.16).
+    Entries {
+        id: ObjectId,
+        from: u64,
+        to: u64,
+        set: Vec<Entry>,
+        removed: Vec<String>,
+    },
+    /// A question asked, or asked again in other words (1.16).
+    Question(Question),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// Changes to apply together, on top of batch `base`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Delta {
+    pub epoch: u64,
+    pub base: u64,
+    pub seq: u64,
+    /// The last `Act` serial taken in.
+    pub through: u64,
+    pub changes: Vec<Change>,
+}
+
+/// What the person did to an object.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Action {
+    /// Bytes `at..at + remove` become `insert`.
+    Edit {
+        at: u64,
+        remove: u64,
+        insert: String,
+    },
+    Save,
+    Close,
+    /// Open this file, from the workspace's folder.
+    Open(String),
+    /// Run a palette command by its id in `cellix_components::commands::IDS`, on the shell
+    /// (1.16).
+    Command(String),
+    /// Let go of a document's unsaved edits (1.16).
+    Discard,
+    /// Answer a question with its button at this index (1.16).
+    Answer(u32),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Act {
+    pub epoch: u64,
+    /// Counts up from 1 on each connection.
+    pub serial: u64,
+    pub target: ObjectId,
+    /// The revision the action was made against, before the sender's own unconfirmed edits.
+    pub revision: u64,
+    pub action: Action,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Done,
+    /// Taken, and nothing changed.
+    NoChange,
+    /// Not allowed or not understood: the target is gone, read only, or the action unknown.
+    Rejected,
+    /// It overlapped an edit from someone else.
+    Conflict,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The answer to an `Act` that a delta doesn't answer by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub serial: u64,
+    pub outcome: Outcome,
+    /// The target's revision after it.
+    pub revision: u64,
+    /// Why, for the person.
+    pub correction: Option<String>,
+}
+
+/// Asks for a snapshot of these objects, or of everything watched when empty, after the
+/// batch `last_good`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resync {
+    pub last_good: u64,
+    pub ids: Vec<ObjectId>,
+}

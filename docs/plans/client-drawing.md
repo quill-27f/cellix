@@ -84,6 +84,65 @@ took 2,460 or 1,475. These are isolated payloads, excluding chrome, resource
 delivery, retries and unrelated changes. They test feasibility. Only a
 running implementation can establish the end-to-end result.
 
+### Release baseline, 2026-12-17 (gates compare against this)
+
+Release builds, paired: 0.38.3 (the released Mac binary and the released Linux musl
+binary) against the candidate at bcf2d57c (int-039 before step 3, built the same ways). The
+same driver, fixture and window as above, local and over SSH to an arm64 Linux guest with
+100 or 300 ms added. Three sessions per build per link, the builds alternating run by run,
+11:08:54–11:13:57Z, with no guard job running. The one-minute load beside each run was
+1.3–6.6 and syspolicyd 122–248% CPU, so the machine was quiet but not idle. Logs:
+`target/115-baseline/trace.log`.
+
+Each entry is **bytes both ways / median ms**, 0.38.3 then candidate. Letters and notches
+have 30 samples per link, the rest 3.
+
+| Case | Local | SSH +100 ms | SSH +300 ms |
+|---|---:|---:|---:|
+| One typed letter | 1,008 / 12.3 · 1,008 / 11.1 | 140 / 126.3 · 140 / 126.5 | 140 / 324.0 · 140 / 327.3 |
+| One wheel notch | 2,357 / 6.2 · 2,357 / 6.9 | 173 / 121.3 · 172 / 120.6 | 172 / 319.2 · 172 / 319.4 |
+| Open 10.4 MB | 24,671 / 12.9 · 24,709 / 17.4 | 3,336 / 136.7 · 3,374 / 131.3 | 3,336 / 325.0 · 3,375 / 337.4 |
+| Review | 19,810 / 129.3 · 19,848 / 133.6 | 2,838 / 166.2 · 2,887 / 165.1 | 2,849 / 396.5 · 2,887 / 372.7 |
+| Page with pictures | 279,350 / 34.6 · 279,426 / 37.5 | 33,632 / 149.0 · 33,713 / 136.8 | 33,633 / 337.3 · 33,711 / 328.6 |
+| Printing pane, 60 lines | 57,799 / 5,859.6 · 57,885 / 2,857.4 | 6,115 / 2,405.7 · 6,241 / 2,407.2 | 3,573 / 2,573.7 · 3,542 / 2,495.9 |
+| Connect | 27,353 / 94.6 · 27,618 / 91.8 | 4,416 / 249.4 · 4,561 / 255.0 | 4,421 / 359.4 · 4,562 / 378.4 |
+| Palette | 7,769 / 13.5 · 7,807 / 9.3 | 1,584 / 121.5 · 1,621 / 124.2 | 1,583 / 319.6 · 1,621 / 315.0 |
+
+p95 for a letter, 0.38.3 then candidate: 29.7 · 39.0 local, 139.5 · 168.2 at +100, 338.8 ·
+348.4 at +300. For a notch: 17.2 · 10.5, 139.1 · 144.9, 358.7 · 352.5. The printing pane's
+first output was 3,491.2 · 495.1 ms local, 137.2 · 132.4 at +100 and 332.0 · 328.5 at +300.
+One candidate connect locally took 989 ms. The letter's p95 rose locally and at +100 while
+its median didn't: one set of 30, so it is to be repeated before it counts as a regression
+over 5%. Over SSH every case now sits within about 30 ms of the added delay, where the
+development builds above were 200–240 ms over it.
+
+**The letter's p95 repeated, 17:35:31–17:41:18Z.** I ran two more alternating sets of 30
+letters per build per link, with the same binaries, local and at +100 ms. The other agents
+started no guard job for the whole run. At the start the one-minute load was 2.78 and
+syspolicyd 1.7%; at the end, 1.87 and 80%. Beside individual runs, syspolicyd ranged
+1.6–106%. Log: `target/115-baseline/repeat.log`.
+
+| Letter p95, 0.38.3 · candidate | Local | SSH +100 ms |
+|---|---:|---:|
+| First set (above) | 29.7 · 39.0 | 139.5 · 168.2 |
+| Repeat, set 1 | 37.3 · 36.8 | 135.2 · 155.4 |
+| Repeat, set 2 | 35.2 · 37.3 | 169.0 · 156.0 |
+| Repeat, both (60 each) | 35.2 · 36.8 | 153.9 · 155.4 |
+
+The medians stay together: 14.5 · 15.2 ms local and 128.9 · 129.2 ms at +100, with
+bytes the same in both builds. Within a set, either build can be the slower one, by up to
+the first set's gap. So the first set's rise was noise, and no regression is recorded. In
+both builds, the slow letters locally are mostly the same keys in each run of ten. That is
+structure in the trace, not in either build. For a notch over the 60, the p95 is 30.0 ·
+12.7 ms local and 131.4 · 142.2 ms at +100, which is also inside the spread between sets.
+
+A read-only review found nothing on the keystroke path between 0.38.3 and bcf2d57c that
+costs extra on some keys. The driver times up to the first decoded frame, so it doesn't
+cover the client's presenting. That leaves the server, where each changed step is
+constant-time per key. Step 3's own changes are not in bcf2d57c: the edit journal and the
+state branches in `draw_for`. Their frame-route cost is measured at step 4's landing
+against this table.
+
 ### Targets for the same trace
 
 - Locally and at both added RTTs, cached editor scroll and eligible key echo reach a
@@ -312,3 +371,95 @@ an estimate of work remaining. Mark counters as unavailable until instrumented.
    suites including Clippy and two macOS verifies. Retain the old peer route
    for the lifetime of wire major 1. Removing it requires a separate major
    protocol decision and an upgrade path.
+
+## 7. Step 3 as built (wire 1.13)
+
+Step 3 adds the protocol and a first state window. It keeps everything else on
+frames, so a state client in this step sees one file's tabs and text only.
+
+- `Caps::state` carries the highest state version a client reads, 0 for none.
+  A server answers with `StateStart` straight after Welcome and Display only
+  when the Hello says minor 13 or later and a nonzero state version, and when
+  `CELLIX_STATE=off` doesn't stand in its environment (the rollback switch).
+  Until step 6 a client offers state only with `CELLIX_STATE=on`.
+- Messages, all top-level so an older peer passes over them:
+  `ServerMsg::{StateStart, Snapshot, Delta, Reply}` and
+  `ClientMsg::{Watch, Act, Applied, Resync}`. A change, object or action the
+  client doesn't know decodes as `Unknown`, which the replica treats as a gap:
+  it asks for a snapshot, and after a second unknown in a snapshot it
+  reconnects on frames.
+- Objects: one `Shell` (the open documents with label, path and dirty state,
+  and the server's active document as a hint at attach) and a `Document` per
+  open file (revision, line count, bytes, and chunks of whole lines with the
+  byte offset of their first line). Object IDs are numbers for the server's
+  lifetime and never an index into the tab list.
+- A document changes by `Splice { id, from, to, at, remove, removed_lines,
+  insert }` in UTF-8 bytes. The server reads them from a bounded journal on
+  `Buffer` (edits since a revision). Past the journal's reach it sends
+  `Invalidate` and the watched chunks again.
+- `Act { serial, target, revision, action }` carries an edit composed against
+  the replica's revision plus the client's own unconfirmed edits. The server
+  shifts it past edits that came from anyone else since that revision, and
+  answers `Conflict` where they overlap. Each delta's `through` is the last
+  serial taken in, so the client drops its pending edits up to it.
+- The server counts grid draws per client kind. A state-only client must
+  leave its count at zero; tests read it from `Core`.
+- Tests: wire goldens for 1.13 and transcripts (mixed versions, malformed and
+  unknown batches, resync, eviction of a range, two views each with their own
+  interest, disconnect and resync), and the same scripted actions on a frame
+  client and a state client against two servers, comparing document text,
+  what a press on a tab picked, copied text and the files on disk.
+
+## 8. Programs on the state route (step 4, wire 1.17)
+
+Agreed with the lead on 2026-12-17. A program in a terminal pane is an object like a document,
+with its id from the same counter.
+
+- **Rows as data.** A row is runs of cells of one look (`state::program::Span`): its text,
+  one char a cell, two columns each in a wide run, and marks that join the cell before them.
+  A look keeps the colours as the program named them (`Default`, `Dim`, one of the 256, or
+  RGB), so the window's own theme decides what they look like. It also keeps every attribute
+  a terminal draws: bold, dim, italic, five kinds of underline and their colour, strike,
+  inverse, hidden, and the OSC 8 link. Blank cells at a row's end aren't sent.
+- **One painter.** `cellix_components::terminal::draw_rows` paints rows into the grid for both
+  routes. The frame route now turns its emulator's screen into the same rows
+  (`Session::shown_rows`) and paints them with it, so the two can't drift. The grid can't yet
+  show strike, the kind of underline, its colour or a link; they travel already and are drawn
+  once the grid can.
+- **Head.** Size, title, bell count, alternate screen, whether the program takes the mouse,
+  cursor place, shape and blink, whether it has ended, and how its lines are numbered (below).
+  Clipboard writes the program asks for (OSC 52) are asked of the window, as frames do.
+- **Numbered lines.** The screen's top row is line `base`, the rows under it count on, and the
+  `history` lines above it count down to `base - history`. A line keeps its number as it
+  scrolls into history, so a window keeps every line it holds by number and nothing moves
+  when output scrolls: the head's new `base` says where the screen now starts, and only rows
+  whose content differs from the window's copy at that number are sent. When the numbering
+  can't be kept, the `epoch` goes up and the window drops all it held.
+- **Changes.** `Program` (the head, whole), `Lines` (numbered rows that changed, or that a watch
+  asked for), `Found`, `Copy` and `Pictures` (placements; the pictures themselves go once each
+  by content hash through the bitmap ledger, with a size cap, dropped once off-screen and
+  evicted). History comes only on a watch of its lines. A program no window shows sends
+  nothing. On being shown again, one snapshot goes. The server keeps parsing every program's
+  output and keeps telling when one needs the person or has finished.
+- **Counting, exactly.** alacritty doesn't count lines scrolled into history, but its history
+  grows by one for each, until it reaches its limit. While a window watches a program, the
+  main screen's limit is raised by `COUNT_ROOM` (1024) lines around every chunk of output, so
+  growth is the count; once half that room is used, the oldest lines go in one batch, which
+  keeps alacritty from reallocating on every chunk. Scrolling a region that doesn't start at
+  the top moves nothing into history and counts nothing, which the first plan's offset trick
+  (holding `display_offset` at 1) would have over-counted. A new epoch starts, with `base` at the
+  history's size, on a resize (lines reflow), a cleared history (`ESC [3J`, `ESC c`), a move to
+  or from the alternate screen, a chunk that fills the whole room, and before the numbers
+  near `u32::MAX / 2`. A server's link still compares by content the rows it sent that moved
+  into history, and sends again any that changed before they scrolled.
+- **Input, never predicted.** `Key`, `Paste`, `Mouse` and `Focus` are encoded on the
+  server against the program's live modes: application cursor, bracketed paste, kitty
+  keyboard flags and focus reports. `Resize` comes only from the view that sizes, as now.
+- **The window's own.** Selection, scrolled-back viewport, Find marks and copy. Copying
+  rows it doesn't hold asks for them by number; Find across history is an action answered on
+  the server with where the words are, so a 100,000-line history is never pulled.
+- **Pace.** A fast program coalesces to the latest rows for each window. A slow reader gets
+  the newest state, never a queue. A test with a slow reader reports bytes and the server's
+  memory.
+- **Tests.** A golden `wire-1.17.bin` and mixed versions. Both routes are compared over a
+  scripted full-screen session (as vim, less or htop draw), scrollback, resize and selection.

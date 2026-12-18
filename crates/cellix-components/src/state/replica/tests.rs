@@ -1,0 +1,620 @@
+use cellix_wire::state::{
+    Change, Chunk, Delta, Head, Lines, Object, Shell, Snapshot, Start, Tab, VERSION,
+};
+
+use super::*;
+
+const DOC: ObjectId = 7;
+
+fn start() -> Replica {
+    Replica::new(&Start {
+        version: VERSION,
+        epoch: 4,
+        kinds: vec!["Shell".into(), "Document".into()],
+    })
+}
+
+fn head(text: &str, revision: u64) -> Head {
+    Head {
+        revision,
+        lines: text.split('\n').count() as u32,
+        bytes: text.len() as u64,
+    }
+}
+
+/// A replica holding all of `text` as one document, at revision 1, after batch 1.
+fn holding(text: &str) -> Replica {
+    let mut replica = start();
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 1,
+            objects: vec![
+                Object::Shell(Shell {
+                    revision: 1,
+                    tabs: vec![Tab {
+                        id: DOC,
+                        label: "a.txt".into(),
+                        path: "a.txt".into(),
+                        dirty: false,
+                        ..Tab::default()
+                    }],
+                    active: Some(DOC),
+                    ..Shell::default()
+                }),
+                Object::Document {
+                    id: DOC,
+                    head: head(text, 1),
+                    generation: 1,
+                    chunks: if text.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![Chunk {
+                            first: 0,
+                            start: 0,
+                            text: text.into(),
+                        }]
+                    },
+                },
+            ],
+            through: 0,
+        })
+        .unwrap();
+    replica
+}
+
+fn delta(base: u64, changes: Vec<Change>) -> Delta {
+    Delta {
+        epoch: 4,
+        base,
+        seq: base + 1,
+        through: 0,
+        changes,
+    }
+}
+
+/// A splice that leaves the document `lines` lines long.
+fn splice(from: u64, at: u64, remove: u64, lines: u32, insert: &str) -> Change {
+    Change::Splice {
+        id: DOC,
+        from,
+        to: from + 1,
+        at,
+        remove,
+        lines,
+        insert: insert.into(),
+        by: 0,
+    }
+}
+
+fn lines(replica: &Replica) -> Vec<String> {
+    let doc = replica.doc(DOC).unwrap();
+    (0..doc.head.lines)
+        .map(|n| doc.line(n).map_or("<missing>".into(), str::to_string))
+        .collect()
+}
+
+/// Rebuilds the whole text of a document the replica holds all of.
+fn whole(replica: &Replica) -> String {
+    lines(replica).join("\n")
+}
+
+#[test]
+fn a_snapshot_gives_each_line_and_where_it_starts() {
+    let replica = holding("one\ntwo 世界\nthree\n");
+    assert_eq!(lines(&replica), ["one", "two 世界", "three", ""]);
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.line_start(1), Some(4));
+    assert_eq!(doc.line_start(3), Some(doc.head.bytes));
+    assert_eq!(doc.byte_at(1, 5), Some(4 + "two 世".len() as u64));
+    assert_eq!(doc.position_of(4 + "two 世".len() as u64), Some((1, 5)));
+    assert_eq!(doc.position_of(doc.head.bytes), Some((3, 0)));
+    assert!(doc.missing(Lines::new(0, 100)).is_empty());
+}
+
+#[test]
+fn splices_change_the_text_as_the_server_did() {
+    let mut text = String::from("alpha\nbeta\ngamma\n");
+    let mut replica = holding(&text);
+    let edits: Vec<(u64, u64, &str)> = vec![
+        (0, 0, "x"),
+        (6, 0, "\n"),
+        (3, 5, ""),
+        // "xalbeta\ngamma\n" by now: its "mma\n".
+        (10, 4, "ma\nomega"),
+        (0, 0, "日本\n"),
+    ];
+    let mut revision = 1;
+    for (n, (at, remove, insert)) in edits.into_iter().enumerate() {
+        text.replace_range(at as usize..(at + remove) as usize, insert);
+        let lines = text.split('\n').count() as u32;
+        replica
+            .delta(delta(
+                n as u64 + 1,
+                vec![splice(revision, at, remove, lines, insert)],
+            ))
+            .unwrap();
+        revision += 1;
+        assert_eq!(whole(&replica), text, "after edit {n}");
+        assert_eq!(replica.doc(DOC).unwrap().head, head(&text, revision));
+    }
+}
+
+#[test]
+fn a_splice_outside_what_is_held_moves_the_chunks_after_it() {
+    let mut replica = start();
+    let text = "l0\nl1\nl2\nl3\nl4\n";
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 1,
+            objects: vec![Object::Document {
+                id: DOC,
+                head: head(text, 1),
+                generation: 1,
+                chunks: vec![Chunk {
+                    first: 3,
+                    start: 9,
+                    text: "l3\nl4\n".into(),
+                }],
+            }],
+            through: 0,
+        })
+        .unwrap();
+    // Two lines added at the top, which isn't held.
+    replica
+        .delta(delta(1, vec![splice(1, 0, 0, 8, "n0\nn1\n")]))
+        .unwrap();
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.line(5), Some("l3"));
+    assert_eq!(doc.line_start(5), Some(15));
+    assert_eq!(doc.missing(Lines::new(0, 8)), [Lines::new(0, 5)]);
+    // A line joined across the held chunk's start: it can't be known, so it's let go.
+    let applied = replica
+        .delta(delta(2, vec![splice(2, 14, 1, 7, "")]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.dropped, [DOC]);
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.line(4), None);
+    assert_eq!(doc.head.lines, 7);
+}
+
+#[test]
+fn a_batch_that_does_not_fit_changes_nothing() {
+    let mut replica = holding("one\ntwo\n");
+    let before = whole(&replica);
+    // The first change is fine, the second names a revision the document isn't at: neither
+    // is applied.
+    let problem = replica
+        .delta(delta(
+            1,
+            vec![splice(1, 0, 0, 3, "x"), splice(5, 0, 0, 3, "y")],
+        ))
+        .unwrap_err();
+    assert!(matches!(problem, Problem::Resync { ref ids, .. } if ids == &[DOC]));
+    assert_eq!(whole(&replica), before);
+    assert_eq!(replica.seq, 1);
+    // Inside a character.
+    let mut replica = holding("世界\n");
+    let problem = replica
+        .delta(delta(1, vec![splice(1, 1, 1, 2, "")]))
+        .unwrap_err();
+    assert!(matches!(problem, Problem::Resync { .. }));
+    // Past the end.
+    let problem = replica
+        .delta(delta(1, vec![splice(1, 3, 99, 2, "")]))
+        .unwrap_err();
+    assert!(matches!(problem, Problem::Resync { .. }));
+    // A line count that doesn't fit what is held.
+    let problem = replica
+        .delta(delta(1, vec![splice(1, 0, 3, 5, "")]))
+        .unwrap_err();
+    assert!(matches!(problem, Problem::Resync { .. }));
+    assert_eq!(lines(&replica), ["世界", ""]);
+}
+
+#[test]
+fn a_gap_a_repeat_and_another_epoch_are_told_apart() {
+    let mut replica = holding("a\n");
+    let mut skipped = delta(2, vec![splice(1, 0, 0, 2, "x")]);
+    skipped.seq = 3;
+    assert_eq!(
+        replica.delta(skipped).unwrap_err(),
+        Problem::Gap { last_good: 1 }
+    );
+    replica
+        .delta(delta(1, vec![splice(1, 0, 0, 2, "x")]))
+        .unwrap();
+    // The same batch again is passed over.
+    assert_eq!(
+        replica.delta(delta(1, vec![splice(1, 0, 0, 2, "x")])),
+        Ok(None)
+    );
+    assert_eq!(whole(&replica), "xa\n");
+    let mut other = delta(2, Vec::new());
+    other.epoch = 5;
+    assert_eq!(replica.delta(other).unwrap_err(), Problem::Epoch);
+}
+
+#[test]
+fn something_unreadable_asks_for_a_snapshot_then_gives_up() {
+    let mut replica = holding("a\n");
+    let unknown = Change::Unknown(cellix_wire::rmpv::Value::from("Fold"));
+    let problem = replica
+        .delta(delta(1, vec![splice(1, 0, 0, 2, "x"), unknown]))
+        .unwrap_err();
+    assert!(matches!(problem, Problem::Resync { ref ids, .. } if ids.is_empty()));
+    assert_eq!(whole(&replica), "a\n");
+    let snapshot = |seq| Snapshot {
+        epoch: 4,
+        seq,
+        objects: vec![Object::Unknown(cellix_wire::rmpv::Value::from("Fold"))],
+        through: 0,
+    };
+    assert!(replica.snapshot(snapshot(2)).is_err());
+    assert!(replica.unreadable());
+    assert!(replica.snapshot(snapshot(3)).is_err());
+    assert!(replica.unreadable(), "still unreadable: back to frames");
+}
+
+#[test]
+fn an_answer_to_an_older_watch_is_passed_over() {
+    let mut replica = start();
+    let text = "a\nb\nc\nd\n";
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 1,
+            objects: vec![Object::Document {
+                id: DOC,
+                head: head(text, 1),
+                generation: 0,
+                chunks: Vec::new(),
+            }],
+            through: 0,
+        })
+        .unwrap();
+    let first = replica.watch(DOC, vec![Lines::new(0, 2)]);
+    let second = replica.watch(DOC, vec![Lines::new(2, 4)]);
+    assert_eq!((first.generation, second.generation), (1, 2));
+    let chunk = |generation, first, start, text: &str| Change::Chunk {
+        id: DOC,
+        generation,
+        revision: 1,
+        chunk: Chunk {
+            first,
+            start,
+            text: text.into(),
+        },
+    };
+    replica
+        .delta(delta(
+            1,
+            vec![chunk(1, 0, 0, "a\nb\n"), chunk(2, 2, 4, "c\nd\n")],
+        ))
+        .unwrap();
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.line(0), None, "the late answer isn't taken");
+    assert_eq!(doc.line(2), Some("c"));
+    assert_eq!(doc.line(4), Some(""));
+}
+
+#[test]
+fn eviction_keeps_whole_lines_and_what_is_let_go_is_missing() {
+    let text: String = (0..100).map(|n| format!("line {n}\n")).collect();
+    let mut replica = holding(&text);
+    let doc = replica.doc_mut(DOC).unwrap();
+    doc.evict(Lines::new(40, 60));
+    assert_eq!(doc.held(), [Lines::new(40, 60)]);
+    assert_eq!(doc.line(40), Some("line 40"));
+    assert_eq!(
+        doc.line_start(40),
+        Some(text.find("line 40").unwrap() as u64)
+    );
+    assert_eq!(doc.line(39), None);
+    assert_eq!(
+        doc.missing(Lines::new(30, 70)),
+        [Lines::new(30, 40), Lines::new(60, 70)]
+    );
+    assert!(doc.held_bytes() < text.len() / 4);
+}
+
+#[test]
+fn a_closed_document_goes_with_the_tab() {
+    let mut replica = holding("a\n");
+    replica
+        .delta(delta(
+            1,
+            vec![Change::Shell(Shell::default()), Change::Gone(DOC)],
+        ))
+        .unwrap();
+    assert!(replica.doc(DOC).is_none());
+    assert!(replica.shell.tabs.is_empty());
+}
+
+/// A lone CR, CR LF and a line separator break lines as the server's text counts them.
+#[test]
+fn every_line_break_the_server_counts_breaks_a_line_here() {
+    let text = "a\rb\r\nc\u{2028}d\ne";
+    let mut replica = start();
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 1,
+            objects: vec![Object::Document {
+                id: DOC,
+                head: Head {
+                    revision: 1,
+                    lines: 5,
+                    bytes: text.len() as u64,
+                },
+                generation: 0,
+                chunks: vec![Chunk {
+                    first: 0,
+                    start: 0,
+                    text: text.into(),
+                }],
+            }],
+            through: 0,
+        })
+        .unwrap();
+    assert_eq!(lines(&replica), ["a", "b", "c", "d", "e"]);
+    // A line feed after the lone CR makes one break of the two lines' end.
+    replica
+        .delta(delta(1, vec![splice(1, 2, 0, 5, "\n")]))
+        .unwrap();
+    assert_eq!(lines(&replica), ["a", "b", "c", "d", "e"]);
+    assert_eq!(replica.doc(DOC).unwrap().line_start(1), Some(3));
+}
+
+#[test]
+fn an_empty_document_has_one_empty_line() {
+    let mut replica = holding("");
+    assert_eq!(lines(&replica), [""]);
+    replica
+        .delta(delta(1, vec![splice(1, 0, 0, 1, "hi")]))
+        .unwrap();
+    // Nothing was held to change, so the line is asked for again.
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.head, head("hi", 2));
+    assert_eq!(doc.missing(Lines::new(0, 1)), [Lines::new(0, 1)]);
+}
+
+fn entry(name: &str, dir: bool, id: ObjectId) -> cellix_wire::state::Entry {
+    cellix_wire::state::Entry {
+        name: name.into(),
+        dir,
+        ignored: false,
+        status: None,
+        id,
+    }
+}
+
+fn names(replica: &Replica, id: ObjectId) -> Vec<String> {
+    (replica.folder(id).unwrap().entries.iter())
+        .map(|e| e.name.clone())
+        .collect()
+}
+
+/// The tree's folder after the window opened it and was sent it, after batch 2.
+fn with_tree() -> Replica {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = holding("a\n");
+    replica.watch_folder(TREE);
+    replica
+        .delta(delta(
+            1,
+            vec![Change::Folder(Folder {
+                id: TREE,
+                path: String::new(),
+                revision: 1,
+                entries: vec![entry("src", true, 30), entry("a.txt", false, 0)],
+            })],
+        ))
+        .unwrap()
+        .unwrap();
+    replica
+}
+
+/// A folder's names change in order and keep the tree's order: one that came takes its
+/// place, one that changed is replaced, one that went goes.
+#[test]
+fn a_folder_s_names_change_in_the_tree_s_order() {
+    use cellix_wire::state::TREE;
+    let mut replica = with_tree();
+    assert_eq!(names(&replica, TREE), ["src", "a.txt"]);
+    let mut changed = entry("a.txt", false, 0);
+    changed.status = Some('M');
+    let applied = replica
+        .delta(delta(
+            2,
+            vec![Change::Entries {
+                id: TREE,
+                from: 1,
+                to: 2,
+                set: vec![entry("b.txt", false, 0), entry("docs", true, 31), changed],
+                removed: Vec::new(),
+            }],
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.folders, [TREE]);
+    assert_eq!(names(&replica, TREE), ["docs", "src", "a.txt", "b.txt"]);
+    assert_eq!(replica.folder(TREE).unwrap().entries[2].status, Some('M'));
+    replica
+        .delta(delta(
+            3,
+            vec![Change::Entries {
+                id: TREE,
+                from: 2,
+                to: 3,
+                set: Vec::new(),
+                removed: vec!["src".into()],
+            }],
+        ))
+        .unwrap();
+    assert_eq!(names(&replica, TREE), ["docs", "a.txt", "b.txt"]);
+}
+
+/// A batch whose folder change doesn't fit what is held changes nothing, the documents in
+/// it included: names from another revision, a name going that isn't held, a folder out of
+/// order or with a name twice, and a file with a folder's identity.
+#[test]
+fn a_folder_change_that_does_not_fit_changes_nothing() {
+    use cellix_wire::state::{Folder, TREE};
+    let base = with_tree();
+    let entries = |from, set, removed: Vec<&str>| Change::Entries {
+        id: TREE,
+        from,
+        to: from + 1,
+        set,
+        removed: removed.into_iter().map(String::from).collect(),
+    };
+    let whole_folder = |entries| {
+        Change::Folder(Folder {
+            id: TREE,
+            path: String::new(),
+            revision: 9,
+            entries,
+        })
+    };
+    let bad = [
+        entries(5, vec![entry("c.txt", false, 0)], Vec::new()),
+        entries(1, Vec::new(), vec!["nothing.txt"]),
+        entries(1, vec![entry("x", false, 44)], Vec::new()),
+        whole_folder(vec![entry("b", false, 0), entry("a", false, 0)]),
+        whole_folder(vec![entry("a", false, 0), entry("a", false, 0)]),
+        whole_folder(vec![entry("../up", false, 0)]),
+    ];
+    for change in bad {
+        let mut replica = base.clone();
+        let problem = replica
+            .delta(delta(2, vec![splice(1, 0, 0, 2, "x"), change.clone()]))
+            .unwrap_err();
+        assert!(
+            matches!(problem, Problem::Resync { ref ids, .. } if ids == &[TREE]),
+            "{change:?}: {problem:?}"
+        );
+        assert_eq!(names(&replica, TREE), ["src", "a.txt"], "{change:?}");
+        assert_eq!(whole(&replica), "a\n", "the splice beside it stays out");
+        assert_eq!(replica.seq, 2);
+    }
+}
+
+/// A folder let go of is held no more, and one sent after that is passed over.
+#[test]
+fn a_folder_let_go_of_is_not_taken_again() {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = with_tree();
+    let watch = replica.unwatch_folder(TREE);
+    assert!(watch.ranges.is_empty());
+    assert!(replica.folder(TREE).is_none());
+    replica
+        .delta(delta(
+            2,
+            vec![Change::Folder(Folder {
+                id: TREE,
+                path: String::new(),
+                revision: 2,
+                entries: Vec::new(),
+            })],
+        ))
+        .unwrap();
+    assert!(replica.folder(TREE).is_none() && !replica.folder_open(TREE));
+}
+
+/// A question comes, is asked again in other words in its place, and goes when answered;
+/// a whole snapshot holds exactly the questions it carries.
+#[test]
+fn a_question_comes_changes_and_goes() {
+    use cellix_wire::state::{Button, Question};
+    let ask = |id, title: &str| Question {
+        id,
+        title: title.into(),
+        detail: String::new(),
+        buttons: vec![Button {
+            label: "OK".into(),
+            destructive: false,
+        }],
+    };
+    let mut replica = holding("a\n");
+    let applied = replica
+        .delta(delta(1, vec![Change::Question(ask(40, "First?"))]))
+        .unwrap()
+        .unwrap();
+    assert!(applied.questions);
+    replica
+        .delta(delta(
+            2,
+            vec![
+                Change::Question(ask(41, "Second?")),
+                Change::Question(ask(40, "First, again?")),
+            ],
+        ))
+        .unwrap();
+    let titles = |r: &Replica| {
+        r.questions
+            .iter()
+            .map(|q| q.title.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&replica), ["First, again?", "Second?"]);
+    replica.delta(delta(3, vec![Change::Gone(40)])).unwrap();
+    assert_eq!(titles(&replica), ["Second?"]);
+    // A snapshot of everything holds what it carries, and no more.
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 9,
+            objects: vec![
+                Object::Shell(replica.shell.clone()),
+                Object::Question(ask(42, "Third?")),
+            ],
+            through: 0,
+        })
+        .unwrap();
+    assert_eq!(titles(&replica), ["Third?"]);
+}
+
+/// A folder closed and opened again takes its whole listing first: changes still on their
+/// way from the watch before are passed over, not taken as a broken batch.
+#[test]
+fn a_folder_opened_again_takes_its_whole_listing_first() {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = with_tree();
+    replica.unwatch_folder(TREE);
+    replica.watch_folder(TREE);
+    let late = Change::Entries {
+        id: TREE,
+        from: 1,
+        to: 2,
+        set: vec![entry("b.txt", false, 0)],
+        removed: Vec::new(),
+    };
+    replica.delta(delta(2, vec![late])).unwrap();
+    assert!(
+        replica.folder(TREE).is_none(),
+        "nothing taken before the whole listing"
+    );
+    assert!(replica.folder_open(TREE));
+    let whole = Folder {
+        id: TREE,
+        path: String::new(),
+        revision: 2,
+        entries: vec![entry("src", true, 30), entry("a.txt", false, 0)],
+    };
+    replica
+        .delta(delta(3, vec![Change::Folder(whole)]))
+        .unwrap();
+    assert_eq!(names(&replica, TREE), ["src", "a.txt"]);
+}
+
+/// A folder gone before its first listing came isn't left open and empty.
+#[test]
+fn a_folder_gone_before_its_listing_is_closed() {
+    let mut replica = holding("a\n");
+    replica.watch_folder(30);
+    replica.delta(delta(1, vec![Change::Gone(30)])).unwrap();
+    assert!(!replica.folder_open(30));
+}

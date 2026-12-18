@@ -1,0 +1,487 @@
+//! The server's end of the state route (#115, wire 1.13): for a client that draws its own
+//! grid, what it watches, what it was sent and which batches it has applied. The server
+//! sends it the workspace's data in batches and takes its actions, and never draws a grid
+//! for it.
+
+use std::collections::{HashMap, VecDeque};
+
+use std::time::Instant;
+
+use cellix_core::Buffer;
+use cellix_wire::state::{
+    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Reply, Shell,
+    Snapshot, Start, VERSION, Watch,
+};
+
+use super::state_tree::{Asking, Folders, TreeLink};
+use crate::App;
+
+/// The first minor whose clients read folders and questions.
+pub(super) const TREE_MINOR: u16 = 16;
+
+/// What the server keeps for every state client together: who made which edits, the tree's
+/// folders and the workspace's question.
+#[derive(Debug, Default)]
+pub(super) struct Shared {
+    pub origins: Origins,
+    pub folders: Folders,
+    pub asking: Asking,
+}
+
+/// Batches a state client may have unapplied, as frames.
+const IN_FLIGHT: u64 = 3;
+/// The most text one chunk carries; a longer range is sent in parts as asked.
+const CHUNK_MOST: usize = 256 * 1024;
+/// Who made the latest edits, to tell a client's own from others'.
+const ORIGINS_KEPT: usize = 4096;
+
+/// Whether a client's `Hello` opts into state and this server allows it: `CELLIX_STATE=off`
+/// keeps every client on frames, the switch back through 0.39.
+pub(super) fn offered(hello: &cellix_wire::Hello) -> bool {
+    hello.minor >= 13
+        && hello.caps.state >= VERSION
+        && std::env::var("CELLIX_STATE").as_deref() != Ok("off")
+}
+
+/// What one client watches of a document.
+#[derive(Debug)]
+struct Watched {
+    generation: u32,
+    interest: Vec<Lines>,
+    need: Vec<Lines>,
+    /// The revision the client holds, or none until its head is sent.
+    revision: Option<u64>,
+}
+
+/// The state route of one client.
+#[derive(Debug)]
+pub(super) struct Link {
+    pub epoch: u64,
+    /// This connection, for the origins of its edits.
+    pub key: u64,
+    seq: u64,
+    acked: u64,
+    /// The last `Act` taken in, and the last told.
+    through: u64,
+    told_through: u64,
+    shell: Option<Shell>,
+    shell_revision: u64,
+    watched: HashMap<ObjectId, Watched>,
+    replies: Vec<Reply>,
+    /// A snapshot was asked for.
+    resync: bool,
+    /// The tree's folders and the questions this client was told of (1.16).
+    pub tree: TreeLink,
+}
+
+/// The edits made through state clients' actions: revision of a document → (client key,
+/// serial), so each client is told which splices were its own.
+#[derive(Debug, Default)]
+pub(super) struct Origins {
+    by: HashMap<(ObjectId, u64), (u64, u64)>,
+    order: VecDeque<(ObjectId, u64)>,
+}
+
+impl Origins {
+    fn note(&mut self, id: ObjectId, revision: u64, key: u64, serial: u64) {
+        self.by.insert((id, revision), (key, serial));
+        self.order.push_back((id, revision));
+        while self.order.len() > ORIGINS_KEPT {
+            if let Some(old) = self.order.pop_front() {
+                self.by.remove(&old);
+            }
+        }
+    }
+
+    fn of(&self, id: ObjectId, revision: u64) -> Option<(u64, u64)> {
+        self.by.get(&(id, revision)).copied()
+    }
+}
+
+/// Lines `range` of a buffer as chunks, as many as fit, each at most `CHUNK_MOST` unless a
+/// single line is longer.
+fn chunks(buffer: &Buffer, range: Lines) -> Vec<Chunk> {
+    let rope = buffer.rope();
+    let total = rope.len_lines() as u32;
+    let mut out = Vec::new();
+    let mut first = range.start.min(total);
+    let end = range.end.min(total);
+    while first < end {
+        let start = rope.line_to_byte(first as usize);
+        let mut last = end;
+        while last > first + 1 && rope.line_to_byte(last as usize) - start > CHUNK_MOST {
+            last = first + (last - first) / 2;
+        }
+        let stop = rope.line_to_byte(last as usize);
+        if stop > start {
+            out.push(Chunk {
+                first,
+                start: start as u64,
+                text: rope.byte_slice(start..stop).to_string(),
+            });
+        }
+        first = last;
+    }
+    out
+}
+
+fn head(buffer: &Buffer) -> Head {
+    Head {
+        revision: buffer.revision(),
+        lines: buffer.rope().len_lines() as u32,
+        bytes: buffer.rope().len_bytes() as u64,
+    }
+}
+
+impl Link {
+    pub fn new(epoch: u64, key: u64) -> Self {
+        Self {
+            epoch,
+            key,
+            seq: 0,
+            acked: 0,
+            through: 0,
+            told_through: 0,
+            shell: None,
+            shell_revision: 0,
+            watched: HashMap::new(),
+            replies: Vec::new(),
+            resync: false,
+            tree: TreeLink::default(),
+        }
+    }
+
+    pub fn start(&self) -> Start {
+        let mut kinds = vec!["Shell".into(), "Document".into()];
+        if self.tree.on() {
+            kinds.extend(["Folder".into(), "Question".into()]);
+        }
+        Start {
+            version: VERSION,
+            epoch: self.epoch,
+            kinds,
+        }
+    }
+
+    /// The first snapshot: the shell, and the document in front with a screen and more of
+    /// its lines, so the window shows it without asking first.
+    pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
+        let shell = app.state_shell();
+        if let Some(id) = shell.active
+            && let Some(buffer) = app.state_buffer(id)
+        {
+            let lines = Lines::new(0, u32::from(rows) * 2);
+            self.watched.insert(
+                id,
+                Watched {
+                    generation: 0,
+                    interest: vec![lines],
+                    need: Vec::new(),
+                    revision: Some(buffer.revision()),
+                },
+            );
+        }
+        self.snapshot(app, shared, shell)
+    }
+
+    fn snapshot(&mut self, app: &App, shared: &mut Shared, mut shell: Shell) -> Snapshot {
+        self.shell_revision += 1;
+        shell.revision = self.shell_revision;
+        let mut objects = vec![Object::Shell(shell.clone())];
+        shell.active = None;
+        self.shell = Some(shell);
+        let mut gone = Vec::new();
+        for (id, watched) in &mut self.watched {
+            let Some(buffer) = app.state_buffer(*id) else {
+                gone.push(*id);
+                continue;
+            };
+            watched.revision = Some(buffer.revision());
+            watched.need.clear();
+            objects.push(Object::Document {
+                id: *id,
+                head: head(buffer),
+                generation: watched.generation,
+                chunks: (watched.interest.iter())
+                    .flat_map(|r| chunks(buffer, *r))
+                    .collect(),
+            });
+        }
+        for id in gone {
+            self.watched.remove(&id);
+        }
+        objects.extend((self.tree).objects(
+            app,
+            &mut shared.folders,
+            &mut shared.asking,
+            Instant::now(),
+        ));
+        self.seq += 1;
+        // A snapshot starts the count again: nothing sent before it is waited for.
+        self.acked = self.seq - 1;
+        self.told_through = self.through;
+        self.resync = false;
+        Snapshot {
+            epoch: self.epoch,
+            seq: self.seq,
+            objects,
+            through: self.through,
+        }
+    }
+
+    pub fn watch(&mut self, watch: Watch) {
+        if self.tree.watch(&watch) {
+            return;
+        }
+        if watch.ranges.is_empty() {
+            self.watched.remove(&watch.id);
+            return;
+        }
+        let entry = self.watched.entry(watch.id).or_insert(Watched {
+            generation: 0,
+            interest: Vec::new(),
+            need: Vec::new(),
+            revision: None,
+        });
+        if watch.generation < entry.generation {
+            return;
+        }
+        entry.generation = watch.generation;
+        entry.interest = watch.ranges;
+        entry.need.extend(watch.need);
+    }
+
+    pub fn applied(&mut self, seq: u64) {
+        self.acked = self.acked.max(seq.min(self.seq));
+    }
+
+    pub fn resync(&mut self) {
+        self.resync = true;
+    }
+
+    /// What's due for this client: a snapshot it asked for, or a delta of what changed since
+    /// the last batch. Replies go after the batch they follow. With too many batches
+    /// unapplied nothing goes, and it says it's still owed.
+    pub fn due(&mut self, app: &App, shared: &mut Shared) -> (Vec<cellix_wire::ServerMsg>, bool) {
+        use cellix_wire::ServerMsg;
+        let mut out = Vec::new();
+        if self.resync {
+            let shell = app.state_shell();
+            out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
+        } else if self.seq - self.acked >= IN_FLIGHT {
+            return (out, true);
+        } else if let Some(delta) = self.delta(app, shared) {
+            out.push(ServerMsg::Delta(delta));
+        }
+        out.extend(self.replies.drain(..).map(ServerMsg::Reply));
+        (out, false)
+    }
+
+    fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
+        let origins = &shared.origins;
+        let mut changes = Vec::new();
+        let mut shell = app.state_shell();
+        shell.active = None;
+        // Anything the shell carries, the branch as much as the tabs.
+        let changed = (self.shell.as_ref()).is_none_or(|s| {
+            let was = Shell {
+                revision: shell.revision,
+                ..s.clone()
+            };
+            was != shell
+        });
+        if changed {
+            self.shell_revision += 1;
+            shell.revision = self.shell_revision;
+            self.shell = Some(shell.clone());
+            changes.push(Change::Shell(shell));
+        }
+        let mut gone = Vec::new();
+        for (id, watched) in &mut self.watched {
+            let Some(buffer) = app.state_buffer(*id) else {
+                gone.push(*id);
+                changes.push(Change::Gone(*id));
+                continue;
+            };
+            let now = buffer.revision();
+            let mut resend = false;
+            match watched.revision {
+                None => resend = true,
+                Some(held) if held != now => match buffer.splices_since(held) {
+                    Some(splices) => {
+                        let mut from = held;
+                        for s in splices {
+                            let by = match origins.of(*id, s.revision) {
+                                Some((key, serial)) if key == self.key => serial,
+                                _ => 0,
+                            };
+                            changes.push(Change::Splice {
+                                id: *id,
+                                from,
+                                to: s.revision,
+                                at: s.at as u64,
+                                remove: s.remove as u64,
+                                lines: s.lines as u32,
+                                insert: s.insert.clone(),
+                                by,
+                            });
+                            from = s.revision;
+                        }
+                    }
+                    None => resend = true,
+                },
+                Some(_) => {}
+            }
+            if resend {
+                changes.push(Change::Invalidate {
+                    id: *id,
+                    head: head(buffer),
+                });
+                watched.need = watched.interest.clone();
+            }
+            watched.revision = Some(now);
+            for range in watched.need.drain(..) {
+                for chunk in chunks(buffer, range) {
+                    changes.push(Change::Chunk {
+                        id: *id,
+                        generation: watched.generation,
+                        revision: now,
+                        chunk,
+                    });
+                }
+            }
+        }
+        for id in gone {
+            self.watched.remove(&id);
+        }
+        changes.extend((self.tree).changes(
+            app,
+            &mut shared.folders,
+            &mut shared.asking,
+            Instant::now(),
+        ));
+        if changes.is_empty() && self.through == self.told_through {
+            return None;
+        }
+        self.told_through = self.through;
+        let base = self.seq;
+        self.seq += 1;
+        Some(Delta {
+            epoch: self.epoch,
+            base,
+            seq: self.seq,
+            through: self.through,
+            changes,
+        })
+    }
+
+    /// Takes an action under this client's view. Edits are moved past others' edits made
+    /// since the revision it was composed against.
+    pub fn act(&mut self, app: &mut App, shared: &mut Shared, act: Act) {
+        let origins = &mut shared.origins;
+        if act.epoch != self.epoch || act.serial <= self.through {
+            return;
+        }
+        self.through = act.serial;
+        let id = act.target;
+        let result = match act.action.clone() {
+            Action::Edit { at, remove, insert } => {
+                match rebase(app, origins, self.key, &act, at, remove) {
+                    Err(why) => Err((Outcome::Conflict, why)),
+                    Ok(at) => match app.state_edit(id, at, remove, &insert) {
+                        Ok(()) => {
+                            if let Some(buffer) = app.state_buffer(id) {
+                                origins.note(id, buffer.revision(), self.key, act.serial);
+                            }
+                            Ok(())
+                        }
+                        Err(why) => Err((Outcome::Rejected, why)),
+                    },
+                }
+            }
+            Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
+            Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),
+            Action::Open(name) => app
+                .state_open(&name)
+                .map(|_| ())
+                .map_err(|why| (Outcome::Rejected, why)),
+            // 1.16's actions, from a window that reads 1.16's kinds alone.
+            Action::Command(_) | Action::Discard | Action::Answer(_) if !self.tree.on() => {
+                Err((Outcome::Rejected, "Not something this server does".into()))
+            }
+            Action::Command(command) => app
+                .state_command(id, &command, act.revision)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Discard => app
+                .state_discard(id, act.revision)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Answer(index) => app
+                .state_answer(id, index)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Unknown(_) => Err((Outcome::Rejected, "Not something this server does".into())),
+        };
+        if let Err((outcome, why)) = result {
+            let revision = app.state_buffer(id).map_or(0, Buffer::revision);
+            self.replies.push(Reply {
+                serial: act.serial,
+                outcome,
+                revision,
+                correction: Some(why),
+            });
+        }
+    }
+}
+
+/// Where an edit composed against `act.revision`, after the client's own earlier edits,
+/// lands in the document as it is now: moved past every edit since by anyone else, each
+/// first moved past the client's own edits after it. Overlapping one is a conflict.
+fn rebase(
+    app: &App,
+    origins: &Origins,
+    key: u64,
+    act: &Act,
+    at: u64,
+    remove: u64,
+) -> Result<u64, String> {
+    let buffer = app
+        .state_buffer(act.target)
+        .ok_or_else(|| "That file was closed".to_string())?;
+    if act.revision == buffer.revision() {
+        return Ok(at);
+    }
+    let since: Vec<_> = buffer
+        .splices_since(act.revision)
+        .ok_or_else(|| "The file changed too much to place that edit".to_string())?
+        .collect();
+    let own = |revision| {
+        origins
+            .of(act.target, revision)
+            .is_some_and(|(k, serial)| k == key && serial < act.serial)
+    };
+    let mut at = at as i64;
+    for (i, theirs) in since.iter().enumerate() {
+        if own(theirs.revision) {
+            continue;
+        }
+        // Theirs as it stands after the client's own edits that came after it.
+        let (mut t_at, t_remove, t_insert) = (
+            theirs.at as i64,
+            theirs.remove as i64,
+            theirs.insert.len() as i64,
+        );
+        for mine in since[i + 1..].iter().filter(|s| own(s.revision)) {
+            let (m_at, m_end) = (mine.at as i64, (mine.at + mine.remove) as i64);
+            if m_end <= t_at {
+                t_at += mine.insert.len() as i64 - mine.remove as i64;
+            } else if m_at < t_at + t_insert {
+                return Err("Someone else changed that text".into());
+            }
+        }
+        if t_at + t_remove <= at {
+            at += t_insert - t_remove;
+        } else if t_at < at + remove as i64 {
+            return Err("Someone else changed that text".into());
+        }
+    }
+    Ok(at.max(0) as u64)
+}

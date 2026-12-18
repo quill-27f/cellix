@@ -14,7 +14,13 @@
 # for its timeout leaves what each of its processes was doing, and a 3 s sample of each test
 # binary, in timeouts/ beside guard.log, so a hang can be told from a slow machine.
 #
+# Once the job ends, what it left running is ended and logged (harness/reap.py): programs built
+# in this worktree, started after the job began, still running a few seconds
+# (CELLIX_GUARD_REAP_GRACE, 10) after it. Not while another job runs in this worktree, as what
+# runs from here may be that job's.
+#
 # Exit codes: the command's own, or
+#   70  it passed but left programs built here running: each is in guard.log, ended
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
 #   137 killed: over the memory or GPU budget, or the system ran out of memory
@@ -77,18 +83,74 @@ tree() {
     }'
 }
 
+# Heavy runs (CELLIX_GUARD_SLOTS=1: verify, linux-check, tour, scenes) wait their turn in a
+# queue. Locks alone weren't one: waiters retry every 2 s, and a job beside another moves into
+# the first slot the moment it frees, so on 2026-12-17 a heavy run lost to every targeted job
+# for over an hour. A heavy run takes a ticket, named by its arrival, and only the oldest live
+# ticket may take the first slot. While any ticket waits, a job allowed beside another takes
+# only a slot past the first and doesn't move up, so the first slot goes to the queue next.
+queue=$state/queue
+mkdir -p "$queue"
+ticket=""
+if [ "$slots" -eq 1 ]; then
+  # Named by the moment it came, to the microsecond, so two in one second keep their order
+  # whatever their pids; it holds its guard's start time, so a pid reused by a later
+  # process can't keep a dead guard's place at the head of the queue.
+  # Written whole under a name the scan skips, then renamed into place, so no other guard
+  # ever reads it half made (Codex's batch 2 review, 12). TZ and LC_ALL keep ps's date the
+  # same for every guard reading it, whatever its own zone (batch 3 review, 12).
+  ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$(printf '%07d' $$)
+  publish() { TZ=UTC LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
+  publish
+fi
+trap 'rm -f ${ticket:+"$ticket"}' EXIT
+# Prints the live tickets, oldest first, and drops those whose guard has gone.
+tickets() {
+  for t in "$queue"/*; do
+    [ -e "$t" ] || continue
+    p=${t##*-}; p=$((10#$p))
+    held=$(cat "$t" 2>/dev/null)
+    if [ -z "$held" ]; then
+      # An empty ticket is an older guard's (worktrees that haven't merged this): it holds
+      # its place while its pid runs.
+      if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+      continue
+    fi
+    # In UTC, as this guard writes it, or in the system's own zone, as guards before
+    # 2026-12-18 08:00 wrote it, whatever TZ this guard runs with: reading those in UTC
+    # alone dropped their live tickets (a heavy run lost its turn for 90 minutes).
+    if [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ] ||
+      [ "$(env -u TZ LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
+      echo "$t"
+    else
+      rm -f "$t"
+    fi
+  done | sort
+}
+# Whether a ticket other than this job's own waits.
+others_wait() { tickets | grep -qvxF "${ticket:-//}"; }
+
 # Takes the first free slot: `lock`, then `lock.2` and on, up to $slots. A guard from before
 # slots takes only `lock`, so old and new copies in other worktrees still count each other.
 slot=1
 acquire() {
   while :; do
     slot=1
+    # A ticket that vanished while its guard waits (an older guard once dropped live ones)
+    # goes back under its own name, so the job keeps its place in the queue.
+    if [ -n "$ticket" ] && [ ! -e "$ticket" ]; then publish; fi
+    if [ -n "$ticket" ] && [ "$(tickets | head -1)" != "$ticket" ]; then
+      slot=$((slots + 1))
+    elif [ -z "$ticket" ] && others_wait; then
+      slot=2
+    fi
     while [ "$slot" -le "$slots" ]; do
       try=$state/lock
       [ "$slot" -eq 1 ] || try=$state/lock.$slot
       if mkdir "$try" 2>/dev/null; then
         lock=$try
         echo $$ > "$lock/pid"
+        echo "$top" > "$lock/top"
         return 0
       fi
       holder=$(cat "$try/pid" 2>/dev/null)
@@ -104,10 +166,12 @@ acquire() {
 # rules for a job beside another don't hold it back, and no later job takes the slot first.
 to_first() {
   [ "$slot" -gt 1 ] || return 1
+  ! others_wait || return 1
   holder=$(cat "$state/lock/pid" 2>/dev/null)
   if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/lock"; fi
   mkdir "$state/lock" 2>/dev/null || return 1
   echo $$ > "$state/lock/pid"
+  echo "$top" > "$state/lock/top"
   rm -rf "$lock"
   lock=$state/lock
   slot=1
@@ -128,6 +192,38 @@ admit() {
       if over "$load" "$limit"; then reason="load ${load}, a second job waits for under ${limit}"; fi
     fi
     [ "${level:-1}" -lt 4 ] || reason="critical memory pressure"
+    # Low on disk, first let go of this worktree's own incremental sessions that no build
+    # has touched for 6 hours (they held 92 GB across worktrees on 2026-12-18), once a job.
+    # Only the sessions directly under a profile's incremental folder, removed by find itself,
+    # so no name is ever split or read back through the shell (Codex's batch 3 review, 6), and
+    # nothing at all when the disk can't be read.
+    case $disk in ''|*[!0-9]*) pruned=skipped ;; esac
+    if [ -z "${pruned:-}" ] && [ "$disk" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
+      pruned=0
+      # Cargo's own profiles only (a target triple or air's folder may sit between), no link
+      # anywhere on the way, and the root must resolve inside this worktree's target
+      # (Codex's batch 4 review, 4). Each removal that succeeds prints one x, so a name
+      # with a newline counts once and a failed removal not at all.
+      target=$(cd "$top/target" 2>/dev/null && pwd -P)
+      for root in "$top"/target/debug/incremental "$top"/target/release/incremental \
+        "$top"/target/*/debug/incremental "$top"/target/*/release/incremental; do
+        [ -n "$target" ] && [ -d "$root" ] || continue
+        linked=""
+        d=$root
+        while [ "$d" != "$top" ]; do [ -L "$d" ] && linked=1; d=$(dirname "$d"); done
+        [ -z "$linked" ] || continue
+        case $(cd "$root" && pwd -P) in "$target"/*) ;; *) continue ;; esac
+        # Cargo leaves .cargo-lock in every profile folder it builds into; a folder that only
+        # looks like one isn't pruned.
+        [ -e "$(dirname "$root")/.cargo-lock" ] || continue
+        n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +360 \
+          -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
+        pruned=$((pruned + n))
+      done
+      printf '%s\t%s\t%s\tpruned %s stale incremental sessions at %s GB free\n' "$(date '+%F %T')" \
+        "${label:-$1}" "$(pwd -P | sed 's|.*/||')" "$pruned" "${disk:-?}" >> "$log"
+      disk=$(disk_gb)
+    fi
     [ "${disk:-0}" -ge 20 ] || reason="disk free ${disk:-?} GB"
     if [ "$gpu" = 1 ] && [ "$(gpu_stat 'Device Utilization %')" -ge 70 ] 2>/dev/null; then
       reason="GPU busy"
@@ -135,6 +231,13 @@ admit() {
     [ -n "$reason" ] || return 0
     [ "$SECONDS" -lt "$wait_s" ] || { echo "guard: not admitted: $reason" >&2; return 1; }
     echo "guard: waiting: $reason" >&2
+    # Once per reason in the shared log too, so a stall shows in `harness/x status`: every
+    # job sat 90 minutes on 19 GB of disk with the reason only in its own output.
+    if [ "${reason%% *}" != "${logged%% *}" ]; then
+      printf '%s\t%s\t%s\twaiting: %s\n' "$(date '+%F %T')" "${label:-$1}" \
+        "$(pwd -P | sed 's|.*/||')" "$reason" >> "$log"
+      logged=$reason
+    fi
     sleep 15
   done
 }
@@ -185,10 +288,36 @@ stop_tree() {
   signal_tree -KILL
 }
 
+# Ends what the job left running and logs each one. Prints how many it ended.
+reap() {
+  [ "${CELLIX_GUARD_REAP:-1}" = 1 ] || { echo 0; return; }
+  for other in "$state"/lock "$state"/lock.*; do
+    [ -d "$other" ] && [ "$other" != "$lock" ] || continue
+    holder=$(cat "$other/pid" 2>/dev/null)
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$(cat "$other/top" 2>/dev/null)" = "$top" ]; then
+      echo "guard: not looking for what the job left running: another job runs in this worktree" >&2
+      echo 0
+      return
+    fi
+  done
+  ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}")
+  [ -n "$ended" ] || { echo 0; return; }
+  printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r pid cwd command; do
+    printf '%s\t%s\t%s\tleft running, ended: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$pid" "$cwd" "$command" >> "$log"
+    echo "guard: the job left this running, ended now: pid $pid in $cwd: $command" >&2
+  done
+  printf '%s\n' "$ended" | wc -l | tr -d ' '
+}
+
 peak=0
 jobs=0
+job=$1
+top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
+# Holding the first slot, a heavy run leaves the queue.
+rm -f ${ticket:+"$ticket"}; ticket=""
 trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"}' EXIT
 # One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
@@ -202,7 +331,7 @@ if [ "$gpu" = 1 ]; then
   echo $$ > "$gpu_lock/pid"
 fi
 trap '[ -n "${child:-}" ] && stop_tree; exit 130' INT TERM
-admit || { record "$1" 75 "not admitted"; exit 75; }
+admit "$1" || { record "$1" 75 "not admitted"; exit 75; }
 load_start=$(load1)
 
 # Fewer parallel rustc processes when memory is tighter; each can peak near 1 GB.
@@ -224,6 +353,7 @@ gpu_peak=0
 gpu_mode=
 recov_base=$(gpu_stat recoveryCount)
 SECONDS=0
+job_start=$(date +%s)
 
 set -m # the child gets its own process group, so ^C reaches the guard first
 CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
@@ -277,6 +407,7 @@ while kill -0 "$child" 2>/dev/null; do
     wait "$child" 2>/dev/null
     code=137; case $killed in timeout*) code=124 ;; esac
     record "$1" "$code" "$killed"
+    reap > /dev/null
     exit "$code"
   fi
 done
@@ -287,5 +418,10 @@ if [ "$gpu" = 1 ]; then
   record "$1" "$code" "peak GPU: $gpu_peak bytes${gpu_mode:+ (libproc)}"
 else
   record "$1" "$code" ok
+fi
+left=$(reap)
+if [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
+  echo "guard: the job passed but left $left program(s) built here running, ended now and listed in $log: a test that leaves one running is a bug" >&2
+  code=70
 fi
 exit "$code"
