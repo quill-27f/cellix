@@ -47237,7 +47237,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     /// anything needs the person: an agent asking, a failed run, an answer to a comment, or
     /// a mix with any of them. Its count on the cell tier says the same, in both themes.
     #[test]
-    fn the_bell_is_yellow_for_news_and_red_when_something_needs_you() {
+    fn the_bell_is_the_accent_for_news_and_amber_when_something_needs_you() {
         use cellix_agent::AgentState::{Idle, NeedsYou};
         for light in [false, true] {
             let (dir, mut app) = page_app("The cache goes first.\n");
@@ -47279,12 +47279,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             };
             let quiet = bell(&app).0;
             assert_ne!(quiet, theme.attention, "nothing waits: quiet");
-            assert_ne!(quiet, theme.git_modified, "nothing waits: quiet");
+            assert_ne!(quiet, theme.news(), "nothing waits: quiet");
 
-            // A turn finished: news, yellow.
+            // A turn finished: news, in the accent (#131; it was the yellow of what changed,
+            // too near what needs you once that was amber).
             app.tab_for("Claude Code", "s1");
             app.serve(Request::Agent(agent(Idle, "Finished")));
-            assert_eq!(bell(&app), (theme.git_modified, Some(theme.git_modified)));
+            assert_eq!(bell(&app), (theme.news(), Some(theme.news())));
             assert!(!dotted(&app), "news has no dot");
 
             // A run failed beside it: news too, as the agent that ran it works on (the person,
@@ -47297,10 +47298,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 })
             };
             app.serve(run(false));
-            assert_eq!(bell(&app), (theme.git_modified, Some(theme.git_modified)));
+            assert_eq!(bell(&app), (theme.news(), Some(theme.news())));
             assert!(!dotted(&app), "a failed run has no dot");
             app.serve(run(true));
-            assert_eq!(bell(&app).0, theme.git_modified, "still news");
+            assert_eq!(bell(&app).0, theme.news(), "still news");
 
             // An agent's answer to a comment needs the person too.
             app.open(&dir.path().join("note.md")).unwrap();
@@ -47316,13 +47317,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             assert_eq!(bell(&app).0, theme.attention, "a reply");
             app.thread_hit(ThreadHit::Resolve(id));
             app.poll();
-            assert_eq!(bell(&app).0, theme.git_modified);
+            assert_eq!(bell(&app).0, theme.news());
 
-            // An agent asking: red, and the yellow and the red differ in either theme.
+            // An agent asking: amber, apart from news in either theme.
             app.serve(Request::Agent(agent(NeedsYou, "Needs your attention")));
             assert_eq!(bell(&app).0, theme.attention, "asking");
             assert!(dotted(&app));
-            assert_ne!(theme.attention, theme.git_modified);
+            assert_ne!(theme.attention, theme.news());
         }
     }
 

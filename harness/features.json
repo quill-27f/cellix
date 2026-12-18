@@ -9172,8 +9172,8 @@
   {
     "id": "bell-news-yellow",
     "milestone": 15,
-    "title": "The bell is yellow while only finished turns wait, red as soon as anything needs the person",
-    "test": "the_bell_is_yellow_for_news_and_red_when_something_needs_you",
+    "title": "The bell is the accent while only finished turns wait, amber as soon as anything needs the person (#131; yellow and red until then)",
+    "test": "the_bell_is_the_accent_for_news_and_amber_when_something_needs_you",
     "passes": true
   },
   {
@@ -14078,6 +14078,13 @@
     "milestone": 17,
     "title": "An agent's question is its own kind from wire 1.21, sent to an older client as a request for leave (#127)",
     "test": "a_question_reaches_an_older_client_as_a_request_for_leave",
+    "passes": true
+  },
+  {
+    "id": "needs-you-amber",
+    "milestone": 17,
+    "title": "Every sign that something needs the person is approval's amber, the tab's dot and the words at the foot alike; red is for a failure only (#131)",
+    "test": "a_dark_window_wears_herdrs_graphite",
     "passes": true
   }
 ]

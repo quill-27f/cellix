@@ -893,11 +893,7 @@ fn tab_count(tab: Tab, shown: &Shown, theme: &Theme) -> Option<(String, Rgb)> {
         }
         Tab::Notifications => {
             let needs = shown.rows.iter().any(|r| r.item.kind.needs_you());
-            let color = if needs {
-                theme.attention
-            } else {
-                theme.warning()
-            };
+            let color = if needs { theme.attention } else { theme.news() };
             // The bell's number, so the two never differ.
             let count = crate::inbox::count(shown.rows);
             (count > 0).then(|| (count.to_string(), color))
@@ -1435,7 +1431,7 @@ fn notifications(ink: &mut Ink, (x, right): (u16, u16), layer: &Layer, shown: &S
     for (filter, name, count, color) in [
         (Filter::All, "All", rows.len(), theme.text.fg),
         (Filter::NeedsYou, "Needs you", needing, theme.attention),
-        (Filter::Finished, "Finished", finished, theme.warning()),
+        (Filter::Finished, "Finished", finished, theme.news()),
     ] {
         at = filter_chip(
             ink,
