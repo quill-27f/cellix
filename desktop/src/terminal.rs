@@ -1,6 +1,8 @@
 //! A workspace owns a server link or, like a shell, a PTY. Neither accepts
 //! messages or input from a previous connection generation.
 mod console;
+#[cfg(all(test, unix, feature = "cli-smoke"))]
+mod files_ssh_tests;
 #[cfg(all(test, unix))]
 mod lead;
 pub(crate) mod links;
@@ -2093,12 +2095,30 @@ impl Terminal {
         if let Some((name, sent, total)) = self.view.as_ref().and_then(|v| v.upload_progress()) {
             let percent = (sent * 100).checked_div(total).unwrap_or(100);
             let message = format!("Uploading {name} · {percent}%");
+            let fraction = if total == 0 {
+                1.
+            } else {
+                sent as f32 / total as f32
+            };
             banner(ui, &mut |ui| {
-                if notice(ui, &message, &["Cancel"]).is_some()
-                    && let Some(view) = self.view.as_mut()
-                {
-                    view.cancel_upload();
-                }
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    if notice(ui, &message, &["Cancel"]).is_some()
+                        && let Some(view) = self.view.as_mut()
+                    {
+                        view.cancel_upload();
+                    }
+                    ui.add_space(8.);
+                    // The empty part shows in either theme, so the whole length is seen.
+                    ui.visuals_mut().extreme_bg_color =
+                        ui.visuals().hyperlink_color.gamma_multiply(0.22);
+                    ui.add(
+                        egui::ProgressBar::new(fraction)
+                            .desired_height(6.)
+                            .corner_radius(3)
+                            .fill(ui.visuals().hyperlink_color),
+                    );
+                });
             });
         }
         if let Some(message) = self.warning.clone() {
