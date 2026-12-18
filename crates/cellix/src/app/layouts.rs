@@ -250,11 +250,9 @@ impl App {
             };
             grid.label_at(2.0, 2, 1, "No agents running", quiet, rail - 2, 89);
         }
-        for (i, (row, depth)) in rows.iter().enumerate() {
-            let y = 1 + i as u16;
-            if y >= foot {
-                break;
-            }
+        let shown = rows.iter().enumerate().skip(self.own_rail_top(rows.len()));
+        for (i, (row, depth)) in shown.take(self.own_rail_room()) {
+            let y = 1 + (i - self.own_rail_top(rows.len())) as u16;
             let active = self.layout_session_active(&row.session);
             let measure = self.view.measure.as_ref();
             crate::workspaces::paint_rail_agent(
@@ -272,14 +270,37 @@ impl App {
         if !self.own_rail() || self.overlay_is_open() || mouse.x >= self.agents_rail() {
             return false;
         }
-        if mouse.kind == MouseKind::Left && mouse.y >= 1 {
-            let rows = self.own_rail_rows();
-            if let Some((row, _)) = rows.get(usize::from(mouse.y - 1)) {
-                let id = row.session.clone();
-                self.look_at_agent(&id);
+        let rows = self.own_rail_rows();
+        let top = self.own_rail_top(rows.len());
+        match mouse.kind {
+            // Three rows a notch, as the terminal's list scrolls; it swallowed the wheel and
+            // the rows past the foot couldn't be reached (Codex's review of batch 2, 13).
+            MouseKind::ScrollUp => self.rail_top = top.saturating_sub(3),
+            MouseKind::ScrollDown => {
+                let most = rows.len().saturating_sub(self.own_rail_room());
+                self.rail_top = (top + 3).min(most);
             }
+            // Only on a row it drew: the bar at the foot is under the list, not one of it.
+            MouseKind::Left if (1..=self.own_rail_room() as u16).contains(&mouse.y) => {
+                if let Some((row, _)) = rows.get(top + usize::from(mouse.y - 1)) {
+                    let id = row.session.clone();
+                    self.look_at_agent(&id);
+                }
+            }
+            _ => {}
         }
         true
+    }
+    /// How many rows the list Desktop's workspace draws has room for: from under the header to
+    /// over the bar at the foot.
+    fn own_rail_room(&self) -> usize {
+        usize::from(self.view.size.1.saturating_sub(2))
+    }
+    /// The first of `count` rows the list shows: as scrolled, and no further than shows its
+    /// last row at its foot, as the list shrinks.
+    fn own_rail_top(&self, count: usize) -> usize {
+        self.rail_top
+            .min(count.saturating_sub(self.own_rail_room()))
     }
     /// Whether the panes stand one above another: the agents layout's area is too narrow
     /// for two to keep `PANE_LEAST` columns each.

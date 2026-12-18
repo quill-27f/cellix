@@ -14065,5 +14065,12 @@
     "title": "An agent that starts one with its name put aside (env -u CELLIX_NAME) starts it for the person, with no parent",
     "test": "pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons",
     "passes": true
+  },
+  {
+    "id": "desktop-agents-list-scrolls",
+    "milestone": 17,
+    "title": "Desktop's agents list scrolls with the wheel and takes presses only on the rows it drew (Codex's review of batch 2, 13)",
+    "test": "desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows",
+    "passes": true
   }
 ]

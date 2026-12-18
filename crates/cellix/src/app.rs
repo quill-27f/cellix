@@ -2068,6 +2068,9 @@ pub struct App {
     /// When each agent holding harness work was last told its pace, in milliseconds, by its
     /// name: told at most every quarter of an hour (`Request::Pace`).
     pace_told: HashMap<String, u64>,
+    /// How many of its rows the agents layout's list Desktop's workspace draws itself is
+    /// scrolled past (`draw_own_rail`).
+    rail_top: usize,
     /// A `Z` typed in Neovim's normal mode, waiting to see if it's `ZZ` or `ZQ`.
     neovim_z: bool,
     /// A review check waiting for an agent to be started.
@@ -2240,6 +2243,7 @@ impl App {
             comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
             pace_told: HashMap::new(),
+            rail_top: 0,
             pending_review: None,
             neovim_z: false,
             finding: None,

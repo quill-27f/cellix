@@ -831,13 +831,19 @@ fn own_name() -> Option<String> {
 /// After a tool call, the same word of pace as a prompt carries, for an agent at work for long
 /// stretches without a prompt. Only Claude Code's PostToolUse is known to take context back;
 /// the others hear it with their next prompt.
-fn on_tool_context(roots: &[PathBuf], input: &Value) -> Option<String> {
+fn on_tool_context(roots: &[PathBuf], input: &Value, done: bool) -> Option<String> {
     if agent_of(input) != "Claude Code" {
         return None;
     }
     let context = pace(roots)?;
+    // Answered under the event it was run for: a failed call's is PostToolUseFailure.
+    let event = if done {
+        "PostToolUse"
+    } else {
+        "PostToolUseFailure"
+    };
     let output = json!({"hookSpecificOutput": {
-        "hookEventName": "PostToolUse",
+        "hookEventName": event,
         "additionalContext": context,
     }});
     Some(output.to_string())
@@ -1784,7 +1790,7 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         "notify" => {}
         "tool-done" | "tool-failed" => {
             on_tool(&roots, &input, kind == "tool-done");
-            return on_tool_context(&roots, &input);
+            return on_tool_context(&roots, &input, kind == "tool-done");
         }
         // Cursor's stop says how the turn ended: it failed, or was stopped, or it finished.
         "stop" if input["status"] == "error" => {
@@ -2245,8 +2251,8 @@ mod tests {
             while let Ok(request) = server.requests.recv_timeout(Duration::from_secs(3)) {
                 match request {
                     Request::Pace { name, reply } => {
-                        // The second ask is within the quarter of an hour: nothing to say.
-                        let _ = reply.send(if asked.is_empty() {
+                        // The third ask is within the quarter of an hour: nothing to say.
+                        let _ = reply.send(if asked.len() < 2 {
                             told.into()
                         } else {
                             String::new()
@@ -2268,12 +2274,21 @@ mod tests {
         let out: Value = serde_json::from_str(&handle("tool-done", &tool).unwrap()).unwrap();
         assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PostToolUse");
         assert_eq!(out["hookSpecificOutput"]["additionalContext"], told);
+        // A failed call's hook is answered under its own event's name: Claude Code runs it for
+        // PostToolUseFailure, and an answer named PostToolUse is one it didn't ask for (Codex's
+        // review of batch 2, 15).
+        let failed: Value = serde_json::from_str(&handle("tool-failed", &tool).unwrap()).unwrap();
+        assert_eq!(
+            failed["hookSpecificOutput"]["hookEventName"],
+            "PostToolUseFailure"
+        );
+        assert_eq!(failed["hookSpecificOutput"]["additionalContext"], told);
         assert_eq!(
             handle("prompt", &input(&root, json!({"prompt": "go on"}))),
             None
         );
         OWN_NAME.with(|name| *name.borrow_mut() = None);
-        assert_eq!(answering.join().unwrap(), ["lead-1", "lead-1"]);
+        assert_eq!(answering.join().unwrap(), ["lead-1", "lead-1", "lead-1"]);
     }
 
     /// Ask Agent on one comment's card types that comment in, and its prompt goes alone: the
