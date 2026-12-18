@@ -187,10 +187,21 @@ def todo(args):
                 t["state"] = rest[0]
             save(s)
             return f"#{t['number']} {t['state']}"
+        # As the real one does since #125: no words prints it, an empty argument clears it.
+        case ["describe", ref]:
+            return find(ref).get("description", "")
         case ["describe", ref, *words]:
             find(ref)["description"] = " ".join(words)
             save(s)
             return "ok"
+        case ["show", ref, *rest]:
+            t = find(ref)
+            if "--json" in rest:
+                children = [c for c in todos if c.get("parent") == str(t["number"])]
+                return {"item": t, "children": children}
+            shown = f"#{t['number']} {t['text']}\nState: {t['state']} · Owner: you · Priority: none\n"
+            described = (t.get("description") or "").strip()
+            return shown + (f"Description:\n{described}" if described else "No description.")
         case ["edit", ref, *words]:
             find(ref)["text"] = " ".join(words)
             save(s)

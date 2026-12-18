@@ -6523,8 +6523,14 @@ the person keeps every approval they had (plans, accepting outcomes, pinned mode
   someone who didn't write the change), its own subagents included; to check finished work once
   against its criteria. A contract that asks for an independent review (science, publication)
   has it once, on finished work, with at most two rounds of fixes before the lead tells the
-  person what's open: the stage's cap, kept. Otherwise a reviewer role is there for work the
-  person asks to have reviewed and changes the lead judges risky. No step lists, no boosters,
+  person what's open: the stage's cap, kept. Otherwise a fresh read is recommended, not
+  required, for a large or risky change (a protocol or file format others read, data or money
+  that can be lost, many files at once): by the reviewer role where there is one, which is also
+  there for work the person asks to have reviewed, or by a subagent of the lead's own. Dropping
+  the required review cost nothing on the eval's small tasks, but an independent review of a
+  batch of 0.39.0 found 13 bugs its authors and tests missed, three able to lose work (claude-1,
+  18 December 2026); the eval's ledger task, with a bug seeded where the visible tests don't
+  look, measures it. No step lists, no boosters,
   and each rule says when it applies and why. `/claude-api prompt-audit` was run on these, the
   assignment note, the plan's fan-out words and the skills, and what it found was acted on.
 - **Role files written before** stay as they are, edited or not. A session started with one is
