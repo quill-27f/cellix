@@ -5197,3 +5197,10 @@ Each finding was shown by a test that failed first, then fixed.
   - A document command is refused past the revision it was sent at: a queued undo undid another writer's edit.
   - A folder's id names one life of it: gone from the disk or its parent's names, its id (and those under it) is retired, and the path made again is a new folder. A late Gone closed a folder the window had opened again.
 - Tests: six new (five in `server/state_tree_tests.rs`, one in `app/views_tests.rs`); the whole cellix library suite passes. Next: the window's `Look`, then the tab row.
+
+## 2026-12-18 · Save on leaving writes a notebook as a notebook (Codex's batch 3 review, 2)
+
+- Close Tab's and Quit's Save wrote each unsaved file with `Buffer::save`, which for a notebook is the editable page it's shown as: the .ipynb was overwritten with Markdown and its outputs were lost. That path is in 0.38 and is now shared by every answer. It now writes through `Editor::save`, as Save does, so a notebook goes out as its JSON with its outputs and counts. It also tidies by the project's `.editorconfig`, as Save does.
+- Test: `saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs` edits a notebook's cell, then takes Close Tab → Save and Quit → Save, and parses what was written (red: Close Tab wrote the page).
+- Not changed: an IDE `saveDocument` from Claude Code still calls `Buffer::save` and has the same fault for a notebook. Next: 3.4, Stop by the session rather than its place.
+

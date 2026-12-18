@@ -17445,7 +17445,9 @@ impl App {
                 if editor.conflict {
                     return Err(io::Error::other("Resolve the change on disk first"));
                 }
-                editor.buffer.save()?;
+                // Through the editor, as Save writes it: a notebook as its JSON, never the
+                // page it's edited as.
+                editor.save()?;
             }
         }
         Ok(())
@@ -42502,6 +42504,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(json["nbformat_minor"], 5);
         assert!(!app.editors[0].buffer.is_dirty());
         assert!(screen(&app).text().contains("epoch one loss"));
+    }
+
+    /// Close Tab's and Quit's Save write a notebook as Save does, through its notebook: its
+    /// JSON with its outputs and counts, never the editable page it's shown as (Codex's batch
+    /// 3 review, 2).
+    #[test]
+    fn saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs() {
+        for leaving in [Command::CloseTab, Command::Quit] {
+            let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+            let (x, y) = find(&screen(&app), "train()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "re");
+            app.run(leaving);
+            assert!(
+                screen(&app).text().contains("Save changes to"),
+                "{leaving:?}"
+            );
+            typed(&mut app, "y");
+            enter(&mut app);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            let json: Value = serde_json::from_str(&saved)
+                .unwrap_or_else(|e| panic!("{leaving:?} wrote no notebook ({e}): {saved}"));
+            let cell = &json["cells"][1];
+            assert_eq!(cell["outputs"].as_array().unwrap().len(), 2, "{saved}");
+            assert_eq!(cell["source"], json!(["import torch\n", "retrain()"]));
+            assert_eq!(cell["execution_count"], 3);
+        }
     }
 
     #[test]

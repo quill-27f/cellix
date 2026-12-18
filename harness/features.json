@@ -14404,5 +14404,12 @@
     "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
     "test": "the_chrome_is_drawn_in_the_window_s_theme",
     "passes": true
+  },
+  {
+    "id": "notebook-save-on-leaving",
+    "milestone": 17,
+    "title": "Save in Close Tab's and Quit's question writes a notebook through its notebook, as its JSON with its outputs and counts, never the editable page it's shown as",
+    "test": "saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs",
+    "passes": true
   }
 ]
