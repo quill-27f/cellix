@@ -5,11 +5,11 @@
 
 use std::collections::HashMap;
 
-use cellix_render::{Bounds, Grid, Rect, RegionKind};
+use cellix_render::{Bounds, Grid, Rect, RegionKind, Style};
 use cellix_wire::Key;
 use cellix_wire::state::{Lines, ObjectId};
 
-use super::{GUTTER, MISSING, SELECTED, TEXT};
+use crate::look::Look;
 use crate::state::replica::Doc;
 
 /// A place in a document, by line and column in chars.
@@ -100,8 +100,9 @@ impl Pane {
         }
     }
 
-    /// Draws `doc` in `area`, with the caret if the pane has the keyboard.
-    pub fn draw(&mut self, doc: &Doc, area: Rect, focused: bool, grid: &mut Grid) {
+    /// Draws `doc` in `area` in the window's `look`, with the caret if the pane has the
+    /// keyboard.
+    pub fn draw(&mut self, look: Look, doc: &Doc, area: Rect, focused: bool, grid: &mut Grid) {
         self.area = area;
         let Some(id) = self.doc else {
             return;
@@ -118,6 +119,16 @@ impl Pane {
                 (view.caret, a)
             }
         });
+        let theme = look.theme;
+        let text_style = theme.text;
+        let chosen_style = Style {
+            bg: theme.selection,
+            ..text_style
+        };
+        let missing = Style {
+            fg: theme.disabled,
+            ..text_style
+        };
         let from = grid.paint.len();
         for row in 0..area.h {
             let line = view.top + u32::from(row);
@@ -126,14 +137,14 @@ impl Pane {
                 break;
             }
             let number = format!("{:>width$}  ", line + 1, width = digits as usize);
-            grid.put_str(area.x, y, &number, GUTTER, self.text_left);
+            grid.put_str(area.x, y, &number, theme.gutter, self.text_left);
             match doc.line(line) {
                 Some(text) => {
                     let mut x = self.text_left;
                     for (column, c) in text.chars().enumerate() {
                         let chosen = selection
                             .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
-                        let s = if chosen { SELECTED } else { TEXT };
+                        let s = if chosen { chosen_style } else { text_style };
                         x = grid.put_str(x, y, c.encode_utf8(&mut [0; 4]), s, right);
                         if x >= right {
                             break;
@@ -141,7 +152,7 @@ impl Pane {
                     }
                 }
                 None => {
-                    grid.put_str(self.text_left, y, "…", MISSING, right);
+                    grid.put_str(self.text_left, y, "…", missing, right);
                 }
             }
         }

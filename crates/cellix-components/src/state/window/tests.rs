@@ -74,7 +74,7 @@ fn fixture(text: &str) -> Fixture {
     let mut f = Fixture {
         replica,
         window: Window::default(),
-        grid: Grid::new(1, 1, TEXT),
+        grid: Grid::new(1, 1, Theme::named(None).text),
         seq: 1,
         revision: 1,
         sent: Vec::new(),
@@ -418,6 +418,31 @@ fn the_chrome_is_drawn_in_the_window_s_theme() {
             theme.status,
             "the status row's end"
         );
+    }
+}
+
+/// A pane's lines, line numbers, selection and the space below the last line take the
+/// window's own theme, as its tabs and status row do, in the dark theme and the light alike.
+#[test]
+fn the_pane_is_drawn_in_the_window_s_theme() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("alpha\nbeta\n");
+        f.window.theme = theme;
+        f.draw();
+        let row = f.grid.row_text(1);
+        let text = row.find("alpha").expect("the first line") as u16;
+        let (_, h) = f.window.size;
+        assert_eq!(f.grid.cell(1, 1).style, theme.gutter, "a line number");
+        assert_eq!(f.grid.cell(text, 1).style, theme.text, "a line's text");
+        assert_eq!(
+            f.grid.cell(text, h - 3).style.bg,
+            theme.text.bg,
+            "below the lines"
+        );
+        f.key(Key::Char('a'), true);
+        let chosen = f.grid.cell(text, 1).style;
+        assert_eq!(chosen.bg, theme.selection, "the selection");
+        assert_eq!(chosen.fg, theme.text.fg, "selected text");
     }
 }
 

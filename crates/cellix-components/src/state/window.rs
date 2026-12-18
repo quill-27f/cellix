@@ -13,7 +13,7 @@ mod prediction;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
@@ -24,22 +24,6 @@ pub use prediction::{Pending, Prediction};
 use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
 use crate::theme::Theme;
-
-pub(crate) const TEXT: Style = style(Rgb(212, 212, 212), Rgb(30, 30, 30));
-pub(crate) const GUTTER: Style = style(Rgb(110, 118, 129), Rgb(30, 30, 30));
-pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
-pub(crate) const MISSING: Style = style(Rgb(90, 90, 90), Rgb(30, 30, 30));
-
-const fn style(fg: Rgb, bg: Rgb) -> Style {
-    Style {
-        fg,
-        bg,
-        bold: false,
-        italic: false,
-        underline: false,
-        painted: false,
-    }
-}
 
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,7 +288,7 @@ impl Window {
             measure,
         };
         let (w, h) = self.size;
-        *grid = Grid::new(w, h, TEXT);
+        *grid = Grid::new(w, h, theme.text);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
@@ -315,7 +299,7 @@ impl Window {
                 continue;
             };
             if let Some(doc) = self.shown(replica, id) {
-                self.panes[i].draw(&doc, *area, i == self.focus, grid);
+                self.panes[i].draw(look, &doc, *area, i == self.focus, grid);
             }
             self.hits.push((
                 *area,

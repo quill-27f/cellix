@@ -5235,3 +5235,9 @@ Each finding was shown by a test that failed first, then fixed.
 - Retiring a folder scanned every known folder, then retired each folder found under it the same way, so a folder holding 4,000 known folders took 4,001 passes. Now `Folders::retire_all` takes every folder to retire at once and makes one pass, retiring a folder if it or a folder above it is one of them. A poll finds the folders that went from a set of the new listing's folder ids, not by searching the new listing for each old one, and retires them together.
 - Test: `retiring_a_big_folder_looks_over_the_folders_once` retires a folder holding 4,000 known folders and counts passes (red: 4,001), and checks only the folder outside it is left.
 - Unverified by a test: the set for a poll's folders that went has no timing test. Next: the Look follow-up (the pane drawn from its Look), then tabs.
+
+## 2026-12-18 · The state window's pane draws from its Look
+
+- DESIGN said every part of a state window draws through the `Look` it's handed, but the pane drew its text, line numbers, selection and missing lines in four fixed dark colours, so a light theme had dark panes under light tabs. The fixed colours are gone: the pane takes `Look` and draws in the theme's text, gutter, selection and disabled colours, and the window's grid starts in the theme's text style.
+- Test: `the_pane_is_drawn_in_the_window_s_theme`, dark and light (red: even the dark theme's gutter wasn't the theme's).
+- Not done: `Window::input` still takes a measure it doesn't use. Pane text sits in whole cells under a font measure too, so a press maps to a column by cells. Unverified: no tour scene shows the state window yet. Next: tabs, from the stashed work.

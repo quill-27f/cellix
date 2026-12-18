@@ -14446,5 +14446,12 @@
     "title": "A folder that goes from the tree is retired with everything in it in one pass over the folders the server knows, not one for each folder in it, and a listing's folders that went are found from a set, not by searching the new listing for each",
     "test": "retiring_a_big_folder_looks_over_the_folders_once",
     "passes": true
+  },
+  {
+    "id": "state-pane-look",
+    "milestone": 17,
+    "title": "A state window's pane draws its lines, line numbers, selection and the space below them in the window's own theme, dark or light, as its tabs and status row do, with no colours of its own",
+    "test": "the_pane_is_drawn_in_the_window_s_theme",
+    "passes": true
   }
 ]
