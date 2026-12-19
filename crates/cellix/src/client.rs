@@ -2565,7 +2565,7 @@ fn look(
     theme
 }
 
-fn key_out(key: Key) -> wire::Key {
+pub(crate) fn key_out(key: Key) -> wire::Key {
     match key {
         Key::Char(c) => wire::Key::Char(c),
         Key::Enter => wire::Key::Enter,
@@ -2586,7 +2586,7 @@ fn key_out(key: Key) -> wire::Key {
     }
 }
 
-fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
+pub(crate) fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
     wire::Mods {
         ctrl: mods.ctrl,
         alt: mods.alt,
@@ -2597,7 +2597,7 @@ fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
 
 /// A mouse event as the wire has it: the place with its fractions, kept inside the cell
 /// the event names, so the server's `floor` finds the same cell.
-fn mouse_out(mouse: MouseEvent, steps: u8) -> wire::Input {
+pub(crate) fn mouse_out(mouse: MouseEvent, steps: u8) -> wire::Input {
     let inside = |cell: u16, fine: f32, otherwise: f32| {
         if fine.is_finite() && fine.floor() == f32::from(cell) {
             fine
