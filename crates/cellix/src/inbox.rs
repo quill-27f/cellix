@@ -282,15 +282,15 @@ pub struct Listed {
 }
 
 /// The colour the bell takes for what's listed: the attention colour as soon as anything
-/// needs the person, the yellow of what changed while all that waits is news such as a
-/// finished turn, and none while nothing waits.
+/// needs the person, the news colour while all that waits is news such as a finished turn,
+/// and none while nothing waits.
 pub fn bell_colour(rows: &[Listed], theme: &Theme) -> Option<Rgb> {
     if rows.iter().any(|row| row.item.kind.needs_you()) {
         Some(theme.attention)
     } else if rows.is_empty() {
         None
     } else {
-        Some(theme.git_modified)
+        Some(theme.news())
     }
 }
 

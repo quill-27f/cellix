@@ -101,6 +101,12 @@ impl Link {
         ] {
             command.env_remove(name);
         }
+        // In a test, the test's name, which a host started under it keeps beside its socket:
+        // one left running says in the guard's log which test left it (harness/reap.py).
+        #[cfg(test)]
+        if let Some(name) = std::thread::current().name() {
+            command.env("CELLIX_TEST_NAME", name);
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

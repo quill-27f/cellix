@@ -273,7 +273,7 @@ impl Stopped {
 
     /// Forgets it, once it has been resumed, started fresh or closed.
     pub fn forget(&self) {
-        for extension in ["json", "log", "agent", "pid", "quit"] {
+        for extension in ["json", "log", "agent", "pid", "quit", "test"] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
     }

@@ -118,9 +118,11 @@ impl Doc {
     }
 
     /// Whether `line` is the empty line after a document's last line end, or the one line of
-    /// an empty document: no chunk holds it, and it's known once the line before it is.
+    /// an empty document: no chunk holds it, and it's known once the line before it is. Not
+    /// of a document whose head hasn't come, which isn't known to be empty.
     fn trailing_empty(&self, line: u32) -> bool {
-        line + 1 == self.head.lines
+        self.known
+            && line + 1 == self.head.lines
             && (self.head.bytes == 0
                 || self.held.last().is_some_and(|h| {
                     h.chunk.end() == self.head.bytes && ends_with_break(&h.chunk.text)
@@ -178,7 +180,7 @@ impl Doc {
             let text = held.chunk.text.get(held.starts[n]..within)?;
             return Some((held.chunk.first + n as u32, text.chars().count()));
         }
-        (self.head.bytes == 0 && at == 0).then_some((0, 0))
+        (self.known && self.head.bytes == 0 && at == 0).then_some((0, 0))
     }
 
     /// The text of bytes `from..to`, if the held chunks have all of it, however many it was

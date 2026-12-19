@@ -241,6 +241,80 @@ fn a_host_ending_leaves_a_socket_bound_again_at_its_path() {
     );
 }
 
+/// A host started under a test keeps the test's name beside its socket, from
+/// `CELLIX_TEST_NAME`, so one left running says in the guard's log which test left it: two
+/// that Desktop's tests left held a shell in a removed folder, named only by that folder.
+#[test]
+fn a_host_keeps_the_name_of_the_test_that_started_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let socket = folder.join("1-2.sock");
+    let named = job("Named", "echo up; sleep 600", &work);
+    std::fs::write(
+        socket.with_extension("json"),
+        serde_json::to_vec(&named).unwrap(),
+    )
+    .unwrap();
+    // Started here, the host is this child: its exit is read from it, never from a number
+    // that could be another process's by then.
+    let mut host = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .arg("session-host")
+        .arg(&socket)
+        .env("CELLIX_TEST_NAME", "desktop::tests::a_leaky_one")
+        .spawn()
+        .unwrap();
+    // Serving: its socket answers, which it does once it has written what it keeps.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        if let Some(status) = host.try_wait().unwrap() {
+            panic!("the host ended before serving: {status}");
+        }
+        assert!(Instant::now() < deadline, "the host never answered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said =
+        std::fs::read_to_string(socket.with_extension("test")).expect("the host kept no name");
+    assert_eq!(said, "desktop::tests::a_leaky_one");
+    let program: i32 = std::fs::read_to_string(socket.with_extension("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // SAFETY: signal 0 only asks whether the process is there.
+    let program_running = || unsafe { libc::kill(program, 0) } == 0;
+    assert!(program_running());
+    // Ended as a test's teardown ends what it started, through a connection of its own:
+    // Cellix ends no session by itself, and a host outlives its socket's folder.
+    Held::connect(&socket).unwrap().kill();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = host.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            // Its own child, not yet waited for, so the number is still the host's.
+            let _ = host.kill();
+            let _ = host.wait();
+            panic!("the host ran on once asked to stop");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "the host ended with {status}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while program_running() {
+        assert!(
+            Instant::now() < deadline,
+            "the program ran on after its host ended"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn a_dead_host_leaves_nothing_behind() {
     let dir = tempfile::tempdir().unwrap();
