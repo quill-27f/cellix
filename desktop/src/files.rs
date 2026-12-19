@@ -305,6 +305,11 @@ impl Uploads {
         Some((up.name.as_str(), written.min(up.size), up.size))
     }
 
+    /// Whether `id` is the upload going up: a reply for another is nothing to it.
+    pub fn is_going(&self, id: u64) -> bool {
+        self.active.as_ref().is_some_and(|up| up.id == id)
+    }
+
     /// Where the file going up lands, once the server has said.
     pub fn going_to(&self) -> Option<&str> {
         self.active

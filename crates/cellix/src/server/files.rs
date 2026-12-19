@@ -1,11 +1,13 @@
 //! One transfer in each direction per attached window. Closing the window
 //! drops the partial upload. Only Commit publishes a name in the workspace. An upload's folder
 //! is opened component by component without following a link, from the workspace's own folder,
-//! so nothing lands outside it; its bytes wait in a private folder, not in the workspace.
+//! so nothing lands outside it. Its bytes wait in that folder, on its filesystem, with no name
+//! at all where the system allows (Linux's O_TMPFILE) or else under a hidden one, and are
+//! published whole by a link that can't overwrite: never copied into the real name, and no
+//! copy to freeze the server over.
 use cellix_wire::files::{CHUNK, MAX_UPLOAD, Open, Reply, Request};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use tempfile::NamedTempFile;
 
 #[derive(Default)]
 pub(super) struct Files {
@@ -22,7 +24,10 @@ struct Upload {
     dir: std::fs::File,
     /// Where it lands, for saying so.
     path: PathBuf,
-    file: NamedTempFile,
+    file: std::fs::File,
+    /// The hidden name its bytes wait under, where they have one: removed when it's dropped.
+    #[cfg(unix)]
+    hidden: Option<String>,
     /// The window's number for it, said back in every reply.
     id: u64,
     name: String,
@@ -97,10 +102,13 @@ impl Files {
                     if exists_in(&dir, &name)? {
                         return Err(io::Error::other(format!("{name} already exists there")));
                     }
+                    sweep(&dir);
+                    let (file, hidden) = temp_in(&dir, id)?;
                     self.upload = Some(Upload {
                         dir,
                         path: dest.to_path_buf(),
-                        file: private_temp()?,
+                        file,
+                        hidden,
                         id,
                         name,
                         size,
@@ -144,11 +152,11 @@ impl Files {
                 }
                 let at = up.path.join(&up.name);
                 #[cfg(unix)]
-                publish(&up.dir, &up.name, up.file.path())?;
+                publish(&up)?;
                 self.published = Some(at);
                 Ok(Reply::Uploaded {
                     id: up.id,
-                    name: up.name,
+                    name: up.name.clone(),
                 })
             }
             _ => Err(io::Error::other("Invalid upload packet")),
@@ -233,76 +241,113 @@ fn exists_in(dir: &std::fs::File, name: &str) -> io::Result<bool> {
     }
 }
 
-/// Where an upload's bytes wait, a folder of the server's own and not the workspace's: no tool
-/// watching the workspace sees them, and a crash leaves them to be swept, not in the person's
-/// folder.
+/// Where an upload's bytes wait: in the folder they land in, so publishing is a link on one
+/// filesystem and never a copy. With no name where the system has O_TMPFILE, else a hidden one
+/// (`.cellix-upload-…`) that goes with the upload. Made in the mode an ordinary new file has.
 #[cfg(unix)]
-fn private_temp() -> io::Result<NamedTempFile> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    // SAFETY: getuid has no preconditions.
-    let uid = unsafe { libc::getuid() };
-    let dir = std::env::temp_dir().join(format!("cellix-uploads-{uid}"));
-    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
+fn temp_in(dir: &std::fs::File, id: u64) -> io::Result<(std::fs::File, Option<String>)> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let mode = Mode::from_raw_mode(0o666);
+    #[cfg(target_os = "linux")]
+    if let Ok(fd) = openat(
+        dir,
+        ".",
+        OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC,
+        mode,
+    ) {
+        return Ok((fd.into(), None));
     }
-    let meta = std::fs::symlink_metadata(&dir)?;
-    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        return Err(io::Error::other("The server's upload folder isn't private"));
-    }
-    static SWEPT: std::sync::Once = std::sync::Once::new();
-    SWEPT.call_once(|| sweep(&dir));
-    tempfile::Builder::new().prefix("upload-").tempfile_in(&dir)
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let name = format!(".cellix-upload-{}-{id}-{nanos}", std::process::id());
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok((openat(dir, &name, flags, mode)?.into(), Some(name)))
 }
 
-/// Ends the leftovers of uploads a server was killed in: files a day old or more.
+/// Ends the hidden leftovers of uploads a server was killed in: ones a day old or more.
 #[cfg(unix)]
-fn sweep(dir: &Path) {
-    let day = std::time::Duration::from_secs(24 * 60 * 60);
-    let Ok(entries) = std::fs::read_dir(dir) else {
+fn sweep(dir: &std::fs::File) {
+    use rustix::fs::{AtFlags, Dir, statat, unlinkat};
+    let day = 24 * 60 * 60;
+    let Ok(clone) = dir.try_clone() else {
         return;
     };
+    let Ok(entries) = Dir::new(clone) else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
     for entry in entries.flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age >= day);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if !name.starts_with(".cellix-upload-") {
+            continue;
+        }
+        if statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|s| now - s.st_mtime >= day) {
+            let _ = unlinkat(dir, name, AtFlags::empty());
         }
     }
 }
 
-/// Gives the temp file `name` in the folder, never over what's there: a hard link where the two
-/// are on one filesystem, else a copy into a file created new.
+/// Gives the upload its name in the folder, whole, by a link: it can't overwrite what's there
+/// (EEXIST), and nothing is copied. Where the filesystem has no hard links, the hidden file is
+/// renamed after a look, which is all there is to go on.
 #[cfg(unix)]
-fn publish(dir: &std::fs::File, name: &str, from: &Path) -> io::Result<()> {
-    use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat, unlinkat};
-    match linkat(CWD, from, dir, name, AtFlags::empty()) {
-        Ok(()) => return Ok(()),
-        Err(rustix::io::Errno::EXIST) => {
-            return Err(io::Error::other(format!("{name} already exists there")));
+fn publish(up: &Upload) -> io::Result<()> {
+    use rustix::fs::{AtFlags, CWD, linkat, renameat, statat, unlinkat};
+    use rustix::io::Errno;
+    let taken = || io::Error::other(format!("{} already exists there", up.name));
+    let linked = match &up.hidden {
+        None => {
+            use std::os::fd::AsRawFd;
+            let proc = format!("/proc/self/fd/{}", up.file.as_raw_fd());
+            linkat(
+                CWD,
+                proc.as_str(),
+                &up.dir,
+                &up.name,
+                AtFlags::SYMLINK_FOLLOW,
+            )
         }
-        Err(_) => {}
-    }
-    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut out: std::fs::File = openat(dir, name, flags, Mode::from_raw_mode(0o644))
-        .map_err(|e| {
-            if e == rustix::io::Errno::EXIST {
-                io::Error::other(format!("{name} already exists there"))
-            } else {
-                e.into()
+        Some(hidden) => linkat(
+            &up.dir,
+            hidden.as_str(),
+            &up.dir,
+            &up.name,
+            AtFlags::empty(),
+        ),
+    };
+    match linked {
+        Ok(()) => {}
+        Err(Errno::EXIST) => return Err(taken()),
+        Err(e) => {
+            // No links here: a hidden file can still be renamed into place.
+            let Some(hidden) = &up.hidden else {
+                return Err(e.into());
+            };
+            if statat(&up.dir, up.name.as_str(), AtFlags::SYMLINK_NOFOLLOW).is_ok() {
+                return Err(taken());
             }
-        })?
-        .into();
-    if let Err(e) = io::copy(&mut std::fs::File::open(from)?, &mut out) {
-        let _ = unlinkat(dir, name, AtFlags::empty());
-        return Err(e);
+            renameat(&up.dir, hidden.as_str(), &up.dir, up.name.as_str())?;
+            return Ok(());
+        }
+    }
+    if let Some(hidden) = &up.hidden {
+        let _ = unlinkat(&up.dir, hidden.as_str(), AtFlags::empty());
     }
     Ok(())
+}
+
+#[cfg(unix)]
+impl Drop for Upload {
+    fn drop(&mut self) {
+        if let Some(hidden) = &self.hidden {
+            let _ = rustix::fs::unlinkat(&self.dir, hidden.as_str(), rustix::fs::AtFlags::empty());
+        }
+    }
 }
 
 /// Keep only the ancestors and the current file open. Every lookup is
@@ -412,11 +457,14 @@ impl Download {
             let entered = opened.and_then(|file| self.enter(path.clone(), file));
             let size = match entered {
                 Ok(size) => size,
-                // A link (refused when opened), a socket or pipe, a folder too deep.
-                Err(_) => {
+                // A link (refused when opened), a socket or pipe, a folder too deep: left
+                // out. What the server isn't allowed to read, or a disk fault, is not that, and
+                // stops the copy saying why.
+                Err(e) if left_out_reason(&e) => {
                     self.left_out += 1;
                     continue;
                 }
+                Err(e) => return Err(e),
             };
             return Ok(Reply::Entry {
                 id,
@@ -428,6 +476,29 @@ impl Download {
             id,
             left_out: self.left_out,
         })
+    }
+}
+
+/// Whether an error opening an entry means it isn't something a copy takes (a link, a socket,
+/// a pipe, our own "too deep" or "not a file"), rather than a fault the person should hear of.
+#[cfg(unix)]
+fn left_out_reason(e: &io::Error) -> bool {
+    use rustix::io::Errno;
+    match e.raw_os_error() {
+        None => true,
+        Some(code) => {
+            let code = Errno::from_raw_os_error(code);
+            // A link; a socket or device (macOS says "not supported", Linux "no such device or
+            // address"); something that isn't a folder where one was named.
+            [
+                Errno::LOOP,
+                Errno::NXIO,
+                Errno::NODEV,
+                Errno::OPNOTSUPP,
+                Errno::NOTDIR,
+            ]
+            .contains(&code)
+        }
     }
 }
 
@@ -527,5 +598,104 @@ mod tests {
         paths.sort();
         assert_eq!(paths, ["", "ok.txt"]);
         assert_eq!(left_out, 3);
+    }
+
+    /// A file the server may not read is not "left out" with the links and sockets: the copy
+    /// stops and says why, so the person isn't told a lie about what was skipped.
+    #[test]
+    fn a_file_the_server_cannot_read_stops_the_copy_with_its_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        if rustix::process::geteuid().is_root() {
+            return; // root reads anything
+        }
+        let root = tempfile::tempdir().unwrap();
+        let root_path = dunce::canonicalize(root.path()).unwrap();
+        let folder = root_path.join("pkg");
+        std::fs::create_dir(&folder).unwrap();
+        let secret = folder.join("secret.txt");
+        std::fs::write(&secret, "x").unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let mut files = Files::default();
+        let Reply::Offer { id, .. } = files.offer(&root_path, Open::Download, folder, None) else {
+            panic!("no offer")
+        };
+        let reason = loop {
+            match files.request(&root_path, &root_path, Request::Next { id }) {
+                Some(Reply::Entry { .. } | Reply::Data { .. }) => {}
+                Some(Reply::Failed { reason, .. }) => break reason,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(reason.contains("Permission denied"), "{reason}");
+    }
+
+    /// The upload waits in the folder it lands in, on that filesystem, and never under its real
+    /// name: with no name at all where the system allows (Linux's O_TMPFILE), else a hidden one
+    /// that Cancel and Commit remove. It is published whole by a link that can't overwrite, in
+    /// the mode an ordinary new file has, and a name taken meanwhile is not overwritten.
+    #[test]
+    fn an_upload_waits_in_its_own_folder_and_is_published_whole_and_never_over_a_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let root_path = dunce::canonicalize(root.path()).unwrap();
+        let mut files = Files::default();
+        let names = |dir: &Path| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let begin = |files: &mut Files, name: &str| {
+            files.request(
+                &root_path,
+                &root_path,
+                Request::Upload {
+                    id: 1,
+                    name: name.into(),
+                    size: 3,
+                },
+            )
+        };
+        // Waiting: only a hidden temp (or nothing) is in the folder, never the real name.
+        begin(&mut files, "a.bin");
+        files.request(&root_path, &root_path, Request::Write(b"abc".to_vec()));
+        let waiting = names(&root_path);
+        assert!(!waiting.contains(&"a.bin".to_string()), "{waiting:?}");
+        assert!(
+            waiting.iter().all(|n| n.starts_with(".cellix-upload-")),
+            "{waiting:?}"
+        );
+        // Cancelled: nothing is left.
+        files.request(&root_path, &root_path, Request::CancelUpload);
+        assert!(names(&root_path).is_empty(), "{:?}", names(&root_path));
+        // Committed: the file, whole, in an ordinary file's mode, and no temp left.
+        begin(&mut files, "b.bin");
+        files.request(&root_path, &root_path, Request::Write(b"abc".to_vec()));
+        let done = files
+            .request(&root_path, &root_path, Request::Commit)
+            .unwrap();
+        assert!(matches!(done, Reply::Uploaded { .. }), "{done:?}");
+        assert_eq!(names(&root_path), ["b.bin"]);
+        let mode = std::fs::metadata(root_path.join("b.bin"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o044,
+            0o044,
+            "readable by others as any new file: {mode:o}"
+        );
+        // A name taken while it waited is not overwritten, and the temp goes.
+        begin(&mut files, "c.bin");
+        files.request(&root_path, &root_path, Request::Write(b"abc".to_vec()));
+        std::fs::write(root_path.join("c.bin"), "theirs").unwrap();
+        let refused = files
+            .request(&root_path, &root_path, Request::Commit)
+            .unwrap();
+        assert!(matches!(refused, Reply::UploadFailed { .. }), "{refused:?}");
+        assert_eq!(std::fs::read(root_path.join("c.bin")).unwrap(), b"theirs");
+        assert_eq!(names(&root_path), ["b.bin", "c.bin"]);
     }
 }

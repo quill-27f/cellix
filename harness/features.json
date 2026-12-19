@@ -14830,5 +14830,33 @@
     "title": "A copy over the limit stops, says the limit and leaves nothing",
     "test": "a_copy_over_the_limit_stops_and_says_so",
     "passes": true
+  },
+  {
+    "id": "upload-waits-in-its-own-folder",
+    "milestone": 17,
+    "title": "An upload waits in the folder it lands in, with no name or a hidden one, and is published whole by a link that can't overwrite, in an ordinary file's mode",
+    "test": "an_upload_waits_in_its_own_folder_and_is_published_whole_and_never_over_a_name",
+    "passes": true
+  },
+  {
+    "id": "copy-unreadable-file-says-why",
+    "milestone": 17,
+    "title": "A file the server may not read stops a folder copy with its reason instead of being counted with the links left out",
+    "test": "a_file_the_server_cannot_read_stops_the_copy_with_its_reason",
+    "passes": true
+  },
+  {
+    "id": "upload-stale-written-ignored-by-banner",
+    "milestone": 17,
+    "title": "A late Written for a cancelled upload leaves the next upload's banner alone",
+    "test": "a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone",
+    "passes": true
+  },
+  {
+    "id": "copy-cancel-through-the-view",
+    "milestone": 17,
+    "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
+    "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
+    "passes": true
   }
 ]

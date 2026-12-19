@@ -236,9 +236,9 @@ impl CellixView {
             }
             return;
         }
-        if let Reply::Written { bytes, .. } = &reply {
-            // Only the upload that's going up counts its bytes.
-            if self.uploads.progress(*bytes).is_some() {
+        if let Reply::Written { id, bytes, .. } = &reply {
+            // Only the upload that's going up counts its bytes: a late reply to another is not it.
+            if self.uploads.is_going(*id) {
                 self.uploaded = *bytes;
             }
         }
@@ -276,14 +276,14 @@ impl CellixView {
                                 action
                             };
                             match open_locally(action, &path) {
-                                Ok(()) => copy_notice(&path),
+                                Ok(()) => copy_notice(&path, action == Open::Reveal),
                                 Err(e) => format!("Couldn't open it: {e}"),
                             }
                         }
                         // A page is shown by the system's browser, the app that opens a
                         // web page; nothing it carries runs outside it.
                         Open::Browser => match open_locally(Open::DefaultApp, &path) {
-                            Ok(()) => copy_notice(&path),
+                            Ok(()) => copy_notice(&path, false),
                             Err(e) => format!("Couldn't open it: {e}"),
                         },
                         Open::Unknown => String::new(),
@@ -879,6 +879,99 @@ mod tests {
     use super::*;
     use egui::vec2;
 
+    /// What is said to the person since last asked.
+    fn said(view: &mut CellixView) -> Vec<String> {
+        std::mem::take(&mut view.heard)
+            .into_iter()
+            .filter_map(|h| match h {
+                Heard::Said(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A late `Written` for an upload that was cancelled doesn't move the banner of the one
+    /// that took its place.
+    #[test]
+    fn a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone() {
+        use cellix_wire::files::Reply;
+        let dir = tempfile::tempdir().unwrap();
+        let mut view = CellixView::new(None, true);
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, vec![1u8; 1000]).unwrap();
+            path
+        };
+        view.upload(vec![file("one.bin")]);
+        view.cancel_upload();
+        view.upload(vec![file("two.bin")]);
+        // The first was id 1, the one now going up is id 2.
+        view.files_reply(Reply::Written {
+            id: 1,
+            bytes: 900,
+            to: String::new(),
+        });
+        assert_eq!(view.upload_progress(), Some(("two.bin".into(), 0, 1000)));
+        view.files_reply(Reply::Written {
+            id: 2,
+            bytes: 400,
+            to: "docs".into(),
+        });
+        assert_eq!(view.upload_progress(), Some(("two.bin".into(), 400, 1000)));
+    }
+
+    /// Cancel on a copy to this computer stops it, removes what came, and says so; and what
+    /// Reveal shows is said to be shown, not opened.
+    #[test]
+    fn cancelling_a_copy_to_this_computer_removes_it_and_says_so() {
+        use cellix_wire::files::{Open, Reply};
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let mut view = CellixView::new(None, true);
+        view.pulls = crate::files::Pulls::new(cache.clone());
+        view.files_reply(Reply::Offer {
+            id: 9,
+            action: Open::Download,
+            name: "big".into(),
+        });
+        view.files_reply(Reply::Entry {
+            id: 9,
+            path: String::new(),
+            size: Some(100),
+        });
+        view.files_reply(Reply::Data {
+            id: 9,
+            bytes: vec![1; 40],
+        });
+        assert_eq!(
+            view.download_progress(),
+            Some(("big".into(), 40, Some(100)))
+        );
+        assert!(
+            cache.read_dir().unwrap().count() > 0,
+            "a partial copy is in the cache"
+        );
+        said(&mut view);
+        view.cancel_download();
+        assert_eq!(said(&mut view), ["Cancelled the copy"]);
+        assert!(view.download_progress().is_none());
+        assert_eq!(
+            cache.read_dir().unwrap().count(),
+            0,
+            "nothing is left of it"
+        );
+        // Late data for it is nothing.
+        view.files_reply(Reply::Data {
+            id: 9,
+            bytes: vec![1; 10],
+        });
+        assert!(view.download_progress().is_none());
+        assert_eq!(
+            copy_notice(std::path::Path::new("/c/x.txt"), true),
+            "Showing a read-only copy of x.txt: changes made to it don't go back to the server"
+        );
+    }
+
     #[test]
     fn a_pane_is_laid_out_in_whole_device_pixels_at_any_scale() {
         let outer = Rect::from_min_size(pos2(200.5, 40.25), vec2(900., 600.));
@@ -1195,10 +1288,11 @@ pub(crate) mod fake {
 
 /// What's said once a copy of a remote file is open: that it's a copy, and read-only, since
 /// what's changed in it never goes back to the server.
-fn copy_notice(path: &std::path::Path) -> String {
+fn copy_notice(path: &std::path::Path, shown: bool) -> String {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    format!("Opened a read-only copy of {name}: changes made to it don't go back to the server")
+    let did = if shown { "Showing" } else { "Opened" };
+    format!("{did} a read-only copy of {name}: changes made to it don't go back to the server")
 }

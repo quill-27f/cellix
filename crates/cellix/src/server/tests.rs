@@ -1471,8 +1471,16 @@ fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file()
         })
     );
     assert!(!path.exists());
-    // The bytes wait outside the workspace: nothing of it shows there while it goes up.
-    assert_eq!(count(), before);
+    // The bytes wait with no name, or a hidden one, in the folder they land in: nothing shows
+    // under the real name while it goes up, and Cancel takes the hidden one away.
+    let waiting: Vec<String> = dir
+        .path()
+        .read_dir()
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".cellix-upload-"))
+        .collect();
+    assert_eq!(count(), before + waiting.len());
     assert_eq!(send(CancelUpload), None);
     assert_eq!(count(), before);
     assert_eq!(
