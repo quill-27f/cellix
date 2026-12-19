@@ -3846,6 +3846,27 @@ It's per project, where the task log is. Notifications, above the workspaces, al
 every workspace's finished turns and what needs the person, by when; the queue is the review
 side of the same work, by what changed.
 
+### What a notification wants (#127)
+
+Every notification says at a glance what it wants of the person, one of four, the same in
+Desktop, a pixel terminal and the cell tier (`cellix_components::want::Want`, the person's
+pick of three options on 18 December 2026): approval to give (a request for leave, a plan,
+Compass's yes), a question to answer, something that failed (a test run, two agents meeting),
+and something done (a finished turn, a reply, context news). Each has one colour from the
+theme, approval's amber (`Theme::approval`, apart from failure's red) and the accent, the red
+and the green; a verb in a pill of that colour, APPROVE, ANSWER, FAILED, DONE; and a shape of
+its own, a ring round a dot, a question mark, a cross, a tick, so the four differ without
+colour. A row leads with its pill, every pill as wide as the widest verb's so the titles line
+up, with more than 8 px of air before the shape and after the verb; on cells the pill is the
+shape's character and the verb (`◉ APPROVE`, `? ANSWER`, `✗ FAILED`, `✓ DONE`; a plain
+console's font shows `* ? x V`). An agent's tab
+shows the same shape where its dot was, and a turn cut short shows the cross. A system
+notification can't be coloured, so its words start with what it wants: "Needs approval: …",
+"Question: …". A question is its own kind on the wire from 1.21; a client before that is sent
+it as a request for leave, which it raises as needing the person. Claude Code's
+AskUserQuestion is the question its hook can tell apart; Codex's and Gemini's hooks ask through
+permission or notification events that don't say, so theirs show as approval.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
@@ -5365,7 +5386,21 @@ up with an agent.
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
+| `cellix-crossterm` | crossterm 0.29.0 with one fix, carried until upstream has it (below) |
 | `cellix` | Binary and app views |
+
+**We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
+`cellix` depends on it as `crossterm`, so no code names it. Its only change is to the input
+source macOS uses (`src/event/source/unix/mio.rs`, marked at each change; `NOTICE` says what and
+why): that source returned a Resize as soon as it saw SIGWINCH, and dropped the tty's readiness
+that came in the same batch. kqueue's readiness is edge-triggered, so keys typed just after a
+window was resized waited until the next key, one resize in eight in the restart PTY test,
+while the loop spun on a stdin its own `poll()` saw readable. Now every token of a batch is
+taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
+because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
+is published with the other crates at Cellix's version. Linux already reads through crossterm's
+`use-dev-tty` source, which polls and has no edge to lose. When crossterm releases the fix,
+`cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)
 
@@ -5389,6 +5424,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   plus the window's own unconfirmed edits; the server moves it past others' edits since, and
   refuses an overlap as `Conflict`. Each splice says which of the window's actions made it
   (`by`), so the window drops what's confirmed and moves what's pending past the rest.
+- A window keeps its place across a reconnect and a server restart: each pane's file in
+  front, and its scroll, caret and selection in each file, found again by path among the
+  tabs the new server lists, since ids last only a server's life. Unsaved edits are the
+  server's to keep. A file no tab has after the restart was renamed or deleted, and its pane
+  says so until the path comes back or another tab is picked there; Ctrl+Tab and
+  Ctrl+Shift+Tab from it go to the first and the last tab. Only a path that names one tab is
+  stood on: a tab with no file has an empty path, and a path two tabs share leaves the
+  server's front shown. Only the place goes across: the new connection's window starts when
+  its own server starts the state route, and on a server that doesn't, the window draws its
+  frames.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
@@ -5474,7 +5519,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
   The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
   counted, never from content or the display offset; what can't be followed starts a new
-  epoch.
+  epoch. Every flush of the parser is counted, a synchronized update's end by time or by a
+  picture as much as `advance`, and a clear or switch of screen is looked for across read
+  boundaries and in text an update holds, which starts the epoch once it's flushed.
+- A state window's batches carry at most `BATCH_TEXT_MOST` (8 MiB) of lines; what a watch asks
+  for past that goes in the batches after, as the client applies them, and a new watch keeps
+  only what's still owed inside its lines. A copy asks for its selection's lines and lets go
+  of them once copied or given up.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

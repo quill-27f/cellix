@@ -43,9 +43,17 @@ impl Chrome {
         shown
     }
 
-    /// The tab `by` steps from `from`, round again.
+    /// The tab `by` steps from `from`, round again. From none of them, as where a file is
+    /// gone, forward is the first and back the last.
     pub fn step(&self, from: Option<ObjectId>, by: i64) -> Option<ObjectId> {
-        let at = from.and_then(|a| self.order.iter().position(|id| *id == a))?;
+        let Some(at) = from.and_then(|a| self.order.iter().position(|id| *id == a)) else {
+            let end = if by > 0 {
+                self.order.first()
+            } else {
+                self.order.last()
+            };
+            return end.copied();
+        };
         let n = self.order.len() as i64;
         Some(self.order[(at as i64 + by).rem_euclid(n) as usize])
     }

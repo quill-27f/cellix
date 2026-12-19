@@ -19,8 +19,22 @@ pub(super) struct Tunnel {
     /// Routes whose cancel is running. Their listeners are still live.
     stopping: Vec<Stopping>,
     stop_error: Option<String>,
+    /// Set when a stop finished since `settle` last said so.
+    changed: bool,
+    /// Stopped forwards. A page loaded through one still holds its local
+    /// address, so the port stays bound here and is never handed to another
+    /// service. The route is kept only to map that address back.
+    retired: Vec<Retired>,
     control: Control,
 }
+
+struct Retired {
+    route: Route,
+    _hold: Option<Reservation>,
+}
+
+/// More than a person stops in one session; the oldest are let go after this.
+const MAX_RETIRED: usize = 64;
 
 struct Stopping {
     route: Route,
@@ -36,6 +50,8 @@ impl Default for Tunnel {
             pending: None,
             stopping: Vec::new(),
             stop_error: None,
+            changed: false,
+            retired: Vec::new(),
             control: Route::ssh,
         }
     }
@@ -272,6 +288,7 @@ impl Tunnel {
         }
         self.spare.clear();
         self.stopping.clear();
+        self.retired.clear();
         let routes = std::mem::take(&mut self.routes);
         if !routes.is_empty() {
             std::thread::spawn(move || {
@@ -301,14 +318,21 @@ impl Tunnel {
     /// list changed.
     #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
     pub fn settle(&mut self) -> bool {
+        self.reap();
+        std::mem::take(&mut self.changed)
+    }
+
+    fn reap(&mut self) {
         let mut changed = false;
         for Stopping { route, result } in std::mem::take(&mut self.stopping) {
             match result.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => self.stopping.push(Stopping { route, result }),
                 Ok(Ok(())) => {
                     changed = true;
-                    if let Ok(guard) = Reservation::bind(route.port) {
-                        self.spare.push(guard);
+                    let _hold = Reservation::bind(route.port).ok();
+                    self.retired.push(Retired { route, _hold });
+                    if self.retired.len() > MAX_RETIRED {
+                        self.retired.remove(0);
                     }
                 }
                 Ok(Err(why)) => {
@@ -324,7 +348,7 @@ impl Tunnel {
                 }
             }
         }
-        changed
+        self.changed |= changed;
     }
 
     /// Why the last stop failed, once.
@@ -386,15 +410,22 @@ impl Tunnel {
     }
 
     pub fn original(&self, address: &str) -> String {
-        let live: Vec<Route> = self.live().cloned().collect();
-        Self::resolve(&live, address)
+        Self::resolve(&self.known(), address)
     }
 
     // A closing page can outlive the SSH forwards. Remember only the
     // address mapping. Never re-open a port to finish saving.
     pub(super) fn origin_map(&self) -> impl Fn(&str) -> String + use<> {
-        let routes: Vec<Route> = self.live().cloned().collect();
+        let routes = self.known();
         move |address| Self::resolve(&routes, address)
+    }
+
+    /// Every route a page might still hold an address of.
+    fn known(&self) -> Vec<Route> {
+        self.live()
+            .chain(self.retired.iter().map(|r| &r.route))
+            .cloned()
+            .collect()
     }
 
     fn resolve(routes: &[Route], address: &str) -> String {
@@ -433,6 +464,7 @@ impl Tunnel {
         let Some(target) = Destination::local(&url) else {
             return Ok(Some(address.into()));
         };
+        self.reap();
         if let Some(pending) = &self.pending {
             let result = match pending.result.try_recv() {
                 Ok(result) => result,
@@ -458,6 +490,11 @@ impl Tunnel {
         }
         if let Some(route) = self.routes.iter().find(|r| r.target == target) {
             return Ok(Some(route.address(url)));
+        }
+        // Its stop is running. If SSH refuses, the listener comes back and
+        // is reused; if it succeeds, a new forward starts then. Never both.
+        if self.stopping.iter().any(|s| s.route.target == target) {
+            return Ok(None);
         }
         if self.routes.len() + self.stopping.len() >= MAX_ROUTES {
             return Err("Close and reopen the browser to release its 16 forwarded ports.".into());
@@ -617,6 +654,55 @@ pub(super) mod tests {
             assert_eq!(tunnel.forwards().len(), 1, "cycle {n}");
         }
         open(&mut tunnel, "http://localhost:5000").unwrap();
+    }
+
+    fn local_port(address: &str) -> u16 {
+        Url::parse(address).unwrap().port().unwrap()
+    }
+
+    #[test]
+    fn a_stopped_forwards_port_is_not_given_to_the_next_service() {
+        let mut tunnel = with_master(fine);
+        let page = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert!(tunnel.stop(3000));
+        settled(&mut tunnel);
+        let next = open(&mut tunnel, "http://localhost:4000").unwrap();
+        assert_ne!(local_port(&page), local_port(&next));
+        assert_eq!(
+            tunnel.original(&page),
+            "http://localhost:3000/",
+            "a page still open on the old port keeps meaning 3000"
+        );
+        assert_eq!(tunnel.original(&next), "http://localhost:4000/");
+        assert!(
+            !tunnel
+                .ports()
+                .contains(&format!("localhost:{}", local_port(&page))),
+            "the old port is not offered to pages again"
+        );
+    }
+
+    fn slow_cancel_fails(_: &Route, op: &str) -> Result<(), String> {
+        if op == "cancel" {
+            std::thread::sleep(Duration::from_millis(150));
+            Err("SSH could not cancel the forward.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn opening_an_address_waits_for_its_stop_instead_of_forwarding_it_twice() {
+        let mut tunnel = with_master(slow_cancel_fails);
+        let first = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert!(tunnel.stop(3000));
+        let again = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert_eq!(
+            local_port(&first),
+            local_port(&again),
+            "the refused stop left the first listener, which is reused"
+        );
+        assert_eq!(tunnel.forwards().len(), 1);
     }
 
     #[test]

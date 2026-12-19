@@ -14419,7 +14419,7 @@
   {
     "id": "eval-rescore-own-model",
     "milestone": 17,
-    "title": "The harness eval rescores each record from its own model's run, not Sonnet's, and never a run outside its scratch folder (Codex's reviews of batch 3, 11, and batch 4, 5)",
+    "title": "The harness eval rescores each record from its own model's run, not Sonnet's, only from the run its file is named for, never one outside its scratch folder (Codex's reviews of batch 3, 11, batch 4, 5, and batch 5, 13)",
     "test": "the_eval_rescores_each_run_from_its_own_folder",
     "passes": true
   },
@@ -14428,6 +14428,13 @@
     "milestone": 17,
     "title": "Save in Close Tab's and Quit's question writes a notebook through its notebook, as its JSON with its outputs and counts, never the editable page it's shown as",
     "test": "saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs",
+    "passes": true
+  },
+  {
+    "id": "side-pane-program-air",
+    "milestone": 17,
+    "title": "With pictures, a program in the pane beside the file stands at least 16 px clear of its sheet's line, as one in the agents layout does of its border, with the pane on either side; on cells it keeps the one column it had",
+    "test": "a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line",
     "passes": true
   },
   {
@@ -14466,6 +14473,146 @@
     "passes": true
   },
   {
+    "id": "state-window-keeps-place-across-restart",
+    "milestone": 17,
+    "title": "A window drawn from data keeps its place when the server restarts: the tab in front, its scroll, caret and selection, found again by path among the new server's tabs, and a file renamed or deleted meanwhile is said in its pane instead of a blank one",
+    "test": "a_window_keeps_its_place_by_path_when_the_server_restarts",
+    "passes": true
+  },
+  {
+    "id": "state-large-copy-paged",
+    "milestone": 17,
+    "title": "Copying a file larger than a batch may carry on the state route comes in batches each within the budget, the whole text reaches the clipboard, and the window holds a screen's worth once it's copied",
+    "test": "a_large_copy_comes_in_batches_within_the_budget",
+    "passes": true
+  },
+  {
+    "id": "state-copy-lets-go",
+    "milestone": 17,
+    "title": "A copy waiting for lines lets go of them once it's copied or can't be, so the window watches what its panes show again",
+    "test": "a_copy_lets_go_of_the_lines_it_asked_for_once_done",
+    "passes": true
+  },
+  {
+    "id": "state-select-all-typed-over",
+    "milestone": 17,
+    "title": "Typing over Select All replaces the whole document on the state route, its lines held or not, shown at once and confirmed by the server",
+    "test": "typing_over_select_all_replaces_the_whole_document_with_lines_not_held",
+    "passes": true
+  },
+  {
+    "id": "program-numbering-every-flush",
+    "milestone": 17,
+    "title": "A program's line numbers follow every flush of its parser, an update ended by its time included, and a cleared history split across reads or held in an update starts a new epoch",
+    "test": "every_flush_of_the_parser_is_counted_and_a_split_clear_seen",
+    "passes": true
+  },
+  {
+    "id": "state-chunk-keeps-the-rest",
+    "milestone": 17,
+    "title": "A chunk that overlaps part of what a state window holds replaces only its own lines, keeping those before and after it",
+    "test": "a_chunk_over_part_of_what_is_held_keeps_the_rest",
+    "passes": true
+  },
+  {
+    "id": "state-typing-waits-for-line",
+    "milestone": 17,
+    "title": "Typing where the caret's line isn't held yet waits for that line and goes in order once it comes, never dropped",
+    "test": "typing_waits_for_the_carets_line",
+    "passes": true
+  },
+  {
+    "id": "state-typing-waits-without-asking-again",
+    "milestone": 17,
+    "title": "Typing that waits for a line already on its way doesn't ask for it again, which would drop the answer coming, and the status row says it's waiting for the file's lines",
+    "test": "typing_waiting_for_a_line_on_its_way_doesnt_ask_again",
+    "passes": true
+  },
+  {
+    "id": "keys-after-a-resize-arrive",
+    "milestone": 17,
+    "title": "Keys typed just after the window is resized all arrive at once: on macOS crossterm's input source dropped the keys' readiness when a resize came in the same batch (cellix-crossterm carries the fix)",
+    "test": "pty_keys_typed_just_after_a_resize_all_arrive",
+    "passes": true
+  },
+  {
+    "id": "state-reconnect-to-frames",
+    "milestone": 17,
+    "title": "A state window reconnected to a server that draws frames only draws its frames and sends it the person's keys as input, carrying only where it stood across the reconnect",
+    "test": "a_state_window_reconnected_to_a_frames_only_server_draws_its_frames",
+    "passes": true
+  },
+  {
+    "id": "state-restore-unambiguous",
+    "milestone": 17,
+    "title": "A restored state window stands only where a path names one tab, and from a file gone after a restart Ctrl+Tab and Ctrl+Shift+Tab step to the first and last tab, the word that it's gone going when it comes back",
+    "test": "a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file",
+    "passes": true
+  },
+  {
+    "id": "state-pathless-tab",
+    "milestone": 17,
+    "title": "A tab with no file is listed to state windows with an empty path, not its title",
+    "test": "a_tab_with_no_file_has_no_path",
+    "passes": true
+  },
+  {
+    "id": "state-resize-keeps-caret",
+    "milestone": 17,
+    "title": "A state window made shorter keeps the caret in view",
+    "test": "a_shorter_window_keeps_the_caret_in_view",
+    "passes": true
+  },
+  {
+    "id": "state-typing-after-resize",
+    "milestone": 17,
+    "title": "In the terminal, typing at once after a state window scrolled down and was resized lands at the caret",
+    "test": "typing_after_a_resize_lands_at_the_caret",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-tab-state",
+    "milestone": 17,
+    "title": "Emulation belongs to the tab and is applied again at the start of every browser session",
+    "test": "emulation_belongs_to_the_tab_and_returns_at_the_start_of_every_session",
+    "passes": true
+  },
+  {
+    "id": "browser-full-page-capture",
+    "milestone": 17,
+    "title": "A full-page capture covers the whole content within the pixel cap",
+    "test": "a_full_page_capture_covers_the_content_and_stays_within_the_cap",
+    "passes": true
+  },
+  {
+    "id": "browser-element-capture",
+    "milestone": 17,
+    "title": "An element capture clips to the element in page coordinates",
+    "test": "an_element_capture_clips_to_the_element_in_page_coordinates",
+    "passes": true
+  },
+  {
+    "id": "notice-kind-pill",
+    "milestone": 17,
+    "title": "Each notification leads with a pill of what it wants (approve, answer, failed, done), one width, its shape and verb, on pixels and cells (#127)",
+    "test": "each_notification_says_what_it_wants_in_a_pill_of_one_width",
+    "passes": true
+  },
+  {
+    "id": "notice-kind-contrast",
+    "milestone": 17,
+    "title": "Each kind's colour reads: its pill's words at 4.5:1 and its shape at 3:1 in both themes, approval's amber apart from failure's red (#127)",
+    "test": "each_kind_reads_on_its_pill_and_its_ground_in_both_themes",
+    "passes": true
+  },
+  {
+    "id": "notice-question-older-peer",
+    "milestone": 17,
+    "title": "An agent's question is its own kind from wire 1.21, sent to an older client as a request for leave (#127)",
+    "test": "a_question_reaches_an_older_client_as_a_request_for_leave",
+    "passes": true
+  },
+  {
     "id": "state-pane-look",
     "milestone": 17,
     "title": "A state window's pane draws its lines, line numbers, selection and the space below them in the window's own theme, dark or light, as its tabs and status row do, with no colours of its own",
@@ -14477,13 +14624,6 @@
     "milestone": 17,
     "title": "A question asked again says that what it's about changed, and a server's frame window answers it by key or click only once it has acknowledged the frame showing it: two n's across server steps with that frame never delivered close nothing, and n answers once it's shown",
     "test": "a_frame_answer_waits_until_the_window_has_acknowledged_the_question_asked_again",
-    "passes": true
-  },
-  {
-    "id": "side-pane-program-air",
-    "milestone": 17,
-    "title": "With pictures, a program in the pane beside the file stands at least 16 px clear of its sheet's line, as one in the agents layout does of its border, with the pane on either side; on cells it keeps the one column it had",
-    "test": "a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line",
     "passes": true
   },
   {

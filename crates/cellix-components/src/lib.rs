@@ -16,3 +16,4 @@ pub mod terminal;
 pub mod theme;
 pub mod tree;
 pub mod vscode_import;
+pub mod want;
