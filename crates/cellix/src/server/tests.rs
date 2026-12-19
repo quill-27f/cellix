@@ -1385,3 +1385,42 @@ fn a_named_file_carries_its_line() {
     );
     assert_eq!(super::named_file(root, "odd:7"), (root.join("odd:7"), None));
 }
+
+/// An agent's question is its own kind from wire 1.21 (#127); a client before that is sent it
+/// as a request for leave, which it already raises as needing the person.
+#[test]
+fn a_question_reaches_an_older_client_as_a_request_for_leave() {
+    let (_dir, mut core) = core();
+    let (server, mut old) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (100, 30));
+    let ClientMsg::Hello(h) = &mut said else {
+        unreachable!()
+    };
+    h.minor = 20;
+    old.send(&said).unwrap();
+    core.connect(server).unwrap();
+    let mut new = attach(&mut core, (100, 30));
+    core.app_mut().inbox.note(crate::inbox::Waiting {
+        kind: crate::inbox::Kind::Question,
+        key: "question:1".to_string(),
+        title: "Claude Code asks: which table first?".to_string(),
+        detail: "Claude Code".to_string(),
+        since: Instant::now(),
+        target: crate::inbox::Target::Session("Claude Code".to_string()),
+    });
+    core.step(Instant::now());
+    let kinds = |conn: &mut cellix_wire::ClientConn| {
+        let mut held = Held::default();
+        held.take(conn, true);
+        held.said
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                ServerMsg::Summary(s) => Some(s.inbox.iter().map(|i| i.kind).collect::<Vec<_>>()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(kinds(&mut new), vec![cellix_wire::InboxKind::Question]);
+    assert_eq!(kinds(&mut old), vec![cellix_wire::InboxKind::Permission]);
+}

@@ -130,10 +130,31 @@ fn icons(grid: &Grid, y: u16, which: Icon) -> Vec<(f32, f32)> {
     found.collect()
 }
 
+/// The paint of `grid`, with a tab's shapes (#127) read as the dots they stand in for: the
+/// same square, the same colour, so where a mark stands is measured as it always was.
+fn as_marks(grid: &Grid) -> Vec<Paint> {
+    let tall = cellix_render::units(crate::dock::MARK_SIZE);
+    (grid.paint.iter())
+        .map(|paint| match paint {
+            Paint::Icon {
+                bounds,
+                icon: Icon::MarkApproval | Icon::MarkQuestion | Icon::MarkFailed | Icon::MarkDone,
+                color,
+            } if bounds.h == tall => Paint::Spinner {
+                bounds: *bounds,
+                color: *color,
+                step: None,
+            },
+            other => other.clone(),
+        })
+        .collect()
+}
+
 /// Where spinners and dots stand on row `y`, as their left edge in cells.
 fn states(grid: &Grid, y: u16) -> Vec<f32> {
     let (top, bottom) = (i32::from(y) * UNIT, i32::from(y + 1) * UNIT);
-    let found = grid.paint.iter().filter_map(|paint| match paint {
+    let paint = as_marks(grid);
+    let found = paint.iter().filter_map(|paint| match paint {
         Paint::Spinner { bounds, .. } if bounds.y >= top && bounds.y < bottom => {
             Some(bounds.x as f32 / UNIT as f32)
         }
@@ -1065,7 +1086,7 @@ fn the_line_between_two_tabs_cut_short_has_the_same_air_either_side() {
         }
         let (_, end) = tab_span(&app, row, 0);
         let (top, bottom) = (i32::from(row.y) * UNIT, i32::from(row.y + 1) * UNIT);
-        let spin = grid.paint.iter().find_map(|paint| match paint {
+        let spin = as_marks(&grid).iter().find_map(|paint| match paint {
             Paint::Spinner { bounds, .. } if bounds.y >= top && bounds.y < bottom => {
                 let left = bounds.x as f32 / unit;
                 Some((left, left + bounds.h as f32 / unit * 36.0 / 17.0))
@@ -1133,7 +1154,7 @@ fn a_dot_on_a_tab_behind_follows_its_name() {
         };
         let end = name.1 + measure().width(&name.0, Font::default());
         let (top, bottom) = (i32::from(row.y) * UNIT, i32::from(row.y + 1) * UNIT);
-        let dot = grid.paint.iter().find_map(|paint| match paint {
+        let dot = as_marks(&grid).iter().find_map(|paint| match paint {
             Paint::Spinner {
                 bounds, step: None, ..
             } if bounds.y >= top && bounds.y < bottom => {
@@ -1173,7 +1194,7 @@ fn doing_and_close(app: &App) -> (f32, f32) {
     let row = title(app);
     let unit = UNIT as f32;
     let (top, bottom) = (i32::from(row.y) * UNIT, i32::from(row.y + 1) * UNIT);
-    let middle = grid.paint.iter().find_map(|paint| match paint {
+    let middle = as_marks(&grid).iter().find_map(|paint| match paint {
         Paint::Spinner { bounds, .. } if bounds.y >= top && bounds.y < bottom => {
             let left = bounds.x as f32 / unit;
             Some(left + bounds.h as f32 / unit * 36.0 / 17.0 / 2.0)
@@ -1247,7 +1268,7 @@ fn a_tab_brought_forward_keeps_its_mark_name_and_dot_in_place() {
             .find(|w| w.0.starts_with("pri"))
             .map(|w| (w.0, w.1 * 17.0));
         let (top, bottom) = (i32::from(row.y) * UNIT, i32::from(row.y + 1) * UNIT);
-        let dot = grid.paint.iter().find_map(|paint| match paint {
+        let dot = as_marks(&grid).iter().find_map(|paint| match paint {
             Paint::Spinner {
                 bounds, step: None, ..
             } if bounds.y >= top && bounds.y < bottom => Some(bounds.x as f32 / unit * 17.0),

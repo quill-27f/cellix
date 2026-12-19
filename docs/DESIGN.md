@@ -3846,6 +3846,27 @@ It's per project, where the task log is. Notifications, above the workspaces, al
 every workspace's finished turns and what needs the person, by when; the queue is the review
 side of the same work, by what changed.
 
+### What a notification wants (#127)
+
+Every notification says at a glance what it wants of the person, one of four, the same in
+Desktop, a pixel terminal and the cell tier (`cellix_components::want::Want`, the person's
+pick of three options on 18 December 2026): approval to give (a request for leave, a plan,
+Compass's yes), a question to answer, something that failed (a test run, two agents meeting),
+and something done (a finished turn, a reply, context news). Each has one colour from the
+theme, approval's amber (`Theme::approval`, apart from failure's red) and the accent, the red
+and the green; a verb in a pill of that colour, APPROVE, ANSWER, FAILED, DONE; and a shape of
+its own, a ring round a dot, a question mark, a cross, a tick, so the four differ without
+colour. A row leads with its pill, every pill as wide as the widest verb's so the titles line
+up, with more than 8 px of air before the shape and after the verb; on cells the pill is the
+shape's character and the verb (`◉ APPROVE`, `? ANSWER`, `✗ FAILED`, `✓ DONE`; a plain
+console's font shows `* ? x V`). An agent's tab
+shows the same shape where its dot was, and a turn cut short shows the cross. A system
+notification can't be coloured, so its words start with what it wants: "Needs approval: …",
+"Question: …". A question is its own kind on the wire from 1.21; a client before that is sent
+it as a request for leave, which it raises as needing the person. Claude Code's
+AskUserQuestion is the question its hook can tell apart; Codex's and Gemini's hooks ask through
+permission or notification events that don't say, so theirs show as approval.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
@@ -3922,7 +3943,8 @@ it finds lands as suggestions, in Review under their lines and in Comments.
 Cellix keeps the open tabs, cursors and unsaved edits of each folder in `state.json` beside its
 sessions, written on the tick when they change and on exit, and opens them again on start, so a
 dropped connection or a restart loses no typing; edits made before the file changed on disk come
-back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits.
+back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits it
+asked about: an edit made after the answer, in any file, before the workspace has gone, is kept.
 
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is
@@ -5436,6 +5458,36 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   and with the client's measure, lent for each draw and input as a `Look` (theme and
   measure) rather than kept: a font measure keeps caches that can't cross threads, and a
   window may live on another. Every part draws through the `Look` it's handed.
+- **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
+  from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
+  incomplete marks, the folder's name and the branch. A window asks for a folder's entries
+  by watching its id (the root is `TREE`), an id that names one life of the folder: one gone
+  from the disk or its parent's names keeps its id retired, and one made at that path
+  again is a new folder, so a `Gone` is final; the server lists it on that first watch, then
+  every 2 s on a thread of its own, never on the loop, and keeps no listing no window
+  watches. What changed goes as `Entries` (names set and removed, against the revision the
+  window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
+  again. Entries are sorted folders first, then by name; a replica refuses a batch whose
+  folder breaks that order. The question the workspace is asking (`Confirm`) is a
+  `Question` object every window gets, under an id the workspace gives each question as
+  it's asked (the same words asked again are a new question): answering it is an `Act` on
+  that id. Every answer, a frame window's key or click as much as a state window's, goes
+  through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
+  file the question was about in front of it for that moment, and a choice that throws work
+  away asks again where that work changed since it was asked (Quit's Don't Save: the whole
+  set of unsaved files and their revisions). A frame window's key or click answers a
+  question asked again only once that window has drawn it, so the second n of one "nn"
+  never answers a question its sender didn't see. Once it's answered or changed every
+  window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  case of its name, never reused) to the document it acts on: the acting view's pane shows
+  that document for that moment only, the command runs where the palette could run it, and
+  the pane goes back (`App::in_front`, as for an answer: closing a document shown only for
+  that moment takes no pane with it, so a split keeps both its panes); one sent at a revision the document has moved past is refused, so a
+  queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
+  surface that sends it, tested. `Discard` closes a document without saving, after the
+  window's own Save / Don't Save dialog, at the revision the window decided at and no
+  later. A peer older than 1.16 is sent none of these kinds, and its 1.16 actions are
+  refused.
 - A watched program's lines are numbered, and each keeps its number as it scrolls into
   history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
   The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
@@ -5455,38 +5507,6 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   watched and kept inside the document. A document whose head hasn't come isn't edited or
   selected as an empty one; Select All is of the revision it was made at, and once the
   document moves on the selection is what it highlights.
-- **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
-  from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
-  incomplete marks, the folder's name and the branch. A window asks for a folder's entries
-  by watching its id (the root is `TREE`), an id that names one life of the folder: one gone
-  from the disk or its parent's names keeps its id retired, and one made at that path
-  again is a new folder, so a `Gone` is final; the server lists it on that first watch, then
-  every 2 s on a thread of its own, never on the loop, and keeps no listing no window
-  watches. What changed goes as `Entries` (names set and removed, against the revision the
-  window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
-  again. Entries are sorted folders first, then by name; a replica refuses a batch whose
-  folder breaks that order. The question the workspace is asking (`Confirm`) is a
-  `Question` object every window gets, under an id the workspace gives each question as
-  it's asked (the same words asked again are a new question): answering it is an `Act` on
-  that id. Every answer, a frame window's key or click as much as a state window's, goes
-  through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
-  file the question was about in front of it for that moment, and a choice that throws work
-  away asks again where that work changed since it was asked (Quit's Don't Save: the whole
-  set of unsaved files and their revisions). Once it's answered or changed every window is
-  told `Gone`. A command goes as its stable id (`commands::IDS`, snake
-  case of its name, never reused) to the document it acts on: the acting view's pane shows
-  that document for that moment only, the command runs where the palette could run it, and
-  the pane goes back; one sent at a revision the document has moved past is refused, so a
-  queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
-  surface that sends it, tested. `Discard` closes a document without saving, after the
-  window's own Save / Don't Save dialog, at the revision the window decided at and no
-  later. A peer older than 1.16 is sent none of these kinds, and its 1.16 actions are
-  refused.
-- A watched program's lines are numbered, and each keeps its number as it scrolls into
-  history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
-  The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
-  counted, never from content or the display offset; what can't be followed starts a new
-  epoch.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
