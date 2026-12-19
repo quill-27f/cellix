@@ -719,7 +719,7 @@ if __name__ == "__main__":
                 while !client
                     .visual_view()
                     .and_then(|v| v.grid())
-                    .is_some_and(|grid| grid.text().contains("localhost:51080"))
+                    .is_some_and(|grid| grid.text().contains("PORTS · 2"))
                 {
                     client.tick(ctx);
                     assert!(

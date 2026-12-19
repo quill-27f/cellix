@@ -2094,7 +2094,10 @@ impl Terminal {
         }
         if let Some((name, sent, total)) = self.view.as_ref().and_then(|v| v.upload_progress()) {
             let percent = (sent * 100).checked_div(total).unwrap_or(100);
-            let message = format!("Uploading {name} · {percent}%");
+            let message = format!(
+                "Uploading {name} · {} · {percent}%",
+                crate::files::of(sent, total)
+            );
             let fraction = if total == 0 {
                 1.
             } else {

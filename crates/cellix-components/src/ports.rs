@@ -105,6 +105,13 @@ pub fn rows(listeners: &[Listener], forwards: &[(u16, u16)]) -> Vec<PortRow> {
     rows
 }
 
+/// The rows the list's heading takes above the first port.
+pub const HEADER_ROWS: u16 = 1;
+
+/// Cells the port number has before what follows it, so a three- and a five-digit port start
+/// what they say in the same column.
+const PORT_COLUMN: u16 = 5;
+
 /// Where a row's buttons stand, first to last, and whether they say the short words.
 pub struct PortButtons(pub Vec<(PortAction, Rect)>, pub bool);
 
@@ -143,16 +150,23 @@ pub struct PortsView<'a> {
 }
 
 impl PortsView<'_> {
+    /// Where the rows go: the screen under the heading.
+    fn body(&self) -> Rect {
+        let s = self.screen;
+        let head = HEADER_ROWS.min(s.h.saturating_sub(1));
+        Rect::new(s.x, s.y + head, s.w, s.h - head)
+    }
+
     /// The row at `y` and where its buttons stand, the last at the row's end. The number
     /// always keeps its place: a button that would cover it isn't drawn, the last button
     /// (Stop forwarding) the last to go. Where the whole words don't fit, the short ones go
     /// in; where even those would leave too little for the number and where it goes, they
     /// wait for the pointer, since what a row says outranks what it can do.
     pub fn buttons_at(&self, y: u16, measure: &dyn Measure) -> Option<(&PortRow, PortButtons)> {
-        let screen = self.screen;
+        let screen = self.body();
         let line = y.checked_sub(screen.y).filter(|_| y < screen.bottom())?;
         let row = self.rows.get(self.top + line as usize)?;
-        let least = screen.x + 2 + row.id.to_string().len() as u16 + 2;
+        let least = screen.x + 2 + PORT_COLUMN + 2;
         let lay = |short: bool| {
             let mut right = screen.right().saturating_sub(2);
             let mut placed = Vec::new();
@@ -179,7 +193,7 @@ impl PortsView<'_> {
         // do; where neither leaves the forward room, the buttons wait for the pointer, whole
         // where they fit the row at all, else short and as many as fit.
         let (forward, _) = row.parts();
-        let said = format!("{}{forward}", row.id);
+        let said = format!("{:<1$}{forward}", row.id, PORT_COLUMN as usize);
         let leaves_room = |placed: &[(PortAction, Rect)]| {
             let first = placed.first().map_or(screen.right(), |(_, r)| r.x);
             let room = f32::from(first.saturating_sub(2).saturating_sub(screen.x + 2));
@@ -214,20 +228,48 @@ impl PortsView<'_> {
 
     /// Draws the list.
     pub fn draw(&self, grid: &mut Grid, theme: &Theme, measure: &dyn Measure) {
-        let screen = self.screen;
-        grid.fill(screen, theme.sidebar);
+        let screen = self.body();
+        grid.fill(self.screen, theme.sidebar);
         let quiet = Style {
             fg: theme.gutter.fg,
             ..theme.sidebar
         };
-        if self.rows.is_empty() {
+        let head = Style {
+            fg: theme.tab.fg,
+            bold: true,
+            ..theme.sidebar
+        };
+        if self.screen.h > HEADER_ROWS {
+            let title = if self.rows.is_empty() {
+                "PORTS".to_string()
+            } else {
+                format!("PORTS \u{b7} {}", self.rows.len())
+            };
             grid.label(
-                screen.x + 2,
-                screen.y + 1,
-                "Nothing here listens on a port",
-                quiet,
-                screen.right(),
+                self.screen.x + 2,
+                self.screen.y,
+                &title,
+                head,
+                self.screen.right(),
             );
+        }
+        if self.rows.is_empty() {
+            for (line, words) in [
+                "No ports yet.",
+                "Start a dev server in a terminal and it appears here,",
+                "with a button to open it in a browser.",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                grid.label(
+                    screen.x + 2,
+                    screen.y + line as u16,
+                    words,
+                    quiet,
+                    screen.right(),
+                );
+            }
             return;
         }
         for (index, _) in self
@@ -264,7 +306,8 @@ impl PortsView<'_> {
                 fg: theme.text.fg,
                 ..theme.sidebar
             };
-            let next = grid.label(screen.x + 2, y, &row.id.to_string(), number, end);
+            grid.label(screen.x + 2, y, &row.id.to_string(), number, end);
+            let next = screen.x + 2 + PORT_COLUMN;
             let (forward, who) = row.parts();
             let room = f32::from(end.saturating_sub(next));
             // Where it's forwarded outranks who listens: the program goes first when short.

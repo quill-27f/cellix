@@ -95,7 +95,9 @@ impl App {
     }
 
     pub(super) fn ports_last(&self) -> usize {
-        let height = self.ports_screen().map_or(0, |s| s.h as usize);
+        let height = self.ports_screen().map_or(0, |s| {
+            s.h.saturating_sub(model::HEADER_ROWS.min(s.h.saturating_sub(1))) as usize
+        });
         self.port_rows().len().saturating_sub(height)
     }
 

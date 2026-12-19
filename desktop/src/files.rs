@@ -380,6 +380,21 @@ fn size(bytes: u64) -> String {
     }
 }
 
+/// How far an upload is, as the banner says it: `12.4 of 30.0 MiB`, in the unit of the whole.
+pub fn of(sent: u64, total: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let (unit, scale) = if total >= 1024 * 1024 * 1024 {
+        ("GiB", MIB * 1024.0)
+    } else {
+        ("MiB", MIB)
+    };
+    format!(
+        "{:.1} of {:.1} {unit}",
+        sent as f64 / scale,
+        total as f64 / scale
+    )
+}
+
 /// `item` or what's under it at `path` (empty for the item itself), where `path` is only
 /// ordinary names under it, so nothing a server names lands outside the copy.
 fn inside(item: &Path, path: &str) -> Option<PathBuf> {
@@ -751,6 +766,12 @@ mod tests {
     }
 
     /// A download keeps its name, or takes a number, and never goes over what's there.
+    #[test]
+    fn an_upload_says_how_far_it_is_in_the_unit_of_the_whole() {
+        assert_eq!(of(13_000_000, 31_457_280), "12.4 of 30.0 MiB");
+        assert_eq!(of(0, 2 * 1024 * 1024 * 1024), "0.0 of 2.0 GiB");
+    }
+
     #[test]
     fn a_download_never_overwrites_a_file_that_is_there() {
         let dir = tempfile::tempdir().unwrap();

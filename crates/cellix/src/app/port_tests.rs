@@ -69,12 +69,19 @@ fn a_listening_port_is_a_row_that_opens_in_the_window_s_browser() {
     let (_dir, mut app) = project();
     app.run(Command::ShowPorts);
     assert!(
-        screen(&app).text().contains("Nothing here listens"),
+        screen(&app).text().contains("No ports yet"),
         "{}",
         screen(&app).text()
     );
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Start a dev server in a terminal"),
+        "the empty list says the next step"
+    );
     app.set_listeners(vec![dev_server(5173)]);
     let text = screen(&app).text();
+    assert!(text.contains("PORTS · 1"), "the list has a heading: {text}");
     assert!(text.contains("5173"), "{text}");
     assert!(text.contains("node server.js"), "{text}");
     assert!(text.contains("Terminal"), "{text}");
@@ -119,7 +126,7 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
 #[test]
 fn a_narrow_pane_shortens_the_buttons_and_a_narrower_one_shows_them_under_the_pointer() {
     let (_dir, mut app) = project();
-    app.dock.width = Some(44);
+    app.dock.width = Some(46);
     app.set_listeners(vec![dev_server(5173)]);
     app.view.forwards = vec![(5173, 51001)];
     app.run(Command::ShowPorts);
