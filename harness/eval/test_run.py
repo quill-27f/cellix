@@ -198,6 +198,113 @@ class Rescore(unittest.TestCase):
             self.assertIn("what's been spent is unknown", str(stopped.exception))
             self.assertEqual(made, [])
 
+    def test_a_record_with_a_malformed_turn_is_left_before_scoring_touches_its_run(self):
+        # A lead turn whose words are null or a list, in a record named right, put before a
+        # good one: score replaced its check folder before joining the words failed and
+        # stopped rescoring. It is reported and left before any of that, and the good one
+        # is rescored (Codex's reaper review, 6).
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as scratch:
+            folder = os.path.join(here, "results")
+            os.makedirs(folder)
+            good = {"condition": "after", "task": "notes", "repeat": 3, "model": "sonnet",
+                    "turns": [{"agent": "lead", "said": "done"}], "cellix_calls": [],
+                    "hidden_pass": None, "visible_pass": None, "reported_problem": None,
+                    "cost_usd": 0.1, "wall_seconds": 1, "sessions": ["lead"],
+                    "tokens": {"output": 1, "cache_read": 1}}
+            records = {"after-notes-1.json": {**good, "repeat": 1,
+                                              "turns": [{"agent": "lead", "said": None}]},
+                       "after-notes-2.json": {**good, "repeat": 2,
+                                              "turns": [{"agent": "lead", "said": ["a"]}]},
+                       "after-notes-3.json": good}
+            for name, record in records.items():
+                os.makedirs(os.path.join(scratch, name[:-5]))
+                with open(os.path.join(folder, name), "w") as f:
+                    json.dump(record, f)
+            scored = []
+
+            def score(path, task, spec, turns):
+                # Where the real one does its first harm, then joins the lead's words.
+                scored.append(path)
+                " ".join(t["result"].get("result", "") for t in turns if t["name"] == "lead")
+                return {"hidden_pass": True}
+
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.multiple(run, HERE=here, MODEL="sonnet", score=score), \
+                    mock.patch.dict(os.environ, {"EVAL_SCRATCH": scratch}), \
+                    mock.patch.object(sys, "argv", ["run.py", "--rescore"]), \
+                    redirect_stdout(out), mock.patch.object(sys, "stderr", err):
+                run.main()
+            self.assertEqual(scored, [os.path.join(scratch, "after-notes-3")])
+            said = err.getvalue()
+            self.assertIn("after-notes-1.json: not rescored, turn 1's said is None, not words",
+                          said)
+            self.assertIn("after-notes-2.json: not rescored, turn 1's said is ['a'], not words",
+                          said)
+            with open(os.path.join(folder, "after-notes-3.json")) as f:
+                self.assertIs(json.load(f)["hidden_pass"], True)
+
+    def test_a_results_folder_that_cant_be_listed_leaves_the_budget_unknown(self):
+        # os.walk passes over a folder it can't list: results/superseded unreadable gave a
+        # whole-looking total and let another paid run start (Codex's reaper review, 7).
+        with tempfile.TemporaryDirectory() as here:
+            folder = os.path.join(here, "results")
+            aside = os.path.join(folder, "superseded")
+            os.makedirs(aside)
+            with open(os.path.join(aside, "after-notes-9.json"), "w") as f:
+                json.dump({"cost_usd": 40.0}, f)
+            os.chmod(aside, 0)
+            try:
+                if os.access(aside, os.R_OK):
+                    self.skipTest("a folder with no permissions is still readable here")
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.multiple(run, HERE=here, MODEL="sonnet"), \
+                        redirect_stdout(out), mock.patch.object(sys, "stderr", err):
+                    run.summary()
+                self.assertIn("superseded: not counted, unreadable", err.getvalue())
+                self.assertIn("spent at least $0.00, and an unknown amount in 1 unreadable",
+                              out.getvalue())
+                made = []
+                with mock.patch.multiple(run, HERE=here, MODEL="sonnet",
+                                         make=lambda *a: made.append(a)), \
+                        self.assertRaises(SystemExit) as stopped:
+                    run.one("after", "notes", 1)
+                self.assertIn("what's been spent is unknown", str(stopped.exception))
+                self.assertEqual(made, [])
+            finally:
+                os.chmod(aside, 0o700)
+
+    def test_a_cost_too_large_for_a_float_is_unknown_not_an_overflow(self):
+        # A JSON integer of 400 digits passes the type and sign check, then overflowed when
+        # added to the float total, or put in the summary's table (Codex's reaper review, 7).
+        with tempfile.TemporaryDirectory() as here:
+            folder = os.path.join(here, "results")
+            os.makedirs(os.path.join(folder, "superseded"))
+            huge = "1" + "0" * 400
+            good = {"condition": "after", "task": "notes", "repeat": 1, "model": "sonnet",
+                    "turns": [], "cellix_calls": [], "hidden_pass": None, "visible_pass": None,
+                    "reported_problem": None, "cost_usd": 0.1, "wall_seconds": 1,
+                    "sessions": ["lead"], "tokens": {"output": 1, "cache_read": 1}}
+            with open(os.path.join(folder, "after-notes-1.json"), "w") as f:
+                json.dump(good, f)
+            with open(os.path.join(folder, "after-notes-2.json"), "w") as f:
+                f.write(json.dumps({**good, "repeat": 2, "cost_usd": 0.5})
+                        .replace("0.5", huge))
+            with open(os.path.join(folder, "superseded", "after-notes-9.json"), "w") as f:
+                f.write('{"cost_usd": %s}' % huge)
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.multiple(run, HERE=here, MODEL="sonnet"), \
+                    redirect_stdout(out), mock.patch.object(sys, "stderr", err):
+                run.summary()
+            said = err.getvalue()
+            self.assertIn("after-notes-2.json: not counted, its cost_usd is 1000", said)
+            self.assertIn("superseded/after-notes-9.json: not counted, its cost_usd is 1000",
+                          said)
+            self.assertIn("after-notes-2.json: left out", said)
+            self.assertIn("superseded/after-notes-9.json: left out", said)
+            self.assertLess(max(len(line) for line in said.splitlines()), 200, said)
+            self.assertIn("spent at least $0.10, and an unknown amount in 2 unreadable",
+                          out.getvalue())
+
     def test_a_run_is_made_where_it_is_rescored(self):
         with mock.patch.dict(os.environ, {"EVAL_SCRATCH": "/scratch"}):
             for model, named in (("opus", "before-export-2-opus"), ("sonnet", "before-export-2")):

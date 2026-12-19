@@ -1,15 +1,19 @@
-"""The guard ends what a job left running from programs built in its worktree, logs each, and
-fails a job that passed but left one; it leaves alone what ended by itself in time and what was
-running before the job began."""
+"""The guard finds what a job left running from programs built in its worktree, logs each with
+the command that ends it, and fails a job that passed but left one. It never signals any of them:
+a person or agent runs that command (claude-2, after three rounds of Codex's reviews on proving
+what's the job's). What ended by itself in time, and what was running before the job began, isn't
+said."""
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "guard.sh")
@@ -29,6 +33,18 @@ def alive(pid):
         return True
     except ProcessLookupError:
         return False
+
+
+def gone_within(pid, seconds=5):
+    until = time.time() + seconds
+    while alive(pid) and time.time() < until:
+        time.sleep(0.05)
+    return not alive(pid)
+
+
+def running(pattern):
+    out = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    return [int(p) for p in out.stdout.split()]
 
 
 @unittest.skipUnless(platform.system() == "Darwin" and not os.environ.get("CI"),
@@ -65,6 +81,14 @@ class Reap(unittest.TestCase):
         reap = load_reap()
         system = reap.MacOS()
         mine = os.path.join(self.repo, "")
+
+        def still(pid, proc, exe):
+            try:
+                now = system.info(pid)
+                path = system.exe(pid) if now == proc else None
+                return path == exe and system.info(pid) == proc
+            except reap.Unsure:
+                return False
         for _ in range(3):
             left = []
             for pid in system.pids():
@@ -75,7 +99,7 @@ class Reap(unittest.TestCase):
                 if proc and exe and exe.startswith(mine) and proc.uid == os.getuid():
                     left.append((pid, proc, exe))
             for pid, proc, exe in left:
-                if reap.check(system, pid, proc, exe) == "same":
+                if still(pid, proc, exe):
                     os.kill(pid, signal.SIGKILL)
             if not left:
                 return
@@ -98,9 +122,15 @@ class Reap(unittest.TestCase):
         env.pop("CI", None)
         # Started apart, as a server is: the job's own shell is long gone when it's looked for.
         job = f"( {script} > /dev/null 2>&1 & echo $! >> {self.pids} ); exit 0"
-        return subprocess.run([guard, "--label", "reaptest", "--", "sh", "-c", job],
-                              cwd=self.repo, capture_output=True, text=True, env=env,
-                              timeout=timeout)
+        # Into files, not pipes: a leftover started with the guard's output, as the first of
+        # `a & b` is, holds a pipe open until it ends, and nothing ends it now.
+        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([guard, "--label", "reaptest", "--", "sh", "-c", job],
+                                 cwd=self.repo, stdout=out, stderr=err, text=True, env=env,
+                                 timeout=timeout)
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(ran.args, ran.returncode, out.read(), err.read())
 
     def logged(self):
         if not os.path.exists(self.log):
@@ -108,20 +138,38 @@ class Reap(unittest.TestCase):
         with open(self.log) as f:
             return f.read()
 
-    def test_a_leftover_built_here_is_ended_logged_and_fails_the_job(self):
+    def end_command(self, pid):
+        """The command the log gives to end what's left with pid at its top."""
+        found = re.findall(rf"left running: pid {pid} started [^\n]*? \(end it with: ([^)]*)\)",
+                           self.logged())
+        self.assertEqual(len(found), 1, self.logged())
+        return found[0]
+
+    def test_a_leftover_built_here_is_logged_never_signalled_and_fails_the_job(self):
         ran = self.guard(f"{self.program} 120")
         self.assertEqual(ran.returncode, 70, ran.stderr)
         [pid] = self.started()
-        self.assertFalse(alive(pid))
-        self.assertIn(f"left running, ended: pid {pid}", self.logged())
+        self.assertTrue(alive(pid), "a leftover was signalled")
         self.assertIn("leftover 120", self.logged())
+        self.assertIn("nothing was signalled", ran.stderr)
+        # The command it gives ends it, run deliberately.
+        command = self.end_command(pid)
+        self.assertEqual(command, f"kill {pid}")
+        subprocess.run(["sh", "-c", command], check=True)
+        self.assertTrue(gone_within(pid))
 
-    def test_what_runs_under_a_leftover_is_named_and_ended_with_it(self):
+    def test_what_runs_under_a_leftover_is_named_and_in_its_command(self):
         ran = self.guard(f"{self.program} 120 121")
         self.assertEqual(ran.returncode, 70, ran.stderr)
         self.assertIn("(running: sleep 121)", self.logged())
-        out = subprocess.run(["pgrep", "-f", "^sleep 121$"], capture_output=True, text=True)
-        self.assertEqual(out.stdout.strip(), "", "the child outlived its parent")
+        [pid] = self.started()
+        children = running("^sleep 121$")
+        # The test's own: a sleep isn't a program built here, which is all clean_up ends.
+        for child in children:
+            self.addCleanup(os.kill, child, signal.SIGKILL)
+        self.assertEqual(len(children), 1, children)
+        self.assertTrue(alive(pid), "a leftover was signalled")
+        self.assertEqual(self.end_command(pid), f"kill {pid} {children[0]}")
 
     def test_one_run_through_a_link_elsewhere_is_found(self):
         elsewhere = tempfile.mkdtemp(dir="/tmp")
@@ -131,7 +179,8 @@ class Reap(unittest.TestCase):
             ran = self.guard(f"{link} 120")
             self.assertEqual(ran.returncode, 70, ran.stderr)
             [pid] = self.started()
-            self.assertFalse(alive(pid))
+            self.assertTrue(alive(pid), "a leftover was signalled")
+            self.assertIn(f"left running: pid {pid}", self.logged())
         finally:
             shutil.rmtree(elsewhere)
 
@@ -195,7 +244,7 @@ class Reap(unittest.TestCase):
 
     def test_a_name_that_isnt_a_file_stops_nothing(self):
         # A pipe where a name would be is passed by: opening it to read would wait forever,
-        # before anything left running was ended.
+        # before anything left running was said.
         host = self.fake_host()
         folder = os.path.join(self.repo, "sessions")
         os.makedirs(folder)
@@ -206,9 +255,7 @@ class Reap(unittest.TestCase):
         self.assertEqual(ran.returncode, 70, ran.stderr)
         for socket in sockets:
             self.assertIn(f"session-host {socket}\n", self.logged())
-        out = subprocess.run(["pgrep", "-f", f"^{host} session-host"], capture_output=True,
-                             text=True)
-        self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
+        self.assertEqual(len(running(f"^{host} session-host")), 2, "a leftover was signalled")
 
     def test_a_listing_that_failed_is_not_taken_for_nothing_left(self):
         # A reaper that couldn't list processes: what's running is unknown, which fails the
@@ -244,9 +291,7 @@ class Reap(unittest.TestCase):
         self.assertIn(f"session-host {sockets[0]} (holding: /bin/zsh in /tmp/.tmpAbc, "
                       "started by test tests::bad\ufffdname)", logged)
         self.assertIn(f"session-host {sockets[1]}", logged)
-        out = subprocess.run(["pgrep", "-f", f"^{host} session-host"], capture_output=True,
-                             text=True)
-        self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
+        self.assertEqual(len(running(f"^{host} session-host")), 2, "a leftover was signalled")
 
     def test_a_pipe_where_the_job_description_would_be_stops_nothing(self):
         # The job beside a host's socket is read without waiting and only so far: a pipe there
@@ -266,9 +311,7 @@ class Reap(unittest.TestCase):
         logged = self.logged()
         self.assertIn(f"session-host {sockets[0]} (started by test tests::behind_a_pipe)\n", logged)
         self.assertIn(f"session-host {sockets[1]}\n", logged)
-        out = subprocess.run(["pgrep", "-f", f"^{host} session-host"], capture_output=True,
-                             text=True)
-        self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
+        self.assertEqual(len(running(f"^{host} session-host")), 2, "a leftover was signalled")
 
     def test_a_program_started_apart_during_the_job_is_left_alone_and_said(self):
         # Started by hand from this worktree while a job ran, as a person's own Cellix or a peer
@@ -292,8 +335,8 @@ class Reap(unittest.TestCase):
         try:
             _, err = job.communicate(timeout=120)
             self.assertEqual(job.returncode, 0, err)
-            self.assertTrue(alive(apart.pid), "a program not the job's was ended")
-            self.assertIn(f"running, not ended, not this job's: pid {apart.pid}", self.logged())
+            self.assertTrue(alive(apart.pid), "a program not the job's was signalled")
+            self.assertIn(f"running, not this job's: pid {apart.pid}", self.logged())
         finally:
             apart.kill()
             apart.wait()
@@ -301,7 +344,7 @@ class Reap(unittest.TestCase):
     def test_one_the_job_started_apart_in_its_own_folder_is_the_jobs(self):
         # A host starts apart from what started it, in a session of its own (or as a launchd
         # job): only the run's own folder in its command says whose it is. The same host with
-        # its socket elsewhere isn't tied to the job, and is said but left.
+        # its socket elsewhere isn't tied to the job: it's said, and doesn't fail it.
         host = self.fake_host()
         own = os.path.join(self.repo, "own")
         os.makedirs(own, mode=0o700)
@@ -314,15 +357,12 @@ class Reap(unittest.TestCase):
         try:
             self.assertEqual(ran.returncode, 70, ran.stderr)
             logged = self.logged()
-            self.assertIn(f"session-host {mine}\n", logged)
-            self.assertIn("left running, ended", logged)
-            self.assertIn("running, not ended, not this job's", logged)
-            out = subprocess.run(["pgrep", "-f", f"^{host} session-host {mine}"],
-                                 capture_output=True, text=True)
-            self.assertEqual(out.stdout.strip(), "", "the job's own outlived the sweep")
-            out = subprocess.run(["pgrep", "-f", f"^{host} session-host {other}"],
-                                 capture_output=True, text=True)
-            self.assertNotEqual(out.stdout.strip(), "", "one not the job's was ended")
+            self.assertRegex(logged, rf"left running: pid \d+ [^\n]*: {host} session-host {mine}\n")
+            self.assertRegex(logged,
+                             rf"running, not this job's: pid \d+ [^\n]*: {host} session-host {other}\n")
+            self.assertIn("left 1 program(s)", ran.stderr)
+            self.assertEqual(len(running(f"^{host} session-host {mine}")), 1, "it was signalled")
+            self.assertEqual(len(running(f"^{host} session-host {other}")), 1, "it was signalled")
         finally:
             self.clean_up()
 
@@ -359,8 +399,8 @@ OWN = "/tmp/cxc.ABC"
 class Table:
     """A process table the reaper reads as it would the system's, with what happens between
     reads: `on[(read, pid, n)]` runs before the nth such read of pid, `on[("pids", n)]` before
-    the nth listing. A process that obeys
-    ends on TERM; one in `failing` can't be read."""
+    the nth listing. One in `failing` can't be read. A signal, should anything send one, is
+    only recorded."""
 
     def __init__(self, reap, procs):
         self.reap = reap
@@ -401,79 +441,106 @@ class Table:
 
     def kill(self, pid, sig):
         self.sent.append((pid, sig))
-        if pid not in self.procs:
-            raise ProcessLookupError
-        if self.procs[pid].get("obeys", True) or sig == signal.SIGKILL:
-            del self.procs[pid]
 
 
 def proc(ppid=1, pgid=10, start=(150, 0), exe=BUILT, **more):
     return {"ppid": ppid, "pgid": pgid, "start": start, "exe": exe, **more}
 
 
-class Proof(unittest.TestCase):
-    """A process is signalled only once proven the job's, at the moment it's signalled, and
-    only while it's still that process; what can't be told is said, not signalled (Codex's
-    reaper review). The job ran from 100 to 200, in group 10, its first process started at
-    100."""
+class Report(unittest.TestCase):
+    """What a job left is found and said, each with the command that ends it, and never
+    signalled, whatever is or isn't proven of it (claude-2, on Codex's reviews of 608d6aa6 and
+    c4ee578d: three rounds on proving whose a process is before signalling it). Left or
+    unsure fails the job; one nothing ties to the job is said and doesn't. The job ran from 100
+    to 200, in group 10, its first process started at 100."""
 
     def setUp(self):
         self.reap = load_reap()
         self.job = self.reap.Job(TOP, 100.0, 200.0, 10, (100, 0), [OWN], ME)
 
     def sweep(self, table, grace=0.3):
-        return {(what, pid): said for what, pid, _, said in
-                self.reap.sweep(table, self.job, grace, settle=0.3)}
+        never = AssertionError("the reaper sent a signal")
+        with mock.patch("os.kill", side_effect=never), \
+                mock.patch("os.killpg", side_effect=never):
+            lines = self.reap.sweep(table, self.job, grace)
+        self.assertEqual(table.sent, [], "the reaper sent a signal")
+        return {(line[0], line[1]): line for line in lines}
 
-    def test_a_leftover_in_the_jobs_group_is_ended(self):
-        table = Table(self.reap, {20: proc()})
+    def said(self, line):
+        return line[4]
+
+    def test_a_leftover_in_the_jobs_group_is_said_with_its_command_never_signalled(self):
+        lines = self.sweep(Table(self.reap, {20: proc(argv=[BUILT, "serve"])}))
+        what, pid, started, cwd, said, command = lines[("left", 20)]
+        self.assertEqual(command, "kill 20")
+        self.assertIn("serve", said)
+        self.assertEqual(started, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(150)))
+
+    def test_what_runs_under_a_leftover_is_one_line_and_in_its_command(self):
+        table = Table(self.reap, {20: proc(), 21: proc(ppid=20, start=(151, 0)),
+                                  22: proc(ppid=21, start=(152, 0), exe="/bin/sleep",
+                                           argv=["sleep", "9"])})
         lines = self.sweep(table)
-        self.assertEqual(table.sent, [(20, signal.SIGTERM)])
-        self.assertIn(("ended", 20), lines)
+        self.assertEqual(list(lines), [("left", 20)])
+        self.assertIn("sleep 9", self.said(lines[("left", 20)]))
+        self.assertEqual(lines[("left", 20)][5], "kill 20 21 22")
 
-    def test_a_group_whose_number_is_another_process_now_proves_nothing(self):
-        # The job's first process ended; its number went to another that leads a group of
-        # its own, and a program built here is in it.
+    def test_a_group_whose_number_is_another_process_now_is_unsure(self):
         table = Table(self.reap, {10: proc(pgid=10, start=(180, 0), exe="/bin/zsh"),
                                   20: proc(pgid=10, start=(190, 0))})
         lines = self.sweep(table)
-        self.assertEqual(table.sent, [])
-        self.assertIn("another process's now", lines[("unsure", 20)])
+        self.assertIn("another process's now", self.said(lines[("unsure", 20)]))
 
-    def test_one_that_joined_the_group_after_the_job_ended_isnt_proven_by_it(self):
-        table = Table(self.reap, {20: proc(start=(250, 0))})
+    def test_a_replacement_group_stays_unsure_when_its_leader_ends_between_looks(self):
+        # Codex's c4ee578d review, 1: the first look sees 10 is another's; its leader then ends
+        # and 20 is moved to launchd, so the second look can't tell. What the first saw stands.
+        table = Table(self.reap, {10: proc(pgid=10, start=(180, 0), exe="/bin/zsh"),
+                                  20: proc(pgid=10, start=(190, 0)),
+                                  30: proc(pgid=77, cwd=OWN)})
+
+        def leader_gone(t):
+            del t.procs[10]
+            t.procs[20]["ppid"] = 1
+        table.on[("pids", 2)] = leader_gone
         lines = self.sweep(table)
-        self.assertEqual(table.sent, [])
+        self.assertIn(("unsure", 20), lines)
+        self.assertIn(("left", 30), lines)
+
+    def test_one_that_joined_the_group_after_the_job_ended_is_unsure(self):
+        lines = self.sweep(Table(self.reap, {20: proc(start=(250, 0))}))
         self.assertIn(("unsure", 20), lines)
 
-    def test_a_number_taken_while_it_was_read_proves_nothing(self):
-        # Read as the job's, then its number is another's before it's read again.
+    def test_one_started_after_the_job_ended_in_its_folder_isnt_the_jobs(self):
+        # Codex's c4ee578d review, 3: the end bound held only for the group.
+        lines = self.sweep(Table(self.reap, {20: proc(pgid=77, start=(250, 0), cwd=OWN)}))
+        self.assertEqual(list(lines), [("unowned", 20)])
+
+    def test_a_number_taken_while_it_was_read_is_unsure(self):
         table = Table(self.reap, {20: proc()})
         table.on[("exe", 20, 1)] = lambda t: t.procs.update(
             {20: proc(pgid=77, start=(300, 0), exe="/usr/bin/other")})
-        lines = self.sweep(table)
-        self.assertEqual(table.sent, [])
-        self.assertIn("changed while it was read", lines[("unsure", 20)])
+        # One look: a later one would find the job's gone, and nothing to say.
+        lines = self.sweep(table, grace=0)
+        self.assertIn("changed while it was read", self.said(lines[("unsure", 20)]))
 
-    def test_the_child_of_a_parent_replaced_meanwhile_is_left_alone(self):
-        # A is the job's and outlives its time to end; just before the look that decides what's
-        # signalled, its number goes to B, which starts C, built here. Neither is signalled.
-        table = Table(self.reap, {20: proc(obeys=False)})
+    def test_the_child_of_a_parent_replaced_meanwhile_isnt_the_jobs(self):
+        table = Table(self.reap, {20: proc()})
 
         def replaced(t):
             t.procs[20] = proc(pgid=77, start=(300, 0), exe="/usr/bin/other")
             t.procs[21] = proc(ppid=20, pgid=77, start=(301, 0), exe=BUILT)
         table.on[("pids", 2)] = replaced
-        self.sweep(table)
-        self.assertEqual(table.sent, [])
+        lines = self.sweep(table)
+        self.assertNotIn(("left", 21), lines)
+        self.assertNotIn(("left", 20), lines)
 
-    def test_a_childs_parent_must_be_older_than_it(self):
-        # A child named by a parent that started after it is another's: the number was reused.
+    def test_a_child_is_the_jobs_through_its_parent_only_if_it_started_after_it(self):
+        # Codex's c4ee578d review, 3: one that started at the same moment proves nothing.
         table = Table(self.reap, {20: proc(start=(160, 0)),
-                                  21: proc(ppid=20, pgid=77, start=(155, 0), exe="/bin/sleep")})
-        table.procs[20]["obeys"] = True
-        self.sweep(table)
-        self.assertNotIn(21, [pid for pid, _ in table.sent])
+                                  21: proc(ppid=20, pgid=77, start=(160, 0))})
+        lines = self.sweep(table)
+        self.assertEqual(lines[("left", 20)][5], "kill 20")
+        self.assertIn(("unowned", 21), lines)
 
     def test_naming_the_runs_folder_takes_a_whole_path_component(self):
         table = Table(self.reap, {
@@ -484,79 +551,63 @@ class Proof(unittest.TestCase):
             24: proc(pgid=77, argv=[BUILT, "relative" + OWN]),
         })
         lines = self.sweep(table)
-        self.assertEqual(sorted(pid for pid, _ in table.sent), [22, 23])
+        self.assertEqual(sorted(pid for what, pid in lines if what == "left"), [22, 23])
         for pid in (20, 21, 24):
             self.assertIn(("unowned", pid), lines)
 
-    def test_only_a_private_folder_given_in_full_is_the_runs(self):
-        with tempfile.TemporaryDirectory() as d:
+    def test_only_a_private_folder_named_plainly_is_the_runs(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as d:
             private = os.path.join(d, "own")
             os.mkdir(private, 0o700)
+            inner = os.path.join(private, "inner")
+            os.mkdir(inner, 0o700)
             shared = os.path.join(d, "shared")
             os.mkdir(shared)
             os.chmod(shared, 0o755)
             link = os.path.join(d, "link")
             os.symlink(private, link)
+            to_inner = os.path.join(d, "to-inner")
+            os.symlink(inner, to_inner)
             me = os.getuid()
-            self.assertTrue(self.reap.private_folder(private, me))
+            # /tmp is /private/tmp here: both name it.
+            self.assertEqual(self.reap.private_folder(private, me),
+                             sorted({private, os.path.realpath(private)}))
             self.assertEqual(self.reap.private_folder(shared, me), [])
             self.assertEqual(self.reap.private_folder(link, me), [])
+            # Codex's c4ee578d review, 2: through a link and up, or a link with a slash after.
+            self.assertEqual(self.reap.private_folder(to_inner + "/..", me), [])
+            self.assertEqual(self.reap.private_folder(link + "/", me), [])
             self.assertEqual(self.reap.private_folder("own", me), [])
             self.assertEqual(self.reap.private_folder(private, me + 1), [])
 
-    def test_one_that_cant_be_read_is_said_and_never_signalled(self):
+    def test_one_that_cant_be_read_is_unsure(self):
         table = Table(self.reap, {20: proc(), 21: proc()})
         table.failing.add(21)
         lines = self.sweep(table)
-        self.assertEqual(table.sent, [(20, signal.SIGTERM)])
-        self.assertIn("couldn't be read", lines[("unsure", 21)])
+        self.assertIn(("left", 20), lines)
+        self.assertIn("couldn't be read", self.said(lines[("unsure", 21)]))
 
-    def test_a_read_that_fails_before_term_stops_the_signal(self):
-        table = Table(self.reap, {20: proc(obeys=False)})
-
-        def fails_after_the_look(t):
-            # Read once more in the look itself, then the check before TERM fails.
-            n = t.reads.get(("exe", 20), 0)
-            t.on[("exe", 20, n + 2)] = lambda t: t.failing.add(20)
-        table.on[("pids", 2)] = fails_after_the_look
-        lines = self.sweep(table)
-        self.assertEqual(table.sent, [])
+    def test_one_in_the_group_whose_program_wasnt_read_is_unsure(self):
+        # Codex's c4ee578d review, 4: read the same twice, its program not at all, and gone
+        # from what was said.
+        lines = self.sweep(Table(self.reap, {20: proc(exe=None)}))
         self.assertIn(("unsure", 20), lines)
 
-    def test_one_that_cant_be_read_after_term_isnt_killed_or_said_ended(self):
-        table = Table(self.reap, {20: proc(obeys=False)})
-        real_kill = table.kill
+    def test_a_child_that_outlives_its_parent_during_grace_is_still_said(self):
+        # Codex's c4ee578d review, 5: only the top was watched through grace.
+        table = Table(self.reap, {20: proc(), 21: proc(ppid=20, start=(151, 0))})
 
-        def kill(pid, sig):
-            real_kill(pid, sig)
-            table.failing.add(pid)
-        table.kill = kill
+        def parent_ends(t):
+            del t.procs[20]
+            t.procs[21]["ppid"] = 1
+        table.on[("info", 20, 3)] = parent_ends
         lines = self.sweep(table)
-        self.assertEqual(table.sent, [(20, signal.SIGTERM)])
-        self.assertIn(("unsure", 20), lines)
+        self.assertIn(("left", 21), lines)
 
-    def test_a_number_given_to_another_before_kill_is_not_signalled(self):
-        table = Table(self.reap, {20: proc(obeys=False)})
-        real_kill = table.kill
-
-        def kill(pid, sig):
-            real_kill(pid, sig)
-            table.procs[pid] = proc(pgid=77, start=(400, 0), exe="/bin/zsh")
-        table.kill = kill
-        lines = self.sweep(table)
-        self.assertEqual(table.sent, [(20, signal.SIGTERM)])
-        self.assertIn(("ended", 20), lines)
-
-    def test_each_process_is_signalled_once_and_listed_once(self):
-        # A host under a host: one line, each asked once.
-        table = Table(self.reap, {20: proc(), 21: proc(ppid=20, start=(151, 0)),
-                                  22: proc(ppid=21, start=(152, 0), exe="/bin/sleep",
-                                           argv=["sleep", "9"])})
-        lines = self.sweep(table)
-        self.assertEqual(sorted(table.sent), [(20, signal.SIGTERM), (21, signal.SIGTERM),
-                                              (22, signal.SIGTERM)])
-        self.assertEqual([k for k in lines if k[1] != 20], [])
-        self.assertIn("sleep 9", lines[("ended", 20)])
+    def test_one_that_ends_during_grace_isnt_said(self):
+        table = Table(self.reap, {20: proc()})
+        table.on[("info", 20, 3)] = lambda t: t.procs.pop(20)
+        self.assertEqual(self.sweep(table), {})
 
 
 if __name__ == "__main__":

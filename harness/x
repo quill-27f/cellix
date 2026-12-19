@@ -52,18 +52,18 @@ guard() { label=$1; shift; harness/guard.sh --label "$label" -- "$@"; }
 # what it leaves behind (workspaces it had open, programs still held by their hosts) would reach
 # the person's own Cellix: 25,000 such folders had built up by 0.11.0. Each run gets a folder
 # of its own under /tmp (a socket's path has to fit in about a hundred bytes), and when the run
-# ends, any host a test left running there is stopped and the folder removed.
+# ends, the folder is removed, and a host that still serves a socket there ends with it.
 own_cache() {
   cache=$(mktemp -d /tmp/cxc.XXXXXX) || exit 2
   export XDG_CACHE_HOME=$cache
   # Agent and browser sockets live in $TMPDIR/cellix-<uid>. A run's go under its own folder and
   # leave with it, not among the person's own (eighty stale ones had built up there).
   export TMPDIR=$cache
-  # The guard ends only what is a job's: what names this folder is this run's, as a host
-  # started apart from its test is (harness/reap.py).
+  # What names this folder is this run's, as a host started apart from its test is: the guard
+  # counts it against the job when it's left running (harness/reap.py).
   export CELLIX_GUARD_OWN=$cache
-  # No pkill here: what a job left is ended by the guard, only once it's proven the job's. A host
-  # whose socket goes with this folder ends by itself.
+  # No pkill here, and the guard signals nothing a job left: it lists each with the command that
+  # ends it. A host whose socket goes with this folder ends by itself.
   trap 'rm -rf "$cache"' EXIT
 }
 

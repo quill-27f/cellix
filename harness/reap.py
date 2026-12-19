@@ -1,4 +1,4 @@
-"""Ends what a guarded job left running (guard.sh).
+"""Finds what a guarded job left running, and says it (guard.sh). It never signals anything.
 
     python3 -I harness/reap.py sweep --top TOP --start S --end E --grace G
                                      [--group PGID] [--leader-start T] [--own FOLDER]
@@ -9,41 +9,41 @@ worktree at TOP (under target/ or desktop/target/), run from there or through a 
 as tests link it into their own folders. A test's server outlived its folder that way for
 hours, twenty-five at once, each looking at git in a folder that wasn't there.
 
-A process is signalled only once it's proven the job's, from what one read of it says, and only
-while it's still that process (Codex's reaper review):
+Each is said with its pid, when it started, the folder it ran in, what it ran, the test that
+started it where that can be read, and the command that ends it, for a person or agent to run
+deliberately. Nothing is signalled here: three rounds of Codex's reviews (of b0e8a9c5, 608d6aa6
+and c4ee578d) found ways to signal a process that wasn't the job's, as a process can be told
+apart from one given its number only up to the moment before a signal, never through it. A leak
+is a test's bug, fixed where it starts.
 
-- It started once the job had (T, the job's first process's start as `started` gave it to the
-  guard, or else S) and it's in the job's process group, PGID, the one the guard's child led.
-  That's proof only while the group is still the job's: no process has that number but the
-  job's first, as recorded, and, as a group's number can't be taken while anyone is in it, the
-  process started before the job ended (E). A process in a group taken by another since isn't
-  signalled, and is said as unsure.
-- Or its folder, or one of its arguments, is in FOLDER, the run's own (harness/x's), by whole
-  path components, as a host started apart, in a launchd job or session of its own, names its
-  socket there. Only a folder given in full that is this user's, and no one else's to read or
-  write, is one.
-- Or its parent is proven, was read the same before and after it, and started before it: a
-  parent replaced by another meanwhile proves nothing.
+Whose a process is decides only whether it fails the job:
 
-What runs under a proven program goes with it, each process once. Before TERM and again before
-KILL each is read again, by its start to the microsecond and its program, and a number another
-process has now isn't signalled. Anything that can't be told (a read that failed, a process
-that changed while it was read, a group taken since, one that outlived KILL) is never
-signalled, and is said as unsure, which fails the job, so a person looks. One built here that
-nothing ties to the job, as a program a person started by hand from the worktree or a peer
-job's, is said and left alone. macOS keeps other processes' environments to themselves, even a
-child's, so a mark set in the job's environment can't be read back.
+- `left`, the job's: it started once the job had (T, the job's first process's start as
+  `started` gave it to the guard, or else S) and before it ended (E), and it's in the job's
+  process group, PGID, while that group is still the job's (no process has that number but the
+  job's first, as recorded), or its folder or one of its arguments is in FOLDER, the run's own
+  (harness/x's), by whole path components, as a host started apart names its socket there. Or
+  it's under one of those, through a parent read the same before and after it and started
+  before it.
+- `unsure`, which may be the job's and can't be told: in the job's group with that number now
+  another's, or joined after the job ended; a read that failed, or a process that changed while
+  it was read; one in the job's group or under the job's whose program couldn't be read. What a
+  look found unsure stays so while the same process runs, though a later look can't tell.
+- `unowned`: built here and started during the job, but nothing ties it to the job, as a program
+  a person started by hand from the worktree. Said, and doesn't fail the job.
 
-Each proven program is given G seconds to end by itself first, as a server whose folder was
-removed does.
+What's running is looked at again until it has all ended, or for G seconds, as a server whose
+folder was removed ends by itself; what the last look finds is said. macOS keeps other
+processes' environments to themselves, even a child's, so a mark set in the job's environment
+can't be read back.
 
-Prints a line for each: `ended`, `unsure` or `unowned`, its pid, the folder it ran in and what
-it ran. Exits 3 if processes couldn't be listed: what's running is unknown, not nothing.
+Prints a line for each: `left`, `unsure` or `unowned`, its pid, when it started, its folder, the
+command that ends it (and what runs under it) and what it ran. Exits 3 if processes couldn't be
+listed: what's running is unknown, not nothing.
 """
 import argparse
 import json
 import os
-import signal
 import stat
 import struct
 import sys
@@ -96,7 +96,7 @@ class MacOS:
         self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 
     def _failed(self, pid, what):
-        # Gone, or another user's (nothing of theirs is the job's or could be signalled), is
+        # Gone, or another user's (nothing of theirs is the job's), is
         # None; anything else can't be told.
         errno = self.c.get_errno()
         if errno in (self.ESRCH, self.EPERM):
@@ -163,15 +163,13 @@ class MacOS:
         rest = raw[4:].partition(b"\0")[2].lstrip(b"\0")
         return [os.fsdecode(a) for a in rest.split(b"\0")[:argc]]
 
-    def kill(self, pid, sig):
-        os.kill(pid, sig)
-
 
 class Snapshot(NamedTuple):
     procs: dict      # pid -> Proc, read the same twice, its details between
     details: dict    # pid -> Details, for this user's processes started during the job
     unsure: dict     # pid -> why it couldn't be told
     changed: dict    # pid -> Proc first read, for a number another process took meanwhile
+    undetailed: set  # this user's, started during the job, read the same twice, details unread
 
 
 def snapshot(system, me, since):
@@ -200,6 +198,8 @@ def snapshot(system, me, since):
             continue
         if argv is not None:
             details[pid] = Details(exe, cwd, argv)
+        else:
+            details[pid] = None
     procs, changed = {}, {}
     for pid, proc in first.items():
         try:
@@ -211,14 +211,19 @@ def snapshot(system, me, since):
             procs[pid] = proc
         elif again is not None:
             changed[pid] = proc
-    return Snapshot(procs, {p: d for p, d in details.items() if p in procs}, unsure, changed)
+    # Read the same twice with its details unread between: there, and of no program known
+    # (Codex's c4ee578d review, 4).
+    undetailed = {p for p, d in details.items() if d is None and p in procs}
+    return Snapshot(procs, {p: d for p, d in details.items() if p in procs and d is not None},
+                    unsure, changed, undetailed)
 
 
 def private_folder(own, me):
     """The run's own folder as a path may name it, as given and resolved (/tmp is /private/tmp
-    on macOS), if it's given in full and is this user's, no one else's to read or write: one
-    shared, relative or someone else's owns nothing."""
-    if not own or not os.path.isabs(own):
+    on macOS), if it's given in full and plainly, and is this user's, no one else's to read or
+    write: one shared, relative or someone else's owns nothing, and nor does one named through
+    a link and back up, or a link with a slash after it (Codex's c4ee578d review, 2)."""
+    if not own or not os.path.isabs(own) or os.path.normpath(own) != own:
         return []
     try:
         st = os.lstat(own)
@@ -255,7 +260,7 @@ class Job(NamedTuple):
 
 class Verdict(NamedTuple):
     tops: dict       # pid -> its tree, itself first: built here, proven the job's
-    unsure: dict     # pid -> why it may be the job's but can't be told: never signalled
+    unsure: dict     # pid -> why it may be the job's but can't be told
     unowned: list    # pids built here, started during the job, that nothing ties to it
 
 
@@ -286,7 +291,9 @@ def judge(snap, job):
                 continue
             unsure[pid] = why_not or "it joined the job's group after the job ended"
         d = details.get(pid)
-        if d is not None and (within(d.cwd, job.own) or any(within(a, job.own) for a in d.argv)):
+        # As the group's, only what started before the job ended (Codex's c4ee578d review, 3).
+        if d is not None and started(p) <= job.end \
+                and (within(d.cwd, job.own) or any(within(a, job.own) for a in d.argv)):
             proven.add(pid)
     children = {}
     for pid in during:
@@ -295,7 +302,7 @@ def judge(snap, job):
     while queue:
         parent = queue.pop()
         for child in children.get(parent, []):
-            if child not in proven and procs[child].start >= procs[parent].start:
+            if child not in proven and procs[child].start > procs[parent].start:
                 proven.add(child)
                 queue.append(child)
     unsure = {pid: why for pid, why in unsure.items() if pid not in proven and candidate(pid)}
@@ -306,6 +313,10 @@ def judge(snap, job):
         if was.uid == job.me and started(was) >= job.start \
                 and ((group is not None and was.pgid == group) or was.ppid in proven):
             unsure.setdefault(pid, "it changed while it was read")
+    for pid in snap.undetailed:
+        p = procs[pid]
+        if pid in proven or (group is not None and p.pgid == group) or p.ppid in proven:
+            unsure.setdefault(pid, "its program couldn't be read")
 
     def under_a_candidate(pid):
         parent, seen = procs[pid].ppid, set()
@@ -329,61 +340,6 @@ def judge(snap, job):
     unowned = sorted(pid for pid in during
                      if candidate(pid) and pid not in proven and pid not in unsure)
     return Verdict(tops, unsure, unowned)
-
-
-def check(system, pid, proc, exe):
-    """Whether pid is still the process read: `same`, `gone` (it ended, whatever has its
-    number now), or `unsure`."""
-    try:
-        now = system.info(pid)
-        if now is None or now.start != proc.start:
-            return "gone"
-        path = system.exe(pid)
-        again = system.info(pid)
-    except Unsure:
-        return "unsure"
-    if again is None or again.start != proc.start:
-        return "gone"
-    return "same" if path == exe else "unsure"
-
-
-def end(system, found, wait=2.0):
-    """Asks each of `found`, pid -> (Proc, exe), to end, then makes those that haven't,
-    signalling each only while a read just before says it's still that process. Returns pid ->
-    `gone` (seen to end) or `unsure` (not signalled, or outlived KILL)."""
-    outcome = {}
-
-    def signal_if_same(pid, sig):
-        state = check(system, pid, *found[pid])
-        if state == "same":
-            try:
-                system.kill(pid, sig)
-                return True
-            except ProcessLookupError:
-                state = "gone"
-            except OSError:
-                state = "unsure"
-        outcome[pid] = state
-        return False
-
-    def settle(pids):
-        until = time.time() + wait
-        running = list(pids)
-        while running:
-            for pid in list(running):
-                state = check(system, pid, *found[pid])
-                if state != "same":
-                    outcome[pid] = state
-                    running.remove(pid)
-            if not running or time.time() >= until:
-                break
-            time.sleep(0.1)
-        return running
-
-    left = settle([pid for pid in found if signal_if_same(pid, signal.SIGTERM)])
-    for pid in settle([pid for pid in left if signal_if_same(pid, signal.SIGKILL)]):
-        outcome[pid] = "unsure"
-    return outcome
 
 
 MOST = 512
@@ -472,69 +428,71 @@ def one_line(text):
     return "".join(" " if c < " " or c == "\x7f" else c for c in text)
 
 
-def sweep(system, job, grace, settle=2.0):
-    """What the job left: (what, pid, folder, said) for each, ended only where it's proven the
-    job's."""
-    first_snap = snapshot(system, job.me, job.start)
-    first = judge(first_snap, job)
-    snap, verdict = first_snap, first
-    if first.tops:
-        # Time to end by themselves; then what's signalled is proven from what runs then.
-        until = time.time() + grace
-        tops = {pid: first_snap.procs[pid] for pid in first.tops}
-        while tops and time.time() < until:
-            time.sleep(0.25)
-            tops = {pid: p for pid, p in tops.items()
-                    if check(system, pid, p, first_snap.details[pid].exe) != "gone"}
-        if tops:
-            snap = snapshot(system, job.me, job.start)
-            verdict = judge(snap, job)
-        else:
-            verdict = Verdict({}, first.unsure, first.unowned)
+# How often what's running is looked at again while it has time to end by itself.
+POLL = 0.25
+
+
+def when(start):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start[0])) if start else "?"
+
+
+def sweep(system, job, grace):
+    """What the job left, as (what, pid, started, folder, said, command) for each: looked at
+    until it has ended or for `grace` seconds, and never signalled."""
+    until = time.time() + grace
+    doubts, seen = {}, {}  # (pid, start) -> why; pid -> what a look read of it
+    while True:
+        snap = snapshot(system, job.me, job.start)
+        verdict = judge(snap, job)
+        seen.update(snap.details)
+        for pid, why in verdict.unsure.items():
+            was = snap.procs.get(pid) or snap.changed.get(pid)
+            doubts.setdefault((pid, was.start if was else None), why)
+        if not (verdict.tops or verdict.unsure) or time.time() >= until:
+            break
+        time.sleep(POLL)
+    # What an earlier look couldn't tell stays so while the same process runs: the group's
+    # leader ending since doesn't make it the job's (Codex's c4ee578d review, 1).
+    unsure = dict(verdict.unsure)
+    for (pid, start), why in doubts.items():
+        if start is not None and pid in snap.procs and snap.procs[pid].start == start:
+            unsure.setdefault(pid, why)
+    tops = {pid: tree for pid, tree in verdict.tops.items() if pid not in unsure}
 
     def said_of(pid):
-        for s in (snap, first_snap):
-            if pid in s.details:
-                d = s.details[pid]
-                return d.cwd or "?", " ".join(d.argv) or d.exe
-        return "?", "?"
+        d = snap.details.get(pid) or seen.get(pid)
+        if d is None:
+            return "?", "?"
+        return d.cwd or "?", " ".join(d.argv) or d.exe
 
-    lines, seen = [], set()
-    if verdict.tops:
-        found = {pid: (snap.procs[pid], snap.details[pid].exe if pid in snap.details else None)
-                 for tree in verdict.tops.values() for pid in tree}
-        # One whose program wasn't read is checked by that read alone, and isn't signalled.
-        outcome = end(system, {p: f for p, f in found.items() if f[1] is not None}, settle)
-        for pid, f in found.items():
-            if f[1] is None:
-                outcome[pid] = "unsure"
-        for top, tree in verdict.tops.items():
-            cwd, said = said_of(top)
-            try:
-                running = held(snap.details[top].argv)
-            except Exception as e:  # what it held is only words in the log
-                running = f"what it held couldn't be read: {e!r}"
-            if running:
-                said += f" ({running})"
-            if len(tree) > 1:
-                said += " (running: " + "; ".join(said_of(p)[1] for p in tree[1:]) + ")"
-            unseen = [str(p) for p in tree if outcome.get(p) != "gone"]
-            if unseen:
-                said += f" (not seen to end: {' '.join(unseen)})"
-            lines.append(("unsure" if unseen else "ended", top, cwd, said))
-            seen.update(tree)
-    for v in (verdict, first):
-        for pid, why in v.unsure.items():
-            if pid not in seen:
-                seen.add(pid)
-                cwd, said = said_of(pid)
-                lines.append(("unsure", pid, cwd, f"{said} (not ended: {why})"))
-    for v in (verdict, first):
-        for pid in v.unowned:
-            if pid not in seen:
-                seen.add(pid)
-                cwd, said = said_of(pid)
-                lines.append(("unowned", pid, cwd, said))
+    def started_of(pid):
+        p = snap.procs.get(pid) or snap.changed.get(pid)
+        return when(p.start if p else None)
+
+    lines, listed = [], set()
+    for top, tree in tops.items():
+        cwd, said = said_of(top)
+        try:
+            running = held(snap.details[top].argv)
+        except Exception as e:  # what it held is only words in the log
+            running = f"what it held couldn't be read: {e!r}"
+        if running:
+            said += f" ({running})"
+        if len(tree) > 1:
+            said += " (running: " + "; ".join(said_of(p)[1] for p in tree[1:]) + ")"
+        lines.append(("left", top, started_of(top), cwd, said,
+                      "kill " + " ".join(str(p) for p in tree)))
+        listed.update(tree)
+    for pid, why in sorted(unsure.items()):
+        if pid not in listed:
+            listed.add(pid)
+            cwd, said = said_of(pid)
+            lines.append(("unsure", pid, started_of(pid), cwd, f"{said} ({why})", f"kill {pid}"))
+    for pid in verdict.unowned:
+        if pid not in listed:
+            listed.add(pid)
+            cwd, said = said_of(pid)
+            lines.append(("unowned", pid, started_of(pid), cwd, said, f"kill {pid}"))
     return lines
 
 
@@ -566,8 +524,8 @@ def main():
     me = os.getuid()
     job = Job(args.top, leader[0] + leader[1] / 1e6 if leader else args.start, args.end,
               int(args.group) if args.group else None, leader, private_folder(args.own, me), me)
-    for what, pid, cwd, said in sweep(MacOS(), job, args.grace):
-        print(f"{what}\t{pid}\t{one_line(cwd)}\t{one_line(said)}")
+    for what, pid, started_at, cwd, said, command in sweep(MacOS(), job, args.grace):
+        print(f"{what}\t{pid}\t{started_at}\t{one_line(cwd)}\t{command}\t{one_line(said)}")
 
 
 if __name__ == "__main__":

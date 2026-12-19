@@ -27,6 +27,7 @@ Isolation (claude-1's conditions, 17 December 2026):
 """
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -98,6 +99,40 @@ def check_record(name, record):
         raise ValueError(f"its fields are of {condition}-{task}-{repeat}")
 
 
+def amount(cost):
+    """A record's cost_usd as dollars, or ValueError saying why it isn't an amount: a JSON
+    integer of hundreds of digits is an int and not negative, and overflowed when added to the
+    total or put in the table (Codex's reaper review, 7)."""
+    if type(cost) in (int, float):
+        try:
+            dollars = float(cost)
+        except OverflowError:
+            dollars = None
+        if dollars is not None and math.isfinite(dollars) and dollars >= 0:
+            return dollars
+    said = repr(cost)
+    if len(said) > 40:
+        said = f"{said[:20]}…, {len(said)} characters"
+    raise ValueError(f"its cost_usd is {said}, not an amount")
+
+
+def rescore_turns(record):
+    """A rescored record's turns as score takes them, or ValueError saying which is malformed,
+    before score replaces the run's check folder: a lead's words that were null or a list
+    stopped rescoring after it had (Codex's reaper review, 6)."""
+    turns = record["turns"]
+    if not isinstance(turns, list):
+        raise ValueError(f"its turns are a JSON {type(turns).__name__}, not a list")
+    for i, t in enumerate(turns, 1):
+        if not isinstance(t, dict):
+            raise ValueError(f"turn {i} is a JSON {type(t).__name__}, not a turn")
+        for key in ("agent", "said"):
+            if not isinstance(t.get(key), str):
+                said = repr(t.get(key))
+                raise ValueError(f"turn {i}'s {key} is {said[:40]}, not words")
+    return [{"name": t["agent"], "result": {"result": t["said"]}} for t in turns]
+
+
 def run_dir(condition, task, repeat, model):
     # Where a run's project is, made and rescored alike: another model's beside Sonnet's with
     # its name on (rescoring read Sonnet's for every model; Codex's review of batch 3, 11).
@@ -118,15 +153,20 @@ def spending():
     what those spent is unknown, so it's never taken for nothing."""
     total, unread = 0.0, []
     results = os.path.join(HERE, "results")
-    for folder, _, names in os.walk(results):
+
+    def unlisted(e):
+        # os.walk passes over a folder it can't list unless told: what's in it is unknown
+        # (Codex's reaper review, 7).
+        where = os.path.relpath(e.filename, results) if e.filename else "results"
+        unread.append(f"{where}: not counted, unreadable, {e.strerror or e}")
+
+    for folder, _, names in os.walk(results, onerror=unlisted):
         for name in sorted(names):
             if not name.endswith(".json"):
                 continue
             path = os.path.join(folder, name)
             try:
-                cost = read_record(path).get("cost_usd")
-                if type(cost) not in (int, float) or not cost >= 0:
-                    raise ValueError(f"its cost_usd is {cost!r}, not an amount")
+                cost = amount(read_record(path).get("cost_usd"))
             except ValueError as e:
                 unread.append(f"{os.path.relpath(path, results)}: not counted, {e}")
                 continue
@@ -460,6 +500,7 @@ def summary():
     print("condition task    # done  tests  reported  cost $  tokens out  cache read   wall s  agents  sends")
     for r in sorted(rows, key=lambda r: (r["task"], r["condition"], r["repeat"])):
         try:
+            amount(r["cost_usd"])
             sends = sum(1 for c in r["cellix_calls"]
                         if c["args"][:2] in (["agent", "send"], ["agent", "run"]))
             row = (f"{r['condition']:9} {r['task']:7} {r['repeat']} "
@@ -473,12 +514,17 @@ def summary():
             continue
         print(row)
     aside = os.path.join(folder, "superseded")
-    if os.path.isdir(aside):
-        for name in sorted(os.listdir(aside)):
+    try:
+        aside_names = sorted(os.listdir(aside)) if os.path.isdir(aside) else []
+    except OSError as e:
+        print(f"superseded: left out, unreadable, {e.strerror or e}", file=sys.stderr)
+        aside_names = []
+    if aside_names:
+        for name in aside_names:
             if name.endswith(".json"):
                 try:
                     r = read_record(os.path.join(aside, name))
-                    cost = f"${r['cost_usd']:.2f}"
+                    cost = f"${amount(r['cost_usd']):.2f}"
                 except ValueError as e:
                     print(f"superseded/{name}: left out, {e}", file=sys.stderr)
                     continue
@@ -509,8 +555,7 @@ def main():
                 check_record(name, record)
                 run = run_dir(record["condition"], record["task"], record["repeat"],
                               record.get("model", "sonnet"))
-                turns = [{"name": t["agent"], "result": {"result": t["said"]}}
-                         for t in record["turns"]]
+                turns = rescore_turns(record)
             except ValueError as e:
                 print(f"{name}: not rescored, {e}", file=sys.stderr)
                 continue

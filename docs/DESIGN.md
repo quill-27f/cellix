@@ -3033,8 +3033,12 @@ one a test leaves running is named in the guard's log (`harness/reap.py`); it ch
 else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
 test's own, beside its project and gone when the test's thread ends (removed until it's gone,
 as what the test started may still be writing in it), unless the test chose a
-cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
-where in the test's own its socket's folder goes with the test and it ends, as any host does.
+cache: in the run's shared cache, a host a test left outlived the test, where in the test's own
+its socket's folder goes with the test and it ends, as any host does. The guard ends nothing a
+job left: it lists each, with the command that ends it, and fails the job (exit 70), since a
+process can be told apart from another given its number only up to the moment before a signal,
+and three rounds of review found ways a guard that signalled leftovers ended one not the job's.
+A leak is the test's bug, fixed where it starts.
 That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
 that ran on all the same is still named once the folder has gone; the reaper reads only the
 `.test` beside the socket and the one beside the test's cache folder, each only if it's a plain

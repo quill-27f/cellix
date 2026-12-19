@@ -14,18 +14,22 @@
 # for its timeout leaves what each of its processes was doing, and a 3 s sample of each test
 # binary, in timeouts/ beside guard.log, so a hang can be told from a slow machine.
 #
-# Once the job ends, what it left running is ended and logged (harness/reap.py): programs built
-# in this worktree, started after the job began, still running a few seconds
-# (CELLIX_GUARD_REAP_GRACE, 10) after it, and proven the job's: in its process group while the
-# group is still the job's, naming the run's own folder (CELLIX_GUARD_OWN, which harness/x
-# sets), or under one of those. Each is checked to be the same process before it's signalled.
-# One that isn't the job's is logged and left alone; one that can't be told is logged, left
-# and fails the job. Not while another job runs in this worktree, as what runs from here may
-# be that job's.
+# Once the job ends, what it left running is found and logged, never signalled
+# (harness/reap.py): programs built in this worktree, started after the job began and still
+# running a few seconds (CELLIX_GUARD_REAP_GRACE, 10) after it. Each line has its pid, when it
+# started, its folder, what it ran, the test that started it where that's known, and the command
+# that ends it, for a person or agent to run deliberately: a process can be told apart from one
+# given its number since only up to the moment before a signal, and three rounds of reviews found
+# ways a guard that signalled leftovers could end one not the job's. One tied to the job (in its
+# process group while that is still the job's, naming the run's own folder, CELLIX_GUARD_OWN,
+# which harness/x sets, or under one of those) or that can't be told fails the job; one built
+# here that nothing ties to it, as a program a person started by hand, is logged and doesn't.
+# Not while another job runs in this worktree, as what runs from here may be that job's. The
+# job itself is still stopped for its timeout or budget, below.
 #
 # Exit codes: the command's own, or
-#   70  it passed but left programs built here running, ended or not to be told: each is in
-#       guard.log
+#   70  it passed but left programs built here running, or may have: each is in guard.log with
+#       the command that ends it
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
 #   137 killed: over the memory or GPU budget, or the system ran out of memory
@@ -293,8 +297,8 @@ stop_tree() {
   signal_tree -KILL
 }
 
-# Ends what the job left running and logs each one. Prints how many it ended, or "failed"
-# when the reaper couldn't look.
+# Finds what the job left running and logs each, with the command that ends it; signals
+# nothing. Prints how many count against the job, or "failed" when the reaper couldn't look.
 reap() {
   [ "${CELLIX_GUARD_REAP:-1}" = 1 ] || { echo 0; return; }
   for other in "$state"/lock "$state"/lock.*; do
@@ -306,9 +310,9 @@ reap() {
       return
     fi
   done
-  # Only the job's: its process group, or what names the run's own folder (harness/x's), as a
+  # Whose each is: its process group, or what names the run's own folder (harness/x's), as a
   # host started apart does.
-  ended=$(python3 -I "$(dirname "$0")/reap.py" sweep --top "$top" --start "$job_start" \
+  found=$(python3 -I "$(dirname "$0")/reap.py" sweep --top "$top" --start "$job_start" \
     --end "${job_end:-$(date +%s)}" --grace "${CELLIX_GUARD_REAP_GRACE:-10}" --group "$job_group" \
     --leader-start "$job_leader_start" --own "${CELLIX_GUARD_OWN:-}")
   reaped=$?
@@ -320,19 +324,20 @@ reap() {
     echo failed
     return
   fi
-  [ -n "$ended" ] || { echo 0; return; }
-  printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r what pid cwd command; do
+  [ -n "$found" ] || { echo 0; return; }
+  printf '%s\n' "$found" | while IFS="$(printf '\t')" read -r what pid began cwd end command; do
     case $what in
-      ended) said="left running, ended" ;;
-      unsure) said="left running, not ended: whose it is, or that it ended, couldn't be told" ;;
-      *) said="running, not ended, not this job's" ;;
+      left) said="left running" ;;
+      unsure) said="left running, or may be: whose it is couldn't be told" ;;
+      *) said="running, not this job's" ;;
     esac
-    printf '%s\t%s\t%s\t%s: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
-      "$(pwd -P | sed 's|.*/||')" "$said" "$pid" "$cwd" "$command" >> "$log"
-    echo "guard: $said: pid $pid in $cwd: $command" >&2
+    line="$said: pid $pid started $began in $cwd (end it with: $end): $command"
+    printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$line" >> "$log"
+    echo "guard: $line" >&2
   done
-  # What the job left counts, ended or not; what wasn't its doesn't.
-  printf '%s\n' "$ended" | grep -c -v '^unowned' | tr -d ' '
+  # What the job left counts, or may have; what nothing ties to it doesn't.
+  printf '%s\n' "$found" | grep -c -v '^unowned' | tr -d ' '
 }
 
 peak=0
@@ -452,13 +457,13 @@ else
 fi
 left=$(reap)
 if [ "$left" = failed ]; then
-  # Not a count: nothing was ended, and what's running is unknown.
+  # Not a count: what's running is unknown.
   if [ "$code" = 0 ]; then
     echo "guard: the job passed, but what it left running couldn't be looked for: failing it" >&2
     code=70
   fi
 elif [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
-  echo "guard: the job passed but left $left program(s) built here running, listed in $log: a test that leaves one running is a bug" >&2
+  echo "guard: the job passed but left $left program(s) built here running, listed in $log with the command that ends each; nothing was signalled: a test that leaves one running is a bug, fixed where it starts" >&2
   code=70
 fi
 exit "$code"
