@@ -101,12 +101,16 @@ impl Both {
 
     /// The same pointer action on row `r` of both trees, four columns in.
     fn mouse(&mut self, kind: MouseKind, r: u16) {
+        self.mouse_with(kind, r, Mods::default());
+    }
+
+    fn mouse_with(&mut self, kind: MouseKind, r: u16, mods: Mods) {
         let input = |area: Rect| Input::Mouse {
             kind,
             steps: 1,
             x: f32::from(area.x + 4) + 0.5,
             y: f32::from(area.y + r) + 0.5,
-            mods: Mods::default(),
+            mods,
         };
         self.frame
             .send(&mut self.frame_core, input(self.frame_area));
@@ -120,9 +124,13 @@ impl Both {
     }
 
     fn press(&mut self, name: &str) {
+        self.press_with(name, Mods::default());
+    }
+
+    fn press_with(&mut self, name: &str, mods: Mods) {
         let r = self.row_of(name);
-        self.mouse(MouseKind::Left, r);
-        self.mouse(MouseKind::Up, r);
+        self.mouse_with(MouseKind::Left, r, mods);
+        self.mouse_with(MouseKind::Up, r, mods);
     }
 
     /// Asserts both trees show the same rows and regions, and both workspaces have the same
@@ -180,8 +188,9 @@ impl Both {
 
 /// The workspace's folders and files: both windows show the same header and rows, with the
 /// same regions; pressing a folder opens it with what it holds under it, pointing at a row
-/// lights it, and pressing a file in it opens that file in front, the same on both; the
-/// state route draws no grid on the server.
+/// lights it, pressing a file in it opens that file in front, and Ctrl and Shift choose rows
+/// together without opening any, the same on both; the state route draws no grid on the
+/// server.
 #[test]
 fn the_explorer_tree_is_the_same_on_frames_and_on_state() {
     let mut both = Both::new();
@@ -200,4 +209,28 @@ fn the_explorer_tree_is_the_same_on_frames_and_on_state() {
     both.press("main.rs");
     both.same("opening a file");
     assert_eq!(both.state.label_of_active().as_deref(), Some("main.rs"));
+
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    both.press_with("notes.txt", ctrl);
+    both.same("choosing another row with Ctrl");
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    both.press_with("docs", shift);
+    both.same("choosing a range with Shift");
+    let chosen = |grid: &Grid, area: Rect| -> Vec<String> {
+        (rows_in(grid, area).into_iter())
+            .filter(|r| r.1 & cellix_render::region::SELECTED != 0)
+            .map(|r| r.0)
+            .collect()
+    };
+    assert_eq!(
+        chosen(&both.state.grid, both.state_area),
+        ["docs", "src", "lib.rs", "main.rs", "notes.txt"],
+        "from notes.txt, Ctrl's row, up to docs"
+    );
 }

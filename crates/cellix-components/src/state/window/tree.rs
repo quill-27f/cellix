@@ -46,8 +46,14 @@ pub struct Tree {
     watched: Vec<ObjectId>,
     /// The first row shown.
     pub top: usize,
-    /// The row chosen, by its path, so a change to the folders keeps it.
-    pub chosen: Option<String>,
+    /// The row in focus: the one a plain press chose, or the last one Ctrl or Shift pressed,
+    /// by its path, so a change to the folders keeps it.
+    pub focus: Option<String>,
+    /// The rows chosen together with Ctrl and Shift, as VS Code's tree has them, in the order
+    /// chosen. Empty while the selection is the focused row alone.
+    pub chosen: Vec<String>,
+    /// Where a Shift press's range starts: the row last pressed without Shift.
+    anchor: Option<String>,
     /// The rows' paths as last drawn, from `top`, for a press to find its row by.
     drawn: Vec<String>,
 }
@@ -150,8 +156,9 @@ impl Tree {
                 open: item.open,
                 ignored: item.ignored,
                 status: item.status,
-                chosen: self.chosen.as_deref() == Some(item.path.as_str()),
-                ringed: false,
+                chosen: self.is_chosen(&item.path),
+                // With rows chosen together, the focused one has a line round it.
+                ringed: !self.chosen.is_empty() && self.focus.as_ref() == Some(&item.path),
                 key: region::key(("explorer", &item.path)),
             })
             .collect();
@@ -163,13 +170,66 @@ impl Tree {
         }
     }
 
-    /// A press on the row `row` of the last draw: chooses it, and opens or closes a folder,
-    /// or says which file to open. Nothing where that row has gone since.
-    pub fn press(&mut self, replica: &Replica, row: usize) -> Option<Pressed> {
+    /// Whether the row at `path` is in the selection.
+    pub fn is_chosen(&self, path: &str) -> bool {
+        if self.chosen.is_empty() {
+            return self.focus.as_deref() == Some(path);
+        }
+        self.chosen.iter().any(|p| p == path)
+    }
+
+    /// What's selected, in the order chosen: the rows chosen together, or the focused row.
+    pub fn selection(&self) -> Vec<String> {
+        if self.chosen.is_empty() {
+            return self.focus.iter().cloned().collect();
+        }
+        self.chosen.clone()
+    }
+
+    /// A press on the row `row` of the last draw. A plain press chooses it alone, and opens or
+    /// closes a folder or says which file to open. As in VS Code, Ctrl puts the row in the
+    /// selection or takes it out, and Shift selects the rows from the last one pressed without
+    /// it; neither opens anything. Nothing where that row has gone since.
+    pub fn press(
+        &mut self,
+        replica: &Replica,
+        row: usize,
+        (ctrl, shift): (bool, bool),
+    ) -> Option<Pressed> {
         let path = self.drawn.get(row)?;
         let items = self.items(replica);
-        let item = items.iter().find(|i| &i.path == path)?;
-        self.chosen = Some(item.path.clone());
+        let at = items.iter().position(|i| &i.path == path)?;
+        let item = &items[at];
+        if ctrl {
+            if self.chosen.is_empty() {
+                self.chosen = self.selection();
+            }
+            match self.chosen.iter().position(|p| *p == item.path) {
+                Some(i) => {
+                    self.chosen.remove(i);
+                }
+                None => self.chosen.push(item.path.clone()),
+            }
+            // Ctrl on the last row chosen leaves nothing chosen, as in VS Code.
+            self.focus = (!self.chosen.is_empty()).then(|| item.path.clone());
+            self.anchor = Some(item.path.clone());
+            return None;
+        }
+        if shift {
+            let from = (self.anchor.as_ref().or(self.focus.as_ref()))
+                .and_then(|a| items.iter().position(|i| i.path == *a))
+                .unwrap_or(at);
+            if self.anchor.is_none() {
+                self.anchor = Some(items[from].path.clone());
+            }
+            let (start, end) = (from.min(at), from.max(at));
+            self.chosen = items[start..=end].iter().map(|i| i.path.clone()).collect();
+            self.focus = Some(item.path.clone());
+            return None;
+        }
+        self.focus = Some(item.path.clone());
+        self.chosen.clear();
+        self.anchor = Some(item.path.clone());
         if !item.dir {
             return Some(Pressed::File(item.path.clone()));
         }

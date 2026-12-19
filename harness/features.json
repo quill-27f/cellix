@@ -14499,5 +14499,12 @@
     "title": "A state window draws the Explorer's tree with the same component as a frame window: the same header, rows and regions, and pressing a folder, pointing at a row and pressing a file in it do the same on both, with no grid drawn on the server for the state window",
     "test": "the_explorer_tree_is_the_same_on_frames_and_on_state",
     "passes": true
+  },
+  {
+    "id": "state-tree-choose",
+    "milestone": 17,
+    "title": "In a state window's tree Ctrl and Shift choose rows together as a frame window's Explorer does, opening nothing: Ctrl puts a row in or out, Shift takes the rows from the last plain press, and Ctrl on the last row chosen leaves none",
+    "test": "ctrl_and_shift_choose_rows_in_the_tree_without_opening",
+    "passes": true
   }
 ]

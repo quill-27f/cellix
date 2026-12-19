@@ -536,10 +536,12 @@ impl Window {
                     Vec::new()
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
-                Some(Hit::Entry(row)) => match self.tree.press(replica, row) {
-                    Some(Pressed::File(path)) => self.open(replica, path),
-                    _ => Vec::new(),
-                },
+                Some(Hit::Entry(row)) => {
+                    match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
+                        Some(Pressed::File(path)) => self.open(replica, path),
+                        _ => Vec::new(),
+                    }
+                }
                 Some(Hit::Text { pane, line, column }) => {
                     self.focus = pane;
                     self.panes[pane].place((line, column), mods.shift);

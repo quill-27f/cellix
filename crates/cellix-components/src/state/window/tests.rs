@@ -760,3 +760,49 @@ fn a_refused_open_from_the_tree_says_why() {
     f.batch(serial, vec![Change::Shell(shell)]);
     assert_eq!(f.window.active(), Some(A));
 }
+
+/// Ctrl and Shift choose rows of the tree together and open nothing; Ctrl on the last row
+/// chosen leaves nothing chosen, and a plain press chooses its row alone again.
+#[test]
+fn ctrl_and_shift_choose_rows_in_the_tree_without_opening() {
+    let mut f = with_tree();
+    let press = |f: &mut Fixture, y: u16, ctrl: bool, shift: bool| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: 4.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl,
+                shift,
+                ..Mods::default()
+            },
+        });
+    };
+    let chosen = |f: &Fixture| -> Vec<String> {
+        (f.grid.regions().iter())
+            .filter(|r| r.kind == RegionKind::ListRow && r.state & region::SELECTED != 0)
+            .filter_map(|r| r.label.clone())
+            .collect()
+    };
+    f.sent.clear();
+    // a.txt, then b.txt with Ctrl: both chosen, neither opened.
+    press(&mut f, 2, true, false);
+    press(&mut f, 3, true, false);
+    assert_eq!(chosen(&f), ["a.txt", "b.txt"]);
+    assert_eq!(f.window.tree.selection(), ["a.txt", "b.txt"]);
+    // Ctrl on each again leaves nothing chosen.
+    press(&mut f, 3, true, false);
+    press(&mut f, 2, true, false);
+    assert!(chosen(&f).is_empty(), "{:?}", chosen(&f));
+    // Shift from src, the row last pressed without it, to b.txt.
+    press(&mut f, 1, false, false);
+    f.sent.clear();
+    press(&mut f, 3, false, true);
+    assert_eq!(chosen(&f), ["src", "a.txt", "b.txt"]);
+    assert!(f.acts().is_empty(), "nothing opened: {:?}", f.acts());
+    assert!(folder_watches(&f).is_empty(), "no folder opened");
+    // A plain press chooses one row again.
+    press(&mut f, 2, false, false);
+    assert_eq!(chosen(&f), ["a.txt"]);
+}

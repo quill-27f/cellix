@@ -5414,7 +5414,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `Folder`s. It watches the workspace's folder and each folder opened inside one still open,
   so closing a folder lets go of what's inside it. A press on a file sends `Open` to the
   shell and puts the file in front once the shell lists it, or at once where a tab already
-  has it. `state_explorer_tests` checks both routes side by side.
+  has it. Ctrl and Shift choose rows together as on frames, by path, and open nothing.
+  `state_explorer_tests` checks both routes side by side.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop next, and the tests' state client.
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
