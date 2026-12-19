@@ -55,8 +55,11 @@ impl Drop for StopWhatRuns {
                     && let Ok(pid) = std::fs::read_to_string(&path)
                     && let Ok(pid) = pid.trim().parse::<i32>()
                 {
-                    // SAFETY: the program a host of this test's own cache runs.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    // The program a host of this test's own cache runs. Desktop has libc only
+                    // on macOS, and these tests build on Linux too.
+                    let _ = Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .status();
                     held.push(path.with_extension("sock"));
                 }
             }

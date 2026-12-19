@@ -8,6 +8,64 @@ fn headless(ctx: &Context, input: RawInput, draw: impl FnMut(&mut Ui)) -> egui::
     output
 }
 
+/// Stops what a test's workspaces left running once dropped, the test done or failed, as the
+/// person does: `cellix server stop` on each folder, through `program` with `env`, then any
+/// session still held in `cache`, by the program its host names beside its socket. Cellix
+/// ends no session by itself, so what a test started would run on after it. The pointer tests
+/// have one of their own, for a workspace's single folder.
+#[cfg(unix)]
+pub(crate) struct StopWhatRuns {
+    pub(crate) program: PathBuf,
+    pub(crate) env: Vec<(&'static str, PathBuf)>,
+    pub(crate) folders: Vec<PathBuf>,
+    pub(crate) cache: PathBuf,
+}
+
+#[cfg(unix)]
+impl Drop for StopWhatRuns {
+    fn drop(&mut self) {
+        for folder in &self.folders {
+            let _ = std::process::Command::new(&self.program)
+                .args(["server", "stop"])
+                .arg(folder)
+                .arg("--yes")
+                .envs(self.env.iter().map(|(name, value)| (*name, value)))
+                .stdin(std::process::Stdio::null())
+                .output();
+        }
+        // A host keeps its program's pid beside its socket while it runs, and ends with it.
+        let mut held = Vec::new();
+        for folder in std::fs::read_dir(self.cache.join("cellix/sessions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for file in std::fs::read_dir(folder.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let path = file.path();
+                if path.extension().is_some_and(|e| e == "pid")
+                    && let Ok(pid) = std::fs::read_to_string(&path)
+                    && let Ok(pid) = pid.trim().parse::<i32>()
+                {
+                    // The program a host of this test's own cache runs. Desktop has libc only
+                    // on macOS, and these tests build on Linux too.
+                    let _ = std::process::Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .status();
+                    held.push(path.with_extension("sock"));
+                }
+            }
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while held.iter().any(|socket| socket.exists()) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
 pub(crate) fn frame(app: &mut Desktop, ctx: &Context, key: Option<(Modifiers, Key)>) -> String {
     let mut input = RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
@@ -1071,6 +1129,13 @@ export HOME="$base" XDG_CONFIG_HOME="$base/.config" XDG_CACHE_HOME="$base/.cache
 exec "$base/cellix" "$@"
 "#,
     );
+    // Both workspaces' servers, through the same isolated CLI.
+    let _stop = StopWhatRuns {
+        program: dir.join("isolated"),
+        env: Vec::new(),
+        folders: vec![project.clone(), dir.join("second")],
+        cache: dir.join(".cache"),
+    };
     let ctx = Context::default();
     let mut app = Desktop::load(dir.join("profiles.json"), &ctx).unwrap();
     let entry = Bookmark {

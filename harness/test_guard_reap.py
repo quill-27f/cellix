@@ -81,10 +81,20 @@ class Reap(unittest.TestCase):
         self.assertIn("leftover 120", self.logged())
 
     def test_what_runs_under_a_leftover_is_named_and_ended_with_it(self):
-        ran = self.guard(f"{self.program} 120 121")
+        # A child of this run's own, as pgrep looks machine-wide.
+        child = f"121.{os.getpid()}"
+        ran = self.guard(f"{self.program} 120 {child}")
         self.assertEqual(ran.returncode, 70, ran.stderr)
-        self.assertIn("(running: sleep 121)", self.logged())
-        out = subprocess.run(["pgrep", "-f", "^sleep 121$"], capture_output=True, text=True)
+        self.assertIn(f"(running: sleep {child})", self.logged())
+        # The reaper's last signal is a kill it doesn't wait on, which a loaded machine takes a
+        # moment over: two verifies at once each found the child still listed just after.
+        until = time.time() + 10
+        while True:
+            out = subprocess.run(["pgrep", "-f", f"^sleep {child}$"], capture_output=True,
+                                 text=True)
+            if not out.stdout.strip() or time.time() > until:
+                break
+            time.sleep(0.1)
         self.assertEqual(out.stdout.strip(), "", "the child outlived its parent")
 
     def test_one_run_through_a_link_elsewhere_is_found(self):
