@@ -152,6 +152,8 @@ pub struct Page {
     sample: bool,
     #[cfg(feature = "visual")]
     error_sample: bool,
+    #[cfg(feature = "visual")]
+    emulating_sample: bool,
     preview: Option<egui::TextureHandle>,
     composing: bool,
     more: bool,
@@ -296,6 +298,7 @@ impl Browser {
             self.extensions.sample(scene.contains("review"));
         }
         self.error_sample = scene == "browser-error";
+        self.emulating_sample = scene.starts_with("browser-emulating");
         if self.error_sample {
             self.address = "http://127.0.0.1:1/".into();
             self.driver = None;
@@ -482,6 +485,9 @@ impl Browser {
                 web.act("go", &self.address);
             } else {
                 web.load_sample();
+            }
+            if self.emulating_sample {
+                web.emulate_sample();
             }
             if self.tools {
                 web.act("tools", "1");

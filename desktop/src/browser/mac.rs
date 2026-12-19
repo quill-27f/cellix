@@ -236,6 +236,14 @@ impl Web {
             cellix_page_act(self.0, op.as_ptr(), arg.as_ptr());
         }
     }
+    /// A phone-sized dark tab, for the scenes that picture the marker.
+    #[cfg(feature = "visual")]
+    pub fn emulate_sample(&self) {
+        if let Ok(mut e) = self.2.lock() {
+            e.viewport = Some((390, 844, 300, true, true));
+            e.scheme = Some(true);
+        }
+    }
     #[cfg(feature = "visual")]
     pub fn load_sample(&self) {
         // SAFETY: this is called from the main-thread draw callback.

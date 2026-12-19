@@ -914,19 +914,29 @@ pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str) -> bool {
     let width = 64.;
     let button = strip(bar, bar.width() - width - 6., width);
     let cleared = press(ui, button, "Clear emulation", false);
+    if ui.rect_contains_pointer(button) {
+        ui.painter().rect_filled(
+            button.shrink2(vec2(0., 3.)),
+            4.,
+            colour(ui, 0x33373d, 0xe3e7ef),
+        );
+    }
+    // Ends where "Take over" does on the bar above.
     ui.painter().text(
-        button.center(),
-        Align2::CENTER_CENTER,
+        pos2(bar.right() - 17., button.center().y),
+        Align2::RIGHT_CENTER,
         "Clear",
         FontId::proportional(13.),
-        text(ui),
+        accent(ui),
     );
-    label(
-        ui,
-        strip(bar, 16., bar.width() - width - 34.),
-        &format!("Emulating {summary}"),
-        text(ui),
-    );
+    // A small phone outline where the bar above has its star, and the words start where its do.
+    let phone = Rect::from_center_size(bar.left_center() + vec2(16., 0.), vec2(7., 11.));
+    ui.painter()
+        .rect_stroke(phone, 1.5, Stroke::new(1.2, dim(ui)), StrokeKind::Inside);
+    let mut space = strip(bar, 30., bar.width() - width - 58.);
+    space.min.x += label(ui, space, "Emulating", dim(ui)) + 5.;
+    label(ui, space, summary, text(ui));
+    rule(ui, bar, line(ui));
     cleared
 }
 
@@ -1119,7 +1129,8 @@ mod emulation_tests {
         };
         let (cleared, words) = frame(vec![]);
         assert!(!cleared);
-        assert!(words.contains("Emulating 390×844 · dark"), "{words}");
+        assert!(words.contains("Emulating"), "{words}");
+        assert!(words.contains("390×844 · dark"), "{words}");
         assert!(words.contains("Clear"), "{words}");
         let at = pos2(bar.right() - 38., 14.);
         frame(vec![Event::PointerMoved(at)]);

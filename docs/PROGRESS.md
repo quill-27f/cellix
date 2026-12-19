@@ -5431,3 +5431,8 @@ Each finding was shown by a test that failed first, then fixed.
 - Desktop: a 28 px strip under the toolbar reads "Emulating 390×844 · dark" with Clear, drawn while the tab's emulation isn't the default. Clear empties the tab's state, so the next action starts without it. Cells: the status bar says "Emulating … · Clear" after an action leaves a tab emulated; pressing it clears the kept emulation of the browser's tabs. It goes when the browser tab closes.
 - Tests, both seen red: `an_emulated_tab_says_so_and_clear_is_one_press` (Clear forced off) and `a_tab_that_is_emulating_says_so_on_the_bar_and_one_press_clears_it` (the clear call removed).
 - Unverified: tour and Desktop scene pictures and a ui-expert review of the strip and bar text (air rule), live Chromium. Next: the sweep verb.
+
+### 2026-12-19 claude-browser: pictures of the emulated-tab strip (#117)
+- Two Desktop scenes, `browser-emulating` and `browser-emulating-light` (a 390×844 dark tab), taken with `harness/x scenes`; air check 0 new.
+- `ui-expert` found the strip's text and Clear off the driving bar's edges, Clear without a button look, and no layering. Fixed: the label starts where "Claude Code" does, Clear ends where "Take over" does and is in the accent with a hover fill, a phone outline and a hairline, "Emulating" dim and the values primary. Retaken pictures read right.
+- Unverified: the cell tier's status-bar marker has no tour scene (it needs a terminal-browser tab that is emulating, and the tour has none); it is proved by `a_tab_that_is_emulating_says_so_on_the_bar_and_one_press_clears_it`. Narrow-pane wrapping of the strip and several settings at once are not pictured.
