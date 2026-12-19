@@ -5340,3 +5340,11 @@ Each finding was shown by a test that failed first, then fixed.
 
 - `server_restart_ends_a_stopped_server_whose_backlog_is_full` failed now and then (batch 5's Mac verify, batch 6's Linux check: "the stopped server was ended"). Restart had ended the server, but it stayed a zombie until its parent (launchd, or init in a container) took its status, and the test's `alive` asked only `kill(pid, 0)`, which a zombie answers. Shown with a stand-in zombie: `kill(pid, 0)` succeeds while `proc_pidpath` and `proc_pidinfo` fail. `alive` now also asks `ps` for the state and counts `Z` as ended. 30 runs in a row passed on the Mac before; this commit carries only the test's fix, ahead of the change it came with ("nothing ends by itself", batch 7).
 
+
+## 2026-12-19 · A state window's place goes only between servers from 1.22 (#115, batch 6's review, 10)
+
+- Merged int-039 at 813a3359 (batch 6) first: 850f0721, verify 2082 of 2082.
+- From 1.22 a server sends an empty path for a tab with no file. A server before 1.22 sends that tab's title there. So a place kept on one could be found again in a real file of that name after a restart, and the reverse. The client now carries the place across a reconnect only when the old server's and the new server's Welcomes are both at 1.22 or later. Otherwise the window starts afresh on its new server.
+- Test: `a_state_windows_place_is_carried_only_between_servers_from_1_22`, a reconnect for each pair of minors. Red first: a place kept on a 1.21 server was carried.
+- Batch 5's review 10 (the stale replica after reconnecting to a frame peer) was already fixed and is on int-039.
+- Next: batch 7's review 6 and 7 on claude-state, then 5 on 1.23 with Question's default and cancel for claude-surfaces.

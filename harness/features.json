@@ -14653,5 +14653,12 @@
     "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
     "test": "a_line_too_long_for_a_batch_is_refused_and_said",
     "passes": true
+  },
+  {
+    "id": "state-place-carried-from-1-22",
+    "milestone": 17,
+    "title": "A state window's place goes across a reconnect only between servers that both welcome at 1.22 or later; otherwise it starts afresh",
+    "test": "a_state_windows_place_is_carried_only_between_servers_from_1_22",
+    "passes": true
   }
 ]

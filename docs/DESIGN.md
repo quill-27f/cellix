@@ -5433,7 +5433,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   stood on: a tab with no file has an empty path, and a path two tabs share leaves the
   server's front shown. Only the place goes across: the new connection's window starts when
   its own server starts the state route, and on a server that doesn't, the window draws its
-  frames.
+  frames. The place goes only between servers that both welcome at 1.22 or later, since one
+  before sends a pathless tab's title as its path; otherwise the window starts afresh.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
