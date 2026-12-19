@@ -334,3 +334,54 @@ fn a_program_part_finds_and_steps_through_what_was_found() {
     part.step_found(&mut replica, AREA, true);
     assert_eq!(part.back, 9);
 }
+
+/// A picture the program placed is drawn at its cells in the area, by its line number, and
+/// one the server withheld is drawn as a placeholder of its size, saying why.
+#[test]
+fn a_program_part_draws_pictures_and_says_why_one_is_withheld() {
+    use cellix_render::Paint;
+    use cellix_wire::state::program::Placed;
+
+    let (mut replica, part) = holding(false);
+    let placed = |bitmap, line, withheld: Option<&str>| Placed {
+        bitmap,
+        line,
+        column: 2,
+        columns: 6.0,
+        rows: 1.0,
+        offset: (0.0, 0.0),
+        layer: 0,
+        withheld: withheld.map(str::to_string),
+    };
+    replica
+        .delta(Delta {
+            epoch: 4,
+            base: 1,
+            seq: 2,
+            through: 0,
+            changes: vec![Change::Pictures {
+                id: PROGRAM,
+                placed: vec![
+                    placed(77, 11, None),
+                    placed(78, 12, Some("too big to show here (3 MiB)")),
+                    placed(79, 2, None),
+                ],
+            }],
+        })
+        .unwrap()
+        .unwrap();
+    let grid = drawn(&part, &replica, true);
+    let images: Vec<_> = (grid.paint.iter())
+        .filter_map(|p| match p {
+            Paint::Image { bounds, bitmap, .. } => Some((bitmap.id, *bounds)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1, "only the one in view and sent: {images:?}");
+    assert_eq!(images[0].0, 77);
+    assert_eq!(
+        images[0].1,
+        cellix_render::Bounds::cells(f32::from(AREA.x + 2), f32::from(AREA.y + 1), 6.0, 1.0)
+    );
+    assert!(row(&grid, 3).contains("too big"), "{:?}", row(&grid, 3));
+}

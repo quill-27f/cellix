@@ -9,8 +9,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use cellix_wire::state::program::{Head, Line, Row};
+use cellix_render::Bitmap;
+use cellix_wire::BitmapHead;
+use cellix_wire::ledger;
+use cellix_wire::state::program::{Head, Line, Placed, Row};
 use cellix_wire::state::{Change, Lines, Object, ObjectId, Watch};
+
+use cellix_wire::ServerMsg;
 
 use crate::App;
 
@@ -26,6 +31,8 @@ struct Watched {
     head: Option<Head>,
     /// A hash of each line it holds, by number.
     sent: HashMap<u32, u64>,
+    /// The pictures it was last told of, none until they're sent.
+    placed: Option<Vec<Placed>>,
 }
 
 impl Watched {
@@ -52,6 +59,26 @@ pub(super) struct ProgramLink {
     pub sizes: HashMap<ObjectId, (u16, u16)>,
     /// What Find found and what its programs copied for it, to go in the next batch.
     pub pending: Vec<Change>,
+    /// The bitmaps its client holds, through the frame route's ledger, within its budget
+    /// for pictures; the bitmaps to send before the next batch, and those to let go of.
+    bitmaps: ledger::Sent,
+    budget: usize,
+    heads: Vec<BitmapHead>,
+    forget: Vec<u64>,
+}
+
+/// Bytes of pictures a state window holds at most: the frame route's budget for its link,
+/// and in tests a small one, to find a picture past it.
+fn picture_budget(link: cellix_wire::Link) -> (usize, bool) {
+    let remote = link == cellix_wire::Link::Remote;
+    let budget = if cfg!(test) {
+        64 << 10
+    } else if remote {
+        ledger::REMOTE_BUDGET
+    } else {
+        ledger::LOCAL_BUDGET
+    };
+    (budget, remote)
 }
 
 fn screen(head: &Head) -> Lines {
@@ -60,6 +87,36 @@ fn screen(head: &Head) -> Lines {
 
 fn numbered(head: &Head) -> Lines {
     Lines::new(head.base.saturating_sub(head.history), screen(head).end)
+}
+
+/// A program's pictures by line number, for a client watching it: the bitmap of each in its
+/// view (the screen and the lines it keeps) goes in `named`, to be sent if it doesn't hold
+/// it, and one bigger than the client's whole budget says so in its place instead.
+fn pictures(
+    session: &crate::dock::Session,
+    watched: &Watched,
+    head: &Head,
+    budget: usize,
+    named: &mut Vec<Bitmap>,
+) -> Vec<Placed> {
+    let screen = screen(head);
+    let shown = |p: &Placed| {
+        let lines = Lines::new(p.line, p.line.saturating_add(p.rows.ceil().max(1.0) as u32));
+        let meets = |r: &Lines| lines.start < r.end && r.start < lines.end;
+        meets(&screen) || watched.interest.iter().any(meets)
+    };
+    (session.numbered_pictures().into_iter())
+        .map(|(mut placed, bitmap)| {
+            let bytes = bitmap.pixels.len();
+            if bytes > budget {
+                let mib = bytes.div_ceil(1 << 20);
+                placed.withheld = Some(format!("Picture too big to show here ({mib} MiB)"));
+            } else if shown(&placed) {
+                named.push(bitmap);
+            }
+            placed
+        })
+        .collect()
 }
 
 fn hash(row: &Row) -> u64 {
@@ -77,11 +134,23 @@ fn size(row: &Row) -> usize {
 }
 
 impl ProgramLink {
-    pub fn new(on: bool) -> Self {
+    pub fn new(on: bool, link: cellix_wire::Link) -> Self {
+        let (budget, remote) = picture_budget(link);
         Self {
             on,
+            bitmaps: ledger::Sent::with_budget(budget, remote),
+            budget,
             ..Self::default()
         }
+    }
+
+    /// The bitmaps to let go of and to send before the next batch, as messages.
+    pub fn take_bitmaps(&mut self) -> Vec<ServerMsg> {
+        let forget = std::mem::take(&mut self.forget);
+        let forget = (!forget.is_empty()).then_some(ServerMsg::ForgetBitmaps(forget));
+        (forget.into_iter())
+            .chain(self.heads.drain(..).map(ServerMsg::Bitmap))
+            .collect()
     }
 
     pub fn on(&self) -> bool {
@@ -94,7 +163,8 @@ impl ProgramLink {
     }
 
     pub fn owed(&self) -> bool {
-        self.watched.values().any(|w| !w.need.is_empty()) || !self.pending.is_empty()
+        (self.watched.values()).any(|w| !w.need.is_empty() || w.placed.is_none())
+            || !self.pending.is_empty()
     }
 
     /// Takes a watch of a program, one of `programs`; false if it isn't one, for the
@@ -137,6 +207,8 @@ impl ProgramLink {
             let head = session.program_head();
             let reach = numbered(&head);
             watched.sent.clear();
+            // Its pictures go in the batch after, with their bitmaps before it.
+            watched.placed = None;
             // What it kept of an older numbering isn't these lines.
             if watched.head.as_ref().is_some_and(|h| h.epoch != head.epoch) {
                 watched.interest.clear();
@@ -164,6 +236,7 @@ impl ProgramLink {
     /// then the lines that differ from the client's copy and those it asked for.
     pub fn changes(&mut self, app: &App, budget: &mut usize) -> Vec<Change> {
         let mut out = Vec::new();
+        let mut named: Vec<Bitmap> = Vec::new();
         let mut gone = Vec::new();
         for (id, watched) in &mut self.watched {
             let Some(session) = app.state_session(*id) else {
@@ -195,10 +268,19 @@ impl ProgramLink {
                     lines,
                 });
             }
+            let placed = pictures(session, watched, &head, self.budget, &mut named);
+            if watched.placed.as_ref() != Some(&placed) {
+                watched.placed = Some(placed.clone());
+                out.push(Change::Pictures { id: *id, placed });
+            }
         }
         for id in gone {
             self.watched.remove(&id);
         }
+        // Every bitmap shown in a watched program's view is named at once, so the ledger
+        // lets go of the one shown longest ago and none of these.
+        self.heads.extend(self.bitmaps.name(named.iter()));
+        self.forget.extend(self.bitmaps.take_forget());
         // After the heads, so a match is read in the numbering it came with.
         out.append(&mut self.pending);
         out

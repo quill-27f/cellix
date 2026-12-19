@@ -170,6 +170,24 @@ impl Held {
         }
     }
 
+    /// Puts the pixels of the pictures a grid drawn from data names back by id, as a frame's
+    /// are when it's applied; a picture not held isn't drawn until it comes.
+    pub fn fill(&self, grid: &mut cellix_render::Grid) {
+        grid.paint.retain_mut(|paint| match paint {
+            cellix_render::Paint::Image { bitmap, .. } => match self.get(bitmap.id) {
+                Some(held) => {
+                    bitmap.width = held.width;
+                    bitmap.height = held.height;
+                    bitmap.kind = held.kind;
+                    bitmap.pixels = held.pixels.clone();
+                    true
+                }
+                None => false,
+            },
+            _ => true,
+        });
+    }
+
     pub fn get(&self, id: u64) -> Option<&HeldBitmap> {
         self.bitmaps.get(&id)
     }
@@ -190,5 +208,54 @@ impl Held {
     /// Lets go of everything: the connection was made again.
     pub fn clear(&mut self) {
         self.bitmaps.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use cellix_render::{Bitmap, Bounds, Grid, Paint, Pixels, Rgb, Style};
+
+    use super::Held;
+    use crate::frames::BitmapHead;
+
+    /// A grid drawn from data names its pictures without their pixels: those the client holds
+    /// are filled in, as a frame's are, and one it doesn't hold isn't drawn.
+    #[test]
+    fn a_grid_drawn_from_data_gets_its_pictures_pixels_from_what_is_held() {
+        let mut held = Held::new();
+        held.take(BitmapHead {
+            id: 5,
+            width: 1,
+            height: 1,
+            kind: Pixels::Rgba,
+            deflated: false,
+            bytes: Arc::new(vec![1, 2, 3, 4]),
+        })
+        .unwrap();
+        let named = |id| Paint::Image {
+            bounds: Bounds::cells(0.0, 0.0, 1.0, 1.0),
+            clip: Bounds::cells(0.0, 0.0, 4.0, 4.0),
+            bitmap: Bitmap {
+                id,
+                width: 0,
+                height: 0,
+                kind: Pixels::Rgba,
+                pixels: Arc::new(Vec::new()),
+            },
+            color: Rgb(0, 0, 0),
+        };
+        let mut grid = Grid::new(4, 4, Style::default());
+        grid.paint.push(named(5));
+        grid.paint.push(named(6));
+        held.fill(&mut grid);
+        let images: Vec<_> = (grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Image { bitmap, .. } => Some((bitmap.id, bitmap.width, bitmap.pixels.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images, [(5, 1, 4)]);
     }
 }

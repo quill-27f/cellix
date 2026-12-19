@@ -555,15 +555,28 @@ fn golden_program() -> Vec<Either> {
                 },
                 Change::Pictures {
                     id: 50,
-                    placed: vec![Placed {
-                        bitmap: 1 << 60,
-                        line: 130,
-                        column: 4,
-                        columns: 10.0,
-                        rows: 5.5,
-                        offset: (0.25, 0.5),
-                        layer: -1,
-                    }],
+                    placed: vec![
+                        Placed {
+                            bitmap: 1 << 60,
+                            line: 130,
+                            column: 4,
+                            columns: 10.0,
+                            rows: 5.5,
+                            offset: (0.25, 0.5),
+                            layer: -1,
+                            withheld: None,
+                        },
+                        Placed {
+                            bitmap: 9,
+                            line: 140,
+                            column: 0,
+                            columns: 40.0,
+                            rows: 20.0,
+                            offset: (0.0, 0.0),
+                            layer: 0,
+                            withheld: Some("too big to show here (300 MiB)".into()),
+                        },
+                    ],
                 },
                 Change::Copy {
                     id: 50,

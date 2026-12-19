@@ -4,7 +4,9 @@
 //! server against the program's live modes; nothing it sends is predicted. The window places
 //! it (the side pane is claude-surfaces') and turns what it says into messages.
 
-use cellix_render::{Grid, Rect, Style};
+use std::sync::Arc;
+
+use cellix_render::{Bitmap, Bounds, Grid, Paint, Pixels, Rect, Style};
 use cellix_wire::state::program::{Found, Shape};
 use cellix_wire::state::{Action, Lines, ObjectId, ProgramTab, Watch};
 use cellix_wire::{Input, Key, Mods, MouseKind};
@@ -12,6 +14,7 @@ use cellix_wire::{Input, Key, Mods, MouseKind};
 use crate::look::Look;
 use crate::state::replica::{Prog, Replica};
 use crate::terminal;
+use crate::theme::Theme;
 
 /// Lines a wheel notch scrolls back, as the frame route's pane does.
 const WHEEL_LINES: u32 = 3;
@@ -150,6 +153,58 @@ impl ProgramPart {
                 blinks: c.blinks,
             });
         terminal::draw_rows(grid, area, prog.head.columns, &rows, &look, mark, cursor);
+        self.draw_pictures(prog, theme, area, top, grid);
+    }
+
+    /// The pictures placed in its view, by line number, as the frame route draws them; the
+    /// client puts in their pixels as it holds them. One the server withheld is a dashed
+    /// box of its size, saying why on its first row in view.
+    fn draw_pictures(&self, prog: &Prog, theme: &Theme, area: Rect, top: u32, grid: &mut Grid) {
+        let bottom = top + u32::from(area.h);
+        for placed in &prog.placed {
+            let rows = placed.rows.ceil().max(1.0) as u32;
+            if placed.line >= bottom || placed.line + rows <= top {
+                continue;
+            }
+            let row = i64::from(placed.line) - i64::from(top);
+            let bounds = Bounds::cells(
+                f32::from(area.x + placed.column) + placed.offset.0,
+                f32::from(area.y) + row as f32 + placed.offset.1,
+                placed.columns,
+                placed.rows,
+            );
+            let Some(why) = &placed.withheld else {
+                grid.paint.push(Paint::Image {
+                    bounds,
+                    clip: Bounds::inset(area, 0.0, 0.0),
+                    bitmap: Bitmap {
+                        id: placed.bitmap,
+                        width: 0,
+                        height: 0,
+                        kind: Pixels::Rgba,
+                        pixels: Arc::new(Vec::new()),
+                    },
+                    color: theme.text.fg,
+                });
+                continue;
+            };
+            grid.paint.push(Paint::Panel {
+                bounds,
+                radius: 0,
+                fill: None,
+                border: Some(theme.gutter.fg),
+                shadow: false,
+                dashed: true,
+                inset: false,
+            });
+            let y = area.y + row.max(0) as u16;
+            let style = Style {
+                fg: theme.gutter.fg,
+                bg: theme.sidebar.bg,
+                ..terminal::pane_of(theme)
+            };
+            grid.put_str(area.x + placed.column, y, why, style, area.right());
+        }
     }
 
     /// What the window watches of the program to show `area`: its viewport, and the screen,

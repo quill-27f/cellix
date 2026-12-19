@@ -355,3 +355,166 @@ fn a_programs_copy_after_a_state_windows_key_reaches_its_clipboard() {
     settle_until(&mut core, &mut [&mut client], |c| !c[0].copied.is_empty());
     assert_eq!(client.copied, ["copied text"]);
 }
+
+/// A picture a watched program shows comes to the window by line number, its bytes once as a
+/// bitmap through the frame route's ledger once it's in the window's view, within the
+/// window's budget for pictures; one
+/// bigger than that budget comes as a placement saying why, without its bytes; and a window
+/// that doesn't watch the program is sent none of it.
+#[test]
+fn a_watched_programs_pictures_come_by_number_within_a_budget() {
+    use base64::Engine;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut stream = b"top\n".to_vec();
+    stream.extend(format!("\x1b_Ga=T,f=24,s=1,v=1,i=1,q=2;{}\x1b\\\n", b64(&[1, 2, 3])).bytes());
+    // 150 × 150 × 4 bytes: past the test budget of 64 KiB.
+    let big = vec![7u8; 150 * 150 * 4];
+    stream.extend(format!("\x1b_Ga=T,f=32,s=150,v=150,i=2,q=2;{}\x1b\\\n", b64(&big)).bytes());
+    stream.extend(b"end\n");
+    let (dir, mut core) = two_files();
+    std::fs::write(dir.path().join("stream"), &stream).unwrap();
+    core.app_mut()
+        .start_stand_in("Codex", "cat stream; sleep 60");
+    let id = core.app().state_shell().programs[0].id;
+    let mut watcher = StateClient::attach(&mut core, (100, 30));
+    let mut other = StateClient::attach(&mut core, (100, 30));
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while !printed(&core, id, "end") {
+        assert!(Instant::now() < deadline, "never printed");
+        settle(&mut core, &mut [&mut watcher, &mut other]);
+    }
+    let watch = watcher
+        .state
+        .replica
+        .watch_program(id, vec![Lines::new(0, 0)]);
+    watcher.send(&ClientMsg::Watch(watch));
+    settle_until(&mut core, &mut [&mut watcher, &mut other], |c| {
+        c[0].state
+            .replica
+            .program(id)
+            .is_some_and(|p| p.placed.len() == 2)
+    });
+    let prog = watcher.state.replica.program(id).unwrap();
+    let (small, large) = (prog.placed[0].clone(), prog.placed[1].clone());
+    // The big picture moved the cursor down its rows, so the screen has scrolled past both.
+    let above = session(&core, id).row(small.line - 1).map(|r| r.text());
+    assert_eq!(above.as_deref(), Some("top"), "on the line after it");
+    assert!(small.withheld.is_none(), "{small:?}");
+    let why = large.withheld.clone().unwrap_or_default();
+    assert!(why.contains("too big"), "{why:?}");
+    let bitmaps = |c: &StateClient| -> Vec<u64> {
+        (c.said.iter())
+            .filter_map(|m| match m {
+                ServerMsg::Bitmap(head) => Some(head.id),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(
+        bitmaps(&watcher).is_empty(),
+        "the screen is past it: no bytes yet"
+    );
+    // Scrolled back to it: its bitmap comes, and not the big one's.
+    let watch = (watcher.state.replica).watch_program(id, vec![Lines::new(0, 5)]);
+    watcher.send(&ClientMsg::Watch(watch));
+    settle_until(&mut core, &mut [&mut watcher, &mut other], |c| {
+        c[0].said.iter().any(|m| matches!(m, ServerMsg::Bitmap(_)))
+    });
+    assert_eq!(
+        bitmaps(&watcher),
+        [small.bitmap],
+        "once, and not the big one"
+    );
+    assert!(
+        bitmaps(&other).is_empty(),
+        "nothing to a window not watching"
+    );
+    assert!(
+        (other.state.replica.program(id)).is_none_or(|p| p.placed.is_empty()),
+        "no placements either"
+    );
+    // A second batch for the watcher doesn't send it again.
+    std::fs::write(dir.path().join("x"), "").unwrap();
+    settle(&mut core, &mut [&mut watcher, &mut other]);
+    assert_eq!(bitmaps(&watcher), [small.bitmap]);
+}
+
+/// Past the window's budget for pictures the one shown longest ago is let go of, and sent
+/// again when it's shown again: two pictures of 40 KB under a budget of 64 KiB, each scrolled
+/// to in turn.
+#[test]
+fn a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again() {
+    use base64::Engine;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let picture = |i: u8| {
+        let pixels = vec![i; 100 * 100 * 4];
+        format!(
+            "\x1b_Ga=T,f=32,s=100,v=100,c=4,r=2,i={i},q=2;{}\x1b\\\n",
+            b64(&pixels)
+        )
+    };
+    // Each scrolls past the screen of 30 rows before the next.
+    let filler = "-\n".repeat(40);
+    let stream = format!("a\n{}{filler}{}{filler}end\n", picture(1), picture(2));
+    let (dir, mut core) = two_files();
+    std::fs::write(dir.path().join("stream"), stream).unwrap();
+    core.app_mut()
+        .start_stand_in("Codex", "cat stream; sleep 60");
+    let id = core.app().state_shell().programs[0].id;
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while !printed(&core, id, "end") {
+        assert!(Instant::now() < deadline, "never printed");
+        settle(&mut core, &mut [&mut client]);
+    }
+    let look = |client: &mut StateClient, core: &mut Core, at: u32| {
+        let watch = (client.state.replica).watch_program(id, vec![Lines::new(at, at + 5)]);
+        client.send(&ClientMsg::Watch(watch));
+        client.said.clear();
+        settle_until(core, &mut [&mut *client], |c| {
+            c[0].said.iter().any(|m| matches!(m, ServerMsg::Bitmap(_)))
+        });
+        settle(core, &mut [&mut *client]);
+        client.said.clone()
+    };
+    // The first watch learns how its lines are numbered, and the pictures' places.
+    let watch = (client.state.replica).watch_program(id, vec![]);
+    client.send(&ClientMsg::Watch(watch));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state
+            .replica
+            .program(id)
+            .is_some_and(|p| p.placed.len() == 2)
+    });
+    let placed = |client: &StateClient| client.state.replica.program(id).unwrap().placed.clone();
+    let first = look(&mut client, &mut core, 0);
+    let (a, b) = {
+        let placed = placed(&client);
+        (placed[0].clone(), placed[1].clone())
+    };
+    let sent = |said: &[ServerMsg]| -> (Vec<u64>, Vec<u64>) {
+        let mut bitmaps = Vec::new();
+        let mut forgot = Vec::new();
+        for m in said {
+            match m {
+                ServerMsg::Bitmap(head) => bitmaps.push(head.id),
+                ServerMsg::ForgetBitmaps(ids) => forgot.extend(ids),
+                _ => {}
+            }
+        }
+        (bitmaps, forgot)
+    };
+    assert_eq!(sent(&first), (vec![a.bitmap], vec![]), "{a:?} {b:?}");
+    let second = look(&mut client, &mut core, b.line);
+    assert_eq!(
+        sent(&second),
+        (vec![b.bitmap], vec![a.bitmap]),
+        "the first let go of"
+    );
+    let third = look(&mut client, &mut core, a.line);
+    assert_eq!(
+        sent(&third),
+        (vec![a.bitmap], vec![b.bitmap]),
+        "and sent again"
+    );
+}

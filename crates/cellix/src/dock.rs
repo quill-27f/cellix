@@ -2700,6 +2700,34 @@ impl Session {
         Some(row_of(cells))
     }
 
+    /// The pictures it shows on the screen it's on now, by line number in its numbering
+    /// (1.23), each with its bitmap, under-the-text first, as `draw_pictures` draws them.
+    pub fn numbered_pictures(&self) -> Vec<(program::Placed, Bitmap)> {
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        // A picture's line counts from the top of the history, as Find's lines do.
+        let first = i64::from(self.counting.numbering.base) - i64::from(self.history());
+        let mut pictures: Vec<&Picture> = (self.pictures.iter())
+            .filter(|p| p.alternate == alternate)
+            .collect();
+        pictures.sort_by_key(|p| p.layer);
+        (pictures.into_iter())
+            .filter_map(|p| {
+                let line = u32::try_from(first + p.line as i64).ok()?;
+                let placed = program::Placed {
+                    bitmap: p.bitmap.id,
+                    line,
+                    column: p.column,
+                    columns: p.columns,
+                    rows: p.rows,
+                    offset: p.offset,
+                    layer: p.layer,
+                    withheld: None,
+                };
+                Some((placed, p.bitmap.clone()))
+            })
+            .collect()
+    }
+
     /// Its head on the state route (1.23): how its lines are numbered and all else a window
     /// draws besides them.
     pub fn program_head(&self) -> program::Head {

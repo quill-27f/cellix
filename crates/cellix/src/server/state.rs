@@ -370,6 +370,9 @@ impl Link {
         } else if let Some(delta) = self.delta(app, shared) {
             out.push(ServerMsg::Delta(delta));
         }
+        // The pictures the batch names go before it, and those let go of with them.
+        let pictures = self.programs.take_bitmaps();
+        out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty()) || self.programs.owed();

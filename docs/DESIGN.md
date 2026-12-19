@@ -5502,7 +5502,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   itself. What a program copies through the terminal's clipboard (OSC 52) is kept only after
   a key or press, as on the frame route; while a state window is the one that last acted
   on a program it goes to that window as a `Copy`, otherwise to the frame view as before.
-  Pictures are in 1.23's wire and come in a commit after. A
+  A program's pictures (kitty graphics) go as `Pictures`, placed by line number, only to
+  a window that watches it. Their bytes go once each as the frame route's `Bitmap`, ahead of
+  the batch, for a picture in the window's view (its screen and the lines it keeps). They are
+  held within a per-window budget, the frame route's for its link, by the same ledger
+  (`ledger::Sent`): past it the one shown longest ago is let go of with `ForgetBitmaps` and
+  sent again when it's shown again. A picture bigger than the whole budget isn't sent but
+  placed with `withheld` saying why, and the window draws a dashed box of its size with that
+  reason, so it is never dropped silently. The client fills a drawn window's pictures from
+  what it holds (`Held::fill`), as it does a frame's. A
   window draws a program through its program part (`state::window::program`), in the area
   its layout gives it, on the side pane's ground, through the frame route's painter; its
   view back through history and its selection are its own, and what it's typed goes to the

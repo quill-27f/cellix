@@ -14646,5 +14646,33 @@
     "title": "What a program copies through the terminal's clipboard (OSC 52) just after a state window's key or press reaches that window's clipboard, as it would a frame window's",
     "test": "a_programs_copy_after_a_state_windows_key_reaches_its_clipboard",
     "passes": true
+  },
+  {
+    "id": "state-program-pictures",
+    "milestone": 17,
+    "title": "A watched program's pictures come to a state window by line number, their bytes once and only for pictures in its view, and one bigger than its budget for pictures as a placement saying why; a window not watching gets none",
+    "test": "a_watched_programs_pictures_come_by_number_within_a_budget",
+    "passes": true
+  },
+  {
+    "id": "state-program-pictures-budget",
+    "milestone": 17,
+    "title": "Past a state window's budget for pictures the one shown longest ago is let go of, and sent again when it's shown again",
+    "test": "a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again",
+    "passes": true
+  },
+  {
+    "id": "state-program-pictures-drawn",
+    "milestone": 17,
+    "title": "A state window's program part draws a program's pictures at their cells by line number, and a withheld one as a placeholder of its size saying why",
+    "test": "a_program_part_draws_pictures_and_says_why_one_is_withheld",
+    "passes": true
+  },
+  {
+    "id": "state-pictures-filled",
+    "milestone": 17,
+    "title": "A grid drawn from data gets its pictures' pixels from the bitmaps the client holds, as a frame's do",
+    "test": "a_grid_drawn_from_data_gets_its_pictures_pixels_from_what_is_held",
+    "passes": true
   }
 ]

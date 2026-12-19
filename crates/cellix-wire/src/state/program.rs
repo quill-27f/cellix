@@ -185,7 +185,8 @@ pub struct Found {
 }
 
 /// A picture the program showed (kitty graphics, OSC 7501), its bitmap sent once as a
-/// `ServerMsg::Bitmap`, placed at a line and column, `columns` by `rows` cells.
+/// `ServerMsg::Bitmap`, placed at a line and column, `columns` by `rows` cells. One whose
+/// bitmap isn't sent, as bigger than the window's budget for pictures, says why.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
     pub bitmap: u64,
@@ -197,6 +198,9 @@ pub struct Placed {
     pub offset: (f32, f32),
     /// Under the text when below zero.
     pub layer: i32,
+    /// Why its bitmap isn't sent, which the window says in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<String>,
 }
 
 fn is_zero32(n: &u32) -> bool {
