@@ -1581,6 +1581,8 @@ impl Remote {
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
                 state.draw(&mut drawn, self.measure.as_ref());
+                // Its pictures' pixels, sent once as bitmaps, as a frame's are.
+                self.held.fill(&mut drawn);
                 fit(&drawn, grid, self.theme.activity);
             }
             _ => self.draw_frame(grid),
@@ -1810,9 +1812,16 @@ impl Remote {
                 // Only where the state window stood goes on, for the new server's start of the
                 // route to find: a server that doesn't start it draws frames, and none of the
                 // old replica is drawn or sent. One that fell back to frames stays on them.
-                fresh.kept = (self.state.get_mut().as_ref())
-                    .and_then(state::Client::kept)
-                    .or_else(|| self.kept.take());
+                // Only between servers that both send a pathless tab's path empty (1.22): one
+                // before sends its title there, which a kept place would take for a file.
+                let paths = |w: &Option<wire::Welcome>| w.as_ref().is_some_and(|w| w.minor >= 22);
+                fresh.kept = (paths(&self.welcome) && paths(&fresh.welcome))
+                    .then(|| {
+                        (self.state.get_mut().as_ref())
+                            .and_then(state::Client::kept)
+                            .or_else(|| self.kept.take())
+                    })
+                    .flatten();
                 fresh.frames_only = self.frames_only;
                 *self = fresh;
                 if self.welcome.is_some() {
@@ -2556,7 +2565,7 @@ fn look(
     theme
 }
 
-fn key_out(key: Key) -> wire::Key {
+pub(crate) fn key_out(key: Key) -> wire::Key {
     match key {
         Key::Char(c) => wire::Key::Char(c),
         Key::Enter => wire::Key::Enter,
@@ -2577,7 +2586,7 @@ fn key_out(key: Key) -> wire::Key {
     }
 }
 
-fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
+pub(crate) fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
     wire::Mods {
         ctrl: mods.ctrl,
         alt: mods.alt,
@@ -2588,7 +2597,7 @@ fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
 
 /// A mouse event as the wire has it: the place with its fractions, kept inside the cell
 /// the event names, so the server's `floor` finds the same cell.
-fn mouse_out(mouse: MouseEvent, steps: u8) -> wire::Input {
+pub(crate) fn mouse_out(mouse: MouseEvent, steps: u8) -> wire::Input {
     let inside = |cell: u16, fine: f32, otherwise: f32| {
         if fine.is_finite() && fine.floor() == f32::from(cell) {
             fine
@@ -2934,6 +2943,49 @@ mod tests {
                 "the key never reached the server"
             );
         }
+    }
+
+    /// A state window reconnecting carries where it stood only when both servers send a
+    /// pathless tab's path empty, from 1.22: one before sends its title there, so a place kept
+    /// on it could be found again in a real file of that name, and one kept elsewhere could
+    /// be found in its titles (batch 6's review, 10).
+    #[test]
+    #[cfg(unix)]
+    fn a_state_windows_place_is_carried_only_between_servers_from_1_22() {
+        let carried = |old: u16, new: u16| {
+            let (dir, _core, mut space) = state_window("one\ntwo\n");
+            until_drawn(&mut space, "two");
+            let Space::Remote(remote) = &mut space else {
+                unreachable!()
+            };
+            if let Some(welcome) = remote.welcome.as_mut() {
+                welcome.minor = old;
+            }
+            let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            let welcome = ServerMsg::Welcome(wire::Welcome {
+                major: wire::MAJOR,
+                minor: new,
+                version: env!("CARGO_PKG_VERSION").into(),
+                runtime: "b".repeat(32),
+                view: 2,
+                folder: dir.path().display().to_string(),
+            });
+            let (send, receive) = std::sync::mpsc::channel();
+            send.send(Ok(crate::server::Reached {
+                socket: ours,
+                answer: Vec::new(),
+                said: welcome,
+            }))
+            .unwrap();
+            remote.connecting = Some(receive);
+            remote.poll();
+            assert_eq!(remote.welcome.as_ref().map(|w| w.minor), Some(new));
+            remote.kept.is_some()
+        };
+        assert!(carried(22, 22), "between two from 1.22 it goes on");
+        assert!(carried(wire::MINOR, wire::MINOR));
+        assert!(!carried(21, 22), "kept on a server before 1.22");
+        assert!(!carried(22, 16), "to a server before 1.22");
     }
 
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {

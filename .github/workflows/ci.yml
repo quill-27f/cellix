@@ -39,6 +39,28 @@ jobs:
             grep -Eq "^test ([a-z_0-9]+::)*$t \.\.\. (ok|ignored)" test.log || { echo "did not pass: $t"; exit 1; }
           done
 
+  # The App suite once more with every test's App drawn by a state client's window, through
+  # the server's state route (#115 step 5, docs/plans/client-drawing.md §6). What fails is the
+  # state route's to-do list until step 6, so the job may fail without failing the run.
+  app-state:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The App suite on the state route
+        run: bash harness/state_run.sh target/test-state
+      - name: What fails on the state route
+        if: always()
+        run: cat target/test-state/gaps.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-state-gaps
+          path: target/test-state/
+
   desktop:
     strategy:
       fail-fast: false

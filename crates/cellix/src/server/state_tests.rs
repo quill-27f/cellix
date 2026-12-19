@@ -397,39 +397,60 @@ fn a_line_too_long_for_a_batch_is_refused_and_said() {
     text.push_str(&"x".repeat(state::BATCH_TEXT_MOST + 128 * 1024));
     text.push('\n');
     text.extend((21..40).map(|n| format!("line {n:02}\n")));
-    let (_dir, mut core) = core_with(&[("long.txt", &text)]);
-    let mut client = StateClient::attach(&mut core, (160, 12));
-    settle_until(&mut core, &mut [&mut client], |c| {
-        let shell = &c[0].state.replica.shell;
-        shell
-            .tabs
-            .iter()
-            .any(|t| t.path == "long.txt" && !t.incomplete)
-            && (c[0].state.replica.doc(shell.tabs[0].id))
-                .is_some_and(|d| d.head.bytes == text.len() as u64)
-    });
-    client.key(Key::Char('a'), true);
-    client.key(Key::Char('c'), true);
-    settle(&mut core, &mut [&mut client]);
-    assert!(
-        client.largest < state::BATCH_TEXT_MOST + 64 * 1024,
-        "a batch of {} bytes",
-        client.largest
-    );
-    assert!(client.copied.is_empty(), "nothing copied without line 21");
-    let foot = client.grid.text();
-    assert!(foot.contains("Line 21 of long.txt is too long"), "{foot}");
-    let doc = client
-        .state
-        .replica
-        .doc(client.state.window.active().unwrap())
-        .unwrap();
-    assert!(doc.line(22).is_some() || doc.line(19).is_some());
-    assert!(
-        client.state.problems.is_empty(),
-        "{:?}",
-        client.state.problems
-    );
+    // A window from 1.30 is told which document and line; one from before, only why.
+    for (minor, named) in [(cellix_wire::MINOR, true), (29, false)] {
+        let (_dir, mut core) = core_with(&[("long.txt", &text)]);
+        let mut client = StateClient::attach_at(&mut core, (160, 12), minor);
+        settle_until(&mut core, &mut [&mut client], |c| {
+            let shell = &c[0].state.replica.shell;
+            shell
+                .tabs
+                .iter()
+                .any(|t| t.path == "long.txt" && !t.incomplete)
+                && (c[0].state.replica.doc(shell.tabs[0].id))
+                    .is_some_and(|d| d.head.bytes == text.len() as u64)
+        });
+        client.key(Key::Char('a'), true);
+        client.key(Key::Char('c'), true);
+        settle(&mut core, &mut [&mut client]);
+        assert!(
+            client.largest < state::BATCH_TEXT_MOST + 64 * 1024,
+            "a batch of {} bytes",
+            client.largest
+        );
+        assert!(client.copied.is_empty(), "nothing copied without line 21");
+        let foot = client.grid.text();
+        assert!(foot.contains("Line 21 of long.txt is too long"), "{foot}");
+        let doc = client
+            .state
+            .replica
+            .doc(client.state.window.active().unwrap())
+            .unwrap();
+        assert!(doc.line(22).is_some() || doc.line(19).is_some());
+        assert!(
+            client.state.problems.is_empty(),
+            "{:?}",
+            client.state.problems
+        );
+        let refusals: Vec<_> = (client.replies.iter())
+            .filter(|r| r.serial == 0)
+            .map(|r| r.refused.clone())
+            .collect();
+        assert!(!refusals.is_empty());
+        for refused in refusals {
+            match refused {
+                Some(refused) => {
+                    assert!(
+                        named,
+                        "a window from before 1.30 is sent no more than it reads"
+                    );
+                    assert_eq!(Some(refused.id), client.state.window.active());
+                    assert_eq!(refused.lines, cellix_wire::state::Lines::new(20, 21));
+                }
+                None => assert!(!named, "a window from 1.30 is told what it's about"),
+            }
+        }
+    }
 }
 
 /// The trace's typing and wheel cases on the state route (docs/plans/client-drawing.md §1):

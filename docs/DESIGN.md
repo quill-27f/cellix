@@ -4250,6 +4250,15 @@ for each half-second tick. When the workspace bar takes or gives a row, the wind
 waits for a frame at the new size before showing the new layout. When a layer covers
 the workspace, the server draws just the status bar on a clear background.
 
+The App tests run on the state route too (#115 step 5). With
+`CELLIX_APP_ROUTE=state`, which `harness/x test-state` and CI's `app-state` job set,
+a test's App is the server's: its draws are what a state client's window draws
+from the server's batches, over an in-memory connection that encodes every message,
+and its keys, pastes and presses reach the App only as that window's actions. The
+same assertions then read what a state window shows. An App held by a `Core` still
+draws frames. Until step 6 the tests that fail there are the state route's to-do
+list (`target/test-state/gaps.md`), and the CI job may fail without failing the run.
+
 On Unix a terminal joins the folder's server or starts one by default. Windows,
 `--wait` and `CELLIX_NO_BROKER=1` keep a local workspace. `CELLIX_SERVER=local`
 selects the previous terminal path for this release. If a server can't be
@@ -5462,7 +5471,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   stood on: a tab with no file has an empty path, and a path two tabs share leaves the
   server's front shown. Only the place goes across: the new connection's window starts when
   its own server starts the state route, and on a server that doesn't, the window draws its
-  frames.
+  frames. The place goes only between servers that both welcome at 1.22 or later, since one
+  before sends a pathless tab's title as its path; otherwise the window starts afresh.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
@@ -5561,13 +5571,56 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   only what's still owed inside its lines. A copy asks for its selection's lines and lets go
   of them once copied or given up. A single line longer than a batch carries isn't sent: the
   window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
-  waited for it; typing there again asks again and is refused again.
+  waited for it; typing there again asks again and is refused again. From 1.30 the refusal
+  names its document, the watch's generation and the lines (`Reply::refused`). Only what
+  waited for those lines there is dropped, and one under an older watch drops nothing.
+  From a server before 1.30 every wait is dropped, and the window says so. From 1.30 a
+  `Question` also says which answer Enter gives until the pick moves (`default`) and which
+  Esc gives (`cancel`), as the frame route's dialog does.
 - A state window's input that waits for lines waits for them in one pane's document: if that
   document closes or leaves the pane first, what waited is dropped and said, never put into
   the document in front after it. The wait is for both ends of the selection, which are
-  watched and kept inside the document. A document whose head hasn't come isn't edited or
+  watched and kept inside the document, each with the line either side: the empty line after
+  a last line end is known only from the line before it. A move that measures a line not
+  here yet (End, Right, Left over a line end, Up or Down to it) waits for it as typing does,
+  with what's typed after it behind it; Home measures none, and Up or Down only the line it
+  lands on, so a refused line can still be left. A document whose head hasn't come isn't edited or
   selected as an empty one; Select All is of the revision it was made at, and once the
   document moves on the selection is what it highlights.
+- **Wire 1.30: programs.** The `Shell` lists the side pane's programs (`ProgramTab`: what
+  each tab is drawn from, its mark, agent and context). A program is an object with an id
+  from the same space (`Session::object`); a window watches it and is sent its `Head` (size,
+  numbering, cursor, title, bells, modes it draws by) and its lines as `program::Row`s, each
+  by its number (see the numbering above). The screen always goes; history only as a watch's
+  ranges ask. Per window the server keeps a hash of each line it sent and sends a line again
+  only when its content differs, comparing every line the window holds, not only the
+  screen's. The window holds exactly the screen and what it watches, which is what the
+  server compares; a new epoch drops all of it. A program no window watches is not numbered
+  and sends nothing. A window's `Key`, `Paste`, `Mouse` and `Focus` go to the program as the
+  frame route's would (`App::state_program_act`). Sizing follows the frame route's rule that
+  the window that acted last sizes the programs: a state window that types, pastes or presses
+  in one becomes it (`Views::programs_by`), giving each program the size its area last asked
+  with `Resize`, and no frame view fits the pane meanwhile; a frame window's key or press
+  takes it back. A window's `Find` is answered in its next batch with a `Found` of every
+  match in the program's history and screen, by line number and with the epoch it was found
+  in, so a match from an older numbering is never marked; the window steps through them
+  itself. What a program copies through the terminal's clipboard (OSC 52) is kept only after
+  a key or press, as on the frame route; while a state window is the one that last acted
+  on a program it goes to that window as a `Copy`, otherwise to the frame view as before.
+  A program's pictures (kitty graphics) go as `Pictures`, placed by line number, only to
+  a window that watches it. Their bytes go once each as the frame route's `Bitmap`, ahead of
+  the batch, for a picture in the window's view (its screen and the lines it keeps). They are
+  held within a per-window budget, the frame route's for its link, by the same ledger
+  (`ledger::Sent`): past it the one shown longest ago is let go of with `ForgetBitmaps` and
+  sent again when it's shown again. A picture bigger than the whole budget isn't sent but
+  placed with `withheld` saying why, and the window draws a dashed box of its size with that
+  reason, so it is never dropped silently. The client fills a drawn window's pictures from
+  what it holds (`Held::fill`), as it does a frame's. A
+  window draws a program through its program part (`state::window::program`), in the area
+  its layout gives it, on the side pane's ground, through the frame route's painter; its
+  view back through history and its selection are its own, and what it's typed goes to the
+  program as actions, never predicted. A
+  peer older than 1.30 is told of no programs.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

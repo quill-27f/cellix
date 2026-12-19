@@ -9,15 +9,18 @@ use std::time::Instant;
 
 use cellix_core::Buffer;
 use cellix_wire::state::{
-    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Reply, Shell,
-    Snapshot, Start, VERSION, Watch,
+    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused, Reply,
+    Shell, Snapshot, Start, VERSION, Watch,
 };
 
+use super::state_program::ProgramLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
 
 /// The first minor whose clients read folders and questions.
 pub(super) const TREE_MINOR: u16 = 16;
+/// The first minor whose clients read programs.
+pub(super) const PROGRAM_MINOR: u16 = 30;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -75,6 +78,10 @@ pub(super) struct Link {
     resync: bool,
     /// The tree's folders and the questions this client was told of (1.16).
     pub tree: TreeLink,
+    /// The programs it watches (1.30).
+    pub programs: ProgramLink,
+    /// Its client reads which document and lines a refusal is about (1.30).
+    pub refusals_named: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -144,11 +151,12 @@ fn chunks(
 }
 
 /// Says each line refused as too long to send, as a reply not of an action (serial 0): the
-/// window shows it and stops waiting for that line.
+/// window shows it and stops waiting for that line. A client from 1.30 is told which
+/// document, watch and line, so what waits elsewhere goes on.
 fn refuse(
     replies: &mut Vec<Reply>,
     shell: Option<&Shell>,
-    id: ObjectId,
+    (id, generation, named): (ObjectId, u32, bool),
     buffer: &Buffer,
     refused: Vec<(u32, usize)>,
 ) {
@@ -165,6 +173,11 @@ fn refuse(
                 "Line {} of {label} is too long to show here ({mib} MiB)",
                 line + 1
             )),
+            refused: named.then(|| Refused {
+                id,
+                generation,
+                lines: Lines::new(line, line + 1),
+            }),
         });
     }
 }
@@ -192,6 +205,8 @@ impl Link {
             replies: Vec::new(),
             resync: false,
             tree: TreeLink::default(),
+            programs: ProgramLink::default(),
+            refusals_named: false,
         }
     }
 
@@ -199,6 +214,9 @@ impl Link {
         let mut kinds = vec!["Shell".into(), "Document".into()];
         if self.tree.on() {
             kinds.extend(["Folder".into(), "Question".into()]);
+        }
+        if self.programs.on() {
+            kinds.push("Program".into());
         }
         Start {
             version: VERSION,
@@ -210,7 +228,7 @@ impl Link {
     /// The first snapshot: the shell, and the document in front with a screen and more of
     /// its lines, so the window shows it without asking first.
     pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
-        let shell = app.state_shell();
+        let shell = self.shell_of(app);
         if let Some(id) = shell.active
             && let Some(buffer) = app.state_buffer(id)
         {
@@ -226,6 +244,15 @@ impl Link {
             );
         }
         self.snapshot(app, shared, shell)
+    }
+
+    /// The shell as this client reads it: no programs before 1.30.
+    fn shell_of(&self, app: &App) -> Shell {
+        let mut shell = app.state_shell();
+        if !self.programs.on() {
+            shell.programs.clear();
+        }
+        shell
     }
 
     fn snapshot(&mut self, app: &App, shared: &mut Shared, mut shell: Shell) -> Snapshot {
@@ -251,7 +278,14 @@ impl Link {
                 sent.extend(some);
                 watched.need.extend(left);
             }
-            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
+            let about = (*id, watched.generation, self.refusals_named);
+            refuse(
+                &mut self.replies,
+                self.shell.as_ref(),
+                about,
+                buffer,
+                refused,
+            );
             objects.push(Object::Document {
                 id: *id,
                 head: head(buffer),
@@ -268,6 +302,7 @@ impl Link {
             &mut shared.asking,
             Instant::now(),
         ));
+        objects.extend(self.programs.objects(app, &mut budget));
         self.seq += 1;
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
@@ -283,6 +318,12 @@ impl Link {
 
     pub fn watch(&mut self, watch: Watch) {
         if self.tree.watch(&watch) {
+            return;
+        }
+        let programs: Vec<ObjectId> = (self.shell.iter())
+            .flat_map(|s| s.programs.iter().map(|p| p.id))
+            .collect();
+        if self.programs.watch(&programs, &watch) {
             return;
         }
         if watch.ranges.is_empty() {
@@ -338,23 +379,26 @@ impl Link {
         use cellix_wire::ServerMsg;
         let mut out = Vec::new();
         if self.resync {
-            let shell = app.state_shell();
+            let shell = self.shell_of(app);
             out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
         } else if self.seq - self.acked >= IN_FLIGHT {
             return (out, true);
         } else if let Some(delta) = self.delta(app, shared) {
             out.push(ServerMsg::Delta(delta));
         }
+        // The pictures the batch names go before it, and those let go of with them.
+        let pictures = self.programs.take_bitmaps();
+        out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         // Lines past a batch's budget are still owed.
-        let owed = self.watched.values().any(|w| !w.need.is_empty());
+        let owed = self.watched.values().any(|w| !w.need.is_empty()) || self.programs.owed();
         (out, owed)
     }
 
     fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
         let origins = &shared.origins;
         let mut changes = Vec::new();
-        let mut shell = app.state_shell();
+        let mut shell = self.shell_of(app);
         shell.active = None;
         // Anything the shell carries, the branch as much as the tabs.
         let changed = (self.shell.as_ref()).is_none_or(|s| {
@@ -431,7 +475,14 @@ impl Link {
                 left.extend(rest);
             }
             watched.need = left;
-            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
+            let about = (*id, watched.generation, self.refusals_named);
+            refuse(
+                &mut self.replies,
+                self.shell.as_ref(),
+                about,
+                buffer,
+                refused,
+            );
         }
         for id in gone {
             self.watched.remove(&id);
@@ -442,6 +493,7 @@ impl Link {
             &mut shared.asking,
             Instant::now(),
         ));
+        changes.extend(self.programs.changes(app, &mut budget));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }
@@ -500,7 +552,35 @@ impl Link {
             Action::Answer(index) => app
                 .state_answer(id, index)
                 .map_err(|why| (Outcome::Rejected, why)),
-            Action::Unknown(_) => Err((Outcome::Rejected, "Not something this server does".into())),
+            // 1.30's input to a program, from a window that reads programs.
+            Action::Key { .. }
+            | Action::Paste(_)
+            | Action::Mouse { .. }
+            | Action::Resize { .. }
+            | Action::Focus(_)
+                if self.programs.on() =>
+            {
+                if let Action::Resize { columns, rows } = act.action {
+                    self.programs.sizes.insert(id, (columns, rows));
+                }
+                app.state_program_act(id, &act.action, &self.programs.sizes)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Find(query) if self.programs.on() => app
+                .state_program_find(id, &query)
+                .map(|(epoch, found)| {
+                    (self.programs.pending).push(Change::Found { id, epoch, found });
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Key { .. }
+            | Action::Paste(_)
+            | Action::Mouse { .. }
+            | Action::Resize { .. }
+            | Action::Focus(_)
+            | Action::Find(_)
+            | Action::Unknown(_) => {
+                Err((Outcome::Rejected, "Not something this server does".into()))
+            }
         };
         if let Err((outcome, why)) = result {
             let revision = app.state_buffer(id).map_or(0, Buffer::revision);
@@ -509,6 +589,7 @@ impl Link {
                 outcome,
                 revision,
                 correction: Some(why),
+                refused: None,
             });
         }
     }
