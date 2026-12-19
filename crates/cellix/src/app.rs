@@ -4406,8 +4406,12 @@ impl App {
         for name in std::mem::take(&mut self.dock.ended) {
             self.say(format!("{name} ended, so its tab closed"));
         }
-        if let Some(text) = self.dock.take_copied() {
-            self.copy_text(text, "Copied");
+        if let Some((id, text)) = self.dock.take_copied() {
+            // A state window that pressed last pressed for it: the copy is that window's.
+            match self.views.programs_by {
+                Some(view) => self.views.program_copies.push((view, id, text)),
+                None => self.copy_text(text, "Copied"),
+            }
         }
         let searched = self.search.poll();
         let reviewed = self.review.as_mut().is_some_and(Review::poll) | self.poll_task_page();
@@ -6313,6 +6317,7 @@ impl App {
         };
         if acts {
             self.views.sizing = self.views.current;
+            self.views.programs_by = None;
         }
         // Whether Ctrl is held, for the pointer's link look. A key or a move carries it; a
         // terminal sends nothing when Ctrl alone goes down, so the shape follows at the next.
@@ -15324,8 +15329,9 @@ impl App {
 
     /// Keeps each session as big as the pane it's in.
     fn fit_dock(&mut self) {
-        // Only the window that acted last sizes them (`App::sizing_view`).
-        if !self.sizing_now() {
+        // Only the window that acted last sizes them (`App::sizing_view`), and none while a
+        // state window does (`Views::programs_by`).
+        if !self.sizing_now() || self.views.programs_by.is_some() {
             return;
         }
         if let (Some(screen), Some(size)) = (self.dock_screen(), self.session_size()) {

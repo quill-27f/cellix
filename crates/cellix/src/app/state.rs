@@ -3,7 +3,7 @@
 //! a window sends as actions. Nothing here draws.
 
 use super::*;
-use cellix_wire::state::{ObjectId, Shell, Tab};
+use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 
 impl App {
     /// The open documents, with the one in front of the current view as the hint.
@@ -36,7 +36,151 @@ impl App {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             branch: self.branch.clone(),
+            programs: self.state_programs(),
         }
+    }
+
+    /// The side pane's programs in its order, with what their tabs are drawn from (1.30).
+    fn state_programs(&self) -> Vec<ProgramTab> {
+        let sessions = &self.dock.sessions;
+        let names = crate::dock::names_of(sessions);
+        (sessions.iter().zip(names))
+            .map(|(session, (label, whole))| ProgramTab {
+                id: session.object,
+                label,
+                whole,
+                serial: session.serial(),
+                name: session.name.clone(),
+                agent: session.agent_in_front().map(str::to_string),
+                shell: session.shell,
+                task: session.task(),
+                browser: session.browser,
+                running: session.running_program().is_some(),
+                exited: session.exited,
+                context: (session.usage.as_ref()).and_then(|u| u.percent()),
+                mark: session.mark().map(|mark| match mark {
+                    crate::dock::TabMark::Working => Mark::Working,
+                    crate::dock::TabMark::NeedsYou { question: false } => Mark::NeedsYou,
+                    crate::dock::TabMark::NeedsYou { question: true } => Mark::Question,
+                    crate::dock::TabMark::Done => Mark::Done,
+                    crate::dock::TabMark::Failed => Mark::Failed,
+                }),
+                acp: session.acp.is_some(),
+            })
+            .collect()
+    }
+
+    /// Numbers the lines of the programs in `watched`, and stops numbering the rest.
+    pub(crate) fn state_count(&mut self, watched: &std::collections::HashSet<ObjectId>) {
+        for session in &mut self.dock.sessions {
+            session.count_lines(watched.contains(&session.object));
+        }
+    }
+
+    /// An action of the acting state window on program `id` (1.30): a key, paste or press
+    /// goes to it as the frame route's would, and makes this window the one that sizes the
+    /// programs, each to the size its area last asked for (`sizes`); a size asked goes to the
+    /// program only while it is. Refused, with the reason, where the program is gone or the
+    /// action isn't one this server takes yet.
+    pub(crate) fn state_program_act(
+        &mut self,
+        id: ObjectId,
+        action: &cellix_wire::state::Action,
+        sizes: &std::collections::HashMap<ObjectId, (u16, u16)>,
+    ) -> Result<(), String> {
+        use cellix_wire::state::Action;
+        let at = (self.dock.sessions.iter())
+            .position(|s| s.object == id)
+            .ok_or("That program has closed")?;
+        let presses = match action {
+            Action::Key { .. } | Action::Paste(_) => true,
+            Action::Mouse { kind, .. } => !matches!(kind, cellix_wire::MouseKind::Move),
+            _ => false,
+        };
+        if presses && self.views.programs_by != Some(self.views.current) {
+            self.views.programs_by = Some(self.views.current);
+            let cell = self.cell_size();
+            for session in &mut self.dock.sessions {
+                if let Some(size) = sizes.get(&session.object) {
+                    session.resize(*size, cell);
+                }
+            }
+        }
+        let session = &mut self.dock.sessions[at];
+        match action {
+            Action::Key { key, mods } => session.key(cellix_wire::key_event(*key, *mods)),
+            Action::Paste(text) => session.paste(text),
+            Action::Mouse {
+                kind,
+                column,
+                row,
+                fine,
+                mods,
+            } => match mouse_kind(*kind) {
+                MouseKind::ScrollUp => session.wheel(true, (*column, *row), *fine),
+                MouseKind::ScrollDown => session.wheel(false, (*column, *row), *fine),
+                kind => {
+                    // Text it selects is the window's own to copy, not the server's.
+                    session.mouse(kind, (*column, *row), *fine, mods.shift);
+                }
+            },
+            Action::Resize { columns, rows } => {
+                if self.views.programs_by == Some(self.views.current) {
+                    let cell = self.cell_size();
+                    self.dock.sessions[at].resize((*columns, *rows), cell);
+                }
+            }
+            Action::Focus(keys) => session.tell_keys(*keys),
+            _ => return Err("Not something this server does".into()),
+        }
+        Ok(())
+    }
+
+    /// What Find finds in program `id` (1.30): every match in its history and screen, as
+    /// the frame route's Find looks, by line number in the numbering it's in now, with that
+    /// numbering's epoch. Refused where the program is gone, has no terminal, or the query
+    /// can't be read.
+    pub(crate) fn state_program_find(
+        &self,
+        id: ObjectId,
+        query: &str,
+    ) -> Result<(u32, Vec<cellix_wire::state::program::Found>), String> {
+        use cellix_core::pattern::{Options, char_ranges};
+        let session = self.state_session(id).ok_or("That program has closed")?;
+        if session.acp.is_some() {
+            return Err("Find isn't in this tab".into());
+        }
+        let matcher = Options::default().matcher(query)?;
+        let lines = session.lines();
+        let mut starts = Vec::with_capacity(lines.len());
+        let mut at = 0;
+        for line in &lines {
+            starts.push(at);
+            at += line.chars().count() + 1;
+        }
+        let head = session.program_head();
+        // The text's first line is the oldest of its history.
+        let first = i64::from(head.base) - i64::from(session.history());
+        let found = char_ranges(&matcher, &lines.join("\n"), FOUND_MOST)
+            .into_iter()
+            .filter_map(|(start, end)| {
+                let line = starts.partition_point(|s| *s <= start).saturating_sub(1);
+                let column = start - starts.get(line).copied().unwrap_or(0);
+                let room = lines.get(line).map_or(0, |l| l.chars().count());
+                let columns = (end - start).min(room.saturating_sub(column)).max(1);
+                Some(cellix_wire::state::program::Found {
+                    line: u32::try_from(first + line as i64).ok()?,
+                    column: u16::try_from(column).ok()?,
+                    columns: u16::try_from(columns).ok()?,
+                })
+            })
+            .collect();
+        Ok((head.epoch, found))
+    }
+
+    /// A program in the side pane by its identity on the state route.
+    pub(crate) fn state_session(&self, id: ObjectId) -> Option<&crate::dock::Session> {
+        self.dock.sessions.iter().find(|s| s.object == id)
     }
 
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {
@@ -135,6 +279,26 @@ impl App {
             .find(|e| e.buffer.path() == Some(path.as_path()))
             .map(|e| e.object)
             .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+}
+
+/// The most matches Find in a program sends, as the frame route's Find keeps.
+const FOUND_MOST: usize = 10_000;
+
+/// The wire's mouse kind as the input's.
+fn mouse_kind(kind: cellix_wire::MouseKind) -> MouseKind {
+    use cellix_wire::MouseKind as Wire;
+    match kind {
+        Wire::Left => MouseKind::Left,
+        Wire::Middle => MouseKind::Middle,
+        Wire::Right => MouseKind::Right,
+        Wire::Up => MouseKind::Up,
+        Wire::Drag => MouseKind::Drag,
+        Wire::Move => MouseKind::Move,
+        Wire::ScrollUp => MouseKind::ScrollUp,
+        Wire::ScrollDown => MouseKind::ScrollDown,
+        Wire::ScrollLeft => MouseKind::ScrollLeft,
+        Wire::ScrollRight => MouseKind::ScrollRight,
     }
 }
 

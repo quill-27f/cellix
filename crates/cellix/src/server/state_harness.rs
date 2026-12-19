@@ -64,6 +64,10 @@ pub(crate) struct StateClient {
     /// The longest message that came, as the wire frames it plain.
     pub(crate) largest: usize,
     pub(crate) streams: (cellix_wire::Encoder, cellix_wire::Encoder),
+    /// Program lines sent to it, over every batch (1.30).
+    pub(crate) program_lines: usize,
+    /// The replies that came, as sent.
+    pub(crate) replies: Vec<cellix_wire::state::Reply>,
 }
 
 /// The bytes a message takes on the wire: plain, and on a remote link through `stream`.
@@ -90,13 +94,14 @@ pub(crate) fn streams() -> (cellix_wire::Encoder, cellix_wire::Encoder) {
 
 impl StateClient {
     pub(crate) fn attach(core: &mut Core, size: (u16, u16)) -> Self {
+        Self::attach_at(core, size, cellix_wire::MINOR)
+    }
+
+    /// A window that says it speaks `minor`, to see what an older peer is sent.
+    pub(crate) fn attach_at(core: &mut Core, size: (u16, u16), minor: u16) -> Self {
         let (server, mut conn) = Pipe::pair();
-        conn.send(&hello(
-            cellix_wire::MINOR,
-            cellix_wire::state::VERSION,
-            size,
-        ))
-        .unwrap();
+        conn.send(&hello(minor, cellix_wire::state::VERSION, size))
+            .unwrap();
         core.connect(server).unwrap();
         Self {
             conn,
@@ -110,6 +115,8 @@ impl StateClient {
             down: [0; 2],
             largest: 0,
             streams: streams(),
+            program_lines: 0,
+            replies: Vec::new(),
         }
     }
 
@@ -138,6 +145,10 @@ impl StateClient {
             self.largest = self.largest.max(plain);
             if matches!(msg, ServerMsg::Delta(_)) && std::mem::take(&mut self.drop_next) {
                 continue;
+            }
+            self.program_lines += program_lines(&msg);
+            if let ServerMsg::Reply(reply) = &msg {
+                self.replies.push(reply.clone());
             }
             match msg {
                 msg if Client::wants(&msg) => {
@@ -191,6 +202,26 @@ impl StateClient {
         (self.state.replica.shell.tabs.iter())
             .find(|t| t.id == id)
             .map(|t| t.label.clone())
+    }
+}
+
+/// Program lines a message carries.
+fn program_lines(msg: &ServerMsg) -> usize {
+    use cellix_wire::state::{Change, Object};
+    match msg {
+        ServerMsg::Snapshot(s) => (s.objects.iter())
+            .map(|o| match o {
+                Object::Program { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum(),
+        ServerMsg::Delta(d) => (d.changes.iter())
+            .map(|c| match c {
+                Change::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum(),
+        _ => 0,
     }
 }
 
