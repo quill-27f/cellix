@@ -1415,3 +1415,44 @@ fn typing_on_the_empty_last_line_asks_for_the_line_before_it() {
     f.batch(0, answer);
     assert_eq!(edits(&f), [(A, text.len() as u64, 0, "x".to_string())]);
 }
+
+/// End, and other keys that move by a line's length, wait for a line not here yet, in order
+/// with what's typed after them: taking an unknown line as empty put End at column 0, and
+/// the typing after it before the line's text (Codex's batch 7 review, 7).
+#[test]
+fn a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after() {
+    let mut f = held_in("abc\ndef\n", &[]);
+    f.key(Key::End, false);
+    f.key(Key::Char('x'), false);
+    assert!(edits(&f).is_empty(), "{:?}", f.acts());
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(0, vec![chunk_of(A, generation, "abc\ndef\n", 0, 2)]);
+    assert_eq!(edits(&f), [(A, 3, 0, "x".to_string())]);
+
+    // Shift+End selects to the end once the line comes, and typing replaces it.
+    let mut f = held_in("abc\ndef\n", &[]);
+    f.input(Input::Key {
+        key: Key::End,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    f.key(Key::Char('y'), false);
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(0, vec![chunk_of(A, generation, "abc\ndef\n", 0, 2)]);
+    assert_eq!(edits(&f), [(A, 0, 3, "y".to_string())]);
+
+    // Down to a line not here keeps its column once it comes.
+    let mut f = held_in("abcdef\nxy\nlonger\n", &[(0, 1)]);
+    f.window.panes[0].place((0, 5), false);
+    f.key(Key::Down, false);
+    f.key(Key::Char('z'), false);
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(
+        0,
+        vec![chunk_of(A, generation, "abcdef\nxy\nlonger\n", 1, 3)],
+    );
+    assert_eq!(edits(&f), [(A, 9, 0, "z".to_string())]);
+}

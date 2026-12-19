@@ -748,8 +748,13 @@ impl Window {
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
-                if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
-                    self.panes[self.focus].step(&doc, key, mods.shift);
+                match self.active().map(|id| self.shown(replica, id)) {
+                    Some(Some(doc)) if doc.known && self.panes[self.focus].can_step(&doc, key) => {
+                        self.panes[self.focus].step(&doc, key, mods.shift);
+                    }
+                    // A line it measures isn't here: it waits for it, and typing behind it.
+                    Some(_) => self.blocked = true,
+                    None => {}
                 }
                 Vec::new()
             }

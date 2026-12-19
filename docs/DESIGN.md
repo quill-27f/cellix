@@ -5506,7 +5506,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   document closes or leaves the pane first, what waited is dropped and said, never put into
   the document in front after it. The wait is for both ends of the selection, which are
   watched and kept inside the document, each with the line either side: the empty line after
-  a last line end is known only from the line before it. A document whose head hasn't come isn't edited or
+  a last line end is known only from the line before it. A move that measures a line not
+  here yet (End, Right, Left over a line end, Up or Down to it) waits for it as typing does,
+  with what's typed after it behind it; Home measures none, and Up or Down only the line it
+  lands on, so a refused line can still be left. A document whose head hasn't come isn't edited or
   selected as an empty one; Select All is of the revision it was made at, and once the
   document moves on the selection is what it highlights.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached

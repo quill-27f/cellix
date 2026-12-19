@@ -5355,3 +5355,10 @@ Each finding was shown by a test that failed first, then fixed.
 - Test: `typing_on_the_empty_last_line_asks_for_the_line_before_it`, a 300-line file with the caret on its empty last line, paged to the top so line 299 is let go of, then typed in. Red first: nothing was edited. The review's one Page Up kept the line in the window's wanted lines, so the test pages to the top.
 - `a_copy_lets_go_of_the_lines_it_asked_for_once_done` checked that only one line past the screen stays watched. It now allows the caret's line with its neighbours, three lines.
 - Next: 7 (moves that measure a line not here yet).
+
+## 2026-12-19 · A move waits for the line it measures (#115, batch 7's review, 7)
+
+- Moves took a line not held as empty. End on a file whose lines hadn't come put the caret at column 0, and the x typed after it went in before "abc". Shift+End lost its selection the same way. `Pane::can_step` now says whether the line a move measures is here. A move that measures a missing line blocks the way an edit does: it waits for the line, and what's typed after it waits behind it, in order.
+- End and Right measure the caret's line. Left measures the line before when it's at column 0, and the caret's line otherwise. Up and Down measure only the line they land on, so a caret on a refused line can still move away. Home measures nothing.
+- Test: `a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after`, covering End then x, Shift+End then y, and Down to a shorter line then z, each with its line arriving later. Red first: x went in at byte 0. A first draft made Up wait for the caret's own line too. `a_line_refused_drops_what_waited_and_says_why` caught that, because a refused line could never be left.
+- Next: 5 on 1.23, with Question's default and cancel for claude-surfaces.

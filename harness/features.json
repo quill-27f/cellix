@@ -14667,5 +14667,12 @@
     "title": "Typing on the empty line after a file's last line end, once the line before it was let go of, asks for that line too, so the typing goes in rather than waiting for good",
     "test": "typing_on_the_empty_last_line_asks_for_the_line_before_it",
     "passes": true
+  },
+  {
+    "id": "state-move-waits-for-its-line",
+    "milestone": 17,
+    "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",
+    "test": "a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after",
+    "passes": true
   }
 ]
