@@ -1,7 +1,17 @@
 //! Opt-in guarded native screenshots with isolated settings and no network.
 use super::*;
 
+/// The design board a `notice-<option>-<light|dark>` scene shows in place of the window
+/// (#127's options).
+pub(crate) static BOARD: std::sync::Mutex<Option<(char, bool)>> = std::sync::Mutex::new(None);
+
 pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
+    if let Some(rest) = scene.strip_prefix("notice-")
+        && let Some((option, theme)) = rest.split_once('-')
+        && let Some(option) = option.chars().next()
+    {
+        *BOARD.lock().unwrap() = Some((option, theme == "light"));
+    }
     // All scenes can start helpers that read or update account settings.
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let root = std::env::temp_dir().canonicalize()?;
@@ -205,6 +215,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
                 .collect();
         }
         "empty" => app.library.bookmarks.clear(),
+        // #127's design boards: the board stands in for the window (`BOARD`).
+        name if name.starts_with("notice-") => {}
         "notifications" => app.page = Page::Notifications,
         "inbox" => {
             app.page = Page::Notifications;
@@ -1025,7 +1037,6 @@ fn settle(ctx: &Context, term: &mut Terminal) {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) static CAPTURE_READY: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -1033,15 +1044,22 @@ pub(crate) static CAPTURE_READY: std::sync::atomic::AtomicBool =
 /// snapshot, so the usual second-frame screenshot would miss it.
 #[cfg(target_os = "macos")]
 pub(crate) fn browser_capture(ctx: &Context) {
+    capture(ctx, "Browser");
+}
+
+/// Takes the scene's picture once it's ready, rather than eframe's own on its second pass,
+/// to `CELLIX_SCENE_CAPTURE`, then closes as a finished scene does, on every Unix.
+pub(crate) fn capture(ctx: &Context, what: &str) {
     static REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if REQUESTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    eprintln!("Browser scene ready, requesting the Desktop screenshot");
+    eprintln!("{what} scene ready, requesting the Desktop screenshot");
     let target = std::env::var_os("CELLIX_SCENE_CAPTURE").unwrap();
     let repaint = ctx.clone();
+    let what = what.to_string();
     ctx.request_screenshot(move |image| {
-        eprintln!("Browser scene received the Desktop screenshot, encoding PNG");
+        eprintln!("{what} scene received the Desktop screenshot, encoding PNG");
         let file = std::fs::File::create(target).unwrap();
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
         // A debug PNG encode can outlast the scene deadline under load
@@ -1189,11 +1207,9 @@ pub(super) fn rest_pointer(ctx: &Context, app: &mut Desktop, raw: &mut egui::Raw
     // with the server's echo of it in, as the browser scenes take theirs.
     static RESTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let rested = RESTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(target_os = "macos")]
     if rested == 30 {
-        browser_capture(ctx);
+        capture(ctx, "Pointer");
     }
-    let _ = rested;
     ctx.request_repaint();
 }
 
