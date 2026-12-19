@@ -2217,6 +2217,10 @@ pub struct App {
     workflow: workflow::State,
     /// Set when the user asks to leave.
     pub quit: bool,
+    /// In a test with `CELLIX_APP_ROUTE=state`, what's drawn and pressed goes through the
+    /// workspace server's state route and a state client's window (#115 step 5).
+    #[cfg(test)]
+    pub(crate) route: crate::server::state_harness::RouteCell,
 }
 
 impl App {
@@ -2434,6 +2438,8 @@ impl App {
             search,
             workflow: workflow::State::default(),
             quit: false,
+            #[cfg(test)]
+            route: crate::server::state_harness::RouteCell::from_env(),
         };
         app.dock.docked = app.docked();
         app.agents.docked = app.docked();
@@ -6282,6 +6288,10 @@ impl App {
     }
 
     pub fn handle(&mut self, event: Event) {
+        #[cfg(test)]
+        let Some(event) = crate::server::state_harness::handle(self, event) else {
+            return;
+        };
         self.handle_input(event, None);
     }
 
@@ -24591,6 +24601,10 @@ impl App {
     }
 
     pub fn draw(&self, grid: &mut Grid) {
+        #[cfg(test)]
+        if crate::server::state_harness::draw(self, grid) {
+            return;
+        }
         grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
         self.finish_caret(grid);
     }

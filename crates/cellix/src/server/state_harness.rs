@@ -380,3 +380,271 @@ impl FrameClient {
         self.send(core, press(MouseKind::Up));
     }
 }
+
+/// Whether this run's App tests go through the state route: `CELLIX_APP_ROUTE=state`, as
+/// `harness/x test-state` runs them (#115 step 5).
+fn route_from_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CELLIX_APP_ROUTE").as_deref() == Ok("state"))
+}
+
+/// An App's way to the person in a test: drawn by itself, as on the frame route, or through
+/// the workspace server's state route and a state client's window. On the state route an App
+/// test's draws are the window's grid and its presses are the window's input, so the same
+/// assertions read what a state window shows and changes.
+#[derive(Default)]
+pub(crate) struct RouteCell {
+    on: bool,
+    /// The route is taking a turn: what the App does meanwhile is the server's own.
+    busy: std::cell::Cell<bool>,
+    route: std::cell::RefCell<Option<Box<Route>>>,
+}
+
+impl RouteCell {
+    pub(crate) fn from_env() -> Self {
+        Self {
+            on: route_from_env(),
+            ..Self::default()
+        }
+    }
+
+    /// Puts this App on the state route, or back on frames, whatever the run's mode.
+    pub(crate) fn set(&mut self, on: bool) {
+        self.on = on;
+        *self.route.get_mut() = None;
+    }
+}
+
+/// Draws `app` into `grid` through the state route, if it's on: what was owed goes across
+/// and the state client's window draws. Says whether it did.
+pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
+    let cell = &app.route;
+    if !cell.on || cell.busy.get() {
+        return false;
+    }
+    cell.busy.set(true);
+    let mut slot = cell.route.borrow_mut();
+    let route = slot.get_or_insert_with(|| Box::new(Route::new(app)));
+    route.settle(app);
+    route.draw(app, grid);
+    cell.busy.set(false);
+    true
+}
+
+/// Takes the person's `event` through the state route, if it's on, and gives it back if it
+/// isn't, for the App to handle itself.
+pub(crate) fn handle(app: &mut App, event: Event) -> Option<Event> {
+    if !app.route.on || app.route.busy.get() {
+        return Some(event);
+    }
+    app.route.busy.set(true);
+    let mut route = (app.route.route.get_mut().take()).unwrap_or_else(|| Box::new(Route::new(app)));
+    route.handle(app, event);
+    *app.route.route.get_mut() = Some(route);
+    app.route.busy.set(false);
+    None
+}
+
+/// The state route for one App: the server's end of it, as `Core` keeps it for a state
+/// client (its `Link` and what all state clients share), a connection in memory that
+/// encodes and decodes every message as a socket does, and the client with its window.
+pub(crate) struct Route {
+    server: ServerConn,
+    conn: ClientConn,
+    link: state::Link,
+    shared: state::Shared,
+    client: Client,
+    /// Actions that came while the App could only be read, for its next turn.
+    acts: Vec<cellix_wire::state::Act>,
+}
+
+/// The most turns one settling takes: past it something keeps sending.
+const TURNS: usize = 64;
+
+impl Route {
+    /// A state client attaching to `app`'s server: the start and first snapshot a `Core`
+    /// sends one that offered state, of the App's view in front.
+    fn new(app: &App) -> Self {
+        let (mut server, conn) = Pipe::pair();
+        let mut link = state::Link::new(1, 1);
+        link.tree = state_tree::TreeLink::new(true);
+        let mut shared = state::Shared::default();
+        let first = link.first(app, &mut shared, app.size().1);
+        server.send(&ServerMsg::StateStart(link.start())).unwrap();
+        server.send(&ServerMsg::Snapshot(first)).unwrap();
+        Self {
+            server,
+            conn,
+            link,
+            shared,
+            client: Client::new(app.size()),
+            acts: Vec::new(),
+        }
+    }
+
+    /// One turn of each loop: the server takes what the client sent and sends what's due,
+    /// and the client takes it. Actions wait in `acts`. Says whether anything moved.
+    fn turn(&mut self, app: &App) -> bool {
+        let mut moved = false;
+        while let Some(msg) = self.server.try_recv() {
+            moved = true;
+            match msg {
+                ClientMsg::Watch(watch) => self.link.watch(watch),
+                ClientMsg::Applied { seq } => self.link.applied(seq),
+                ClientMsg::Resync(_) => self.link.resync(),
+                ClientMsg::Act(act) => self.acts.push(act),
+                _ => {}
+            }
+        }
+        self.shared.folders.poll(app);
+        let (out, _owed) = self.link.due(app, &mut self.shared);
+        for msg in &out {
+            moved = true;
+            self.server.send(msg).unwrap();
+        }
+        while let Some(msg) = self.conn.try_recv() {
+            moved = true;
+            if Client::wants(&msg) {
+                let out = self.client.take(msg);
+                self.out(out);
+            }
+        }
+        moved
+    }
+
+    /// Turns until nothing moves, with `app` only to read.
+    fn settle(&mut self, app: &App) {
+        for _ in 0..TURNS {
+            if !self.turn(app) {
+                break;
+            }
+        }
+    }
+
+    /// Turns until nothing moves, carrying out the actions that come.
+    fn settle_acting(&mut self, app: &mut App) {
+        for _ in 0..TURNS {
+            let moved = self.turn(app);
+            let acts = std::mem::take(&mut self.acts);
+            let acted = !acts.is_empty();
+            for act in acts {
+                self.link.act(app, &mut self.shared, act);
+            }
+            if !moved && !acted {
+                break;
+            }
+        }
+    }
+
+    fn out(&mut self, out: Vec<Out>) {
+        for out in out {
+            match out {
+                Out::Send(msg) => self.conn.send(&msg).unwrap(),
+                // The window's own clipboard, which no App test can read.
+                Out::Clipboard(_) => {}
+            }
+        }
+    }
+
+    fn draw(&mut self, app: &App, grid: &mut Grid) {
+        self.client.draw(grid, app.measure().as_ref());
+    }
+
+    /// The person's `event`, as the terminal client on the state route takes it: keys,
+    /// pasted text and the mouse go to the window, which acts locally or sends actions. A
+    /// resize goes to both ends, and the clock is the server's.
+    fn handle(&mut self, app: &mut App, event: Event) {
+        // A real client has drawn what changed before the person presses on it.
+        self.settle_acting(app);
+        let mut scratch = Grid::new(1, 1, cellix_render::Style::default());
+        self.draw(app, &mut scratch);
+        let input = match event {
+            Event::Key(key) => Some(Input::Key {
+                key: crate::client::key_out(key.key),
+                mods: crate::client::mods_out(key.mods),
+                repeat: false,
+            }),
+            Event::Paste(text) => Some(Input::Text(text)),
+            Event::Mouse(mouse) => Some(crate::client::mouse_out(mouse, 1)),
+            Event::Resize(cols, rows) => {
+                app.handle(Event::Resize(cols, rows));
+                let out = self.client.resize((cols, rows));
+                self.out(out);
+                None
+            }
+            Event::Tick => {
+                app.handle(Event::Tick);
+                let watched = self.link.tree.watching().collect();
+                self.shared.folders.look(app, &watched, Instant::now());
+                self.shared.asking.moved(app);
+                None
+            }
+        };
+        if let Some(input) = input {
+            let out = self.client.input(&input, app.measure().as_ref());
+            self.out(out);
+        }
+        self.settle_acting(app);
+    }
+}
+
+mod route_tests {
+    use super::*;
+    use cellix_input::KeyEvent;
+
+    fn screen(app: &App) -> String {
+        let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+        app.draw(&mut grid);
+        text_of(&grid)
+    }
+
+    /// `harness/x test-state` runs the App suite with every App on the state route. This is
+    /// what makes that mean something: on the route an App test's screen is what a state
+    /// client's window drew from the server's batches, not the App's own frame, and its keys
+    /// reach the App only as the window's actions, carried out by the server.
+    #[test]
+    fn the_app_suites_state_mode_draws_and_types_through_a_state_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
+        let mut app = App::new(root.clone(), (100, 30));
+        app.route.set(false);
+        app.open(&root.join("notes.txt")).unwrap();
+        // Only the App's own frame has the bar's Quit and the Explorer's row for the file.
+        let frame_only = |screen: &str| screen.contains("Quit") && screen.contains("▪ notes.txt");
+        let frame = screen(&app);
+        assert!(frame_only(&frame), "{frame}");
+
+        app.route.set(true);
+        let state = screen(&app);
+        assert!(
+            !frame_only(&state),
+            "a frame-only assertion holds on the state route:\n{state}"
+        );
+        assert!(
+            state.contains("1  one") && state.contains("notes.txt  Ln 1, Col 1"),
+            "{state}"
+        );
+
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Char('x'))));
+        let tab = app
+            .state_shell()
+            .tabs
+            .iter()
+            .find(|t| t.label == "notes.txt")
+            .unwrap()
+            .id;
+        assert_eq!(app.state_buffer(tab).unwrap().text(), "xone\ntwo\n");
+        let typed = screen(&app);
+        assert!(
+            typed.contains("1  xone") && typed.contains("Ln 1, Col 2"),
+            "{typed}"
+        );
+        assert!(!frame_only(&typed), "{typed}");
+
+        // Back on frames, the same App draws itself, with the edit the window sent.
+        app.route.set(false);
+        let back = screen(&app);
+        assert!(frame_only(&back) && back.contains("xone"), "{back}");
+    }
+}

@@ -14888,6 +14888,13 @@
     "passes": true
   },
   {
+    "id": "app-suite-state-mode",
+    "milestone": 17,
+    "title": "The App suite runs on the state route with harness/x test-state: each test's App is drawn by a state client's window from the server's state batches over an encoded connection, and its keys and presses reach the App only as the window's actions, so a frame-only assertion fails there; the failing tests are listed by surface and owner",
+    "test": "the_app_suites_state_mode_draws_and_types_through_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-pane-in-theme",
     "milestone": 17,
     "title": "A state window's panes draw their text, line numbers, selection and missing lines in the window's own theme, light as well as dark",
