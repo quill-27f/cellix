@@ -42,6 +42,20 @@ def gone_within(pid, seconds=5):
     return not alive(pid)
 
 
+def checked_kill(pid):
+    """A pattern for the command that ends `pid` only while it's the process that started when
+    the log says: a number read from the log hours later may be another's (claude-review's
+    guard recheck, N3)."""
+    return (rf"^LC_ALL=C TZ=UTC ps -o lstart= -p {pid} \| grep -qx "
+            rf"'[A-Z][a-z]{{2}} [A-Z][a-z]{{2}} [ 0-9]\d \d\d:\d\d:\d\d \d{{4}} \*' && kill {pid}$")
+
+
+def ending(pid, start):
+    """That command for `pid` started at `start` seconds."""
+    when = time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(start))
+    return f"LC_ALL=C TZ=UTC ps -o lstart= -p {pid} | grep -qx '{when} *' && kill {pid}"
+
+
 def running(pattern):
     out = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
     return [int(p) for p in out.stdout.split()]
@@ -139,9 +153,10 @@ class Reap(unittest.TestCase):
             return f.read()
 
     def end_command(self, pid):
-        """The command the log gives to end what's left with pid at its top."""
-        found = re.findall(rf"left running: pid {pid} started [^\n]*? \(end it with: ([^)]*)\)",
-                           self.logged())
+        """The command the log gives to end what's left with pid at its top: last on its line,
+        as it holds parentheses of its own."""
+        found = re.findall(rf"left running: pid {pid} started [^\n]*; end it with: ([^\n]*)$",
+                           self.logged(), re.M)
         self.assertEqual(len(found), 1, self.logged())
         return found[0]
 
@@ -154,7 +169,7 @@ class Reap(unittest.TestCase):
         self.assertIn("nothing was signalled", ran.stderr)
         # The command it gives ends it, run deliberately.
         command = self.end_command(pid)
-        self.assertEqual(command, f"kill {pid}")
+        self.assertRegex(command, checked_kill(pid))
         subprocess.run(["sh", "-c", command], check=True)
         self.assertTrue(gone_within(pid))
 
@@ -172,7 +187,8 @@ class Reap(unittest.TestCase):
             self.addCleanup(os.kill, child, signal.SIGKILL)
         self.assertEqual(len(children), 1, children)
         self.assertTrue(alive(pid), "a leftover was signalled")
-        self.assertEqual(self.end_command(pid), f"kill {pid} {children[0]}")
+        self.assertRegex(self.end_command(pid),
+                         checked_kill(pid)[:-1] + "; " + checked_kill(children[0])[1:])
 
     def test_one_run_through_a_link_elsewhere_is_found(self):
         elsewhere = tempfile.mkdtemp(dir="/tmp")
@@ -239,9 +255,10 @@ class Reap(unittest.TestCase):
         ran = self.guard(f"{host} session-host {socket} & {host} session-host {unnamed}")
         self.assertEqual(ran.returncode, 70, ran.stderr)
         logged = self.logged()
-        self.assertIn(f"session-host {socket} (started by test terminal::a_leaky_one::workspace)\n",
+        self.assertIn(f"session-host {socket} (started by test terminal::a_leaky_one::workspace)"
+                      "; end it with: ",
                       logged)
-        self.assertIn(f"session-host {unnamed}\n", logged)
+        self.assertIn(f"session-host {unnamed}; end it with: ", logged)
         self.assertNotIn("decoy", logged)
         self.assertNotIn("second line", logged)
 
@@ -257,7 +274,7 @@ class Reap(unittest.TestCase):
                          timeout=90)
         self.assertEqual(ran.returncode, 70, ran.stderr)
         for socket in sockets:
-            self.assertIn(f"session-host {socket}\n", self.logged())
+            self.assertIn(f"session-host {socket}; end it with: ", self.logged())
         self.assertEqual(len(running(f"^{host} session-host")), 2, "a leftover was signalled")
 
     def test_a_listing_that_failed_is_not_taken_for_nothing_left(self):
@@ -312,8 +329,9 @@ class Reap(unittest.TestCase):
                          timeout=90)
         self.assertEqual(ran.returncode, 70, ran.stderr)
         logged = self.logged()
-        self.assertIn(f"session-host {sockets[0]} (started by test tests::behind_a_pipe)\n", logged)
-        self.assertIn(f"session-host {sockets[1]}\n", logged)
+        self.assertIn(f"session-host {sockets[0]} (started by test tests::behind_a_pipe)"
+                      "; end it with: ", logged)
+        self.assertIn(f"session-host {sockets[1]}; end it with: ", logged)
         self.assertEqual(len(running(f"^{host} session-host")), 2, "a leftover was signalled")
 
     def test_a_program_started_apart_during_the_job_is_left_alone_and_said(self):
@@ -360,9 +378,11 @@ class Reap(unittest.TestCase):
         try:
             self.assertEqual(ran.returncode, 70, ran.stderr)
             logged = self.logged()
-            self.assertRegex(logged, rf"left running: pid \d+ [^\n]*: {host} session-host {mine}\n")
+            self.assertRegex(logged, rf"left running: pid \d+ [^\n]*: {host} session-host "
+                                     rf"{mine}; end it with: ")
             self.assertRegex(logged,
-                             rf"running, not this job's: pid \d+ [^\n]*: {host} session-host {other}\n")
+                             rf"running, not this job's: pid \d+ [^\n]*: {host} session-host "
+                             rf"{other}; end it with: ")
             self.assertIn("left 1 program(s)", ran.stderr)
             self.assertEqual(len(running(f"^{host} session-host {mine}")), 1, "it was signalled")
             self.assertEqual(len(running(f"^{host} session-host {other}")), 1, "it was signalled")
@@ -445,6 +465,140 @@ class Reap(unittest.TestCase):
         own, decoy = pids
         self.assertTrue(gone_within(own), "the job's own child outlived its stop")
         self.assertTrue(alive(decoy), "one outside the job's group was signalled")
+
+    def env(self):
+        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
+               "CELLIX_GUARD_SLOTS": "1"}
+        env.pop("CI", None)
+        env.pop("CELLIX_GUARD_OWN", None)
+        return env
+
+    def test_a_leftover_writing_faster_than_the_guard_is_read_doesnt_hold_it(self):
+        # The relay copied until a read found nothing more, so a leftover writing into the
+        # job's output faster than the guard's reader took it held the guard, and its slot,
+        # for good (claude-review's guard recheck, N1). What it writes once the job has ended
+        # isn't the job's output: the relay copies what was there then, and stops.
+        # A little, then it says it's writing, and writes on at 640 KB a second, ten times
+        # what the guard's reader takes, so even slowed on a busy machine it outpaces it.
+        ready = os.path.join(self.repo, "writing")
+        writer = (f"python3 -I -c 'import sys, time; sys.stdout.write(\"w\" * 102400); "
+                  f"sys.stdout.flush(); open(\"{ready}\", \"w\").close(); "
+                  "[(sys.stdout.write(\"w\" * 32768), sys.stdout.flush(), time.sleep(0.05)) "
+                  "for _ in range(4000)]'")
+        # It ends while the writer writes.
+        job = (f"echo before; {writer} & echo $! >> {self.pids}; "
+               f"until [ -e {ready} ]; do sleep 0.05; done; exit 0")
+        guard = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
+                                 cwd=self.repo, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, env=self.env())
+        self.addCleanup(guard.stdout.close)
+        self.addCleanup(lambda: guard.poll() is None and guard.kill())
+        # 64 KB a second: what the job wrote before it ended takes 20 s at most.
+        got, until = b"", time.time() + 60
+        while time.time() < until:
+            chunk = guard.stdout.read1(8192)
+            if not chunk:
+                break
+            got += chunk
+            time.sleep(0.125)
+        for pid in self.started():
+            self.addCleanup(lambda p=pid: alive(p) and os.kill(p, signal.SIGKILL))
+        self.assertLess(time.time(), until, "the guard's output never ended")
+        self.assertEqual(guard.wait(timeout=10), 0)
+        self.assertTrue(got.startswith(b"before"), got[:40])
+
+    def test_memory_the_group_stop_cant_reach_isnt_counted_as_the_jobs(self):
+        # A program the job started in a session of its own is outside the group the guard
+        # stops, so counting it to the budget gave a 137 that left the memory in use
+        # (claude-review's guard recheck, N2).
+        big = ("python3 -I -c 'import os, time; os.setsid(); b = b\"x\" * (400 << 20); "
+               "time.sleep(30)'")
+        job = f"{big} & echo $! >> {self.pids}; sleep 4; exit 0"
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
+                                 stderr=err, env=self.env(), timeout=150)
+            err.seek(0)
+            said = err.read()
+        [apart] = self.started()
+        self.addCleanup(lambda: alive(apart) and os.kill(apart, signal.SIGKILL))
+        self.assertNotIn("over memory budget", said)
+        self.assertEqual(ran.returncode, 0, said)
+
+    def test_a_memory_stop_says_what_runs_apart_from_the_group_and_how_to_end_it(self):
+        # Stopped for memory, the job's group ends; what it started in a session of its own
+        # doesn't, and is said with what it holds and a command that ends it only while it's
+        # that process (claude-review's guard recheck, N2; claude-2).
+        apart = ("python3 -I -c 'import os, sys; os.setsid(); "
+                 "os.execv(sys.argv[1], sys.argv[1:])'")
+        big = "python3 -I -c 'import time; b = b\"x\" * (400 << 20); time.sleep(60)'"
+        job = f"{apart} {self.program} 300 & echo $! >> {self.pids}; sleep 1; {big}"
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
+                                 stderr=err, env=self.env(), timeout=150)
+            err.seek(0)
+            said = err.read()
+        [pid] = self.started()
+        self.assertEqual(ran.returncode, 137, said)
+        self.assertTrue(alive(pid), "the stop reached one outside the job's group")
+        found = re.findall(rf"^guard: still running apart from the job's group: pid {pid} "
+                           rf"started [^\n]*; end it with: ([^\n]*)$", said, re.M)
+        self.assertEqual(len(found), 1, said)
+        self.assertIn(f"still running apart from the job's group: pid {pid}", self.logged())
+        self.assertRegex(found[0], checked_kill(pid))
+        subprocess.run(["sh", "-c", found[0]], check=True)
+        self.assertTrue(gone_within(pid))
+
+    def test_a_checked_end_command_leaves_a_number_another_process_has_now_alone(self):
+        other = subprocess.Popen([self.program, "120"])
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        time.sleep(1.5)
+        # The log's start for that number, from a process that had it before this one.
+        command = ending(other.pid, time.time() - 3600)
+        subprocess.run(["sh", "-c", command])
+        time.sleep(0.3)
+        self.assertIsNone(other.poll(), "a number another process has now was signalled")
+
+    def test_a_terminal_the_guard_was_given_stays_the_jobs(self):
+        # Only what isn't a terminal goes through the guard's files: cargo keeps its colours
+        # and progress on a terminal with the other stream piped (claude-review's guard
+        # recheck, N3).
+        import pty
+        for tty_fd, name in ((1, "stdout"), (2, "stderr")):
+            other = 3 - tty_fd
+            main, side = pty.openpty()
+            try:
+                job = f"[ -t {tty_fd} ] && echo kept >&{other} || echo lost >&{other}"
+                streams = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+                streams[name] = side
+                ran = subprocess.run([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
+                                     cwd=self.repo, env=self.env(), timeout=150, **streams,
+                                     text=True)
+            finally:
+                os.close(side)
+                os.close(main)
+            told = ran.stderr if tty_fd == 1 else ran.stdout
+            self.assertEqual(told.strip().splitlines()[-1:], ["kept"], (name, told))
+
+    def test_a_live_peer_guards_group_is_read_from_its_lock(self):
+        state = os.path.join(self.repo, ".git", "cellix-guard")
+        reap = load_reap()
+
+        def lock(name, pid, group):
+            os.makedirs(os.path.join(state, name))
+            with open(os.path.join(state, name, "pid"), "w") as f:
+                f.write(f"{pid}\n")
+            if group is not None:
+                with open(os.path.join(state, name, "group"), "w") as f:
+                    f.write(f"{group}\n")
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        lock("lock", os.getpid(), 40)          # this guard's own
+        lock("lock.2", os.getpid(), 41)        # a live peer's
+        lock("lock.3", dead.pid, 42)           # a guard that's gone
+        lock("lock.4", os.getpid(), None)      # one from before groups were written
+        self.assertEqual(reap.peer_groups(state, os.path.join(state, "lock")), {41})
 
     def test_what_ran_before_the_job_is_left_alone(self):
         before = subprocess.Popen([self.program, "120"])
@@ -540,7 +694,7 @@ class Report(unittest.TestCase):
     def test_a_leftover_in_the_jobs_group_is_said_with_its_command_never_signalled(self):
         lines = self.sweep(Table(self.reap, {20: proc(argv=[BUILT, "serve"])}))
         what, pid, started, cwd, said, command = lines[("left", 20)]
-        self.assertEqual(command, "kill 20")
+        self.assertEqual(command, ending(20, 150))
         self.assertIn("serve", said)
         self.assertEqual(started, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(150)))
 
@@ -551,7 +705,8 @@ class Report(unittest.TestCase):
         lines = self.sweep(table)
         self.assertEqual(list(lines), [("left", 20)])
         self.assertIn("sleep 9", self.said(lines[("left", 20)]))
-        self.assertEqual(lines[("left", 20)][5], "kill 20 21 22")
+        self.assertEqual(lines[("left", 20)][5],
+                         "; ".join([ending(20, 150), ending(21, 151), ending(22, 152)]))
 
     def test_a_group_whose_number_is_another_process_now_is_unsure(self):
         table = Table(self.reap, {10: proc(pgid=10, start=(180, 0), exe="/bin/zsh"),
@@ -609,7 +764,7 @@ class Report(unittest.TestCase):
         table = Table(self.reap, {20: proc(start=(160, 0)),
                                   21: proc(ppid=20, pgid=77, start=(160, 0))})
         lines = self.sweep(table)
-        self.assertEqual(lines[("left", 20)][5], "kill 20")
+        self.assertEqual(lines[("left", 20)][5], ending(20, 160))
         self.assertIn(("unowned", 21), lines)
 
     def test_naming_the_runs_folder_takes_a_whole_path_component(self):
@@ -654,7 +809,7 @@ class Report(unittest.TestCase):
         table = Table(self.reap, {20: proc(), 21: proc()})
         table.failing.add(21)
         lines = self.sweep(table)
-        self.assertEqual(lines[("left", 20)][5], "kill 20")
+        self.assertEqual(lines[("left", 20)][5], ending(20, 150))
         self.assertIn("couldn't be read", self.said(lines[("unsure", 21)]))
         self.assertIsNone(lines[("unsure", 21)][5])
 
@@ -686,6 +841,32 @@ class Report(unittest.TestCase):
         table.on[("info", 20, 3)] = parent_ends
         lines = self.sweep(table)
         self.assertIn(("left", 21), lines)
+
+    def test_a_peer_jobs_programs_are_said_as_its_with_no_command(self):
+        # Another guarded job's tests run beside this one: theirs, still running, and not for
+        # this job's reader to end (claude-review's guard recheck, N3).
+        job = self.job._replace(peers=frozenset({30}))
+        table = Table(self.reap, {40: proc(pgid=30), 41: proc(ppid=40, pgid=41, start=(151, 0)),
+                                  20: proc()})
+        lines = self.reap.sweep(table, job, 0.3)
+        lines = {(line[0], line[1]): line for line in lines}
+        self.assertEqual(set(lines), {("left", 20), ("peer", 40), ("peer", 41)})
+        self.assertIsNone(lines[("peer", 40)][5])
+        self.assertIsNone(lines[("peer", 41)][5])
+
+    def test_one_unreadable_whose_program_isnt_built_here_isnt_the_jobs(self):
+        # Another agent's process, caught as it started or ended, couldn't have its arguments
+        # read: said as maybe the job's, it failed a job that passed. Its program was read, and
+        # isn't one built here, so it's no leftover of the job's.
+        table = Table(self.reap, {50: proc(exe="/usr/bin/other"), 51: proc()})
+        # Another's, unreadable through the first look only, as one starting or ending is; one
+        # built here that stays so is still said.
+        table.on[("argv", 50, 1)] = lambda t: t.failing.add(50)
+        table.on[("info", 50, 3)] = lambda t: t.failing.discard(50)
+        table.on[("argv", 51, 1)] = lambda t: t.failing.add(51)
+        lines = self.sweep(table)
+        self.assertNotIn(("unsure", 50), lines)
+        self.assertIn(("unsure", 51), lines)
 
     def test_one_that_ends_during_grace_isnt_said(self):
         table = Table(self.reap, {20: proc()})

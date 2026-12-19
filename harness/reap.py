@@ -174,6 +174,7 @@ class Snapshot(NamedTuple):
     unsure: dict     # pid -> why it couldn't be told
     changed: dict    # pid -> Proc first read, for a number another process took meanwhile
     undetailed: set  # this user's, started during the job, read the same twice, details unread
+    programs: dict = {}  # pid -> its program, where a read gave it, the unsure's too
 
 
 def snapshot(system, me, since):
@@ -189,12 +190,14 @@ def snapshot(system, me, since):
             continue
         if proc is not None:
             first[pid] = proc
-    details = {}
+    details, programs = {}, {}
     for pid, proc in first.items():
         if proc.uid != me or started(proc) < since:
             continue
         try:
             exe = system.exe(pid)
+            if exe is not None:
+                programs[pid] = exe
             cwd = system.cwd(pid) if exe is not None else None
             argv = system.argv(pid) if cwd is not None else None
         except Unsure as e:
@@ -219,7 +222,7 @@ def snapshot(system, me, since):
     # (Codex's c4ee578d review, 4).
     undetailed = {p for p, d in details.items() if d is None and p in procs}
     return Snapshot(procs, {p: d for p, d in details.items() if p in procs and d is not None},
-                    unsure, changed, undetailed)
+                    unsure, changed, undetailed, programs)
 
 
 def private_folder(own, me):
@@ -255,6 +258,7 @@ class Job(NamedTuple):
     leader_start: object  # (seconds, microseconds), or None
     own: list
     me: int
+    peers: frozenset = frozenset()  # the groups of other guarded jobs running now
 
     def built_here(self, exe):
         places = [os.path.join(os.path.realpath(self.top), t)
@@ -318,6 +322,11 @@ def judge(snap, job, known=frozenset()):
     unsure = {pid: why for pid, why in unsure.items() if pid not in proven and candidate(pid)}
     # What may be the job's but couldn't be read, or changed while it was.
     for pid, why in snap.unsure.items():
+        # Its program read, and not one built here: whatever it is, it's no leftover of the
+        # job's. Another agent's process caught starting or ending, as anyone's of this user
+        # is now and then, failed a job that passed.
+        if pid in snap.programs and not job.built_here(snap.programs[pid]):
+            continue
         unsure.setdefault(pid, f"it couldn't be read: {why}")
     for pid, was in snap.changed.items():
         if was.uid == job.me and started(was) >= job.start \
@@ -446,6 +455,39 @@ def when(start):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start[0])) if start else "?"
 
 
+def checked_kill(pid, start):
+    """`kill pid`, run only while pid is the process that started at `start`, as
+    `TZ=UTC LC_ALL=C ps -o lstart=` says it, to the second, with the spaces ps pads it with."""
+    began = time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(start[0]))
+    return f"LC_ALL=C TZ=UTC ps -o lstart= -p {pid} | grep -qx '{began} *' && kill {pid}"
+
+
+def peer_groups(state, own, system=None):
+    """The process groups of the other guarded jobs running now, as each guard writes its
+    job's beside its lock, in `state`: a lock whose guard has gone names nothing, and `own` is
+    this job's. Whether a guard runs is read, never asked with a signal."""
+    system = system or MacOS()
+    groups = set()
+    for name in sorted(os.listdir(state)) if os.path.isdir(state) else []:
+        lock = os.path.join(state, name)
+        if not (name == "lock" or name.startswith("lock.")) or os.path.realpath(lock) \
+                == os.path.realpath(own):
+            continue
+        guard, group = bounded(os.path.join(lock, "pid"), 32), \
+            bounded(os.path.join(lock, "group"), 32)
+        try:
+            guard, group = int(guard), int(group)
+        except (TypeError, ValueError):
+            continue
+        try:
+            if system.info(guard) is None:
+                continue
+        except Unsure:
+            pass  # may run: what's its job's then gets no command, which is the careful way
+        groups.add(group)
+    return groups
+
+
 def sweep(system, job, grace):
     """What the job left, as (what, pid, started, folder, said, command) for each: looked at
     until it has ended or for `grace` seconds, and never signalled."""
@@ -484,10 +526,23 @@ def sweep(system, job, grace):
     def ending(pids):
         # A command only for what the last look read the same twice: a number that changed
         # while read is another's, and one that couldn't be read may be anyone's (claude-review
-        # of 99f7baec, 2). The rest are said, to be looked at before they're ended.
+        # of 99f7baec, 2). The rest are said, to be looked at before they're ended. Each
+        # signal only while its number is the process that started when this look read: the
+        # log is read, and the command run, maybe hours later (the guard recheck, N3).
         if all(p in snap.procs and p not in snap.changed for p in pids):
-            return "kill " + " ".join(str(p) for p in pids)
+            return "; ".join(checked_kill(p, snap.procs[p].start) for p in pids)
         return None
+
+    def peers(pid):
+        # In another guarded job's group, or under one of its processes: its tests, still
+        # running, and not this job's reader's to end (the guard recheck, N3).
+        parent, seen = pid, set()
+        while parent in snap.procs and parent not in seen:
+            if snap.procs[parent].pgid in job.peers:
+                return True
+            seen.add(parent)
+            parent = snap.procs[parent].ppid
+        return False
 
     lines, listed = [], set()
     for top, tree in tops.items():
@@ -511,7 +566,10 @@ def sweep(system, job, grace):
         if pid not in listed:
             listed.add(pid)
             cwd, said = said_of(pid)
-            lines.append(("unowned", pid, started_of(pid), cwd, said, ending([pid])))
+            if peers(pid):
+                lines.append(("peer", pid, started_of(pid), cwd, said, None))
+            else:
+                lines.append(("unowned", pid, started_of(pid), cwd, said, ending([pid])))
     return lines
 
 
@@ -535,6 +593,8 @@ def main():
     a.add_argument("--group", default="")
     a.add_argument("--leader-start", default="")
     a.add_argument("--own", default="")
+    a.add_argument("--state", default="")
+    a.add_argument("--lock", default="")
     args = a.parse_args()
     leader = None
     if args.leader_start:
@@ -545,7 +605,8 @@ def main():
     faulthandler.dump_traceback_later(args.grace + 120, exit=True)
     me = os.getuid()
     job = Job(args.top, leader[0] + leader[1] / 1e6 if leader else args.start, args.end,
-              int(args.group) if args.group else None, leader, private_folder(args.own, me), me)
+              int(args.group) if args.group else None, leader, private_folder(args.own, me), me,
+              frozenset(peer_groups(args.state, args.lock)) if args.state else frozenset())
     for what, pid, started_at, cwd, said, command in sweep(MacOS(), job, args.grace):
         print(f"{what}\t{pid}\t{started_at}\t{one_line(cwd)}\t{command or '-'}\t"
               f"{one_line(said)}")

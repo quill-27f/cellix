@@ -23,18 +23,22 @@
 # ways a guard that signalled leftovers could end one not the job's. One tied to the job (in its
 # process group while that is still the job's, naming the run's own folder, CELLIX_GUARD_OWN,
 # which harness/x sets, or under one of those) or that can't be told fails the job; one built
-# here that nothing ties to it, as a program a person started by hand or a peer job's, is logged
-# and doesn't. A line gives no command for a process whose number may be another's now. The
-# job itself is still stopped for its timeout or budget, below. When the guard's output isn't a
-# terminal the job's goes through files of the guard's own, so a leftover holding it doesn't
-# hold what reads the guard.
+# here that nothing ties to it, as a program a person started by hand, is logged and doesn't; one
+# in a running peer job's group, or under it, is logged as that job's, with no command, as its
+# job runs it still. A line gives no command for a process whose number may be another's now,
+# and a command it gives signals only while the number is the process that started then. The
+# job itself is still stopped for its timeout or budget, below. Where the guard's stdout or stderr
+# isn't a terminal, the job's goes through a file of the guard's own, so a leftover holding it
+# doesn't hold what reads the guard; a terminal stays the job's own.
 #
 # Exit codes: the command's own, or
 #   70  it passed but left programs built here running, or may have: each is in guard.log with
-#       the command that ends it
+#       the command that ends it, while it's the process that started then
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
-#   137 killed: over the memory or GPU budget, or the system ran out of memory
+#   137 killed: over the memory or GPU budget, or the system ran out of memory. The budgets count
+#       the job's process group, which is what a stop ends; what the job started apart from it,
+#       in a session of its own, is listed, with what it holds and its command, after a stop
 set -u
 
 mem_mb=${CELLIX_GUARD_MEM_MB:-8192}
@@ -79,19 +83,70 @@ load_limit() { awk -v c="$(sysctl -n hw.ncpu 2>/dev/null)" -v f="$slot_load" 'BE
 over() { awk -v l="${1:-0}" -v m="$2" 'BEGIN { exit !(l >= m) }'; }
 gpu_stat() { ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | grep -o "\"$1\"=[0-9]*" | head -1 | cut -d= -f2; }
 
-# Prints "total_mb pid pid ..." for pid and all its descendants. Walks parents
-# rather than the process group so PTY children in their own session still count.
+# Prints "total_mb pid pid ..." for the job's process group, $1: what a stop reaches, so what
+# the budgets count. What the job started apart, in a session of its own, as a PTY's child is,
+# a stop can't reach, so it isn't counted the job's: counted, a 137 left its memory in use
+# (claude-review's guard recheck, N2). A stop lists it instead (`apart`).
 tree() {
-  ps -A -o pid=,ppid=,rss= | awk -v root="$1" '
-    { ppid[$1] = $2; rss[$1] = $3 }
+  ps -A -o pid=,pgid=,rss= | awk -v group="$1" '
+    $2 == group { total += $3; list = list " " $1 }
+    END { print int(total / 1024) list }'
+}
+
+# Prints pid and all its descendants, by their parents, in a session of their own or not: what
+# a timeout's look samples, which only reads.
+descendants() {
+  ps -A -o pid=,ppid= | awk -v root="$1" '
+    { ppid[$1] = $2 }
     END {
       keep[root] = 1
       do { grew = 0
         for (p in ppid) if (!(p in keep) && (ppid[p] in keep)) { keep[p] = 1; grew = 1 }
       } while (grew)
-      for (p in keep) if (p in rss) { total += rss[p]; list = list " " p }
-      print int(total / 1024) list
+      for (p in keep) if (p in ppid) print p
     }'
+}
+
+# Prints "pid<TAB>start" for each of the job's descendants outside its group, $1, with its start
+# as `TZ=UTC LC_ALL=C ps -o lstart=` gives it: read before a stop, while their parents still
+# tie them to the job.
+apart() {
+  for p in $(ps -A -o pid=,ppid=,pgid= | awk -v root="$1" '
+    { ppid[$1] = $2; pgid[$1] = $3 }
+    END {
+      keep[root] = 1
+      do { grew = 0
+        for (p in ppid) if (!(p in keep) && (ppid[p] in keep)) { keep[p] = 1; grew = 1 }
+      } while (grew)
+      for (p in keep) if ((p in pgid) && pgid[p] != root) print p
+    }'); do
+    # Without the spaces ps pads it with.
+    began=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null | sed 's/ *$//') &&
+      [ -n "$began" ] && printf '%s\t%s\n' "$p" "$began"
+  done
+}
+
+# Says each of `apart`'s, $1, that still runs as that process once the job's group has been
+# stopped, with what it holds and the command that ends it while it's that process: the guard
+# doesn't, as nothing ties a number to a process by the time a signal reaches it.
+said_apart() {
+  [ -n "$1" ] || return 0
+  printf '%s\n' "$1" | while IFS="$(printf '\t')" read -r pid began; do
+    [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed 's/ *$//')" = "$began" ] ||
+      continue
+    kb=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
+    what=$(ps -o command= -p "$pid" 2>/dev/null)
+    line="still running apart from the job's group: pid $pid started $began UTC, holding $(( ${kb:-0} / 1024 )) MB, which stopping the job's group doesn't reach: $what; end it with: $(ending "$pid" "$began")"
+    printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$line" >> "$log"
+    echo "guard: $line" >&2
+  done
+}
+
+# The command that ends pid $1 only while it's the process that started at $2, as
+# `TZ=UTC LC_ALL=C ps -o lstart=` gives it: run from the log later, the number may be another's.
+ending() {
+  printf "LC_ALL=C TZ=UTC ps -o lstart= -p %s | grep -qx '%s *' && kill %s" "$1" "$2" "$1"
 }
 
 # Heavy runs (CELLIX_GUARD_SLOTS=1: verify, linux-check, tour, scenes) wait their turn in a
@@ -285,7 +340,7 @@ snapshot() {
   find "$state/timeouts" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} + 2>/dev/null
   name=$(printf '%s' "${label:-$1}" | tr -c 'A-Za-z0-9._-' '_')
   dir=$state/timeouts/$(date '+%Y%m%d-%H%M%S')-$name-$$
-  pids=$(tree "$child" | cut -s -d' ' -f2-)
+  pids=$(descendants "$child")
   [ -n "$pids" ] && mkdir -p "$dir" || return 1
   ps -o pid=,ppid=,stat=,wchan=,etime=,%cpu=,command= -p "$(echo $pids | tr ' ' ,)" \
     > "$dir/processes.txt" 2>&1
@@ -313,31 +368,60 @@ snapshot() {
 # would signal the guard's own process group, including whatever launched it.
 stop_tree() {
   [ -n "${child:-}" ] && [ "$child" -gt 1 ] && [ "$child" != $$ ] || return
+  # Its leader still there, just before: the group's number is the job's.
+  kill -0 "$child" 2>/dev/null || return
   kill -TERM -- "-$child" 2>/dev/null
   sleep 2
   kill -KILL -- "-$child" 2>/dev/null
 }
 
-# The job's output, when what reads the guard's isn't a terminal: into files of the guard's own,
+# The job's output, where what reads the guard's isn't a terminal: into files of the guard's own,
 # which this copies on to the guard's own output until the job has ended. A leftover that kept
 # the job's output, as a program started with inherited stdio does, held a pipe the guard was
 # read through, as verify's tee, open until it ended, and verify waited on it for good once the
 # guard stopped ending leftovers (claude-review of 99f7baec, 1). Now it holds a file no one
-# reads; the guard's own output closes when the guard and this are done. Stops, after copying
-# what's there, once `done` is in its folder or the guard has gone.
+# reads; the guard's own output closes when the guard and this are done. Copies `out` to its
+# stdout and `err` to its stderr, each where there is one: a stream that's a terminal stays the
+# job's own, so cargo keeps its colours (claude-review's guard recheck, N3). Once `done` is in
+# its folder or the guard has gone, it copies what each held then, and no more, and stops: a
+# leftover still writing isn't the job's output, and copying until it stopped held the guard,
+# and its slot, for good while it wrote faster than the guard was read (the recheck, N1).
+# Emptied as it leaves, so one writing on fills no disk.
 relay='
-  my ($dir, $one) = @ARGV;
+  my ($dir) = @ARGV;
   my $parent = getppid();
-  open(my $o, "<", "$dir/out") or exit 1;
-  my $e;
-  if (!$one) { open($e, "<", "$dir/err") or exit 1 }
+  my ($moved, @streams);
+  for (["out", *STDOUT], ["err", *STDERR]) {
+    my ($name, $to) = @$_;
+    next unless -e "$dir/$name";
+    open(my $from, "<", "$dir/$name") or exit 1;
+    push @streams, { from => $from, path => "$dir/$name", to => $to, copied => 0 };
+  }
   sub put { my ($fh, $data) = @_; while (length $data) { my $n = syswrite($fh, $data) // exit 0; substr($data, 0, $n) = "" } }
+  sub pass {
+    my ($s, $most) = @_;
+    while (1) {
+      my $want = 65536;
+      if (defined $most) { last if $s->{copied} >= $most; $want = $most - $s->{copied} if $most - $s->{copied} < $want }
+      my $n = sysread($s->{from}, my $buf, $want);
+      last unless $n;
+      put($s->{to}, $buf);
+      $s->{copied} += $n;
+      $moved = 1;
+    }
+  }
+  # Each pass copies what a file held as the pass began: a writer faster than the guard is
+  # read kept an open-ended pass going, and the end of the job unseen.
+  sub held { map { (stat $_->{path})[7] // 0 } @streams }
   while (1) {
     my $done = -e "$dir/done" || getppid() != $parent;
-    my ($buf, $moved) = ("", 0);
-    while (sysread($o, $buf, 65536)) { put(*STDOUT, $buf); $moved = 1 }
-    if ($e) { while (sysread($e, $buf, 65536)) { put(*STDERR, $buf); $moved = 1 } }
-    last if $done;
+    my @held = held();
+    $moved = 0;
+    pass($streams[$_], $held[$_]) for 0 .. $#streams;
+    if ($done) {
+      truncate($_->{path}, 0) for @streams;
+      exit 0;
+    }
     select(undef, undef, undef, 0.05) unless $moved;
   }
 '
@@ -372,7 +456,8 @@ reap() {
   # host started apart does.
   found=$(python3 -I "$(dirname "$0")/reap.py" sweep --top "$top" --start "$job_start" \
     --end "${job_end:-$(date +%s)}" --grace "${CELLIX_GUARD_REAP_GRACE:-10}" --group "$job_group" \
-    --leader-start "$job_leader_start" --own "${CELLIX_GUARD_OWN:-}")
+    --leader-start "$job_leader_start" --own "${CELLIX_GUARD_OWN:-}" --state "$state" \
+    --lock "$lock")
   reaped=$?
   # A reaper that failed found nothing it could say: not the same as nothing left running.
   if [ "$reaped" != 0 ]; then
@@ -387,20 +472,24 @@ reap() {
     case $what in
       left) said="left running" ;;
       unsure) said="left running, or may be: whose it is couldn't be told" ;;
+      peer) said="running, another guarded job's" ;;
       *) said="running, not this job's" ;;
     esac
-    if [ "$end" = - ]; then
+    # The command last, as it holds parentheses of its own.
+    if [ "$what" = peer ]; then
+      how="that job runs it still, so it isn't this job's to end"
+    elif [ "$end" = - ]; then
       how="its number may be another's now, so check it's this one before ending it"
     else
       how="end it with: $end"
     fi
-    line="$said: pid $pid started $began in $cwd ($how): $command"
+    line="$said: pid $pid started $began in $cwd: $command; $how"
     printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "${label:-$job}" \
       "$(pwd -P | sed 's|.*/||')" "$line" >> "$log"
     echo "guard: $line" >&2
   done
   # What the job left counts, or may have; what nothing ties to it doesn't.
-  printf '%s\n' "$found" | grep -c -v '^unowned' | tr -d ' '
+  printf '%s\n' "$found" | grep -c -v -e '^unowned' -e '^peer' | tr -d ' '
 }
 
 peak=0
@@ -451,15 +540,21 @@ job_start=$(date +%s)
 relay_dir=""
 if [ ! -t 1 ] || [ ! -t 2 ]; then
   relay_dir=$(mktemp -d "$state/out.XXXXXX") || exit 2
-  : > "$relay_dir/out"
-  # One file when the two are one, so what's said keeps its order.
-  # By its exit, not its output, which $( ) would take for its own.
-  one=""
-  if perl -e 'exit(join(":", (stat STDOUT)[0, 1]) eq join(":", (stat STDERR)[0, 1]) ? 0 : 1)'; then
-    one=1
+  # A terminal stays the job's own; what isn't one goes through a file. Reopened, /dev/stdout
+  # is the guard's own stdout, as /dev/fd/1 is on macOS.
+  out_to=/dev/stdout err_to=/dev/stderr one=""
+  if [ ! -t 1 ]; then out_to=$relay_dir/out; : > "$out_to"; fi
+  if [ ! -t 2 ]; then
+    # One file when the two are one, so what's said keeps its order.
+    # By its exit, not its output, which $( ) would take for its own.
+    if [ ! -t 1 ] &&
+      perl -e 'exit(join(":", (stat STDOUT)[0, 1]) eq join(":", (stat STDERR)[0, 1]) ? 0 : 1)'; then
+      one=1
+    else
+      err_to=$relay_dir/err; : > "$err_to"
+    fi
   fi
-  [ -n "$one" ] || : > "$relay_dir/err"
-  perl -e "$relay" "$relay_dir" "$one" &
+  perl -e "$relay" "$relay_dir" &
   relay_pid=$!
 fi
 # Once the job has ended: what it wrote is copied on, and nothing it left holds the guard's
@@ -476,14 +571,17 @@ if [ -z "$relay_dir" ]; then
     nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null &
 elif [ -n "$one" ]; then
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$relay_dir/out" 2>&1 &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2>&1 &
 else
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$relay_dir/out" 2> "$relay_dir/err" &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2> "$err_to" &
 fi
 child=$!
 job_group=$child
 set +m
+# Beside its lock, so a peer's look says what's in this group as this job's, with no command
+# for its reader to end it by.
+echo "$child" > "$lock/group"
 # Its start to the microsecond, which its number can't share with a process given it later:
 # what was the job's is told by it once the job has ended (harness/reap.py).
 job_leader_start=$(python3 -I "$(dirname "$0")/reap.py" started "$child" 2>/dev/null)
@@ -530,12 +628,15 @@ while kill -0 "$child" 2>/dev/null; do
         fi ;;
     esac
     echo "guard: stopping job: $killed" >&2
+    # Read while their parents still tie them to the job: the stop ends those.
+    away=$(apart "$child")
     stop_tree
     wait "$child" 2>/dev/null
     relayed
     job_end=$(python3 -I -c 'import time; print(time.time())')
     code=137; case $killed in timeout*) code=124 ;; esac
     record "$1" "$code" "$killed"
+    said_apart "$away"
     reap > /dev/null
     exit "$code"
   fi
