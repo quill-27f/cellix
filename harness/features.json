@@ -14156,5 +14156,19 @@
     "title": "Two real terminals on one workspace each say in the status bar that the other has it open, and the note goes with the window that quits (#108)",
     "test": "pty_each_window_says_another_has_the_workspace_open",
     "passes": true
+  },
+  {
+    "id": "what-changed-is-blue",
+    "milestone": 17,
+    "title": "What changed is a blue in both themes, apart from the amber of what needs you, in the tree, Changes, the worktree count and the gutter (the person's pick, A: #2C5DB5 light)",
+    "test": "what_changed_is_a_blue_apart_from_what_needs_you",
+    "passes": true
+  },
+  {
+    "id": "context-warning-keeps-yellow",
+    "milestone": 17,
+    "title": "A Context check that warns is marked in the warning colour, not what changed's blue",
+    "test": "a_warning_check_is_marked_in_the_warning_colour",
+    "passes": true
   }
 ]

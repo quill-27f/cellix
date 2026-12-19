@@ -2104,8 +2104,8 @@ what git ignores. A selection is graphite's #394454. The blue is #76a8ff, the ri
 focused box #96b2d7. Meaning is herdr's, but for one colour: the spinner in the blue while an
 agent works, approval's amber #e3a93e when one needs you (herdr's blocked #f0705f until #131,
 when red came to mean a failure and nothing else), green #4cc48c when one is done and for what's added,
-graphite's yellow #d8be87 for what changed and its red #dc8c95 for what's removed or failed. A
-warning in the problems list is the yellow, beside an error in the red: in #f0705f it read as
+a blue #7db4f5 for what changed and graphite's red #dc8c95 for what's removed or failed. A
+warning in the problems list is graphite's yellow #d8be87, beside an error in the red: in #f0705f it read as
 worse than the error (the light theme keeps its peach and red). A page's Important and Warning
 callouts are graphite's magenta #b5a2ce and the yellow. Only the words at the foot that say an
 agent needs you take the amber; the file's details at the bar's other end stay its quiet colour
@@ -3870,7 +3870,12 @@ News, a finished turn or run that waits without needing the person, wears the ac
 (`Theme::news`): its old yellow, the colour of what changed, was too near the amber to tell
 apart in the light theme. Compass's ▲ for a change of plan is in the quiet words' colour for the
 same reason. A result that didn't beat its bar or didn't hold stays amber: it's a
-finding to look at, not a failure.
+finding to look at, not a failure. What changed is a blue in both themes, as VS Code's gutter marks
+are: the light theme's brown for it, #8A5A00, was all but the amber of what needs you, and
+the person picked VS Code's blue deepened to read as words, #2C5DB5 (6.3 to 1 on white), over
+moving the amber to an orange. The dark theme's #7db4f5 is its match, light enough to read
+on a picked row in the sidebar and clear of the lavender accent. A warning, a check in
+Context that warns and the setup page's guess keep the yellow (`Theme::warning`).
 
 ### Several agents' changes, reviewed together
 

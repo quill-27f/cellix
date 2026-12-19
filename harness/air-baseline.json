@@ -176,7 +176,10 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "13-source-control": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "13-source-control-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "13-source-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -188,7 +191,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "13-source-staged": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-strip-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -635,6 +638,12 @@
   },
   "32-hover-toolbar": {
     "'•' right of a line": 0
+  },
+  "320-changed-marks": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "320-changed-marks-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "321-server-stopped": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2

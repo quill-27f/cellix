@@ -113,6 +113,7 @@ EXPECT = {
     "13-quit-beside-pane": "WORKTREES",
     "13-review": "Discard",
     "13-source-control": "SOURCE CONTROL",
+    "13-source-control-light": "SOURCE CONTROL",
     # The diff it opens: SOURCE CONTROL shows before the press too, and a loaded machine
     # can take more than a second to read what changed.
     "13-source-diff": "Change 1",
@@ -3584,6 +3585,9 @@ def agent_worktrees(scratch):
           cwd=fresh(5), env=env, size="150x44")
     shoot("315-agent-worktree-discard", [*read, ["click", *ON("Discard…")], ["until", "Discard Codex"],
                                          ["wait", 0.4]], "cart.py", cwd=fresh(6), env=env, size="150x44")
+    # The worktree's count of what changed, in the light theme's blue.
+    shoot("311-agent-worktree-tab-light", [*started, *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.4]], "cart.py",
+          cwd=fresh(7), env=env, size="150x44", background="eff1f5")
 
 
 def agent_clashes(scratch):
@@ -4252,6 +4256,10 @@ with scene_home.tour_root(binary) as made:
     shoot("13-stacked-pane", [*LIST_AGENTS, ["until", "VecDeque"], ["wait", 0.6]],
           CODE_FILE, size="72x44")
     shoot("13-source-control", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE)
+    shoot("13-source-control-light", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, background="eff1f5")
+    # A line changed and not saved: what changed is blue in the gutter, the tree and the tab.
+    for scene, extra in [("320-changed-marks", {}), ("320-changed-marks-light", {"background": "eff1f5"})]:
+        shoot(scene, [["until", "VecDeque"], ["keys", "// "], ["wait", 1.2]], CODE_FILE, **extra)
     shoot("13-source-message", [["click", *REVIEW], ["wait", 0.8], ["click", *ON("Message")],
                                 ["keys", "Say what changed and why"], ["move", *ON("Commit")], ["wait", 0.3]], CODE_FILE)
     # Shift+Option+Left twice in the commit message.

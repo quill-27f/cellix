@@ -2296,11 +2296,7 @@ pub fn sentence(words: &str) -> String {
 }
 
 pub fn guess_colour(theme: &Theme) -> Rgb {
-    if theme.is_light() {
-        theme.attention
-    } else {
-        theme.git_modified
-    }
+    theme.warning()
 }
 
 /// Step 3: the harness in words, every part changed in place.
