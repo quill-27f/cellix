@@ -153,15 +153,9 @@ const STATE_COLUMNS: u16 = 2;
 const TAIL: f32 = HUG - TAB_TEXT;
 /// Where the × stands after the last part, in cells: the glyph's own lead and 12 px of air.
 const CLOSE_AIR: f32 = TAIL - HUG_CLOSE;
-/// How much of the air after a tab's × its columns may round away, in cells: 5 px of the 13
-/// past its ink, which leaves the 8 every edge keeps. Rounded up for a sliver, a tab took a
-/// column the row didn't have, and cut its neighbour short (131's Problems).
-const ROUNDING: f32 = 0.3;
-
+use cellix_components::measures::TAB_ROUNDING as ROUNDING;
 /// The columns a tab painted `wide` cells takes.
-pub(crate) fn columns(wide: f32) -> u16 {
-    (wide - ROUNDING).ceil() as u16
-}
+pub(crate) use cellix_components::measures::tab_columns as columns;
 /// What a tab cut short gives its mark, or its state, at either end of its name, in cells:
 /// from its edge to the mark's middle and half its width, and the air before the name.
 const CUT_SIDE: f32 = CUT_ICON + ICON_SIZE;

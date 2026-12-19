@@ -401,15 +401,31 @@ fn the_chrome_is_drawn_in_the_window_s_theme() {
         let (w, h) = f.window.size;
         let row = f.grid.row_text(0);
         let behind = row.find("b.txt").expect("b.txt's tab") as u16;
+        let front = row.find("a.txt").expect("a.txt's tab") as u16;
+        // On cells the tab in front has the accent in its words, as every window's strip.
+        let look = Look {
+            theme: &theme,
+            measure: &CellMeasure,
+        };
+        let (drawn, want) = (f.grid.cell(front, 0).style, crate::tabs::front_style(look));
         assert_eq!(
-            f.grid.cell(1, 0).style,
-            theme.tab_active,
+            (drawn.fg, drawn.bg, drawn.bold),
+            (want.fg, want.bg, want.bold),
             "the tab in front"
         );
-        assert_eq!(f.grid.cell(behind, 0).style, theme.tab, "a tab behind");
+        assert_eq!(drawn.bg, theme.tab_active.bg);
+        let behind = f.grid.cell(behind, 0).style;
         assert_eq!(
-            f.grid.cell(w - 1, 0).style,
-            theme.tab,
+            (behind.fg, behind.bg),
+            (theme.tab_behind(), theme.tab.bg),
+            "a tab behind"
+        );
+        // The strip's row ends on the hairline every strip has under it, so its colours
+        // are compared, not the line the cell carries.
+        let after = f.grid.cell(w - 1, 0).style;
+        assert_eq!(
+            (after.fg, after.bg),
+            (theme.tab.fg, theme.tab.bg),
             "the row after the tabs"
         );
         assert_eq!(f.grid.cell(0, h - 1).style, theme.status, "the status row");

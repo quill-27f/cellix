@@ -49,6 +49,15 @@ pub fn words_run_on(measure: &dyn Measure) -> f32 {
 pub fn tab_painted(name: f32, more: f32) -> f32 {
     TAB_NAME + name + more + TAB_CLOSE_AIR + TAB_CLOSE_END
 }
+/// How much of the air after a tab's × its columns may round away, in cells: 5 px of the 13
+/// past its ink, which leaves the 8 every edge keeps. Rounded up for a sliver, a tab took a
+/// column the row didn't have, and cut its neighbour short (131's Problems).
+pub const TAB_ROUNDING: f32 = 0.3;
+
+/// The columns a tab painted `wide` cells takes.
+pub fn tab_columns(wide: f32) -> u16 {
+    (wide - TAB_ROUNDING).ceil() as u16
+}
 /// Pixels between a card's edge and what it holds, on every side: its words start this far in
 /// from its left edge, what stands at its right end ends this far from its right, its first
 /// words' capitals stand this far under its top and its last buttons this far over its foot.

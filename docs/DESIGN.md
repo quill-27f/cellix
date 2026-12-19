@@ -5399,6 +5399,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `Window::layout` gives each part its area, `Window::watch` asks for every document a pane
   shows and lets go of the rest, and a press goes to the part it lands in. A new surface is a
   part beside these.
+- The tab strip is one component on both routes (`cellix_components::tabs`): which tabs fit
+  with the front one in view, the "‹ 2 more" chips, each tab's mark, name, × or unsaved dot,
+  its hover, and its region keyed by its place and name. The frame route's App and a state
+  window's `Chrome` each give it their tabs and draw through it, so the same pointer actions
+  (pointing, pressing a tab or its ×, the wheel turning the strip) leave the same row, the
+  same regions and the same workspace, which `state_tabs_tests` checks side by side.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop next, and the tests' state client.
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;

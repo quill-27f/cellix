@@ -2,6 +2,7 @@ mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
+use cellix_components::tabs;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -134,19 +135,9 @@ const VIEW_INSET: u16 = 1;
 const VIEW_PILL: (f32, f32) = (2.5, 0.89);
 const VIEW_LINE: (f32, f32) = (0.3, 0.06);
 /// How thick the accent's line under the tab in front is, in rows.
-const TAB_LINE: f32 = 0.06;
-/// The chip under the pointer on a file tab's ×, across in columns and down in the rows words
-/// are set for: about 30 by 28 px, round the ×'s 16 px of ink, which leaves a row of 50 px 8
-/// px and more between its foot and the line under the tab in front.
-const CLOSE_CHIP: (f32, f32) = (1.75, 0.78);
-/// How far before the place it's drawn at a glyph's box starts, in columns, as
-/// `Grid::glyph_in` draws it.
-const GLYPH_LEAD: f32 = cellix_render::GLYPH_LEAD;
-/// The dot an unsaved file's tab has where its × is: how far after the ×'s place it starts,
-/// and how wide it is, in columns.
-const DIRTY_DOT: (f32, f32) = (0.45, 0.56);
+const TAB_LINE: f32 = tabs::LINE;
 /// How far into a tab's mark's box its ink starts, in columns: about 2 px.
-const MARK_INK: f32 = 0.12;
+const MARK_INK: f32 = tabs::MARK_INK;
 /// How far down the row the count of changed files starts, at its icon's top right corner.
 const VIEW_BADGE: f32 = 0.02;
 const ACTIVITY_WIDTH_CELLS: u16 = 4;
@@ -323,20 +314,19 @@ const SHEET_EDGE: f32 = 0.5;
 /// spinner, the gap after it and the gap after the words.
 const WAIT_ROOM: u16 = 4;
 /// Columns of a tab that aren't its name: margins, the gap and the close button.
-const TAB_PADDING: u16 = 5;
+const TAB_PADDING: u16 = tabs::PADDING;
 /// Columns the Task page's tab keeps for its mark, before its name, and how tall the mark
 /// is, in rows.
-const TASK_TAB_ICON: u16 = 2;
+const TASK_TAB_ICON: u16 = tabs::TASK_ICON;
 /// How tall a file's icon on its tab is, where there are pictures, in rows: 13 pt, smaller
 /// than the tree's, as a tab's × is quieter than a row's. Where it stands is the anatomy
 /// every tab has (`measures::TAB_MARK`).
-const TAB_ICON_SIZE: f32 = cellix_render::SMALL_GLYPH;
-const TASK_TAB_MARK: f32 = 0.6;
+const TAB_ICON_SIZE: f32 = tabs::ICON_SIZE;
 /// The most of a task's name its tab shows, in cells.
 const TASK_TAB_NAME: f32 = 18.0;
 /// A sheet with more rows than this gives the Task page a row of air over its title.
 const TASK_AIR_FROM: u16 = 20;
-const PILL_RADIUS: u8 = 30;
+const PILL_RADIUS: u8 = tabs::PILL_RADIUS;
 /// The chip behind anything in the status bar that's under the pointer, from and to as
 /// fractions of its row. The branch, the count of problems, the bell and the button that
 /// quits all have this one. On a row with room it's the height of a workspace's chip beside
@@ -514,20 +504,6 @@ const COMPACT_WIDTH: u16 = 70;
 const PAGE_COMPACT_WIDTH: u16 = 90;
 /// Columns for the menu button at the start of the tab bar, in the compact layout.
 const MENU_BUTTON: u16 = 3;
-/// Columns either side of the words in a "‹ 2 more" chip at the end of the tabs.
-const MORE_PADDING: u16 = 1;
-/// Where there are pictures: how far the chip at the strip's start stands in from the sheet's
-/// edge, half a column, 8 px; and the air either side of its words inside it, 14 px, the same
-/// at both ends. It stood 3 px from the edge, with 14 px before its words and 24 after.
-const MORE_EDGE: f32 = 0.5;
-const MORE_AIR: f32 = 0.85;
-/// The size its words are set at, a little under the tabs'.
-const MORE_FONT: Font = Font {
-    mono: false,
-    bold: false,
-    italic: false,
-    size: 92,
-};
 /// Below this width the window is laid out to be docked, as beside Claude Code's chat: the
 /// panels' icons move into the pane's header, and long menus fold into submenus.
 const DOCK_WIDTH: u16 = 80;
@@ -5822,6 +5798,12 @@ impl App {
         let room = self.view.size.0.saturating_sub(self.frame_width());
         let chosen = self.dock.open && self.dock.under;
         (chosen || self.dock.too_narrow(room)) && self.view.size.1 > STACK_HEIGHT
+    }
+
+    /// Where the strip of file tabs stands, for tests that compare it with a state window's.
+    #[cfg(test)]
+    pub(crate) fn tab_row(&self) -> Rect {
+        self.tabs_area()
     }
 
     fn tabs_area(&self) -> Rect {
@@ -24229,73 +24211,53 @@ impl App {
         self.tab_columns(name)
     }
 
-    /// Columns a tab with a name `name` cells wide takes: on cells its letters and the columns
-    /// round them; where there are pictures, its mark, its name, its × and the air every tab
-    /// has, rounded as the side pane's tabs are.
+    /// Columns a tab with a name `name` cells wide takes (`tabs::columns`).
     fn tab_columns(&self, name: f32) -> u16 {
-        if self.view.measure.in_cells() {
-            return name.ceil() as u16 + TAB_PADDING;
-        }
-        crate::dock::columns(crate::measures::tab_painted(name, 0.0))
-    }
-
-    /// The column between two tabs of the file's strip: on cells, where nothing else parts
-    /// them. Where there are pictures they abut, each with its own air, as the side pane's do.
-    fn tab_gap(&self) -> u16 {
-        u16::from(self.view.measure.in_cells())
+        tabs::columns(self.view.measure.as_ref(), name)
     }
 
     /// Tabs that fit, as (index, x, width), starting late enough to show the active one.
     /// Drawing and clicking share this, so a click always lands on what's shown.
     fn visible_tabs(&self) -> Vec<(usize, u16, u16)> {
-        self.tab_strip().0
+        self.strip().tabs
+    }
+
+    /// The index of the tab in front among the strip's: the Task page's while that shows.
+    fn strip_active(&self) -> usize {
+        match self.task_tab() {
+            Some(task) if self.task_shown() => task,
+            _ => self.active().min(self.editors.len().saturating_sub(1)),
+        }
     }
 
     /// Moves the strip of tabs a tab on, or back, when they don't all fit: the tab in front
     /// stays in front, and may go out of view, as it does in VS Code.
     fn turn_tab_strip(&mut self, on: bool) {
-        let (tabs, before, after) = self.tab_strip();
-        let Some(&(first, ..)) = tabs.first() else {
-            return;
-        };
-        let next = match (on, before.is_some(), after.is_some()) {
-            (true, _, true) => first + 1,
-            (false, true, _) => first - 1,
-            _ => return,
-        };
-        let active = match self.task_tab() {
-            Some(task) if self.task_shown() => task,
-            _ => self.active().min(self.editors.len().saturating_sub(1)),
-        };
-        self.view.strip_first.set(Some((next, active)));
-    }
-
-    /// What a "‹ 3 more" or "2 more ›" at the end of the tabs says, for tabs out of view.
-    fn more_label(count: usize, before: bool) -> String {
-        if before {
-            format!("‹ {count} more")
-        } else {
-            format!("{count} more ›")
+        if let Some(turned) = self.strip().turned(on, self.strip_active()) {
+            self.view.strip_first.set(Some(turned));
         }
     }
 
-    /// Columns a "more" chip takes, with its padding and the gap after it: where there are
-    /// pictures, the one at the strip's start has its 8 px from the sheet's edge too.
-    fn more_width(&self, count: usize, before: bool) -> u16 {
-        let text = self
-            .view
-            .measure
-            .width(&Self::more_label(count, before), MORE_FONT);
-        if self.view.measure.in_cells() {
-            return text.ceil() as u16 + MORE_PADDING * 2 + 1;
+    /// The tabs that fit, and where tabs are out of view, a chip at that end saying how many,
+    /// as every window lays them out (`tabs::strip`).
+    fn strip(&self) -> tabs::Strip {
+        let mut widths: Vec<u16> = self.editors.iter().map(|e| self.tab_width(e)).collect();
+        // The Task page's tab comes after every file's.
+        if self.task_tab().is_some() {
+            widths.push(self.task_tab_width());
         }
-        let edge = if before { MORE_EDGE } else { 0.0 };
-        (edge + MORE_AIR * 2.0 + text).ceil() as u16 + 1
+        let turned = self.view.strip_first.get();
+        let measure = self.view.measure.as_ref();
+        tabs::strip(
+            measure,
+            self.tabs_area(),
+            &widths,
+            self.strip_active(),
+            turned,
+        )
     }
 
-    /// The tabs that fit, and where tabs are out of view, a chip at that end saying how many:
-    /// at the start for those scrolled off, at the end for those past it. A tab is shown
-    /// whole or not at all, unless the window can't hold even the active one.
+    /// The strip as (tabs, the chip before them, the chip after them).
     #[allow(clippy::type_complexity)]
     fn tab_strip(
         &self,
@@ -24304,79 +24266,26 @@ impl App {
         Option<(Rect, usize)>,
         Option<(Rect, usize)>,
     ) {
-        let area = self.tabs_area();
-        let gap = self.tab_gap();
-        let mut widths: Vec<u16> = (self.editors.iter())
-            .map(|e| self.tab_width(e) + gap)
-            .collect();
-        // The Task page's tab comes after every file's.
-        if self.task_tab().is_some() {
-            widths.push(self.task_tab_width() + gap);
-        }
-        let count = widths.len();
-        let active = match self.task_tab() {
-            Some(task) if self.task_shown() => task,
-            _ => self.active().min(self.editors.len().saturating_sub(1)),
+        let strip = self.strip();
+        (strip.tabs, strip.before, strip.after)
+    }
+
+    /// Tab `index` of the strip, as the shared strip draws it, named `name`.
+    fn strip_tab<'a>(&self, index: usize, name: &'a str) -> tabs::Tab<'a> {
+        let mark = if self.task_tab() == Some(index) {
+            tabs::Mark::Task
+        } else if self.tab_is_remote(index) {
+            tabs::Mark::Remote
+        } else {
+            tabs::Mark::File
         };
-        let place = |first: usize, last: usize, left: u16| {
-            let mut x = area.x + left;
-            let mut tabs = Vec::new();
-            for (i, width) in widths.iter().enumerate().take(last).skip(first) {
-                tabs.push((i, x, (*width - gap).min(area.right().saturating_sub(x))));
-                x += width;
-            }
-            tabs
-        };
-        if widths.iter().sum::<u16>() <= area.w {
-            return (place(0, count, 0), None, None);
+        tabs::Tab {
+            name,
+            mark,
+            dirty: self.editors.get(index).is_some_and(|e| e.buffer.is_dirty()),
+            front: self.tab_in_front(index),
+            key: tabs::key(index, name),
         }
-        // The strip from its `first` tab on: as many whole tabs as fit, with a chip at each
-        // end for those out of view, and where it ends.
-        let from = |first: usize| {
-            let left = if first > 0 {
-                self.more_width(first, true)
-            } else {
-                0
-            };
-            let mut end = first;
-            let mut used = left;
-            while end < count && used + widths[end] <= area.w {
-                used += widths[end];
-                end += 1;
-            }
-            // Room for the chip at the end, giving up tabs for it if need be.
-            while end < count && end > first && used + self.more_width(count - end, false) > area.w
-            {
-                end -= 1;
-                used -= widths[end];
-            }
-            let tabs = place(first, end, left);
-            let chip = |x: u16, w: u16| Rect::new(x, area.y, w.saturating_sub(1), 1);
-            let before = (first > 0).then(|| (chip(area.x, left), first));
-            let after = (end < count).then(|| {
-                let width = self.more_width(count - end, false);
-                (chip(area.x + used, width), count - end)
-            });
-            ((tabs, before, after), end)
-        };
-        // Turned by the wheel, it stays where it was turned to until another tab is chosen.
-        if let Some((first, then)) = self.view.strip_first.get()
-            && then == active
-            && first < count
-        {
-            let (strip, end) = from(first);
-            if end > first {
-                return strip;
-            }
-        }
-        for first in 0..=active {
-            let (strip, end) = from(first);
-            if end > active {
-                return strip;
-            }
-        }
-        // Too narrow for anything but the tab in front, which gets what there is.
-        (place(active, active + 1, 0), None, None)
     }
 
     /// Lists every tab of the side pane under the chevron of the one in front, when they don't
@@ -26534,48 +26443,15 @@ impl App {
     }
 
     /// Where a file tab named `name`, `width` columns from `x`, has its parts where there are
-    /// pictures, as (its mark, its name, its ×): the anatomy every tab has, a third of its whole
-    /// columns' slack before the mark, a third before the × and a third after it.
+    /// pictures, as (its mark, its name, its ×) (`tabs::places`).
     fn tab_places(&self, name: &str, x: u16, width: u16) -> (f32, f32, f32) {
-        let wide = self.view.measure.width(name, Font::default());
-        let painted = crate::measures::tab_painted(wide, 0.0);
-        let slack = f32::from(width) - painted;
-        let third = if (-1.0..1.0).contains(&slack) {
-            slack / 3.0
-        } else {
-            0.0
-        };
-        let lead = f32::from(x) + third;
-        let close = lead + crate::measures::TAB_NAME + wide + third;
-        let close = (close + crate::measures::TAB_CLOSE_AIR)
-            .min(f32::from(x + width) - crate::measures::TAB_CLOSE_END);
-        (
-            lead + crate::measures::TAB_MARK,
-            lead + crate::measures::TAB_NAME,
-            close,
-        )
+        tabs::places(self.view.measure.as_ref(), name, x, width)
     }
 
-    /// Where what file tab `index` paints ends, to the ink, with its × showing only under the
-    /// pointer: its unsaved dot where its × would be, where that's in view (`shown`), or its
-    /// name's last letter, which its measure runs past. From its measure, the line after it
-    /// stood 37 px after README.md and 32 before PLAN.md (0.11.0's release check,
-    /// m4-tabs-wheel). A tab behind keeps its ×'s room, as VS Code's do, so a line after it
-    /// can't be nearer than about 34 px to either.
-    fn tab_painted_end(
-        &self,
-        index: usize,
-        name: &str,
-        (name_at, close): (f32, f32),
-        shown: bool,
-    ) -> f32 {
-        let dirty = self.editors.get(index).is_some_and(|e| e.buffer.is_dirty());
-        if dirty && shown {
-            return close + DIRTY_DOT.0 + DIRTY_DOT.1;
-        }
-        let wide = self.view.measure.width(name, Font::default());
-        let run_on = measures::words_run_on(self.view.measure.as_ref());
-        (name_at + wide - run_on).min(close)
+    /// Where what tab `index` paints ends, to the ink (`tabs::painted_end`).
+    fn tab_painted_end(&self, index: usize, name: &str, places: (f32, f32), shown: bool) -> f32 {
+        let tab = self.strip_tab(index, name);
+        tabs::painted_end(self.view.measure.as_ref(), &tab, places, shown)
     }
 
     /// The sidebar's button at the start of the tabs, where there is one: the window with its
@@ -26596,7 +26472,6 @@ impl App {
     }
 
     fn draw_tabs(&self, grid: &mut Grid) {
-        use cellix_render::{RegionKind, region};
         let main = self.main_area();
         let theme = &self.view.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
@@ -26606,205 +26481,18 @@ impl App {
             self.draw_plan_banner(grid);
             return;
         }
-        let area = self.tabs_area();
-        let pictures = !self.view.measure.in_cells();
-        // The tab before, where it ended, whether it was in front or under the pointer, and
-        // where what it paints ends, for the line between two behind it side by side, as the
-        // side pane's have.
-        let mut before: Option<(u16, bool, Option<f32>)> = None;
-        for (i, x, width) in self.visible_tabs() {
-            let start = grid.painted_so_far();
-            let active = self.tab_in_front(i);
-            let task = self.task_tab() == Some(i);
-            let hovered = self
-                .view
-                .hover
-                .is_some_and(|h| h.1 == area.y && h.0 >= x && h.0 < x + width);
-            let style = if active {
-                self.front_tab()
-            } else {
-                Style {
-                    fg: theme.tab_behind(),
-                    ..theme.tab
-                }
-            };
-            let tab = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
-            grid.fill(tab, style);
-            if active && pictures {
-                let top = area.y as f32 + 1.0 - TAB_LINE;
-                let edge = Bounds::cells(x as f32, top, tab.w as f32, TAB_LINE);
-                grid.panel(edge, 0, Some(theme.accent), None);
-            }
-            let shut = before.filter(|(end, was, _)| !was && *end == x && !active && pictures);
-            let name = self.tab_title(i);
-            // Where its parts stand: on cells by columns; where there are pictures, the
-            // anatomy every tab has, its whole columns' slack shared by its two ends.
-            let (mark_at, name_at, close) = if pictures {
-                self.tab_places(&name, x, width)
-            } else {
-                let lead = if task { f32::from(TASK_TAB_ICON) } else { 0.0 };
-                let close = f32::from(x + width.saturating_sub(2));
-                (f32::from(x) + 1.0, f32::from(x) + lead + 1.5, close)
-            };
-            // The screen's text has the × in the tab's last column and the name's letters up
-            // to it, as the side pane's tabs do: painted words are narrower than their
-            // letters, and stopped where the × is painted, a name lost its last letters.
-            let close_x = if pictures {
-                (x + width).saturating_sub(1)
-            } else {
-                close.floor() as u16
-            };
-            let dirty = self.editors.get(i).is_some_and(|e| e.buffer.is_dirty());
-            // Between two tabs behind the one in front, a line in the middle of the air between
-            // what the one before paints and this one's mark: at their edge, it stood 55 px
-            // after a name whose × shows only under the pointer and 16 px before the next
-            // mark (0.11.0's release review, m4). Not beside one under the pointer, whose ×
-            // and its chip stand there.
-            if let Some((_, _, Some(end))) = shut {
-                let middle = (end + mark_at + MARK_INK) / 2.0;
-                let line = Bounds::cells(middle, f32::from(area.y) + 0.28, 0.0, 0.44);
-                grid.hairline(line, theme.border);
-            }
-            let shown = close_x < area.right();
-            let painted_end =
-                (!hovered).then(|| self.tab_painted_end(i, &name, (name_at, close), shown));
-            before = Some((x + width, active, painted_end));
-            // The Task page's tab has its mark before its name, in the accent colour, and
-            // a file's has its kind's icon in that kind's; on cells only the Task page's.
-            let mark = if task {
-                Some((Icon::ListTask, TASK_TAB_MARK, theme.accent))
-            } else if pictures && self.tab_is_remote(i) {
-                // A remote doc's cloud, in the accent: where it's from.
-                Some((Icon::Cloud, TAB_ICON_SIZE, theme.accent))
-            } else if pictures {
-                let kind = crate::explorer::file_icon(&name);
-                Some((kind, TAB_ICON_SIZE, crate::explorer::file_color(&name)))
-            } else {
-                None
-            };
-            if let Some((icon, size, color)) = mark.filter(|_| x + 3 < close_x) {
-                // Its box as wide as a file's icon's, whatever its size, centred in that.
-                let across = size * 2.0;
-                let left = mark_at + (TAB_ICON_SIZE * 2.0 - across) / 2.0;
-                let top = f32::from(area.y) + (1.0 - size) / 2.0;
-                grid.paint.push(cellix_render::Paint::Icon {
-                    bounds: Bounds::cells(left, top, across, size),
-                    icon,
-                    color,
-                });
-                let shown = Style {
-                    fg: color,
-                    painted: true,
-                    ..style
-                };
-                let fallback = crate::toolbar::fallback(icon);
-                grid.put_str(x + 1, area.y, fallback, shown, x + 2);
-            }
-            let lead = if task { TASK_TAB_ICON } else { 0 };
-            let at = if pictures { x + 3 } else { x + lead + 2 };
-            grid.label_at(name_at, at, area.y, &name, style, close_x, 100);
-            if close_x < area.right() {
-                let shown = if dirty { "●" } else { "×" };
-                let mark = Style {
-                    painted: true,
-                    ..style
-                };
-                if dirty && !hovered {
-                    grid.put_str(close_x, area.y, shown, mark, area.right());
-                    let (lead, wide) = DIRTY_DOT;
-                    let dot = Bounds::cells(close + lead, area.y as f32 + 0.36, wide, 0.28);
-                    grid.panel(dot, 14, Some(theme.sidebar.fg), None);
-                } else if active || hovered {
-                    let from = close.floor() as u16;
-                    let on_close = self
-                        .view
-                        .hover
-                        .is_some_and(|h| h.1 == area.y && h.0 >= from && h.0 < x + width);
-                    if on_close {
-                        // A chip about the ×, 28 px of a row of 50 and kept at that height
-                        // on a taller row, its middle the ×'s: grown to the row's chip it
-                        // was 37 px with its foot 3 px over the line under the tab in
-                        // front (0.11.0's release review, 29 and 41).
-                        let side = cellix_render::GLYPH
-                            * crate::measures::rows_to_columns(self.view.measure.as_ref())
-                            / self.view.measure.row_air();
-                        let middle = close - GLYPH_LEAD + side / 2.0;
-                        let (wide, high) = CLOSE_CHIP;
-                        let top = area.y as f32 + (1.0 - high) / 2.0;
-                        grid.paint.push(cellix_render::Paint::Panel {
-                            bounds: Bounds::cells(middle - wide / 2.0, top, wide, high),
-                            radius: 16,
-                            fill: Some(theme.row_hover),
-                            border: None,
-                            shadow: false,
-                            dashed: false,
-                            inset: true,
-                        });
-                    }
-                    let color = if hovered { theme.text.fg } else { theme.tab.fg };
-                    let at = (close, close_x);
-                    grid.glyph_in(at, area.y, (Icon::Close, color), shown, style);
-                } else {
-                    let quiet = Style {
-                        painted: true,
-                        ..style
-                    };
-                    grid.put_str(close_x, area.y, shown, quiet, area.right());
-                }
-            }
-            let mut state = 0;
-            if hovered {
-                state |= region::HOVER;
-            }
-            if active {
-                state |= region::SELECTED;
-            }
-            if dirty {
-                state |= region::DIRTY;
-            }
-            grid.tag(
-                start,
-                RegionKind::Tab { closable: true },
-                Bounds::inset(tab, 0., 0.),
-                region::key(("editor", i, &name)),
-                state,
-                Some(&name),
-            );
-        }
-        let (_, before, after) = self.tab_strip();
-        for (chip, side) in [(before, true), (after, false)] {
-            let Some((rect, count)) = chip else {
-                continue;
-            };
-            let hovered = self.view.hover.is_some_and(|h| rect.contains(h.0, h.1));
-            // A chip of its own, so it can't be taken for a tab: as wide as its words and their
-            // air, the one at the strip's start 8 px in from the sheet's edge.
-            let fill = if hovered { theme.tint } else { theme.row_hover };
-            let label = Self::more_label(count, side);
-            let words = self.view.measure.width(&label, MORE_FONT);
-            let left = f32::from(rect.x) + if side { MORE_EDGE } else { 0.15 };
-            // As tall as the row's other chips, the icons' and the sidebar button's.
-            let at = (left, rect.y, words + MORE_AIR * 2.0);
-            measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.view.measure.as_ref());
-            let style = Style {
-                fg: if hovered {
-                    theme.text.fg
-                } else {
-                    theme.status.fg
-                },
-                ..theme.tab
-            };
-            let at = left + MORE_AIR;
-            grid.label_at(
-                at,
-                rect.x + MORE_PADDING,
-                rect.y,
-                &label,
-                style,
-                rect.right(),
-                92,
-            );
-        }
+        let names: Vec<String> = (0..self.editors.len() + usize::from(self.task_tab().is_some()))
+            .map(|i| self.tab_title(i))
+            .collect();
+        let each: Vec<tabs::Tab> = (names.iter().enumerate())
+            .map(|(i, name)| self.strip_tab(i, name))
+            .collect();
+        let look = cellix_components::look::Look {
+            theme,
+            measure: self.view.measure.as_ref(),
+        };
+        let strip = self.strip();
+        tabs::draw(grid, look, self.tabs_area(), &each, &strip, self.view.hover);
     }
 
     /// Whether the plan waiting for review is the tab in view.

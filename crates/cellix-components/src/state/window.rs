@@ -74,6 +74,8 @@ pub struct Window {
     hits: Vec<(Rect, Hit)>,
     /// A word for the person on the status row, as a refused action's reason.
     pub said: Option<String>,
+    /// The cell the pointer is over, as the last move put it.
+    pub hover: Option<(u16, u16)>,
     /// The person's theme, which the client sets from its own appearance.
     pub theme: Theme,
     /// A copy waiting for lines of its selection that aren't held yet.
@@ -108,6 +110,7 @@ impl Window {
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
+            hover: None,
             theme: Theme::default(),
             copying: None,
         };
@@ -292,7 +295,16 @@ impl Window {
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
-        (self.chrome).draw_tabs(look, replica, active, layout.tabs, grid, &mut self.hits);
+        let hover = self.hover;
+        (self.chrome).draw_tabs(
+            look,
+            replica,
+            active,
+            layout.tabs,
+            hover,
+            grid,
+            &mut self.hits,
+        );
         for (i, area) in layout.panes.iter().enumerate() {
             let Some(id) = self.panes[i].doc else {
                 self.panes[i].set_area(*area);
@@ -431,6 +443,18 @@ impl Window {
     ) -> Vec<Out> {
         let at = (x.max(0.0) as u16, y.max(0.0) as u16);
         match kind {
+            MouseKind::ScrollDown | MouseKind::ScrollUp
+                if self.layout().tabs.contains(at.0, at.1) =>
+            {
+                // The wheel over the tab row turns the strip, as every window's does.
+                let active = self.active();
+                (self.chrome).turn(replica, kind == MouseKind::ScrollDown, active);
+                Vec::new()
+            }
+            MouseKind::Move => {
+                self.hover = Some(at);
+                Vec::new()
+            }
             MouseKind::ScrollDown | MouseKind::ScrollUp => {
                 let lines = 3 * i64::from(steps.max(1));
                 let lines = if kind == MouseKind::ScrollUp {

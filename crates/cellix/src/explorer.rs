@@ -623,43 +623,4 @@ pub fn folder_color(name: &str) -> Rgb {
     }
 }
 
-pub use cellix_components::icons::file_icon;
-
-/// A file's colour, standing in for the logo a full icon theme would draw.
-pub fn file_color(name: &str) -> Rgb {
-    let lower = name.to_lowercase();
-    if lower == "cargo.toml" || lower == "cargo.lock" {
-        return Rgb(235, 140, 90);
-    }
-    if lower.starts_with(".env") {
-        return Rgb(235, 200, 90);
-    }
-    if lower.starts_with("dockerfile") {
-        return Rgb(90, 170, 235);
-    }
-    if lower.starts_with("license") {
-        return Rgb(220, 190, 110);
-    }
-    match lower.rsplit('.').next().unwrap_or("") {
-        "rs" => Rgb(235, 140, 90),
-        "md" | "markdown" | "mdx" => Rgb(100, 170, 240),
-        "json" | "jsonc" => Rgb(235, 200, 90),
-        "toml" | "ini" | "cfg" | "conf" => Rgb(170, 170, 190),
-        "yml" | "yaml" => Rgb(225, 110, 130),
-        "tf" | "tfvars" | "hcl" => Rgb(165, 140, 235),
-        "py" => Rgb(90, 165, 225),
-        "ts" | "tsx" => Rgb(80, 150, 235),
-        "js" | "jsx" | "mjs" => Rgb(240, 215, 100),
-        "go" => Rgb(90, 200, 225),
-        "sh" | "bash" | "zsh" => Rgb(140, 205, 110),
-        "html" | "htm" => Rgb(235, 120, 80),
-        "css" | "scss" => Rgb(110, 150, 240),
-        "c" | "h" | "cpp" | "cc" | "hpp" => Rgb(110, 160, 220),
-        "java" => Rgb(225, 120, 90),
-        "rb" => Rgb(225, 90, 90),
-        "sql" => Rgb(235, 180, 110),
-        "lock" => Rgb(135, 135, 155),
-        "gitignore" | "dockerignore" => Rgb(235, 130, 110),
-        _ => Rgb(150, 150, 172),
-    }
-}
+pub use cellix_components::icons::{file_color, file_icon};
