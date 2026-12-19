@@ -5410,6 +5410,14 @@ Every surface is reached from the command palette too: View: Show Compass, Compa
 projects, Compass: Track this workspace, Compass: Stop tracking this workspace, Compass: Catch
 up with an agent.
 
+Compass's values (a project as it was read, its events, runs, research, brief and drift) live
+in `cellix-wire::compass` from 0.40 (#115 step 5), so a server can send them to a window that
+draws its own grid. cellix-review reads and writes them from a project's files and git and
+re-exports them. What only the server's reading needs stays with cellix-review: scoring
+research (`Weigh`), building a brief, and what a brief is read from (`engineering`, never
+sent). `cellix compass --json` lists projects as before: the commit times and whether where it
+stands was read, which a window is sent, are left out of it.
+
 ## Crates (proposed)
 
 | Crate | Role |

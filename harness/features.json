@@ -14767,5 +14767,12 @@
     "title": "The App suite runs on the state route with harness/x test-state: each test's App is drawn by a state client's window from the server's state batches over an encoded connection, and its keys and presses reach the App only as the window's actions, so a frame-only assertion fails there; the failing tests are listed by surface and owner",
     "test": "the_app_suites_state_mode_draws_and_types_through_a_state_window",
     "passes": true
+  },
+  {
+    "id": "compass-values-on-the-wire",
+    "milestone": 17,
+    "title": "Compass's values live in cellix-wire, so a server can send a project as it was read to a window that draws its own grid: a research product with a paper, runs, a published row and a note waiting, with its brief and its drift, comes back from the wire's encoding as it went, and cellix compass --json lists projects as before",
+    "test": "a_projects_values_cross_the_wire_unchanged",
+    "passes": true
   }
 ]

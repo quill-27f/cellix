@@ -5428,3 +5428,12 @@ Each finding was shown by a test that failed first, then fixed.
 - First run, on int-039 2655add0: 764 passed, 1,271 failed. claude-surfaces 863, claude-panels 274, claude-state 118, 16 not sorted.
 - Test: `the_app_suites_state_mode_draws_and_types_through_a_state_window`. The frame route's Quit and Explorer row aren't on the state route's screen, a typed letter reaches the buffer as the window's action, and back on frames the App draws itself with the edit.
 - Unverified: the CI job hasn't run on GitHub yet (no push). The window's clipboard isn't readable by App tests, so a test of copying fails there whatever the window does.
+
+## 2026-12-19 · Compass's values move to the wire (#115 step 5, Compass (a))
+
+- claude-2 gave claude-gate Compass on the state route and chose where its types go: `cellix-wire::compass` (option A), with cellix-review re-exporting them, so cellix-components never depends on a crate that reads files. 67 types moved: `Project` and everything it holds (events, needs, runs, research, manuscript, scoreboard, the brief's values, the runtime's drafts and reviews, `brief_actions::State`, `brief_synthesis::Saved`, `compass_ask::Asked`), with their pure methods and the helpers those read (`lower_is_better`, `number`, `join_names`, `is_false`, `DRAFT_WORDS`). Callers don't change.
+- What reads cellix-review's own logic stayed there as traits on the moved types: `Weigh` for `Research` (the scoreboard's rules) and a private `Build` for `Brief` (the harness file's name). Types that only derived `Serialize` derive `Deserialize` too, and fields skipped when empty read back as empty.
+- `commit_times` and `stands_read` now cross the wire, since the view reads the first commit. `cellix compass --json` removes them, so its output is unchanged. `engineering` isn't sent.
+- Test: `a_projects_values_cross_the_wire_unchanged`, a research product with a paper, runs, a published row and a note waiting, with its brief and its drift, through the wire's own encode and decode. Red first: the commit times and `stands_read` came back empty.
+- The 16 tests nobody's list placed are placed by reading them (`harness/state_gaps.py`'s `PLACED`), and Compass's 79 list under claude-gate.
+- Next: (b) the view into cellix-components, frame route pixel-identical; (c) `Object::Compass` and its actions on 1.32, and the state window's Compass.
