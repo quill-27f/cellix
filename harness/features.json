@@ -14816,5 +14816,19 @@
     "title": "No letter answers with what can't be taken back: ending a review with drafts, replacing or overwriting a file, posting, stopping, undoing a turn, removing, lasting site access",
     "test": "no_letter_answers_with_what_cant_be_taken_back",
     "passes": true
+  },
+  {
+    "id": "frame-ack-after-present",
+    "milestone": 17,
+    "title": "The terminal client acknowledges a frame once it has presented it: a question taken in but not on the screen yet answers no key",
+    "test": "a_question_taken_in_answers_only_once_presented",
+    "passes": true
+  },
+  {
+    "id": "desktop-ack-after-paint",
+    "milestone": 17,
+    "title": "Desktop acknowledges a frame once it has painted it where the view is on the screen; a view behind or minimised acknowledges as frames come, so it's current the moment it's shown",
+    "test": "a_view_acknowledges_a_frame_once_painted_and_one_behind_as_it_comes",
+    "passes": true
   }
 ]

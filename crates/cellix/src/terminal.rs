@@ -2366,6 +2366,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 blinking = None;
                 redraw = false;
             } else if frame == Frame::Whole {
+                let mut presented = false;
                 let (width, height) = spaces.size();
                 let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
@@ -2397,6 +2398,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     backend.set_lines(lines.1);
                     let mark = out.total();
                     backend.present(&grid, &mut out)?;
+                    presented = true;
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
                         out.flush()?;
@@ -2435,6 +2437,10 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
+                // On the screen now: the frames it shows are acknowledged.
+                if presented {
+                    spaces.space_mut().presented();
+                }
                 redraw = false;
             }
             if spaces.quit || STOPPED.load(Ordering::Relaxed) {

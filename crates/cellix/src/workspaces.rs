@@ -4755,6 +4755,8 @@ mod tests {
             loop {
                 remote.poll();
                 let got = drawn(remote);
+                // Presented, as the terminal does with what it drew: its frames acknowledged.
+                remote.space_mut().presented();
                 if got == want {
                     return;
                 }

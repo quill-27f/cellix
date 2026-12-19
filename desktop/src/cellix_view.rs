@@ -113,6 +113,14 @@ pub struct CellixView {
     link: Option<Link>,
     /// The grid as the server last sent it, and the frame it's at.
     mirror: grid::Mirror,
+    /// The last frame taken in by a view on the screen and not painted yet: acknowledged once
+    /// `show` paints it, so the server counts what this window shows, not what it has taken in
+    /// (Codex's batch 8 review, 3).
+    unacked: Option<u64>,
+    /// `show` painted this view since the last poll: it's on the screen. Every tab is polled
+    /// each update, so one not painted since is behind, or its window minimised; it takes no
+    /// keys, and acknowledges frames as they come, so it's current the moment it's shown.
+    painted: bool,
     held: ledger::Held,
     paint: GridPaint,
     motion: bool,
@@ -164,6 +172,8 @@ impl CellixView {
         Self {
             link: None,
             mirror: grid::Mirror::new(),
+            unacked: None,
+            painted: false,
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
             motion: true,
@@ -262,6 +272,8 @@ impl CellixView {
         self.browser.reset_actions();
         self.restart_blink();
         self.link = Some(link);
+        self.unacked = None;
+        self.painted = false;
         self.welcome = None;
         self.shortcut_actions = false;
         self.recording_shortcut = false;
@@ -468,8 +480,14 @@ impl CellixView {
                 | ServerMsg::Unknown => {}
             }
         }
-        // The last frame taken is acknowledged: the server sends the next as it is then.
+        // The last frame taken is acknowledged once it's painted (`show`), where this view is
+        // on the screen, and at once where it isn't: the server sends the next as it is then.
+        let shown = std::mem::take(&mut self.painted);
         if let Some(seq) = ack {
+            self.unacked = Some(seq);
+            ctx.request_repaint();
+        }
+        if !shown && let Some(seq) = self.unacked.take() {
             self.send(&ClientMsg::Ack { seq });
         }
         if let Some(status) = self.link.as_mut().and_then(Link::ended) {
@@ -622,6 +640,11 @@ impl CellixView {
             painter.rect_filled(drawn, 0., wash);
         } else if let Some(next) = self.next_change(grid) {
             ui.ctx().request_repaint_after(next);
+        }
+        // Painted: the frames it shows are acknowledged.
+        self.painted = true;
+        if let Some(seq) = self.unacked.take() {
+            self.send(&ClientMsg::Ack { seq });
         }
     }
 
@@ -908,6 +931,95 @@ mod tests {
         assert_eq!(view.grid(), Some(&grid));
         assert!(view.stale());
         assert_eq!(view.generation(), None);
+    }
+
+    /// A view on the screen acknowledges a frame once it has painted it, so the server never
+    /// counts as shown what isn't on the screen yet; a view behind, or in a minimised window,
+    /// takes no keys and acknowledges frames as they come, so it's current the moment it's
+    /// shown (Codex's batch 8 review, 3).
+    #[cfg(unix)]
+    #[test]
+    fn a_view_acknowledges_a_frame_once_painted_and_one_behind_as_it_comes() {
+        use crate::wire_link::Link;
+        use std::{io::Write, os::unix::net::UnixStream};
+        let ctx = Context::default();
+        let mut view = CellixView::new(None, false);
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let link = Link::over(
+            client.try_clone().unwrap(),
+            client,
+            1,
+            view.options(false),
+            view.waker(),
+        );
+        view.connect(link, None);
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        let paint = |view: &mut CellixView| {
+            let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, vec2(8., 18.)));
+            out.textures_delta.clear();
+        };
+        // What the view has said since, waiting up to `wait` for the first word.
+        let said = |server: &UnixStream, wait: Duration| {
+            server.set_read_timeout(Some(wait)).unwrap();
+            let mut words = Vec::new();
+            while let Ok(cellix_wire::Incoming::Msg(bytes)) = cellix_wire::read(&mut &*server) {
+                words.push(cellix_wire::decode::<ClientMsg>(&bytes).unwrap());
+                server
+                    .set_read_timeout(Some(Duration::from_millis(50)))
+                    .unwrap();
+            }
+            words
+        };
+        let acks = |words: &[ClientMsg]| -> Vec<u64> {
+            words
+                .iter()
+                .filter_map(|w| match w {
+                    ClientMsg::Ack { seq } => Some(*seq),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Sends frame `seq` and polls till the view takes it, painting between polls where
+        // `on_screen`, as each update paints a tab in front.
+        let frame = |server: &mut UnixStream, view: &mut CellixView, seq: u64, on_screen| {
+            server
+                .write_all(&fake::bytes(&[fake::frame(&fake::grid("code"), seq)]))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                view.poll(&ctx);
+                if view.mirror.seq() == seq {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "frame {seq} never came");
+                if on_screen {
+                    paint(view);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        server
+            .write_all(&fake::bytes(&[
+                fake::welcome(&"a".repeat(32)),
+                fake::frame(&fake::grid("code"), 1),
+            ]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |v, _| !v.stale());
+        // Never painted yet: it's not on the screen, and acknowledges as it takes.
+        assert_eq!(acks(&said(&server, Duration::from_secs(5))), [1]);
+        paint(&mut view);
+        // On the screen: the next frame taken isn't acknowledged till it's painted.
+        frame(&mut server, &mut view, 2, true);
+        assert_eq!(
+            acks(&said(&server, Duration::from_millis(200))),
+            Vec::<u64>::new()
+        );
+        paint(&mut view);
+        assert_eq!(acks(&said(&server, Duration::from_secs(5))), [2]);
+        // Behind now, painted no more: the next poll acknowledges as it takes.
+        view.poll(&ctx);
+        frame(&mut server, &mut view, 3, false);
+        assert_eq!(acks(&said(&server, Duration::from_secs(5))), [3]);
     }
 }
 

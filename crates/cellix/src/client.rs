@@ -66,6 +66,13 @@ impl Space {
         app.into()
     }
 
+    /// The window has presented what it drew of this workspace (`Remote::presented`).
+    pub fn presented(&mut self) {
+        if let Self::Remote(remote) = self {
+            remote.presented();
+        }
+    }
+
     #[cfg(test)]
     pub fn as_local(&self) -> Option<&App> {
         match self {
@@ -1036,6 +1043,10 @@ pub struct Remote {
     grid: Grid,
     /// The number of the frame `grid` is, for the next frame's base.
     seq: u64,
+    /// The last frame taken in and not yet presented: acknowledged once it is (`presented`),
+    /// so the server counts what this window shows, not what it has taken in (Codex's batch 8
+    /// review, 3).
+    unacked: Option<u64>,
     held: wire::ledger::Held,
     summary: wire::Summary,
     facts: wire::ViewFacts,
@@ -1175,6 +1186,7 @@ impl Remote {
         Remote {
             conn,
             wheel: None,
+            unacked: None,
             grid: Grid::new(display.cols, display.rows, theme.activity),
             seq: 0,
             held: wire::ledger::Held::new(),
@@ -1453,6 +1465,15 @@ impl Remote {
 
     fn size(&self) -> (u16, u16) {
         (self.display.cols, self.display.rows)
+    }
+
+    /// The window has presented the grid the frames taken in left: the last of them is
+    /// acknowledged, so the server counts what the window shows, a question or a dialog's
+    /// buttons, only once it's on the screen (Codex's batch 8 review, 3).
+    pub(crate) fn presented(&mut self) {
+        if let Some(seq) = self.unacked.take() {
+            self.send(ClientMsg::Ack { seq });
+        }
     }
 
     /// A change to the workspace bar can take or give a row as a dialog opens.
@@ -1947,6 +1968,12 @@ impl Remote {
         self.state_out(out);
         self.display = display.clone();
         self.send(ClientMsg::Resize(display));
+        // What it took in at the old size won't be presented now: acknowledged, after the
+        // resize, so the server forgets what those frames showed and sends one at the new
+        // size rather than wait for them.
+        if let Some(seq) = self.unacked.take() {
+            self.send(ClientMsg::Ack { seq });
+        }
         if self.core.is_some() {
             self.next = Some(Instant::now());
         }
@@ -1983,7 +2010,13 @@ impl Remote {
                         if (self.grid.cursor, self.grid.caret) != caret {
                             self.blink.restart();
                         }
-                        self.send(ClientMsg::Ack { seq });
+                        if self.frame_fits() {
+                            self.unacked = Some(seq);
+                        } else {
+                            // At a size the window no longer has, it's never presented:
+                            // acknowledged now, or the server would wait for it for good.
+                            self.send(ClientMsg::Ack { seq });
+                        }
                     }
                     Err(_) => {
                         self.scroll = None;
@@ -2779,6 +2812,62 @@ mod tests {
             assert!(Instant::now() < deadline, "no {words:?}: {}", drawn(space));
             space.poll();
         }
+    }
+
+    /// A frame window's key answers the question only once the window has presented it:
+    /// the server's Save question taken in but not on the screen yet answers no n, since the
+    /// window acknowledges a frame as it presents it; presented, n answers Don't Save
+    /// (Codex's batch 8 review, 3).
+    #[test]
+    fn a_question_taken_in_answers_only_once_presented() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("notes.txt")).unwrap();
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        // Polls a while, presenting what it took in where `present`, as the terminal does.
+        let settle = |space: &mut Space, present: bool| {
+            for _ in 0..20 {
+                space.poll();
+                if present {
+                    space.presented();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        settle(&mut space, true);
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+        settle(&mut space, true);
+        assert!(drawn(&space).contains("xone"), "{}", drawn(&space));
+        space.handle(Event::Key(KeyEvent::ctrl('w')));
+        settle(&mut space, false);
+        assert!(drawn(&space).contains("Save changes"), "{}", drawn(&space));
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('n'))));
+        settle(&mut space, false);
+        assert!(
+            core.borrow().app().asking(),
+            "answered before it was presented"
+        );
+        settle(&mut space, true);
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('n'))));
+        settle(&mut space, true);
+        assert!(
+            !core.borrow().app().asking(),
+            "n answers once it's presented"
+        );
+        assert!(!drawn(&space).contains("xone"), "Don't Save closed it");
+        assert_eq!(
+            std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "one\n"
+        );
     }
 
     #[test]

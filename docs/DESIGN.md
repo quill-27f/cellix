@@ -4327,7 +4327,14 @@ own connection stays out of that count. This lets a terminal reopen the workspac
 left running when the last window went away. A request to open a file needs a window.
 
 `server::Core` polls the workspace once and draws each attached view separately. Each client
-has its own acknowledgement count and picture cache. At three outstanding frames the server
+has its own acknowledgement count and picture cache. A client acknowledges a frame once it has
+presented it, not when it takes it in: the terminal client after writing the screen, Desktop
+after painting the view. So a question or a dialog's buttons count as shown only when they are
+on the screen. Desktop polls every tab each update, so a view not painted since its last poll is
+behind, or its window minimised: it takes no keys, acknowledges frames as they come, and is
+current the moment it's shown, rather than holding the server back and showing an old frame. A
+frame taken in at a size the window no longer has is acknowledged as the resize goes, since it
+will never be presented. At three outstanding frames the server
 waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
 wheel input can echo inside the usual 16 ms interval. A program visible in any window wakes
 the server when it prints. Output hidden from every window waits for the half-second tick
