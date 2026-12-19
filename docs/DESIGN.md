@@ -4250,6 +4250,15 @@ for each half-second tick. When the workspace bar takes or gives a row, the wind
 waits for a frame at the new size before showing the new layout. When a layer covers
 the workspace, the server draws just the status bar on a clear background.
 
+The App tests run on the state route too (#115 step 5). With
+`CELLIX_APP_ROUTE=state`, which `harness/x test-state` and CI's `app-state` job set,
+a test's App is the server's: its draws are what a state client's window draws
+from the server's batches, over an in-memory connection that encodes every message,
+and its keys, pastes and presses reach the App only as that window's actions. The
+same assertions then read what a state window shows. An App held by a `Core` still
+draws frames. Until step 6 the tests that fail there are the state route's to-do
+list (`target/test-state/gaps.md`), and the CI job may fail without failing the run.
+
 On Unix a terminal joins the folder's server or starts one by default. Windows,
 `--wait` and `CELLIX_NO_BROKER=1` keep a local workspace. `CELLIX_SERVER=local`
 selects the previous terminal path for this release. If a server can't be

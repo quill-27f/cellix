@@ -208,6 +208,9 @@ impl Core {
         let runtime: Option<String> = None;
         // Drawn for clients, whose windows aren't this process's: nothing here blinks.
         app.view.in_front = true;
+        // A test's App on the state route is drawn by a state window; a server's draws frames.
+        #[cfg(test)]
+        app.route.set(false);
         Core {
             app,
             server,

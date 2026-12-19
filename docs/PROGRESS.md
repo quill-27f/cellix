@@ -5420,3 +5420,11 @@ Each finding was shown by a test that failed first, then fixed.
 ## 2026-12-19 · An Agents list test no longer needs an agent installed (batch 7's Linux check)
 
 - `with_no_state_shown_the_times_end_at_the_rows_end` compared the times' end with the `claude` command under START, which is listed only where Claude Code is installed: the Linux container has no agent CLI, so it failed there with "no command". It now pretends `claude` is installed (`pretend_installed`), as the other list tests do. Red on the Mac with nothing pretended installed ("no command"), green with it.
+
+## 2026-12-19 · The App suite on the state route (#115 step 5's gate)
+
+- `harness/x test-state` runs the lib's tests with `CELLIX_APP_ROUTE=state`. Each test's App is then the server's: `App::draw` (test builds only) draws what a `cellix_components::state::Client`'s window draws from the server's own `state::Link` batches, over a `Pipe` that encodes every message. Keys, pastes and presses go to that window, which reaches the App only through actions the link carries out. `server/state_harness.rs` holds the route. It does what `Core` does for a state client, in the test's thread. An App held by a `Core` stays on frames.
+- The waits of tests that never see what they wait for sleep 20 s to 2 min each, so the run goes in guarded parts of 250 tests on 16 threads (`harness/state_run.sh`), about 35 minutes. `target/test-state/gaps.md` lists each failing test with its panic, by surface and owner (`harness/state_gaps.py`, sorted by module, then by name, a first guess). CI's `app-state` job runs the same, `continue-on-error` until step 6, with the list in the job summary.
+- First run, on int-039 2655add0: 764 passed, 1,271 failed. claude-surfaces 863, claude-panels 274, claude-state 118, 16 not sorted.
+- Test: `the_app_suites_state_mode_draws_and_types_through_a_state_window`. The frame route's Quit and Explorer row aren't on the state route's screen, a typed letter reaches the buffer as the window's action, and back on frames the App draws itself with the edit.
+- Unverified: the CI job hasn't run on GitHub yet (no push). The window's clipboard isn't readable by App tests, so a test of copying fails there whatever the window does.
