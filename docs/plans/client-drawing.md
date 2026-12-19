@@ -410,9 +410,9 @@ frames, so a state client in this step sees one file's tabs and text only.
   client and a state client against two servers, comparing document text,
   what a press on a tab picked, copied text and the files on disk.
 
-## 8. Programs on the state route (step 4, wire 1.17)
+## 8. Programs on the state route (step 4, wire 1.23)
 
-Agreed with the lead on 2026-12-17. A program in a terminal pane is an object like a document,
+Agreed with the lead on 2026-12-17 as 1.17; it became 1.23 on 2026-12-18, when 1.17 to 1.22 went to other work. A program in a terminal pane is an object like a document,
 with its id from the same counter.
 
 - **Rows as data.** A row is runs of cells of one look (`state::program::Span`): its text,
@@ -461,5 +461,5 @@ with its id from the same counter.
 - **Pace.** A fast program coalesces to the latest rows for each window. A slow reader gets
   the newest state, never a queue. A test with a slow reader reports bytes and the server's
   memory.
-- **Tests.** A golden `wire-1.17.bin` and mixed versions. Both routes are compared over a
+- **Tests.** A golden `wire-1.23.bin` and mixed versions. Both routes are compared over a
   scripted full-screen session (as vim, less or htop draw), scrollback, resize and selection.

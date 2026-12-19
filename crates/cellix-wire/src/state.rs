@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Key, Mods, MouseKind};
+
 pub mod program;
 
 /// The state version this side reads and writes.
@@ -135,7 +137,51 @@ pub struct Tab {
     pub incomplete: bool,
 }
 
-/// The workspace's open documents.
+/// What a program in the side pane is doing, as its tab marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark {
+    Working,
+    /// It's asking for leave: a ring round a dot in amber.
+    NeedsYou,
+    /// It's asking a question to answer: a question mark in the accent.
+    Question,
+    /// It finished while its tab wasn't in front.
+    Done,
+    /// Its last turn was cut short, until it goes on.
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A program's tab in the side pane (1.23): the facts its tab is drawn from, so the window
+/// picks its mark and words by the same rules the pane does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramTab {
+    pub id: ObjectId,
+    /// What its tab says, told apart from any that would read alike.
+    pub label: String,
+    /// All of it, as its tooltip and menu say it.
+    pub whole: String,
+    /// Its number here, which names its tab's places.
+    pub serial: u64,
+    /// The program's own name.
+    pub name: String,
+    /// The agent in front in a shell, whose mark the tab takes.
+    pub agent: Option<String>,
+    pub shell: bool,
+    pub task: bool,
+    pub browser: bool,
+    /// A shell with a program running in it, which then has a mark.
+    pub running: bool,
+    pub exited: bool,
+    /// How full its agent's context is, in percent.
+    pub context: Option<u8>,
+    pub mark: Option<Mark>,
+    /// A conversation over the Agent Client Protocol, with no terminal.
+    pub acp: bool,
+}
+
+/// The workspace's open documents and programs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shell {
     pub revision: u64,
@@ -149,6 +195,9 @@ pub struct Shell {
     /// The git branch checked out, if any (1.16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The side pane's programs, in its order (1.23).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<ProgramTab>,
 }
 
 /// One name in a folder of the tree (1.16).
@@ -191,6 +240,12 @@ pub struct Question {
     pub title: String,
     pub detail: String,
     pub buttons: Vec<Button>,
+    /// The answer Enter gives until the pick moves: the safe one, as Cancel or Don't allow (1.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u32>,
+    /// The answer Esc gives, as Cancel, Keep control or Don't allow (1.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<u32>,
 }
 
 /// Whole lines of a document from `first`, with the byte offset of the first.
@@ -238,6 +293,14 @@ pub enum Object {
     Folder(Folder),
     /// A question waiting for an answer (1.16).
     Question(Question),
+    /// A program in a terminal (1.23): its head, and the lines the window watches, the
+    /// screen's always among them.
+    Program {
+        id: ObjectId,
+        head: program::Head,
+        generation: u32,
+        lines: Vec<program::Line>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -295,6 +358,28 @@ pub enum Change {
     },
     /// A question asked, or asked again in other words (1.16).
     Question(Question),
+    /// A program's head, whole: lines held from another epoch, or above its history, go
+    /// (1.23).
+    Program { id: ObjectId, head: program::Head },
+    /// A program's lines that changed, or that the window asked for with `generation` (1.23).
+    Lines {
+        id: ObjectId,
+        generation: u32,
+        lines: Vec<program::Line>,
+    },
+    /// Where Find found the words in a program, in its epoch, for the Find asked last (1.23).
+    Found {
+        id: ObjectId,
+        epoch: u32,
+        found: Vec<program::Found>,
+    },
+    /// The pictures a program shows, all of them (1.23).
+    Pictures {
+        id: ObjectId,
+        placed: Vec<program::Placed>,
+    },
+    /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.23).
+    Copy { id: ObjectId, text: String },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -330,6 +415,30 @@ pub enum Action {
     Discard,
     /// Answer a question with its button at this index (1.16).
     Answer(u32),
+    /// A key to a program, which the server writes as its modes ask (1.23).
+    Key {
+        key: Key,
+        mods: Mods,
+    },
+    /// Text pasted into a program, bracketed if it asked (1.23).
+    Paste(String),
+    /// The mouse over a program that takes it, at a cell and a place within it (1.23).
+    Mouse {
+        kind: MouseKind,
+        column: u16,
+        row: u16,
+        fine: (f32, f32),
+        mods: Mods,
+    },
+    /// The size this window gives a program: the last window typed into sizes it (1.23).
+    Resize {
+        columns: u16,
+        rows: u16,
+    },
+    /// The window's keys went to the program, or left it (1.23).
+    Focus(bool),
+    /// Find these words in a program's history and screen (1.23).
+    Find(String),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -367,6 +476,18 @@ pub struct Reply {
     pub revision: u64,
     /// Why, for the person.
     pub correction: Option<String>,
+    /// For a refusal not of an action (serial 0), the lines of one document it's about, so
+    /// what waits elsewhere goes on (1.23). One without it is about anything waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refused>,
+}
+
+/// Lines of a document the server won't send, as asked for under a watch's generation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub id: ObjectId,
+    pub generation: u32,
+    pub lines: Lines,
 }
 
 /// Asks for a snapshot of these objects, or of everything watched when empty, after the

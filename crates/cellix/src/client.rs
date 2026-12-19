@@ -1581,6 +1581,8 @@ impl Remote {
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
                 state.draw(&mut drawn, self.measure.as_ref());
+                // Its pictures' pixels, sent once as bitmaps, as a frame's are.
+                self.held.fill(&mut drawn);
                 fit(&drawn, grid, self.theme.activity);
             }
             _ => self.draw_frame(grid),
