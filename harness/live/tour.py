@@ -948,6 +948,15 @@ def two_clients(scratch):
             root = f"{scratch}/{scene}/queue"
             project(root)
             shoot(scene, steps, CODE_FILE, cwd=root, size=size, peer=peer)
+    # The wide window says in its status bar, quietly, while nothing else is said, that the
+    # small one has the workspace open too (#108). The small one's bar is the workspaces',
+    # which has no room for status words.
+    scene = "326-also-open"
+    if not os.environ.get("TOUR_ONLY") or scene in os.environ["TOUR_ONLY"].split(","):
+        root = f"{scratch}/{scene}/queue"
+        project(root)
+        shoot(scene, [["until", "A bounded queue"], ["until", "Also open in"]], CODE_FILE,
+              cwd=root, size="160x44", peer=("100x34", [["until", "A bounded queue"]]))
 
 
 def server_notices(scratch):

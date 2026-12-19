@@ -14698,6 +14698,13 @@
     "passes": true
   },
   {
+    "id": "windows-see-each-other-shortened",
+    "milestone": 17,
+    "title": "Where the status bar has less room, the note of other windows takes a shorter wording whole (the machines alone, then \"Also open elsewhere\") or goes, never cut inside a word, on cells and painted (#108)",
+    "test": "the_note_of_other_windows_shortens_a_phrase_at_a_time",
+    "passes": true
+  },
+  {
     "id": "windows-see-each-other-pty",
     "milestone": 17,
     "title": "Two real terminals on one workspace each say in the status bar that the other has it open, and the note goes with the window that quits (#108)",
