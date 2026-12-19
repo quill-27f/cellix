@@ -98,6 +98,7 @@ EXPECT = {
     "108-terminal-ask": "FAILED",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
+    "108-terminal-find-first": "1 of 3",
     "109-problem-ask": "Undefined control sequence",
     "11-replace": "entry",
     "12-search": "SEARCH",
@@ -5423,6 +5424,11 @@ with scene_home.tour_root(binary) as made:
     found = [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0], ["keys", CTRL("f")],
              ["wait", 0.4], ["keys", "queue"], ["wait", 0.5]]
     shoot("108-terminal-find", found, CODE_FILE, size="150x44", env=in_shell(caches[2]))
+    # On to the first, which is on the row the bar stands over at the top of the terminal's
+    # text: the terminal is drawn lower while Find is on it (#126).
+    with tempfile.TemporaryDirectory(prefix="cx") as first:
+        shoot("108-terminal-find-first", [*found, ["keys", "\r"], ["wait", 0.5]], CODE_FILE,
+              size="150x44", env=in_shell(first))
     # A script in a terminal says it's waiting for the person through OSC 7501, as any program
     # can: the Agents list and Notifications say so as they would an agent's.
     caches += [tempfile.mkdtemp(prefix="cx") for _ in range(2)]

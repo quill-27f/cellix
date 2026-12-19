@@ -22,7 +22,8 @@ use std::time::Duration;
 pub struct Emulated {
     /// Width, height, device pixel ratio in hundredths, mobile, touch.
     pub viewport: Option<(u32, u32, u16, bool, bool)>,
-    pub dark: bool,
+    /// `Some(true)` dark, `Some(false)` light asked for on purpose, `None` the host's own.
+    pub scheme: Option<bool>,
     pub reduced_motion: bool,
     pub forced_colors: bool,
     pub print: bool,
@@ -47,7 +48,8 @@ impl Emulated {
             parts.push(format!("{w}×{h}"));
         }
         for (on, name) in [
-            (self.dark, "dark"),
+            (self.scheme == Some(true), "dark"),
+            (self.scheme == Some(false), "light"),
             (self.reduced_motion, "reduced motion"),
             (self.forced_colors, "forced colors"),
             (self.print, "print"),
@@ -81,7 +83,8 @@ impl Emulated {
                 features.push(json!({"name":name,"value":value}));
             }
         };
-        add("prefers-color-scheme", self.dark, "dark");
+        add("prefers-color-scheme", self.scheme == Some(true), "dark");
+        add("prefers-color-scheme", self.scheme == Some(false), "light");
         add("prefers-reduced-motion", self.reduced_motion, "reduce");
         add("forced-colors", self.forced_colors, "active");
         json!({"media":if self.print {"print"} else {""},"features":features})
@@ -296,6 +299,10 @@ impl<'a, T: Transport> Page<'a, T> {
     /// Send everything the tab is meant to be emulating.
     fn apply(&mut self) -> Result<(), String> {
         let e = self.transport.emulated().clone();
+        self.apply_state(e)
+    }
+
+    fn apply_state(&mut self, e: Emulated) -> Result<(), String> {
         if let Some((width, height, dpr, mobile, touch)) = e.viewport {
             self.send(
                 "Emulation.setDeviceMetricsOverride",
@@ -310,7 +317,7 @@ impl<'a, T: Transport> Page<'a, T> {
                 json!({"enabled":touch}),
             )?;
         }
-        if e.dark || e.reduced_motion || e.forced_colors || e.print {
+        if e.scheme.is_some() || e.reduced_motion || e.forced_colors || e.print {
             self.send("Emulation.setEmulatedMedia", e.media())?;
         }
         if let Some(rate) = e.cpu {
@@ -340,7 +347,6 @@ impl<'a, T: Transport> Page<'a, T> {
 
     fn emulate(&mut self, what: &Emulation) -> Result<String, String> {
         if matches!(what, Emulation::Reset) {
-            *self.transport.emulated() = Emulated::default();
             self.send("Emulation.clearDeviceMetricsOverride", json!({}))?;
             self.send(
                 "Emulation.setTouchEmulationEnabled",
@@ -360,9 +366,11 @@ impl<'a, T: Transport> Page<'a, T> {
             self.send("Emulation.setGeolocationOverride", json!({}))?;
             self.send("Emulation.setTimezoneOverride", json!({"timezoneId":""}))?;
             self.send("Emulation.setLocaleOverride", json!({"locale":""}))?;
+            // Only a reset that went through forgets what the tab was told.
+            *self.transport.emulated() = Emulated::default();
             return Ok("Emulation cleared".into());
         }
-        let e = self.transport.emulated();
+        let mut e = self.transport.emulated().clone();
         match what {
             Emulation::Viewport {
                 width,
@@ -371,7 +379,7 @@ impl<'a, T: Transport> Page<'a, T> {
                 mobile,
                 touch,
             } => e.viewport = Some((*width, *height, *dpr, *mobile, *touch)),
-            Emulation::ColorScheme { dark } => e.dark = *dark,
+            Emulation::ColorScheme { dark } => e.scheme = Some(*dark),
             Emulation::ReducedMotion { on } => e.reduced_motion = *on,
             Emulation::ForcedColors { on } => e.forced_colors = *on,
             Emulation::Print { on } => e.print = *on,
@@ -387,7 +395,10 @@ impl<'a, T: Transport> Page<'a, T> {
             Emulation::Locale { tag } => e.locale = Some(tag.clone()),
             Emulation::Reset => {}
         }
-        self.apply()?;
+        // Keep it only once the browser has taken all of it: a refused setting must not be
+        // sent again before every later action.
+        self.apply_state(e.clone())?;
+        *self.transport.emulated() = e;
         Ok("Emulating".into())
     }
 
