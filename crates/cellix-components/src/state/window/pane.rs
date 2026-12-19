@@ -9,7 +9,7 @@ use cellix_render::{Bounds, Grid, Rect, RegionKind};
 use cellix_wire::Key;
 use cellix_wire::state::{Lines, ObjectId};
 
-use super::{GUTTER, MISSING, SELECTED, TEXT};
+use super::Ink;
 use crate::state::replica::Doc;
 
 /// A place in a document, by line and column in chars.
@@ -124,7 +124,7 @@ impl Pane {
     }
 
     /// Draws `doc` in `area`, with the caret if the pane has the keyboard.
-    pub fn draw(&mut self, doc: &Doc, area: Rect, focused: bool, grid: &mut Grid) {
+    pub fn draw(&mut self, doc: &Doc, area: Rect, focused: bool, ink: Ink, grid: &mut Grid) {
         self.area = area;
         let Some(id) = self.doc else {
             return;
@@ -149,14 +149,14 @@ impl Pane {
                 break;
             }
             let number = format!("{:>width$}  ", line + 1, width = digits as usize);
-            grid.put_str(area.x, y, &number, GUTTER, self.text_left);
+            grid.put_str(area.x, y, &number, ink.gutter, self.text_left);
             match doc.line(line) {
                 Some(text) => {
                     let mut x = self.text_left;
                     for (column, c) in text.chars().enumerate() {
                         let chosen = selection
                             .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
-                        let s = if chosen { SELECTED } else { TEXT };
+                        let s = if chosen { ink.selected } else { ink.text };
                         x = grid.put_str(x, y, c.encode_utf8(&mut [0; 4]), s, right);
                         if x >= right {
                             break;
@@ -164,7 +164,7 @@ impl Pane {
                     }
                 }
                 None => {
-                    grid.put_str(self.text_left, y, "…", MISSING, right);
+                    grid.put_str(self.text_left, y, "…", ink.missing, right);
                 }
             }
         }

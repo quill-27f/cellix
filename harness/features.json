@@ -14886,5 +14886,12 @@
     "title": "A refusal of lines that names its document, watch and lines (1.30) drops only what waited for those lines there: typing, Save and a copy waiting in another file or for other lines go on, and one from a server before 1.30 drops every wait and says so",
     "test": "a_refusal_drops_only_what_waited_for_its_own_lines",
     "passes": true
+  },
+  {
+    "id": "state-pane-in-theme",
+    "milestone": 17,
+    "title": "A state window's panes draw their text, line numbers, selection and missing lines in the window's own theme, light as well as dark",
+    "test": "a_panes_body_is_drawn_in_the_windows_theme",
+    "passes": true
   }
 ]

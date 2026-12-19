@@ -14,7 +14,7 @@ mod program;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_render::{Grid, Measure, Rect, Style};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
@@ -27,9 +27,6 @@ use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
 use crate::theme::Theme;
 
-pub(crate) const TEXT: Style = style(Rgb(212, 212, 212), Rgb(30, 30, 30));
-pub(crate) const GUTTER: Style = style(Rgb(110, 118, 129), Rgb(30, 30, 30));
-pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
 /// What a pane says of a file it showed that the server, restarted, has no tab of.
 const GONE: &str = "was renamed or deleted while the server restarted";
 
@@ -39,16 +36,30 @@ enum Found {
     Gone,
     Many,
 }
-pub(crate) const MISSING: Style = style(Rgb(90, 90, 90), Rgb(30, 30, 30));
+/// A pane's styles, from the window's theme: its text, line numbers, selection, and the
+/// mark of a line not here yet.
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub text: Style,
+    pub gutter: Style,
+    pub selected: Style,
+    pub missing: Style,
+}
 
-const fn style(fg: Rgb, bg: Rgb) -> Style {
-    Style {
-        fg,
-        bg,
-        bold: false,
-        italic: false,
-        underline: false,
-        painted: false,
+impl Ink {
+    pub fn of(theme: &Theme) -> Self {
+        Self {
+            text: theme.text,
+            gutter: theme.gutter,
+            selected: Style {
+                bg: theme.selection,
+                ..theme.text
+            },
+            missing: Style {
+                fg: theme.gutter.fg,
+                ..theme.text
+            },
+        }
     }
 }
 
@@ -587,7 +598,9 @@ impl Window {
             measure,
         };
         let (w, h) = self.size;
-        *grid = Grid::new(w, h, TEXT);
+        // The panes' ground is the theme's, as the chrome's is: a light window is light.
+        let ink = Ink::of(&theme);
+        *grid = Grid::new(w, h, ink.text);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
@@ -597,13 +610,13 @@ impl Window {
                 self.panes[i].set_area(*area);
                 if let Some((path, _)) = &self.panes[i].gone {
                     let right = area.right();
-                    grid.put_str(area.x + 1, area.y, path, TEXT, right);
-                    grid.put_str(area.x + 1, area.y + 1, GONE, MISSING, right);
+                    grid.put_str(area.x + 1, area.y, path, ink.text, right);
+                    grid.put_str(area.x + 1, area.y + 1, GONE, ink.missing, right);
                 }
                 continue;
             };
             if let Some(doc) = self.shown(replica, id) {
-                self.panes[i].draw(&doc, *area, i == self.focus, grid);
+                self.panes[i].draw(&doc, *area, i == self.focus, ink, grid);
             }
             self.hits.push((
                 *area,

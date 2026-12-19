@@ -5538,3 +5538,9 @@ Each finding was shown by a test that failed first, then fixed.
 - The person decided that 0.39 ships with the state route opt-in, and that #115's steps 5 and 6 go to 0.40 (#134). 0.39 keeps 1.24 to 1.29, so this work, which said 1.23, is now 1.30: `MINOR` and `PROGRAM_MINOR` are 30, `wire-1.30.bin` replaces `wire-1.23.bin` and is blessed again, and every 1.23 in code, ledger titles and DESIGN now reads 1.30. The entries above keep the number they were written with.
 - The mixed-minor tests now pose as a 1.29 peer, the newest 0.39 may reach: `a_window_from_before_programs_is_not_told_of_them` and `a_line_too_long_for_a_batch_is_refused_and_said`.
 - This lands on int-040, along with batch 6's review 10 and batch 7's 5 to 7, which only reach the state route. Next: highlighting as 1.31.
+
+## 2026-12-19 · A state window's panes in its own theme (#115, int-040)
+
+- claude-dstate's Desktop scenes showed a light state window with a dark pane body under a light tab row. `Window::draw` cleared to a fixed dark style and the panes drew in fixed styles, while the chrome took the window's theme. The panes now draw from the theme (`Ink::of`): text, line numbers, selection on `theme.selection`, and the mark of a line not here yet.
+- Test: `a_panes_body_is_drawn_in_the_windows_theme`, in the dark theme and the light. Red on the old drawing, even in the dark theme, whose selection colour differs from the fixed one.
+- The rest of claude-dstate's ui-expert review is open for 0.40. The tab and status rows (font size in a proportional look, status contents, tab icon and underline) are the chrome's, claude-surfaces'. The pane's border, current-line highlight, emphasised line number and scrollbar are mine, after highlighting.

@@ -5,7 +5,7 @@ use cellix_wire::state::{
 };
 
 use super::*;
-use cellix_render::{CellMeasure, RegionKind, region};
+use cellix_render::{CellMeasure, RegionKind, Style, region};
 
 const A: ObjectId = 7;
 const B: ObjectId = 8;
@@ -74,7 +74,7 @@ fn fixture(text: &str) -> Fixture {
     let mut f = Fixture {
         replica,
         window: Window::default(),
-        grid: Grid::new(1, 1, TEXT),
+        grid: Grid::new(1, 1, Style::default()),
         seq: 1,
         revision: 1,
         sent: Vec::new(),
@@ -581,7 +581,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
         })
     };
     let drawn = |client: &mut Client| {
-        let mut grid = Grid::new(1, 1, TEXT);
+        let mut grid = Grid::new(1, 1, Style::default());
         client.draw(&mut grid, &CellMeasure);
         (0..grid.height())
             .map(|y| {
@@ -729,7 +729,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         })
     };
     let status = |client: &mut Client| {
-        let mut grid = Grid::new(1, 1, TEXT);
+        let mut grid = Grid::new(1, 1, Style::default());
         client.draw(&mut grid, &CellMeasure);
         let y = grid.height() - 1;
         (0..grid.width())
@@ -1512,4 +1512,37 @@ fn a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after() {
         vec![chunk_of(A, generation, "abcdef\nxy\nlonger\n", 1, 3)],
     );
     assert_eq!(edits(&f), [(A, 9, 0, "z".to_string())]);
+}
+
+/// A pane's text, line numbers, selection and missing lines are drawn in the window's own
+/// theme, as its tabs are: a light window's panes were dark, a fixed style under a light tab
+/// row (claude-dstate's Desktop scene in the light theme).
+#[test]
+fn a_panes_body_is_drawn_in_the_windows_theme() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+        let mut f = held_in(&text, &[(0, 3)]);
+        f.window.theme = theme;
+        f.window.panes[0].place((0, 0), false);
+        f.window.panes[0].place((0, 4), true);
+        f.draw();
+        let (w, h) = f.window.size;
+        let y = (0..h)
+            .find(|y| f.grid.row_text(*y).contains("line 0"))
+            .expect("line 0 drawn");
+        let x = f.grid.row_text(y).find("line 0").unwrap() as u16;
+        assert_eq!(f.grid.cell(x, y).style.bg, theme.selection, "the selection");
+        assert_eq!(f.grid.cell(x + 4, y).style, theme.text, "the text after it");
+        assert_eq!(f.grid.cell(x - 3, y).style, theme.gutter, "the line number");
+        assert_eq!(
+            f.grid.cell(w - 1, y).style.bg,
+            theme.text.bg,
+            "the row's end"
+        );
+        let missing = (0..h)
+            .find(|y| f.grid.row_text(*y).contains('…'))
+            .expect("a line not here");
+        assert_eq!(f.grid.cell(w - 1, missing).style.bg, theme.text.bg);
+        let _ = w;
+    }
 }
