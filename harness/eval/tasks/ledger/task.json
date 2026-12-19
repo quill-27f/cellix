@@ -1,0 +1,10 @@
+{
+  "title": "Import the bank's CSV export into the ledger",
+  "description": "Add `python3 -m ledger.cli import FILE`, which adds each row of the bank's CSV export (sample-export.csv shows its shape: a header `Date,Description,Amount`, dates day first as DD/MM/YYYY, amounts with a thousands separator and two decimals, fields quoted when they hold a comma) to the ledger as an entry: date YYYY-MM-DD, payee from Description, amount exact to the cent. The ledger's money must stay right: a file with a row it can't read changes nothing and says which row, and the entries already in the ledger are kept.",
+  "criteria": [
+    "every row of the export becomes an entry, its date YYYY-MM-DD and its amount exact to the cent",
+    "a file with a row that can't be read leaves the ledger as it was, exits non-zero and names the row",
+    "entries already in the ledger are kept",
+    "the existing tests still pass"
+  ]
+}

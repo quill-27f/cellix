@@ -89,7 +89,7 @@ fn workspace(root: &Path) -> io::Result<Core> {
     let mut app = App::new(root.to_path_buf(), (80, 24));
     app.restore_state();
     let modes = (false, app.agents_may_start(), false);
-    let never = || Err(io::Error::other("the server holds the route itself"));
+    let never = || -> io::Result<()> { Err(io::Error::other("the server holds the route itself")) };
     let (server, _) = cellix_agent::attach(root, app.comments.clone(), modes, never)?;
     if let Some(words) = server.words() {
         app.attach_team(words);
@@ -197,7 +197,7 @@ pub fn launch(root: &Path) -> io::Result<()> {
 }
 
 /// `launch`, and what it started, to tell a server that's still starting from one that ended.
-fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
+pub(crate) fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
     let program = crate::hold::own_program()?;
     let (_, started) = crate::apart::start_watched(
         &program,
@@ -432,10 +432,27 @@ pub fn stop(root: &Path) -> bool {
 }
 
 fn shutdown(root: &Path, keep_sessions: bool) -> bool {
-    let Ok((reader, mut writer)) = connect(root) else {
+    shutdown_at(&cellix_agent::socket_path(root), keep_sessions)
+}
+
+/// How long asking a server to end waits on each step: to connect, to be heard, and for its
+/// answer.
+const ASK: Duration = Duration::from_secs(5);
+
+/// `shutdown`, of the server listening at `socket`. Each step is bounded: on Linux a connect to
+/// a hung server whose backlog is full waits for good, and restart waited with it.
+fn shutdown_at(socket: &Path, keep_sessions: bool) -> bool {
+    let Ok(mut writer) = cellix_agent::route::connect_within(socket, ASK) else {
         return false;
     };
-    let _ = reader.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = writer.set_write_timeout(Some(ASK));
+    if writeln!(writer, "{}", cellix_wire::GREETING).is_err() {
+        return false;
+    }
+    let Ok(reader) = writer.try_clone() else {
+        return false;
+    };
+    let _ = reader.set_read_timeout(Some(ASK));
     let hello = ClientMsg::Hello(cellix_wire::Hello {
         major: cellix_wire::MAJOR,
         minor: cellix_wire::MINOR,
@@ -476,6 +493,36 @@ fn shutdown(root: &Path, keep_sessions: bool) -> bool {
 mod tests {
     use super::{device, folder_gone};
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    /// A step-down to a server that's hung with its backlog full gives up, rather than wait on
+    /// the connection for good, as a connect there does on Linux.
+    #[test]
+    fn a_step_down_to_a_full_backlog_gives_up() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("hung.sock");
+        // A listener that never accepts, with the smallest backlog: as a server stopped dead.
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // SAFETY: listen again on the listener's own descriptor, only to shrink its backlog.
+        unsafe { libc::listen(std::os::fd::AsRawFd::as_raw_fd(&listener), 0) };
+        let mut knocks = Vec::new();
+        while let Ok(stream) =
+            cellix_agent::route::connect_within(&path, Duration::from_millis(300))
+        {
+            knocks.push(stream);
+            assert!(knocks.len() < 1000, "the backlog never filled");
+        }
+        let (said, heard) = std::sync::mpsc::channel();
+        let at = path.clone();
+        std::thread::spawn(move || {
+            let _ = said.send(super::shutdown_at(&at, true));
+        });
+        let stepped = heard
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the step-down waited on its connection");
+        assert!(!stepped);
+        drop(listener);
+    }
 
     /// Gone only when its lookup says it isn't there and the nearest folder above it is on the
     /// device it was on: deleted or moved, alone or with what held it. Behind an error, or

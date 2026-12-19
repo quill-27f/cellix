@@ -2042,9 +2042,32 @@ fn draw_row(
     }
 }
 
+/// The line bent round from an agent's mark to its helper's on row `y`, as the side pane's
+/// list draws it: down from under the mark's middle at `from` to the row's middle, then across
+/// to `ELBOW_END` short of the helper's mark at `to`, in the side pane's elbow colour; a "└" in
+/// column `cell` on cells. The agents layout's lists draw it so too.
+pub(crate) fn paint_elbow(
+    grid: &mut Grid,
+    y: u16,
+    ((from, to), cell): ((f32, f32), u16),
+    (measure, theme): (&dyn Measure, &Theme),
+    ground: Style,
+) {
+    let line = mix(theme.text.fg, ground.bg, ELBOW_SHARE);
+    if measure.in_cells() {
+        let style = Style { fg: line, ..ground };
+        grid.put_str(cell, y, "└", style, cell + 1);
+        return;
+    }
+    let top = y as f32 - ELBOW_TOP;
+    grid.hairline(Bounds::cells(from, top, 0.0, 0.5 + ELBOW_TOP), line);
+    let across = (to - ELBOW_END - from).max(0.2);
+    grid.hairline(Bounds::cells(from, y as f32 + 0.5, across, 0.0), line);
+}
+
 /// The word after a helper's name, and the room before it, in cells.
-const HELPER: &str = "helper";
-const HELPER_GAP: f32 = 1.0;
+pub(crate) const HELPER: &str = "helper";
+pub(crate) const HELPER_GAP: f32 = 1.0;
 
 /// How wide the chip that says an agent needs the person is, in cells: its words and their
 /// air, or on cells its words alone.

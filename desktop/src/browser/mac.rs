@@ -89,6 +89,9 @@ pub(super) struct Sample {
 pub struct Web(
     *mut c_void,
     std::cell::RefCell<Option<std::sync::mpsc::Receiver<super::drive::Answer>>>,
+    /// What this tab is emulating. DevTools forgets it with each session, so the tab
+    /// keeps it and every action starts by applying it again.
+    pub(super) std::sync::Arc<std::sync::Mutex<cellix_components::cdp::Emulated>>,
 );
 
 thread_local! {
@@ -148,7 +151,7 @@ impl Web {
     }
 
     fn profile(ptr: *mut c_void, profile: &CStr) -> Self {
-        let page = Self(ptr, Default::default());
+        let page = Self(ptr, Default::default(), Default::default());
         // A tab can be created while its SSH port is still being reserved.
         // Install the bridge before the very first navigation.
         if !profile.to_bytes().is_empty() {
@@ -186,7 +189,7 @@ impl Web {
     pub fn popup(&self) -> Option<Self> {
         // SAFETY: Takes ownership of the child retained by its opener.
         let ptr = unsafe { cellix_page_popup(self.0) };
-        (!ptr.is_null()).then(|| Self(ptr, Default::default()))
+        (!ptr.is_null()).then(|| Self(ptr, Default::default(), Default::default()))
     }
     pub fn place(&self, ctx: &egui::Context, rect: egui::Rect, radius: f32) {
         let ratio = ctx.pixels_per_point() / ctx.native_pixels_per_point().unwrap_or(1.);
@@ -205,7 +208,12 @@ impl Web {
         }
     }
     pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {
-        *self.1.borrow_mut() = Some(super::chromium::command(self.0, task, expected));
+        *self.1.borrow_mut() = Some(super::chromium::command(
+            self.0,
+            task,
+            expected,
+            self.2.clone(),
+        ));
     }
     pub fn act(&self, op: &str, arg: &str) {
         let (Ok(op), Ok(arg)) = (CString::new(op), CString::new(arg)) else {

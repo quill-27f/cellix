@@ -108,6 +108,8 @@ pub struct Browser {
     ssh: Option<forward::Tunnel>,
     remote: Option<remote::Remote>,
     profile: String,
+    machine: String,
+    extensions_note: bool,
     project: std::path::PathBuf,
     open: bool,
     expanded: bool,
@@ -120,6 +122,8 @@ pub struct Browser {
 
 #[derive(Default)]
 pub struct Page {
+    /// The address this tab is really on (a forwarded port when over SSH).
+    local: String,
     generation: u64,
     once: Option<String>,
     activity: String,
@@ -155,6 +159,46 @@ pub struct Page {
 }
 
 impl Browser {
+    /// Established SSH forwards as (remote port, local port); empty off SSH.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn forwards(&self) -> Vec<(u16, u16)> {
+        self.ssh
+            .as_ref()
+            .map_or_else(Vec::new, forward::Tunnel::forwards)
+    }
+
+    /// Start stopping a remote port's forward. It stays listed, and allowed,
+    /// until SSH has cancelled it; `settle_forwards` finishes the stop.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn stop_forward(&mut self, remote_port: u16) {
+        if let Some(ssh) = &mut self.ssh {
+            ssh.stop(remote_port);
+        }
+    }
+
+    /// Finish stops that were started, each frame. True when the list of
+    /// forwards changed.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn settle_forwards(&mut self) -> bool {
+        let Some(ssh) = &mut self.ssh else {
+            return false;
+        };
+        let changed = ssh.settle();
+        if changed {
+            let ports = ssh.ports();
+            if let Some(web) = &self.web {
+                web.act("ports", &ports);
+            }
+        }
+        changed
+    }
+
+    /// Why a stop was refused, once: SSH kept the forward and it is still listed.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn take_stop_error(&mut self) -> Option<String> {
+        self.ssh.as_mut().and_then(forward::Tunnel::stop_error)
+    }
+
     pub fn uses_ssh(&self) -> bool {
         self.ssh.is_some()
     }
@@ -202,6 +246,7 @@ impl Browser {
             && !machine.contains(char::is_control)
         {
             remote.notice = format!("Nothing from {machine}’s browsing is saved on this Mac.");
+            self.machine = machine.into();
         }
         self.remote = Some(remote);
     }
@@ -462,6 +507,7 @@ impl Browser {
             return width;
         }
         let actual = state.url.clone();
+        self.page.local = actual.clone();
         if state.human && !self.taken {
             // The native handler has already cancelled queued CDP input.
             // Leave the person's click (and any navigation it started) alone.
@@ -509,6 +555,11 @@ impl Browser {
             web.act("unfocus", "");
         }
         if let Some(ssh) = &mut self.ssh {
+            // Forwarded ports an open tab is on stay reserved for as long as it is.
+            ssh.pages_on(
+                std::iter::once(self.page.local.as_str())
+                    .chain(self.others.iter().map(|p| p.local.as_str())),
+            );
             if !state.resource.is_empty() {
                 if self.page.requested.is_some() {
                     web.act("resource", "");

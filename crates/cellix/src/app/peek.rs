@@ -47,6 +47,24 @@ fn around(outer: Rect, inner: Rect) -> Vec<Rect> {
     parts
 }
 
+/// Peek's card over `pane`: a cell in from each side, a row over and under, under the row of its
+/// tabs, where there's room for it.
+fn card_in(pane: Rect) -> Option<Rect> {
+    let height = pane.h.checked_sub(3)?;
+    let width = pane.w.checked_sub(2)?;
+    (height >= 5 && width >= 20).then(|| Rect::new(pane.x + 1, pane.y + 2, width, height))
+}
+
+/// Peek's card in one of the agents layout's panes, whose rectangle holds its own line: from
+/// its left column, where the card's panel starts half way in, and to a row over its foot, so
+/// it stands as far from each of the pane's lines as in the side pane (it stood 28 px from the
+/// left against 18 at the right, and 55 px over the foot: the review of #128's pictures).
+fn in_group(pane: Rect) -> Option<Rect> {
+    let height = pane.h.checked_sub(2)?;
+    let width = pane.w.checked_sub(1)?;
+    (height >= 5 && width >= 20).then(|| Rect::new(pane.x, pane.y + 2, width, height))
+}
+
 impl App {
     /// The helper peek shows, by the name it was given, and its tab.
     pub(super) fn peeked(&self) -> Option<usize> {
@@ -137,10 +155,39 @@ impl App {
     /// at its right.
     fn peek_card(&self) -> Option<Rect> {
         self.peek.as_ref()?;
-        let pane = self.dock_area()?;
-        let height = pane.h.checked_sub(3)?;
-        let width = pane.w.checked_sub(2)?;
-        (height >= 5 && width >= 20).then(|| Rect::new(pane.x + 1, pane.y + 2, width, height))
+        match self.peek_group() {
+            Some(pane) => in_group(pane),
+            None => card_in(self.dock_area()?),
+        }
+    }
+
+    /// The pane peek stands over in the agents layout: the one in front, the agent's that
+    /// started the helper, where the card fits. Across the layout the other panes' lines stood
+    /// over the card (pictures are drawn over the cells, and theirs start outside it).
+    fn peek_group(&self) -> Option<Rect> {
+        let groups = self.group_rects();
+        let front = self.dock.session().map(|s| self.dock.splits.group(s));
+        let pane = groups.iter().find(|(group, _)| Some(*group) == front);
+        pane.map(|(_, rect)| *rect)
+            .filter(|rect| in_group(*rect).is_some())
+    }
+
+    /// How far into its first column the card's panel starts: half way in the side pane, and in
+    /// a pane of the agents layout, whose first column holds the pane's line, the whole of it,
+    /// so the panel stands a column from that line as from the one at its right (half way in,
+    /// it stood 9 px from it against 18).
+    fn peek_lead(&self) -> f32 {
+        let lead = self.pane_card_lead();
+        if lead > 0.0 && self.peek_group().is_some() {
+            1.0
+        } else {
+            lead
+        }
+    }
+
+    /// What peek stands over: that pane in the agents layout, and the side pane elsewhere.
+    fn peek_pane(&self) -> Option<Rect> {
+        self.peek_group().or_else(|| self.dock_area())
     }
 
     /// Where its terminal stands on the card: under the header's row and its line, a column
@@ -201,7 +248,7 @@ impl App {
         // The mark's box starts `GLYPH_LEAD` before its place, and its ink about 2 of its 24
         // in; the ×'s ink ends 5.6 of its 24 before its box does.
         let lead = cellix_render::GLYPH_LEAD;
-        let air = f32::from(PEEK_MARK) - lead + side * 2.2 / 24.0 - self.pane_card_lead();
+        let air = f32::from(PEEK_MARK) - lead + side * 2.2 / 24.0 - self.peek_lead();
         f32::from(card.right()) - air - side * (1.0 - 5.6 / 24.0) + lead
     }
 
@@ -330,7 +377,7 @@ impl App {
             self.peeked(),
             self.peek_card(),
             self.peek_screen(),
-            self.dock_area(),
+            self.peek_pane(),
         ) else {
             return;
         };
@@ -354,7 +401,7 @@ impl App {
             ..theme.bar
         };
         grid.clear_paint_in(card);
-        let lead = self.pane_card_lead();
+        let lead = self.peek_lead();
         grid.fill(card, ground);
         if lead > 0.0 {
             // Its first column's left half is the pane's sheet: what stood in that column,
@@ -402,13 +449,19 @@ impl App {
         let (x, w) = (f32::from(card.x) + lead, f32::from(card.w) - lead);
         // Under its last row it reaches down the pane's, to stand as far from the pane's foot
         // as from its sides: a row short of it, it had 50 px under it against 17 beside it.
-        let reach = self.peek_reach();
+        // In a pane of the agents layout the card keeps its rows: reaching down, it stood on the
+        // pane's own line.
+        let reach = if self.peek_group().is_some() {
+            0.0
+        } else {
+            self.peek_reach()
+        };
         let tall = f32::from(card.h) + reach;
         if reach > 0.0 {
             let under = Bounds::cells(x, f32::from(card.bottom()), w, reach);
             grid.exact_fill(under, theme.popup);
         }
-        if lead > 0.0 {
+        if lead > 0.0 && lead < 1.0 {
             // The part of its first column the panel covers.
             let half = Bounds::cells(x, f32::from(card.y), 1.0 - lead, tall);
             grid.panel(half, 0, Some(theme.popup), None);

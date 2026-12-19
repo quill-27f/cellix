@@ -133,6 +133,16 @@ pub fn act(
         return Err("The approved document changed".into());
     }
     let mut page = Page::new(transport, &context.url, context.id);
+    // A fresh DevTools session has none of the overrides: give the tab its emulation back
+    // before the action sees the page. A reset clears it itself.
+    if !matches!(
+        verb,
+        Verb::Computer {
+            input: cellix_wire::browser::computer::Input::Emulate { .. }
+        }
+    ) {
+        page.apply()?;
+    }
     let result = match verb {
         Verb::Console => {
             page.transport.console().begin(&context.frame);

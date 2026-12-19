@@ -305,7 +305,7 @@ fn eviction_keeps_whole_lines_and_what_is_let_go_is_missing() {
     let text: String = (0..100).map(|n| format!("line {n}\n")).collect();
     let mut replica = holding(&text);
     let doc = replica.doc_mut(DOC).unwrap();
-    doc.evict(Lines::new(40, 60));
+    doc.evict(&[Lines::new(40, 60)]);
     assert_eq!(doc.held(), [Lines::new(40, 60)]);
     assert_eq!(doc.line(40), Some("line 40"));
     assert_eq!(
@@ -375,10 +375,11 @@ fn an_empty_document_has_one_empty_line() {
     replica
         .delta(delta(1, vec![splice(1, 0, 0, 1, "hi")]))
         .unwrap();
-    // Nothing was held to change, so the line is asked for again.
+    // It replaced the whole of the document, so all of it is known: what was put in.
     let doc = replica.doc(DOC).unwrap();
     assert_eq!(doc.head, head("hi", 2));
-    assert_eq!(doc.missing(Lines::new(0, 1)), [Lines::new(0, 1)]);
+    assert_eq!(doc.missing(Lines::new(0, 1)), []);
+    assert_eq!(lines(&replica), ["hi"]);
 }
 
 fn entry(name: &str, dir: bool, id: ObjectId) -> cellix_wire::state::Entry {
@@ -575,4 +576,82 @@ fn a_question_comes_changes_and_goes() {
         })
         .unwrap();
     assert_eq!(titles(&replica), ["Third?"]);
+}
+
+/// A folder closed and opened again takes its whole listing first: changes still on their
+/// way from the watch before are passed over, not taken as a broken batch.
+#[test]
+fn a_folder_opened_again_takes_its_whole_listing_first() {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = with_tree();
+    replica.unwatch_folder(TREE);
+    replica.watch_folder(TREE);
+    let late = Change::Entries {
+        id: TREE,
+        from: 1,
+        to: 2,
+        set: vec![entry("b.txt", false, 0)],
+        removed: Vec::new(),
+    };
+    replica.delta(delta(2, vec![late])).unwrap();
+    assert!(
+        replica.folder(TREE).is_none(),
+        "nothing taken before the whole listing"
+    );
+    assert!(replica.folder_open(TREE));
+    let whole = Folder {
+        id: TREE,
+        path: String::new(),
+        revision: 2,
+        entries: vec![entry("src", true, 30), entry("a.txt", false, 0)],
+    };
+    replica
+        .delta(delta(3, vec![Change::Folder(whole)]))
+        .unwrap();
+    assert_eq!(names(&replica, TREE), ["src", "a.txt"]);
+}
+
+/// A folder gone before its first listing came isn't left open and empty.
+#[test]
+fn a_folder_gone_before_its_listing_is_closed() {
+    let mut replica = holding("a\n");
+    replica.watch_folder(30);
+    replica.delta(delta(1, vec![Change::Gone(30)])).unwrap();
+    assert!(!replica.folder_open(30));
+}
+
+/// A chunk that overlaps part of what's held replaces only the lines it holds: those before
+/// and after it are kept. The whole held chunk went, and with it lines in view that the window
+/// had asked for and wouldn't ask for again (the restart PTY test, typing after a resize).
+#[test]
+fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let mut replica = holding(&text);
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let id = DOC;
+    let watch = replica.watch(id, vec![Lines::new(2, 46)]);
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 46)]);
+    let chunk = |first: usize, end: usize| Change::Chunk {
+        id,
+        generation: watch.generation,
+        revision: 1,
+        chunk: Chunk {
+            first: first as u32,
+            start: starts[first] as u64,
+            text: text[starts[first]..starts[end]].into(),
+        },
+    };
+    replica.delta(delta(1, vec![chunk(36, 56)])).unwrap();
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 56)]);
+    // One inside what's held changes nothing; one over its start keeps its end.
+    replica.delta(delta(2, vec![chunk(10, 20)])).unwrap();
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 56)]);
+    replica.delta(delta(3, vec![chunk(0, 5)])).unwrap();
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(0, 56)]);
+    let doc = replica.doc(id).unwrap();
+    for n in 0..56 {
+        assert_eq!(doc.line(n), Some(format!("line {n}").as_str()));
+    }
 }

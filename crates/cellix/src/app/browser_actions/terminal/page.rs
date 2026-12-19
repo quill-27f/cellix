@@ -59,8 +59,13 @@ impl Browser {
 
     fn tabs(&self) -> Result<Vec<Tab>, String> {
         let mut data = self.control(json!({"cmd":"targets"}))?;
-        serde_json::from_value(data["tabs"].take())
-            .map_err(|_| "Could not read the browser tab list".into())
+        let tabs: Vec<Tab> = serde_json::from_value(data["tabs"].take())
+            .map_err(|_| "Could not read the browser tab list")?;
+        let open: Vec<&str> = tabs.iter().filter_map(|t| t.target.as_deref()).collect();
+        if let Some(port) = self.port {
+            devtools::forget_closed(port, &open);
+        }
+        Ok(tabs)
     }
 
     fn target(&self, id: Option<u64>) -> Result<Tab, String> {

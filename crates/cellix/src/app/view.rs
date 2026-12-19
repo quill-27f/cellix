@@ -186,6 +186,8 @@ pub struct View {
     pub(crate) native_browser: bool,
     pub(crate) browser_actions: bool,
     pub(crate) browser_computer: bool,
+    /// The Desktop understands the emulation and capture inputs (wire 1.22).
+    pub(crate) browser_checks: bool,
     pub(super) browser_calls: browser_actions::Calls,
     pub(crate) browser_taken: bool,
     pub(super) page_request: Option<(String, Option<String>)>,
@@ -327,6 +329,7 @@ impl View {
             native_browser: false,
             browser_actions: false,
             browser_computer: false,
+            browser_checks: false,
             browser_calls: Default::default(),
             browser_taken: false,
             page_request: None,
@@ -915,6 +918,9 @@ impl App {
     pub(super) fn put_question(&mut self, confirm: Confirm) {
         self.view.overlay = Overlay::None;
         self.asking = Some(confirm);
+        // Each question asked is a new one, even in the same words as the last, with the
+        // window that asked it and the files it's about.
+        self.raise();
     }
 
     /// The theme chosen for this window: its client's own, else the workspace's setting.

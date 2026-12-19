@@ -342,6 +342,96 @@ fn scrolling_asks_for_lines_and_keeps_few() {
     assert_eq!(core.grid_draws(), 0);
 }
 
+/// Copying a file larger than a batch may carry: its lines come in batches each within the
+/// budget, whatever the selection, the whole text reaches the clipboard, and the window
+/// holds a screen's worth once it's copied. All of it went in one batch, which past 64 MiB a
+/// frame can't carry and the client was dropped (Codex's batch 2 review, 9).
+#[test]
+fn a_large_copy_comes_in_batches_within_the_budget() {
+    let text: String = (0..300_000).map(|n| format!("line {n:06}\n")).collect();
+    assert!(text.len() > 4 * state::BATCH_TEXT_MOST);
+    let (_dir, mut core) = core_with(&[("big.txt", &text)]);
+    let mut client = StateClient::attach(&mut core, (60, 12));
+    // The file is read in by then.
+    settle_until(&mut core, &mut [&mut client], |c| {
+        let shell = &c[0].state.replica.shell;
+        shell
+            .tabs
+            .iter()
+            .any(|t| t.path == "big.txt" && !t.incomplete)
+            && (c[0].state.replica.doc(shell.tabs[0].id)).is_some_and(|d| d.head.bytes == 3_600_000)
+    });
+    client.key(Key::Char('a'), true);
+    client.key(Key::Char('c'), true);
+    settle_until(&mut core, &mut [&mut client], |c| !c[0].copied.is_empty());
+    assert_eq!(client.copied.len(), 1);
+    assert!(
+        client.copied[0] == text,
+        "{} of {} bytes copied, ending {:?}",
+        client.copied[0].len(),
+        text.len(),
+        &client.copied[0][client.copied[0].len().saturating_sub(40)..]
+    );
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 64 * 1024,
+        "a batch of {} bytes",
+        client.largest
+    );
+    settle(&mut core, &mut [&mut client]);
+    let held = client.state.replica.held_bytes();
+    assert!(held < 64 * 1024, "{held} bytes held after the copy");
+    assert!(
+        client.state.problems.is_empty(),
+        "{:?}",
+        client.state.problems
+    );
+}
+
+/// One line longer than a batch may carry isn't sent in one past what a frame holds: it's
+/// refused, said in the window, and what's around it still comes. It went whole in one batch,
+/// which past 64 MiB a frame can't carry and the client was dropped (Codex's batch 6 review,
+/// 9).
+#[test]
+fn a_line_too_long_for_a_batch_is_refused_and_said() {
+    let mut text: String = (0..20).map(|n| format!("line {n:02}\n")).collect();
+    text.push_str(&"x".repeat(state::BATCH_TEXT_MOST + 128 * 1024));
+    text.push('\n');
+    text.extend((21..40).map(|n| format!("line {n:02}\n")));
+    let (_dir, mut core) = core_with(&[("long.txt", &text)]);
+    let mut client = StateClient::attach(&mut core, (160, 12));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        let shell = &c[0].state.replica.shell;
+        shell
+            .tabs
+            .iter()
+            .any(|t| t.path == "long.txt" && !t.incomplete)
+            && (c[0].state.replica.doc(shell.tabs[0].id))
+                .is_some_and(|d| d.head.bytes == text.len() as u64)
+    });
+    client.key(Key::Char('a'), true);
+    client.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 64 * 1024,
+        "a batch of {} bytes",
+        client.largest
+    );
+    assert!(client.copied.is_empty(), "nothing copied without line 21");
+    let foot = client.grid.text();
+    assert!(foot.contains("Line 21 of long.txt is too long"), "{foot}");
+    let doc = client
+        .state
+        .replica
+        .doc(client.state.window.active().unwrap())
+        .unwrap();
+    assert!(doc.line(22).is_some() || doc.line(19).is_some());
+    assert!(
+        client.state.problems.is_empty(),
+        "{:?}",
+        client.state.problems
+    );
+}
+
 /// The trace's typing and wheel cases on the state route (docs/plans/client-drawing.md §1):
 /// the 10.4 MB file of 160,000 lines in a 113 × 29 window, ten letters and ten notches, with
 /// the bytes both ways as the wire frames them, plain and deflated as on a remote link, and

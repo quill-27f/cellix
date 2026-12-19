@@ -93,8 +93,15 @@ queue=$state/queue
 mkdir -p "$queue"
 ticket=""
 if [ "$slots" -eq 1 ]; then
-  ticket=$queue/$(date +%s)-$(printf '%07d' $$)
-  : > "$ticket"
+  # Named by the moment it came, to the microsecond, so two in one second keep their order
+  # whatever their pids; it holds its guard's start time, so a pid reused by a later
+  # process can't keep a dead guard's place at the head of the queue.
+  # Written whole under a name the scan skips, then renamed into place, so no other guard
+  # ever reads it half made (Codex's batch 2 review, 12). TZ and LC_ALL keep ps's date the
+  # same for every guard reading it, whatever its own zone (batch 3 review, 12).
+  ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$(printf '%07d' $$)
+  publish() { TZ=UTC LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
+  publish
 fi
 trap 'rm -f ${ticket:+"$ticket"}' EXIT
 # Prints the live tickets, oldest first, and drops those whose guard has gone.
@@ -102,7 +109,22 @@ tickets() {
   for t in "$queue"/*; do
     [ -e "$t" ] || continue
     p=${t##*-}; p=$((10#$p))
-    if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+    held=$(cat "$t" 2>/dev/null)
+    if [ -z "$held" ]; then
+      # An empty ticket is an older guard's (worktrees that haven't merged this): it holds
+      # its place while its pid runs.
+      if kill -0 "$p" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+      continue
+    fi
+    # In UTC, as this guard writes it, or in the system's own zone, as guards before
+    # 2026-12-18 08:00 wrote it, whatever TZ this guard runs with: reading those in UTC
+    # alone dropped their live tickets (a heavy run lost its turn for 90 minutes).
+    if [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ] ||
+      [ "$(env -u TZ LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null)" = "$held" ]; then
+      echo "$t"
+    else
+      rm -f "$t"
+    fi
   done | sort
 }
 # Whether a ticket other than this job's own waits.
@@ -114,6 +136,9 @@ slot=1
 acquire() {
   while :; do
     slot=1
+    # A ticket that vanished while its guard waits (an older guard once dropped live ones)
+    # goes back under its own name, so the job keeps its place in the queue.
+    if [ -n "$ticket" ] && [ ! -e "$ticket" ]; then publish; fi
     if [ -n "$ticket" ] && [ "$(tickets | head -1)" != "$ticket" ]; then
       slot=$((slots + 1))
     elif [ -z "$ticket" ] && others_wait; then
@@ -167,6 +192,58 @@ admit() {
       if over "$load" "$limit"; then reason="load ${load}, a second job waits for under ${limit}"; fi
     fi
     [ "${level:-1}" -lt 4 ] || reason="critical memory pressure"
+    # Low on disk, first let go of this worktree's own incremental sessions that no build
+    # has touched for 6 hours (they held 92 GB across worktrees on 2026-12-18), once a job.
+    # Only the sessions directly under a profile's incremental folder, removed by find itself,
+    # so no name is ever split or read back through the shell (Codex's batch 3 review, 6), and
+    # nothing at all when the disk can't be read.
+    case $disk in ''|*[!0-9]*) pruned=skipped ;; esac
+    # Never while another guarded job runs in this worktree: its build may be reading or
+    # writing the very files that look stale (Codex's batch 7 review, 1).
+    if [ -z "${pruned:-}" ]; then
+      for held in "$state"/lock "$state"/lock.*; do
+        [ -d "$held" ] && [ "$held" != "${lock:-}" ] || continue
+        [ "$(cat "$held/top" 2>/dev/null)" = "$top" ] || continue
+        other=$(cat "$held/pid" 2>/dev/null)
+        if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then pruned=busy; fi
+      done
+    fi
+    if [ -z "${pruned:-}" ] && [ "$disk" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
+      pruned=0
+      # How long a session must have been left alone: an hour under 30 GB, ten minutes under
+      # 22 GB, as near the 20 GB floor a cache costs less than every job stopping (the caches
+      # regrew 27 GB in five hours across eight worktrees on 2026-12-18; 6 hours never caught up).
+      age=60
+      [ "$disk" -ge "${CELLIX_GUARD_PRUNE_ALL_GB:-22}" ] || age=10
+      # Cargo's own profiles only (a target triple or air's folder may sit between), no link
+      # anywhere on the way, and the root must resolve inside this worktree's target
+      # (Codex's batch 4 review, 4). Each removal that succeeds prints one x, so a name
+      # with a newline counts once and a failed removal not at all.
+      target=$(cd "$top/target" 2>/dev/null && pwd -P)
+      for root in "$top"/target/debug/incremental "$top"/target/release/incremental \
+        "$top"/target/*/debug/incremental "$top"/target/*/release/incremental; do
+        [ -n "$target" ] && [ -d "$root" ] || continue
+        linked=""
+        d=$root
+        while [ "$d" != "$top" ]; do [ -L "$d" ] && linked=1; d=$(dirname "$d"); done
+        [ -z "$linked" ] || continue
+        case $(cd "$root" && pwd -P) in "$target"/*) ;; *) continue ;; esac
+        # Cargo leaves .cargo-lock in every profile folder it builds into; a folder that only
+        # looks like one isn't pruned.
+        [ -e "$(dirname "$root")/.cargo-lock" ] || continue
+        n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +"$age" \
+          -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
+        pruned=$((pruned + n))
+        # The same profile's artifacts no build has written for a day: each rebuild leaves the
+        # last one's hashed files in deps and build, and they held 44 GB in one worktree.
+        n=$(find -P "$(dirname "$root")/deps" "$(dirname "$root")/build" -mindepth 1 -maxdepth 1 \
+          -mtime +1 -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
+        pruned=$((pruned + n))
+      done
+      printf '%s\t%s\t%s\tpruned %s stale incremental sessions and artifacts at %s GB free\n' "$(date '+%F %T')" \
+        "${label:-$1}" "$(pwd -P | sed 's|.*/||')" "$pruned" "${disk:-?}" >> "$log"
+      disk=$(disk_gb)
+    fi
     [ "${disk:-0}" -ge 20 ] || reason="disk free ${disk:-?} GB"
     if [ "$gpu" = 1 ] && [ "$(gpu_stat 'Device Utilization %')" -ge 70 ] 2>/dev/null; then
       reason="GPU busy"
@@ -231,7 +308,8 @@ stop_tree() {
   signal_tree -KILL
 }
 
-# Ends what the job left running and logs each one. Prints how many it ended.
+# Ends what the job left running and logs each one. Prints how many it ended, or "failed"
+# when the reaper couldn't look.
 reap() {
   [ "${CELLIX_GUARD_REAP:-1}" = 1 ] || { echo 0; return; }
   for other in "$state"/lock "$state"/lock.*; do
@@ -244,6 +322,15 @@ reap() {
     fi
   done
   ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}")
+  reaped=$?
+  # A reaper that failed found nothing it could say: not the same as nothing left running.
+  if [ "$reaped" != 0 ]; then
+    printf '%s\t%s\t%s\treaper failed (exit %s): what the job left running is unknown\n' \
+      "$(date '+%F %T')" "${label:-$job}" "$(pwd -P | sed 's|.*/||')" "$reaped" >> "$log"
+    echo "guard: the reaper failed (exit $reaped), so what the job left running is unknown" >&2
+    echo failed
+    return
+  fi
   [ -n "$ended" ] || { echo 0; return; }
   printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r pid cwd command; do
     printf '%s\t%s\t%s\tleft running, ended: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
@@ -363,7 +450,13 @@ else
   record "$1" "$code" ok
 fi
 left=$(reap)
-if [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
+if [ "$left" = failed ]; then
+  # Not a count: nothing was ended, and what's running is unknown.
+  if [ "$code" = 0 ]; then
+    echo "guard: the job passed, but what it left running couldn't be looked for: failing it" >&2
+    code=70
+  fi
+elif [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
   echo "guard: the job passed but left $left program(s) built here running, ended now and listed in $log: a test that leaves one running is a bug" >&2
   code=70
 fi
