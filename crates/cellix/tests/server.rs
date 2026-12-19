@@ -884,9 +884,24 @@ fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -
         .unwrap()
 }
 
+/// Whether process `pid` still runs: there, and not a zombie. One ended is a zombie until its
+/// parent takes its status, launchd for a server, which on a busy machine can be a moment after
+/// restart has seen it end, as Cellix sees one: `kill(pid, 0)` alone counted it alive, which
+/// made `server_restart_ends_a_stopped_server_whose_backlog_is_full` fail now and then.
 fn alive(pid: u32) -> bool {
     // SAFETY: kill with signal 0 only asks whether the process is there.
-    unsafe { libc::kill(pid as i32, 0) == 0 }
+    if unsafe { libc::kill(pid as i32, 0) } != 0 {
+        return false;
+    }
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return true;
+    };
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z')
 }
 
 /// `cellix server ls --json`, as a script reads it.

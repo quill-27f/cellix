@@ -940,6 +940,7 @@ fn kind_to_wire(kind: crate::inbox::Kind) -> cellix_wire::InboxKind {
         Kind::Context => cellix_wire::InboxKind::Context,
         Kind::Compass => cellix_wire::InboxKind::Compass,
         Kind::Clash => cellix_wire::InboxKind::Clash,
+        Kind::Question => cellix_wire::InboxKind::Question,
     }
 }
 
@@ -967,6 +968,7 @@ fn listed_from_wire(item: &cellix_wire::InboxItem) -> Option<Listed> {
         cellix_wire::InboxKind::Context => Kind::Context,
         cellix_wire::InboxKind::Compass => Kind::Compass,
         cellix_wire::InboxKind::Clash => Kind::Clash,
+        cellix_wire::InboxKind::Question => Kind::Question,
         cellix_wire::InboxKind::Unknown => return None,
     };
     let target = match &item.target {

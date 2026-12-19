@@ -611,3 +611,54 @@ fn don_t_save_in_another_window_closes_the_file_asked_about() {
     assert!(app.editors[0].buffer.is_dirty(), "b.txt's edit kept");
     assert_eq!(app.editors[0].buffer.text().to_string(), "yone\n");
 }
+
+/// A window split into b.txt and c.txt, with the first in focus, and files behind them
+/// closed from another window: a clean d.txt by command, then an unsaved a.txt by Don't
+/// Save. Each closes alone, and the split keeps both its panes and what each showed (Codex's
+/// batch 3 review, 7).
+#[test]
+fn closing_a_file_behind_a_split_keeps_the_split() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        fs::write(dir.path().join(name), "one\n").unwrap();
+    }
+    let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+    let main = app.views.current;
+    let other = attach(&mut app, (100, 30));
+    for name in ["d.txt", "a.txt"] {
+        app.with_view(main, |app| app.open(&dir.path().join(name)).unwrap());
+    }
+    typed(&mut app, main, "x");
+    app.with_view(main, |app| {
+        app.open(&dir.path().join("b.txt")).unwrap();
+        app.run(Command::SplitPane);
+        app.open(&dir.path().join("c.txt")).unwrap();
+        app.view.focus = 0;
+    });
+    let panes = |app: &mut App| {
+        app.with_view(main, |app| {
+            (app.panes.iter())
+                .map(|i| app.editors[*i].title())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(panes(&mut app), ["b.txt", "c.txt"]);
+    let object = |app: &App, name: &str| {
+        let at = app.editors.iter().position(|e| e.title() == name);
+        let editor = &app.editors[at.expect(name)];
+        (editor.object, editor.buffer.revision())
+    };
+    let (d, at) = object(&app, "d.txt");
+    app.with_view(main, |app| app.state_command(d, "close_tab", at))
+        .unwrap();
+    assert_eq!(panes(&mut app), ["b.txt", "c.txt"], "d.txt closed alone");
+    let (a, at) = object(&app, "a.txt");
+    app.with_view(main, |app| app.state_command(a, "close_tab", at))
+        .unwrap();
+    let asked = app.with_view(other, |app| app.state_question().map(|q| q.title));
+    assert_eq!(asked.as_deref(), Some("Save changes to a.txt?"));
+    key(&mut app, other, Key::Char('n'));
+    let titles: Vec<String> = app.editors.iter().map(|e| e.title()).collect();
+    assert_eq!(titles, ["b.txt", "c.txt"], "a.txt closed");
+    assert_eq!(panes(&mut app), ["b.txt", "c.txt"], "the split kept");
+}
