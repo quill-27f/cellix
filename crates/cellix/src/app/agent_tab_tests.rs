@@ -114,31 +114,31 @@ fn an_agents_tab_shows_its_mark_its_own_name_and_what_it_is_doing() {
     assert_eq!(grid.cell(spin, y).style.fg, app.theme().accent);
     assert!(grid.spinning, "and it asks for its next step");
 
-    // Asking: a dot in the attention colour.
+    // Asking for leave: a ring round a dot in approval's amber (#127).
     app.serve(said(AgentState::NeedsYou, "Allow Bash?"));
     let (grid, y) = tab_row(&app);
-    let dot = column_of(&grid, y, "●").expect("a dot");
-    assert_eq!(grid.cell(dot, y).style.fg, app.theme().attention);
+    let dot = column_of(&grid, y, "◉").expect("a ring round a dot");
+    assert_eq!(grid.cell(dot, y).style.fg, app.theme().approval);
     assert!(!grid.spinning);
 
     // Finished with its tab in front: it's been seen, and nothing shows.
     app.serve(said(AgentState::Working, "Working"));
     app.serve(said(AgentState::Idle, "Finished"));
     let (grid, y) = tab_row(&app);
-    assert_eq!(column_of(&grid, y, "●"), None, "{}", grid.row_text(y));
+    assert_eq!(column_of(&grid, y, "✓"), None, "{}", grid.row_text(y));
 
-    // Finished behind another tab: a green dot, until its tab is in front.
+    // Finished behind another tab: a green tick, until its tab is in front.
     app.open_agent(crate::agents::SHELL.1);
     app.serve(said(AgentState::Working, "Working"));
     app.serve(said(AgentState::Idle, "Finished"));
     let (grid, y) = tab_row(&app);
-    let dot = column_of(&grid, y, "●").expect("done, not yet seen");
-    assert_eq!(grid.cell(dot, y).style.fg, app.theme().git_added);
+    let dot = column_of(&grid, y, "✓").expect("done, not yet seen");
+    assert_eq!(grid.cell(dot, y).style.fg, app.theme().inserted());
     app.dock.active = Some(index);
     app.dock.front = Front::Session;
     app.poll();
     let (grid, y) = tab_row(&app);
-    assert_eq!(column_of(&grid, y, "●"), None, "seen once it's in front");
+    assert_eq!(column_of(&grid, y, "✓"), None, "seen once it's in front");
 
     // Working out of sight asks for nothing.
     app.serve(said(AgentState::Working, "Working"));
@@ -241,7 +241,7 @@ fn a_narrow_pane_keeps_each_agents_mark_and_state() {
         "{row}"
     );
     let mark = column_of(&grid, y, "✻").expect("its mark");
-    let dot = column_of(&grid, y, "●").expect("and that it's asking");
+    let dot = column_of(&grid, y, "◉").expect("and that it's asking");
     assert!(dot > mark && dot - mark <= 3, "{row}");
     assert!(!row.contains("pri…"), "no letters cut short: {row}");
     assert_eq!(first, 0);
@@ -283,8 +283,8 @@ fn the_tile_says_what_the_most_urgent_tab_says() {
     app.serve(news("s2", "Gemini CLI", AgentState::Idle, "Finished"));
     assert_eq!(app.agents.needing_you(), 0, "its news is gone");
     let (grid, y) = tab_row(&app);
-    let dot = column_of(&grid, y, "●").expect("the tab still asks");
-    assert_eq!(grid.cell(dot, y).style.fg, app.theme().attention);
+    let dot = column_of(&grid, y, "◉").expect("the tab still asks");
+    assert_eq!(grid.cell(dot, y).style.fg, app.theme().approval);
     assert_eq!(
         app.tile_state(),
         TileState::NeedsYou,

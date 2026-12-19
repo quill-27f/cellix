@@ -449,11 +449,13 @@ impl Window {
             };
             let mut want = vec![pane.wanted(lines)];
             // The caret's line, where typing goes, though scrolled away from it, and the
-            // selection's other end, which typing over it needs as much.
+            // selection's other end, which typing over it needs as much. With the line
+            // either side: a move up or down measures it, and the empty line after a last
+            // line end is known only from the line before it, since no chunk holds it.
             if i == self.focus {
                 let view = pane.view();
                 for line in std::iter::once(view.caret.0).chain(view.anchor.map(|a| a.0)) {
-                    let end = Lines::new(line, line.saturating_add(1));
+                    let end = Lines::new(line.saturating_sub(1), line.saturating_add(2));
                     want.push((end, end));
                 }
             }
@@ -798,8 +800,13 @@ impl Window {
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
-                if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
-                    self.panes[self.focus].step(&doc, key, mods.shift);
+                match self.active().map(|id| self.shown(replica, id)) {
+                    Some(Some(doc)) if doc.known && self.panes[self.focus].can_step(&doc, key) => {
+                        self.panes[self.focus].step(&doc, key, mods.shift);
+                    }
+                    // A line it measures isn't here: it waits for it, and typing behind it.
+                    Some(_) => self.blocked = true,
+                    None => {}
                 }
                 Vec::new()
             }

@@ -580,42 +580,6 @@ fn a_question_comes_changes_and_goes() {
     assert_eq!(titles(&replica), ["Third?"]);
 }
 
-/// A chunk that overlaps part of what's held replaces only the lines it holds: those before
-/// and after it are kept. The whole held chunk went, and with it lines in view that the window
-/// had asked for and wouldn't ask for again (the restart PTY test, typing after a resize).
-#[test]
-fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
-    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
-    let mut replica = holding(&text);
-    let starts: Vec<usize> = std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-        .collect();
-    let id = DOC;
-    let watch = replica.watch(id, vec![Lines::new(2, 46)]);
-    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 46)]);
-    let chunk = |first: usize, end: usize| Change::Chunk {
-        id,
-        generation: watch.generation,
-        revision: 1,
-        chunk: Chunk {
-            first: first as u32,
-            start: starts[first] as u64,
-            text: text[starts[first]..starts[end]].into(),
-        },
-    };
-    replica.delta(delta(1, vec![chunk(36, 56)])).unwrap();
-    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 56)]);
-    // One inside what's held changes nothing; one over its start keeps its end.
-    replica.delta(delta(2, vec![chunk(10, 20)])).unwrap();
-    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 56)]);
-    replica.delta(delta(3, vec![chunk(0, 5)])).unwrap();
-    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(0, 56)]);
-    let doc = replica.doc(id).unwrap();
-    for n in 0..56 {
-        assert_eq!(doc.line(n), Some(format!("line {n}").as_str()));
-    }
-}
-
 /// A folder closed and opened again takes its whole listing first: changes still on their
 /// way from the watch before are passed over, not taken as a broken batch.
 #[test]
@@ -656,4 +620,40 @@ fn a_folder_gone_before_its_listing_is_closed() {
     replica.watch_folder(30);
     replica.delta(delta(1, vec![Change::Gone(30)])).unwrap();
     assert!(!replica.folder_open(30));
+}
+
+/// A chunk that overlaps part of what's held replaces only the lines it holds: those before
+/// and after it are kept. The whole held chunk went, and with it lines in view that the window
+/// had asked for and wouldn't ask for again (the restart PTY test, typing after a resize).
+#[test]
+fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let mut replica = holding(&text);
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let id = DOC;
+    let watch = replica.watch(id, vec![Lines::new(2, 46)]);
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 46)]);
+    let chunk = |first: usize, end: usize| Change::Chunk {
+        id,
+        generation: watch.generation,
+        revision: 1,
+        chunk: Chunk {
+            first: first as u32,
+            start: starts[first] as u64,
+            text: text[starts[first]..starts[end]].into(),
+        },
+    };
+    replica.delta(delta(1, vec![chunk(36, 56)])).unwrap();
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 56)]);
+    // One inside what's held changes nothing; one over its start keeps its end.
+    replica.delta(delta(2, vec![chunk(10, 20)])).unwrap();
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(2, 56)]);
+    replica.delta(delta(3, vec![chunk(0, 5)])).unwrap();
+    assert_eq!(replica.doc(id).unwrap().held(), [Lines::new(0, 56)]);
+    let doc = replica.doc(id).unwrap();
+    for n in 0..56 {
+        assert_eq!(doc.line(n), Some(format!("line {n}").as_str()));
+    }
 }

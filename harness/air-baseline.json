@@ -7,7 +7,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "02-code-other-terminal": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "02-code-zoom": {
     "'▸ target' left of a line": 2
@@ -127,7 +127,7 @@
     "'Ask Agent' above a line": 3
   },
   "11-find": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
   },
   "11-find-drag": {
@@ -165,7 +165,7 @@
     "'▸ src' above a line": 5
   },
   "13-quit-hover": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-settings-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -669,7 +669,7 @@
     "'Full> {' right of a line": 2
   },
   "40-hover-find": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
   },
   "41-hover-tab-close": {
@@ -3838,6 +3838,10 @@
     "ink at 576x352 above a line": 3,
     "ink at 736x352 above a line": 2
   },
+  "desktop-inbox-dark": {
+    "ink at 1760x1216 left of a line": 0,
+    "ink at 256x1216 right of a line": 0
+  },
   "desktop-launcher": {
     "ink at 864x192 right of a line": 0,
     "ink at 928x256 above a line": 1
@@ -4143,5 +4147,13 @@
   },
   "scale-wide-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
+  },
+  "108-terminal-find-first": {
+    "'assertion failed: queue.push(4).is_err()' left of a line": 4,
+    "'assertion failed: queue.push(4).is_err()' right of a line": 2,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
+    "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
+    "'thread panicked at src/queue.rs:16:9:' right of a line": 2
   }
 }

@@ -67,7 +67,7 @@ class Rescore(unittest.TestCase):
             for n, change in enumerate(bad):
                 with open(os.path.join(folder, f"bad-{n}.json"), "w") as f:
                     json.dump({**good, **change, "turns": []}, f)
-            with open(os.path.join(folder, "good.json"), "w") as f:
+            with open(os.path.join(folder, "after-notes-1.json"), "w") as f:
                 json.dump({**good, "turns": []}, f)
             scored = []
 
@@ -83,9 +83,64 @@ class Rescore(unittest.TestCase):
                 run.main()
             self.assertEqual(scored, [os.path.join(scratch, "after-notes-1")])
             self.assertTrue(os.path.isdir(os.path.join(outside, "check")))
+            # Whatever its file is called, no such record names a folder to score.
+            with mock.patch.object(run, "MODEL", "sonnet"), \
+                    mock.patch.dict(os.environ, {"EVAL_SCRATCH": scratch}):
+                for change in bad:
+                    r = {**good, **change}
+                    with self.assertRaises(ValueError, msg=change):
+                        run.run_dir(r["condition"], r["task"], r["repeat"], r["model"])
             for n in range(len(bad)):
                 with open(os.path.join(folder, f"bad-{n}.json")) as f:
                     self.assertNotIn("hidden_pass", json.load(f), bad[n])
+
+    def test_a_record_is_scored_only_from_the_run_its_own_name_says(self):
+        # A record named for repeat 1 holding repeat 2's fields would score run 2 into record 1,
+        # and a run linked to its sibling would score the sibling; both are skipped, as is a
+        # record with no repeat, which the summary, left real here, leaves out rather than
+        # failing on (Codex's review of batch 5, 13).
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as scratch:
+            folder = os.path.join(here, "results")
+            os.makedirs(folder)
+            for n in (1, 2):
+                os.makedirs(os.path.join(scratch, f"after-notes-{n}"))
+            os.symlink(os.path.join(scratch, "after-notes-1"),
+                       os.path.join(scratch, "after-notes-3"))
+
+            def record(repeat):
+                fields = {"condition": "after", "task": "notes", "model": "sonnet", "turns": [],
+                          "cellix_calls": [], "hidden_pass": None, "visible_pass": None,
+                          "reported_problem": None, "cost_usd": 0.1, "wall_seconds": 1,
+                          "sessions": ["lead"], "tokens": {"output": 1, "cache_read": 1}}
+                return fields if repeat is None else {**fields, "repeat": repeat}
+
+            for name, repeat in (("after-notes-1.json", 2), ("after-notes-3.json", 3),
+                                 ("after-notes-2.json", None), ("before-notes-2.json", None)):
+                with open(os.path.join(folder, name), "w") as f:
+                    json.dump(record(repeat), f)
+            with open(os.path.join(folder, "after-notes-2.json"), "w") as f:
+                json.dump(record(2), f)
+            scored = []
+
+            def score(path, task, spec, turns):
+                scored.append(path)
+                return {"hidden_pass": True}
+
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.multiple(run, HERE=here, MODEL="sonnet", score=score), \
+                    mock.patch.dict(os.environ, {"EVAL_SCRATCH": scratch}), \
+                    mock.patch.object(sys, "argv", ["run.py", "--rescore"]), \
+                    redirect_stdout(out), mock.patch.object(sys, "stderr", err):
+                run.main()
+            self.assertEqual(scored, [os.path.join(scratch, "after-notes-2")])
+            for name in ("after-notes-1.json", "after-notes-3.json"):
+                with open(os.path.join(folder, name)) as f:
+                    self.assertIsNone(json.load(f)["hidden_pass"], name)
+            # Record 1, holding repeat 2's fields, and the one with no repeat are left out.
+            table = [line.split()[2] for line in out.getvalue().splitlines()
+                     if line.startswith(("after", "before"))]
+            self.assertEqual(table, ["2", "3"], out.getvalue())
+            self.assertIn("before-notes-2.json", err.getvalue())
 
     def test_a_run_is_made_where_it_is_rescored(self):
         with mock.patch.dict(os.environ, {"EVAL_SCRATCH": "/scratch"}):

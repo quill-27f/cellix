@@ -1812,9 +1812,16 @@ impl Remote {
                 // Only where the state window stood goes on, for the new server's start of the
                 // route to find: a server that doesn't start it draws frames, and none of the
                 // old replica is drawn or sent. One that fell back to frames stays on them.
-                fresh.kept = (self.state.get_mut().as_ref())
-                    .and_then(state::Client::kept)
-                    .or_else(|| self.kept.take());
+                // Only between servers that both send a pathless tab's path empty (1.22): one
+                // before sends its title there, which a kept place would take for a file.
+                let paths = |w: &Option<wire::Welcome>| w.as_ref().is_some_and(|w| w.minor >= 22);
+                fresh.kept = (paths(&self.welcome) && paths(&fresh.welcome))
+                    .then(|| {
+                        (self.state.get_mut().as_ref())
+                            .and_then(state::Client::kept)
+                            .or_else(|| self.kept.take())
+                    })
+                    .flatten();
                 fresh.frames_only = self.frames_only;
                 *self = fresh;
                 if self.welcome.is_some() {
@@ -2162,6 +2169,9 @@ impl Remote {
     }
 
     fn chrome_at(&self, at: Instant) -> wire::Chrome {
+        // Each kind as this server reads it; until its Welcome says how new it is, as every
+        // server does, and again once that's known (`send_chrome` sends what changed).
+        let minor = self.welcome.as_ref().map_or(0, |welcome| welcome.minor);
         let room = self.chrome.room.get();
         let bar = if room == (0, 0) {
             wire::BarPlace::None
@@ -2176,7 +2186,7 @@ impl Remote {
             above: self.chrome.above.get().map(tab_out),
             workspaces: u16::try_from(self.chrome.workspaces).unwrap_or(u16::MAX),
             inbox_shared: (self.chrome.inbox_shared.iter().flatten())
-                .map(|row| listed_out(row, at))
+                .map(|row| listed_out(row, at, minor))
                 .collect(),
             agents_column: None,
             front: self.chrome.front,
@@ -2665,6 +2675,7 @@ fn kind_in(kind: wire::InboxKind) -> Option<crate::inbox::Kind> {
         wire::InboxKind::Context => Kind::Context,
         wire::InboxKind::Compass => Kind::Compass,
         wire::InboxKind::Clash => Kind::Clash,
+        wire::InboxKind::Question => Kind::Question,
         wire::InboxKind::Unknown => return None,
     })
 }
@@ -2680,6 +2691,7 @@ fn kind_out(kind: crate::inbox::Kind) -> wire::InboxKind {
         Kind::Context => wire::InboxKind::Context,
         Kind::Compass => wire::InboxKind::Compass,
         Kind::Clash => wire::InboxKind::Clash,
+        Kind::Question => wire::InboxKind::Question,
     }
 }
 
@@ -2719,10 +2731,10 @@ fn waiting_in(item: &wire::InboxItem, now: Instant) -> Option<Waiting> {
     })
 }
 
-fn listed_out(row: &Listed, at: Instant) -> wire::InboxItem {
+fn listed_out(row: &Listed, at: Instant, minor: u16) -> wire::InboxItem {
     let item = &row.item;
     wire::InboxItem {
-        kind: kind_out(item.kind),
+        kind: kind_out(item.kind).for_minor(minor),
         key: item.key.clone(),
         title: item.title.clone(),
         detail: item.detail.clone(),
@@ -2930,6 +2942,49 @@ mod tests {
                 "the key never reached the server"
             );
         }
+    }
+
+    /// A state window reconnecting carries where it stood only when both servers send a
+    /// pathless tab's path empty, from 1.22: one before sends its title there, so a place kept
+    /// on it could be found again in a real file of that name, and one kept elsewhere could
+    /// be found in its titles (batch 6's review, 10).
+    #[test]
+    #[cfg(unix)]
+    fn a_state_windows_place_is_carried_only_between_servers_from_1_22() {
+        let carried = |old: u16, new: u16| {
+            let (dir, _core, mut space) = state_window("one\ntwo\n");
+            until_drawn(&mut space, "two");
+            let Space::Remote(remote) = &mut space else {
+                unreachable!()
+            };
+            if let Some(welcome) = remote.welcome.as_mut() {
+                welcome.minor = old;
+            }
+            let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            let welcome = ServerMsg::Welcome(wire::Welcome {
+                major: wire::MAJOR,
+                minor: new,
+                version: env!("CARGO_PKG_VERSION").into(),
+                runtime: "b".repeat(32),
+                view: 2,
+                folder: dir.path().display().to_string(),
+            });
+            let (send, receive) = std::sync::mpsc::channel();
+            send.send(Ok(crate::server::Reached {
+                socket: ours,
+                answer: Vec::new(),
+                said: welcome,
+            }))
+            .unwrap();
+            remote.connecting = Some(receive);
+            remote.poll();
+            assert_eq!(remote.welcome.as_ref().map(|w| w.minor), Some(new));
+            remote.kept.is_some()
+        };
+        assert!(carried(22, 22), "between two from 1.22 it goes on");
+        assert!(carried(wire::MINOR, wire::MINOR));
+        assert!(!carried(21, 22), "kept on a server before 1.22");
+        assert!(!carried(22, 16), "to a server before 1.22");
     }
 
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
@@ -3283,6 +3338,68 @@ mod tests {
         assert!(
             matches!(server.try_recv(), Some(ClientMsg::Chrome(c)) if c.inbox_shared.is_empty())
         );
+    }
+
+    /// A question in the window's shared inbox reaches each folder's server in a kind that
+    /// server reads: a request for leave below 1.21, which knows no question and would drop
+    /// it as unknown, and a question from 1.21. Before the server's Welcome says which, it's
+    /// sent as the request for leave every server knows, then again as a question once a
+    /// server new enough says so (Codex's batch 6 review, 3).
+    #[test]
+    fn a_shared_question_reaches_each_server_in_a_kind_it_reads() {
+        for minor in [16, 20, 21, wire::MINOR] {
+            let (dir, mut server, mut window) = terminal_link();
+            let row = Listed {
+                item: Waiting {
+                    kind: crate::inbox::Kind::Question,
+                    key: "ask".into(),
+                    title: "Codex asks: which table first?".into(),
+                    detail: String::new(),
+                    target: crate::inbox::Target::Tests,
+                    since: Instant::now(),
+                },
+                place: "app".into(),
+                root: dir.path().to_owned(),
+                here: false,
+                answerable: false,
+            };
+            window.set_inbox_shared(Some(vec![row]));
+            window.poll();
+            let Some(ClientMsg::Chrome(early)) = server.try_recv() else {
+                panic!("no inbox before the Welcome")
+            };
+            assert_eq!(
+                early.inbox_shared[0].kind,
+                wire::InboxKind::Permission,
+                "before the Welcome, as every server reads it"
+            );
+            server
+                .send(&ServerMsg::Welcome(wire::Welcome {
+                    major: wire::MAJOR,
+                    minor,
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    runtime: "a".repeat(32),
+                    view: 1,
+                    folder: dir.path().display().to_string(),
+                }))
+                .unwrap();
+            window.poll();
+            window.poll();
+            let kinds: Vec<_> = std::iter::from_fn(|| server.try_recv())
+                .filter_map(|msg| match msg {
+                    ClientMsg::Chrome(chrome) => Some(chrome.inbox_shared[0].kind),
+                    _ => None,
+                })
+                .collect();
+            if minor < 21 {
+                assert!(
+                    kinds.is_empty(),
+                    "at 1.{minor} it was right already: {kinds:?}"
+                );
+            } else {
+                assert_eq!(kinds, [wire::InboxKind::Question], "at 1.{minor}");
+            }
+        }
     }
 
     #[test]

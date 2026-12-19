@@ -60,8 +60,10 @@ impl App {
                 context: (session.usage.as_ref()).and_then(|u| u.percent()),
                 mark: session.mark().map(|mark| match mark {
                     crate::dock::TabMark::Working => Mark::Working,
-                    crate::dock::TabMark::NeedsYou => Mark::NeedsYou,
+                    crate::dock::TabMark::NeedsYou { question: false } => Mark::NeedsYou,
+                    crate::dock::TabMark::NeedsYou { question: true } => Mark::Question,
                     crate::dock::TabMark::Done => Mark::Done,
+                    crate::dock::TabMark::Failed => Mark::Failed,
                 }),
                 acp: session.acp.is_some(),
             })

@@ -917,11 +917,12 @@ fn a_copy_lets_go_of_the_lines_it_asked_for_once_done() {
                 _ => None,
             })
             .expect("a watch");
-        // What the pane shows, and the caret's own line, where the selection ended.
+        // What the pane shows, and the caret's own line, where the selection ended, with the
+        // line either side of it.
         watch
             .ranges
             .iter()
-            .all(|r| r.end <= 20 || r.end - r.start == 1)
+            .all(|r| r.end <= 20 || r.end - r.start <= 3)
     };
     for changed in [false, true] {
         let mut f = held_in(&text, &[(0, 12)]);
@@ -1433,4 +1434,82 @@ fn a_refusal_drops_only_what_waited_for_its_own_lines() {
     f.window.reply(&f.replica, &refusal(A, generation, 40));
     assert!(f.window.waiting.is_empty());
     assert_eq!(f.window.said.as_deref(), Some("Line is too long to show"));
+}
+
+/// Typing on the empty line after a file's last line end, once the line before it was let go
+/// of, asks for that line too: the empty line is known only from it, and no chunk holds it,
+/// so asked for alone nothing came and the typing waited for good (Codex's batch 7 review, 6).
+#[test]
+fn typing_on_the_empty_last_line_asks_for_the_line_before_it() {
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = held_in(&text, &[(0, 300)]);
+    f.window.panes[0].place((300, 0), false);
+    f.window.panes[0].show_caret();
+    for _ in 0..20 {
+        f.key(Key::PageUp, false);
+    }
+    let doc = f.replica.doc(A).unwrap();
+    assert!(doc.line(299).is_none(), "the line before let go of");
+    assert!(
+        doc.line(300).is_none(),
+        "and with it what the empty line is known by"
+    );
+    f.key(Key::Char('x'), false);
+    assert!(edits(&f).is_empty(), "{:?}", f.acts());
+    let watch = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("a watch");
+    // The server's answer: the lines the watch needs that hold bytes, as it sends no chunk
+    // for the empty last line.
+    let answer: Vec<Change> = (watch.need.iter())
+        .filter(|r| r.start < 300)
+        .map(|r| chunk_of(A, watch.generation, &text, r.start, r.end.min(300)))
+        .collect();
+    assert!(!answer.is_empty(), "the line before asked for: {watch:?}");
+    f.batch(0, answer);
+    assert_eq!(edits(&f), [(A, text.len() as u64, 0, "x".to_string())]);
+}
+
+/// End, and other keys that move by a line's length, wait for a line not here yet, in order
+/// with what's typed after them: taking an unknown line as empty put End at column 0, and
+/// the typing after it before the line's text (Codex's batch 7 review, 7).
+#[test]
+fn a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after() {
+    let mut f = held_in("abc\ndef\n", &[]);
+    f.key(Key::End, false);
+    f.key(Key::Char('x'), false);
+    assert!(edits(&f).is_empty(), "{:?}", f.acts());
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(0, vec![chunk_of(A, generation, "abc\ndef\n", 0, 2)]);
+    assert_eq!(edits(&f), [(A, 3, 0, "x".to_string())]);
+
+    // Shift+End selects to the end once the line comes, and typing replaces it.
+    let mut f = held_in("abc\ndef\n", &[]);
+    f.input(Input::Key {
+        key: Key::End,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    f.key(Key::Char('y'), false);
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(0, vec![chunk_of(A, generation, "abc\ndef\n", 0, 2)]);
+    assert_eq!(edits(&f), [(A, 0, 3, "y".to_string())]);
+
+    // Down to a line not here keeps its column once it comes.
+    let mut f = held_in("abcdef\nxy\nlonger\n", &[(0, 1)]);
+    f.window.panes[0].place((0, 5), false);
+    f.key(Key::Down, false);
+    f.key(Key::Char('z'), false);
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(
+        0,
+        vec![chunk_of(A, generation, "abcdef\nxy\nlonger\n", 1, 3)],
+    );
+    assert_eq!(edits(&f), [(A, 9, 0, "z".to_string())]);
 }

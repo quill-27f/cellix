@@ -46,6 +46,9 @@ pub(super) struct Folders {
     revision: u64,
     /// A look at the watched folders under way on a thread.
     looking: Option<std::sync::mpsc::Receiver<Vec<Found>>>,
+    /// Passes over `paths` to retire folders, for the test that they're not quadratic.
+    #[cfg(test)]
+    scans: usize,
 }
 
 /// What a look found of one folder: its identity, its path and its names, if still a folder.
@@ -59,6 +62,8 @@ impl Default for Folders {
             listed: HashMap::new(),
             revision: 0,
             looking: None,
+            #[cfg(test)]
+            scans: 0,
         }
     }
 }
@@ -85,22 +90,33 @@ impl Folders {
     /// a new folder with a new id, so a Gone a window reads late is only ever about the
     /// folder that went, never one it opened since.
     fn retire(&mut self, id: ObjectId) {
-        if id == TREE {
-            return;
-        }
-        let Some((path, _)) = self.paths.remove(&id) else {
-            return;
-        };
-        self.listed.remove(&id);
-        if self.ids.get(&path) == Some(&id) {
-            self.ids.remove(&path);
-        }
-        let below: Vec<ObjectId> = (self.paths.iter())
-            .filter(|(_, (inner, _))| inner.starts_with(&path))
-            .map(|(id, _)| *id)
+        self.retire_all(&[id]);
+    }
+
+    /// Retires each of `gone` and every folder in them, with one pass over the folders known
+    /// however many go: a folder is retired if it or a folder above it is one of `gone`.
+    fn retire_all(&mut self, gone: &[ObjectId]) {
+        let roots: HashSet<PathBuf> = (gone.iter())
+            .filter(|id| **id != TREE)
+            .filter_map(|id| self.paths.get(id).map(|(path, _)| path.clone()))
             .collect();
-        for id in below {
-            self.retire(id);
+        if roots.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
+        let retired: Vec<(ObjectId, PathBuf)> = (self.paths.iter())
+            .filter(|(id, (path, _))| **id != TREE && path.ancestors().any(|a| roots.contains(a)))
+            .map(|(id, (path, _))| (*id, path.clone()))
+            .collect();
+        for (id, path) in retired {
+            self.paths.remove(&id);
+            self.listed.remove(&id);
+            if self.ids.get(&path) == Some(&id) {
+                self.ids.remove(&path);
+            }
         }
     }
 
@@ -230,13 +246,12 @@ impl Folders {
             };
             let entries = self.entries(app, &path, read);
             // A folder in it that went, or is a file now, is gone for good.
+            let now: HashSet<ObjectId> = (entries.iter()).filter(|e| e.dir).map(|e| e.id).collect();
             let went: Vec<ObjectId> = (self.listed[&id].folder.entries.iter())
-                .filter(|old| old.dir && !entries.iter().any(|e| e.dir && e.id == old.id))
+                .filter(|old| old.dir && !now.contains(&old.id))
                 .map(|old| old.id)
                 .collect();
-            for gone in went {
-                self.retire(gone);
-            }
+            self.retire_all(&went);
             let listed = self.listed.get_mut(&id).expect("held above");
             let (set, removed) = differ(&listed.folder.entries, &entries);
             if set.is_empty() && removed.is_empty() {
@@ -463,5 +478,35 @@ impl TreeLink {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder with 2,000 folders in it, each with one more, goes: the server looks over
+    /// the folders it knows once to retire all of them, not once for each, and keeps only
+    /// what was outside it (Codex's batch 3 review, 8).
+    #[test]
+    fn retiring_a_big_folder_looks_over_the_folders_once() {
+        let mut folders = Folders::default();
+        let big = folders.id_of(Path::new("big"), false);
+        for i in 0..2000 {
+            let dir = Path::new("big").join(format!("d{i}"));
+            folders.id_of(&dir, false);
+            folders.id_of(&dir.join("inner"), false);
+        }
+        let kept = folders.id_of(Path::new("bigger"), false);
+        folders.scans = 0;
+        folders.retire(big);
+        assert_eq!(folders.scans, 1);
+        let left: HashSet<ObjectId> = folders.paths.keys().copied().collect();
+        assert_eq!(
+            left,
+            HashSet::from([TREE, kept]),
+            "only what was outside it"
+        );
+        assert_eq!(folders.ids.len(), 2);
     }
 }

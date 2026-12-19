@@ -141,9 +141,14 @@ pub struct Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark {
     Working,
+    /// It's asking for leave: a ring round a dot in amber.
     NeedsYou,
+    /// It's asking a question to answer: a question mark in the accent.
+    Question,
     /// It finished while its tab wasn't in front.
     Done,
+    /// Its last turn was cut short, until it goes on.
+    Failed,
     #[serde(other)]
     Unknown,
 }

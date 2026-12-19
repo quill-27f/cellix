@@ -186,6 +186,8 @@ pub struct View {
     pub(crate) native_browser: bool,
     pub(crate) browser_actions: bool,
     pub(crate) browser_computer: bool,
+    /// The Desktop understands the emulation and capture inputs (wire 1.22).
+    pub(crate) browser_checks: bool,
     pub(super) browser_calls: browser_actions::Calls,
     pub(crate) browser_taken: bool,
     pub(super) page_request: Option<(String, Option<String>)>,
@@ -327,6 +329,7 @@ impl View {
             native_browser: false,
             browser_actions: false,
             browser_computer: false,
+            browser_checks: false,
             browser_calls: Default::default(),
             browser_taken: false,
             page_request: None,
@@ -961,6 +964,7 @@ fn kind_to_wire(kind: crate::inbox::Kind) -> cellix_wire::InboxKind {
         Kind::Context => cellix_wire::InboxKind::Context,
         Kind::Compass => cellix_wire::InboxKind::Compass,
         Kind::Clash => cellix_wire::InboxKind::Clash,
+        Kind::Question => cellix_wire::InboxKind::Question,
     }
 }
 
@@ -988,6 +992,7 @@ fn listed_from_wire(item: &cellix_wire::InboxItem) -> Option<Listed> {
         cellix_wire::InboxKind::Context => Kind::Context,
         cellix_wire::InboxKind::Compass => Kind::Compass,
         cellix_wire::InboxKind::Clash => Kind::Clash,
+        cellix_wire::InboxKind::Question => Kind::Question,
         cellix_wire::InboxKind::Unknown => return None,
     };
     let target = match &item.target {

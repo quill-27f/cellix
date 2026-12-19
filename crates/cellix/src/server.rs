@@ -142,6 +142,8 @@ struct Client {
     reads: u32,
     /// It draws its own grid from the workspace's data (#115): no frames are drawn for it.
     state: Option<state::Link>,
+    /// The protocol's minor it speaks: what's newer is sent as what it reads.
+    minor: u16,
 }
 
 impl Client {
@@ -507,6 +509,7 @@ impl Core {
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
+            app.view.browser_checks = app.view.native_browser && hello.minor >= 22;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;
@@ -592,6 +595,7 @@ impl Core {
             focused: true,
             quit: QuitResult::Idle,
             reads: 0,
+            minor: hello.minor,
             state: link,
         });
         self.tell_showing();
@@ -1320,15 +1324,18 @@ impl Core {
             }
             // The clients age items themselves. Compare at the previous send time,
             // then report the current ages only if something actually changed.
+            let minor = client.minor;
             let update = self.app.with_view(client.view, |app| {
                 if let Some(at) = client.summary_at {
                     let mut previous = app.summary_at(at);
+                    for_peer(&mut previous, minor);
                     previous.quit.result = client.quit;
                     if client.announce.is_empty() && client.summary.as_ref() == Some(&previous) {
                         return None;
                     }
                 }
                 let mut own = app.summary_at(now);
+                for_peer(&mut own, minor);
                 own.quit.result = client.quit;
                 Some(own)
             });
@@ -1342,6 +1349,14 @@ impl Core {
             }
         }
         next
+    }
+}
+
+/// A summary as a peer of `minor` reads it: before 1.21 an agent's question is sent as a
+/// request for leave, which such a peer raises as needing you (#127).
+fn for_peer(summary: &mut Summary, minor: u16) {
+    for item in &mut summary.inbox {
+        item.kind = item.kind.for_minor(minor);
     }
 }
 
