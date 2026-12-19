@@ -140,6 +140,9 @@ fn a_narrow_pane_shortens_the_buttons_and_a_narrower_one_shows_them_under_the_po
     app.handle(mouse(MouseKind::Move, 0, 0));
     let text = screen(&app).text();
     assert!(text.contains("5173"), "{text}");
+    // A port is never cut: the program goes first, then "localhost:", never a digit.
+    assert!(text.contains("51001"), "{text}");
+    assert!(!text.contains("5100…"), "{text}");
     assert!(
         !text.contains("[Stop"),
         "buttons wait for the pointer: {text}"

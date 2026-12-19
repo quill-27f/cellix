@@ -751,7 +751,26 @@ impl Menu {
             } else {
                 0.0
             };
-            lead + preview + measure.width(&item.label, plain) + detail + keys
+            let proportional = lead + preview + measure.width(&item.label, plain) + detail + keys;
+            // A client that draws a row's words as cell text, as Desktop does before its own
+            // font paints, gives each character a cell: the menu holds that many too, so the
+            // longest item shows whole on every tier.
+            let in_cells = lead
+                + preview
+                + item.label.chars().count() as f32
+                + item
+                    .detail
+                    .as_deref()
+                    .map_or(0.0, |d| DETAIL_GAP + d.chars().count() as f32)
+                + item
+                    .keys
+                    .or(mark)
+                    .map_or(0.0, |k| GAP + k.chars().count() as f32);
+            if measure.in_cells() {
+                proportional
+            } else {
+                proportional.max(in_cells)
+            }
         };
         let widest = items.iter().map(row).fold(0.0, f32::max);
         // Leave a margin past the count and author on the comment
@@ -1352,6 +1371,29 @@ mod tests {
         assert_eq!(external[0].sub[0].label, "Open in System Browser");
     }
     use cellix_render::CellMeasure;
+
+    /// Letters half a cell wide, as a narrow proportional face measures.
+    struct Slim;
+
+    impl cellix_render::Measure for Slim {
+        fn advances(&self, text: &str, _font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+            std::rc::Rc::new(text.chars().map(|_| 0.5).collect())
+        }
+
+        fn in_cells(&self) -> bool {
+            false
+        }
+    }
+
+    /// Where a client draws a row's words as cell text, a character a cell, the menu is as wide
+    /// as its longest item's characters, so "Open with Default App" isn't cut to "...Ap".
+    #[test]
+    fn a_menu_holds_the_characters_of_its_longest_item_in_cells() {
+        let label = "Open with Default App";
+        let items = vec![Item::run(label, Command::ShowBrowser)];
+        let width = Menu::width(&items, &Slim);
+        assert!(usize::from(width) >= label.chars().count(), "{width}");
+    }
 
     /// The middle of a row, where a terminal without pixels puts the pointer.
     fn on(row: u16) -> f32 {

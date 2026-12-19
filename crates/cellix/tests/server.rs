@@ -1569,7 +1569,7 @@ fn a_window_s_forwards_are_listed_and_stopped_by_that_window() {
     client.send(&ClientMsg::Command(WireCommand::Run(
         "View: Show Ports".into(),
     )));
-    client.wait_for("localhost:51001");
+    client.wait_for("51001");
     press_port_button(&mut client, 5173, "[Stop");
     let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
     assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
@@ -1598,11 +1598,7 @@ fn a_window_before_1_24_is_neither_listed_nor_told_to_stop_a_forward() {
             client.take(msg);
         }
     }
-    assert!(
-        !client.text().contains("localhost:51001"),
-        "{}",
-        client.text()
-    );
+    assert!(!client.text().contains("51001"), "{}", client.text());
     assert!(
         !client
             .heard

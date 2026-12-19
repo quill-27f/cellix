@@ -3859,9 +3859,16 @@
     "ink at 1984x192 left of a line": 5
   },
   "desktop-native-menu": {
-    "ink at 1344x384 right of a line": 2,
-    "ink at 1344x448 right of a line": 2,
-    "ink at 1344x480 right of a line": 2
+    "ink at 1472x224 right of a line": 1,
+    "ink at 1472x320 right of a line": 2,
+    "ink at 1472x384 right of a line": 2,
+    "ink at 1472x448 right of a line": 5
+  },
+  "desktop-native-menu-light": {
+    "ink at 1472x224 right of a line": 1,
+    "ink at 1472x320 right of a line": 2,
+    "ink at 1472x384 right of a line": 2,
+    "ink at 1472x448 right of a line": 5
   },
   "desktop-native-palette": {
     "ink at 672x288 left of a line": 0,

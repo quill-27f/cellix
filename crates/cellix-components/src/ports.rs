@@ -78,6 +78,14 @@ impl PortRow {
         };
         (forward, who)
     }
+
+    /// The forward with nothing but its port, for a list too narrow for "localhost:": a port is
+    /// never cut, so this is the least a row says of where it goes.
+    pub fn forward_least(&self) -> String {
+        self.local
+            .map(|local| format!("  \u{2192} {local}"))
+            .unwrap_or_default()
+    }
 }
 
 /// The rows: every port listened on, and forwards of ports nothing listens on now, by port.
@@ -192,7 +200,7 @@ impl PortsView<'_> {
         // The whole words where they and the forward both fit, else the short ones where those
         // do; where neither leaves the forward room, the buttons wait for the pointer, whole
         // where they fit the row at all, else short and as many as fit.
-        let (forward, _) = row.parts();
+        let forward = row.forward_least();
         let said = format!("{:<1$}{forward}", row.id, PORT_COLUMN as usize);
         let leaves_room = |placed: &[(PortAction, Rect)]| {
             let first = placed.first().map_or(screen.right(), |(_, r)| r.x);
@@ -312,9 +320,20 @@ impl PortsView<'_> {
             let room = f32::from(end.saturating_sub(next));
             // Where it's forwarded outranks who listens: the program goes first when short.
             let both = format!("{forward}{who}");
+            // What goes first when the room is short: the program and tab, then "localhost:".
+            // A port number is never cut.
             let mut said = measures::elide(&both, room, measure);
             if said != both && !forward.is_empty() {
-                said = measures::elide(&forward, room, measure);
+                said = if measures::elide(&forward, room, measure) == forward {
+                    forward.clone()
+                } else {
+                    let least = row.forward_least();
+                    if measures::elide(&least, room, measure) == least {
+                        least
+                    } else {
+                        String::new()
+                    }
+                };
             }
             grid.label(next, y, &said, words, end);
             for &(action, chip) in &buttons.0 {
