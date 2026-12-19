@@ -207,6 +207,18 @@ impl Web {
             );
         }
     }
+    /// What the tab is emulating for a check, or nothing.
+    pub fn emulation(&self) -> String {
+        self.2
+            .lock()
+            .map_or_else(|_| String::new(), |e| e.summary())
+    }
+    /// The next action starts without it: overrides last only as long as a DevTools session.
+    pub fn clear_emulation(&self) {
+        if let Ok(mut e) = self.2.lock() {
+            *e = Default::default();
+        }
+    }
     pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {
         *self.1.borrow_mut() = Some(super::chromium::command(
             self.0,

@@ -692,6 +692,15 @@ impl Browser {
             }
             page.min.y = bar.bottom();
         }
+        let emulating = web.emulation();
+        if !emulating.is_empty() {
+            let mut bar = row(pane, page.top());
+            bar.set_height(28.);
+            if controls::emulation_bar(&ui, bar, &emulating) {
+                web.clear_emulation();
+            }
+            page.min.y = bar.bottom();
+        }
         if self.options {
             let bar = row(pane, page.top());
             page.min.y = self.options_bar(&ui, bar, &web);

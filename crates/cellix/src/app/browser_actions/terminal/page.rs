@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 mod devtools;
 use devtools::Page;
+#[cfg(test)]
+pub(crate) use devtools::pretend_emulating;
+pub(crate) use devtools::{clear_emulation, emulation_summary};
 
 #[derive(Deserialize)]
 struct Browser {
@@ -271,6 +274,10 @@ impl Work {
                 verb => page.act(verb, &current),
             }
         })();
+        // The page has gone, and its emulation is kept: tell the window what the tab is now.
+        let _ = self
+            .events
+            .send(super::Notice::Emulating(emulation_summary()));
         // Equivalent to terminal-browser action done. Leave any following
         // human interaction to the person, even after a failed command.
         let _ = browser.control(json!({"cmd":"agent-release"}));

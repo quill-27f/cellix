@@ -2,9 +2,10 @@
 //! program and document text must pass through unchanged.
 use cellix_render::{Grid, Icon, Rect, Rgb, Style};
 
-/// Give common actions words where they fit. In a narrow split the
+/// Give common actions words where the strip has room for them all, else every one its
+/// letter: never some of each, as "C T  W AI L" read (#126). In a narrow split the
 /// one-column mark still has space on its left.
-pub fn action(icon: Icon, width: u16) -> &'static str {
+pub fn action(icon: Icon, words: bool) -> &'static str {
     let (name, short) = match icon {
         Icon::Comment => ("Notes", "C"),
         Icon::Terminal => ("Term", "T"),
@@ -14,29 +15,30 @@ pub fn action(icon: Icon, width: u16) -> &'static str {
         Icon::Panel => ("Panel", "^"),
         _ => return "",
     };
-    if name.len() < usize::from(width) {
-        name
-    } else {
-        short
-    }
+    if words { name } else { short }
 }
 
 /// These spans are shared by drawing, tooltips and hit testing.
 pub const ACTION_SPANS: [u16; 5] = [6, 5, 4, 3, 5];
 
-pub fn draw_action(grid: &mut Grid, icon: Icon, rect: Rect, ink: Rgb, ground: Style, active: bool) {
+/// The spans where the strip has letters, as many columns as the pixel tier's narrow strip:
+/// each letter a column in, two columns apart, the last span taking what's left.
+pub const LETTER_SPANS: [u16; 5] = [2, 2, 2, 2, 4];
+
+pub fn draw_action(
+    grid: &mut Grid,
+    (icon, words): (Icon, bool),
+    rect: Rect,
+    ink: Rgb,
+    ground: Style,
+    active: bool,
+) {
     let style = Style {
         fg: ink,
         bold: active,
         ..ground
     };
-    grid.put_str(
-        rect.x + 1,
-        rect.y,
-        action(icon, rect.w),
-        style,
-        rect.right(),
-    );
+    grid.put_str(rect.x + 1, rect.y, action(icon, words), style, rect.right());
 }
 
 /// An underline on padding is a row of underscores on many consoles.

@@ -30,6 +30,33 @@ fn kept() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, cd
         .unwrap_or_else(|e| e.into_inner())
 }
 
+/// What the browser's tabs are being made to look like, for the status bar.
+pub(crate) fn emulation_summary() -> String {
+    let mut parts: Vec<String> = kept()
+        .values()
+        .map(cdp::Emulated::summary)
+        .filter(|s| !s.is_empty())
+        .collect();
+    parts.sort();
+    parts.dedup();
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+pub(crate) fn pretend_emulating() {
+    let now = cdp::Emulated {
+        viewport: Some((390, 844, 300, true, true)),
+        scheme: Some(true),
+        ..Default::default()
+    };
+    kept().insert("0/test".into(), now);
+}
+
+/// The person cleared it: the next action in every tab starts without it.
+pub(crate) fn clear_emulation() {
+    kept().clear();
+}
+
 /// Closing a tab drops its emulation.
 pub(super) fn forget_closed(port: u16, open: &[&str]) {
     let mine = format!("{port}/");

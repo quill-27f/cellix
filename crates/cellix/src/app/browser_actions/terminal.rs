@@ -14,6 +14,9 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 mod page;
+pub(crate) use page::clear_emulation;
+#[cfg(test)]
+pub(crate) use page::{emulation_summary, pretend_emulating};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Decision {
@@ -25,11 +28,24 @@ pub(crate) enum Decision {
     Reset,
 }
 
+impl Driver {
+    /// What the bar says while a tab emulates something for a check.
+    pub(crate) fn note_emulation(&mut self, what: &str) {
+        self.emulating = if what.is_empty() {
+            String::new()
+        } else {
+            format!("Emulating {what} · Clear")
+        };
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Driver {
     running: Option<Job>,
     stopped: bool,
     status: String,
+    /// What the tab is emulating for a check, shown on the bar until it is cleared.
+    emulating: String,
     once: Vec<Document>,
 }
 
@@ -54,6 +70,8 @@ use cellix_components::cdp::Document;
 enum Notice {
     Ask(String, bool, Sender<Decision>),
     Driving(String),
+    /// What the browser's tabs are emulating now, once an action has finished with them.
+    Emulating(String),
     Done(Result<String, String>, Vec<Document>),
 }
 
@@ -256,6 +274,18 @@ impl App {
         }
     }
 
+    /// A press on the bar while the tab is emulating clears it, before anything else.
+    pub(crate) fn clear_terminal_emulation(&mut self) -> bool {
+        let state = &mut self.terminal_driver;
+        if !state.status.is_empty() || state.emulating.is_empty() {
+            return false;
+        }
+        state.emulating.clear();
+        clear_emulation();
+        self.say("Emulation cleared");
+        true
+    }
+
     pub(crate) fn take_terminal_browser(&mut self) -> bool {
         if self.terminal_driver.stopped {
             self.put_question(Confirm {
@@ -293,6 +323,9 @@ impl App {
         {
             return Some("Waiting for site approval");
         }
+        if self.terminal_driver.status.is_empty() && !self.terminal_driver.emulating.is_empty() {
+            return Some(self.terminal_driver.emulating.as_str());
+        }
         (!self.terminal_driver.status.is_empty()
             && (self.terminal_driver.running.is_some()
                 || (self.dock.showing(Front::Session)
@@ -304,7 +337,9 @@ impl App {
         let state = &mut self.terminal_driver;
         if state.running.is_none() {
             if !state.stopped
-                && (!state.status.is_empty() || !state.once.is_empty())
+                && (!state.status.is_empty()
+                    || !state.once.is_empty()
+                    || !state.emulating.is_empty())
                 && !self.dock.sessions.iter().any(|s| s.browser && !s.exited)
             {
                 *state = Driver::default();
@@ -369,6 +404,7 @@ impl App {
                 }
             }
             Notice::Driving(status) => state.status = status,
+            Notice::Emulating(what) => state.note_emulation(&what),
             Notice::Done(result, once) => {
                 if job.permission.is_some()
                     && self.asking.as_ref().is_some_and(|a| {

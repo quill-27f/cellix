@@ -114,7 +114,7 @@ impl Client {
                     self.problems.push(problem);
                 }
             },
-            ServerMsg::Reply(reply) => self.window.reply(&reply),
+            ServerMsg::Reply(reply) => self.window.reply(&self.replica, &reply),
             _ => {}
         }
         out

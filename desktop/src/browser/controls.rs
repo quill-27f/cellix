@@ -906,6 +906,30 @@ impl Browser {
     }
 }
 
+/// The strip shown while the tab is emulating something for a check, so the person never
+/// mistakes a narrowed or darkened page for the real one. True when Clear is pressed.
+pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str) -> bool {
+    ui.painter()
+        .rect_filled(bar, 0., colour(ui, 0x25282c, 0xf2f4f8));
+    let width = 64.;
+    let button = strip(bar, bar.width() - width - 6., width);
+    let cleared = press(ui, button, "Clear emulation", false);
+    ui.painter().text(
+        button.center(),
+        Align2::CENTER_CENTER,
+        "Clear",
+        FontId::proportional(13.),
+        text(ui),
+    );
+    label(
+        ui,
+        strip(bar, 16., bar.width() - width - 34.),
+        &format!("Emulating {summary}"),
+        text(ui),
+    );
+    cleared
+}
+
 fn web_busy(browser: &Browser) -> bool {
     browser.url.is_empty() || browser.url == "about:blank"
 }
@@ -1058,5 +1082,57 @@ pub(crate) fn check_extensions() {
             "the notice takes its own rows"
         );
         b.extensions_note = false;
+    }
+}
+
+#[cfg(test)]
+mod emulation_tests {
+    use super::*;
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
+
+    #[test]
+    fn an_emulated_tab_says_so_and_clear_is_one_press() {
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        let bar = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));
+        let frame = |events| {
+            let mut cleared = false;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(bar),
+                    events,
+                    ..Default::default()
+                },
+                |ui| cleared = emulation_bar(ui, bar, "390×844 · dark"),
+            );
+            out.textures_delta.clear();
+            let words: String = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("|");
+            (cleared, words)
+        };
+        let (cleared, words) = frame(vec![]);
+        assert!(!cleared);
+        assert!(words.contains("Emulating 390×844 · dark"), "{words}");
+        assert!(words.contains("Clear"), "{words}");
+        let at = pos2(bar.right() - 38., 14.);
+        frame(vec![Event::PointerMoved(at)]);
+        let mut cleared = false;
+        for pressed in [true, false] {
+            cleared |= frame(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }])
+            .0;
+        }
+        assert!(cleared, "one press on Clear");
     }
 }
