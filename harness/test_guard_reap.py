@@ -57,9 +57,12 @@ class Reap(unittest.TestCase):
         with open(self.pids) as f:
             return [int(p) for p in f.read().split()]
 
-    def guard(self, script, grace="3", timeout=300, path=None):
+    def guard(self, script, grace="3", timeout=300, path=None, own=None):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": grace, "CELLIX_GUARD_WAIT": "120",
                "CELLIX_GUARD_SLOTS": "1"}
+        env.pop("CELLIX_GUARD_OWN", None)
+        if own:
+            env["CELLIX_GUARD_OWN"] = own
         if path:
             env["PATH"] = f"{path}:{env['PATH']}"
         env.pop("CI", None)
@@ -214,6 +217,77 @@ class Reap(unittest.TestCase):
                              text=True)
         self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
 
+    def test_a_pipe_where_the_job_description_would_be_stops_nothing(self):
+        # The job beside a host's socket is read without waiting and only so far: a pipe there
+        # held the sweep up before anything was ended (Codex's batch 7 review, 3).
+        host = self.fake_host()
+        folder = os.path.join(self.repo, "sessions")
+        os.makedirs(folder)
+        sockets = [os.path.join(folder, f"{n}-2.sock") for n in (1, 3)]
+        os.mkfifo(os.path.join(folder, "1-2.json"))
+        with open(os.path.join(folder, "1-2.test"), "w") as f:
+            f.write("tests::behind_a_pipe\n")
+        with open(os.path.join(folder, "3-2.json"), "w") as f:
+            f.write('{"argv": ["/bin/zsh"], "folder": "' + "x" * 2_000_000 + '"}')
+        ran = self.guard(f"{host} session-host {sockets[0]} & {host} session-host {sockets[1]}",
+                         timeout=90)
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        logged = self.logged()
+        self.assertIn(f"session-host {sockets[0]} (started by test tests::behind_a_pipe)\n", logged)
+        self.assertIn(f"session-host {sockets[1]}\n", logged)
+        out = subprocess.run(["pgrep", "-f", f"^{host} session-host"], capture_output=True,
+                             text=True)
+        self.assertEqual(out.stdout.strip(), "", "a leftover outlived the sweep")
+
+    def test_a_program_started_apart_during_the_job_is_left_alone_and_said(self):
+        # Started by hand from this worktree while a job ran, as a person's own Cellix or a peer
+        # job is: built here and started after the job, but not the job's, so not ended
+        # (Codex's batch 7 review, 2).
+        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
+               "CELLIX_GUARD_SLOTS": "1"}
+        env.pop("CI", None)
+        env.pop("CELLIX_GUARD_OWN", None)
+        job = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sleep", "4"], cwd=self.repo,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               env=env)
+        time.sleep(2)
+        apart = subprocess.Popen([self.program, "120"], start_new_session=True)
+        try:
+            _, err = job.communicate(timeout=120)
+            self.assertEqual(job.returncode, 0, err)
+            self.assertTrue(alive(apart.pid), "a program not the job's was ended")
+            self.assertIn(f"running, not ended, not this job's: pid {apart.pid}", self.logged())
+        finally:
+            apart.kill()
+            apart.wait()
+
+    def test_one_the_job_started_apart_in_its_own_folder_is_the_jobs(self):
+        # A host starts apart from what started it, in a session of its own (or as a launchd
+        # job): only the run's own folder in its command says whose it is. The same host with
+        # its socket elsewhere isn't tied to the job, and is said but left.
+        host = self.fake_host()
+        own = os.path.join(self.repo, "own")
+        os.makedirs(own)
+        mine = os.path.join(own, "cellix", "sessions", "ab", "1-2.sock")
+        other = os.path.join(self.repo, "elsewhere", "3-2.sock")
+        apart = ("python3 -I -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])'")
+        ran = self.guard(f"{apart} {host} session-host {mine} & {apart} {host} session-host {other}",
+                         own=own)
+        try:
+            self.assertEqual(ran.returncode, 70, ran.stderr)
+            logged = self.logged()
+            self.assertIn(f"session-host {mine}\n", logged)
+            self.assertIn("left running, ended", logged)
+            self.assertIn("running, not ended, not this job's", logged)
+            out = subprocess.run(["pgrep", "-f", f"^{host} session-host {mine}"],
+                                 capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "", "the job's own outlived the sweep")
+            out = subprocess.run(["pgrep", "-f", f"^{host} session-host {other}"],
+                                 capture_output=True, text=True)
+            self.assertNotEqual(out.stdout.strip(), "", "one not the job's was ended")
+        finally:
+            subprocess.run(["pkill", "-f", f"^{host} session-host"])
+
     def test_what_ran_before_the_job_is_left_alone(self):
         before = subprocess.Popen([self.program, "120"])
         try:
@@ -224,6 +298,31 @@ class Reap(unittest.TestCase):
         finally:
             before.kill()
             before.wait()
+
+
+class Signals(unittest.TestCase):
+    """What the reaper signals is still the process it found: a number since given to another
+    is left alone, before TERM and before KILL alike (Codex's batch 7 review, 2)."""
+
+    def setUp(self):
+        import importlib.util
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reap.py")
+        spec = importlib.util.spec_from_file_location("reap", here)
+        self.reap = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.reap)
+
+    def test_a_number_given_to_another_process_is_not_signalled(self):
+        found = {1: ("Fri Dec 19 03:00:00 2026", "a"), 2: ("Fri Dec 19 03:00:00 2026", "b"),
+                 3: ("Fri Dec 19 03:00:00 2026", "c")}
+        # 1 stays itself throughout; 2 is another process by the time it's asked to end; 3
+        # ends on TERM and its number is taken before KILL.
+        now = {1: [found[1]] * 9, 2: [("Fri Dec 19 03:01:00 2026", "zsh")] * 9,
+               3: [found[3], ("Fri Dec 19 03:02:00 2026", "zsh")] + [("x", "y")] * 9}
+        sent = []
+        changed = self.reap.end(list(found.items()), kill=lambda p, s: sent.append((p, s)),
+                                identity=lambda p: now[p].pop(0), wait=0.2)
+        self.assertEqual(sent, [(1, signal.SIGTERM), (3, signal.SIGTERM), (1, signal.SIGKILL)])
+        self.assertEqual(changed, {2})
 
 
 if __name__ == "__main__":

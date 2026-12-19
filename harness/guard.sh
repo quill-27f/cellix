@@ -16,8 +16,10 @@
 #
 # Once the job ends, what it left running is ended and logged (harness/reap.py): programs built
 # in this worktree, started after the job began, still running a few seconds
-# (CELLIX_GUARD_REAP_GRACE, 10) after it. Not while another job runs in this worktree, as what
-# runs from here may be that job's.
+# (CELLIX_GUARD_REAP_GRACE, 10) after it, and the job's: in its process group, or naming the
+# run's own folder (CELLIX_GUARD_OWN, which harness/x sets). One that isn't the job's is logged
+# and left alone. Not while another job runs in this worktree, as what runs from here may be
+# that job's.
 #
 # Exit codes: the command's own, or
 #   70  it passed but left programs built here running: each is in guard.log, ended
@@ -301,7 +303,10 @@ reap() {
       return
     fi
   done
-  ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}")
+  # Only the job's: its process group, or what names the run's own folder (harness/x's), as a
+  # host started apart does.
+  ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}" \
+    "$job_group" "${CELLIX_GUARD_OWN:-}")
   reaped=$?
   # A reaper that failed found nothing it could say: not the same as nothing left running.
   if [ "$reaped" != 0 ]; then
@@ -312,12 +317,18 @@ reap() {
     return
   fi
   [ -n "$ended" ] || { echo 0; return; }
-  printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r pid cwd command; do
-    printf '%s\t%s\t%s\tleft running, ended: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
-      "$(pwd -P | sed 's|.*/||')" "$pid" "$cwd" "$command" >> "$log"
-    echo "guard: the job left this running, ended now: pid $pid in $cwd: $command" >&2
+  printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r what pid cwd command; do
+    case $what in
+      ended) said="left running, ended" ;;
+      changed) said="left running, not ended: its number is another process's now" ;;
+      *) said="running, not ended, not this job's" ;;
+    esac
+    printf '%s\t%s\t%s\t%s: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$said" "$pid" "$cwd" "$command" >> "$log"
+    echo "guard: $said: pid $pid in $cwd: $command" >&2
   done
-  printf '%s\n' "$ended" | wc -l | tr -d ' '
+  # What the job left counts, ended or not; what wasn't its doesn't.
+  printf '%s\n' "$ended" | grep -c -v '^unowned' | tr -d ' '
 }
 
 peak=0
@@ -369,6 +380,7 @@ set -m # the child gets its own process group, so ^C reaches the guard first
 CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
   nice -n 10 taskpolicy -c utility "$@" < /dev/null &
 child=$!
+job_group=$child
 set +m
 
 killed=""
@@ -437,7 +449,7 @@ if [ "$left" = failed ]; then
     code=70
   fi
 elif [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
-  echo "guard: the job passed but left $left program(s) built here running, ended now and listed in $log: a test that leaves one running is a bug" >&2
+  echo "guard: the job passed but left $left program(s) built here running, listed in $log: a test that leaves one running is a bug" >&2
   code=70
 fi
 exit "$code"

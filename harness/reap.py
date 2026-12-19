@@ -1,17 +1,27 @@
 """Ends what a guarded job left running (guard.sh).
 
-    python3 -I harness/reap.py TOP START GRACE
+    python3 -I harness/reap.py TOP START GRACE [GROUP [OWN]]
 
 What counts: a process of this user, started at or after START (seconds since 1970), whose
 program is one built in the worktree at TOP (under target/ or desktop/target/), run from there
 or through a link elsewhere, as tests link it into their own folders. A test's server outlived
 its folder that way for hours, twenty-five at once, each looking at git in a folder that wasn't
-there. Each is given GRACE seconds to end by itself, as a server whose folder was removed does,
-then asked to end and made to. Prints one line for each it ended: pid, folder it ran in, and
-its command.
+there.
 
-macOS keeps other processes' environments to themselves, so a mark set in the job's
-environment can't be read back: the program it runs is what says whose it is.
+Only what is the job's is ended: a process in the job's process group GROUP, or one whose
+command or folder is in OWN, the folder the run made for itself (harness/x's), as a host
+started apart from the job is, in a session or a launchd job of its own. One built here that
+neither ties to the job, as a program a person started by hand from the worktree, or a peer
+job's, is said and left alone. macOS keeps other processes' environments to themselves, so a
+mark set in the job's environment can't be read back.
+
+Each is given GRACE seconds to end by itself, as a server whose folder was removed does, then
+asked to end and made to, with what runs under it. A process is signalled only while it's still
+the one found, by its start time and command: a number given to another since is left alone.
+
+Prints a line for each: `ended`, `changed` (its number is another process's now: not
+signalled) or `unowned` (not the job's: not signalled), then its pid, the folder it ran in and
+its command.
 """
 import json
 import os
@@ -38,22 +48,55 @@ class Unlisted(Exception):
     """`ps` couldn't list processes: what's running is unknown, not nothing."""
 
 
+# How long ps or lsof may take: a sweep that waits on one forever never ends what it found.
+ASKING = 30
+C = {**os.environ, "LC_ALL": "C"}
+
+
 def listing(*columns):
     """Every process, with `columns`, as `ps` lists them; Unlisted if it couldn't."""
-    ran = subprocess.run(["ps", "-A", "-o", ",".join(columns)], capture_output=True, text=True)
+    try:
+        ran = subprocess.run(["ps", "-A", "-ww", "-o", ",".join(columns)], capture_output=True,
+                             text=True, errors="replace", env=C, timeout=ASKING)
+    except subprocess.TimeoutExpired:
+        raise Unlisted(f"ps didn't answer in {ASKING} s") from None
     if ran.returncode != 0:
         raise Unlisted(f"ps exited {ran.returncode}: {ran.stderr.strip()}")
     return ran.stdout
 
 
 def lsof(pid, kind):
-    """The path `lsof` gives for pid's `txt` (its program) or `cwd`."""
-    out = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", kind, "-Fn"],
-                         capture_output=True, text=True).stdout
+    """The path `lsof` gives for pid's `txt` (its program) or `cwd`, or "" if it gave none."""
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", kind, "-Fn"],
+                             capture_output=True, text=True, errors="replace",
+                             timeout=ASKING).stdout
+    except subprocess.TimeoutExpired:
+        return ""
     for line in out.splitlines():
         if line.startswith("n"):
             return line[1:]
     return ""
+
+
+UNKNOWN = ("?", "?")
+
+
+def identity(pid):
+    """What says pid is the process found and not another given its number since: when it
+    started, to the second, and its command. None once it's gone; UNKNOWN if ps didn't say."""
+    try:
+        ran = subprocess.run(["ps", "-ww", "-o", "lstart=,command=", "-p", str(pid)],
+                             capture_output=True, text=True, errors="replace", env=C,
+                             timeout=ASKING)
+    except subprocess.TimeoutExpired:
+        return UNKNOWN
+    fields = ran.stdout.strip().split(None, 5)
+    if ran.returncode != 0 or not fields:
+        return None
+    if len(fields) < 5:
+        return UNKNOWN
+    return (" ".join(fields[:5]), fields[5].rstrip() if len(fields) > 5 else "")
 
 
 def built_here(program, pid, places):
@@ -67,35 +110,59 @@ def built_here(program, pid, places):
     return any(path.startswith(p) for p in places)
 
 
-def leftovers(top, start, spare):
+def owned_places(own):
+    """The run's own folder as a command or folder may name it: as given and resolved (/tmp is
+    /private/tmp on macOS). None given, or one that isn't a folder, owns nothing."""
+    if not own or not os.path.isdir(own) or os.path.realpath(own) == "/":
+        return []
+    return sorted({os.path.join(own.rstrip(os.sep), ""),
+                   os.path.join(os.path.realpath(own), "")})
+
+
+def leftovers(top, start, spare, group=None, own=""):
+    """What the job left: {pid: identity} of those that are the job's, and (pid, folder,
+    command) of those built here and started during it that nothing ties to it."""
     places = [os.path.join(os.path.realpath(top), t) + os.sep
               for t in ("target", os.path.join("desktop", "target"))]
+    ours = owned_places(own)
     now = time.time()
-    out = listing("pid=", "uid=", "etime=", "comm=")
-    found = []
+    out = listing("pid=", "pgid=", "uid=", "etime=", "comm=")
+    found, unowned = {}, []
     for line in out.splitlines():
-        fields = line.split(None, 3)
-        if len(fields) < 4:
+        fields = line.split(None, 4)
+        if len(fields) < 5:
             continue
-        pid, uid, etime, program = int(fields[0]), int(fields[1]), fields[2], fields[3]
+        pid, pgid, uid, etime, program = (int(fields[0]), int(fields[1]), int(fields[2]),
+                                          fields[3], fields[4])
         if uid != os.getuid() or pid in spare:
             continue
         # Started before the job: not the job's.
         if now - seconds(etime) < start - 1:
             continue
-        if built_here(program, pid, places):
-            found.append(pid)
-    return found
+        if not built_here(program, pid, places):
+            continue
+        found_as = identity(pid)
+        if found_as is None or found_as == UNKNOWN:
+            continue
+        command = found_as[1]
+        cwd = lsof(pid, "cwd")
+        if (group is not None and pgid == group) \
+                or any(p in command or (cwd + os.sep).startswith(p) for p in ours):
+            found[pid] = found_as
+        else:
+            unowned.append((pid, cwd or "?", command or "?"))
+    return found, unowned
 
 
 def descendants(pid):
-    """pid's children, theirs and on, with their commands."""
-    out = listing("pid=", "ppid=", "command=")
+    """pid's children, theirs and on, each as (pid, identity)."""
+    out = listing("pid=", "ppid=", "lstart=", "command=")
     children = {}
     for line in out.splitlines():
-        fields = line.split(None, 2)
-        if len(fields) == 3:
-            children.setdefault(int(fields[1]), []).append((int(fields[0]), fields[2]))
+        fields = line.split(None, 7)
+        if len(fields) >= 7:
+            children.setdefault(int(fields[1]), []).append(
+                (int(fields[0]), (" ".join(fields[2:7]), fields[7].rstrip() if len(fields) > 7 else "")))
     found, queue = [], [pid]
     while queue:
         for child in children.get(queue.pop(), []):
@@ -107,10 +174,31 @@ def descendants(pid):
 MOST = 512
 
 
-def marker(path):
-    """The first line of a `.test` file, if it's a regular file: opened without blocking or
+# The most of a job description read: one longer is left unread.
+MOST_JOB = 64 * 1024
+
+
+def bounded(path, most):
+    """A regular file's bytes, at most `most` of them, or None: opened without blocking or
     following a link, so a pipe or a device there can't hold the sweep up, and read only so
-    far, so nothing there can fill the log."""
+    far, so nothing there can fill memory or the log. A file longer than that is None too."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data, more = os.read(fd, most), os.read(fd, 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data if not more else None
+
+
+def marker(path):
+    """The first line of a `.test` file, if it's a regular file, read no further than MOST."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -152,11 +240,12 @@ def held(command):
         return ""
     socket = words[words.index("session-host") + 1]
     said = []
+    # Read as the name is, without waiting and only so far (Codex's batch 7 review, 3).
+    data = bounded(os.path.splitext(socket)[0] + ".json", MOST_JOB)
     try:
-        with open(os.path.splitext(socket)[0] + ".json", "rb") as f:
-            job = json.load(f)
+        job = json.loads(data) if data is not None else None
         said.append(f"holding: {' '.join(job.get('argv', []))} in {job.get('folder', '?')}")
-    except (OSError, ValueError, AttributeError):
+    except (ValueError, AttributeError, TypeError):
         pass
     # The folder alone didn't say which of Desktop's tests left two hosts running
     # (18 December 2026).
@@ -166,28 +255,56 @@ def held(command):
     return ", ".join(said)
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+def end(tree, kill=os.kill, identity=identity, wait=2):
+    """Asks each of `tree`, (pid, identity) pairs, to end, then makes those that haven't,
+    signalling a number only while it's still the process found: rechecked before TERM and
+    again before KILL. Returns the pids that were another process's when they'd have been
+    signalled (or couldn't be told apart), which weren't."""
+    changed = set()
+
+    def still(pid, found_as):
+        now = identity(pid)
+        if now is not None and now != found_as:
+            changed.add(pid)
+        return now == found_as
+
+    asked = []
+    for pid, found_as in tree:
+        if still(pid, found_as):
+            try:
+                kill(pid, signal.SIGTERM)
+                asked.append((pid, found_as))
+            except ProcessLookupError:
+                pass
+    until = time.time() + wait
+    running = asked
+    while running and time.time() < until:
+        time.sleep(0.1)
+        running = [(p, f) for p, f in running if identity(p) == f]
+    for pid, found_as in running:
+        if still(pid, found_as):
+            try:
+                kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    return changed
 
 
 def main():
     top, start, grace = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+    group = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+    own = sys.argv[5] if len(sys.argv) > 5 else ""
     spare = {os.getpid(), os.getppid()}
-    left = leftovers(top, start, spare)
+    left, unowned = leftovers(top, start, spare, group, own)
     until = time.time() + grace
     while left and time.time() < until:
         time.sleep(0.25)
-        left = [p for p in left if alive(p)]
+        left = {p: f for p, f in left.items() if identity(p) == f}
     ended, tree = [], []
-    for pid in left:
-        command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)],
-                                 capture_output=True, text=True).stdout.strip()
+    for pid, found_as in left.items():
+        command = found_as[1]
+        # What runs under it is the job's too, as it started it, and goes with it: an agent
+        # under a host would outlive the host.
         under = descendants(pid)
         said = command or "?"
         try:
@@ -197,26 +314,15 @@ def main():
         if running:
             said += f" ({running})"
         if under:
-            said += " (running: " + "; ".join(c for _, c in under) + ")"
+            said += " (running: " + "; ".join(f[1] for _, f in under) + ")"
         ended.append((pid, lsof(pid, "cwd") or "?", said))
-        # What runs under it goes with it: an agent under a host would outlive the host.
-        tree += [pid] + [p for p, _ in under]
-    for pid in tree:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    until = time.time() + 2
-    while any(alive(p) for p in tree) and time.time() < until:
-        time.sleep(0.1)
-    for pid in tree:
-        if alive(pid):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        tree += [(pid, found_as)] + under
+    changed = end(tree)
     for pid, cwd, command in ended:
-        print(f"{pid}\t{one_line(cwd)}\t{one_line(command)}")
+        what = "changed" if pid in changed else "ended"
+        print(f"{what}\t{pid}\t{one_line(cwd)}\t{one_line(command)}")
+    for pid, cwd, command in unowned:
+        print(f"unowned\t{pid}\t{one_line(cwd)}\t{one_line(command)}")
 
 
 def one_line(text):

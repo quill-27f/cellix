@@ -59,6 +59,9 @@ own_cache() {
   # Agent and browser sockets live in $TMPDIR/cellix-<uid>. A run's go under its own folder and
   # leave with it, not among the person's own (eighty stale ones had built up there).
   export TMPDIR=$cache
+  # The guard ends only what is a job's: what names this folder is this run's, as a host
+  # started apart from its test is (harness/reap.py).
+  export CELLIX_GUARD_OWN=$cache
   trap 'pkill -f "session-host $cache/" 2>/dev/null; rm -rf "$cache"' EXIT
 }
 

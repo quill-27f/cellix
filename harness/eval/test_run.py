@@ -142,6 +142,62 @@ class Rescore(unittest.TestCase):
             self.assertEqual(table, ["2", "3"], out.getvalue())
             self.assertIn("before-notes-2.json", err.getvalue())
 
+    def test_a_malformed_record_stops_no_reader_and_its_cost_is_unknown(self):
+        # A JSON array beside a good record, a file cut short (one set aside too) and a cost
+        # that isn't an amount: rescoring, the summary and the budget each report them the
+        # same way and carry on, and the budget takes what they spent as unknown, so no run
+        # starts (Codex's review of batch 6, 15).
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as scratch:
+            folder = os.path.join(here, "results")
+            os.makedirs(os.path.join(folder, "superseded"))
+            os.makedirs(os.path.join(scratch, "after-notes-2"))
+            good = {"condition": "after", "task": "notes", "repeat": 2, "model": "sonnet",
+                    "turns": [], "cellix_calls": [], "hidden_pass": None, "visible_pass": None,
+                    "reported_problem": None, "cost_usd": 0.1, "wall_seconds": 1,
+                    "sessions": ["lead"], "tokens": {"output": 1, "cache_read": 1}}
+            files = {"after-notes-2.json": json.dumps(good),
+                     "after-notes-1.json": "[1, 2]",
+                     "before-notes-1.json": '{"condition": "bef',
+                     "after-notes-3.json": json.dumps({**good, "repeat": 3, "cost_usd": "free"}),
+                     "superseded/after-notes-9.json": '{"cost_usd": 4'}
+            for name, text in files.items():
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write(text)
+            scored = []
+
+            def score(path, task, spec, turns):
+                scored.append(path)
+                return {"hidden_pass": True}
+
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.multiple(run, HERE=here, MODEL="sonnet", score=score), \
+                    mock.patch.dict(os.environ, {"EVAL_SCRATCH": scratch}), \
+                    mock.patch.object(sys, "argv", ["run.py", "--rescore"]), \
+                    redirect_stdout(out), mock.patch.object(sys, "stderr", err):
+                run.main()
+            self.assertEqual(scored, [os.path.join(scratch, "after-notes-2"),
+                                      os.path.join(scratch, "after-notes-3")])
+            said = err.getvalue()
+            self.assertIn("after-notes-1.json: not rescored, not a record, a JSON list", said)
+            self.assertIn("before-notes-1.json: not rescored, not JSON", said)
+            self.assertIn("after-notes-1.json: left out, not a record, a JSON list", said)
+            self.assertIn("after-notes-3.json: left out, missing or bad", said)
+            self.assertIn("superseded/after-notes-9.json: left out, not JSON", said)
+            self.assertIn("after-notes-3.json: not counted, its cost_usd is 'free'", said)
+            table = [line.split()[2] for line in out.getvalue().splitlines()
+                     if line.startswith(("after", "before"))]
+            self.assertEqual(table, ["2"], out.getvalue())
+            self.assertIn("spent at least $0.10, and an unknown amount in 4 unreadable record(s)",
+                          out.getvalue())
+            # What's been spent is unknown: no run starts.
+            made = []
+            with mock.patch.multiple(run, HERE=here, MODEL="sonnet",
+                                     make=lambda *a: made.append(a)), \
+                    self.assertRaises(SystemExit) as stopped:
+                run.one("after", "notes", 4)
+            self.assertIn("what's been spent is unknown", str(stopped.exception))
+            self.assertEqual(made, [])
+
     def test_a_run_is_made_where_it_is_rescored(self):
         with mock.patch.dict(os.environ, {"EVAL_SCRATCH": "/scratch"}):
             for model, named in (("opus", "before-export-2-opus"), ("sonnet", "before-export-2")):
