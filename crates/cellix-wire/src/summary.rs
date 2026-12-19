@@ -70,6 +70,18 @@ pub enum InboxKind {
     Unknown,
 }
 
+impl InboxKind {
+    /// The kind as a peer at `minor` reads it: a question is a request for leave below 1.21,
+    /// where it would be dropped as unknown. Both ends send through it, the server's Summary
+    /// and a window's shared inbox in Chrome alike.
+    pub fn for_minor(self, minor: u16) -> Self {
+        match self {
+            Self::Question if minor < 21 => Self::Permission,
+            kind => kind,
+        }
+    }
+}
+
 /// Where a press on a waiting item goes, in its workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InboxTarget {

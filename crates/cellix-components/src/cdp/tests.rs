@@ -12,6 +12,8 @@ struct Tab {
     clips: Vec<Value>,
     media: Emulated,
     sessions: u32,
+    /// A method the browser refuses.
+    refuse: Option<&'static str>,
     calls: Vec<(String, Value)>,
     shots: Vec<Value>,
 }
@@ -42,6 +44,7 @@ impl Transport for Tab {
                 self.events.push(params);
                 json!({})
             }
+            m if self.refuse == Some(m) => return Err(format!("{m} refused")),
             m if m.starts_with("Emulation.") || m.starts_with("Network.") => {
                 self.calls.push((m.into(), params));
                 json!({})
@@ -418,4 +421,77 @@ fn emulation_belongs_to_the_tab_and_returns_at_the_start_of_every_session() {
         !tab.calls.iter().any(|c| c.0.starts_with("Emulation.")),
         "a tab that was reset gets no overrides"
     );
+}
+
+#[test]
+fn an_emulation_the_browser_refuses_is_not_kept_for_later_actions() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    computer(tab, set(Emulation::ColorScheme { dark: true })).unwrap();
+    tab.refuse = Some("Emulation.setTimezoneOverride");
+    assert!(
+        computer(
+            tab,
+            set(Emulation::Timezone {
+                id: "Not/AZone".into()
+            })
+        )
+        .is_err()
+    );
+    tab.refuse = None;
+    tab.calls.clear();
+    computer(
+        tab,
+        Input::Capture {
+            capture: Capture::Full,
+        },
+    )
+    .unwrap();
+    let names: Vec<_> = tab.calls.iter().map(|c| c.0.as_str()).collect();
+    assert!(
+        !names.contains(&"Emulation.setTimezoneOverride"),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"Emulation.setEmulatedMedia"),
+        "the dark scheme stays"
+    );
+    // A reset that fails part way keeps what was set.
+    tab.refuse = Some("Emulation.setLocaleOverride");
+    assert!(computer(tab, set(Emulation::Reset)).is_err());
+    tab.refuse = None;
+    tab.calls.clear();
+    computer(
+        tab,
+        Input::Capture {
+            capture: Capture::Full,
+        },
+    )
+    .unwrap();
+    assert!(
+        tab.calls
+            .iter()
+            .any(|c| c.0 == "Emulation.setEmulatedMedia")
+    );
+}
+
+#[test]
+fn light_is_asked_for_apart_from_the_hosts_own_setting() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    let scheme = |tab: &Tab| {
+        tab.calls
+            .iter()
+            .rev()
+            .find(|c| c.0 == "Emulation.setEmulatedMedia")
+            .map(|c| c.1["features"].clone())
+    };
+    computer(tab, set(Emulation::ColorScheme { dark: false })).unwrap();
+    assert_eq!(
+        scheme(tab),
+        Some(json!([{"name":"prefers-color-scheme","value":"light"}]))
+    );
+    tab.calls.clear();
+    computer(tab, set(Emulation::Reset)).unwrap();
+    assert_eq!(scheme(tab), Some(json!([])));
 }
