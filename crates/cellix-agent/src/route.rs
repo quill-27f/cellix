@@ -416,8 +416,14 @@ pub fn serve(
     };
     loop {
         thread::sleep(Duration::from_millis(250));
-        // Another took the path, as a Cellix from before brokers does: it's theirs now.
-        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| crate::stamp(&m) == made);
+        // Another took the path, as a Cellix from before brokers does: it's theirs now. Or it's
+        // gone, and nobody reaches this broker by it. A look that fails any other way says
+        // neither, and is made again (Codex's noend review, 5).
+        let ours = match std::fs::symlink_metadata(&path) {
+            Ok(m) => crate::stamp(&m) == made,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => continue,
+        };
         if !ours {
             end(false);
             return Ok(());

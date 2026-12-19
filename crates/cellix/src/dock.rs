@@ -1416,6 +1416,20 @@ impl Session {
 
     /// Whether comments can go here.
     /// Whether it runs a task, whose output is kept so its errors can be read once it ends.
+    /// Whether its program runs: for an ACP agent's conversation, the agent or a command it had
+    /// Cellix run, which never say they ended the way a terminal's program does.
+    pub fn running(&self) -> bool {
+        match &self.acp {
+            Some(tab) => tab.acp.running(),
+            None => !self.exited,
+        }
+    }
+
+    /// Whether a host of its own holds its program, which runs on whatever this Cellix does.
+    pub fn held(&self) -> bool {
+        matches!(self.link, Link::Held(_))
+    }
+
     pub fn task(&self) -> bool {
         self.printed.is_some()
     }
@@ -3268,7 +3282,7 @@ impl Dock {
     }
 
     pub fn running(&self) -> bool {
-        self.sessions.iter().any(|s| !s.exited)
+        self.sessions.iter().any(Session::running)
     }
 
     /// The names of what would stop if the pane closed.

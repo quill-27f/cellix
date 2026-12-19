@@ -72,9 +72,15 @@ pub fn run_headless(
             // Back: should it go again, it's said again.
             said_before.clear();
         }
-        if STOPPED.load(Ordering::Relaxed) || route_done.load(Ordering::SeqCst) {
+        let stopped = STOPPED.load(Ordering::Relaxed);
+        // Its folder given up, it still serves the windows it has while what it runs itself
+        // runs: ending it would end them, and Cellix ends no session by itself.
+        let owns = core
+            .as_ref()
+            .is_some_and(|server| !server.app().sessions_ending_with_server().is_empty());
+        if stopped || (route_done.load(Ordering::SeqCst) && !owns) {
             if let Some(core) = &mut core {
-                let reason = if !STOPPED.load(Ordering::Relaxed) && core.clients() > 0 {
+                let reason = if !stopped && core.clients() > 0 {
                     ByeReason::Replaced
                 } else {
                     ByeReason::Shutdown

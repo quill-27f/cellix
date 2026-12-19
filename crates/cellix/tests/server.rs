@@ -1059,6 +1059,42 @@ fn a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions() {
     });
 }
 
+/// A look at the workspace's socket that fails says nothing about whether another took it: one
+/// error reading it (here, its folder shut for a moment) once counted as a replacement, and the
+/// server stepped down, ending what it ran itself (Codex's noend review, 5).
+#[test]
+fn a_failed_look_at_its_socket_leaves_the_server_running() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    // SAFETY: getuid has no preconditions.
+    let sockets = place
+        .tmp
+        .join(format!("cellix-{}", unsafe { libc::getuid() }));
+    let mode = |bits: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o000);
+    // Four of the broker's looks.
+    std::thread::sleep(Duration::from_millis(1000));
+    mode(0o700);
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(
+        alive(pid),
+        "the server ended on a failed look at its socket"
+    );
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let _ = again.detach();
+    let _ = client.detach();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let stopped = server(&place, &["stop", &folder.display().to_string(), "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the server running", || !alive(pid));
+}
+
 /// What `cellix agent ls` says agent `name` is doing.
 fn agent_state(place: &Place, name: &str) -> String {
     let out = place.cellix().args(["agent", "ls"]).output().unwrap();

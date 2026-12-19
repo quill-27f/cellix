@@ -4559,7 +4559,11 @@ Cellix never ends a session by itself (decided 2026-12-18, after four rounds of 
 each sign that a shell was idle wrong somewhere: a prompt's mark printed by anything, a
 `read`, a stopped job, a startup file, an `exec`). Once its folder is deleted or moved away, a
 server ends nothing it holds and exits only once it holds no session at all, the folder looked
-at again then. A host never exits while its program runs, whatever happens to its socket, and
+at again then. A session holds it while its program runs: for an ACP agent's tab, while the agent
+or a command it had Cellix run does, not while its conversation is merely open. A server whose
+socket another has taken (a different file there, or none; a look that fails otherwise says
+nothing) still serves the windows it has while an ACP agent or a terminal no host holds runs,
+since those end with it. A host never exits while its program runs, whatever happens to its socket, and
 holds an exclusive lock on its name (`<name>.lock`, taken before anything is made there, closed
 on exec so its program never holds it) for as long as it runs. It removes its files only while
 that lock file is still the one it holds, and its socket and notes only while the socket there
