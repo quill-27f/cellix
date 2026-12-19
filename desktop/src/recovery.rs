@@ -277,8 +277,10 @@ pub(crate) mod test_cache {
     use std::cell::RefCell;
     use std::path::PathBuf;
 
+    use std::time::{Duration, Instant};
+
     thread_local! {
-        static OWN: RefCell<Option<tempfile::TempDir>> = const { RefCell::new(None) };
+        static OWN: RefCell<Option<Own>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn own() -> Option<PathBuf> {
@@ -288,7 +290,7 @@ pub(crate) mod test_cache {
         OWN.with(|own| {
             let mut own = own.borrow_mut();
             if own.is_none() {
-                *own = tempfile::Builder::new().prefix(".cache").tempdir().ok();
+                *own = Own::new();
                 if let (Some(dir), Some(test)) = (own.as_ref(), std::thread::current().name()) {
                     let mut beside = dir.path().as_os_str().to_owned();
                     beside.push(".test");
@@ -297,6 +299,38 @@ pub(crate) mod test_cache {
             }
             own.as_ref().map(|dir| dir.path().to_owned())
         })
+    }
+
+    /// A test's cache, removed when it ends until it's gone. What the test started may still
+    /// be writing in it as it goes (the server's state, mise in the shell), and one removal
+    /// stops at the first folder written to meanwhile, leaving the rest: `TempDir` drops that
+    /// error, so the folder outlived its test.
+    pub(crate) struct Own(tempfile::TempDir);
+
+    impl Own {
+        pub(crate) fn new() -> Option<Own> {
+            tempfile::Builder::new()
+                .prefix(".cache")
+                .tempdir()
+                .ok()
+                .map(Own)
+        }
+
+        pub(crate) fn path(&self) -> &std::path::Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Err(e) = std::fs::remove_dir_all(self.0.path()) {
+                if e.kind() == std::io::ErrorKind::NotFound || Instant::now() > deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 
@@ -2366,5 +2400,43 @@ mod tests {
             matches!(shell.disconnect(), Some(Action::Cancel { generation }) if generation == id)
         );
         assert!(!shell.input_enabled());
+    }
+
+    #[test]
+    fn a_test_cache_goes_though_what_the_test_started_still_writes_in_it() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let own = test_cache::Own::new().unwrap();
+        let root = own.path().to_owned();
+        let state = root.join("cellix").join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(root.join("made-by-this-test"), "").unwrap();
+        // As the server writes its state while it ends: into the folder while it's there.
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (stop, state) = (stop.clone(), state.clone());
+            std::thread::spawn(move || {
+                let mut n = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::fs::write(state.join(n.to_string()), "x");
+                    n += 1;
+                }
+            })
+        };
+        while std::fs::read_dir(&state).unwrap().count() < 1000 {
+            std::thread::yield_now();
+        }
+        // It ends 200 ms into the test's own ending.
+        let ends = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                stop.store(true, Ordering::Relaxed);
+            })
+        };
+        drop(own);
+        ends.join().unwrap();
+        writer.join().unwrap();
+        assert!(!root.exists(), "{} outlived its test", root.display());
     }
 }

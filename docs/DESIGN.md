@@ -3031,12 +3031,14 @@ In tests only: a host started under a test keeps the test's name beside its sock
 (`CELLIX_TEST_NAME`, which Desktop's tests set to the running test's name on what they start), so
 one a test leaves running is named in the guard's log (`harness/reap.py`); it changes nothing
 else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
-test's own, beside its project and gone when the test's thread ends, unless the test chose a
+test's own, beside its project and gone when the test's thread ends (removed until it's gone,
+as what the test started may still be writing in it), unless the test chose a
 cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
 where in the test's own its socket's folder goes with the test and it ends, as any host does.
 That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
-that ran on all the same is still named once the folder has gone; the reaper looks for a `.test`
-beside the socket, then beside each folder above it. People's Cellix keeps their own cache, and
+that ran on all the same is still named once the folder has gone; the reaper reads only the
+`.test` beside the socket and the one beside the test's cache folder, each only if it's a plain
+file, and no more than its first line of 512 bytes. People's Cellix keeps their own cache, and
 nothing reads the name.
 
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
