@@ -14534,5 +14534,47 @@
     "title": "With pictures, a program in the pane beside the file stands at least 16 px clear of its sheet's line, as one in the agents layout does of its border, with the pane on either side; on cells it keeps the one column it had",
     "test": "a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line",
     "passes": true
+  },
+  {
+    "id": "state-wait-bound-to-file",
+    "milestone": 17,
+    "title": "Typing and a Save waiting for a file's lines are for that file: closed or gone from its pane before they come, what waited is dropped and said, never put into the file in front after it",
+    "test": "input_waiting_for_a_file_that_closes_is_dropped_and_said",
+    "passes": true
+  },
+  {
+    "id": "state-select-all-revision",
+    "milestone": 17,
+    "title": "Select All in a state window covers the text it highlighted: typing over it after another writer's edit takes only that text, and a window restored on a new server doesn't carry it",
+    "test": "select_all_covers_only_the_text_it_highlighted",
+    "passes": true
+  },
+  {
+    "id": "state-unknown-file-waits",
+    "milestone": 17,
+    "title": "A state window doesn't edit a file whose head hasn't come as an empty one: typing and Select All wait for its head and lines",
+    "test": "a_file_not_yet_known_is_not_edited_as_an_empty_one",
+    "passes": true
+  },
+  {
+    "id": "state-selection-ends-watched",
+    "milestone": 17,
+    "title": "A state window asks for both ends of the selection, and keeps them inside a file another writer shortened, so typing over a selection whose far end was let go goes in once it comes",
+    "test": "a_selections_far_end_is_asked_for_and_kept_inside_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-line-refused-window",
+    "milestone": 17,
+    "title": "A state window told a line is too long to send drops what waited for it and says why, and typing there again is refused again rather than left waiting",
+    "test": "a_line_refused_drops_what_waited_and_says_why",
+    "passes": true
+  },
+  {
+    "id": "state-line-too-long-refused",
+    "milestone": 17,
+    "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
+    "test": "a_line_too_long_for_a_batch_is_refused_and_said",
+    "passes": true
   }
 ]

@@ -21,9 +21,10 @@ pub struct DocView {
     pub top: u32,
     pub caret: Place,
     pub anchor: Option<Place>,
-    /// The whole document is selected, as Select All leaves it: its bytes are 0 to its end
-    /// whether or not its last line is held.
-    pub whole: bool,
+    /// The whole document is selected, as Select All leaves it at this revision: its bytes
+    /// are 0 to its end whether or not its last line is held. Once the document has moved
+    /// on, the selection is what it highlights, so typing over it takes no one else's text.
+    pub whole: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -100,7 +101,7 @@ impl Pane {
         (wanted, comfortable)
     }
 
-    /// Keeps the scroll and caret inside the document.
+    /// Keeps the scroll, caret and selection inside the document.
     pub fn clamp(&mut self, doc: &Doc) {
         let rows = self.rows();
         let Some(view) = self.view_mut() else {
@@ -113,6 +114,12 @@ impl Pane {
         view.caret.0 = view.caret.0.min(last);
         if let Some(text) = doc.line(view.caret.0) {
             view.caret.1 = view.caret.1.min(text.chars().count());
+        }
+        if let Some(anchor) = &mut view.anchor {
+            anchor.0 = anchor.0.min(last);
+            if let Some(text) = doc.line(anchor.0) {
+                anchor.1 = anchor.1.min(text.chars().count());
+            }
         }
     }
 
@@ -234,7 +241,7 @@ impl Pane {
         let anchor = view.anchor.unwrap_or(view.caret);
         view.anchor = extend.then_some(anchor);
         view.caret = (line, column);
-        view.whole = false;
+        view.whole = None;
         if line < view.top {
             view.top = line;
         } else if line >= view.top + rows {
@@ -249,7 +256,7 @@ impl Pane {
         if let Some(view) = self.view_mut() {
             view.anchor = Some((0, 0));
             view.caret = (last, end);
-            view.whole = true;
+            view.whole = Some(doc.head.revision);
         }
     }
 
@@ -259,7 +266,7 @@ impl Pane {
             let anchor = view.anchor.unwrap_or(view.caret);
             view.caret = at;
             view.anchor = extend.then_some(anchor);
-            view.whole = false;
+            view.whole = None;
         }
     }
 
@@ -270,10 +277,14 @@ impl Pane {
         Some((anchor.min(view.caret), anchor.max(view.caret)))
     }
 
-    /// The selection's bytes in `doc`, or the caret's.
+    /// The selection's bytes in `doc`, or the caret's; none while the document isn't known,
+    /// its stand-in head being no file's.
     pub fn range(&self, doc: &Doc) -> Option<(u64, u64)> {
+        if !doc.known {
+            return None;
+        }
         let view = self.view();
-        if view.whole {
+        if view.whole == Some(doc.head.revision) {
             return Some((0, doc.head.bytes));
         }
         let caret = doc.byte_at(view.caret.0, view.caret.1)?;
@@ -302,7 +313,7 @@ impl Pane {
         if let Some(view) = self.view_mut() {
             view.caret = at;
             view.anchor = None;
-            view.whole = false;
+            view.whole = None;
             if at.0 >= view.top + rows {
                 view.top = at.0 + 1 - rows;
             }

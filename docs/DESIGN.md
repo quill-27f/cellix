@@ -5446,7 +5446,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - A state window's batches carry at most `BATCH_TEXT_MOST` (8 MiB) of lines; what a watch asks
   for past that goes in the batches after, as the client applies them, and a new watch keeps
   only what's still owed inside its lines. A copy asks for its selection's lines and lets go
-  of them once copied or given up.
+  of them once copied or given up. A single line longer than a batch carries isn't sent: the
+  window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
+  waited for it; typing there again asks again and is refused again.
+- A state window's input that waits for lines waits for them in one pane's document: if that
+  document closes or leaves the pane first, what waited is dropped and said, never put into
+  the document in front after it. The wait is for both ends of the selection, which are
+  watched and kept inside the document. A document whose head hasn't come isn't edited or
+  selected as an empty one; Select All is of the revision it was made at, and once the
+  document moves on the selection is what it highlights.
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
