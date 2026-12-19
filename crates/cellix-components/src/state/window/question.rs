@@ -56,7 +56,13 @@ fn shown<'a>(
         selected,
         under: 0,
         raised_words: false,
+        safe: safe(question),
     }
+}
+
+/// The question's safe answer: its Cancel, which is also Esc's.
+fn safe(question: &Question) -> Option<usize> {
+    (question.buttons.iter()).position(|b| b.label == "Cancel" && !b.destructive)
 }
 
 impl Asking {
@@ -94,36 +100,48 @@ impl Asking {
 
     /// The question and the answer a key gives, as a frame window's dialog takes keys: Enter
     /// the picked button, the arrows and Tab move the pick, y and n the first and second, a
-    /// letter the first whose label starts with it, and Esc Cancel.
-    pub fn key(&mut self, replica: &Replica, key: Key) -> Option<(ObjectId, usize)> {
+    /// letter the first whose label starts with it, and Esc Cancel. Only buttons the dialog
+    /// shows on `screen` answer: in a window too narrow for all of them, the others can't
+    /// be picked.
+    pub fn key(
+        &mut self,
+        measure: &dyn Measure,
+        replica: &Replica,
+        screen: Rect,
+        key: Key,
+    ) -> Option<(ObjectId, usize)> {
         let question = asked(replica)?;
         self.follow(question);
-        let labels: Vec<&str> = question.buttons.iter().map(|b| b.label.as_str()).collect();
-        let count = labels.len();
-        if count == 0 {
-            return None;
-        }
+        let (lines, buttons) = parts(measure, screen, question);
+        let dialog = shown(question, &lines, &buttons, self.selected);
+        let on = dialog::shown(measure, screen, &dialog);
+        let pick = dialog::picked(&on, &dialog);
+        let at = |i: usize| on.iter().position(|s| *s == i);
+        let count = on.len();
         let picked = match key {
             // A state window's answers are the question's buttons: Esc is its Cancel.
-            Key::Esc => labels.iter().position(|l| *l == "Cancel"),
-            Key::Enter => Some(self.selected),
-            Key::Right | Key::Down | Key::Tab => {
-                self.selected = (self.selected + 1) % count;
+            Key::Esc => safe(question),
+            Key::Enter => pick,
+            Key::Right | Key::Down | Key::Tab if count > 0 => {
+                self.selected = on[at(self.selected).map_or(0, |a| (a + 1) % count)];
                 None
             }
-            Key::Left | Key::Up | Key::BackTab => {
-                self.selected = (self.selected + count - 1) % count;
+            Key::Left | Key::Up | Key::BackTab if count > 0 => {
+                let back = at(self.selected).map_or(count - 1, |a| (a + count - 1) % count);
+                self.selected = on[back];
                 None
             }
             Key::Char('y' | 'Y') => Some(0),
             Key::Char('n' | 'N') => Some(1),
             Key::Char(c) => {
                 let letter = c.to_ascii_lowercase();
-                (labels.iter()).position(|l| l.to_lowercase().starts_with(letter))
+                let starts =
+                    |i: &usize| (question.buttons[*i].label.to_lowercase()).starts_with(letter);
+                on.iter().copied().find(starts)
             }
             _ => None,
         };
-        picked.filter(|i| *i < count).map(|i| (question.id, i))
+        picked.filter(|i| on.contains(i)).map(|i| (question.id, i))
     }
 
     /// The question and the answer a press at `at` gives: its button there, if any.

@@ -921,6 +921,27 @@ impl Choice {
             Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
         )
     }
+
+    /// Whether it loses nothing and allows nothing, as Cancel, Keep control and OK do, and
+    /// Don't allow where a site asks: what Esc answers, and the button a dialog too narrow
+    /// for all of them keeps.
+    fn is_safe(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(
+            self,
+            Choice::Browser(browser_actions::terminal::Decision::Deny)
+        ) {
+            return true;
+        }
+        matches!(self, Choice::Cancel)
+    }
+}
+
+impl Confirm {
+    /// Its safe answer's index (`Choice::is_safe`), where it has one.
+    fn safe(&self) -> Option<usize> {
+        self.buttons.iter().position(|(_, choice)| choice.is_safe())
+    }
 }
 
 /// The engines behind a keymap. `vim` runs the real Neovim when it's installed, since the
@@ -9868,20 +9889,33 @@ impl App {
     }
 
     fn confirm_key(&mut self, mut confirm: Confirm, key: KeyEvent) {
-        let count = confirm.buttons.len();
+        // Keys answer only with the buttons drawn: in a window too narrow for all of them,
+        // the ones left out can't be picked, by an arrow, a letter or Enter.
+        let (shown, pick) = {
+            let lines = self.confirm_lines(&confirm, CONFIRM_WIDTH.min(self.view.size.0));
+            let buttons = Self::confirm_answers(&confirm);
+            let dialog = Self::confirm_dialog(&confirm, &lines, &buttons);
+            let shown = dialog::shown(&*self.view.measure, self.screen(), &dialog);
+            let pick = dialog::picked(&shown, &dialog);
+            (shown, pick)
+        };
+        let at = |i: usize| shown.iter().position(|s| *s == i);
+        let count = shown.len();
         let picked = match key.key {
             Key::Esc => {
                 self.raised = None;
                 self.choose(Choice::Cancel);
                 return;
             }
-            Key::Enter => Some(confirm.selected),
-            Key::Right | Key::Down | Key::Tab => {
-                confirm.selected = (confirm.selected + 1) % count;
+            Key::Enter => pick,
+            Key::Right | Key::Down | Key::Tab if count > 0 => {
+                let next = at(confirm.selected).map_or(0, |a| (a + 1) % count);
+                confirm.selected = shown[next];
                 None
             }
-            Key::Left | Key::Up | Key::BackTab => {
-                confirm.selected = (confirm.selected + count - 1) % count;
+            Key::Left | Key::Up | Key::BackTab if count > 0 => {
+                let next = at(confirm.selected).map_or(count - 1, |a| (a + count - 1) % count);
+                confirm.selected = shown[next];
                 None
             }
             Key::Char('y' | 'Y') => Some(0),
@@ -9889,11 +9923,11 @@ impl App {
             Key::Char(c) => {
                 let letter = c.to_ascii_lowercase();
                 let starts = |label: &str| label.to_lowercase().starts_with(letter);
-                confirm.buttons.iter().position(|(label, _)| starts(label))
+                (shown.iter().copied()).find(|i| starts(confirm.buttons[*i].0))
             }
             _ => None,
         };
-        let picked = picked.filter(|i| *i < count && self.may_answer_here());
+        let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
@@ -9956,6 +9990,7 @@ impl App {
             // The quit row has tails in Keep Running and Stop and Quit.
             raised_words: (confirm.buttons.iter())
                 .any(|(_, choice)| matches!(choice, Choice::Stop)),
+            safe: confirm.safe(),
         }
     }
 

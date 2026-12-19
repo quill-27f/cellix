@@ -5469,6 +5469,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one question never answers another asked in its place. Esc answers with the button labelled
   Cancel, since a state window has only the question's buttons to send.
   `state_question_tests` checks both routes side by side.
+  A press answers with the button drawn under it and nothing else. Where a row can't hold
+  all its buttons, the leftmost that aren't the safe answer (Cancel, Keep control, OK, or
+  Don't allow where a site asks) go until it can, so none ever overlap. Keys pick only among
+  the buttons shown, and Enter on a pick left out answers with the safe one. With no safe
+  answer known, a row too narrow shows no button at all.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop next, and the tests' state client.
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;

@@ -715,10 +715,10 @@ impl Window {
     ) -> Vec<Out> {
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
         let answer = match input {
-            Input::Key { key, .. } => self.asking.key(replica, *key),
+            Input::Key { key, .. } => self.asking.key(measure, replica, screen, *key),
             // A letter typed is a key to the question.
             Input::Text(text) => match text.chars().collect::<Vec<_>>()[..] {
-                [c] => self.asking.key(replica, Key::Char(c)),
+                [c] => self.asking.key(measure, replica, screen, Key::Char(c)),
                 _ => None,
             },
             Input::Mouse { kind, x, y, .. } => match kind {

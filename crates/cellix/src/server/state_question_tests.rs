@@ -99,11 +99,16 @@ struct Both {
 
 impl Both {
     fn new() -> Self {
+        Self::sized((100, 30))
+    }
+
+    /// Both windows `size` cells.
+    fn sized(size: (u16, u16)) -> Self {
         let (frame_dir, mut frame_core) = workspace();
         let (state_dir, mut state_core) = workspace();
-        let mut frame = FrameClient::attach(&mut frame_core, (100, 30));
+        let mut frame = FrameClient::attach(&mut frame_core, size);
         frame.settle(&mut frame_core);
-        let mut state = StateClient::attach(&mut state_core, (100, 30));
+        let mut state = StateClient::attach(&mut state_core, size);
         settle(&mut state_core, &mut [&mut state]);
         Self {
             _frame_dir: frame_dir,
@@ -235,5 +240,58 @@ fn the_question_is_the_same_on_frames_and_on_state() {
         let root = core.app().workspace.root().to_path_buf();
         let kept = std::fs::read_to_string(root.join("notes.txt")).unwrap();
         assert_eq!(kept, "one\n", "not saved");
+    }
+}
+
+/// At 20 columns the Save question's three buttons don't fit its row: each window shows the
+/// same dialog with Cancel alone, kept as the safe answer, so a press on its C cancels and
+/// n, which would be the Don't Save left out, answers nothing. Before, the buttons were laid
+/// over each other from column 0 and a press on the C drawn there landed on Don't Save,
+/// which threw the edit away (Codex's batch 8 review, 2).
+#[test]
+fn at_twenty_columns_a_press_lands_on_the_button_drawn_there() {
+    let mut both = Both::sized((20, 30));
+    both.ask();
+    both.same("asking at 20 columns");
+    let dirty = |core: &Core| {
+        let shell = core.app().state_shell();
+        (shell.tabs.iter()).any(|t| t.label == "notes.txt" && t.dirty)
+    };
+    let area = dialog_area(&both.state.grid).unwrap();
+    let row = |grid: &Grid, y: u16| -> String {
+        (area.x..area.right())
+            .map(|x| grid.cell(x, y).symbol.to_string())
+            .collect()
+    };
+    let (_, y) = middle_of(&both.state.grid, "[Cancel]");
+    let buttons = row(&both.state.grid, y as u16);
+    assert!(!buttons.contains("Save"), "only Cancel shown: {buttons:?}");
+
+    both.key(Key::Char('n'));
+    both.same("n, for a Don't Save not shown");
+    for core in [&both.frame_core, &both.state_core] {
+        assert!(dirty(core), "notes.txt still open with its edit");
+    }
+
+    let (x, y) = middle_of(&both.state.grid, "[Cancel]");
+    let c = (x.floor() - 3.0 + 0.5, y);
+    assert_eq!(
+        both.state.grid.cell(c.0 as u16, y as u16).symbol,
+        "C",
+        "pressing the C of Cancel"
+    );
+    both.mouse(MouseKind::Left, c);
+    both.mouse(MouseKind::Up, c);
+    settle_until(&mut both.state_core, &mut [&mut both.state], |c| {
+        dialog_area(&c[0].grid).is_none()
+    });
+    both.frame.settle(&mut both.frame_core);
+    assert_eq!(
+        dialog_area(both.frame.mirror.grid()),
+        None,
+        "cancelled on frames"
+    );
+    for core in [&both.frame_core, &both.state_core] {
+        assert!(dirty(core), "Cancel kept notes.txt open with its edit");
     }
 }

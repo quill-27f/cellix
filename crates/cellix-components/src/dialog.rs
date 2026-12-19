@@ -54,6 +54,11 @@ pub struct Dialog<'a> {
     /// Its buttons' words raised as a field's are, as the quit question's, whose words have
     /// tails.
     pub raised_words: bool,
+    /// The answer that loses nothing and allows nothing, as Cancel or Don't allow: where a
+    /// row is too narrow for every button, it's kept and the others go from the left. With
+    /// none known, a row too narrow shows no button at all, so a press can never land on an
+    /// answer it doesn't show.
+    pub safe: Option<usize>,
 }
 
 /// The rows a card leaves empty between its words and its buttons: one on the terminal's
@@ -102,27 +107,76 @@ pub fn area(measure: &dyn Measure, screen: Rect, lines: usize, under: u16) -> Re
     )
 }
 
-/// Each button as (cells, x, y), laid out from the right edge.
-pub fn buttons(measure: &dyn Measure, screen: Rect, dialog: &Dialog) -> Vec<(String, u16, u16)> {
+/// Each button shown, as (index, cells, x, y), laid out from the right edge inside the
+/// dialog's two columns of air: the last two on a row `under` the others where the dialog
+/// has one. Where a row can't hold all of its buttons, the leftmost that aren't `safe` go
+/// until it can, so no two ever overlap and what's pressed is what's drawn.
+pub fn buttons(
+    measure: &dyn Measure,
+    screen: Rect,
+    dialog: &Dialog,
+) -> Vec<(usize, String, u16, u16)> {
     let area = area(measure, screen, dialog.lines.len(), dialog.under);
-    let mut x = area.right().saturating_sub(2);
-    let mut placed = Vec::new();
     let y = area.y + button_row(measure, dialog.lines.len());
-    let mut extra = dialog.under;
-    for button in dialog.buttons.iter().rev() {
-        // The same room in each, which only a measured width gives proportional text.
-        let cells = measures::button_cells(button.label, measure);
-        x = x.saturating_sub(cells.chars().count() as u16);
-        placed.push((cells, x, y + extra));
-        if extra > 0 && placed.len() == 2 {
-            x = area.right().saturating_sub(2);
-            extra = 0;
-        } else {
+    let room = area.w.saturating_sub(4);
+    // The same room in each, which only a measured width gives proportional text.
+    let cells: Vec<String> = (dialog.buttons.iter())
+        .map(|b| measures::button_cells(b.label, measure))
+        .collect();
+    let n = dialog.buttons.len();
+    let split = if dialog.under > 0 {
+        n.saturating_sub(2)
+    } else {
+        n
+    };
+    let mut placed = Vec::new();
+    for (row, extra) in [(0..split, 0), (split..n, dialog.under)] {
+        let mut shown: Vec<usize> = row.collect();
+        let width = |shown: &[usize]| -> usize {
+            let words: usize = shown.iter().map(|i| cells[*i].chars().count()).sum();
+            words + shown.len().saturating_sub(1) * usize::from(BUTTON_GAP)
+        };
+        if dialog.safe.is_none() && width(&shown) > usize::from(room) {
+            shown.clear();
+        }
+        while width(&shown) > usize::from(room) {
+            match shown.iter().position(|i| Some(*i) != dialog.safe) {
+                // The safe one alone, though it's wider than the row: nothing to overlap.
+                Some(_) if shown.len() == 1 => break,
+                Some(at) => {
+                    shown.remove(at);
+                }
+                None => break,
+            }
+        }
+        if width(&shown) > usize::from(room) && shown.iter().any(|i| Some(*i) != dialog.safe) {
+            shown.clear();
+        }
+        let mut x = area.right().saturating_sub(2);
+        for i in shown.into_iter().rev() {
+            x = x.saturating_sub(cells[i].chars().count() as u16);
+            placed.push((i, cells[i].clone(), x, y + extra));
             x = x.saturating_sub(BUTTON_GAP);
         }
     }
-    placed.reverse();
+    placed.sort_by_key(|(i, ..)| *i);
     placed
+}
+
+/// The buttons shown, by index, as `buttons` lays them out: the ones keys and presses can
+/// answer with.
+pub fn shown(measure: &dyn Measure, screen: Rect, dialog: &Dialog) -> Vec<usize> {
+    (buttons(measure, screen, dialog).into_iter())
+        .map(|(i, ..)| i)
+        .collect()
+}
+
+/// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
+/// the safe one, else none.
+pub fn picked(shown: &[usize], dialog: &Dialog) -> Option<usize> {
+    Some(dialog.selected)
+        .filter(|i| shown.contains(i))
+        .or(dialog.safe.filter(|i| shown.contains(i)))
 }
 
 /// How far a dialog's buttons are painted up their row, in rows, which a pointer's place is
@@ -141,7 +195,8 @@ pub fn pressed(
     let at = (x, y + raise(measure));
     let width = |cells: &String| cells.chars().count() as u16;
     (buttons(measure, screen, dialog).iter())
-        .position(|(c, x, y)| cellix_render::on_large_button((*x, *y), width(c), at))
+        .find(|(_, c, x, y)| cellix_render::on_large_button((*x, *y), width(c), at))
+        .map(|(i, ..)| *i)
 }
 
 /// Draws the dialog over `screen`, its buttons lit under `pointer`, and tags it as a dialog.
@@ -179,8 +234,12 @@ pub fn draw(
     }
     grid.lift_since(words, lift);
     let buttons_from = grid.painted_so_far();
-    for (i, (cells, x, y)) in buttons(measure, screen, dialog).iter().enumerate() {
-        let on = i == dialog.selected;
+    let placed = buttons(measure, screen, dialog);
+    let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
+    let pick = picked(&shown, dialog);
+    for (i, cells, x, y) in &placed {
+        let i = *i;
+        let on = Some(i) == pick;
         let width = cells.chars().count() as u16;
         let hovered = pointer.is_some_and(|(px, py)| {
             cellix_render::on_large_button((*x, *y), width, (px, py + raise))
@@ -225,4 +284,112 @@ pub fn draw(
         Bounds::inset(area, 0., 0.),
         region::key("confirmation"),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cellix_render::CellMeasure;
+
+    fn dialog<'a>(buttons: &'a [Button<'a>], under: u16, safe: Option<usize>) -> Dialog<'a> {
+        Dialog {
+            title: "Save changes to notes.txt?",
+            lines: &[],
+            buttons,
+            selected: 0,
+            under,
+            raised_words: false,
+            safe,
+        }
+    }
+
+    fn button(label: &str) -> Button<'_> {
+        Button {
+            label,
+            destructive: false,
+        }
+    }
+
+    /// At every width, from one too narrow for a button to one with room for all, the
+    /// buttons shown stand apart inside the dialog, the safe one among them, and a press on
+    /// any cell of the screen lands on the button drawn there or on none. With no safe
+    /// answer known, a row too narrow shows no button rather than whichever fit (Codex's
+    /// batch 8 review, 2).
+    #[test]
+    fn buttons_never_overlap_and_a_press_lands_on_the_one_drawn() {
+        let save = [button("Save"), button("Don't Save"), button("Cancel")];
+        let site = [
+            button("Allow once"),
+            button("Don’t allow"),
+            button("Allow for this project"),
+            button("Always allow"),
+        ];
+        let cases = [
+            (&save[..], 0, Some(2)),
+            (&save[..], 0, None),
+            (&site[..], 2, Some(1)),
+        ];
+        for (buttons, under, safe) in cases {
+            for w in 10..=60u16 {
+                let screen = Rect::new(0, 0, w, 30);
+                let d = dialog(buttons, under, safe);
+                let area = area(&CellMeasure, screen, 0, under);
+                let placed = super::buttons(&CellMeasure, screen, &d);
+                let all_fit = placed.len() == buttons.len();
+                match safe {
+                    Some(safe) => assert!(
+                        placed.iter().any(|(i, ..)| *i == safe),
+                        "the safe one at {w}: {placed:?}"
+                    ),
+                    None if !all_fit => assert!(placed.is_empty(), "none at {w}: {placed:?}"),
+                    None => {}
+                }
+                let mut grid = Grid::new(w, 30, Style::default());
+                let look = Look {
+                    theme: &Theme::default(),
+                    measure: &CellMeasure,
+                };
+                draw(look, screen, &d, None, &mut grid);
+                for (n, (i, cells, x, y)) in placed.iter().enumerate() {
+                    let wide = cells.chars().count() as u16;
+                    if placed.len() > 1 || area.w >= wide + 4 {
+                        assert!(
+                            *x >= area.x + 2 && x + wide <= area.right() - 2,
+                            "{w}: {placed:?}"
+                        );
+                    }
+                    for (j, _, x2, y2) in &placed[n + 1..] {
+                        let other = placed.iter().find(|p| p.0 == *j).unwrap();
+                        let wide2 = other.1.chars().count() as u16;
+                        assert!(
+                            y != y2 || x + wide <= *x2 || x2 + wide2 <= *x,
+                            "{i} and {j} overlap at {w}: {placed:?}"
+                        );
+                    }
+                    // The safe one alone, wider than a dialog the screen's width, runs to
+                    // the screen's edge: what's on the screen is what's drawn.
+                    let end = (x + wide).min(w);
+                    let drawn: String = (*x..end)
+                        .map(|c| grid.cell(c, *y).symbol.to_string())
+                        .collect();
+                    let whole: String = cells.chars().take(usize::from(end - x)).collect();
+                    assert_eq!(drawn, whole, "button {i} drawn at {w}");
+                }
+                for y in 0..30u16 {
+                    for x in 0..w {
+                        let at = (f32::from(x) + 0.5, f32::from(y) + 0.5);
+                        let Some(i) = pressed(&CellMeasure, screen, &d, at) else {
+                            continue;
+                        };
+                        let (_, cells, bx, by) = placed.iter().find(|p| p.0 == i).unwrap();
+                        let wide = cells.chars().count() as u16;
+                        assert!(
+                            *by == y && x >= *bx && x < bx + wide,
+                            "a press at ({x}, {y}) took {i}, drawn at ({bx}, {by}), at {w}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
