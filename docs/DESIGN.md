@@ -3141,7 +3141,13 @@ from one window ended agents another was showing. Each window also says, quietly
 status bar when nothing else is said, which others have the workspace open, "Also open in
 Desktop on studio", by kind and machine as each says it attaches (wire 1.25, #108), so an
 edit arriving from another window isn't a surprise; Desktop's summary carries the same list
-for its chrome. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
+for its chrome. A machine is named only by a label, one short line as a host's name or an
+alias is (`cellix_wire::machine_label`), checked where it's said and again by the server:
+never a path, an account or a socket, which would show one person's files to another's
+window. Each window sends an id it keeps through its reconnects, and one that attaches again
+replaces its earlier link, so a window is never counted twice nor seen among its own others.
+The note takes the longest wording that fits by the cells the grid gives it, so a name in
+wide letters isn't cut. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
 
 ### Work on another machine

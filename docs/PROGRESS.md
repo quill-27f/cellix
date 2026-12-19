@@ -5450,3 +5450,25 @@ Each finding was shown by a test that failed first, then fixed.
 - Test: `the_note_of_other_windows_shortens_a_phrase_at_a_time` draws a window that sees another at 160 down to 40 columns, cells and painted: the note is always a whole wording, the long one at 160, a shorter one narrower. It failed before ("Also open in Terminal on…" at 90 columns on cells). `the_other_windows_are_said_by_kind_and_machine` checks the wordings.
 - Scene 326-also-open: a 160x44 window beside a 100x34 one says "Also open in Terminal on dev-box"; 323 and 325, the small windows, now say "Also open on dev-box". 322 to 325 show the note too.
 - Not changed, for the lead: ui-expert would close the 11 cells between "rust-analyzer: starting" and a message after it. That room is the wait's own, kept so the words after it don't jump while its words change, and every message after a wait has it.
+
+## 2026-12-19 · #108 after Codex's review: labels only, a window counted once, wide names
+
+Done (Codex's batch 9 review of #108, the four the lead asked for, each red first):
+- Desktop called libc for the machine's name on every system, with libc a dependency on macOS
+  only, so Linux and Windows Desktop didn't build. libc is now a unix dependency, the call is
+  for unix, and Windows reads COMPUTERNAME. The cross check from the Mac stops at ring's C
+  build, so the Linux check proves it.
+- A machine reaches other windows only as a label (`cellix_wire::machine_label`: one line, up
+  to 32 letters, digits, spaces and -_.'), checked where the CLI and Desktop say it and again
+  by the server, so a path, user@host or a line of words given as CELLIX_MACHINE or in a hello
+  is dropped. `a_machine_said_as_a_path_or_an_account_never_reaches_other_windows` was red
+  ("/Users/alex/private/project" reached another window).
+- Each window sends an id it keeps through reconnects (Display.window, wire 1.25, golden
+  reblessed), and the server retires an earlier link of the same window as the new one
+  attaches, so a silent old link isn't counted. `a_window_that_attaches_again_is_counted_once`
+  covers both orders and a sibling window on one machine; it was red (2 for 1).
+- The note's wording is chosen by display width, as the grid draws it.
+  `a_wide_machine_name_in_the_note_is_never_cut` was red at 60 columns ("…on 東").
+
+Left: Codex's other remarks: the note's 24-column reserve before the details give way, and
+two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this batch.

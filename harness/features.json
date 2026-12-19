@@ -14802,5 +14802,33 @@
     "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
     "test": "a_line_too_long_for_a_batch_is_refused_and_said",
     "passes": true
+  },
+  {
+    "id": "windows-see-each-other-labels-only",
+    "milestone": 17,
+    "title": "A machine said as a path, an account or several lines never reaches other windows, in their summaries or on their screens: only a label does",
+    "test": "a_machine_said_as_a_path_or_an_account_never_reaches_other_windows",
+    "passes": true
+  },
+  {
+    "id": "machine-label-one-short-line",
+    "milestone": 17,
+    "title": "A machine's label is one short line of letters, digits, spaces and -_.' and never a path, an account, a socket or longer than 32 characters",
+    "test": "a_machine_label_is_one_short_line_never_a_path",
+    "passes": true
+  },
+  {
+    "id": "window-reattached-counted-once",
+    "milestone": 17,
+    "title": "A window attaching again replaces its earlier link, closed yet or not, so it's never counted twice nor among its own others, while two windows on one machine stay two",
+    "test": "a_window_that_attaches_again_is_counted_once",
+    "passes": true
+  },
+  {
+    "id": "note-wide-machine-name-whole",
+    "milestone": 17,
+    "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
+    "test": "a_wide_machine_name_in_the_note_is_never_cut",
+    "passes": true
   }
 ]

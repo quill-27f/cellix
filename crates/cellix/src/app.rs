@@ -29444,7 +29444,9 @@ impl App {
             // never mid-word with Compass's item standing at the cut.
             let room = usize::from(limit.saturating_sub(x));
             let left = if note {
-                let fits = elsewhere.iter().find(|said| said.chars().count() <= room);
+                // By the cells the grid gives each, so a wide name isn't cut (#108).
+                let fits = (elsewhere.iter())
+                    .find(|said| unicode_width::UnicodeWidthStr::width(said.as_str()) <= room);
                 fits.cloned().unwrap_or_default()
             } else {
                 cut_at_word(left, room)
@@ -30486,9 +30488,10 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
 }
 
 pub(crate) fn machine_name() -> String {
+    // Only a label, never a path or an account, whatever the setting says (#108).
     if let Some(named) = std::env::var("CELLIX_MACHINE")
         .ok()
-        .filter(|n| !n.is_empty())
+        .and_then(|n| cellix_wire::machine_label(&n))
     {
         return named;
     }
@@ -30500,12 +30503,15 @@ pub(crate) fn machine_name() -> String {
         if ok {
             let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
             let name = String::from_utf8_lossy(&buffer[..end]);
-            if let Some(short) = name.split('.').next().filter(|n| !n.is_empty()) {
-                return short.to_string();
+            if let Some(short) = name.split('.').next().and_then(cellix_wire::machine_label) {
+                return short;
             }
         }
     }
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this machine".to_string())
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+        .unwrap_or_else(|| "this machine".to_string())
 }
 #[cfg(test)]
 mod acp_tests;
@@ -41881,6 +41887,49 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 "and shorter somewhere narrower, painted {painted}: {shown:?}"
             );
         }
+    }
+
+    /// A machine named in wide letters takes two cells each: the note's wording is chosen by
+    /// the cells it takes, never by its letters, so it's never cut (Codex on #108, 4).
+    #[test]
+    fn a_wide_machine_name_in_the_note_is_never_cut() {
+        let forms = [
+            "Also open in Terminal on 東京",
+            "Also open on 東京",
+            "Also open elsewhere",
+        ];
+        let mut shown = Vec::new();
+        for width in 50u16..=110 {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Resize(width, 30));
+            app.view.others = vec![cellix_wire::Elsewhere {
+                view: 9,
+                kind: cellix_wire::ClientKind::Terminal,
+                machine: Some("東京".into()),
+            }];
+            let grid = screen(&app);
+            let Some(row) = (0..grid.height())
+                .map(|y| grid.row_text(y))
+                .find(|row| row.contains("Also open"))
+            else {
+                continue;
+            };
+            let rest = &row[row.find("Also open").unwrap()..];
+            let form = forms.iter().find(|form| {
+                rest.strip_prefix(**form)
+                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+            });
+            assert!(
+                form.is_some(),
+                "{width} columns: {rest:?} isn't a whole wording"
+            );
+            shown.push(*form.unwrap());
+        }
+        assert!(
+            shown.contains(&forms[0]) && shown.contains(&forms[1]),
+            "{shown:?}"
+        );
     }
 
     const FLOW: &str = "before\n\n```mermaid\nflowchart LR\n  Alpha --> Beta\n```\n\nafter\n";

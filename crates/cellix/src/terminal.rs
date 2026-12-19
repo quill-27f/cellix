@@ -1061,6 +1061,22 @@ fn cmd_left(event: Event, ghostty: bool) -> Event {
 }
 
 /// How the terminal was found to work, kept so the backend can be rebuilt on a font zoom.
+/// This window's id, the same through every reconnect of this process (#108).
+fn window_id() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| {
+        let mut hash = std::collections::hash_map::RandomState::new().build_hasher();
+        hash.write_u32(std::process::id());
+        hash.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+        );
+        hash.finish()
+    })
+}
+
 struct Display {
     placement: Option<Placement>,
     cell: Option<(usize, usize)>,
@@ -1529,6 +1545,7 @@ impl Display {
             },
             wheel_lines: u8::try_from(wheel_lines).unwrap_or(1),
             machine: Some(crate::app::machine_name()),
+            window: Some(window_id()),
         }
     }
 

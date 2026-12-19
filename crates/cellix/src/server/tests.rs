@@ -1427,6 +1427,16 @@ fn a_question_reaches_an_older_client_as_a_request_for_leave() {
 
 /// A client of `kind` on `machine`, attached.
 fn attach_from(core: &mut Core, kind: ClientKind, machine: &str) -> ClientConn {
+    attach_window(core, kind, machine, None)
+}
+
+/// A client of `kind` on `machine`, attached as the window `window`.
+fn attach_window(
+    core: &mut Core,
+    kind: ClientKind,
+    machine: &str,
+    window: Option<u64>,
+) -> ClientConn {
     let (server, mut client) = Pipe::pair();
     let mut said = hello(cellix_wire::MAJOR, None, (120, 30));
     let ClientMsg::Hello(h) = &mut said else {
@@ -1434,9 +1444,100 @@ fn attach_from(core: &mut Core, kind: ClientKind, machine: &str) -> ClientConn {
     };
     h.client = kind;
     h.display.machine = Some(machine.to_string());
+    h.display.window = window;
     client.send(&said).unwrap();
     core.connect(server).unwrap();
     client
+}
+
+/// The other windows the last summary held said.
+fn others_said(held: &Held) -> Option<Vec<cellix_wire::Elsewhere>> {
+    held.said.iter().rev().find_map(|m| match m {
+        ServerMsg::Summary(s) => Some(s.others.clone()),
+        _ => None,
+    })
+}
+
+/// A machine said as a path, an account or several lines never reaches the other windows,
+/// in their summaries or on their screens: only a label does (Codex on #108, 2).
+#[test]
+fn a_machine_said_as_a_path_or_an_account_never_reaches_other_windows() {
+    let (_dir, mut core) = core();
+    let mut here = attach_from(&mut core, ClientKind::Terminal, "dev-box");
+    let raw = [
+        "/Users/alex/private/project",
+        "alex@studio",
+        "studio\nAlso open in Desktop on elsewhere",
+        r"C:\Users\alex",
+    ];
+    let _there: Vec<_> = (raw.iter())
+        .map(|machine| attach_from(&mut core, ClientKind::Desktop, machine))
+        .collect();
+    let mut held = Held::default();
+    core.step(Instant::now() + SUMMARY_GAP);
+    held.take(&mut here, true);
+    let seen = others_said(&held).unwrap();
+    assert_eq!(seen.len(), raw.len());
+    for other in &seen {
+        let machine = other.machine.as_deref().unwrap_or_default();
+        assert!(
+            !machine.contains(['/', '\\', '@', '\n']),
+            "{machine:?} reached another window"
+        );
+    }
+    let text = text_of(held.mirror.grid());
+    assert!(text.contains("Also open"), "{text}");
+    for leak in ["/Users", "alex", "on elsewhere", "C:"] {
+        assert!(!text.contains(leak), "{leak:?} shown:\n{text}");
+    }
+}
+
+/// A window attaching again replaces its earlier connection, whether that one has closed
+/// yet or not: no window is counted twice, none sees itself among the others, and two
+/// windows on one machine are still two (Codex on #108, 3).
+#[test]
+fn a_window_that_attaches_again_is_counted_once() {
+    let (_dir, mut core) = core();
+    let now = Instant::now();
+    let mut here = attach_window(&mut core, ClientKind::Terminal, "dev-box", Some(1));
+    let old = attach_window(&mut core, ClientKind::Desktop, "studio", Some(2));
+    core.step(now);
+    let mut held = Held::default();
+    let mut seen_by_here = |core: &mut Core, at| {
+        core.step(at);
+        held.take(&mut here, true);
+        (others_said(&held).unwrap(), text_of(held.mirror.grid()))
+    };
+    // Its old link still open and silent, the same window attaches again.
+    let mut again = attach_window(&mut core, ClientKind::Desktop, "studio", Some(2));
+    let (seen, text) = seen_by_here(&mut core, now + SUMMARY_GAP);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(text.contains("Also open in Desktop on studio"), "{text}");
+    let mut beside = Held::default();
+    beside.take(&mut again, true);
+    let theirs = others_said(&beside).unwrap();
+    assert_eq!(theirs.len(), 1, "never its own earlier link: {theirs:?}");
+    assert_eq!(theirs[0].kind, ClientKind::Terminal);
+    drop(old);
+    let (seen, _) = seen_by_here(&mut core, now + SUMMARY_GAP * 2);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+
+    // The other order: the link ends, then the window attaches again.
+    drop(again);
+    let (seen, _) = seen_by_here(&mut core, now + SUMMARY_GAP * 3);
+    assert!(seen.is_empty(), "{seen:?}");
+    let _back = attach_window(&mut core, ClientKind::Desktop, "studio", Some(2));
+    let (seen, _) = seen_by_here(&mut core, now + SUMMARY_GAP * 4);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+
+    // Another window on the same machine is a window of its own.
+    let _sibling = attach_window(&mut core, ClientKind::Desktop, "studio", Some(3));
+    let (seen, text) = seen_by_here(&mut core, now + SUMMARY_GAP * 5);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        text.contains("2 Desktops on studio") || text.contains("Also open"),
+        "{text}"
+    );
 }
 
 /// Each window says which others have the workspace open (#108): in its summary, for

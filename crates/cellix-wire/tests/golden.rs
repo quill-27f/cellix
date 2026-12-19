@@ -87,6 +87,7 @@ fn golden_bytes() -> Vec<u8> {
         // The machine it runs on, for the other windows' note (1.25, #108).
         display: Display {
             machine: Some("dev-box".into()),
+            window: Some(7),
             ..Display::default()
         },
         caps: Caps {
