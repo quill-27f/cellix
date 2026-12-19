@@ -5475,3 +5475,9 @@ Each finding was shown by a test that failed first, then fixed.
 - Unverified: a state window lists its commands whether or not the server can run them on the file in front, where a frame window lists only what it can run, so with nothing typed the two lists differ. The server's refusal is said on the status row. The person's own keys aren't shown beside the commands, which show the default keys. Pasting into the palette's field and dragging to select in it are on frames only. The recently picked commands aren't saved.
 - Next: Comments' and Review's component extraction (threads.rs, review.rs).
 
+
+## 2026-12-19 · Text boxes and section headings into cellix-components (#115)
+
+- `Input`, `input`, `input_press`, `input_with_air` and `raised_bar` moved unchanged from the app's palette.rs into `cellix_components::palette`, and `section_heading` with `SECTION_SIZE` into `cellix_components::sidebar`. The app's palette.rs re-exports them, so its callers are as they were. claude-gate needs them for Compass's view in components.
+- The code moved as it was, so what's drawn can't have changed; the App tests that draw through them prove it, and no tour was taken.
+- Next: review.rs's drawing into components, then threads.rs with the markdown body behind a trait.

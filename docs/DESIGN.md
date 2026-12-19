@@ -5498,6 +5498,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one question never answers another asked in its place. Esc answers with the button labelled
   Cancel, since a state window has only the question's buttons to send.
   `state_question_tests` checks both routes side by side.
+- A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
+  floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
+  (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
+  the frame route does.
 - The palette is one component on both routes (`cellix_components::palette`): where it stands,
   its field, each row drawn from its `Parts`, the thumb, where a press lands, how what's typed
   is scored and picked out, and how the pick steps over headings. What a palette lists stays
