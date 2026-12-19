@@ -1,0 +1,21 @@
+cellix-crossterm is crossterm 0.29.0 (https://github.com/crossterm-rs/crossterm, MIT, see
+LICENSE), published under another name so that every way of installing Cellix, crates.io
+included, has the change below. The library is still named `crossterm`.
+
+What changed, and only this: src/event/source/unix/mio.rs, the input source on macOS and the
+other Unix systems without the use-dev-tty feature. Each change is marked "cellix-crossterm".
+
+- try_read takes every token of a poll's batch before it returns an event. Upstream returned a
+  Resize as soon as it saw SIGWINCH's token, and an event as soon as the tty's read gave one,
+  leaving the rest of the batch unread. mio's readiness is edge-triggered (kqueue with EV_CLEAR
+  on macOS), so a token left in the batch isn't reported again until more input comes: keys
+  typed just after a window was resized waited until the next key was typed. Now a Resize is
+  queued with the parsed keys, in the order the tokens came, and the first is returned after
+  the batch. The tty is read as upstream reads it.
+
+What else differs from crossterm's package: its examples, CHANGELOG and docs are left out, with
+the dev-dependencies only the examples used. Its own tests and doc tests aren't run
+(Cargo.toml says `test = false` and `doctest = false`), though Clippy checks they build. Its
+warnings and Clippy's are allowed, so its code stays as it was.
+
+Cellix carries this fork until crossterm has the fix, then goes back to crossterm.

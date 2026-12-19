@@ -120,6 +120,9 @@
     "'onsumer.' left of a line": 2,
     "'onsumer.' right of a line": 2
   },
+  "108-terminal-find": {
+    "'queue.push(4).is_err()\\n' right of a line": 2
+  },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
   },
@@ -3834,6 +3837,10 @@
     "ink at 1504x448 right of a line": 3,
     "ink at 576x352 above a line": 3,
     "ink at 736x352 above a line": 2
+  },
+  "desktop-inbox-dark": {
+    "ink at 1760x1216 left of a line": 0,
+    "ink at 256x1216 right of a line": 0
   },
   "desktop-launcher": {
     "ink at 864x192 right of a line": 0,

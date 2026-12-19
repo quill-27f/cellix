@@ -45,6 +45,15 @@ pub(crate) struct Header {
     pub branch: Option<(f32, String, f32)>,
 }
 
+impl Header {
+    /// Whether column `x` is on the branch's chip, as it's drawn.
+    pub(crate) fn on_branch(&self, x: f32) -> bool {
+        self.branch
+            .as_ref()
+            .is_some_and(|(at, _, end)| x >= at - BRANCH_LEAD && x < *end)
+    }
+}
+
 pub(crate) fn header_layout(
     area: Rect,
     root_name: &str,

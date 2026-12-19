@@ -11,9 +11,104 @@ pub enum Button {
     Middle,
 }
 
+/// How the page is made to look or behave for a check. Each one is undone by `Reset`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Emulation {
+    Viewport {
+        width: u32,
+        height: u32,
+        /// Device pixel ratio in hundredths: 300 is 3x.
+        dpr: u16,
+        mobile: bool,
+        touch: bool,
+    },
+    ColorScheme {
+        dark: bool,
+    },
+    ReducedMotion {
+        on: bool,
+    },
+    ForcedColors {
+        on: bool,
+    },
+    Print {
+        on: bool,
+    },
+    /// 1 is normal speed; 4 makes the page's CPU four times slower.
+    Cpu {
+        rate: u8,
+    },
+    /// Latency in milliseconds, throughput in bytes a second; `offline` ignores both.
+    Network {
+        offline: bool,
+        latency: u32,
+        down: u32,
+        up: u32,
+    },
+    /// Degrees in millionths.
+    Geo {
+        lat: i32,
+        lon: i32,
+    },
+    Timezone {
+        id: String,
+    },
+    Locale {
+        tag: String,
+    },
+    Reset,
+}
+
+impl Emulation {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Viewport {
+                width, height, dpr, ..
+            } => {
+                (1..=10_000).contains(width)
+                    && (1..=10_000).contains(height)
+                    && (50..=500).contains(dpr)
+            }
+            Self::Cpu { rate } => (1..=20).contains(rate),
+            Self::Network { latency, .. } => *latency <= 60_000,
+            Self::Geo { lat, lon } => lat.abs() <= 90_000_000 && lon.abs() <= 180_000_000,
+            Self::Timezone { id } => {
+                !id.is_empty()
+                    && id.len() <= 64
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "/_+-".contains(c))
+            }
+            Self::Locale { tag } => {
+                !tag.is_empty()
+                    && tag.len() <= 35
+                    && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            }
+            _ => true,
+        }
+    }
+}
+
+/// What a screenshot covers beyond the visible viewport.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "of", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Capture {
+    /// The whole scrollable page.
+    Full,
+    /// One element, by `@e` reference or selector.
+    Element { selector: String },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Input {
+    Emulate {
+        emulation: Emulation,
+    },
+    Capture {
+        capture: Capture,
+    },
     Click {
         at: [u32; 2],
         button: Button,
@@ -73,6 +168,13 @@ impl Input {
             Self::Zoom { from, to } => {
                 point(*from) && point(*to) && from[0] < to[0] && from[1] < to[1]
             }
+            Self::Emulate { emulation } => emulation.valid(),
+            Self::Capture { capture } => match capture {
+                Capture::Full => true,
+                Capture::Element { selector } => {
+                    !selector.is_empty() && selector.len() <= 1024 && !selector.contains('\0')
+                }
+            },
             Self::Back | Self::Forward | Self::InteractiveTree => true,
         };
         valid
@@ -90,6 +192,8 @@ impl Input {
             Self::Key { .. } => "Press a key",
             Self::Wait { .. } => "Wait for the page",
             Self::Zoom { .. } => "Capture a region",
+            Self::Emulate { .. } => "Change how the page is shown for a check",
+            Self::Capture { .. } => "Capture the page",
             Self::Back => "Go back",
             Self::Forward => "Go forward",
             Self::InteractiveTree => "Read controls",

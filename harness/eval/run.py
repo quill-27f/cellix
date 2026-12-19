@@ -63,11 +63,35 @@ def record_path(condition, task, repeat, model=None):
     return os.path.join(results_dir(model), f"{condition}-{task}-{repeat}.json")
 
 
+def check_run(condition, task, repeat, model):
+    # Only a condition and task the eval runs, a repeat from 1 and the model running.
+    if condition not in CONDITIONS or task not in TASKS or model != MODEL:
+        raise ValueError(f"not a run of this eval: {condition!r}, {task!r}, {model!r}")
+    if type(repeat) is not int or repeat < 1:
+        raise ValueError(f"not a repeat: {repeat!r}")
+
+
+def check_record(name, record):
+    # A record speaks for the run its file is named after: one named for repeat 1 holding
+    # repeat 2's fields scored run 2 into record 1 (Codex's review of batch 5, 13).
+    condition, task, repeat = (record.get(k) for k in ("condition", "task", "repeat"))
+    check_run(condition, task, repeat, record.get("model", "sonnet"))
+    if name != f"{condition}-{task}-{repeat}.json":
+        raise ValueError(f"its fields are of {condition}-{task}-{repeat}")
+
+
 def run_dir(condition, task, repeat, model):
     # Where a run's project is, made and rescored alike: another model's beside Sonnet's with
     # its name on (rescoring read Sonnet's for every model; Codex's review of batch 3, 11).
+    # Folders in it are removed, and a rescored record's fields name it: only a run of this
+    # eval, and only the folder of that name right in scratch, not one linked out of it or to
+    # another run beside it (Codex's reviews of batch 4, 5, and batch 5, 13).
+    check_run(condition, task, repeat, model)
     named = f"{condition}-{task}-{repeat}" + ("" if model == "sonnet" else f"-{model}")
-    return os.path.join(scratch(), named)
+    run = os.path.join(scratch(), named)
+    if os.path.realpath(run) != os.path.join(os.path.realpath(scratch()), named):
+        raise ValueError(f"{run} is not that run's own folder in {scratch()}")
+    return run
 
 
 def spent():
@@ -386,7 +410,13 @@ def summary():
     for name in sorted(os.listdir(folder)):
         if name.endswith(".json") and os.path.isfile(os.path.join(folder, name)):
             with open(os.path.join(folder, name), encoding="utf-8") as f:
-                rows.append(json.load(f))
+                record = json.load(f)
+            try:
+                check_record(name, record)
+            except ValueError as e:
+                print(f"{name}: left out, {e}", file=sys.stderr)
+                continue
+            rows.append(record)
     print("condition task    # done  tests  reported  cost $  tokens out  cache read   wall s  agents  sends")
     for r in sorted(rows, key=lambda r: (r["task"], r["condition"], r["repeat"])):
         sends = sum(1 for c in r["cellix_calls"] if c["args"][:2] in (["agent", "send"], ["agent", "run"]))
@@ -421,8 +451,13 @@ def main():
             path = os.path.join(results_dir(), name)
             with open(path, encoding="utf-8") as f:
                 record = json.load(f)
-            run = run_dir(record["condition"], record["task"], record["repeat"],
-                          record.get("model", "sonnet"))
+            try:
+                check_record(name, record)
+                run = run_dir(record["condition"], record["task"], record["repeat"],
+                              record.get("model", "sonnet"))
+            except ValueError as e:
+                print(f"{name}: not rescored, {e}", file=sys.stderr)
+                continue
             turns = [{"name": t["agent"], "result": {"result": t["said"]}} for t in record["turns"]]
             record.update(score(run, record["task"], None, turns))
             with open(path, "w", encoding="utf-8") as f:

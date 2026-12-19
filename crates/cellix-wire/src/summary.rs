@@ -63,6 +63,9 @@ pub enum InboxKind {
     Context,
     Compass,
     Clash,
+    /// An agent asks the person a question to answer, not leave to do something. (1.21)
+    /// A peer before 1.21 is sent `Permission` in its place, which it raises as needing you.
+    Question,
     #[serde(other)]
     Unknown,
 }

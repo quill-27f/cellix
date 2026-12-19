@@ -1,5 +1,6 @@
 //! Drive the same command boundary both Chromium transports use.
 use super::*;
+use cellix_wire::browser::computer::{Capture, Emulation};
 
 #[derive(Default)]
 struct Tab {
@@ -9,6 +10,10 @@ struct Tab {
     takeover: bool,
     events: Vec<Value>,
     clips: Vec<Value>,
+    media: Emulated,
+    sessions: u32,
+    calls: Vec<(String, Value)>,
+    shots: Vec<Value>,
 }
 
 impl Transport for Tab {
@@ -28,6 +33,7 @@ impl Transport for Tab {
                         json!([900, 600, 2, 5, 170])
                     }
                     _ if self.private => json!({"error":"private"}),
+                    e if e.contains("\"measure\":true") => json!({"box":[10.0,20.0,110.0,70.0]}),
                     _ => json!({"x":44,"y":56}),
                 };
                 json!({"result":{"value":value}})
@@ -36,7 +42,15 @@ impl Transport for Tab {
                 self.events.push(params);
                 json!({})
             }
+            m if m.starts_with("Emulation.") || m.starts_with("Network.") => {
+                self.calls.push((m.into(), params));
+                json!({})
+            }
+            "Page.getLayoutMetrics" => {
+                json!({"cssContentSize":{"width":900.0,"height":3000.0}})
+            }
             "Page.captureScreenshot" => {
+                self.shots.push(params.clone());
                 self.clips.push(params["clip"].clone());
                 json!({"data":"png"})
             }
@@ -46,6 +60,9 @@ impl Transport for Tab {
 
     fn console(&mut self) -> &mut Console {
         &mut self.console
+    }
+    fn emulated(&mut self) -> &mut Emulated {
+        &mut self.media
     }
     fn cancelled(&self) -> bool {
         self.takeover
@@ -135,5 +152,270 @@ fn a_zoom_crop_uses_viewport_css_pixels_after_scrolling() {
     assert_eq!(
         tab.clips[1],
         json!({"x":5.0,"y":170.0,"width":900,"height":600,"scale":0.5})
+    );
+}
+
+fn computer(tab: &mut Tab, input: Input) -> Result<String, String> {
+    tab.sessions += 1;
+    let doc = current(tab, "a").unwrap().document;
+    act(tab, "a", Verb::Computer { input }, &doc)
+}
+
+#[test]
+fn a_viewport_is_emulated_with_touch_and_the_screenshot_follows_it() {
+    let tab = &mut Tab::default();
+    computer(
+        tab,
+        Input::Emulate {
+            emulation: Emulation::Viewport {
+                width: 390,
+                height: 844,
+                dpr: 300,
+                mobile: true,
+                touch: true,
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(tab.calls[0].0, "Emulation.setDeviceMetricsOverride");
+    assert_eq!(
+        tab.calls[0].1,
+        json!({"width":390,"height":844,"deviceScaleFactor":3.0,"mobile":true})
+    );
+    assert_eq!(tab.calls[1].0, "Emulation.setTouchEmulationEnabled");
+    assert_eq!(tab.calls[1].1, json!({"enabled":true,"maxTouchPoints":5}));
+    assert_eq!(tab.calls[2].0, "Emulation.setEmitTouchEventsForMouse");
+    assert_eq!(tab.calls[2].1["enabled"], true);
+}
+
+#[test]
+fn media_settings_add_up_instead_of_replacing_each_other() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    computer(tab, set(Emulation::ColorScheme { dark: true })).unwrap();
+    computer(tab, set(Emulation::ReducedMotion { on: true })).unwrap();
+    computer(tab, set(Emulation::Print { on: true })).unwrap();
+    let (method, params) = tab.calls.last().unwrap();
+    assert_eq!(method, "Emulation.setEmulatedMedia");
+    assert_eq!(params["media"], "print");
+    let features = params["features"].as_array().unwrap();
+    for (name, value) in [
+        ("prefers-color-scheme", "dark"),
+        ("prefers-reduced-motion", "reduce"),
+    ] {
+        assert!(
+            features
+                .iter()
+                .any(|f| f["name"] == name && f["value"] == value),
+            "{name} lost: {features:?}"
+        );
+    }
+    computer(tab, set(Emulation::Reset)).unwrap();
+    let (_, params) = tab
+        .calls
+        .iter()
+        .rev()
+        .find(|c| c.0 == "Emulation.setEmulatedMedia")
+        .unwrap();
+    assert_eq!(params["media"], "");
+    assert_eq!(params["features"], json!([]));
+    let methods: Vec<_> = tab.calls.iter().map(|c| c.0.as_str()).collect();
+    for cleared in [
+        "Emulation.clearDeviceMetricsOverride",
+        "Emulation.setCPUThrottlingRate",
+        "Network.emulateNetworkConditions",
+        "Emulation.setGeolocationOverride",
+        "Emulation.setTimezoneOverride",
+        "Emulation.setLocaleOverride",
+    ] {
+        assert!(methods.contains(&cleared), "reset skipped {cleared}");
+    }
+}
+
+#[test]
+fn throttling_location_and_language_reach_the_page() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    computer(tab, set(Emulation::Cpu { rate: 4 })).unwrap();
+    computer(
+        tab,
+        set(Emulation::Network {
+            offline: false,
+            latency: 150,
+            down: 50_000,
+            up: 20_000,
+        }),
+    )
+    .unwrap();
+    computer(
+        tab,
+        set(Emulation::Geo {
+            lat: 52_500_000,
+            lon: 13_400_000,
+        }),
+    )
+    .unwrap();
+    computer(
+        tab,
+        set(Emulation::Timezone {
+            id: "Europe/Berlin".into(),
+        }),
+    )
+    .unwrap();
+    computer(
+        tab,
+        set(Emulation::Locale {
+            tag: "de-DE".into(),
+        }),
+    )
+    .unwrap();
+    let last = |name: &str| {
+        tab.calls
+            .iter()
+            .rev()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("{name} never sent"))
+            .1
+            .clone()
+    };
+    assert_eq!(last("Emulation.setCPUThrottlingRate"), json!({"rate":4}));
+    assert_eq!(
+        last("Network.emulateNetworkConditions"),
+        json!({"offline":false,"latency":150,"downloadThroughput":50000,"uploadThroughput":20000})
+    );
+    assert_eq!(last("Emulation.setGeolocationOverride")["latitude"], 52.5);
+    assert_eq!(
+        last("Emulation.setTimezoneOverride"),
+        json!({"timezoneId":"Europe/Berlin"})
+    );
+    assert_eq!(
+        last("Emulation.setLocaleOverride"),
+        json!({"locale":"de-DE"})
+    );
+    assert!(
+        computer(tab, set(Emulation::Cpu { rate: 0 })).is_err(),
+        "a rate below 1 is refused"
+    );
+    assert!(computer(tab, set(Emulation::Timezone { id: "a b;".into() })).is_err());
+}
+
+#[test]
+fn a_full_page_capture_covers_the_content_and_stays_within_the_cap() {
+    let tab = &mut Tab::default();
+    computer(
+        tab,
+        Input::Capture {
+            capture: Capture::Full,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        tab.shots[0]["clip"],
+        json!({"x":0.0,"y":0.0,"width":900.0,"height":3000.0,"scale":0.5})
+    );
+    assert_eq!(tab.shots[0]["captureBeyondViewport"], true);
+}
+
+#[test]
+fn an_element_capture_clips_to_the_element_in_page_coordinates() {
+    let tab = &mut Tab::default();
+    computer(
+        tab,
+        Input::Capture {
+            capture: Capture::Element {
+                selector: "main".into(),
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        tab.shots[0]["clip"],
+        json!({"x":10.0,"y":20.0,"width":100.0,"height":50.0,"scale":0.5})
+    );
+    tab.private = true;
+    let err = computer(
+        tab,
+        Input::Capture {
+            capture: Capture::Element {
+                selector: "input".into(),
+            },
+        },
+    );
+    assert_eq!(err.unwrap_err(), "private");
+}
+
+fn marked(tab: &mut Tab, input: Input) -> Result<String, String> {
+    tab.calls.push(("session".into(), json!(tab.sessions + 1)));
+    computer(tab, input)
+}
+
+#[test]
+fn emulation_belongs_to_the_tab_and_returns_at_the_start_of_every_session() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    marked(
+        tab,
+        set(Emulation::Viewport {
+            width: 390,
+            height: 844,
+            dpr: 300,
+            mobile: true,
+            touch: true,
+        }),
+    )
+    .unwrap();
+    marked(tab, set(Emulation::ColorScheme { dark: true })).unwrap();
+    tab.calls.clear();
+    // Separate actions, each a new session with none of DevTools' overrides.
+    marked(
+        tab,
+        Input::Click {
+            at: [5, 6],
+            button: Button::Left,
+            count: 1,
+            modifiers: 0,
+        },
+    )
+    .unwrap();
+    marked(
+        tab,
+        Input::Scroll {
+            at: [1, 1],
+            dx: 0,
+            dy: 300,
+        },
+    )
+    .unwrap();
+    marked(
+        tab,
+        Input::Capture {
+            capture: Capture::Full,
+        },
+    )
+    .unwrap();
+    let names: Vec<_> = tab.calls.iter().map(|c| c.0.as_str()).collect();
+    let mut sessions = names.split(|n| *n == "session").skip(1);
+    for _ in 0..3 {
+        let session = sessions.next().unwrap();
+        assert_eq!(
+            session[0], "Emulation.setDeviceMetricsOverride",
+            "{names:?}"
+        );
+        assert!(session.contains(&"Emulation.setEmulatedMedia"));
+    }
+    assert_eq!(tab.media.summary(), "390×844 · dark");
+    marked(tab, set(Emulation::Reset)).unwrap();
+    assert!(tab.media.is_default());
+    tab.calls.clear();
+    marked(
+        tab,
+        Input::Capture {
+            capture: Capture::Full,
+        },
+    )
+    .unwrap();
+    assert!(
+        !tab.calls.iter().any(|c| c.0.starts_with("Emulation.")),
+        "a tab that was reset gets no overrides"
     );
 }

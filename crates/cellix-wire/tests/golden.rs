@@ -103,6 +103,19 @@ fn golden_bytes() -> Vec<u8> {
         title: "golden".into(),
         announce: Some(vec!["ask:1".into()]),
         tile: TileState::Working,
+        // An agent's question, its own kind since 1.21 (#127).
+        inbox: vec![cellix_wire::InboxItem {
+            kind: cellix_wire::InboxKind::Question,
+            key: "ask:1".into(),
+            title: "Claude Code asks: which table first?".into(),
+            detail: "Claude Code".into(),
+            ago_ms: 0,
+            target: cellix_wire::InboxTarget::Session("Claude Code".into()),
+            answerable: false,
+            folder: "/home/me/api".into(),
+            place: "api".into(),
+            here: true,
+        }],
         ..Summary::default()
     });
     cellix_wire::write(&mut out, &summary, false).unwrap();
@@ -534,6 +547,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.5.bin"), true);
     replay(include_bytes!("golden/wire-1.11.bin"), true);
     replay(include_bytes!("golden/wire-1.12.bin"), true);
+    replay(include_bytes!("golden/wire-1.16.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -754,4 +768,20 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         rmp_serde::to_vec_named(&plain).unwrap(),
         rmp_serde::to_vec_named(&old).unwrap()
     );
+}
+
+/// A peer from before 1.21 reads an agent's question, a kind it doesn't know, as Unknown
+/// rather than failing the summary (#127); the server sends such a peer `Permission` instead
+/// (`server::for_peer`).
+#[test]
+fn a_question_reads_as_unknown_to_a_peer_that_doesnt_know_it() {
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    enum KindBefore {
+        Permission,
+        #[serde(other)]
+        Unknown,
+    }
+    let bytes = cellix_wire::encode(&cellix_wire::InboxKind::Question).unwrap();
+    let read: KindBefore = cellix_wire::decode(&bytes).unwrap();
+    assert_eq!(read, KindBefore::Unknown);
 }

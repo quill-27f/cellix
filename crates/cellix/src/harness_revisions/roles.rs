@@ -490,7 +490,8 @@ mod tests {
 
     /// The eval's bookkeeping (`harness/eval/test_run.py`): a run is rescored from the project
     /// its own model's run left, never Sonnet's for an Opus record (Codex's review of batch 3,
-    /// 11).
+    /// 11), and a record naming a folder outside scratch never reaches scoring, which removes
+    /// one in it (batch 4, 5).
     #[test]
     fn the_eval_rescores_each_run_from_its_own_folder() {
         let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../harness/eval/test_run.py");

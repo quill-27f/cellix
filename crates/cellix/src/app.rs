@@ -933,6 +933,8 @@ enum Choice {
     /// Receive a file from the terminal's machine into this folder, replacing or keeping both
     /// where its name is already taken.
     ReceiveFile(String, PathBuf, crate::files::Conflict),
+    /// Stop the pane's session with this `local_id`, if it's still there. By its id, not its
+    /// place: a tab before it may go while the question is up (Codex's batch 3 review, 4).
     CloseSession(usize),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
@@ -1843,6 +1845,8 @@ pub struct App {
     /// Who asked the question in `asking`, under what id, and of which file: a state window
     /// answers that question alone, as the window that asked it would.
     raised: Option<answers::Raised>,
+    /// The windows that have drawn the question in `asking` since it was asked.
+    question_seen: RefCell<Vec<view::ViewId>>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -1999,8 +2003,11 @@ pub struct App {
     /// The quit under way closes this workspace from its tile, on purpose, rather than
     /// quitting Cellix: what it stops is forgotten, as a closed tab's is.
     pub closing_workspace: bool,
-    /// The answer to quitting was not to save, so unsaved edits aren't kept for next time.
-    discarded: bool,
+    /// The unsaved files Quit's Don't Save threw away, at the revisions it was answered at:
+    /// those edits aren't kept for next time. An edit made since, in one of them or another
+    /// file, after Keep Running or a reconnect, is new work and is kept (Codex's batch 3
+    /// review, 3).
+    discarded: Vec<(cellix_wire::state::ObjectId, u64)>,
     /// Something for the workspaces around this one to do, taken by them.
     pub workspace_request: Option<WorkspaceRequest>,
     /// The Project setup page, while it's open: a harness's questions and its Review.
@@ -2234,6 +2241,7 @@ impl App {
             views: view::Views::default(),
             asking: None,
             raised: None,
+            question_seen: RefCell::new(Vec::new()),
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2277,7 +2285,7 @@ impl App {
             sync_result: None,
             keep_running: false,
             closing_workspace: false,
-            discarded: false,
+            discarded: Vec::new(),
             workspace_request: None,
             setup_page: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
@@ -9799,13 +9807,20 @@ impl App {
                 self.stop_confirmed = true;
                 self.run(Command::Quit);
             }
-            Choice::CloseSession(index) => self.dock.close(index),
+            Choice::CloseSession(id) => {
+                if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
+                    self.dock.close(at);
+                }
+            }
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),
             },
             Choice::Discard(leaving) => {
-                self.discarded |= leaving == Leaving::Quit;
+                if leaving == Leaving::Quit {
+                    // What the question showed: the answer asks again if this changed.
+                    self.discarded = self.unsaved_now();
+                }
                 self.leave(leaving);
             }
             Choice::Delete(paths) => self.delete_paths(&paths),
@@ -9923,7 +9938,7 @@ impl App {
             }
             _ => None,
         };
-        let picked = picked.filter(|i| *i < count);
+        let picked = picked.filter(|i| *i < count && self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
@@ -15046,7 +15061,7 @@ impl App {
     /// A mark can arrive before an agent's own question, especially on
     /// rejoining. Once that question is known it replaces the generic row.
     fn tab_asks_on_its_own(&self, index: usize, session: &Session) -> bool {
-        session.mark() == Some(crate::dock::TabMark::NeedsYou)
+        matches!(session.mark(), Some(crate::dock::TabMark::NeedsYou { .. }))
             && !(session.card && self.inbox.items.iter().any(|w| w.key.starts_with("start:")))
             && !self.agents.running.iter().any(|a| {
                 a.state == cellix_agent::AgentState::NeedsYou
@@ -15077,6 +15092,14 @@ impl App {
         })
     }
 
+    /// Whether `agent` asks from a tab of the Agent Client Protocol's.
+    fn asks_over_acp(&self, agent: &str) -> bool {
+        (self.agents.running.iter())
+            .filter(|a| a.agent == agent)
+            .filter_map(|a| self.agent_tab(&a.session))
+            .any(|i| self.dock.sessions.get(i).is_some_and(|s| s.acp.is_some()))
+    }
+
     /// Makes the inbox's asks square with who is asking: one for each agent or tab that is,
     /// and none for one that has gone on, ended or closed. The bell, the bar, the tile and the
     /// Agents icon's alert then count one list.
@@ -15084,7 +15107,7 @@ impl App {
         for (key, agent, detail) in self.asks_not_noted() {
             let generic = detail.is_empty() || detail == "Needs your attention";
             self.inbox.note(Waiting {
-                kind: Waits::Permission,
+                kind: asked_kind(&agent, &detail, self.asks_over_acp(&agent)),
                 key,
                 title: if generic {
                     format!("{agent} needs you")
@@ -15278,7 +15301,8 @@ impl App {
                         Self::program_size(
                             (
                                 r.w.saturating_sub(
-                                    1 + u16::from(air && r.right() >= self.view.size.0),
+                                    (inside[at].x - r.x)
+                                        + u16::from(air && r.right() >= self.view.size.0),
                                 )
                                 .max(1),
                                 r.h.saturating_sub(1),
@@ -15431,12 +15455,13 @@ impl App {
             return;
         }
         let name = self.dock.sessions[index].name.clone();
+        let id = self.dock.sessions[index].local_id;
         self.put_question(Confirm {
             title: format!("Stop {name}?"),
             detail: "What it's doing will stop.".to_string(),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
-                ("Stop", Choice::CloseSession(index)),
+                ("Stop", Choice::CloseSession(id)),
             ],
             selected: 0,
         });
@@ -16768,7 +16793,9 @@ impl App {
                 self.inset_program(grid, screen, from);
                 self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
-                    self.draw_asking_line(grid, screen, &line);
+                    let mark = (session.mark())
+                        .unwrap_or(crate::dock::TabMark::NeedsYou { question: false });
+                    self.draw_asking_line(grid, (area, screen), (&line, mark));
                 }
                 if session.stopped.is_some() || session.browser_failure.is_some() {
                     self.draw_stopped(grid);
@@ -16840,7 +16867,7 @@ impl App {
     pub(crate) fn asking_line(&self, index: usize) -> Option<String> {
         use cellix_agent::AgentState;
         let session = self.dock.sessions.get(index)?;
-        if session.mark() != Some(crate::dock::TabMark::NeedsYou) || session.card {
+        if !matches!(session.mark(), Some(crate::dock::TabMark::NeedsYou { .. })) || session.card {
             return None;
         }
         let news = (self.agents.running.iter())
@@ -16865,13 +16892,25 @@ impl App {
     /// The line at the top of an asking agent's pane, over the program's first row as the
     /// Find bar is: its dot and what it asks, on the attention colour's wash, so the pane says
     /// the agent waits and on what, not only a dot on its tab (to-do 64).
-    fn draw_asking_line(&self, grid: &mut Grid, screen: Rect, line: &str) {
+    fn draw_asking_line(
+        &self,
+        grid: &mut Grid,
+        (area, screen): (Rect, Rect),
+        (line, session_mark): (&str, crate::dock::TabMark),
+    ) {
         if screen.h < 3 || screen.w < 12 {
             return;
         }
         let theme = &self.view.theme;
         let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
-        let row = Rect::new(screen.x, screen.y, screen.w, 1);
+        // Beside the file, where the program keeps its air from the sheet's line, the wash
+        // runs from that line, as it does to the pane's end on the right.
+        let (from, left) = if !self.agents_layout() && self.sheet_air(area) > 1 {
+            (area.x + 1, f32::from(area.x) + SHEET_EDGE)
+        } else {
+            (screen.x, f32::from(screen.x))
+        };
+        let row = Rect::new(from, screen.y, screen.right() - from, 1);
         let style = Style {
             fg: theme.text.fg,
             bg: ground,
@@ -16880,23 +16919,13 @@ impl App {
         };
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
-            let band = Bounds::cells(
-                f32::from(screen.x),
-                f32::from(screen.y),
-                f32::from(screen.w),
-                1.0,
-            );
+            let right = f32::from(screen.right());
+            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;
         let mark = (f32::from(x), x);
-        crate::dock::draw_mark_in(
-            grid,
-            (mark, screen.y),
-            crate::dock::TabMark::NeedsYou,
-            style,
-            theme,
-        );
+        crate::dock::draw_mark_in(grid, (mark, screen.y), session_mark, style, theme);
         let at = x + 2;
         grid.label_at(
             f32::from(at),
@@ -17447,7 +17476,9 @@ impl App {
                 if editor.conflict {
                     return Err(io::Error::other("Resolve the change on disk first"));
                 }
-                editor.buffer.save()?;
+                // Through the editor, as Save writes it: a notebook as its JSON, never the
+                // page it's edited as.
+                editor.save()?;
             }
         }
         Ok(())
@@ -19551,6 +19582,9 @@ impl App {
         // A turn cut short, by the API or an error, says "Stopped…": its tab says Failed
         // until the agent goes on.
         session.failed = event.state == AgentState::Idle && event.detail.starts_with("Stopped");
+        session.question = event.state == AgentState::NeedsYou
+            && asked_kind(&event.agent, &event.detail, session.acp.is_some())
+                == crate::inbox::Kind::Question;
         match event.state {
             AgentState::Working | AgentState::NeedsYou => session.done_unseen = false,
             AgentState::Idle if finished => session.done_unseen = !front,
@@ -19786,10 +19820,10 @@ impl App {
                 let tab = self
                     .tab_of(event)
                     .map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
-                self.inbox.note_question(
-                    item(Waits::Permission, asking, title, detail),
-                    tab.as_deref(),
-                );
+                let acp = (self.tab_of(event)).is_some_and(|i| self.dock.sessions[i].acp.is_some());
+                let kind = asked_kind(&event.agent, &event.detail, acp);
+                self.inbox
+                    .note_question(item(kind, asking, title, detail), tab.as_deref());
             }
             AgentState::Idle if event.detail == "Finished" => {
                 self.inbox.drop_key(&asking);
@@ -20239,9 +20273,10 @@ impl App {
             .iter()
             .filter_map(|editor| {
                 let path = editor.buffer.path()?;
-                let unsaved =
-                    (editor.buffer.is_dirty() && !editor.buffer.incomplete() && !self.discarded)
-                        .then(|| editor.buffer.text());
+                let unsaved = (editor.buffer.is_dirty()
+                    && !editor.buffer.incomplete()
+                    && !self.thrown(editor))
+                .then(|| editor.buffer.text());
                 let (cursor, top) = editor
                     .restore_view
                     .unwrap_or((editor.selections.primary().head, editor.top));
@@ -20271,6 +20306,11 @@ impl App {
         }
     }
 
+    /// Whether `editor`'s unsaved edits are what Quit's Don't Save threw away, unchanged since.
+    fn thrown(&self, editor: &Editor) -> bool {
+        (self.discarded.iter()).any(|d| *d == (editor.object, editor.buffer.revision()))
+    }
+
     fn kept_pane(&self) -> KeptPane {
         KeptPane {
             splits: self.current_splits(),
@@ -20298,7 +20338,7 @@ impl App {
             let Some(path) = editor.buffer.path() else {
                 continue;
             };
-            let unsaved = editor.buffer.is_dirty() && !self.discarded;
+            let unsaved = editor.buffer.is_dirty() && !self.thrown(editor);
             let text = unsaved.then(|| editor.buffer.revision());
             let place = (editor.selections.primary().head, editor.top);
             (path, place, text, editor.zoom_asked()).hash(&mut mark);
@@ -21756,7 +21796,7 @@ impl App {
                 self.open_editor_menu(x, y, linked);
             }
             MouseKind::Left if in_sidebar && self.click_timeline(x, y) => {}
-            MouseKind::Left if in_sidebar && self.on_explorer_header(y) => {
+            MouseKind::Left if in_sidebar && self.on_explorer_header(mouse.fine_x, y) => {
                 self.run(Command::SwitchBranch);
             }
             MouseKind::Left if in_sidebar => self.click_explorer(y, mouse.mods),
@@ -21991,10 +22031,29 @@ impl App {
         count
     }
 
-    fn on_explorer_header(&self, y: u16) -> bool {
-        self.view.sidebar_view == SidebarView::Explorer
-            && self.branch.is_some()
-            && self.sidebar_area().is_some_and(|a| y == a.y)
+    /// Whether a press at (`x`, `y`) is on the Explorer's branch picker, as it's drawn: a press
+    /// beside it, or on a heading too narrow to show it, opened Switch Branch (Codex's review
+    /// of to-do 122).
+    fn on_explorer_header(&self, x: f32, y: u16) -> bool {
+        if self.view.sidebar_view != SidebarView::Explorer {
+            return false;
+        }
+        let Some(area) = self.sidebar_area().filter(|a| y == a.y) else {
+            return false;
+        };
+        let (tree, _) = self.timeline.split(area);
+        let name = self
+            .workspace
+            .root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let header = crate::explorer::header_layout(
+            tree,
+            &name.unwrap_or_default(),
+            self.branch.as_deref(),
+            &*self.view.measure,
+        );
+        header.on_branch(x)
     }
 
     fn overlay_mouse(&mut self, mouse: MouseEvent) {
@@ -22144,7 +22203,8 @@ impl App {
         let at = (x, fine + raise);
         let on = spots
             .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at));
+            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
+            .filter(|_| self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = on
             && let Err(why) = self.answer(index)
@@ -25979,6 +26039,7 @@ impl App {
             grid.caret = None;
             grid.cursor = None;
             self.draw_confirm(grid, confirm);
+            self.saw_question();
         }
     }
 
@@ -30234,6 +30295,19 @@ struct KeptFile {
     /// The size its tab's words were zoomed to, in percent, when not their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zoom: Option<u16>,
+}
+
+/// What an agent's ask wants: a question to answer where its hook said it asks one, as
+/// Claude Code's AskUserQuestion is worded ("Claude Code asks: …"), and leave otherwise.
+/// Codex's and Gemini's hooks don't tell a question from a request for leave (#127).
+/// An agent over the Agent Client Protocol asks only for leave, though its card's words read
+/// the same: `acp` says the ask came from one.
+fn asked_kind(agent: &str, words: &str, acp: bool) -> crate::inbox::Kind {
+    if !acp && words.starts_with(&format!("{agent} asks: ")) {
+        crate::inbox::Kind::Question
+    } else {
+        crate::inbox::Kind::Permission
+    }
 }
 
 fn fnv_bytes(bytes: &[u8]) -> u64 {
@@ -36947,6 +37021,58 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
     }
 
+    /// Quit's Don't Save throws away the unsaved edits it asked about and no others: an
+    /// edit made after the answer, before the workspace has gone, in another file or in the
+    /// same one, is kept for next time (Codex's batch 3 review, 3).
+    #[test]
+    fn edits_after_quit_s_don_t_save_are_kept() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        app.open(&root.join("alpha.txt")).unwrap();
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "THROWAWAY ");
+        let object = |app: &App, name: &str| {
+            let at = app.editors.iter().position(|e| e.title() == name);
+            app.editors[at.expect(name)].object
+        };
+        let alpha = object(&app, "alpha.txt");
+        app.run(Command::Quit);
+        let (x, y) = find(&screen(&app), "Don't Save");
+        app.handle(mouse(MouseKind::Left, x, y));
+        assert!(app.quit);
+        // Another window's edits, queued behind the answer, before the workspace goes.
+        app.state_edit(alpha, 0, 0, "KEEP ").unwrap();
+        app.finish().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1, "alpha.txt's edit came back");
+        let text = |app: &App, name: &str| {
+            let at = app.editors.iter().position(|e| e.title() == name);
+            app.editors[at.expect(name)].buffer.text()
+        };
+        assert!(text(&again, "alpha.txt").starts_with("KEEP "));
+        assert!(
+            !text(&again, "beta.rs").contains("THROWAWAY"),
+            "what it asked about went"
+        );
+        drop(again);
+        // And in the file it asked about: an edit after the answer is new work, kept.
+        let mut app = App::new(root.clone(), (100, 30));
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "THROWAWAY ");
+        let beta = object(&app, "beta.rs");
+        app.run(Command::Quit);
+        let (x, y) = find(&screen(&app), "Don't Save");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.state_edit(beta, 0, 0, "LATER ").unwrap();
+        app.finish().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1, "beta.rs's later edit came back");
+        assert!(text(&again, "beta.rs").starts_with("LATER "));
+        let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
+    }
+
     /// Unix only: the stand-in for loginctl is a shell script.
     #[test]
     #[cfg(unix)]
@@ -37078,6 +37204,7 @@ chmod +x terminal-browser"#,
     fn the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch() {
         for cells in [false, true] {
             for branch in ["mainline", "feature/harvest-planning-by-orchard-block"] {
+                // 20 is a compact window's drawer: a sidebar beside a file is 26 at least.
                 for width in [20u16, 26, 34, 48, 70] {
                     explorer_header_fits(cells, branch, width);
                 }
@@ -37090,16 +37217,22 @@ chmod +x terminal-browser"#,
         let root = dir.path().join("MusicAIPDomainIntelligenceDocs");
         fs::create_dir(&root).unwrap();
         fs::write(root.join("notes.txt"), "notes\n").unwrap();
-        let mut app = App::new(root, (160, 30));
+        let drawer = width < SIDEBAR_MIN_WIDTH;
+        let mut app = App::new(root, (if drawer { width } else { 160 }, 30));
         if !cells {
             app.set_measure(Rc::new(
                 cellix_render::FontMeasure::new(16, 50).with_type_row(36),
             ));
         }
         app.set_branch(branch);
-        app.set_sidebar_width(width);
+        if drawer {
+            app.view.drawer = true;
+        } else {
+            app.set_sidebar_width(width);
+        }
         let grid = screen(&app);
         let area = app.sidebar_area().expect("the sidebar shows");
+        assert_eq!(area.w, width, "the heading is as wide as asked");
         let y = area.y;
         let unit = cellix_render::UNIT as f32;
         let measure = app.view.measure.clone();
@@ -37264,6 +37397,35 @@ chmod +x terminal-browser"#,
                 Some(branch),
                 "{said}: room for it whole"
             );
+        }
+        // A press opens Switch Branch on the picker as drawn, and not beside it on the name.
+        let press = |app: &mut App, x: f32| {
+            for kind in [MouseKind::Left, MouseKind::Up] {
+                app.handle(Event::Mouse(MouseEvent {
+                    kind,
+                    x: x as u16,
+                    y,
+                    fine_x: x,
+                    fine_y: f32::from(y) + 0.5,
+                    mods: Mods::default(),
+                }));
+            }
+            let opened = matches!(app.view.overlay, Overlay::Palette(_));
+            app.view.overlay = Overlay::None;
+            opened
+        };
+        let chip =
+            picker.map(|region| (region.bounds.x as f32 + region.bounds.w as f32 / 2.0) / unit);
+        assert!(
+            !press(&mut app, title.2 + 0.5),
+            "{said}: a press on the name"
+        );
+        match chip {
+            Some(middle) => assert!(press(&mut app, middle), "{said}: a press on the picker"),
+            None => {
+                let end = f32::from(area.right()) - 1.5;
+                assert!(!press(&mut app, end), "{said}: no picker, nothing to press");
+            }
         }
     }
 
@@ -38054,8 +38216,45 @@ chmod +x terminal-browser"#,
             assert!(app.dock.sessions.is_empty());
             return;
         };
-        app.choose(Choice::CloseSession(0));
+        app.choose(Choice::CloseSession(app.dock.sessions[0].local_id));
         assert!(app.dock.sessions.is_empty());
+    }
+
+    /// Stop asks about one session and stops that one wherever its tab is by the answer:
+    /// after a tab before it ends, Stop doesn't stop the session now in its place, and once
+    /// the one asked about has gone, it stops nothing (Codex's batch 3 review, 4).
+    #[test]
+    fn stop_stops_the_session_it_asked_about() {
+        let (_dir, mut app) = project();
+        let root = app.workspace.root().to_path_buf();
+        for name in ["A", "B", "C", "D"] {
+            let script = format!("echo ready-{name}; sleep 30");
+            let argv = ["sh".to_string(), "-c".to_string(), script];
+            app.start_session(name, &argv, &[], &root);
+            shows(&mut app, &format!("ready-{name}"));
+        }
+        let names = |app: &App| -> Vec<String> {
+            app.dock.sessions.iter().map(|s| s.name.clone()).collect()
+        };
+        let stop = |app: &App| {
+            let asking = app.asking.as_ref().expect("it asks first");
+            (asking.buttons.iter())
+                .position(|(label, _)| *label == "Stop")
+                .expect("a Stop button")
+        };
+        // B is asked about; A, before it, ends before the answer.
+        app.close_session_tab(1);
+        let button = stop(&app);
+        app.dock.close(0);
+        assert_eq!(names(&app), ["B", "C", "D"]);
+        app.answer(button).unwrap();
+        assert_eq!(names(&app), ["C", "D"], "B stopped, and C kept");
+        // D is asked about and ends by itself before the answer: nothing else stops.
+        app.close_session_tab(1);
+        let button = stop(&app);
+        app.dock.close(1);
+        app.answer(button).unwrap();
+        assert_eq!(names(&app), ["C"], "nothing in D's place stopped");
     }
 
     #[test]
@@ -42710,6 +42909,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(json["nbformat_minor"], 5);
         assert!(!app.editors[0].buffer.is_dirty());
         assert!(screen(&app).text().contains("epoch one loss"));
+    }
+
+    /// Close Tab's and Quit's Save write a notebook as Save does, through its notebook: its
+    /// JSON with its outputs and counts, never the editable page it's shown as (Codex's batch
+    /// 3 review, 2).
+    #[test]
+    fn saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs() {
+        for leaving in [Command::CloseTab, Command::Quit] {
+            let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+            let (x, y) = find(&screen(&app), "train()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "re");
+            app.run(leaving);
+            assert!(
+                screen(&app).text().contains("Save changes to"),
+                "{leaving:?}"
+            );
+            typed(&mut app, "y");
+            enter(&mut app);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            let json: Value = serde_json::from_str(&saved)
+                .unwrap_or_else(|e| panic!("{leaving:?} wrote no notebook ({e}): {saved}"));
+            let cell = &json["cells"][1];
+            assert_eq!(cell["outputs"].as_array().unwrap().len(), 2, "{saved}");
+            assert_eq!(cell["source"], json!(["import torch\n", "retrain()"]));
+            assert_eq!(cell["execution_count"], 3);
+        }
     }
 
     #[test]

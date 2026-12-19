@@ -76,29 +76,17 @@ impl App {
             let name = self.editors[index].title();
             return Err(format!("{name} changed before {title} came: send it again"));
         }
-        let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
-        let was = (self.panes.get(focus).and_then(|i| self.editors.get(*i))).map(|e| e.object);
-        let Some(slot) = self.panes.get_mut(focus) else {
+        if self.panes.is_empty() {
             return Err("No pane to run it in".into());
-        };
-        *slot = index;
-        let result = if self.can_run(command) {
-            self.run(command);
-            Ok(())
-        } else {
-            Err(format!("{title} can't run here now"))
-        };
-        // The pane shows what it showed, found again by its object, since the command may
-        // have opened or closed files.
-        let back = was.and_then(|object| self.editors.iter().position(|e| e.object == object));
-        if let (Some(back), Some(slot)) = (back, self.panes.get_mut(focus)) {
-            *slot = back;
         }
-        let last = self.editors.len().saturating_sub(1);
-        for pane in &mut self.panes {
-            *pane = (*pane).min(last);
-        }
-        result
+        self.in_front(Some(index), |app| {
+            if app.can_run(command) {
+                app.run(command);
+                Ok(())
+            } else {
+                Err(format!("{title} can't run here now"))
+            }
+        })
     }
 
     /// Closes a document without saving it, as Don't Save does, where it is still at the
