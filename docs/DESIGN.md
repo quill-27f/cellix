@@ -5491,8 +5491,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   only when its content differs, comparing every line the window holds, not only the
   screen's. The window holds exactly the screen and what it watches, which is what the
   server compares; a new epoch drops all of it. A program no window watches is not numbered
-  and sends nothing. The kinds for Find, pictures, OSC 52 copies and input (`Key`, `Paste`,
-  `Mouse`, `Resize`, `Focus`, `Find`) are in 1.23's wire and come in the commits after. A
+  and sends nothing. A window's `Key`, `Paste`, `Mouse` and `Focus` go to the program as the
+  frame route's would (`App::state_program_act`). Sizing follows the frame route's rule that
+  the window that acted last sizes the programs: a state window that types, pastes or presses
+  in one becomes it (`Views::programs_by`), giving each program the size its area last asked
+  with `Resize`, and no frame view fits the pane meanwhile; a frame window's key or press
+  takes it back. Find, pictures and OSC 52 copies are in 1.23's wire and come in the commits
+  after. A
   window draws a program through its program part (`state::window::program`), in the area
   its layout gives it, on the side pane's ground, through the frame route's painter; its
   view back through history and its selection are its own, and what it's typed goes to the

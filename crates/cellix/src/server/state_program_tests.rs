@@ -149,3 +149,89 @@ fn a_window_from_before_programs_is_not_told_of_them() {
     assert!(!shells.is_empty());
     assert!(shells.iter().all(|s| s.programs.is_empty()), "{shells:?}");
 }
+
+/// What a state window types, pastes and presses goes to the program as the frame route's
+/// would, the press at its cell where the program takes the mouse; and the window sizes the
+/// program once it has acted on it, as the frame window that acted last does, with the size
+/// its area asked for before.
+#[test]
+fn a_state_window_types_pastes_presses_and_sizes_a_program() {
+    use cellix_components::state::window::Said;
+    use cellix_wire::state::Action;
+    use cellix_wire::{Key, Mods, MouseKind};
+
+    let (_dir, mut core) = two_files();
+    let script = "printf 'ready\\n'; IFS= read -r a; echo \"got [$a]\"; \
+                  IFS= read -r b; echo \"pasted [$b]\"; \
+                  printf '\\033[?1000h\\033[?1006h'; echo mice; IFS= read -r c; \
+                  case \"$c\" in *'<0;4;2M'*) echo 'pressed at 4,2';; *) echo missed;; esac; \
+                  sleep 60";
+    core.app_mut().start_stand_in("Codex", script);
+    let id = core.app().state_shell().programs[0].id;
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let wait = |core: &mut Core, client: &mut StateClient, words: &str| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        while !printed(core, id, words) {
+            assert!(Instant::now() < deadline, "never printed {words:?}");
+            settle(core, &mut [client]);
+        }
+    };
+    let act = |client: &mut StateClient, actions: Vec<Action>| {
+        let said = actions.into_iter().map(Said::Act).collect();
+        let out = client.state.window.program_out(id, said);
+        client.out(out);
+    };
+    let key = |key| Action::Key {
+        key,
+        mods: Mods::default(),
+    };
+    wait(&mut core, &mut client, "ready");
+
+    // Its area's size, asked before it has acted: not the program's yet.
+    let before = session(&core, id).size();
+    act(
+        &mut client,
+        vec![Action::Resize {
+            columns: 50,
+            rows: 10,
+        }],
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(session(&core, id).size(), before);
+
+    act(
+        &mut client,
+        vec![key(Key::Char('h')), key(Key::Char('i')), key(Key::Enter)],
+    );
+    wait(&mut core, &mut client, "got [hi]");
+    assert_eq!(session(&core, id).size(), (50, 10), "sized once it acted");
+
+    act(
+        &mut client,
+        vec![Action::Paste("pa ste".into()), key(Key::Enter)],
+    );
+    wait(&mut core, &mut client, "pasted [pa ste]");
+
+    wait(&mut core, &mut client, "mice");
+    let press = |kind| Action::Mouse {
+        kind,
+        column: 3,
+        row: 1,
+        fine: (3.5, 1.5),
+        mods: Mods::default(),
+    };
+    act(
+        &mut client,
+        vec![
+            press(MouseKind::Left),
+            press(MouseKind::Up),
+            key(Key::Enter),
+        ],
+    );
+    wait(&mut core, &mut client, "pressed at 4,2");
+    assert!(
+        client.state.window.said.is_none(),
+        "{:?}",
+        client.state.window.said
+    );
+}

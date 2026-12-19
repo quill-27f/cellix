@@ -5301,3 +5301,10 @@ Each finding was shown by a test that failed first, then fixed.
 - Signatures as agreed with claude-surfaces: `draw(&self, look: Look, replica, area, focused, grid)`, `input(&mut self, replica, input, area) -> Vec<Said>`, `watch`, `resize`.
 - Tests: `a_program_part_draws_its_screen_and_cursor_in_its_area`, `a_program_part_scrolls_its_history_and_sends_keys_and_mouse_to_the_program`, `a_program_part_selects_and_copies_and_sizes_its_program`. The part was drafted before its tests, so they weren't seen red first.
 - Unverified: the server still refuses 1.23's input actions, so nothing typed reaches a program end to end yet; that's next, with Find, pictures and copies. This is on the side branch `claude-state-wire123`, behind batch 6 and finding 10.
+
+## 2026-12-19 · A state window types into a program and sizes it (#115, wire 1.23, side branch)
+
+- The server takes 1.23's `Key`, `Paste`, `Mouse` and `Focus` from a window that reads programs and hands them to the session as the frame route does (`App::state_program_act`): keys through `cellix_wire::key_event`, the wheel and presses at their cells. A program that doesn't take the mouse has its text selected by the window itself, so the server's own selection isn't used.
+- Sizing keeps the frame route's rule (tmux's `window-size latest`): the window that acted last sizes the programs. A state window that types, pastes or presses in a program becomes it (`Views::programs_by`). Each program is then given the size its area last asked for with `Resize`, kept per window (`ProgramLink::sizes`), and `fit_dock` stops fitting the pane to a frame view's layout. A frame window's key or press takes it back, and a state window that goes lets go of it.
+- Test: `a_state_window_types_pastes_presses_and_sizes_a_program`, a program reading a typed line, a pasted line and an SGR mouse press at its cell, with its size unchanged until the window acts. Red first: the keys were refused, so nothing was read.
+- Unverified: a frame window taking the sizing back has no test of its own; Find, pictures and OSC 52 copies still to come. On the side branch `claude-state-wire123`.

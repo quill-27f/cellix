@@ -526,7 +526,20 @@ impl Link {
             Action::Answer(index) => app
                 .state_answer(id, index)
                 .map_err(|why| (Outcome::Rejected, why)),
-            // 1.23's input to a program comes with the window's program part.
+            // 1.23's input to a program, from a window that reads programs.
+            Action::Key { .. }
+            | Action::Paste(_)
+            | Action::Mouse { .. }
+            | Action::Resize { .. }
+            | Action::Focus(_)
+                if self.programs.on() =>
+            {
+                if let Action::Resize { columns, rows } = act.action {
+                    self.programs.sizes.insert(id, (columns, rows));
+                }
+                app.state_program_act(id, &act.action, &self.programs.sizes)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Key { .. }
             | Action::Paste(_)
             | Action::Mouse { .. }

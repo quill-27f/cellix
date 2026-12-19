@@ -6287,6 +6287,7 @@ impl App {
         };
         if acts {
             self.views.sizing = self.views.current;
+            self.views.programs_by = None;
         }
         // Whether Ctrl is held, for the pointer's link look. A key or a move carries it; a
         // terminal sends nothing when Ctrl alone goes down, so the shape follows at the next.
@@ -15253,8 +15254,9 @@ impl App {
 
     /// Keeps each session as big as the pane it's in.
     fn fit_dock(&mut self) {
-        // Only the window that acted last sizes them (`App::sizing_view`).
-        if !self.sizing_now() {
+        // Only the window that acted last sizes them (`App::sizing_view`), and none while a
+        // state window does (`Views::programs_by`).
+        if !self.sizing_now() || self.views.programs_by.is_some() {
             return;
         }
         if let (Some(screen), Some(size)) = (self.dock_screen(), self.session_size()) {

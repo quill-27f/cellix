@@ -47,6 +47,9 @@ pub(super) struct ProgramLink {
     /// Its client reads programs (1.23 and after).
     on: bool,
     watched: HashMap<ObjectId, Watched>,
+    /// The size each program's area in its window last asked for, given it while this
+    /// window sizes the programs.
+    pub sizes: HashMap<ObjectId, (u16, u16)>,
 }
 
 fn screen(head: &Head) -> Lines {

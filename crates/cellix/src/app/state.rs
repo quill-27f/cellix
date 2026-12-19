@@ -75,6 +75,65 @@ impl App {
         }
     }
 
+    /// An action of the acting state window on program `id` (1.23): a key, paste or press
+    /// goes to it as the frame route's would, and makes this window the one that sizes the
+    /// programs, each to the size its area last asked for (`sizes`); a size asked goes to the
+    /// program only while it is. Refused, with the reason, where the program is gone or the
+    /// action isn't one this server takes yet.
+    pub(crate) fn state_program_act(
+        &mut self,
+        id: ObjectId,
+        action: &cellix_wire::state::Action,
+        sizes: &std::collections::HashMap<ObjectId, (u16, u16)>,
+    ) -> Result<(), String> {
+        use cellix_wire::state::Action;
+        let at = (self.dock.sessions.iter())
+            .position(|s| s.object == id)
+            .ok_or("That program has closed")?;
+        let presses = match action {
+            Action::Key { .. } | Action::Paste(_) => true,
+            Action::Mouse { kind, .. } => !matches!(kind, cellix_wire::MouseKind::Move),
+            _ => false,
+        };
+        if presses && self.views.programs_by != Some(self.views.current) {
+            self.views.programs_by = Some(self.views.current);
+            let cell = self.cell_size();
+            for session in &mut self.dock.sessions {
+                if let Some(size) = sizes.get(&session.object) {
+                    session.resize(*size, cell);
+                }
+            }
+        }
+        let session = &mut self.dock.sessions[at];
+        match action {
+            Action::Key { key, mods } => session.key(cellix_wire::key_event(*key, *mods)),
+            Action::Paste(text) => session.paste(text),
+            Action::Mouse {
+                kind,
+                column,
+                row,
+                fine,
+                mods,
+            } => match mouse_kind(*kind) {
+                MouseKind::ScrollUp => session.wheel(true, (*column, *row), *fine),
+                MouseKind::ScrollDown => session.wheel(false, (*column, *row), *fine),
+                kind => {
+                    // Text it selects is the window's own to copy, not the server's.
+                    session.mouse(kind, (*column, *row), *fine, mods.shift);
+                }
+            },
+            Action::Resize { columns, rows } => {
+                if self.views.programs_by == Some(self.views.current) {
+                    let cell = self.cell_size();
+                    self.dock.sessions[at].resize((*columns, *rows), cell);
+                }
+            }
+            Action::Focus(keys) => session.tell_keys(*keys),
+            _ => return Err("Not something this server does".into()),
+        }
+        Ok(())
+    }
+
     /// A program in the side pane by its identity on the state route.
     pub(crate) fn state_session(&self, id: ObjectId) -> Option<&crate::dock::Session> {
         self.dock.sessions.iter().find(|s| s.object == id)
@@ -176,6 +235,23 @@ impl App {
             .find(|e| e.buffer.path() == Some(path.as_path()))
             .map(|e| e.object)
             .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+}
+
+/// The wire's mouse kind as the input's.
+fn mouse_kind(kind: cellix_wire::MouseKind) -> MouseKind {
+    use cellix_wire::MouseKind as Wire;
+    match kind {
+        Wire::Left => MouseKind::Left,
+        Wire::Middle => MouseKind::Middle,
+        Wire::Right => MouseKind::Right,
+        Wire::Up => MouseKind::Up,
+        Wire::Drag => MouseKind::Drag,
+        Wire::Move => MouseKind::Move,
+        Wire::ScrollUp => MouseKind::ScrollUp,
+        Wire::ScrollDown => MouseKind::ScrollDown,
+        Wire::ScrollLeft => MouseKind::ScrollLeft,
+        Wire::ScrollRight => MouseKind::ScrollRight,
     }
 }
 
