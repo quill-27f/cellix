@@ -1320,7 +1320,64 @@ impl Choice {
         }
         matches!(self, Choice::Cancel)
     }
+
+    /// Whether it throws work away for good, or changes what can't be changed back: no
+    /// letter answers with one of these but n with Don't Save, the Save question's own,
+    /// which its button names (Codex's review of a8cdda61, 4).
+    fn loses_work(&self) -> bool {
+        matches!(
+            self,
+            Choice::Discard(_)
+                | Choice::DiscardFile(..)
+                | Choice::Delete(_)
+                | Choice::Reload
+                | Choice::Overwrite
+                | Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
+                | Choice::DeleteComment(_)
+                | Choice::DeleteReply(..)
+                | Choice::DeleteRole(_)
+                | Choice::Git(GitChoice::DropStash(_) | GitChoice::Abort(_))
+        )
+    }
 }
+
+#[cfg(test)]
+impl App {
+    /// Draws this window and presses the dialog's button `label` where it's drawn, as a
+    /// person answers a question that loses work, which has no letter.
+    pub(crate) fn press_button(&mut self, label: &str) {
+        let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
+        self.draw(&mut grid);
+        let cells = format!("[{label}]");
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find(&cells)?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{cells} not drawn:\n{}", grid.text()));
+        self.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::Left,
+            x: x + 1,
+            y,
+            fine_x: f32::from(x + 1),
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// A dialog as a window last drew it: which question (`App::confirm_id`), and its buttons
+/// shown, where they stood, with the one picked. None for those once the window has been
+/// resized, until the dialog is drawn at its new size.
+#[derive(Clone, Debug)]
+pub(crate) struct DialogDrawn {
+    question: u64,
+    layout: Option<DialogLayout>,
+}
+
+/// A dialog's buttons shown, as (index, cells, x, y), with the one picked.
+type DialogLayout = (Vec<(usize, String, u16, u16)>, Option<usize>);
 
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
@@ -6418,6 +6475,11 @@ impl App {
             Event::Paste(text) => self.paste(&text),
             Event::Resize(w, h) => {
                 self.view.size = (w, h);
+                // What was drawn at the old size no longer stands where keys and presses
+                // would find it: they wait for the dialog drawn at this one.
+                if let Some(drawn) = self.view.dialog_drawn.get_mut() {
+                    drawn.layout = None;
+                }
                 self.dock.docked = self.docked();
                 self.agents.docked = self.docked();
             }
@@ -9943,20 +10005,25 @@ impl App {
     }
 
     fn confirm_key(&mut self, mut confirm: Confirm, key: KeyEvent) {
-        // Keys answer only with the buttons drawn: in a window too narrow for all of them,
-        // the ones left out can't be picked, by an arrow, a letter or Enter.
-        let shown: Vec<usize> = (self.confirm_buttons(&confirm).into_iter())
-            .map(|(i, ..)| i)
-            .collect();
+        if key.key == Key::Esc {
+            self.raised = None;
+            self.choose(Choice::Cancel);
+            return;
+        }
+        // Keys answer only with the buttons as this window drew them: in a window too narrow
+        // for all of them, the ones left out can't be picked, by an arrow, a letter or Enter,
+        // and after a resize none can until the dialog is drawn at the new size.
+        let Some((placed, drawn_pick)) = self.confirm_seen(&confirm) else {
+            self.asking = Some(confirm);
+            return;
+        };
+        let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
         let at = |i: usize| shown.iter().position(|s| *s == i);
         let count = shown.len();
         let picked = match key.key {
-            Key::Esc => {
-                self.raised = None;
-                self.choose(Choice::Cancel);
-                return;
-            }
-            Key::Enter => Self::confirm_pick(&confirm, &shown),
+            // The pick drawn, or a safe one picked since: never an answer moved to unseen.
+            Key::Enter => Self::confirm_pick(&confirm, &shown)
+                .filter(|i| Some(*i) == drawn_pick || confirm.buttons[*i].1.is_safe()),
             Key::Right | Key::Down | Key::Tab if count > 0 => {
                 let next = at(confirm.selected).map_or(0, |a| (a + 1) % count);
                 confirm.selected = shown[next];
@@ -9967,13 +10034,7 @@ impl App {
                 confirm.selected = shown[next];
                 None
             }
-            Key::Char('y' | 'Y') => Some(0),
-            Key::Char('n' | 'N') => Some(1),
-            Key::Char(c) => {
-                let letter = c.to_ascii_lowercase();
-                let starts = |label: &str| label.to_lowercase().starts_with(letter);
-                (shown.iter().copied()).find(|i| starts(confirm.buttons[*i].0))
-            }
+            Key::Char(c) => Self::confirm_letter(&confirm, c),
             _ => None,
         };
         let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
@@ -10093,6 +10154,10 @@ impl App {
         };
         let mut placed = Vec::new();
         for (row, extra) in [(0..split, 0), (split..n, under)] {
+            // A row below the window is drawn nowhere, and none of its buttons answers.
+            if y + extra >= self.view.size.1 {
+                continue;
+            }
             let mut shown: Vec<usize> = row.collect();
             if safe.is_none() && width(&shown) > room {
                 shown.clear();
@@ -10118,6 +10183,61 @@ impl App {
         }
         placed.sort_by_key(|(i, ..)| *i);
         placed
+    }
+
+    /// The button a letter names, the same at every width: n the one that says Don't, as
+    /// Don't Save and Don't allow, else the safe one; y the first; another letter the first
+    /// whose label starts with it. None for an answer that loses work for good but n's Don't
+    /// Save (`Choice::loses_work`), so a letter never deletes, discards or grants more than it
+    /// says (Codex's review of a8cdda61, 3 and 4).
+    fn confirm_letter(confirm: &Confirm, c: char) -> Option<usize> {
+        let letter = c.to_lowercase().next()?;
+        let labels = || {
+            confirm
+                .buttons
+                .iter()
+                .map(|(label, _)| label.to_lowercase())
+        };
+        let named = match letter {
+            'n' => {
+                let dont = labels().position(|l| l.starts_with("don't") || l.starts_with("don’t"));
+                return dont.or(confirm.safe());
+            }
+            'y' => (!confirm.buttons.is_empty()).then_some(0),
+            _ => labels().position(|l| l.starts_with(letter)),
+        };
+        named.filter(|i| !confirm.buttons[*i].1.loses_work())
+    }
+
+    /// A dialog's question as `DialogDrawn` keeps it: the question asked, by its asker's id,
+    /// and its words and buttons.
+    fn confirm_id(&self, confirm: &Confirm) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?}", self.raised.as_ref().map(|r| r.id)).hash(&mut hasher);
+        confirm.title.hash(&mut hasher);
+        confirm.detail.hash(&mut hasher);
+        for (label, _) in &confirm.buttons {
+            label.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// The dialog's buttons and pick as this window last drew them, which keys and presses
+    /// answer against; as they'd be drawn now where it hasn't drawn this question; and None
+    /// where it was resized since, until the dialog is drawn at the new size (Codex's review
+    /// of a8cdda61, 1).
+    fn confirm_seen(&self, confirm: &Confirm) -> Option<DialogLayout> {
+        let question = self.confirm_id(confirm);
+        if let Some(drawn) = &*self.view.dialog_drawn.borrow()
+            && drawn.question == question
+        {
+            return drawn.layout.clone();
+        }
+        let placed = self.confirm_buttons(confirm);
+        let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
+        let pick = Self::confirm_pick(confirm, &shown);
+        Some((placed, pick))
     }
 
     /// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
@@ -10171,6 +10291,10 @@ impl App {
         let placed = self.confirm_buttons(confirm);
         let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
         let pick = Self::confirm_pick(confirm, &shown);
+        *self.view.dialog_drawn.borrow_mut() = Some(DialogDrawn {
+            question: self.confirm_id(confirm),
+            layout: Some((placed.clone(), pick)),
+        });
         for (i, cells, x, y) in &placed {
             let (i, y) = (*i, *y);
             let on = Some(i) == pick;
@@ -22306,7 +22430,10 @@ impl App {
     /// A press on the question about the workspace: a button answers it, anywhere else
     /// leaves it up.
     fn confirm_click(&mut self, confirm: Confirm, mouse: MouseEvent) {
-        let spots = self.confirm_buttons(&confirm);
+        // Where this window drew them, and nowhere after a resize it hasn't drawn yet.
+        let spots = self
+            .confirm_seen(&confirm)
+            .map_or(Vec::new(), |(placed, _)| placed);
         let width = |cells: &String| cells.chars().count() as u16;
         // Where it's painted, raised in its row.
         let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
@@ -31443,6 +31570,9 @@ mod tests {
         menu(&mut app, "gamma.rs", "Delete");
         typed(&mut app, "y");
         enter(&mut app);
+        assert!(dir.path().join("gamma.rs").exists(), "no letter deletes");
+        menu(&mut app, "gamma.rs", "Delete");
+        app.press_button("Delete");
         assert!(!dir.path().join("gamma.rs").exists());
         assert!(!screen(&app).text().contains("gamma.rs"));
     }
@@ -33886,6 +34016,140 @@ mod tests {
         assert!(app.overlay_is_open(), "the edit still there to ask about");
         let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
         assert!(on_disk.starts_with("first line"), "and never saved");
+    }
+
+    /// A dialog answers against what this window last drew of it. Drawn at 20 columns with
+    /// Cancel alone, then resized before it's drawn again, a press where Cancel's C was
+    /// lands on nothing, though Don't Save now stands there; and with Don't Save picked
+    /// wide, drawn narrow with Cancel picked, then widened, Enter answers nothing until the
+    /// dialog is drawn at the new size (Codex's review of a8cdda61, 1).
+    #[test]
+    fn a_press_or_enter_after_a_resize_waits_for_the_dialog_drawn_at_the_new_size() {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(20, 27));
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        let (x, y) = find(&screen(&app), "[C");
+        app.handle(Event::Resize(26, 30));
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(
+            app.overlay_is_open(),
+            "the press waits for the dialog drawn at 26"
+        );
+        let (x, y) = find(&screen(&app), "[Cancel]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(!app.overlay_is_open(), "a press on Cancel as drawn cancels");
+        app.handle(Event::Resize(60, 30));
+        app.run(Command::CloseTab);
+        screen(&app);
+        key(&mut app, Key::Right);
+        assert!(screen(&app).text().contains("[Don't Save]"));
+        app.handle(Event::Resize(20, 30));
+        screen(&app);
+        app.handle(Event::Resize(60, 30));
+        enter(&mut app);
+        assert!(
+            app.overlay_is_open(),
+            "Enter waits for the dialog drawn at 60"
+        );
+        key(&mut app, Key::Esc);
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "and never saved");
+    }
+
+    /// A window cut short under a dialog leaves its buttons' row below the screen: none of
+    /// them is drawn, so no key answers with one, by its letter or by Enter (Codex's review
+    /// of a8cdda61, 2).
+    #[test]
+    fn buttons_below_the_window_take_no_keys() {
+        let (dir, mut app) = project();
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        screen(&app);
+        app.handle(Event::Resize(26, 4));
+        let grid = screen(&app);
+        assert!(!grid.text().contains("Save]"), "{}", grid.text());
+        for letter in ["n", "N", "d", "s", "y"] {
+            typed(&mut app, letter);
+            assert!(
+                app.overlay_is_open(),
+                "{letter} answered with a button not drawn"
+            );
+        }
+        for step in [Key::Right, Key::Left, Key::Tab] {
+            key(&mut app, step);
+            enter(&mut app);
+            assert!(app.overlay_is_open(), "{step:?} then Enter answered");
+        }
+        app.handle(Event::Resize(100, 30));
+        screen(&app);
+        key(&mut app, Key::Esc);
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "and never saved");
+    }
+
+    /// A letter names the same button at every width: a, Allow once, never grants Always
+    /// allow because Allow once was left out of a narrow row (Codex's review of a8cdda61, 3).
+    #[cfg(unix)]
+    #[test]
+    fn a_letter_never_grants_more_than_it_names() {
+        use browser_actions::terminal::Decision;
+        for project_too in [false, true] {
+            for w in 44..=70 {
+                let (_dir, mut app) = project();
+                app.handle(Event::Resize(w, 40));
+                let decided = app.ask_for_site_access(project_too);
+                let grid = screen(&app);
+                let once_drawn = grid.text().contains("[Allow once]");
+                typed(&mut app, "a");
+                match decided.try_recv() {
+                    Ok(decision) => assert!(
+                        decision == Decision::Once && once_drawn,
+                        "a at {w} columns answered {decision:?}"
+                    ),
+                    Err(_) => assert!(!once_drawn, "a at {w} answered nothing"),
+                }
+            }
+        }
+    }
+
+    /// n answers no: Don't Save where the question has it, else the safe answer. On "Discard
+    /// changes?", where Discard is the second button, n cancels and the untracked file it
+    /// would delete stays, at a width with room for both buttons and one without; d, the
+    /// first letter of an answer that loses work for good, picks nothing (Codex's review of
+    /// a8cdda61, 4).
+    #[test]
+    fn n_never_discards_where_the_question_has_no_dont() {
+        for w in [22, 23, 40, 100] {
+            let (dir, mut app) = project();
+            app.handle(Event::Resize(w, 30));
+            let path = PathBuf::from("beta.rs");
+            app.put_question(Confirm {
+                title: "Discard changes to beta.rs?".into(),
+                detail: "This file isn't in git, so it will be deleted.".into(),
+                buttons: vec![
+                    ("Cancel", Choice::Cancel),
+                    ("Discard", Choice::DiscardFile(path, true)),
+                ],
+                selected: 0,
+            });
+            screen(&app);
+            for letter in ["d", "D"] {
+                typed(&mut app, letter);
+                assert!(app.overlay_is_open(), "{letter} answered at {w}");
+                assert!(dir.path().join("beta.rs").exists(), "{letter} at {w}");
+            }
+            typed(&mut app, "n");
+            assert!(
+                dir.path().join("beta.rs").exists(),
+                "n deleted beta.rs at {w}"
+            );
+            assert!(!app.overlay_is_open(), "n cancels at {w}");
+        }
     }
 
     #[test]
@@ -36791,6 +37055,8 @@ chmod +x terminal-browser"#,
                 click(&mut app, close, area.y);
                 assert!(screen(&app).text().contains("Stop Codex?"));
                 key(&mut app, Key::Right);
+                // Enter answers with the pick drawn.
+                screen(&app);
                 key(&mut app, Key::Enter);
                 assert_eq!(app.dock.sessions.len(), left);
                 assert_eq!(app.group_rects(), groups);
@@ -40211,7 +40477,7 @@ chmod +x terminal-browser"#,
         app.run(Command::Save);
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n", "it asks");
         assert!(screen(&app).text().contains("changed on disk"));
-        key(&mut app, Key::Char('o'));
+        app.press_button("Overwrite");
         assert!(app.nothing_over());
         assert!(fs::read_to_string(&path).unwrap().starts_with("mine"));
     }

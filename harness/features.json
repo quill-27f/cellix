@@ -14767,5 +14767,33 @@
     "title": "In a window too narrow for all of a question's buttons, the dialog shows the safe answer, as Cancel, and leaves others out rather than overlap them: a press on what's drawn answers with that button, and a key for a button left out, as n for Don't Save, answers nothing, so the edit is kept",
     "test": "a_narrow_dialog_answers_only_with_the_buttons_drawn",
     "passes": true
+  },
+  {
+    "id": "frame-dialog-stale-after-resize",
+    "milestone": 17,
+    "title": "A press or Enter on a dialog after the window is resized does nothing until the dialog is drawn at the new size: a press where Cancel was drawn never lands on Don't Save standing there now, and Enter never answers with a pick moved to but not yet drawn",
+    "test": "a_press_or_enter_after_a_resize_waits_for_the_dialog_drawn_at_the_new_size",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-offscreen-buttons",
+    "milestone": 17,
+    "title": "A dialog whose buttons' row is below a window cut short answers no key: no letter, arrow or Enter picks a button that isn't drawn",
+    "test": "buttons_below_the_window_take_no_keys",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-letter-stable",
+    "milestone": 17,
+    "title": "A letter names the same button of a site's access question at every width: a is Allow once, and never grants Always allow where Allow once was left out of a narrow row",
+    "test": "a_letter_never_grants_more_than_it_names",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-n-means-no",
+    "milestone": 17,
+    "title": "n answers no on every question: Don't Save where there is one, else Cancel, so on Discard changes? it never deletes the file; no letter answers with what loses work for good",
+    "test": "n_never_discards_where_the_question_has_no_dont",
+    "passes": true
   }
 ]

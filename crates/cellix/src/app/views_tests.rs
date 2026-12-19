@@ -156,6 +156,8 @@ fn a_save_question_shows_in_every_view_and_one_answer_closes_it() {
 
     // Don't Save, from the window that didn't ask.
     key(&mut app, other, Key::Right);
+    // Enter answers with the pick drawn.
+    draw(&mut app, other);
     key(&mut app, other, Key::Enter);
     assert!(!app.asking());
     for view in [0, other] {

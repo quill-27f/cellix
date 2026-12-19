@@ -978,6 +978,8 @@ mod tests {
         );
         assert!(dirty.exists(), "refused");
         app.handle(Event::Key(KeyEvent::plain(Key::Char('r'))));
+        assert!(dirty.exists(), "no letter removes what loses work");
+        app.press_button("Remove Anyway");
         assert!(!dirty.exists(), "asked twice, it goes");
         assert!(
             git(&root, &["branch", "--list", "dirty"]).contains("dirty"),

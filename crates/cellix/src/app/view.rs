@@ -180,6 +180,9 @@ pub struct View {
     /// columns with their fractions, for a press on it to open its menu. Where it goes is
     /// the bar's to work out as it lays its details out, beside a message or not.
     pub(super) status_zoom: std::cell::Cell<Option<(f32, f32)>>,
+    /// The workspace's question as this window last drew it, which its keys and presses
+    /// answer against (`App::confirm_seen`).
+    pub(super) dialog_drawn: std::cell::RefCell<Option<super::DialogDrawn>>,
     /// Desktop's bridge has no terminal window to draw its All Projects or
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
@@ -325,6 +328,7 @@ impl View {
             status_paint: std::cell::Cell::new((0, 0)),
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
+            dialog_drawn: std::cell::RefCell::new(None),
             direct_desktop: false,
             native_browser: false,
             browser_actions: false,

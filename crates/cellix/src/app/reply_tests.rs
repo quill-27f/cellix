@@ -149,7 +149,7 @@ fn a_reply_is_deleted_and_the_agent_is_told_what_it_hasnt_had() {
     app.thread_hit(ThreadHit::DeleteReply(id, 1));
     assert!(app.asking.is_some());
     assert!(screen(&app).text().contains("Delete this reply?"));
-    key(&mut app, Key::Char('d'));
+    app.press_button("Delete");
     assert!(app.nothing_over());
     let thread = &saved(&dir)[0];
     assert_eq!(thread.replies.len(), 1);

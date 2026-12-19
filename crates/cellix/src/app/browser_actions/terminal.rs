@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 mod page;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
     Deny,
     Once,
@@ -300,6 +300,27 @@ impl App {
         .then_some(self.terminal_driver.status.as_str())
     }
 
+    /// Asks for site access as an agent's browser action does, with a job that takes the
+    /// answer and nothing else: the decision the question's answer sends.
+    #[cfg(test)]
+    pub(crate) fn ask_for_site_access(&mut self, project: bool) -> Receiver<Decision> {
+        let (_, notices) = mpsc::channel();
+        let (reply, _) = mpsc::channel();
+        let (permission, decided) = mpsc::channel();
+        self.terminal_driver.running = Some(Job {
+            pane: 0,
+            reply,
+            notices,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            permission: Some(permission),
+            previous: String::new(),
+            deadline: Instant::now() + Duration::from_secs(600),
+        });
+        let detail = "https://example.com\nAn agent wants to click. “Allow once” lasts until the page changes. “Always allow” saves access to this site on this machine.";
+        self.put_question(site_question(detail.into(), project));
+        decided
+    }
+
     pub(crate) fn poll_terminal_action(&mut self) -> bool {
         let state = &mut self.terminal_driver;
         if state.running.is_none() {
@@ -339,25 +360,7 @@ impl App {
                 if self.asking.is_some() {
                     let _ = sender.send(Decision::Deny);
                 } else {
-                    let mut question = Confirm {
-                        title: "Allow browser access?".into(),
-                        detail,
-                        buttons: vec![
-                            ("Allow once", Choice::Browser(Decision::Once)),
-                            ("Don’t allow", Choice::Browser(Decision::Deny)),
-                            ("Always allow", Choice::Browser(Decision::Always)),
-                        ],
-                        selected: 1,
-                    };
-                    if project {
-                        question.buttons.insert(
-                            2,
-                            ("Allow for this project", Choice::Browser(Decision::Project)),
-                        );
-                        question.detail.push_str(
-                            " Project access saves this site and port for this workspace until reset.",
-                        );
-                    }
+                    let question = site_question(detail, project);
                     // Never ask for a decision on a cut-off origin.
                     if self.confirm_area(&question).h > self.view.size.1 || self.view.size.0 < 44 {
                         let _ = sender.send(Decision::Deny);
@@ -390,4 +393,30 @@ impl App {
         }
         true
     }
+}
+
+/// The question an agent's browser action asks before it acts on a site: Allow once, Don't
+/// allow, which is picked, and Always allow, with Allow for this project where the
+/// workspace can keep a grant of its own.
+fn site_question(detail: String, project: bool) -> Confirm {
+    let mut question = Confirm {
+        title: "Allow browser access?".into(),
+        detail,
+        buttons: vec![
+            ("Allow once", Choice::Browser(Decision::Once)),
+            ("Don’t allow", Choice::Browser(Decision::Deny)),
+            ("Always allow", Choice::Browser(Decision::Always)),
+        ],
+        selected: 1,
+    };
+    if project {
+        question.buttons.insert(
+            2,
+            ("Allow for this project", Choice::Browser(Decision::Project)),
+        );
+        question
+            .detail
+            .push_str(" Project access saves this site and port for this workspace until reset.");
+    }
+    question
 }
