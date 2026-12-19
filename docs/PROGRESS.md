@@ -5436,3 +5436,10 @@ Each finding was shown by a test that failed first, then fixed.
 ## 2026-12-19 · An Agents list test no longer needs an agent installed (batch 7's Linux check)
 
 - `with_no_state_shown_the_times_end_at_the_rows_end` compared the times' end with the `claude` command under START, which is listed only where Claude Code is installed: the Linux container has no agent CLI, so it failed there with "no command". It now pretends `claude` is installed (`pretend_installed`), as the other list tests do. Red on the Mac with nothing pretended installed ("no command"), green with it.
+
+## 2026-12-19 · What changed reads at 4.5 to 1 on a sheet's picked row too (claude-review on 0461d953)
+
+- claude-review found the dark theme's #7DB4F5 at 4.15 to 1 on a sheet's picked row (`row_active`, Review's M on its picked row); the test checked only the sidebar's. Dark is now #8CBFF8, the same hue (212°), 4.66 there, 8.06 on the sheet; light's #2C5DB5 was already 4.69 on its picked row.
+- Test: `what_changed_is_a_blue_apart_from_what_needs_you` checks a picked row on the sheet at 4.5 in both themes; it failed with the old blue ("dark: 4.15 to 1 on a picked row on the sheet").
+- Scenes 320-changed-marks and 320-changed-marks-light now wait for the edit they show ("// use std::collections"). Left as they are, as the review said: the light warning matching needs-you's amber, and Gemini's mark sharing the blue.
+- Pictured: in 13-source-diff the picked PLAN.md row's M is #8CBFF8 on #3E3850, 5.79 to 1 as painted. ui-expert on 13-source-control, 13-source-diff and 320-changed-marks: reads as modified, apart from the accent and the amber, not too pale. Left for the lead, not changed here: Source Control colours only the letter while the tree colours a changed folder's name (VS Code colours the name in both), and the `src` folder's own blue icon is close to the blue.

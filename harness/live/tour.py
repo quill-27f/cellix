@@ -114,6 +114,8 @@ EXPECT = {
     "13-review": "Discard",
     "13-source-control": "SOURCE CONTROL",
     "13-source-control-light": "SOURCE CONTROL",
+    "320-changed-marks": "// //! A bounded queue",
+    "320-changed-marks-light": "// //! A bounded queue",
     # The diff it opens: SOURCE CONTROL shows before the press too, and a loaded machine
     # can take more than a second to read what changed.
     "13-source-diff": "Change 1",

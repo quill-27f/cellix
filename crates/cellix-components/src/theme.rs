@@ -723,7 +723,7 @@ impl Default for Theme {
             heading: text,
             // The light theme's blue, raised to read on a picked row in the sidebar (4.7 to 1)
             // and kept clear of the lavender accent.
-            git_modified: Rgb(0x7d, 0xb4, 0xf5),
+            git_modified: Rgb(0x8c, 0xbf, 0xf8),
             git_added: green,
             input: sunk,
             find_match: mix(sheet, yellow, 0.45),
@@ -1099,7 +1099,7 @@ mod tests {
             light.attention
         );
         assert_eq!(dark.git_added, Rgb(0x4c, 0xc4, 0x8c), "done, and added");
-        assert_eq!(dark.git_modified, Rgb(0x7d, 0xb4, 0xf5), "changed");
+        assert_eq!(dark.git_modified, Rgb(0x8c, 0xbf, 0xf8), "changed");
         assert_eq!(dark.error, Rgb(0xdc, 0x8c, 0x95), "removed or failed");
         // Check the wash strengths independently of the theme constructor.
         let over = |ground: Rgb, share: f32| mix(ground, Rgb(255, 255, 255), share);
@@ -1432,9 +1432,12 @@ mod tests {
             );
             let side = theme.on_frame();
             // A picked row in the light sidebar takes 4 to 1: the pick is 4.34 there, where
-            // the brown it replaces was 4.09 and the added green beside it is 3.76.
+            // the brown it replaces was 4.09 and the added green beside it is 3.76. A picked
+            // row on a sheet, as Review's M on its row, reads at 4.5: dark's #7db4f5 was 4.15
+            // there (claude-review).
             for (ground, behind, least) in [
                 ("the sheet", theme.text.bg, 4.5),
+                ("a picked row on the sheet", theme.row_active, 4.5),
                 ("the caret's line", theme.line, 4.5),
                 ("the bar", theme.bar.bg, 4.5),
                 ("the sidebar", side.sidebar.bg, 4.5),
