@@ -1424,3 +1424,86 @@ fn a_question_reaches_an_older_client_as_a_request_for_leave() {
     assert_eq!(kinds(&mut new), vec![cellix_wire::InboxKind::Question]);
     assert_eq!(kinds(&mut old), vec![cellix_wire::InboxKind::Permission]);
 }
+
+/// A press counts against the dialog as the window shows it, the last drawn with a frame
+/// it has acknowledged: resized from 20 columns to 26, the server draws the dialog anew, but
+/// while that frame is on its way a press where Cancel's C was drawn lands on nothing,
+/// though Don't Save stands there now. Once the window takes the frame, Cancel as drawn
+/// cancels (Codex's recheck of b57541d0, 2).
+#[test]
+fn a_press_counts_against_the_dialog_the_window_has_shown() {
+    let (dir, mut core) = core();
+    let mut client = attach(&mut core, (20, 27));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let find = |held: &Held, words: &str| {
+        let text = text_of(held.mirror.grid());
+        let (y, row) = (text.lines().enumerate())
+            .find(|(_, row)| row.contains(words))
+            .unwrap_or_else(|| panic!("{words:?} not shown:\n{text}"));
+        (
+            row[..row.find(words).unwrap()].chars().count() as f32,
+            y as f32,
+        )
+    };
+    let press = |(x, y): (f32, f32)| {
+        ClientMsg::Input(cellix_wire::Input::Mouse {
+            steps: 1,
+            kind: cellix_wire::MouseKind::Left,
+            x: x + 1.5,
+            y: y + 0.5,
+            mods: cellix_wire::Mods::default(),
+        })
+    };
+    let c = find(&held, "[C");
+    client
+        .send(&ClientMsg::Resize(Display {
+            cols: 26,
+            rows: 30,
+            ..Display::default()
+        }))
+        .unwrap();
+    // Drawn at 26, and that frame not yet taken.
+    for _ in 0..4 {
+        now += FRAME_GAP * 2;
+        core.step(now);
+    }
+    client.send(&press(c)).unwrap();
+    now += FRAME_GAP * 2;
+    core.step(now);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(core.app().asking(), "the press answered unseen");
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    client.send(&press(find(&held, "[Cancel]"))).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(!core.app().asking(), "Cancel as shown cancels");
+    assert!(
+        text_of(held.mirror.grid()).contains("abcone"),
+        "the edit kept"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// Steps `core` a few frames apart, `held` taking and acknowledging what comes.
+fn settle(core: &mut Core, client: &mut ClientConn, held: &mut Held, now: &mut Instant) {
+    for _ in 0..4 {
+        *now += FRAME_GAP * 2;
+        core.step(*now);
+        held.take(client, true);
+    }
+}

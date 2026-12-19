@@ -14795,5 +14795,26 @@
     "title": "n answers no on every question: Don't Save where there is one, else Cancel, so on Discard changes? it never deletes the file; no letter answers with what loses work for good",
     "test": "n_never_discards_where_the_question_has_no_dont",
     "passes": true
+  },
+  {
+    "id": "frame-dialog-unseen-no-key",
+    "milestone": 17,
+    "title": "A question a window hasn't drawn answers no key but Escape: Right then Enter never picks Don't Save or Always allow before the dialog is shown",
+    "test": "a_dialog_not_drawn_yet_answers_no_key",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-shown-on-ack",
+    "milestone": 17,
+    "title": "A press on a server's window counts against the dialog as that window shows it, the last drawn with a frame it acknowledged: while a resized dialog's frame is on its way, a press where Cancel was answers nothing",
+    "test": "a_press_counts_against_the_dialog_the_window_has_shown",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-no-irreversible-letter",
+    "milestone": 17,
+    "title": "No letter answers with what can't be taken back: ending a review with drafts, replacing or overwriting a file, posting, stopping, undoing a turn, removing, lasting site access",
+    "test": "no_letter_answers_with_what_cant_be_taken_back",
+    "passes": true
   }
 ]

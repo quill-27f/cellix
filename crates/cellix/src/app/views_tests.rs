@@ -607,6 +607,7 @@ fn don_t_save_in_another_window_closes_the_file_asked_about() {
     assert_eq!(asked.as_deref(), Some("Save changes to a.txt?"));
     let front = app.with_view(other, |app| app.editors[app.active()].title());
     assert_eq!(front, "b.txt", "the answering window shows b.txt");
+    draw(&mut app, other);
     key(&mut app, other, Key::Char('n'));
     let titles: Vec<String> = app.editors.iter().map(|e| e.title()).collect();
     assert_eq!(titles, ["b.txt"], "a.txt closed, b.txt kept");
@@ -659,6 +660,7 @@ fn closing_a_file_behind_a_split_keeps_the_split() {
         .unwrap();
     let asked = app.with_view(other, |app| app.state_question().map(|q| q.title));
     assert_eq!(asked.as_deref(), Some("Save changes to a.txt?"));
+    draw(&mut app, other);
     key(&mut app, other, Key::Char('n'));
     let titles: Vec<String> = app.editors.iter().map(|e| e.title()).collect();
     assert_eq!(titles, ["b.txt", "c.txt"], "a.txt closed");

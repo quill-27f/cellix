@@ -962,6 +962,8 @@ mod tests {
         assert!(screen(&app).text().contains("Remove the worktree clean?"));
         assert!(clean.exists(), "nothing yet");
         app.handle(Event::Key(KeyEvent::plain(Key::Char('r'))));
+        assert!(clean.exists(), "no letter removes it");
+        app.press_button("Remove");
         assert!(!clean.exists(), "removed");
         assert!(
             git(&root, &["branch", "--list", "clean"]).contains("clean"),
@@ -970,7 +972,7 @@ mod tests {
         // With changes, once isn't enough.
         right(&mut app, "dirty");
         choose(&mut app, "Remove Worktree…");
-        app.handle(Event::Key(KeyEvent::plain(Key::Char('r'))));
+        app.press_button("Remove");
         let text = screen(&app).text();
         assert!(
             text.contains("dirty has changes that aren't committed"),

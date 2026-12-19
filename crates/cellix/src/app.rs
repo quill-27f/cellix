@@ -1321,28 +1321,73 @@ impl Choice {
         matches!(self, Choice::Cancel)
     }
 
-    /// Whether it throws work away for good, or changes what can't be changed back: no
-    /// letter answers with one of these but n with Don't Save, the Save question's own,
-    /// which its button names (Codex's review of a8cdda61, 4).
+    /// Whether it can't be taken back: it throws work away, writes over or removes what's
+    /// there, stops what's running, publishes, or grants lasting access. No letter answers
+    /// with one of these but n with Don't Save, the Save question's own, which its button
+    /// names. Every choice is named here, so a new one is placed on purpose, never given a
+    /// letter by default (Codex's review of a8cdda61, 4, and its recheck, 3).
     fn loses_work(&self) -> bool {
-        matches!(
-            self,
+        match self {
+            Choice::Cancel
+            | Choice::Cells(_)
+            | Choice::Save(_)
+            | Choice::KeepRunning
+            | Choice::ExportPdf(_)
+            | Choice::PasteFiles(_, crate::files::Conflict::KeepBoth)
+            | Choice::ReceiveFile(_, _, crate::files::Conflict::KeepBoth)
+            // Commits put on main, which git takes back.
+            | Choice::Worktree(WorktreeChoice::MergeThrough(_)) => false,
+            #[cfg(unix)]
+            Choice::Browser(decision) => {
+                use browser_actions::terminal::Decision;
+                match decision {
+                    Decision::Deny | Decision::Once | Decision::Resume => false,
+                    // Lasting access, and approvals cleared for good.
+                    Decision::Always | Decision::Project | Decision::Reset => true,
+                }
+            }
             Choice::Discard(_)
-                | Choice::DiscardFile(..)
-                | Choice::Delete(_)
-                | Choice::Reload
-                | Choice::Overwrite
-                | Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
-                | Choice::DeleteComment(_)
-                | Choice::DeleteReply(..)
-                | Choice::DeleteRole(_)
-                | Choice::Git(GitChoice::DropStash(_) | GitChoice::Abort(_))
-        )
+            | Choice::DiscardFile(..)
+            | Choice::Delete(_)
+            | Choice::Overwrite
+            | Choice::Reload
+            | Choice::Stop
+            | Choice::ExportWord(_)
+            | Choice::PasteFiles(_, crate::files::Conflict::Replace)
+            | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
+            | Choice::CloseSession(_)
+            | Choice::Undo(_)
+            | Choice::UndoTurnOnly(..)
+            | Choice::DeleteComment(_)
+            | Choice::PostAll
+            | Choice::RemoveAgent(_)
+            | Choice::DeleteReply(..)
+            | Choice::SaveReview(_)
+            | Choice::Git(_)
+            | Choice::Worktree(
+                WorktreeChoice::Remove(_)
+                | WorktreeChoice::RemoveAnyway(_)
+                | WorktreeChoice::Discard(_),
+            )
+            | Choice::EndReview(_)
+            | Choice::DeleteRole(_) => true,
+        }
     }
 }
 
 #[cfg(test)]
 impl App {
+    /// Draws this window and has it show what it drew, as its client would by acknowledging
+    /// the frame: the dialog it drew is the one its keys answer.
+    pub(crate) fn show_dialog(&mut self) {
+        let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
+        self.draw(&mut grid);
+        let view = self.views.current;
+        if let Some(number) = self.dialog_drawn(view) {
+            self.dialog_shown(view, number);
+        }
+    }
+
     /// Draws this window and presses the dialog's button `label` where it's drawn, as a
     /// person answers a question that loses work, which has no letter.
     pub(crate) fn press_button(&mut self, label: &str) {
@@ -1367,13 +1412,18 @@ impl App {
     }
 }
 
-/// A dialog as a window last drew it: which question (`App::confirm_id`), and its buttons
-/// shown, where they stood, with the one picked. None for those once the window has been
-/// resized, until the dialog is drawn at its new size.
-#[derive(Clone, Debug)]
+/// A dialog as a window drew it and shows it: which question (`App::confirm_id`); the
+/// layouts drawn for it, each by its number, that the window hasn't shown yet; and the one
+/// it shows, which keys and presses answer against. A window this process draws shows what
+/// it draws; a server's shows a layout once its client acknowledges the frame drawn with it
+/// (`App::dialog_shown`). None shown before the first, and none once the window is resized,
+/// until it shows the dialog at the new size.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct DialogDrawn {
     question: u64,
-    layout: Option<DialogLayout>,
+    drawn: Vec<(u64, DialogLayout)>,
+    last: u64,
+    shown: Option<DialogLayout>,
 }
 
 /// A dialog's buttons shown, as (index, cells, x, y), with the one picked.
@@ -1927,6 +1977,9 @@ pub struct App {
     raised: Option<answers::Raised>,
     /// The windows that have drawn the question in `asking` since it was asked.
     question_seen: RefCell<Vec<view::ViewId>>,
+    /// What a window draws it shows only once it acknowledges the frame drawn, as the
+    /// server's windows do; a window this process draws shows it at once.
+    pub(crate) shown_on_ack: bool,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2322,6 +2375,7 @@ impl App {
             asking: None,
             raised: None,
             question_seen: RefCell::new(Vec::new()),
+            shown_on_ack: false,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -6478,7 +6532,8 @@ impl App {
                 // What was drawn at the old size no longer stands where keys and presses
                 // would find it: they wait for the dialog drawn at this one.
                 if let Some(drawn) = self.view.dialog_drawn.get_mut() {
-                    drawn.layout = None;
+                    drawn.drawn.clear();
+                    drawn.shown = None;
                 }
                 self.dock.docked = self.docked();
                 self.agents.docked = self.docked();
@@ -10223,21 +10278,37 @@ impl App {
         hasher.finish()
     }
 
-    /// The dialog's buttons and pick as this window last drew them, which keys and presses
-    /// answer against; as they'd be drawn now where it hasn't drawn this question; and None
-    /// where it was resized since, until the dialog is drawn at the new size (Codex's review
-    /// of a8cdda61, 1).
+    /// The dialog's buttons and pick as this window shows them, which keys and presses
+    /// answer against: None before it has shown this question, and after a resize until it
+    /// shows it at the new size (Codex's review of a8cdda61, 1, and its recheck, 1 and 2).
     fn confirm_seen(&self, confirm: &Confirm) -> Option<DialogLayout> {
         let question = self.confirm_id(confirm);
-        if let Some(drawn) = &*self.view.dialog_drawn.borrow()
-            && drawn.question == question
-        {
-            return drawn.layout.clone();
-        }
-        let placed = self.confirm_buttons(confirm);
-        let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
-        let pick = Self::confirm_pick(confirm, &shown);
-        Some((placed, pick))
+        (self.view.dialog_drawn.borrow().as_ref())
+            .filter(|drawn| drawn.question == question)
+            .and_then(|drawn| drawn.shown.clone())
+    }
+
+    /// The number of the dialog layout `view` drew last and hasn't shown yet, if it drew
+    /// one: the server keeps it with the frame that carried it.
+    pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<u64> {
+        self.with_view(view, |app| {
+            let drawn = app.view.dialog_drawn.borrow();
+            drawn.as_ref()?.drawn.last().map(|(number, _)| *number)
+        })
+    }
+
+    /// `view`'s window has acknowledged a frame with the dialog layout numbered `number`:
+    /// that's the one it shows, and keys and presses answer against it.
+    pub(crate) fn dialog_shown(&mut self, view: view::ViewId, number: u64) {
+        self.with_view(view, |app| {
+            let mut drawn = app.view.dialog_drawn.borrow_mut();
+            if let Some(drawn) = drawn.as_mut()
+                && let Some(at) = drawn.drawn.iter().position(|(n, _)| *n == number)
+            {
+                drawn.shown = Some(drawn.drawn[at].1.clone());
+                drawn.drawn.drain(..=at);
+            }
+        });
     }
 
     /// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
@@ -10291,10 +10362,29 @@ impl App {
         let placed = self.confirm_buttons(confirm);
         let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
         let pick = Self::confirm_pick(confirm, &shown);
-        *self.view.dialog_drawn.borrow_mut() = Some(DialogDrawn {
-            question: self.confirm_id(confirm),
-            layout: Some((placed.clone(), pick)),
-        });
+        {
+            let question = self.confirm_id(confirm);
+            let mut drawn = self.view.dialog_drawn.borrow_mut();
+            if drawn.as_ref().is_none_or(|d| d.question != question) {
+                *drawn = Some(DialogDrawn {
+                    question,
+                    ..DialogDrawn::default()
+                });
+            }
+            let drawn = drawn.as_mut().expect("just put");
+            let layout = (placed.clone(), pick);
+            if self.shown_on_ack {
+                // Shown once the frame drawn with it is acknowledged; a few stay waiting,
+                // so a frame drawn after it, and on its way too, doesn't starve it.
+                drawn.last += 1;
+                drawn.drawn.push((drawn.last, layout));
+                if drawn.drawn.len() > 8 {
+                    drawn.drawn.remove(0);
+                }
+            } else {
+                drawn.shown = Some(layout);
+            }
+        }
         for (i, cells, x, y) in &placed {
             let (i, y) = (*i, *y);
             let on = Some(i) == pick;
@@ -33871,6 +33961,7 @@ mod tests {
         assert!(app.request_desktop_quit(false));
         assert!(app.asking());
         assert!(!app.request_desktop_quit(true));
+        screen(&app);
         typed(&mut app, "y");
         enter(&mut app);
         assert!(!app.quit && !app.asking());
@@ -33893,6 +33984,7 @@ mod tests {
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
         assert!(!app.quit, "Esc must cancel");
         app.run(Command::Quit);
+        screen(&app);
         typed(&mut app, "y");
         enter(&mut app);
         assert!(app.quit);
@@ -33909,6 +34001,7 @@ mod tests {
         app.open(&dir.path().join("alpha.txt")).unwrap();
         typed(&mut app, "x");
         app.run(Command::Quit);
+        screen(&app);
         typed(&mut app, "n");
         enter(&mut app);
         assert!(app.quit);
@@ -33941,7 +34034,10 @@ mod tests {
         let (dir, mut app) = project();
         dirty(&dir, &mut app);
         app.run(Command::CloseTab);
+        // Keys answer the dialog as drawn: drawn, Right, drawn again, Enter.
+        screen(&app);
         key(&mut app, Key::Right);
+        screen(&app);
         enter(&mut app);
         assert!(
             !screen(&app).text().contains("xfirst line"),
@@ -33955,6 +34051,7 @@ mod tests {
 
         dirty(&dir, &mut app);
         app.run(Command::CloseTab);
+        screen(&app);
         enter(&mut app);
         let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
         assert!(on_disk.starts_with("xfirst line"), "Save is the default");
@@ -34002,11 +34099,13 @@ mod tests {
         assert!(on_disk.starts_with("first line"), "nothing saved");
         app.run(Command::CloseTab);
         assert!(app.overlay_is_open(), "Cancel kept the tab and its edit");
+        screen(&app);
         typed(&mut app, "n");
         assert!(app.overlay_is_open(), "n names no button drawn");
         typed(&mut app, "s");
         assert!(app.overlay_is_open(), "nor does s");
         key(&mut app, Key::Right);
+        screen(&app);
         enter(&mut app);
         assert!(
             !app.overlay_is_open(),
@@ -34149,6 +34248,113 @@ mod tests {
                 "n deleted beta.rs at {w}"
             );
             assert!(!app.overlay_is_open(), "n cancels at {w}");
+        }
+    }
+
+    /// A question this window hasn't drawn answers no key, an arrow and Enter included:
+    /// Right then Enter before the Save question is drawn never picks Don't Save, nor Always
+    /// allow on a site's question; Escape still cancels (Codex's recheck of b57541d0, 1).
+    #[test]
+    fn a_dialog_not_drawn_yet_answers_no_key() {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(60, 30));
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        for step in [Key::Right, Key::Enter, Key::Right, Key::Enter] {
+            key(&mut app, step);
+        }
+        typed(&mut app, "n");
+        assert!(
+            app.overlay_is_open(),
+            "nothing answered before it was drawn"
+        );
+        screen(&app);
+        key(&mut app, Key::Esc);
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        key(&mut app, Key::Esc);
+        #[cfg(unix)]
+        {
+            let decided = app.ask_for_site_access(false);
+            for step in [Key::Right, Key::Enter, Key::Right, Key::Enter] {
+                key(&mut app, step);
+            }
+            typed(&mut app, "a");
+            assert!(decided.try_recv().is_err(), "no access granted unseen");
+            screen(&app);
+            key(&mut app, Key::Esc);
+            assert_eq!(
+                decided.try_recv().ok(),
+                Some(browser_actions::terminal::Decision::Deny),
+                "Escape still answers"
+            );
+        }
+    }
+
+    /// No letter answers with what can't be taken back: ending a review with its drafts,
+    /// writing over a file there, a paste or a received file replacing one, posting, stopping
+    /// what runs, undoing a turn, lasting site access. Each is asked in a wide window, drawn,
+    /// its first letter and y and n typed, and the question is still there; Enter on it, as
+    /// drawn picked, answers (Codex's recheck of b57541d0, 3).
+    #[test]
+    fn no_letter_answers_with_what_cant_be_taken_back() {
+        use crate::files::Conflict;
+        let path = || PathBuf::from("beta.rs");
+        let mut choices: Vec<(&'static str, Choice)> = vec![
+            ("End Review", Choice::EndReview("review".into())),
+            ("Replace", Choice::ExportWord(path())),
+            ("Replace", Choice::SaveReview(path())),
+            ("Replace", Choice::PasteFiles(path(), Conflict::Replace)),
+            (
+                "Replace",
+                Choice::ReceiveFile("a".into(), path(), Conflict::Replace),
+            ),
+            ("Overwrite", Choice::Overwrite),
+            ("Post", Choice::PostAll),
+            ("Stop and Quit", Choice::Stop),
+            ("Undo", Choice::UndoTurnOnly("turn".into(), None)),
+            ("Remove", Choice::RemoveAgent(0)),
+            ("Remove", Choice::Worktree(WorktreeChoice::Remove(path()))),
+            ("Delete", Choice::Delete(vec![path()])),
+            ("Discard", Choice::DiscardFile(path(), false)),
+        ];
+        #[cfg(unix)]
+        {
+            use browser_actions::terminal::Decision;
+            choices.push(("Always allow", Choice::Browser(Decision::Always)));
+            choices.push(("Allow for this project", Choice::Browser(Decision::Project)));
+        }
+        for (label, choice) in choices {
+            for first in [true, false] {
+                let (_dir, mut app) = project();
+                let cancel = ("Cancel", Choice::Cancel);
+                let mine = (label, choice.clone());
+                let (buttons, selected) = if first {
+                    (vec![mine, cancel], 1)
+                } else {
+                    (vec![cancel, mine], 0)
+                };
+                app.put_question(Confirm {
+                    title: "Are you sure?".into(),
+                    detail: "This can't be taken back.".into(),
+                    buttons,
+                    selected,
+                });
+                screen(&app);
+                let letter = label.chars().next().unwrap().to_string();
+                for typed_now in [letter.to_lowercase(), letter, "y".into(), "n".into()] {
+                    if typed_now == "n" || (typed_now == "y" && !first) {
+                        // n answers no, and y the first: Cancel, the safe one, either way.
+                        continue;
+                    }
+                    typed(&mut app, &typed_now);
+                    assert!(
+                        app.asking.is_some(),
+                        "{typed_now} answered {label} ({})",
+                        if first { "first" } else { "second" }
+                    );
+                }
+            }
         }
     }
 
@@ -40537,7 +40743,7 @@ chmod +x terminal-browser"#,
         app.welcome_back();
         assert!(!app.asking());
         app.run(Command::Quit);
-        key(&mut app, Key::Char('s'));
+        app.press_button("Stop and Quit");
         assert!(screen(&app).text().contains("Save changes"));
         app.welcome_back();
         assert!(!app.asking());
@@ -40554,6 +40760,8 @@ chmod +x terminal-browser"#,
         assert!(!app.quit);
         assert!(screen(&app).text().contains("Stand-in will stop"));
         key(&mut app, Key::Char('s'));
+        assert!(!app.quit, "no letter stops what runs");
+        app.press_button("Stop and Quit");
         assert!(app.nothing_over());
         assert!(app.quit);
     }

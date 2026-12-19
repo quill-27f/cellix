@@ -2316,15 +2316,19 @@ answers with the button drawn under it and nothing else: where a row can't hold 
 buttons, the leftmost that aren't the safe answer (Cancel, or Don't allow where a site asks)
 go until it can, so none ever overlap, keys pick only among the buttons shown, and Enter on a
 pick left out answers with the safe one. With no safe answer, a row too narrow shows no button
-(Codex's batch 8 review, 2). Keys and presses answer against the dialog as that window last drew
-it (`DialogDrawn`): a resize leaves that stale, so they do nothing until it's drawn at the new
-size; a row below the window has no button that answers; and Enter answers with the pick drawn,
-or a safe one picked since, never with an answer moved to but not yet drawn. A letter names the
+(Codex's batch 8 review, 2). Keys and presses answer against the dialog as that window shows
+it (`DialogDrawn`): a window this process draws shows what it draws, and a server's window shows
+a layout once its client acknowledges the frame drawn with it. Before it shows the question no
+key but Escape answers, arrows included; a resize leaves what it showed stale until it shows the
+dialog at the new size; a row below the window has no button that answers; and Enter answers
+with the pick shown, or a safe one picked since, never with an answer moved to but not yet shown. A letter names the
 same button at every width: n the one that says Don't (Don't Save, Don't allow), else the safe
-one; y the first; another letter the first button it starts. No letter answers with what loses
-work for good (`Choice::loses_work`: deleting, discarding, reloading or overwriting, dropping
-a stash, abandoning a merge), but n's Don't Save, which its button names; those take a press or
-Enter (Codex's review of a8cdda61). With a row
+one; y the first; another letter the first button it starts. No letter answers with what can't be
+taken back (`Choice::loses_work`, which names every choice so a new one is placed on purpose):
+deleting, discarding, removing, reloading, overwriting or replacing a file, ending a review
+with its drafts, posting, stopping what runs, undoing a turn, dropping a stash, abandoning a
+merge, lasting site access, but n's Don't Save, which its button names; those take a press or
+Enter (Codex's review of a8cdda61 and its recheck of b57541d0). With a row
 empty over the title and one under the buttons it had 65 px over and 54 under, and its buttons
 17 px under its words. A card in the window's corner, the
 logout notice or the offer to install a language's server, and the cards over the side pane

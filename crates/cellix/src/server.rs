@@ -117,6 +117,9 @@ struct Client {
     sender: grid::Sender,
     facts: Option<ViewFacts>,
     acked: u64,
+    /// The dialog layouts frames sent to it drew, as (the frame's number, the layout's): its
+    /// window shows one once it acknowledges that frame (`App::dialog_shown`).
+    dialogs: Vec<(u64, u64)>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -208,6 +211,8 @@ impl Core {
         let runtime: Option<String> = None;
         // Drawn for clients, whose windows aren't this process's: nothing here blinks.
         app.view.in_front = true;
+        // And a dialog they're drawn is shown once they acknowledge the frame drawn with it.
+        app.shown_on_ack = true;
         Core {
             app,
             server,
@@ -576,6 +581,7 @@ impl Core {
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
+            dialogs: Vec::new(),
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -715,6 +721,7 @@ impl Core {
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
+                self.dialog_acked(index);
                 return;
             }
             ClientMsg::Watch(watch) => {
@@ -761,6 +768,8 @@ impl Core {
                 client.sender.restart();
                 client.facts = None;
                 client.sent.clear();
+                // Frames it lost show it nothing: only the whole one coming does.
+                client.dialogs.clear();
                 client.acked = client.sender.seq();
                 client.stale = true;
                 return;
@@ -1226,7 +1235,18 @@ impl Core {
             client.send(&ServerMsg::View(facts.clone()));
             client.facts = Some(facts);
         }
-        let (frame, heads) = client.sender.frame_owned(next, scroll, &mut client.sent)?;
+        let made = client.sender.frame_owned(next, scroll, &mut client.sent);
+        if let Some(number) = self.app.dialog_drawn(view) {
+            // The frame just made has it, or, where nothing changed, the last one sent.
+            let client = &mut self.clients[index];
+            let seq = client.sender.seq();
+            if client.dialogs.last() != Some(&(seq, number)) {
+                client.dialogs.push((seq, number));
+            }
+            self.dialog_acked(index);
+        }
+        let client = &mut self.clients[index];
+        let (frame, heads) = made?;
         let forget = client.sent.take_forget();
         let mut sent = true;
         if !forget.is_empty() {
@@ -1240,6 +1260,21 @@ impl Core {
             client.last_frame = Some(now);
         }
         None
+    }
+
+    /// Tells the workspace which dialog layout a frame window shows: the last drawn with a
+    /// frame it has acknowledged. Until then its keys and presses answer nothing (Codex's
+    /// recheck of b57541d0, 2).
+    fn dialog_acked(&mut self, index: usize) {
+        let client = &mut self.clients[index];
+        let acked = client.acked;
+        let Some(at) = client.dialogs.iter().rposition(|(seq, _)| *seq <= acked) else {
+            return;
+        };
+        let (_, number) = client.dialogs[at];
+        client.dialogs.drain(..=at);
+        let view = client.view;
+        self.app.dialog_shown(view, number);
     }
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's

@@ -2882,6 +2882,9 @@ mod tests {
                 .contains("\"quit_result\":\"cancelled\"")
         );
         assert!(quit.intercept(&mut spaces, &desktop_request('q'), true));
+        // The question drawn, as the window draws before the person answers it.
+        let (width, height) = spaces.size();
+        spaces.draw(&mut Grid::new(width, height, spaces.space().background()));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Char('y'))));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Enter)));
         quit.sync(&mut out, &mut spaces).unwrap();
