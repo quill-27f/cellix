@@ -5499,7 +5499,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   takes it back. A window's `Find` is answered in its next batch with a `Found` of every
   match in the program's history and screen, by line number and with the epoch it was found
   in, so a match from an older numbering is never marked; the window steps through them
-  itself. Pictures and OSC 52 copies are in 1.23's wire and come in the commits after. A
+  itself. What a program copies through the terminal's clipboard (OSC 52) is kept only after
+  a key or press, as on the frame route; while a state window is the one that last acted
+  on a program it goes to that window as a `Copy`, otherwise to the frame view as before.
+  Pictures are in 1.23's wire and come in a commit after. A
   window draws a program through its program part (`state::window::program`), in the area
   its layout gives it, on the side pane's ground, through the frame route's painter; its
   view back through history and its selection are its own, and what it's typed goes to the

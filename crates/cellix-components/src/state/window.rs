@@ -394,6 +394,8 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        // What a program copied after this window's key or press (1.23).
+        out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.replay(replica));
         self.clamp(replica);
         out.extend(self.watch(replica));

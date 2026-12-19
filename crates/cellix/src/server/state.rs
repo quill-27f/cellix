@@ -543,7 +543,7 @@ impl Link {
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
                 .map(|(epoch, found)| {
-                    (self.programs.found).push(Change::Found { id, epoch, found });
+                    (self.programs.pending).push(Change::Found { id, epoch, found });
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Key { .. }

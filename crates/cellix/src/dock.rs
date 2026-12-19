@@ -3376,9 +3376,10 @@ impl Dock {
     }
 
     /// The names of what would stop if the pane closed.
-    /// What a program here last put on the clipboard, once.
-    pub fn take_copied(&mut self) -> Option<String> {
-        self.sessions.iter_mut().find_map(|s| s.copied.take())
+    /// What a program here last put on the clipboard, once, with the program's identity on
+    /// the state route.
+    pub fn take_copied(&mut self) -> Option<(cellix_wire::state::ObjectId, String)> {
+        (self.sessions.iter_mut()).find_map(|s| Some((s.object, s.copied.take()?)))
     }
 
     pub fn busy(&self) -> Vec<String> {

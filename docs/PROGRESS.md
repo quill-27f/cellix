@@ -5316,3 +5316,9 @@ Each finding was shown by a test that failed first, then fixed.
 - `ProgramPart::find` asks, and `step_found` steps through what came, from the newest, each way round. A match off the view is scrolled to a line below the area's top, and its lines are asked for. The part marks matches as the frame route does: the one it's on in `current_match`, the others in `found`. Matches from an older numbering aren't marked.
 - Tests: `find_in_a_program_comes_back_by_line_number` (red first: Find was refused and nothing came) and `a_program_part_finds_and_steps_through_what_was_found`, written before `find` and `step_found` existed. Its first draft had two mistakes of its own, which I fixed in the test: it expected no watch on the first step, though the part had never watched its view, and it expected a wrap where the steps don't wrap.
 - Unverified: Find doesn't follow new output; the window asks again. Pictures and OSC 52 copies still to come. On the side branch `claude-state-wire123`.
+
+## 2026-12-19 · A program's OSC 52 copy reaches the state window that pressed (#115, wire 1.23, side branch)
+
+- A program's OSC 52 copy is still kept only when it follows a key, paste or press within `COPY_AFTER_PRESS`. A state window's key now counts as one, because it goes through `Session::key`. While a state window is the one that last acted on a program (`Views::programs_by`), `App` queues the copy for that window (`Views::program_copies`). Its link sends the copy in its next batch as `Change::Copy`, and the window puts it on its clipboard. Otherwise the copy goes to the frame view as before. `Dock::take_copied` now also says which program copied.
+- Test: `a_programs_copy_after_a_state_windows_key_reaches_its_clipboard`, a program that copies "copied text" after a line the window typed (red first: the copy went to no window).
+- Unverified: pictures (`Pictures`) still to come. On the side branch `claude-state-wire123`.

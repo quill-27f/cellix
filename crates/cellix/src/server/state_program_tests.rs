@@ -318,3 +318,40 @@ fn find_in_a_program_comes_back_by_line_number() {
         client.state.window.said
     );
 }
+
+/// What a program copies through the terminal's clipboard (OSC 52) just after a state
+/// window's key reaches that window's clipboard, as it would a frame window's: the window
+/// pressed, so the copy is its.
+#[test]
+fn a_programs_copy_after_a_state_windows_key_reaches_its_clipboard() {
+    use cellix_components::state::window::Said;
+    use cellix_wire::state::Action;
+    use cellix_wire::{Key, Mods};
+
+    let (_dir, mut core) = two_files();
+    let script = "printf 'ready\\n'; IFS= read -r a; \
+                  printf '\\033]52;c;Y29waWVkIHRleHQ=\\a'; echo done; sleep 60";
+    core.app_mut().start_stand_in("Codex", script);
+    let id = core.app().state_shell().programs[0].id;
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while !printed(&core, id, "ready") {
+        assert!(Instant::now() < deadline, "never ready");
+        settle(&mut core, &mut [&mut client]);
+    }
+    let watch = client
+        .state
+        .replica
+        .watch_program(id, vec![Lines::new(0, 0)]);
+    client.send(&ClientMsg::Watch(watch));
+    let out = client.state.window.program_out(
+        id,
+        vec![Said::Act(Action::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+        })],
+    );
+    client.out(out);
+    settle_until(&mut core, &mut [&mut client], |c| !c[0].copied.is_empty());
+    assert_eq!(client.copied, ["copied text"]);
+}

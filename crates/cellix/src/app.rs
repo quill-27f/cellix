@@ -4391,8 +4391,12 @@ impl App {
         for name in std::mem::take(&mut self.dock.ended) {
             self.say(format!("{name} ended, so its tab closed"));
         }
-        if let Some(text) = self.dock.take_copied() {
-            self.copy_text(text, "Copied");
+        if let Some((id, text)) = self.dock.take_copied() {
+            // A state window that pressed last pressed for it: the copy is that window's.
+            match self.views.programs_by {
+                Some(view) => self.views.program_copies.push((view, id, text)),
+                None => self.copy_text(text, "Copied"),
+            }
         }
         let searched = self.search.poll();
         let reviewed = self.review.as_mut().is_some_and(Review::poll) | self.poll_task_page();

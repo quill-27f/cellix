@@ -50,8 +50,8 @@ pub(super) struct ProgramLink {
     /// The size each program's area in its window last asked for, given it while this
     /// window sizes the programs.
     pub sizes: HashMap<ObjectId, (u16, u16)>,
-    /// What Find found, to go in the next batch.
-    pub found: Vec<Change>,
+    /// What Find found and what its programs copied for it, to go in the next batch.
+    pub pending: Vec<Change>,
 }
 
 fn screen(head: &Head) -> Lines {
@@ -94,7 +94,7 @@ impl ProgramLink {
     }
 
     pub fn owed(&self) -> bool {
-        self.watched.values().any(|w| !w.need.is_empty()) || !self.found.is_empty()
+        self.watched.values().any(|w| !w.need.is_empty()) || !self.pending.is_empty()
     }
 
     /// Takes a watch of a program, one of `programs`; false if it isn't one, for the
@@ -200,7 +200,7 @@ impl ProgramLink {
             self.watched.remove(&id);
         }
         // After the heads, so a match is read in the numbering it came with.
-        out.append(&mut self.found);
+        out.append(&mut self.pending);
         out
     }
 }

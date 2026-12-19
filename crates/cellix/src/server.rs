@@ -1279,7 +1279,14 @@ impl Core {
         let Some(link) = client.state.as_mut() else {
             return;
         };
-        let (out, owed) = app.with_view(view, |app| link.due(app, shared));
+        let (out, owed) = app.with_view(view, |app| {
+            for (id, text) in app.take_program_copies(view) {
+                link.programs
+                    .pending
+                    .push(cellix_wire::state::Change::Copy { id, text });
+            }
+            link.due(app, shared)
+        });
         client.stale = owed;
         for msg in &out {
             if !client.send(msg) {
