@@ -91,6 +91,103 @@ impl Emulated {
     }
 }
 
+/// A tab's emulation as its host keeps it, shared by the draw thread (where Clear is pressed)
+/// and the workers that run actions. A Clear bumps the epoch, so an action that began before it
+/// cannot write its older state back; the reset itself waits for that action, then goes to the
+/// live DevTools session, which on Desktop lasts as long as the tab.
+#[derive(Default)]
+pub struct Kept {
+    state: std::sync::Mutex<(Emulated, u64)>,
+    running: std::sync::Mutex<()>,
+}
+
+/// What a Clear took off the tab, until its reset has gone through.
+pub struct Cleared {
+    previous: Emulated,
+    epoch: u64,
+}
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Kept {
+    pub fn summary(&self) -> String {
+        lock(&self.state).0.summary()
+    }
+
+    /// Whether the emulated size is a phone's, for the icon on the tab's strip.
+    pub fn mobile(&self) -> bool {
+        lock(&self.state).0.viewport.is_some_and(|v| v.3)
+    }
+
+    /// Held for the whole of an action, so a Clear's reset never runs in the middle of one.
+    pub fn running(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.running)
+    }
+
+    /// The state an action starts from, and the epoch it must still be in to keep its changes.
+    pub fn begin(&self) -> (Emulated, u64) {
+        lock(&self.state).clone()
+    }
+
+    pub fn finish(&self, epoch: u64, state: Emulated) {
+        let mut kept = lock(&self.state);
+        if kept.1 == epoch {
+            kept.0 = state;
+        }
+    }
+
+    /// The tab stops being emulated at once; the live session is reset by `Cleared::reset`.
+    pub fn clear(&self) -> Option<Cleared> {
+        let mut kept = lock(&self.state);
+        if kept.0.is_default() {
+            return None;
+        }
+        kept.1 += 1;
+        Some(Cleared {
+            previous: std::mem::take(&mut kept.0),
+            epoch: kept.1,
+        })
+    }
+}
+
+impl Cleared {
+    /// Reset the live session and confirm it. If the browser refuses, the tab is emulating
+    /// still, so what it was is put back (unless something newer has happened) and the error
+    /// returned.
+    pub fn reset(
+        self,
+        kept: &Kept,
+        transport: &mut impl Transport,
+        target: &str,
+    ) -> Result<(), String> {
+        let _running = kept.running();
+        let done = (|| {
+            let context = current(transport, target)?;
+            *transport.emulated() = Emulated::default();
+            act(
+                transport,
+                target,
+                Verb::Computer {
+                    input: Input::Emulate {
+                        emulation: Emulation::Reset,
+                    },
+                },
+                &context.document,
+            )
+            .map(drop)
+        })();
+        if done.is_err() {
+            let mut now = lock(&kept.state);
+            if now.1 == self.epoch && now.0.is_default() {
+                now.0 = self.previous;
+            }
+        }
+        done
+    }
+}
+
 pub trait Transport {
     /// Check cancellation before every command, including after a wait.
     fn request(&mut self, method: &'static str, params: Value) -> Result<Value, String>;
@@ -345,27 +442,33 @@ impl<'a, T: Transport> Page<'a, T> {
         Ok(())
     }
 
+    /// Every override back to the browser's own, on the live session.
+    fn clear_live(&mut self) -> Result<(), String> {
+        self.send("Emulation.clearDeviceMetricsOverride", json!({}))?;
+        self.send(
+            "Emulation.setTouchEmulationEnabled",
+            json!({"enabled":false}),
+        )?;
+        self.send(
+            "Emulation.setEmitTouchEventsForMouse",
+            json!({"enabled":false}),
+        )?;
+        self.send("Emulation.setEmulatedMedia", Emulated::default().media())?;
+        self.send("Emulation.setCPUThrottlingRate", json!({"rate":1}))?;
+        self.send(
+            "Network.emulateNetworkConditions",
+            json!({"offline":false,"latency":0,
+            "downloadThroughput":-1,"uploadThroughput":-1}),
+        )?;
+        self.send("Emulation.setGeolocationOverride", json!({}))?;
+        self.send("Emulation.setTimezoneOverride", json!({"timezoneId":""}))?;
+        self.send("Emulation.setLocaleOverride", json!({"locale":""}))
+            .map(drop)
+    }
+
     fn emulate(&mut self, what: &Emulation) -> Result<String, String> {
         if matches!(what, Emulation::Reset) {
-            self.send("Emulation.clearDeviceMetricsOverride", json!({}))?;
-            self.send(
-                "Emulation.setTouchEmulationEnabled",
-                json!({"enabled":false}),
-            )?;
-            self.send(
-                "Emulation.setEmitTouchEventsForMouse",
-                json!({"enabled":false}),
-            )?;
-            self.send("Emulation.setEmulatedMedia", Emulated::default().media())?;
-            self.send("Emulation.setCPUThrottlingRate", json!({"rate":1}))?;
-            self.send(
-                "Network.emulateNetworkConditions",
-                json!({"offline":false,"latency":0,
-                "downloadThroughput":-1,"uploadThroughput":-1}),
-            )?;
-            self.send("Emulation.setGeolocationOverride", json!({}))?;
-            self.send("Emulation.setTimezoneOverride", json!({"timezoneId":""}))?;
-            self.send("Emulation.setLocaleOverride", json!({"locale":""}))?;
+            self.clear_live()?;
             // Only a reset that went through forgets what the tab was told.
             *self.transport.emulated() = Emulated::default();
             return Ok("Emulation cleared".into());
@@ -397,7 +500,21 @@ impl<'a, T: Transport> Page<'a, T> {
         }
         // Keep it only once the browser has taken all of it: a refused setting must not be
         // sent again before every later action.
-        self.apply_state(e.clone())?;
+        if let Err(reason) = self.apply_state(e.clone()) {
+            // A session that lasts as long as the tab keeps whatever it took before the refusal:
+            // put it back to what the tab was, so the page is not left half-emulated.
+            let before = self.transport.emulated().clone();
+            if self
+                .clear_live()
+                .and_then(|()| self.apply_state(before))
+                .is_err()
+            {
+                return Err(format!(
+                    "{reason}; the page may keep part of it. Reset emulation to clear it"
+                ));
+            }
+            return Err(reason);
+        }
         *self.transport.emulated() = e;
         Ok("Emulating".into())
     }

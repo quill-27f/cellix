@@ -275,9 +275,10 @@ impl Work {
             }
         })();
         // The page has gone, and its emulation is kept: tell the window what the tab is now.
-        let _ = self
-            .events
-            .send(super::Notice::Emulating(emulation_summary()));
+        let _ = self.events.send(super::Notice::Emulating(
+            browser.port,
+            emulation_summary(browser.port),
+        ));
         // Equivalent to terminal-browser action done. Leave any following
         // human interaction to the person, even after a failed command.
         let _ = browser.control(json!({"cmd":"agent-release"}));

@@ -3,10 +3,12 @@
 use base64::Engine;
 use cellix_wire::browser::{
     Action, Verb,
-    computer::{Button, Input, modifiers},
+    computer::{Button, Capture, Emulation, Input, modifiers},
 };
 use std::io::Write;
 use std::process::ExitCode;
+
+mod sweep;
 
 const HELP: &str = "cellix browser tabs | open URL | preview URL -- PROGRAM [ARG ...]
 cellix browser [--tab ID] navigate URL | select | close | back | forward
@@ -14,10 +16,19 @@ cellix browser [--tab ID] screenshot PATH | zoom X0 Y0 X1 Y1 PATH
 cellix browser [--tab ID] click X Y [--button left|middle|right] [--count 1|2|3] [--modifiers cmd,shift]
 cellix browser [--tab ID] hover X Y | drag X0 Y0 X1 Y1 | scroll X Y DX DY
 cellix browser [--tab ID] type TEXT | key CHORD | wait SECONDS
+cellix browser [--tab ID] emulate size W H [--dpr N] [--mobile] [--touch] | scheme light|dark
+cellix browser [--tab ID] emulate motion|forced-colors|print on|off | cpu N | offline
+cellix browser [--tab ID] emulate network LATENCY_MS DOWN_BPS UP_BPS | geo LAT LON
+cellix browser [--tab ID] emulate timezone ID | locale TAG | reset
+cellix browser [--tab ID] capture full PATH | capture element SELECTOR PATH
+cellix browser sweep URL --out DIR [--sizes 390x844,768x1024,1280x800] [--schemes light,dark]
 cellix browser [--tab ID] read | tree [--interactive] | find TEXT | console | network
 cellix browser [--tab ID] click REF | type REF TEXT | form-input REF TEXT
 
 Take a screenshot, act in viewport CSS pixels, then check the next screenshot.
+Emulation stays on the tab, through clicks and scrolls, until reset or the tab closes; the
+tab shows an Emulating line with a Clear button. Sweep opens a tab, takes a full-page picture
+per size and scheme, writes DIR/manifest.json, and reports a failed cell alone.
 Use a reference from tree or find when needed. Type appends and form-input replaces.
 A tab ID comes from tabs or open. Without one you act on the visible tab.
 Preview runs the command here until it exits. Use Ctrl+C to stop it.
@@ -30,6 +41,7 @@ pub fn run(args: &[&str]) -> ExitCode {
     }
     let result = match args {
         ["preview", url, "--", command @ ..] if !command.is_empty() => preview(url, command),
+        ["sweep", url, options @ ..] => sweep::run(url, options),
         _ => perform(args),
     };
     match result {
@@ -75,6 +87,91 @@ fn click(x: &str, y: &str, mut options: &[&str]) -> Result<Input, &'static str> 
     })
 }
 
+fn number<T: std::str::FromStr>(value: &str, what: &'static str) -> Result<T, &'static str> {
+    value.parse().map_err(|_| what)
+}
+
+fn on_off(value: &str) -> Result<bool, &'static str> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("Use on or off"),
+    }
+}
+
+/// Decimal degrees to millionths, which keeps the wire's integers exact.
+fn millionths(value: &str) -> Result<i32, &'static str> {
+    let degrees: f64 = number(value, "Expected degrees, like 51.5074")?;
+    if !degrees.is_finite() || degrees.abs() > 180. {
+        return Err("Expected degrees, like 51.5074");
+    }
+    Ok((degrees * 1e6).round() as i32)
+}
+
+fn emulation(args: &[&str]) -> Result<Emulation, &'static str> {
+    Ok(match args {
+        ["size", width, height, options @ ..] => {
+            let (mut dpr, mut mobile, mut touch) = (100, false, false);
+            let mut options = options;
+            while let [flag, rest @ ..] = options {
+                match *flag {
+                    "--mobile" => mobile = true,
+                    "--touch" => touch = true,
+                    "--dpr" => {
+                        let [value, rest @ ..] = rest else {
+                            return Err("Missing --dpr value");
+                        };
+                        let ratio: f64 = number(value, "Expected a pixel ratio, like 3")?;
+                        if !(0.5..=5.).contains(&ratio) {
+                            return Err("Use a pixel ratio from 0.5 to 5");
+                        }
+                        dpr = (ratio * 100.).round() as u16;
+                        options = rest;
+                        continue;
+                    }
+                    _ => return Err("Unknown size option"),
+                }
+                options = rest;
+            }
+            Emulation::Viewport {
+                width: number(width, "Expected a width in CSS pixels")?,
+                height: number(height, "Expected a height in CSS pixels")?,
+                dpr,
+                mobile,
+                touch,
+            }
+        }
+        ["scheme", "dark"] => Emulation::ColorScheme { dark: true },
+        ["scheme", "light"] => Emulation::ColorScheme { dark: false },
+        ["motion", value] => Emulation::ReducedMotion { on: on_off(value)? },
+        ["forced-colors", value] => Emulation::ForcedColors { on: on_off(value)? },
+        ["print", value] => Emulation::Print { on: on_off(value)? },
+        ["cpu", rate] => Emulation::Cpu {
+            rate: number(rate, "Expected a slowdown from 1 to 20")?,
+        },
+        ["offline"] => Emulation::Network {
+            offline: true,
+            latency: 0,
+            down: 0,
+            up: 0,
+        },
+        ["network", latency, down, up] => Emulation::Network {
+            offline: false,
+            latency: number(latency, "Expected latency in milliseconds")?,
+            down: number(down, "Expected bytes a second")?,
+            up: number(up, "Expected bytes a second")?,
+        },
+        ["geo", lat, lon] => Emulation::Geo {
+            lat: millionths(lat)?,
+            lon: millionths(lon)?,
+        },
+        ["timezone", id] => Emulation::Timezone { id: (*id).into() },
+        ["locale", tag] => Emulation::Locale { tag: (*tag).into() },
+        ["reset"] => Emulation::Reset,
+        _ => return Err(HELP),
+    })
+}
+
 fn computer<'a>(args: &[&'a str], path: &mut Option<&'a str>) -> Result<Input, &'static str> {
     Ok(match args {
         ["back"] => Input::Back,
@@ -111,6 +208,23 @@ fn computer<'a>(args: &[&'a str], path: &mut Option<&'a str>) -> Result<Input, &
             Input::Zoom {
                 from: point(x, y)?,
                 to: point(xx, yy)?,
+            }
+        }
+        ["emulate", what @ ..] => Input::Emulate {
+            emulation: emulation(what)?,
+        },
+        ["capture", "full", file] => {
+            *path = Some(file);
+            Input::Capture {
+                capture: Capture::Full,
+            }
+        }
+        ["capture", "element", selector, file] => {
+            *path = Some(file);
+            Input::Capture {
+                capture: Capture::Element {
+                    selector: (*selector).into(),
+                },
             }
         }
         _ => return Err(HELP),
@@ -167,9 +281,23 @@ fn parse<'a>(args: &[&'a str]) -> Result<(Action, Option<&'a str>), String> {
 
 fn perform(args: &[&str]) -> Result<(), String> {
     let (action, path) = parse(args)?;
+    let output = send(&action)?;
+    if let Some(path) = path {
+        println!("{}", save(path, &output, &action)?);
+    } else {
+        println!(
+            "{}",
+            output.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")
+        );
+    }
+    Ok(())
+}
+
+/// One action to the workspace, and what the page answered.
+fn send(action: &Action) -> Result<String, String> {
     let message = format!(
         "browser {}",
-        serde_json::to_string(&action).map_err(|e| e.to_string())?
+        serde_json::to_string(action).map_err(|e| e.to_string())?
     );
     let root = super::workspace_root(None).map_err(|e| e.to_string())?;
     let mut response = None;
@@ -195,48 +323,44 @@ fn perform(args: &[&str]) -> Result<(), String> {
     if let Some(reason) = reply.strip_prefix("error: ") {
         return Err(reason.into());
     }
-    let output: String = serde_json::from_str::<Result<String, String>>(&reply)
-        .map_err(|_| "This workspace does not support browser commands")??;
-    if let Some(path) = path {
-        let png = base64::engine::general_purpose::STANDARD
-            .decode(output)
-            .map_err(|_| "Invalid browser image")?;
-        if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 8 << 20 {
-            return Err("Expected a PNG up to 8 MiB".into());
-        }
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(path).map_err(|e| format!("{path}: {e}"))?;
-        file.write_all(&png).map_err(|e| e.to_string())?;
-        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
-        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
-        let scale = if matches!(
-            action.verb,
-            Verb::Computer {
-                input: Input::Zoom { .. }
-            }
-        ) {
-            2
-        } else {
-            1
-        };
-        println!(
-            "{path}  {} × {} CSS px  ({width} × {height} PNG)",
-            width / scale,
-            height / scale
-        );
-    } else {
-        println!(
-            "{}",
-            output.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")
-        );
+    serde_json::from_str::<Result<String, String>>(&reply)
+        .map_err(|_| "This workspace does not support browser commands")?
+}
+
+/// A picture the page sent, written to a file only the person can read; the line says its size.
+fn save(path: &str, output: &str, action: &Action) -> Result<String, String> {
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(output)
+        .map_err(|_| "Invalid browser image")?;
+    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 8 << 20 {
+        return Err("Expected a PNG up to 8 MiB".into());
     }
-    Ok(())
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| format!("{path}: {e}"))?;
+    file.write_all(&png).map_err(|e| e.to_string())?;
+    let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    let scale = if matches!(
+        action.verb,
+        Verb::Computer {
+            input: Input::Zoom { .. }
+        }
+    ) {
+        2
+    } else {
+        1
+    };
+    Ok(format!(
+        "{path}  {} × {} CSS px  ({width} × {height} PNG)",
+        width / scale,
+        height / scale
+    ))
 }
 
 fn preview(address: &str, command: &[&str]) -> Result<(), String> {
@@ -331,6 +455,70 @@ mod tests {
             &["hover", "-1", "9"],
             &["drag", "1", "1", "99999999", "0"],
             &["scroll", "0", "0", "0", "-2147483648"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn emulate_and_capture_commands_become_the_wire_verbs() {
+        let verb = |args: &[&str]| parse(args).unwrap().0.verb;
+        assert_eq!(
+            verb(&[
+                "emulate", "size", "390", "844", "--dpr", "3", "--mobile", "--touch"
+            ]),
+            Verb::Computer {
+                input: Input::Emulate {
+                    emulation: Emulation::Viewport {
+                        width: 390,
+                        height: 844,
+                        dpr: 300,
+                        mobile: true,
+                        touch: true
+                    }
+                }
+            }
+        );
+        assert_eq!(
+            verb(&["emulate", "scheme", "dark"]),
+            Verb::Computer {
+                input: Input::Emulate {
+                    emulation: Emulation::ColorScheme { dark: true }
+                }
+            }
+        );
+        assert_eq!(
+            verb(&["emulate", "geo", "-33.8688", "151.2093"]),
+            Verb::Computer {
+                input: Input::Emulate {
+                    emulation: Emulation::Geo {
+                        lat: -33_868_800,
+                        lon: 151_209_300
+                    }
+                }
+            }
+        );
+        let (shot, path) = parse(&["capture", "element", "#cart", "/tmp/cart.png"]).unwrap();
+        assert_eq!(path, Some("/tmp/cart.png"));
+        assert_eq!(
+            shot.verb,
+            Verb::Computer {
+                input: Input::Capture {
+                    capture: Capture::Element {
+                        selector: "#cart".into()
+                    }
+                }
+            }
+        );
+        assert!(!serde_json::to_string(&shot).unwrap().contains("/tmp"));
+        for bad in [
+            &["emulate", "size", "0", "800"][..],
+            &["emulate", "size", "390", "844", "--dpr", "9"],
+            &["emulate", "scheme", "sepia"],
+            &["emulate", "geo", "91", "0"],
+            &["emulate", "cpu", "99"],
+            &["emulate", "print", "maybe"],
+            &["capture", "full"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

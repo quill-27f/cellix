@@ -5436,3 +5436,15 @@ Each finding was shown by a test that failed first, then fixed.
 - Two Desktop scenes, `browser-emulating` and `browser-emulating-light` (a 390×844 dark tab), taken with `harness/x scenes`; air check 0 new.
 - `ui-expert` found the strip's text and Clear off the driving bar's edges, Clear without a button look, and no layering. Fixed: the label starts where "Claude Code" does, Clear ends where "Take over" does and is in the accent with a hover fill, a phone outline and a hairline, "Emulating" dim and the values primary. Retaken pictures read right.
 - Unverified: the cell tier's status-bar marker has no tour scene (it needs a terminal-browser tab that is emulating, and the tour has none); it is proved by `a_tab_that_is_emulating_says_so_on_the_bar_and_one_press_clears_it`. Narrow-pane wrapping of the strip and several settings at once are not pictured.
+
+### 2026-12-19 claude-browser: CLI emulate, capture and sweep (#117)
+- `cellix browser emulate size|scheme|motion|forced-colors|print|cpu|offline|network|geo|timezone|locale|reset` and `capture full|element` reach the wire verbs; picture paths stay off the wire. `cellix browser sweep URL --out DIR [--sizes ...] [--schemes ...]` opens a tab, emulates, navigates and captures each cell, writes `DIR/manifest.json`, reports a failed cell alone, then resets and closes its tab. Phone widths (≤ 480) ask for mobile, touch and 3x.
+- Red seen: a failed cell made to abort the sweep failed `a_failed_cell_is_reported_alone_and_the_tab_is_left_clean`; restored, it passes.
+- Unverified: a sweep against a real page (the live Chromium proof is still the gate); the sweep opens a visible tab until background tabs (item 6) land.
+- Next: audits (console and network failures, axe, layout shift), the skill recipe, background tabs, live proof.
+
+### 2026-12-19 claude-browser: claude-review on cbdceb14 (#117)
+- High: Desktop's DevTools session lasts as long as the tab, so Clear that only emptied Rust state left the page emulated. A new shared `cdp::Kept` is the tab's state: Clear empties it and bumps an epoch at once (the strip goes), an action that began earlier cannot write its older state back, and the reset goes to the live session behind any action in flight; if the browser refuses it, the old state is restored so the tab still says it is emulating. A part-failed emulate now resets the session and applies the previous state again. Red seen for each: no epoch check, no restore, and the half-applied viewport before the rollback.
+- Medium: the terminal marker had no place once the agent was driving; the bar now reads "<status> · Emulating … · Clear" and a press on the emulation's words clears while the rest takes over. Red seen with the old rule.
+- Lows: Clear and the summary are scoped to one browser's port (red seen: clear-all took another browser's tabs); a browser that exits drops its kept entries (red seen); the phone icon shows only for a mobile viewport.
+- Not done: a scene on a page that shows the emulation: that is the live Chromium proof (the gate). Desktop's FFI Channel path (`chromium::clear`) compiles but is exercised only by the fake-session tests until the live run.

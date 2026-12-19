@@ -30,11 +30,18 @@ fn kept() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, cd
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// What the browser's tabs are being made to look like, for the status bar.
-pub(crate) fn emulation_summary() -> String {
+/// The keys of one browser's tabs: `port/target`.
+fn of(port: Option<u16>) -> String {
+    format!("{}/", port.unwrap_or(0))
+}
+
+/// What one browser's tabs are being made to look like, for the status bar.
+pub(crate) fn emulation_summary(port: Option<u16>) -> String {
+    let mine = of(port);
     let mut parts: Vec<String> = kept()
-        .values()
-        .map(cdp::Emulated::summary)
+        .iter()
+        .filter(|(key, _)| key.starts_with(&mine))
+        .map(|(_, e)| e.summary())
         .filter(|s| !s.is_empty())
         .collect();
     parts.sort();
@@ -43,18 +50,20 @@ pub(crate) fn emulation_summary() -> String {
 }
 
 #[cfg(test)]
-pub(crate) fn pretend_emulating() {
+pub(crate) fn pretend_emulating(port: u16) {
     let now = cdp::Emulated {
         viewport: Some((390, 844, 300, true, true)),
         scheme: Some(true),
         ..Default::default()
     };
-    kept().insert("0/test".into(), now);
+    kept().insert(format!("{port}/test"), now);
 }
 
-/// The person cleared it: the next action in every tab starts without it.
-pub(crate) fn clear_emulation() {
-    kept().clear();
+/// The person cleared one browser, or it exited: its tabs' next action starts without it, and
+/// no other browser's tabs are touched.
+pub(crate) fn clear_emulation(port: Option<u16>) {
+    let mine = of(port);
+    kept().retain(|key, _| !key.starts_with(&mine));
 }
 
 /// Closing a tab drops its emulation.

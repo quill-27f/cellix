@@ -16,6 +16,11 @@ struct Tab {
     refuse: Option<&'static str>,
     calls: Vec<(String, Value)>,
     shots: Vec<Value>,
+    /// A method the browser refuses once, then accepts.
+    refuse_once: Option<&'static str>,
+    /// What the live DevTools session holds right now: the last value of each override that
+    /// is not back to the browser's own.
+    live: std::collections::BTreeMap<&'static str, Value>,
 }
 
 impl Transport for Tab {
@@ -45,8 +50,48 @@ impl Transport for Tab {
                 json!({})
             }
             m if self.refuse == Some(m) => return Err(format!("{m} refused")),
+            m if self.refuse_once == Some(m) => {
+                self.refuse_once = None;
+                return Err(format!("{m} refused"));
+            }
             m if m.starts_with("Emulation.") || m.starts_with("Network.") => {
-                self.calls.push((m.into(), params));
+                self.calls.push((m.into(), params.clone()));
+                let off = match m {
+                    "Emulation.clearDeviceMetricsOverride" => {
+                        self.live.remove("viewport");
+                        true
+                    }
+                    "Emulation.setTouchEmulationEnabled"
+                    | "Emulation.setEmitTouchEventsForMouse" => params["enabled"] == false,
+                    "Emulation.setTimezoneOverride" => params["timezoneId"] == "",
+                    "Emulation.setLocaleOverride" => params["locale"] == "",
+                    "Emulation.setGeolocationOverride" => params == json!({}),
+                    "Emulation.setCPUThrottlingRate" => params["rate"] == 1,
+                    "Network.emulateNetworkConditions" => {
+                        params["offline"] == false && params["latency"] == 0
+                    }
+                    "Emulation.setEmulatedMedia" => params == Emulated::default().media(),
+                    _ => false,
+                };
+                let key = match m {
+                    "Emulation.setDeviceMetricsOverride" => "viewport",
+                    "Emulation.setTouchEmulationEnabled" => "touch",
+                    "Emulation.setEmitTouchEventsForMouse" => "mouse-touch",
+                    "Emulation.setTimezoneOverride" => "timezone",
+                    "Emulation.setLocaleOverride" => "locale",
+                    "Emulation.setGeolocationOverride" => "geo",
+                    "Emulation.setCPUThrottlingRate" => "cpu",
+                    "Network.emulateNetworkConditions" => "network",
+                    "Emulation.setEmulatedMedia" => "media",
+                    _ => "",
+                };
+                if !key.is_empty() {
+                    if off {
+                        self.live.remove(key);
+                    } else {
+                        self.live.insert(key, params);
+                    }
+                }
                 json!({})
             }
             "Page.getLayoutMetrics" => {
@@ -494,4 +539,92 @@ fn light_is_asked_for_apart_from_the_hosts_own_setting() {
     tab.calls.clear();
     computer(tab, set(Emulation::Reset)).unwrap();
     assert_eq!(scheme(tab), Some(json!([])));
+}
+
+#[test]
+fn an_emulation_that_fails_part_way_is_taken_back_from_the_live_session() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    computer(tab, set(Emulation::ColorScheme { dark: true })).unwrap();
+    // The size goes through, then the touch setting is refused.
+    tab.refuse_once = Some("Emulation.setTouchEmulationEnabled");
+    assert!(
+        computer(
+            tab,
+            set(Emulation::Viewport {
+                width: 390,
+                height: 844,
+                dpr: 300,
+                mobile: true,
+                touch: true
+            })
+        )
+        .is_err()
+    );
+    assert!(
+        !tab.live.contains_key("viewport"),
+        "the browser kept half of it: {:?}",
+        tab.live.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        tab.live.contains_key("media"),
+        "what was accepted before stays"
+    );
+    assert_eq!(tab.media.summary(), "dark");
+}
+
+fn emulating_tab() -> (Tab, Kept) {
+    let mut tab = Tab::default();
+    let kept = Kept::default();
+    computer(
+        &mut tab,
+        Input::Emulate {
+            emulation: Emulation::Viewport {
+                width: 390,
+                height: 844,
+                dpr: 300,
+                mobile: true,
+                touch: true,
+            },
+        },
+    )
+    .unwrap();
+    let (state, epoch) = kept.begin();
+    assert!(state.is_default());
+    kept.finish(epoch, tab.media.clone());
+    (tab, kept)
+}
+
+#[test]
+fn clear_reaches_the_live_session_and_wins_over_an_action_in_flight() {
+    let (mut tab, kept) = emulating_tab();
+    assert_eq!(kept.summary(), "390×844");
+    assert!(tab.live.contains_key("viewport"));
+    // An action began before the person pressed Clear.
+    let (in_flight, epoch) = kept.begin();
+    let cleared = kept.clear().expect("it was emulating");
+    assert_eq!(kept.summary(), "", "the strip goes at once");
+    cleared.reset(&kept, &mut tab, "tab").unwrap();
+    // It ends afterwards and offers its older state back.
+    kept.finish(epoch, in_flight);
+    assert_eq!(kept.summary(), "", "a Clear wins over an action in flight");
+    assert!(
+        tab.live.is_empty(),
+        "the tab itself is back: {:?}",
+        tab.live.keys().collect::<Vec<_>>()
+    );
+    assert!(kept.clear().is_none(), "nothing left to clear");
+}
+
+#[test]
+fn a_clear_the_browser_refuses_leaves_the_tab_marked_as_emulating() {
+    let (mut tab, kept) = emulating_tab();
+    tab.refuse = Some("Emulation.clearDeviceMetricsOverride");
+    let cleared = kept.clear().unwrap();
+    assert!(cleared.reset(&kept, &mut tab, "tab").is_err());
+    assert_eq!(kept.summary(), "390×844", "still emulating, and says so");
+    assert!(tab.live.contains_key("viewport"));
+    tab.refuse = None;
+    kept.clear().unwrap().reset(&kept, &mut tab, "tab").unwrap();
+    assert!(tab.live.is_empty());
 }

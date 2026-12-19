@@ -29,13 +29,28 @@ pub(crate) enum Decision {
 }
 
 impl Driver {
+    #[cfg(test)]
+    pub(crate) fn pretend_driving(&mut self) {
+        self.status = "Claude Code is driving · Take over".into();
+        self.running = Some(Job {
+            pane: 0,
+            notices: std::sync::mpsc::channel().1,
+            permission: None,
+            previous: String::new(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            reply: std::sync::mpsc::channel().0,
+            deadline: Instant::now() + std::time::Duration::from_secs(60),
+        });
+    }
+
     /// What the bar says while a tab emulates something for a check.
-    pub(crate) fn note_emulation(&mut self, what: &str) {
+    pub(crate) fn note_emulation(&mut self, port: Option<u16>, what: &str) {
         self.emulating = if what.is_empty() {
             String::new()
         } else {
             format!("Emulating {what} · Clear")
         };
+        self.emulating_port = port;
     }
 }
 
@@ -46,6 +61,8 @@ pub(crate) struct Driver {
     status: String,
     /// What the tab is emulating for a check, shown on the bar until it is cleared.
     emulating: String,
+    /// The browser those tabs belong to; a Clear touches only it.
+    emulating_port: Option<u16>,
     once: Vec<Document>,
 }
 
@@ -71,7 +88,7 @@ enum Notice {
     Ask(String, bool, Sender<Decision>),
     Driving(String),
     /// What the browser's tabs are emulating now, once an action has finished with them.
-    Emulating(String),
+    Emulating(Option<u16>, String),
     Done(Result<String, String>, Vec<Document>),
 }
 
@@ -274,16 +291,21 @@ impl App {
         }
     }
 
-    /// A press on the bar while the tab is emulating clears it, before anything else.
+    /// A press on the emulation words of the bar clears that browser's tabs, and only them.
     pub(crate) fn clear_terminal_emulation(&mut self) -> bool {
         let state = &mut self.terminal_driver;
-        if !state.status.is_empty() || state.emulating.is_empty() {
+        if state.emulating.is_empty() {
             return false;
         }
         state.emulating.clear();
-        clear_emulation();
+        clear_emulation(state.emulating_port.take());
         self.say("Emulation cleared");
         true
+    }
+
+    /// How many cells of the bar's end are the emulation's words, where a press clears.
+    pub(crate) fn terminal_emulation_cells(&self) -> usize {
+        self.terminal_driver.emulating.chars().count()
     }
 
     pub(crate) fn take_terminal_browser(&mut self) -> bool {
@@ -314,23 +336,27 @@ impl App {
         true
     }
 
-    pub(crate) fn browser_status(&self) -> Option<&str> {
-        if self
-            .terminal_driver
+    pub(crate) fn browser_status(&self) -> Option<String> {
+        let state = &self.terminal_driver;
+        if state
             .running
             .as_ref()
             .is_some_and(|job| job.permission.is_some())
         {
-            return Some("Waiting for site approval");
+            return Some("Waiting for site approval".into());
         }
-        if self.terminal_driver.status.is_empty() && !self.terminal_driver.emulating.is_empty() {
-            return Some(self.terminal_driver.emulating.as_str());
-        }
-        (!self.terminal_driver.status.is_empty()
-            && (self.terminal_driver.running.is_some()
+        let status = (!state.status.is_empty()
+            && (state.running.is_some()
                 || (self.dock.showing(Front::Session)
                     && self.dock.session().is_some_and(|s| s.browser))))
-        .then_some(self.terminal_driver.status.as_str())
+        .then_some(state.status.as_str());
+        // The emulation has its own words after the status, and its own press.
+        match (status, state.emulating.is_empty()) {
+            (Some(status), false) => Some(format!("{status} · {}", state.emulating)),
+            (Some(status), true) => Some(status.into()),
+            (None, false) => Some(state.emulating.clone()),
+            (None, true) => None,
+        }
     }
 
     pub(crate) fn poll_terminal_action(&mut self) -> bool {
@@ -342,6 +368,8 @@ impl App {
                     || !state.emulating.is_empty())
                 && !self.dock.sessions.iter().any(|s| s.browser && !s.exited)
             {
+                // Its tabs are gone with it: nothing of theirs is kept.
+                clear_emulation(state.emulating_port);
                 *state = Driver::default();
                 return true;
             }
@@ -404,7 +432,7 @@ impl App {
                 }
             }
             Notice::Driving(status) => state.status = status,
-            Notice::Emulating(what) => state.note_emulation(&what),
+            Notice::Emulating(port, what) => state.note_emulation(port, &what),
             Notice::Done(result, once) => {
                 if job.permission.is_some()
                     && self.asking.as_ref().is_some_and(|a| {

@@ -908,7 +908,7 @@ impl Browser {
 
 /// The strip shown while the tab is emulating something for a check, so the person never
 /// mistakes a narrowed or darkened page for the real one. True when Clear is pressed.
-pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str) -> bool {
+pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str, phone: bool) -> bool {
     ui.painter()
         .rect_filled(bar, 0., colour(ui, 0x25282c, 0xf2f4f8));
     let width = 64.;
@@ -930,9 +930,11 @@ pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str) -> bool {
         accent(ui),
     );
     // A small phone outline where the bar above has its star, and the words start where its do.
-    let phone = Rect::from_center_size(bar.left_center() + vec2(16., 0.), vec2(7., 11.));
-    ui.painter()
-        .rect_stroke(phone, 1.5, Stroke::new(1.2, dim(ui)), StrokeKind::Inside);
+    if phone {
+        let outline = Rect::from_center_size(bar.left_center() + vec2(16., 0.), vec2(7., 11.));
+        ui.painter()
+            .rect_stroke(outline, 1.5, Stroke::new(1.2, dim(ui)), StrokeKind::Inside);
+    }
     let mut space = strip(bar, 30., bar.width() - width - 58.);
     space.min.x += label(ui, space, "Emulating", dim(ui)) + 5.;
     label(ui, space, summary, text(ui));
@@ -1113,7 +1115,7 @@ mod emulation_tests {
                     events,
                     ..Default::default()
                 },
-                |ui| cleared = emulation_bar(ui, bar, "390×844 · dark"),
+                |ui| cleared = emulation_bar(ui, bar, "390×844 · dark", true),
             );
             out.textures_delta.clear();
             let words: String = out

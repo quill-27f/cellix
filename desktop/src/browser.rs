@@ -702,7 +702,7 @@ impl Browser {
         if !emulating.is_empty() {
             let mut bar = row(pane, page.top());
             bar.set_height(28.);
-            if controls::emulation_bar(&ui, bar, &emulating) {
+            if controls::emulation_bar(&ui, bar, &emulating, web.emulating_phone()) {
                 web.clear_emulation();
             }
             page.min.y = bar.bottom();

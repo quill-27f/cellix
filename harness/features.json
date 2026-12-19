@@ -14783,5 +14783,54 @@
     "title": "On cells the bar says a browser tab is emulating, and one press clears it",
     "test": "a_tab_that_is_emulating_says_so_on_the_bar_and_one_press_clears_it",
     "passes": true
+  },
+  {
+    "id": "browser-cli-emulate-capture",
+    "milestone": 17,
+    "title": "cellix browser emulate and capture reach the page verbs, with paths kept off the wire",
+    "test": "emulate_and_capture_commands_become_the_wire_verbs",
+    "passes": true
+  },
+  {
+    "id": "browser-sweep-plan",
+    "milestone": 17,
+    "title": "A sweep is every size in every scheme, bounded, and needs an output folder",
+    "test": "a_sweep_is_every_size_in_every_scheme_and_needs_somewhere_to_put_them",
+    "passes": true
+  },
+  {
+    "id": "browser-sweep-cell-alone",
+    "milestone": 17,
+    "title": "A sweep reports a failed cell alone, keeps the others, and leaves the tab clean",
+    "test": "a_failed_cell_is_reported_alone_and_the_tab_is_left_clean",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-partial-rollback",
+    "milestone": 17,
+    "title": "A part-failed emulate is taken back from the live session",
+    "test": "an_emulation_that_fails_part_way_is_taken_back_from_the_live_session",
+    "passes": true
+  },
+  {
+    "id": "browser-clear-live-session",
+    "milestone": 17,
+    "title": "Clear resets the live session and wins over an action in flight",
+    "test": "clear_reaches_the_live_session_and_wins_over_an_action_in_flight",
+    "passes": true
+  },
+  {
+    "id": "browser-clear-refused",
+    "milestone": 17,
+    "title": "A Clear the browser refuses leaves the tab marked as emulating",
+    "test": "a_clear_the_browser_refuses_leaves_the_tab_marked_as_emulating",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-exit-forgets",
+    "milestone": 17,
+    "title": "A browser that exits takes its kept emulation with it",
+    "test": "a_browser_that_exits_takes_its_kept_emulation_with_it",
+    "passes": true
   }
 ]

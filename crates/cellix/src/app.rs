@@ -21573,14 +21573,17 @@ impl App {
         if y == status_row {
             #[cfg(unix)]
             if mouse.kind == MouseKind::Left
-                && self
-                    .view
-                    .status_browser
-                    .get()
-                    .is_some_and(|(start, end)| x >= start && x < end)
-                && (self.clear_terminal_emulation() || self.take_terminal_browser())
+                && let Some((start, end)) = self.view.status_browser.get()
+                && x >= start
+                && x < end
             {
-                return;
+                // The emulation's words end the segment and clear it; the rest takes over.
+                let tail = self.terminal_emulation_cells();
+                let on_emulation = tail > 0 && usize::from(x) + tail >= usize::from(end);
+                if (on_emulation && self.clear_terminal_emulation()) || self.take_terminal_browser()
+                {
+                    return;
+                }
             }
             let on_branch = self
                 .status_branch()
@@ -29015,6 +29018,7 @@ impl App {
         let browser = self
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty());
+        let browser = browser.as_deref();
         let hints;
         let left = if let Some(landing) = &landing {
             landing.as_str()
@@ -34873,29 +34877,65 @@ mod tests {
         let mut app = App::new(dir.path().to_owned(), (120, 30));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         assert!(!screen(&app).text().contains("Emulating"));
-        terminal::pretend_emulating();
-        assert_eq!(terminal::emulation_summary(), "390×844 · dark");
+        terminal::pretend_emulating(7);
+        terminal::pretend_emulating(8);
+        assert_eq!(terminal::emulation_summary(Some(7)), "390×844 · dark");
         app.terminal_driver
-            .note_emulation(&terminal::emulation_summary());
+            .note_emulation(Some(7), &terminal::emulation_summary(Some(7)));
         let grid = screen(&app);
         assert!(
             grid.text().contains("Emulating 390×844 · dark · Clear"),
             "{}",
             grid.text()
         );
-        let (start, _) = app
+        // The agent is driving as well: the emulation still shows, beside the status.
+        app.terminal_driver.pretend_driving();
+        let grid = screen(&app);
+        assert!(
+            grid.text()
+                .contains("Claude Code is driving · Take over · Emulating 390×844 · dark · Clear"),
+            "{}",
+            grid.text()
+        );
+        let (start, end) = app
             .view
             .status_browser
             .get()
             .expect("the item is pressable");
         let row = app.view.size.1 - 1;
+        // A press on the status takes over and leaves the emulation.
         app.handle(mouse(MouseKind::Left, start + 1, row));
+        assert!(screen(&app).text().contains("Emulating"));
+        // A press on the emulation's words clears it, in this browser only.
+        let (_, end) = app.view.status_browser.get().unwrap_or((start, end));
+        app.handle(mouse(MouseKind::Left, end - 2, row));
         assert!(!screen(&app).text().contains("Emulating"));
         assert_eq!(
-            terminal::emulation_summary(),
+            terminal::emulation_summary(Some(7)),
             "",
             "the clear reached the tab's state"
         );
+        assert_eq!(
+            terminal::emulation_summary(Some(8)),
+            "390×844 · dark",
+            "another browser's tabs are left alone"
+        );
+        terminal::clear_emulation(Some(8));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_browser_that_exits_takes_its_kept_emulation_with_it() {
+        use browser_actions::terminal;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (120, 30));
+        terminal::pretend_emulating(9);
+        app.terminal_driver
+            .note_emulation(Some(9), &terminal::emulation_summary(Some(9)));
+        assert_eq!(terminal::emulation_summary(Some(9)), "390×844 · dark");
+        // No browser session is open any more.
+        assert!(app.poll_terminal_action());
+        assert_eq!(terminal::emulation_summary(Some(9)), "");
     }
 
     #[cfg(unix)]
