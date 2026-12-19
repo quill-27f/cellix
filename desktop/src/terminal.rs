@@ -2099,8 +2099,14 @@ impl Terminal {
         }
         if let Some((name, sent, total)) = self.view.as_ref().and_then(|v| v.upload_progress()) {
             let percent = (sent * 100).checked_div(total).unwrap_or(100);
+            let to = self
+                .view
+                .as_ref()
+                .and_then(|v| v.upload_to())
+                .map(|to| format!(" to {to}"))
+                .unwrap_or_default();
             let message = format!(
-                "Uploading {name} · {} · {percent}%",
+                "Uploading {name}{to} · {} · {percent}%",
                 crate::files::of(sent, total)
             );
             let fraction = if total == 0 {
@@ -2126,6 +2132,35 @@ impl Terminal {
                             .corner_radius(3)
                             .fill(ui.visuals().hyperlink_color),
                     );
+                });
+            });
+        }
+        if let Some((name, here, whole)) = self.view.as_ref().and_then(|v| v.download_progress()) {
+            let how_far = match whole {
+                Some(whole) => crate::files::of(here, whole),
+                None => crate::files::bytes_words(here),
+            };
+            let message = format!("Copying {name} to this computer · {how_far}");
+            let fraction = whole.filter(|w| *w > 0).map(|w| here as f32 / w as f32);
+            banner(ui, &mut |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    if notice(ui, &message, &["Cancel"]).is_some()
+                        && let Some(view) = self.view.as_mut()
+                    {
+                        view.cancel_download();
+                    }
+                    if let Some(fraction) = fraction {
+                        ui.add_space(8.);
+                        ui.visuals_mut().extreme_bg_color =
+                            ui.visuals().hyperlink_color.gamma_multiply(0.22);
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .desired_height(6.)
+                                .corner_radius(3)
+                                .fill(ui.visuals().hyperlink_color),
+                        );
+                    }
                 });
             });
         }

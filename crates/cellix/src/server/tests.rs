@@ -1429,6 +1429,7 @@ fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file()
     let (dir, mut core) = core();
     let name = "été 1.txt".to_string();
     let begin = Upload {
+        id: 5,
         name: name.clone(),
         size: 3,
     };
@@ -1439,10 +1440,12 @@ fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file()
     let mut send = |r| exchange(&mut core, &mut client, r);
     for request in [
         Upload {
+            id: 5,
             name: "../escape".into(),
             size: 1,
         },
         Upload {
+            id: 5,
             name: name.clone(),
             size: MAX_UPLOAD + 1,
         },
@@ -1451,17 +1454,54 @@ fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file()
     }
     let count = || dir.path().read_dir().unwrap().count();
     let before = count();
-    assert_eq!(send(begin.clone()), Some(Written { bytes: 0 }));
-    assert_eq!(send(Write(vec![0, 255])), Some(Written { bytes: 2 }));
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert_eq!(
+        send(Write(vec![0, 255])),
+        Some(Written {
+            id: 5,
+            bytes: 2,
+            to: String::new()
+        })
+    );
     assert!(!path.exists());
+    // The bytes wait outside the workspace: nothing of it shows there while it goes up.
+    assert_eq!(count(), before);
     assert_eq!(send(CancelUpload), None);
     assert_eq!(count(), before);
-    assert_eq!(send(begin.clone()), Some(Written { bytes: 0 }));
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
     assert!(matches!(send(Commit), Some(UploadFailed { .. })));
-    assert_eq!(send(begin.clone()), Some(Written { bytes: 0 }));
-    assert_eq!(send(Write(vec![0, 255, 1])), Some(Written { bytes: 3 }));
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert_eq!(
+        send(Write(vec![0, 255, 1])),
+        Some(Written {
+            id: 5,
+            bytes: 3,
+            to: String::new()
+        })
+    );
     assert!(!path.exists());
-    assert_eq!(send(Commit), Some(Uploaded { name }));
+    assert_eq!(send(Commit), Some(Uploaded { id: 5, name }));
     assert!(matches!(send(begin), Some(UploadFailed { .. })));
     assert_eq!(std::fs::read(path).unwrap(), [0, 255, 1]);
 }
@@ -1514,7 +1554,7 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     );
     assert_eq!(
         exchange(&mut core, &mut client, Request::Next { id }),
-        Some(Reply::Done { id })
+        Some(Reply::Done { id, left_out: 0 })
     );
     // A folder comes as its entries, each with its path under the folder.
     let Some(Reply::Offer { id, .. }) = offer(

@@ -853,14 +853,26 @@ fn golden_files() -> Vec<Either> {
             target: "https://example.org/".into(),
         }),
         client(Request::Upload {
+            id: 7,
             name: name.clone(),
             size: 2,
         }),
-        server(Reply::Written { bytes: 0 }),
+        server(Reply::Written {
+            id: 7,
+            bytes: 0,
+            to: "docs".into(),
+        }),
         client(Request::Write(vec![0, 255])),
-        server(Reply::Written { bytes: 2 }),
+        server(Reply::Written {
+            id: 7,
+            bytes: 2,
+            to: String::new(),
+        }),
         client(Request::Commit),
-        server(Reply::Uploaded { name: name.clone() }),
+        server(Reply::Uploaded {
+            id: 7,
+            name: name.clone(),
+        }),
         server(Reply::Offer {
             id: 1,
             action: Open::Download,
@@ -878,7 +890,7 @@ fn golden_files() -> Vec<Either> {
             bytes: vec![0, 255],
         }),
         client(Request::Next { id: 1 }),
-        server(Reply::Done { id: 1 }),
+        server(Reply::Done { id: 1, left_out: 2 }),
         client(Request::CancelUpload),
         client(Request::Cancel { id: 2 }),
         server(Reply::Failed {
@@ -886,6 +898,7 @@ fn golden_files() -> Vec<Either> {
             reason: "missing".into(),
         }),
         server(Reply::UploadFailed {
+            id: 7,
             reason: "full".into(),
         }),
     ]

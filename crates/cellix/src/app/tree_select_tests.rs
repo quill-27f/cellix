@@ -386,6 +386,14 @@ fn a_window_that_opens_files_on_its_own_computer_is_offered_them() {
         app.take_outgoing(0).file_offer,
         Some((Open::Download, alpha))
     );
+    // A folder on another machine isn't copied down just to be shown: Download… asks for it,
+    // with progress and Cancel; Reveal in Finder is dimmed on a folder there.
+    right(&mut app, "box");
+    let text = screen(&app).text();
+    assert!(text.contains("Download…"), "{text}");
+    // Reveal is there but unavailable: choosing it asks the window for nothing.
+    choose_from_menu(&mut app, "Reveal in Finder");
+    assert_eq!(app.take_outgoing(0).file_offer, None);
 }
 
 /// Cut File on the selection and Paste Files on a folder moves every file chosen into it.

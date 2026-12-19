@@ -236,8 +236,11 @@ impl CellixView {
             }
             return;
         }
-        if let Reply::Written { bytes } = &reply {
-            self.uploaded = *bytes;
+        if let Reply::Written { bytes, .. } = &reply {
+            // Only the upload that's going up counts its bytes.
+            if self.uploads.progress(*bytes).is_some() {
+                self.uploaded = *bytes;
+            }
         }
         let steps = self.uploads.reply(&reply);
         self.apply_uploads(steps);
@@ -251,6 +254,7 @@ impl CellixView {
                     self.send(&ClientMsg::Files(request));
                 }
                 Step::Progress { .. } => {}
+                Step::Note(note) => self.heard.push(Heard::Said(note)),
                 Step::Failed(why) => self.heard.push(Heard::Said(why)),
                 Step::Ready { action, path } => {
                     let said = match action {
@@ -272,14 +276,14 @@ impl CellixView {
                                 action
                             };
                             match open_locally(action, &path) {
-                                Ok(()) => String::new(),
+                                Ok(()) => copy_notice(&path),
                                 Err(e) => format!("Couldn't open it: {e}"),
                             }
                         }
                         // A page is shown by the system's browser, the app that opens a
                         // web page; nothing it carries runs outside it.
                         Open::Browser => match open_locally(Open::DefaultApp, &path) {
-                            Ok(()) => String::new(),
+                            Ok(()) => copy_notice(&path),
                             Err(e) => format!("Couldn't open it: {e}"),
                         },
                         Open::Unknown => String::new(),
@@ -310,9 +314,33 @@ impl CellixView {
 
     /// Files dropped to go up to the workspace.
     pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
-        self.uploaded = 0;
+        // One already going up keeps the bytes it has: the banner doesn't fall back to nothing.
+        if !self.uploads.busy() {
+            self.uploaded = 0;
+        }
         let steps = self.uploads.add(paths);
         self.apply_uploads(steps);
+    }
+
+    /// The folder the file going up lands in, once the server has said.
+    pub fn upload_to(&self) -> Option<String> {
+        self.uploads.going_to().map(str::to_owned)
+    }
+
+    /// What's being copied down: its name, the bytes here and the whole where it's known.
+    pub fn download_progress(&self) -> Option<(String, u64, Option<u64>)> {
+        self.pulls
+            .progress()
+            .map(|(name, here, whole)| (name.to_owned(), here, whole))
+    }
+
+    /// The person cancelled the copy: what's here is removed and the server told to stop.
+    pub fn cancel_download(&mut self) {
+        if let Some(request) = self.pulls.cancel() {
+            self.send(&ClientMsg::Files(request));
+            self.heard
+                .push(Heard::Said("Cancelled the copy".to_string()));
+        }
     }
 
     /// The person cancelled the upload.
@@ -1163,4 +1191,14 @@ pub(crate) mod fake {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+/// What's said once a copy of a remote file is open: that it's a copy, and read-only, since
+/// what's changed in it never goes back to the server.
+fn copy_notice(path: &std::path::Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("Opened a read-only copy of {name}: changes made to it don't go back to the server")
 }

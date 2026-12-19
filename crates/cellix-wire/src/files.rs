@@ -18,7 +18,11 @@ pub enum Open {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
+    /// `id` tags every reply to this upload, so a late reply to one the person cancelled never
+    /// drives the next.
     Upload {
+        #[serde(default)]
+        id: u64,
         name: String,
         size: u64,
     },
@@ -59,20 +63,33 @@ pub enum Reply {
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
+    /// `left_out` counts what the server can't offer from a folder: links, sockets and names
+    /// that can't be kept on another system.
     Done {
         id: u64,
+        #[serde(default)]
+        left_out: u32,
     },
     Failed {
         id: u64,
         reason: String,
     },
+    /// `to` is the folder the upload lands in, said with the first.
     Written {
+        #[serde(default)]
+        id: u64,
         bytes: u64,
+        #[serde(default)]
+        to: String,
     },
     Uploaded {
+        #[serde(default)]
+        id: u64,
         name: String,
     },
     UploadFailed {
+        #[serde(default)]
+        id: u64,
         reason: String,
     },
     #[serde(other)]

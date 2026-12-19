@@ -22435,7 +22435,9 @@ impl App {
                     MenuAction::OfferFile(Open::Reveal, target.clone()),
                 )
                 .after_rule()
-                .when(entry),
+                // A folder on another machine isn't copied down to be shown: Download… asks for
+                // that, with its progress and Cancel.
+                .when(entry && !(self.view.files_remote && target.is_dir())),
             );
             items.push(
                 MenuItem::new(

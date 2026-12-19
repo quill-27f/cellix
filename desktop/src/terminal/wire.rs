@@ -503,6 +503,7 @@ mod tests {
         assert_eq!(
             read(&server),
             ClientMsg::Files(cellix_wire::files::Request::Upload {
+                id: 1,
                 name: "too big".into(),
                 size: pictures::MOST + 1
             })

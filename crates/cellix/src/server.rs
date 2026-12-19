@@ -25,6 +25,7 @@ use crate::app::view::{Outgoing, ViewId};
 
 #[cfg(unix)]
 mod files;
+#[cfg(unix)]
 mod headless;
 pub mod input;
 mod profile;
@@ -906,7 +907,7 @@ impl Core {
                     _ => self.root.clone(),
                 };
                 let client = &mut self.clients[index];
-                let reply = client.files.request(&dest, request);
+                let reply = client.files.request(&self.root, &dest, request);
                 let published = client.files.take_published();
                 if let Some(reply) = reply {
                     client.send(&ServerMsg::Files(reply));

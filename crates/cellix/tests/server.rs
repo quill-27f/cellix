@@ -1809,18 +1809,35 @@ fn over_ssh_a_file_comes_down_and_one_goes_up() {
         .collect();
     let up_sha = format!("{:x}", Sha256::digest(&up));
     client.send(&ClientMsg::Files(Request::Upload {
+        id: 3,
         name: "up été.bin".into(),
         size: up.len() as u64,
     }));
     let mut held = 0u64;
     let mut reply = client.wait_heard(|m| matches!(m, ServerMsg::Files(_)));
     for chunk in up.chunks(CHUNK) {
-        assert_eq!(reply, ServerMsg::Files(Reply::Written { bytes: held }));
+        // The first reply says the folder it lands in.
+        let to = if held == 0 { "site" } else { "" };
+        assert_eq!(
+            reply,
+            ServerMsg::Files(Reply::Written {
+                id: 3,
+                bytes: held,
+                to: to.into()
+            })
+        );
         client.send(&ClientMsg::Files(Request::Write(chunk.to_vec())));
         held += chunk.len() as u64;
         reply = client.wait_heard(|m| matches!(m, ServerMsg::Files(_)));
     }
-    assert_eq!(reply, ServerMsg::Files(Reply::Written { bytes: held }));
+    assert_eq!(
+        reply,
+        ServerMsg::Files(Reply::Written {
+            id: 3,
+            bytes: held,
+            to: String::new()
+        })
+    );
     assert_eq!(
         remote("ls ~/work/site | grep -c 'up' || true"),
         "0",
@@ -1830,6 +1847,7 @@ fn over_ssh_a_file_comes_down_and_one_goes_up() {
     assert_eq!(
         client.wait_heard(|m| matches!(m, ServerMsg::Files(_))),
         ServerMsg::Files(Reply::Uploaded {
+            id: 3,
             name: "up été.bin".into()
         })
     );
@@ -1841,10 +1859,11 @@ fn over_ssh_a_file_comes_down_and_one_goes_up() {
     client.wait_for("Uploaded up été.bin to site");
     // A second one of the name is refused, and the first is left as it is.
     client.send(&ClientMsg::Files(Request::Upload {
+        id: 4,
         name: "up été.bin".into(),
         size: 1,
     }));
-    let ServerMsg::Files(Reply::UploadFailed { reason }) =
+    let ServerMsg::Files(Reply::UploadFailed { reason, .. }) =
         client.wait_heard(|m| matches!(m, ServerMsg::Files(_)))
     else {
         panic!("not refused")

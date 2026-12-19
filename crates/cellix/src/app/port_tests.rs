@@ -124,6 +124,18 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
         .expect("an open button");
     app.handle(mouse(MouseKind::Left, open.x + 1, y));
     assert!(app.take_outgoing(0).page_request.is_none());
+    // Nor does a window that draws the list itself get past it: Open on the dead port, or Stop
+    // on a port this window doesn't forward, is nothing.
+    app.port_act(8080, cellix_components::ports::PortAction::Open);
+    assert!(app.take_outgoing(0).page_request.is_none());
+    app.port_act(5173, cellix_components::ports::PortAction::Stop);
+    assert_eq!(
+        app.take_outgoing(0).stop_forward,
+        Some(5173),
+        "5173 is forwarded"
+    );
+    app.port_act(3000, cellix_components::ports::PortAction::Stop);
+    assert!(app.take_outgoing(0).stop_forward.is_none(), "no such row");
     app.handle(mouse(MouseKind::Move, stop.x + 1, y));
     app.handle(mouse(MouseKind::Left, stop.x + 1, y));
     assert_eq!(app.take_outgoing(0).stop_forward, Some(8080));

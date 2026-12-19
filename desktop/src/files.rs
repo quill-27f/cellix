@@ -13,9 +13,14 @@ use std::time::{Duration, SystemTime};
 /// How long a copied file stays in the cache: what was opened has been read by then.
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// The most a copy brings down: a folder of `node_modules` or a build never fills the disk.
+pub const MAX_PULL: u64 = 2 * 1024 * 1024 * 1024;
+
 /// What a reply leads to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
+    /// Something for the person to read before what follows: what was left out of a folder.
+    Note(String),
     /// Ask the server for the next piece.
     Send(Request),
     /// Bytes copied so far of the item named.
@@ -36,6 +41,11 @@ struct Pull {
     item: PathBuf,
     current: Option<(File, u64)>,
     bytes: u64,
+    /// What the server has said it will send, entry by entry: the size of a single file, the
+    /// sum so far of a folder's.
+    declared: u64,
+    /// Whether the item is one file, whose size is then the whole.
+    single: bool,
 }
 
 /// The copy in progress, if any, and where copies go.
@@ -60,6 +70,16 @@ impl Pulls {
         self.active.as_ref().map(|p| p.name.as_str())
     }
 
+    /// What's being copied, how much is here, and how much there will be where that's known.
+    pub fn progress(&self) -> Option<(&str, u64, Option<u64>)> {
+        let pull = self.active.as_ref()?;
+        Some((
+            pull.name.as_str(),
+            pull.bytes,
+            pull.single.then_some(pull.declared),
+        ))
+    }
+
     /// The person cancelled: what's copied so far is removed, and the server told to stop.
     pub fn cancel(&mut self) -> Option<Request> {
         let pull = self.active.take()?;
@@ -73,7 +93,7 @@ impl Pulls {
             Reply::Offer { id, action, name } => self.offer(id, action, name),
             Reply::Entry { id, path, size } => self.entry(id, &path, size),
             Reply::Data { id, bytes } => self.data(id, &bytes),
-            Reply::Done { id } => self.done(id),
+            Reply::Done { id, left_out } => self.done(id, left_out),
             Reply::Failed { id, reason } => self.failed(id, reason),
             // An upload's replies and what opens a URL or a local path aren't this copy's.
             _ => Vec::new(),
@@ -103,6 +123,8 @@ impl Pulls {
             item,
             current: None,
             bytes: 0,
+            declared: 0,
+            single: false,
         });
         vec![Step::Send(Request::Next { id })]
     }
@@ -118,6 +140,16 @@ impl Pulls {
             Some(target) => target,
             None => return self.fail("The server named a path outside what it offered"),
         };
+        pull.declared = pull.declared.saturating_add(size.unwrap_or(0));
+        pull.single = path.is_empty() && size.is_some();
+        if pull.declared > MAX_PULL {
+            let why = format!(
+                "{} is over the {} a copy to this computer takes",
+                pull.name,
+                size_words(MAX_PULL)
+            );
+            return self.fail(&why);
+        }
         let made = match size {
             None => fs::create_dir_all(&target).map(|()| None),
             Some(size) => target
@@ -167,7 +199,7 @@ impl Pulls {
         ]
     }
 
-    fn done(&mut self, id: u64) -> Vec<Step> {
+    fn done(&mut self, id: u64, left_out: u32) -> Vec<Step> {
         if self.active.as_ref().is_none_or(|p| p.id != id) {
             return Vec::new();
         }
@@ -176,10 +208,24 @@ impl Pulls {
             let _ = fs::remove_dir_all(&pull.home);
             return vec![Step::Failed(format!("{} didn't come whole", pull.name))];
         }
-        vec![Step::Ready {
+        protect(&pull.item, pull.action != Open::Download);
+        let mut steps = Vec::new();
+        if left_out > 0 {
+            steps.push(Step::Note(format!(
+                "{} left out of {}: links, sockets and names this computer can't keep",
+                if left_out == 1 {
+                    "1 item".to_string()
+                } else {
+                    format!("{left_out} items")
+                },
+                pull.name
+            )));
+        }
+        steps.push(Step::Ready {
             action: pull.action,
             path: pull.item,
-        }]
+        });
+        steps
     }
 
     fn failed(&mut self, id: u64, reason: String) -> Vec<Step> {
@@ -211,8 +257,12 @@ pub enum UpStep {
 
 struct Up {
     file: File,
+    /// The number the server's replies to this upload carry.
+    id: u64,
     name: String,
     size: u64,
+    /// The folder the server says it lands in, once it has said.
+    to: String,
 }
 
 /// Files being copied up to the workspace, one at a time, a chunk for each acknowledgement.
@@ -220,6 +270,9 @@ struct Up {
 pub struct Uploads {
     queue: VecDeque<PathBuf>,
     active: Option<Up>,
+    /// The last number given an upload: each gets its own, so a late reply to a cancelled one
+    /// is no reply to the next.
+    last_id: u64,
     /// How many have gone up since the queue was last empty, for the closing word.
     done: usize,
 }
@@ -232,8 +285,10 @@ impl Uploads {
         Self {
             active: Some(Up {
                 file,
+                id: 1,
                 name: name.into(),
                 size,
+                to: "docs".into(),
             }),
             ..Self::default()
         }
@@ -248,6 +303,14 @@ impl Uploads {
     pub fn progress(&self, written: u64) -> Option<(&str, u64, u64)> {
         let up = self.active.as_ref()?;
         Some((up.name.as_str(), written.min(up.size), up.size))
+    }
+
+    /// Where the file going up lands, once the server has said.
+    pub fn going_to(&self) -> Option<&str> {
+        self.active
+            .as_ref()
+            .map(|up| up.to.as_str())
+            .filter(|to| !to.is_empty())
     }
 
     /// Takes files to upload. A file over the limit, or one that isn't a regular file, is
@@ -266,8 +329,8 @@ impl Uploads {
                 Ok(meta) if meta.is_file() && meta.len() > MAX_UPLOAD => {
                     steps.push(UpStep::Said(format!(
                         "{name} is {}; the most a drop uploads is {}",
-                        size(meta.len()),
-                        size(MAX_UPLOAD)
+                        size_words(meta.len()),
+                        size_words(MAX_UPLOAD)
                     )));
                 }
                 Ok(meta) if meta.is_file() => self.queue.push_back(path),
@@ -298,8 +361,23 @@ impl Uploads {
 
     /// What the server's reply to the upload leads to; replies of other kinds lead nowhere.
     pub fn reply(&mut self, reply: &Reply) -> Vec<UpStep> {
+        // A reply to an upload that's no longer the one going up is nothing to this one.
+        let theirs = match reply {
+            Reply::Written { id, .. }
+            | Reply::Uploaded { id, .. }
+            | Reply::UploadFailed { id, .. } => Some(*id),
+            _ => None,
+        };
+        if theirs.is_some_and(|id| self.active.as_ref().is_none_or(|up| up.id != id)) {
+            return Vec::new();
+        }
         match reply {
-            Reply::Written { bytes } => self.written(*bytes),
+            Reply::Written { bytes, to, .. } => {
+                if let Some(up) = self.active.as_mut().filter(|_| !to.is_empty()) {
+                    up.to = to.clone();
+                }
+                self.written(*bytes)
+            }
             Reply::Uploaded { .. } => {
                 self.active = None;
                 self.done += 1;
@@ -314,7 +392,7 @@ impl Uploads {
                 }
                 steps
             }
-            Reply::UploadFailed { reason } => {
+            Reply::UploadFailed { reason, .. } => {
                 let name = self.active.take().map(|u| u.name).unwrap_or_default();
                 self.queue.clear();
                 self.done = 0;
@@ -334,11 +412,20 @@ impl Uploads {
                 .unwrap_or_default();
             match File::open(&path).and_then(|file| Ok((file.metadata()?.len(), file))) {
                 Ok((size, file)) => {
+                    self.last_id += 1;
+                    let id = self.last_id;
                     steps.push(UpStep::Send(Request::Upload {
+                        id,
                         name: name.clone(),
                         size,
                     }));
-                    self.active = Some(Up { file, name, size });
+                    self.active = Some(Up {
+                        file,
+                        id,
+                        name,
+                        size,
+                        to: String::new(),
+                    });
                     break;
                 }
                 Err(e) => steps.push(UpStep::Said(format!("Couldn't read {name} · {e}"))),
@@ -370,13 +457,23 @@ impl Uploads {
 }
 
 /// A size as a person reads it.
-fn size(bytes: u64) -> String {
+fn size_words(bytes: u64) -> String {
     const MIB: f64 = 1024.0 * 1024.0;
     let mib = bytes as f64 / MIB;
     if mib >= 1024.0 {
         format!("{:.1} GiB", mib / 1024.0)
     } else {
         format!("{mib:.0} MiB")
+    }
+}
+
+/// Bytes as a count in MiB (GiB from 1 GiB), where the whole isn't known.
+pub fn bytes_words(bytes: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GiB", bytes as f64 / (MIB * 1024.0))
+    } else {
+        format!("{:.1} MiB", bytes as f64 / MIB)
     }
 }
 
@@ -525,9 +622,51 @@ pub fn downloads() -> io::Result<PathBuf> {
 /// are revealed, never opened for the person, since the file came from another machine.
 pub fn risky(path: &Path) -> bool {
     const CODE: &[&str] = &[
-        "app", "command", "sh", "bash", "zsh", "csh", "ksh", "exe", "bat", "cmd", "com", "scr",
-        "msi", "msp", "jar", "ps1", "vbs", "js", "jse", "wsf", "lnk", "pkg", "dmg", "workflow",
-        "terminal", "tool", "action", "desktop", "appimage", "run", "deb", "rpm",
+        "app",
+        "command",
+        "sh",
+        "bash",
+        "zsh",
+        "csh",
+        "ksh",
+        "exe",
+        "bat",
+        "cmd",
+        "com",
+        "scr",
+        "msi",
+        "msp",
+        "jar",
+        "ps1",
+        "vbs",
+        "js",
+        "jse",
+        "wsf",
+        "lnk",
+        "pkg",
+        "dmg",
+        "workflow",
+        "terminal",
+        "tool",
+        "action",
+        "desktop",
+        "appimage",
+        "run",
+        "deb",
+        "rpm",
+        // Links Finder follows to somewhere else, installers and profiles, Shortcuts.
+        "fileloc",
+        "inetloc",
+        "webloc",
+        "url",
+        "mobileconfig",
+        "mpkg",
+        "shortcut",
+        "scpt",
+        "scptd",
+        "hta",
+        "reg",
+        "pif",
     ];
     let ext = path
         .extension()
@@ -537,6 +676,44 @@ pub fn risky(path: &Path) -> bool {
         || path.is_dir() && !ext.is_empty()
         // An executable file with no extension runs where its kind says nothing.
         || is_executable(path)
+}
+
+/// What a copy of another machine's file gets so the system treats it as it does one from the
+/// network: the quarantine mark on a Mac (Gatekeeper and Finder check what carries it), and,
+/// for what's opened, not writable, since an edit made to a copy never goes back to the server.
+fn protect(item: &Path, read_only: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let when = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mark = format!("0081;{when:x};Cellix;");
+        let _ = std::process::Command::new("xattr")
+            .args(["-rw", "com.apple.quarantine", &mark])
+            .arg(item)
+            .output();
+    }
+    if read_only {
+        let mut stack = vec![item.to_path_buf()];
+        while let Some(path) = stack.pop() {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.extend(
+                    fs::read_dir(&path)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path()),
+                );
+            } else if meta.is_file() {
+                let mut permissions = meta.permissions();
+                permissions.set_readonly(true);
+                let _ = fs::set_permissions(&path, permissions);
+            }
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -642,7 +819,8 @@ mod tests {
                 Step::Send(Request::Next { id: 1 })
             ]
         );
-        let Step::Ready { action, path } = only(pulls.reply(Reply::Done { id: 1 })) else {
+        let Step::Ready { action, path } = only(pulls.reply(Reply::Done { id: 1, left_out: 0 }))
+        else {
             panic!("not ready")
         };
         assert_eq!(action, Open::DefaultApp);
@@ -678,7 +856,7 @@ mod tests {
                 });
             }
         }
-        let Step::Ready { path, .. } = only(pulls.reply(Reply::Done { id: 2 })) else {
+        let Step::Ready { path, .. } = only(pulls.reply(Reply::Done { id: 2, left_out: 0 })) else {
             panic!("not ready")
         };
         assert_eq!(fs::read(path.join("a/x.txt")).unwrap(), b"hi");
@@ -733,7 +911,14 @@ mod tests {
             "{steps:?}"
         );
         // A reply for a copy that isn't this one changes nothing.
-        assert!(pulls.reply(Reply::Done { id: 99 }).is_empty());
+        assert!(
+            pulls
+                .reply(Reply::Done {
+                    id: 99,
+                    left_out: 0
+                })
+                .is_empty()
+        );
         let outside = dir.path().read_dir().unwrap().count();
         assert_eq!(outside, 1, "only the cache is there");
     }
@@ -825,13 +1010,18 @@ mod tests {
         assert_eq!(
             steps,
             [UpStep::Send(Request::Upload {
+                id: 1,
                 name: "a.bin".into(),
                 size: (CHUNK + 10) as u64
             })]
         );
         let mut sent = Vec::new();
         let mut written = 0;
-        let mut reply = Reply::Written { bytes: 0 };
+        let mut reply = Reply::Written {
+            id: 1,
+            bytes: 0,
+            to: "docs".into(),
+        };
         loop {
             let mut steps = ups.reply(&reply);
             let UpStep::Send(request) = steps.remove(0) else {
@@ -841,7 +1031,11 @@ mod tests {
                 Request::Write(bytes) => {
                     written += bytes.len() as u64;
                     sent.extend(bytes);
-                    reply = Reply::Written { bytes: written };
+                    reply = Reply::Written {
+                        id: 1,
+                        bytes: written,
+                        to: String::new(),
+                    };
                 }
                 Request::Commit => break,
                 other => panic!("{other:?}"),
@@ -850,22 +1044,33 @@ mod tests {
         assert_eq!(sent, long);
         assert_eq!(ups.progress(written), Some(("a.bin", written, written)));
         let steps = ups.reply(&Reply::Uploaded {
+            id: 1,
             name: "a.bin".into(),
         });
         assert_eq!(
             steps,
             [UpStep::Send(Request::Upload {
+                id: 2,
                 name: "été b.txt".into(),
                 size: 2
             })]
         );
-        let steps = ups.reply(&Reply::Written { bytes: 0 });
+        let steps = ups.reply(&Reply::Written {
+            id: 2,
+            bytes: 0,
+            to: String::new(),
+        });
         assert_eq!(steps, [UpStep::Send(Request::Write(b"hi".to_vec()))]);
         assert_eq!(
-            ups.reply(&Reply::Written { bytes: 2 }),
+            ups.reply(&Reply::Written {
+                id: 2,
+                bytes: 2,
+                to: String::new()
+            }),
             [UpStep::Send(Request::Commit)]
         );
         let steps = ups.reply(&Reply::Uploaded {
+            id: 2,
             name: "été b.txt".into(),
         });
         assert_eq!(steps, [UpStep::Said("Uploaded 2 files".into())]);
@@ -899,6 +1104,7 @@ mod tests {
         );
         assert!(matches!(steps[2], UpStep::Send(Request::Upload { .. })));
         let failed = ups.reply(&Reply::UploadFailed {
+            id: 1,
             reason: "s.txt already exists there".into(),
         });
         assert_eq!(
@@ -919,5 +1125,150 @@ mod tests {
         );
         assert!(!ups.busy());
         assert!(ups.cancel().is_empty());
+    }
+
+    /// A reply to an upload the person cancelled is nothing to the next one: it can't commit it
+    /// early or make it fail.
+    #[test]
+    fn a_late_reply_to_a_cancelled_upload_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.bin"), dir.path().join("b.bin"));
+        fs::write(&a, vec![1u8; 100]).unwrap();
+        fs::write(&b, vec![2u8; 100]).unwrap();
+        let mut ups = Uploads::default();
+        ups.add(vec![a]);
+        ups.cancel();
+        let steps = ups.add(vec![b]);
+        assert!(matches!(
+            steps[..],
+            [UpStep::Send(Request::Upload { id: 2, .. })]
+        ));
+        // A's full-size acknowledgement and its failure arrive late, tagged with its id.
+        let late = Reply::Written {
+            id: 1,
+            bytes: 100,
+            to: String::new(),
+        };
+        assert!(ups.reply(&late).is_empty());
+        let failed = Reply::UploadFailed {
+            id: 1,
+            reason: "No upload".into(),
+        };
+        assert!(ups.reply(&failed).is_empty());
+        assert!(ups.busy());
+        // B's own go on.
+        let own = ups.reply(&Reply::Written {
+            id: 2,
+            bytes: 0,
+            to: "src".into(),
+        });
+        assert!(matches!(own[..], [UpStep::Send(Request::Write(_))]));
+        assert_eq!(ups.going_to(), Some("src"));
+    }
+
+    /// A copy is read-only so an app says so, and carries the Mac's quarantine mark; a
+    /// download into the person's folder is theirs to change.
+    #[test]
+    fn a_copy_is_read_only_and_marked_but_a_download_is_writable() {
+        for (action, writable) in [(Open::DefaultApp, false), (Open::Download, true)] {
+            let (_dir, mut pulls) = pulls();
+            pulls.reply(Reply::Offer {
+                id: 1,
+                action,
+                name: "n.txt".into(),
+            });
+            pulls.reply(Reply::Entry {
+                id: 1,
+                path: String::new(),
+                size: Some(2),
+            });
+            pulls.reply(Reply::Data {
+                id: 1,
+                bytes: b"hi".to_vec(),
+            });
+            // A single file says how far it is of its whole.
+            assert_eq!(pulls.progress(), Some(("n.txt", 2, Some(2))));
+            let steps = pulls.reply(Reply::Done { id: 1, left_out: 0 });
+            let Step::Ready { path, .. } = &steps[0] else {
+                panic!("{steps:?}")
+            };
+            let meta = fs::metadata(path).unwrap();
+            assert_eq!(!meta.permissions().readonly(), writable);
+            #[cfg(target_os = "macos")]
+            {
+                let out = std::process::Command::new("xattr")
+                    .args(["-p", "com.apple.quarantine"])
+                    .arg(path)
+                    .output()
+                    .unwrap();
+                let mark = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    mark.starts_with("0081;") && mark.contains("Cellix"),
+                    "{mark}"
+                );
+            }
+        }
+        // Links Finder follows, installers and profiles aren't opened for the person.
+        for name in [
+            "a.webloc",
+            "b.fileloc",
+            "c.inetloc",
+            "d.mobileconfig",
+            "e.mpkg",
+        ] {
+            assert!(risky(Path::new(name)), "{name}");
+        }
+    }
+
+    /// What the server couldn't offer from a folder is said, and the folder still comes.
+    #[test]
+    fn what_a_folder_leaves_out_is_said_and_the_rest_comes() {
+        let (_dir, mut pulls) = pulls();
+        pulls.reply(Reply::Offer {
+            id: 1,
+            action: Open::Download,
+            name: "pkg".into(),
+        });
+        pulls.reply(Reply::Entry {
+            id: 1,
+            path: String::new(),
+            size: None,
+        });
+        let steps = pulls.reply(Reply::Done { id: 1, left_out: 3 });
+        let Step::Note(note) = &steps[0] else {
+            panic!("{steps:?}")
+        };
+        assert!(note.contains("3 items") && note.contains("pkg"), "{note}");
+        assert!(matches!(steps[1], Step::Ready { .. }));
+    }
+
+    /// A folder past the limit stops, with the limit said, and nothing stays.
+    #[test]
+    fn a_copy_over_the_limit_stops_and_says_so() {
+        let (dir, mut pulls) = pulls();
+        pulls.reply(Reply::Offer {
+            id: 1,
+            action: Open::Reveal,
+            name: "node_modules".into(),
+        });
+        pulls.reply(Reply::Entry {
+            id: 1,
+            path: String::new(),
+            size: None,
+        });
+        let steps = pulls.reply(Reply::Entry {
+            id: 1,
+            path: "big.bin".into(),
+            size: Some(MAX_PULL + 1),
+        });
+        let Step::Failed(why) = steps.last().unwrap() else {
+            panic!("{steps:?}")
+        };
+        assert!(
+            why.contains("node_modules") && why.contains("2.0 GiB"),
+            "{why}"
+        );
+        assert!(pulls.busy().is_none());
+        assert_eq!(fs::read_dir(dir.path().join("cache")).unwrap().count(), 0);
     }
 }

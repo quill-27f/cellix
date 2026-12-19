@@ -179,6 +179,16 @@ impl App {
     /// What a button of the row for `id` does: the same for a press here and for one a window
     /// that draws the list itself sends.
     pub(crate) fn port_act(&mut self, id: u16, action: PortAction) {
+        // Only what the row offers and can do now: Open on a port nothing listens on, or Stop on
+        // one this window doesn't forward, is nothing, whoever sends it.
+        let allowed = self
+            .port_rows()
+            .iter()
+            .find(|row| row.id == id)
+            .is_some_and(|row| row.actions().contains(&action) && row.can(action));
+        if !allowed {
+            return;
+        }
         match action {
             PortAction::Open => self.open_page(format!("http://localhost:{id}")),
             PortAction::Stop => {

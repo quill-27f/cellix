@@ -14795,5 +14795,40 @@
     "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
     "test": "a_line_too_long_for_a_batch_is_refused_and_said",
     "passes": true
+  },
+  {
+    "id": "upload-linked-folder-refused",
+    "milestone": 17,
+    "title": "An upload into a folder chosen through a link is refused, whether the link leaves the workspace or not: the folder is opened without following links from the workspace's own",
+    "test": "an_upload_into_a_linked_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "upload-replies-carry-id",
+    "milestone": 17,
+    "title": "A late reply to a cancelled upload is nothing to the next one",
+    "test": "a_late_reply_to_a_cancelled_upload_is_ignored",
+    "passes": true
+  },
+  {
+    "id": "download-folder-skips-unoffered",
+    "milestone": 17,
+    "title": "A folder with a link, a socket and an odd name downloads without them and says how many were left out",
+    "test": "a_folder_with_a_link_a_socket_and_an_odd_name_comes_without_them",
+    "passes": true
+  },
+  {
+    "id": "copy-read-only-marked",
+    "milestone": 17,
+    "title": "A copy opened on this computer is read-only and carries the Mac's quarantine mark; a download is writable; links and installers aren't opened for the person",
+    "test": "a_copy_is_read_only_and_marked_but_a_download_is_writable",
+    "passes": true
+  },
+  {
+    "id": "copy-over-limit-stops",
+    "milestone": 17,
+    "title": "A copy over the limit stops, says the limit and leaves nothing",
+    "test": "a_copy_over_the_limit_stops_and_says_so",
+    "passes": true
   }
 ]
