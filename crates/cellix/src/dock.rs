@@ -356,9 +356,9 @@ pub struct Session {
     pub(crate) browser_target: Option<String>,
     pub(crate) browser_failure: Option<BrowserFailure>,
     pub local_id: usize,
-    /// Its identity on the state route (1.23), from the count documents take theirs from.
+    /// Its identity on the state route (1.30), from the count documents take theirs from.
     pub object: u64,
-    /// Bells it has rung, for a window to ring each new one (1.23).
+    /// Bells it has rung, for a window to ring each new one (1.30).
     bells: u32,
     term: Term<Events>,
     parser: Processor,
@@ -2730,7 +2730,7 @@ impl Session {
     }
 
     /// The pictures it shows on the screen it's on now, by line number in its numbering
-    /// (1.23), each with its bitmap, under-the-text first, as `draw_pictures` draws them.
+    /// (1.30), each with its bitmap, under-the-text first, as `draw_pictures` draws them.
     pub fn numbered_pictures(&self) -> Vec<(program::Placed, Bitmap)> {
         let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
         // A picture's line counts from the top of the history, as Find's lines do.
@@ -2757,7 +2757,7 @@ impl Session {
             .collect()
     }
 
-    /// Its head on the state route (1.23): how its lines are numbered and all else a window
+    /// Its head on the state route (1.30): how its lines are numbered and all else a window
     /// draws besides them.
     pub fn program_head(&self) -> program::Head {
         let grid = self.term.grid();

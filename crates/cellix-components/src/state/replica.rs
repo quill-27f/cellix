@@ -459,7 +459,7 @@ pub struct Replica {
     awaiting: HashSet<ObjectId>,
     /// The workspace's questions waiting for an answer, in the order asked (1.16).
     pub questions: Vec<Question>,
-    /// The programs this window watches (1.23).
+    /// The programs this window watches (1.30).
     programs: HashMap<ObjectId, Prog>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
@@ -482,9 +482,9 @@ pub struct Applied {
     pub questions: bool,
     /// Chunks were let go, so their lines are to be asked for again.
     pub dropped: Vec<ObjectId>,
-    /// Programs whose head or lines came or changed (1.23).
+    /// Programs whose head or lines came or changed (1.30).
     pub programs: Vec<ObjectId>,
-    /// Text programs asked this window to copy (OSC 52), in order (1.23).
+    /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,

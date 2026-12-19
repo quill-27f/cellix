@@ -153,7 +153,7 @@ pub enum Mark {
     Unknown,
 }
 
-/// A program's tab in the side pane (1.23): the facts its tab is drawn from, so the window
+/// A program's tab in the side pane (1.30): the facts its tab is drawn from, so the window
 /// picks its mark and words by the same rules the pane does.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramTab {
@@ -195,7 +195,7 @@ pub struct Shell {
     /// The git branch checked out, if any (1.16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// The side pane's programs, in its order (1.23).
+    /// The side pane's programs, in its order (1.30).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<ProgramTab>,
 }
@@ -240,10 +240,10 @@ pub struct Question {
     pub title: String,
     pub detail: String,
     pub buttons: Vec<Button>,
-    /// The answer Enter gives until the pick moves: the safe one, as Cancel or Don't allow (1.23).
+    /// The answer Enter gives until the pick moves: the safe one, as Cancel or Don't allow (1.30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<u32>,
-    /// The answer Esc gives, as Cancel, Keep control or Don't allow (1.23).
+    /// The answer Esc gives, as Cancel, Keep control or Don't allow (1.30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<u32>,
 }
@@ -293,7 +293,7 @@ pub enum Object {
     Folder(Folder),
     /// A question waiting for an answer (1.16).
     Question(Question),
-    /// A program in a terminal (1.23): its head, and the lines the window watches, the
+    /// A program in a terminal (1.30): its head, and the lines the window watches, the
     /// screen's always among them.
     Program {
         id: ObjectId,
@@ -359,26 +359,26 @@ pub enum Change {
     /// A question asked, or asked again in other words (1.16).
     Question(Question),
     /// A program's head, whole: lines held from another epoch, or above its history, go
-    /// (1.23).
+    /// (1.30).
     Program { id: ObjectId, head: program::Head },
-    /// A program's lines that changed, or that the window asked for with `generation` (1.23).
+    /// A program's lines that changed, or that the window asked for with `generation` (1.30).
     Lines {
         id: ObjectId,
         generation: u32,
         lines: Vec<program::Line>,
     },
-    /// Where Find found the words in a program, in its epoch, for the Find asked last (1.23).
+    /// Where Find found the words in a program, in its epoch, for the Find asked last (1.30).
     Found {
         id: ObjectId,
         epoch: u32,
         found: Vec<program::Found>,
     },
-    /// The pictures a program shows, all of them (1.23).
+    /// The pictures a program shows, all of them (1.30).
     Pictures {
         id: ObjectId,
         placed: Vec<program::Placed>,
     },
-    /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.23).
+    /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.30).
     Copy { id: ObjectId, text: String },
     #[serde(untagged)]
     Unknown(rmpv::Value),
@@ -415,14 +415,14 @@ pub enum Action {
     Discard,
     /// Answer a question with its button at this index (1.16).
     Answer(u32),
-    /// A key to a program, which the server writes as its modes ask (1.23).
+    /// A key to a program, which the server writes as its modes ask (1.30).
     Key {
         key: Key,
         mods: Mods,
     },
-    /// Text pasted into a program, bracketed if it asked (1.23).
+    /// Text pasted into a program, bracketed if it asked (1.30).
     Paste(String),
-    /// The mouse over a program that takes it, at a cell and a place within it (1.23).
+    /// The mouse over a program that takes it, at a cell and a place within it (1.30).
     Mouse {
         kind: MouseKind,
         column: u16,
@@ -430,14 +430,14 @@ pub enum Action {
         fine: (f32, f32),
         mods: Mods,
     },
-    /// The size this window gives a program: the last window typed into sizes it (1.23).
+    /// The size this window gives a program: the last window typed into sizes it (1.30).
     Resize {
         columns: u16,
         rows: u16,
     },
-    /// The window's keys went to the program, or left it (1.23).
+    /// The window's keys went to the program, or left it (1.30).
     Focus(bool),
-    /// Find these words in a program's history and screen (1.23).
+    /// Find these words in a program's history and screen (1.30).
     Find(String),
     #[serde(untagged)]
     Unknown(rmpv::Value),
@@ -477,7 +477,7 @@ pub struct Reply {
     /// Why, for the person.
     pub correction: Option<String>,
     /// For a refusal not of an action (serial 0), the lines of one document it's about, so
-    /// what waits elsewhere goes on (1.23). One without it is about anything waiting.
+    /// what waits elsewhere goes on (1.30). One without it is about anything waiting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<Refused>,
 }

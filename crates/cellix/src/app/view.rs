@@ -379,7 +379,7 @@ pub(super) struct Views {
     /// The view that sent the last key or press: it sizes the side pane's programs, as tmux's
     /// `window-size latest` does, since a terminal has one size.
     pub(super) sizing: ViewId,
-    /// A state window that acted on a program since a frame window last acted (1.23): it
+    /// A state window that acted on a program since a frame window last acted (1.30): it
     /// sizes the programs it shows, each to the area it gives it, and no frame view fits the
     /// side pane's programs to its own layout meanwhile.
     pub(super) programs_by: Option<ViewId>,

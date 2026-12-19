@@ -1252,7 +1252,7 @@ impl Core {
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's
     /// question. Says whether the question changed.
-    /// Numbers the lines of the programs state clients watch, and only those (1.23).
+    /// Numbers the lines of the programs state clients watch, and only those (1.30).
     fn count_watched(&mut self) {
         let watched: std::collections::HashSet<_> = (self.clients.iter())
             .filter_map(|c| c.state.as_ref())

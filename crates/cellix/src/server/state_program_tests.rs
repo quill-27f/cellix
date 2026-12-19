@@ -1,4 +1,4 @@
-//! Programs on the state route (1.23) through the real codec: a window watching a program in
+//! Programs on the state route (1.30) through the real codec: a window watching a program in
 //! the side pane holds its screen as the server's emulator has it, line by number, and is sent
 //! only the lines that changed.
 
@@ -107,13 +107,13 @@ fn a_watched_program_comes_to_a_state_window_as_numbered_lines() {
     );
 }
 
-/// A 1.22 window isn't told of programs: its shell has none and its start names no kind it
+/// A window from before 1.30 (1.29, the last 0.39 may reach) isn't told of programs: its shell has none and its start names no kind it
 /// can't read.
 #[test]
 fn a_window_from_before_programs_is_not_told_of_them() {
     let (_dir, mut core, _id) = with_program();
     let (server, mut conn) = cellix_wire::Pipe::pair();
-    conn.send(&hello(22, cellix_wire::state::VERSION, (100, 30)))
+    conn.send(&hello(29, cellix_wire::state::VERSION, (100, 30)))
         .unwrap();
     core.connect(server).unwrap();
     let mut said = Vec::new();

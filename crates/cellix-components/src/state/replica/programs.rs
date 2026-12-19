@@ -1,4 +1,4 @@
-//! A window's copy of a program it watches (1.23): its head and the lines it holds, each by
+//! A window's copy of a program it watches (1.30): its head and the lines it holds, each by
 //! the number the head gives it, so nothing it holds moves when the program's output scrolls.
 
 use std::collections::BTreeMap;

@@ -64,7 +64,7 @@ pub(crate) struct StateClient {
     /// The longest message that came, as the wire frames it plain.
     pub(crate) largest: usize,
     pub(crate) streams: (cellix_wire::Encoder, cellix_wire::Encoder),
-    /// Program lines sent to it, over every batch (1.23).
+    /// Program lines sent to it, over every batch (1.30).
     pub(crate) program_lines: usize,
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,

@@ -470,7 +470,7 @@ fn golden_tree() -> Vec<Either> {
     ]
 }
 
-/// A program on the state route (1.23): its tab in the shell, a watch of its screen and some
+/// A program on the state route (1.30): its tab in the shell, a watch of its screen and some
 /// history, a snapshot of its head and lines, the changes that follow (head, lines, Find's
 /// answer, pictures, a copy it asked for) and every kind of input a window sends it.
 fn golden_program() -> Vec<Either> {
@@ -681,7 +681,7 @@ fn golden_program() -> Vec<Either> {
         ),
         act(10, Action::Focus(true)),
         act(11, Action::Find("error".into())),
-        // A refusal that says which document and lines it's about (1.23).
+        // A refusal that says which document and lines it's about (1.30).
         Either::Server(ServerMsg::Reply(Reply {
             serial: 0,
             outcome: Outcome::Rejected,
@@ -693,7 +693,7 @@ fn golden_program() -> Vec<Either> {
                 lines: Lines::new(20, 21),
             }),
         })),
-        // A question with the answers Enter and Esc give (1.23).
+        // A question with the answers Enter and Esc give (1.30).
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
             base: 9,
@@ -1003,8 +1003,8 @@ struct OldShell {
     active: Option<u64>,
 }
 
-/// 1.16's facts on a tab and the shell, and 1.23's programs, are fields a 1.13 window passes
-/// over, and a 1.13 server's shell reads on 1.23 with them at their defaults: neither side
+/// 1.16's facts on a tab and the shell, and 1.30's programs, are fields a 1.13 window passes
+/// over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
 /// needs the other's version to read the shell.
 #[test]
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {

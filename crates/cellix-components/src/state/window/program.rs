@@ -1,4 +1,4 @@
-//! A program's part of a state window (1.23): one program of the side pane drawn into the
+//! A program's part of a state window (1.30): one program of the side pane drawn into the
 //! area it's given, from the lines the replica holds of it, with this window's own viewport
 //! and selection. What it's typed and pressed goes to the program as actions, encoded on the
 //! server against the program's live modes; nothing it sends is predicted. The window places

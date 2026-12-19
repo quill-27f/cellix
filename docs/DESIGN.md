@@ -5530,10 +5530,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   only what's still owed inside its lines. A copy asks for its selection's lines and lets go
   of them once copied or given up. A single line longer than a batch carries isn't sent: the
   window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
-  waited for it; typing there again asks again and is refused again. From 1.23 the refusal
+  waited for it; typing there again asks again and is refused again. From 1.30 the refusal
   names its document, the watch's generation and the lines (`Reply::refused`). Only what
   waited for those lines there is dropped, and one under an older watch drops nothing.
-  From a server before 1.23 every wait is dropped, and the window says so. From 1.23 a
+  From a server before 1.30 every wait is dropped, and the window says so. From 1.30 a
   `Question` also says which answer Enter gives until the pick moves (`default`) and which
   Esc gives (`cancel`), as the frame route's dialog does.
 - A state window's input that waits for lines waits for them in one pane's document: if that
@@ -5546,7 +5546,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   lands on, so a refused line can still be left. A document whose head hasn't come isn't edited or
   selected as an empty one; Select All is of the revision it was made at, and once the
   document moves on the selection is what it highlights.
-- **Wire 1.23: programs.** The `Shell` lists the side pane's programs (`ProgramTab`: what
+- **Wire 1.30: programs.** The `Shell` lists the side pane's programs (`ProgramTab`: what
   each tab is drawn from, its mark, agent and context). A program is an object with an id
   from the same space (`Session::object`); a window watches it and is sent its `Head` (size,
   numbering, cursor, title, bells, modes it draws by) and its lines as `program::Row`s, each
@@ -5579,7 +5579,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   its layout gives it, on the side pane's ground, through the frame route's painter; its
   view back through history and its selection are its own, and what it's typed goes to the
   program as actions, never predicted. A
-  peer older than 1.23 is told of no programs.
+  peer older than 1.30 is told of no programs.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

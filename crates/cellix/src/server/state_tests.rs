@@ -397,8 +397,8 @@ fn a_line_too_long_for_a_batch_is_refused_and_said() {
     text.push_str(&"x".repeat(state::BATCH_TEXT_MOST + 128 * 1024));
     text.push('\n');
     text.extend((21..40).map(|n| format!("line {n:02}\n")));
-    // A window from 1.23 is told which document and line; one from before, only why.
-    for (minor, named) in [(cellix_wire::MINOR, true), (22, false)] {
+    // A window from 1.30 is told which document and line; one from before, only why.
+    for (minor, named) in [(cellix_wire::MINOR, true), (29, false)] {
         let (_dir, mut core) = core_with(&[("long.txt", &text)]);
         let mut client = StateClient::attach_at(&mut core, (160, 12), minor);
         settle_until(&mut core, &mut [&mut client], |c| {
@@ -440,11 +440,14 @@ fn a_line_too_long_for_a_batch_is_refused_and_said() {
         for refused in refusals {
             match refused {
                 Some(refused) => {
-                    assert!(named, "a window from 1.22 is sent no more than it reads");
+                    assert!(
+                        named,
+                        "a window from before 1.30 is sent no more than it reads"
+                    );
                     assert_eq!(Some(refused.id), client.state.window.active());
                     assert_eq!(refused.lines, cellix_wire::state::Lines::new(20, 21));
                 }
-                None => assert!(!named, "a window from 1.23 is told what it's about"),
+                None => assert!(!named, "a window from 1.30 is told what it's about"),
             }
         }
     }

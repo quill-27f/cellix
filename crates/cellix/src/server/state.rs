@@ -20,7 +20,7 @@ use crate::App;
 /// The first minor whose clients read folders and questions.
 pub(super) const TREE_MINOR: u16 = 16;
 /// The first minor whose clients read programs.
-pub(super) const PROGRAM_MINOR: u16 = 23;
+pub(super) const PROGRAM_MINOR: u16 = 30;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -78,9 +78,9 @@ pub(super) struct Link {
     resync: bool,
     /// The tree's folders and the questions this client was told of (1.16).
     pub tree: TreeLink,
-    /// The programs it watches (1.23).
+    /// The programs it watches (1.30).
     pub programs: ProgramLink,
-    /// Its client reads which document and lines a refusal is about (1.23).
+    /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
 }
 
@@ -151,7 +151,7 @@ fn chunks(
 }
 
 /// Says each line refused as too long to send, as a reply not of an action (serial 0): the
-/// window shows it and stops waiting for that line. A client from 1.23 is told which
+/// window shows it and stops waiting for that line. A client from 1.30 is told which
 /// document, watch and line, so what waits elsewhere goes on.
 fn refuse(
     replies: &mut Vec<Reply>,
@@ -246,7 +246,7 @@ impl Link {
         self.snapshot(app, shared, shell)
     }
 
-    /// The shell as this client reads it: no programs before 1.23.
+    /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App) -> Shell {
         let mut shell = app.state_shell();
         if !self.programs.on() {
@@ -552,7 +552,7 @@ impl Link {
             Action::Answer(index) => app
                 .state_answer(id, index)
                 .map_err(|why| (Outcome::Rejected, why)),
-            // 1.23's input to a program, from a window that reads programs.
+            // 1.30's input to a program, from a window that reads programs.
             Action::Key { .. }
             | Action::Paste(_)
             | Action::Mouse { .. }

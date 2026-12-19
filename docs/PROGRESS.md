@@ -5532,3 +5532,9 @@ Each finding was shown by a test that failed first, then fixed.
 - Merged claude-state at 288b43cf, which holds int-039's batches 6 and 7, into `claude-state-wire123`. MINOR stays 23. Both sides' window tests are kept. DESIGN is claude-state's, with the Wire 1.23 bullet and the named refusal put back. The ledgers are joined by id. `wire-1.23.bin` is blessed again; 1.21 and 1.22 are as int-039 has them.
 - Batch 7 split the needs-you tab mark into asking for leave and asking a question (#127, #131), and added a cut-short turn. The 1.23 `Mark` a program's tab carries gains `Question` and `Failed`, so a state window can draw what the pane draws. The golden file has a tab with each.
 - Unverified: no state surface draws program marks yet; claude-surfaces' side pane will.
+
+## 2026-12-19 · The state route's programs renumbered from wire 1.23 to 1.30 (#115, int-040)
+
+- The person decided that 0.39 ships with the state route opt-in, and that #115's steps 5 and 6 go to 0.40 (#134). 0.39 keeps 1.24 to 1.29, so this work, which said 1.23, is now 1.30: `MINOR` and `PROGRAM_MINOR` are 30, `wire-1.30.bin` replaces `wire-1.23.bin` and is blessed again, and every 1.23 in code, ledger titles and DESIGN now reads 1.30. The entries above keep the number they were written with.
+- The mixed-minor tests now pose as a 1.29 peer, the newest 0.39 may reach: `a_window_from_before_programs_is_not_told_of_them` and `a_line_too_long_for_a_batch_is_refused_and_said`.
+- This lands on int-040, along with batch 6's review 10 and batch 7's 5 to 7, which only reach the state route. Next: highlighting as 1.31.

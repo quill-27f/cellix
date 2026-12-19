@@ -92,7 +92,7 @@ pub struct Window {
     serial: u64,
     pub chrome: Chrome,
     pub panes: Vec<Pane>,
-    /// The side pane's programs this window shows (1.23), each in the area the layout gives
+    /// The side pane's programs this window shows (1.30), each in the area the layout gives
     /// it: the parts draw and take input there, and say through `program_out` what goes.
     pub programs: Vec<ProgramPart>,
     /// The pane with the keyboard.
@@ -394,7 +394,7 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
-        // What a program copied after this window's key or press (1.23).
+        // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.replay(replica));
         self.clamp(replica);
@@ -546,7 +546,7 @@ impl Window {
         }
     }
 
-    /// A refusal that doesn't say what it's about, from a server before 1.23: everything
+    /// A refusal that doesn't say what it's about, from a server before 1.30: everything
     /// waiting for lines is dropped, and the window says so.
     fn refused_anything(&mut self, replica: &Replica) {
         let dropped = !self.waiting.is_empty() || self.copying.is_some();

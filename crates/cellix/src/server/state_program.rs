@@ -1,4 +1,4 @@
-//! The server's end of the state route for programs (1.23): for one client, the programs in
+//! The server's end of the state route for programs (1.30): for one client, the programs in
 //! the side pane it watches, the head it holds of each, and a hash of each numbered line it
 //! was sent, so that a batch carries only lines whose content differs from the client's copy.
 //! A line that changed and then scrolled into history before it was sent is sent again too:
@@ -51,7 +51,7 @@ impl Watched {
 /// The programs one state client watches.
 #[derive(Debug, Default)]
 pub(super) struct ProgramLink {
-    /// Its client reads programs (1.23 and after).
+    /// Its client reads programs (1.30 and after).
     on: bool,
     watched: HashMap<ObjectId, Watched>,
     /// The size each program's area in its window last asked for, given it while this

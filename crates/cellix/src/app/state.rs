@@ -40,7 +40,7 @@ impl App {
         }
     }
 
-    /// The side pane's programs in its order, with what their tabs are drawn from (1.23).
+    /// The side pane's programs in its order, with what their tabs are drawn from (1.30).
     fn state_programs(&self) -> Vec<ProgramTab> {
         let sessions = &self.dock.sessions;
         let names = crate::dock::names_of(sessions);
@@ -77,7 +77,7 @@ impl App {
         }
     }
 
-    /// An action of the acting state window on program `id` (1.23): a key, paste or press
+    /// An action of the acting state window on program `id` (1.30): a key, paste or press
     /// goes to it as the frame route's would, and makes this window the one that sizes the
     /// programs, each to the size its area last asked for (`sizes`); a size asked goes to the
     /// program only while it is. Refused, with the reason, where the program is gone or the
@@ -136,7 +136,7 @@ impl App {
         Ok(())
     }
 
-    /// What Find finds in program `id` (1.23): every match in its history and screen, as
+    /// What Find finds in program `id` (1.30): every match in its history and screen, as
     /// the frame route's Find looks, by line number in the numbering it's in now, with that
     /// numbering's epoch. Refused where the program is gone, has no terminal, or the query
     /// can't be read.

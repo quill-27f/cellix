@@ -1346,7 +1346,7 @@ fn a_line_refused_drops_what_waited_and_says_why() {
                 outcome: cellix_wire::state::Outcome::Rejected,
                 revision: 1,
                 correction: Some("Line 41 of a.txt is too long to show".into()),
-                // From a server before 1.23, which doesn't say what it's about.
+                // From a server before 1.30, which doesn't say what it's about.
                 refused: None,
             },
         );
@@ -1381,7 +1381,7 @@ fn a_line_refused_drops_what_waited_and_says_why() {
     assert_eq!(f.window.panes[0].view().caret, (39, 0), "keys go in again");
 }
 
-/// A refusal that says what it's about (1.23) drops only what waited for those lines of that
+/// A refusal that says what it's about (1.30) drops only what waited for those lines of that
 /// document under that watch: typing, Save and a copy waiting in another file, or for other
 /// lines, go on once their lines come (Codex's batch 7 review, 5).
 #[test]
