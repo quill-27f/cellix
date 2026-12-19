@@ -5498,6 +5498,19 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one question never answers another asked in its place. Esc answers with the button labelled
   Cancel, since a state window has only the question's buttons to send.
   `state_question_tests` checks both routes side by side.
+- The palette is one component on both routes (`cellix_components::palette`): where it stands,
+  its field, each row drawn from its `Parts`, the thumb, where a press lands, how what's typed
+  is scored and picked out, and how the pick steps over headings. What a palette lists stays
+  with whoever keeps the list: a frame window's Quick Open, symbols, folders and commands, and
+  a state window's commands. A state window opens it with Ctrl+Shift+P or F1, and while it's
+  open the palette takes every key and press, under the question. A command picked goes as
+  `Action::Command` by its id to the file in front. Select All and the next or previous tab
+  are the window's own and send nothing. A state window lists only the commands whose work it
+  can show: those that edit or save the file in front and those it does itself. The rest open
+  surfaces of the server's own view, or act on its process, as Quit would. It can't know what
+  the server can run now, so it lists those commands whether or not the file takes them, and
+  the server's refusal is said on the status row. The commands picked lately are the window's
+  own. `state_palette_tests` checks both routes side by side.
   A press answers with the button drawn under it and nothing else. Where a row can't hold
   all its buttons, the leftmost that aren't the safe answer (Cancel, Keep control, OK, or
   Don't allow where a site asks) go until it can, so none ever overlap. Keys pick only among

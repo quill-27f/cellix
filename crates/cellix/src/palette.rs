@@ -9,62 +9,11 @@ use crate::field::TextBox;
 use crate::measures::field_lift;
 use crate::theme::Theme;
 
-const WIDTH: u16 = 64;
-/// Text in the search field, as a percentage of the interface font.
-const INTERFACE_SIZE_PERCENT: u8 = 100;
-const ROWS: u16 = 12;
-/// Space from the panel's edge to the icon and the text of the list, which line up: two
-/// columns, as text stands inside whatever holds it.
-const TEXT_INSET: f32 = 2.0;
-/// How far a floating panel reaches past its rows: not at all, so it ends on a row line and
-/// never cuts through the text rows above and below it. A row's own air keeps its text off
-/// the edge.
-const PANEL_PADDING: f32 = 0.0;
-/// Rows above the list: the field's, and one of air, shared out above the field, between it
-/// and the list, and under the list.
-const HEADER_ROWS: u16 = 2;
-/// How far the field's box stands inside its row, above and below: the box is nine tenths of
-/// its row, as the design draws a field. A box with another under it is a little shorter
-/// (`FIELD_AIR`); this one has a row's air shared round it.
-const BOX_AIR: f32 = 0.055;
-/// The band behind the picked row, as a menu's is, and a column in from each side, where
-/// the field's box stands too.
-const BAND_HEIGHT: f32 = crate::measures::BAND_HEIGHT;
-const BAND_INSET: f32 = 1.0;
-const BAND_AIR: f32 = (1.0 - BAND_HEIGHT) / 2.0;
-/// The air above the field's box, between the box and the first row's band, and under the
-/// last row's band: the header's spare row and what the box and the bands leave of their
-/// own rows, in three equal parts. The panel still starts and ends on a row line.
-const AIR: f32 = (1.0 + 2.0 * BOX_AIR + 2.0 * BAND_AIR) / 3.0;
-/// How far down its row the field is painted, and how far up theirs the rows of the list
-/// are, to stand that far apart. Only paint can show it: in cells the field has the first
-/// row, the list starts on the third, and the row between them is the air.
-const FIELD_DROP: f32 = AIR - BOX_AIR;
-const LIST_LIFT: f32 = AIR - BAND_AIR;
-/// How tall the caret is, in rows: from a tall letter's head to a tail's foot, about the
-/// box's middle, which is where the words stand once they're raised in it.
-const CARET: f32 = 0.62;
-/// How far a row's words stand after its icon, as the field's stand after its own.
-const AFTER_ICON: f32 = 2.3;
-/// Columns between a row's words and what's at its far end, at the least.
-const FAR_GAP: f32 = 2.0;
-/// The size of what's quieter on a row: what follows its words, and what's at its far end.
-const QUIET_SIZE: u8 = 85;
-/// The least the thumb at the list's edge is, in rows: less is a speck.
-const THUMB: f32 = 1.2;
-/// Rows the list moves for a notch of the wheel.
-const NOTCH: isize = 2;
-/// Air between what's typed and the status at the field's right end, in cells.
-const STATUS_GAP: f32 = 1.5;
-/// How far before the hint the caret stands in an empty field, and how far after the last
-/// letter typed, so it touches neither.
-const CARET_BEFORE: f32 = 0.15;
-const CARET_AFTER: f32 = 0.05;
-/// How far what's set smaller on a row is dropped, in rows, to stand on the words' own
-/// baseline: centred in the row it stood a pixel high.
-const QUIET_DROP: f32 = 0.035;
-/// The thumb's width, in columns: 4 px, in the middle of the column it has.
-const THUMB_WIDE: f32 = 0.25;
+use cellix_components::palette::{self as shared, ROWS, Row, Shown, command_parts};
+pub use cellix_components::palette::{
+    BOX_SELECTION_INSET, Parts, ROWS_SELECTION_INSET, box_selection, caret_nudge_in, fuzzy_score,
+    hidden_before, path_cut, path_cut_at, picked_out, raised,
+};
 
 pub enum Press {
     Pick,
@@ -239,13 +188,7 @@ impl Item {
     fn score(&self, typed: &str) -> Option<i32> {
         let label = self.label();
         match self {
-            // In its name by choice: the letters of "op" are in Workspace too, and
-            // found there first they'd put Open Folder under every other Open. Then its
-            // category typed first, and last the letters anywhere in its title. A long
-            // name loses nothing by its length, as a long path does: commands that match
-            // alike stay in the list's order, which keeps a category's together.
-            Self::Command(_, command) => command_score(typed, label)
-                .max(command_alias(*command).and_then(|alias| command_score(typed, alias))),
+            Self::Command(_, command) => shared::command_rank(typed, label, *command),
             _ => fuzzy_score(typed, label),
         }
     }
@@ -490,177 +433,6 @@ fn unescaped(path: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Which letters of `text` to pick out for `query`, by their place among its letters: the
-/// whole of it where it stands together, at the start of a word for choice, and otherwise
-/// its letters in order. `from_end` is for a path, where the name is looked in before the
-/// folders it's in.
-pub fn picked_out(query: &str, text: &str, from_end: bool) -> Vec<usize> {
-    let chars: Vec<char> = text.chars().collect();
-    let wanted: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-    if wanted.is_empty() || wanted.len() > chars.len() {
-        return Vec::new();
-    }
-    let whole = |at: &usize| {
-        let letters = wanted.iter().zip(&chars[*at..]);
-        letters.into_iter().all(|(q, c)| same_letter(*c, *q))
-    };
-    let begins_word = |at: &usize| {
-        let before = at.checked_sub(1).map(|before| chars[before]);
-        before.is_none_or(|b| !b.is_alphanumeric() || b.is_lowercase() && chars[*at].is_uppercase())
-    };
-    let places: Vec<usize> = (0..=chars.len() - wanted.len()).filter(whole).collect();
-    let at_words: Vec<usize> = places.iter().copied().filter(begins_word).collect();
-    let places = if at_words.is_empty() {
-        places
-    } else {
-        at_words
-    };
-    let together = if from_end {
-        places.last()
-    } else {
-        places.first()
-    };
-    if let Some(at) = together {
-        return (*at..at + wanted.len()).collect();
-    }
-    // Its letters in order: from the end for a path, from the start for anything else.
-    let mut found = Vec::new();
-    if from_end {
-        let mut rest = chars.iter().enumerate().rev();
-        for q in wanted.iter().rev() {
-            match rest.by_ref().find(|(_, c)| same_letter(**c, *q)) {
-                Some((at, _)) => found.push(at),
-                None => return Vec::new(),
-            }
-        }
-        found.reverse();
-    } else {
-        let mut rest = chars.iter().enumerate();
-        for q in &wanted {
-            match rest.by_ref().find(|(_, c)| same_letter(**c, *q)) {
-                Some((at, _)) => found.push(at),
-                None => return Vec::new(),
-            }
-        }
-    }
-    found
-}
-
-/// Scores `text` against `query`, whose characters must appear in order. Runs of
-/// consecutive matches, matches in the file name and matches that start a word score
-/// higher, and most of all a word that begins with the whole query: "op" is Open Folder
-/// before it's Pop Stash.
-pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
-    fuzzy_score_from(query, text, text.rfind('/').map_or(0, |i| i + 1))
-}
-
-/// `fuzzy_score` with the name starting at byte `name_start` of `text`: after a path's last
-/// folder, or after a command's category.
-fn fuzzy_score_from(query: &str, text: &str, name_start: usize) -> Option<i32> {
-    // A point off for every sixteen letters: of two files that match alike, the one with
-    // less around the match is the nearer.
-    matched(query, text, name_start).map(|score| score - text.len() as i32 / 16)
-}
-
-/// How well `text` holds `query`, whatever its length.
-fn matched(query: &str, text: &str, name_start: usize) -> Option<i32> {
-    let mut score = 0;
-    // Where the last match ended, to see a run.
-    let mut last = None;
-    // Nothing is allocated: Quick Open scores every file in a big tree on each key.
-    let mut rest = text.char_indices();
-    for q in query.chars().flat_map(char::to_lowercase) {
-        let (found, c) = rest.by_ref().find(|(_, c)| same_letter(*c, q))?;
-        score += 1;
-        if last == Some(found) {
-            score += 4;
-        }
-        if found >= name_start {
-            score += 2;
-        }
-        if word_start(text, found) {
-            score += 2;
-        }
-        last = Some(found + c.len_utf8());
-    }
-    if let Some(at) = word_beginning_with(query, text) {
-        score += 6;
-        // The first word of a command, or of a file's name, is what people type. A word
-        // before it may begin the same way, as a command's category can: Agent: Ask Agent.
-        if at == name_start || begins_with(&text[name_start..], query) {
-            score += 3;
-        }
-    }
-    Some(score)
-}
-
-fn command_score(typed: &str, label: &str) -> Option<i32> {
-    let name = bare(label);
-    let category = &label[..label.len() - name.len()];
-    let score = matched(typed, name, 0)
-        .max(matched(typed, label, category.len()))
-        .max(in_category(typed, category, name))?;
-    // A command named exactly what's typed comes first: "save" is File: Save, not the first
-    // of everything whose name holds the letters too, as Explorer: Save to Local does.
-    Some(
-        score
-            + if name.eq_ignore_ascii_case(typed.trim()) {
-                8
-            } else {
-                0
-            },
-    )
-}
-
-/// A command's score for its category typed before a space: "git st" is Git's commands with
-/// "st" in their names, the ones that start with it first, and "git " is every one of them
-/// in the order they're listed. The category's letters count as a run at a word's start.
-fn in_category(typed: &str, category: &str, name: &str) -> Option<i32> {
-    let (head, rest) = typed.split_once(' ')?;
-    let head = head.trim_end_matches(':');
-    if head.is_empty() || !begins_with(category, head) {
-        return None;
-    }
-    let rest = rest.trim_start();
-    if rest.is_empty() {
-        return Some(100);
-    }
-    let run = 5 * head.chars().count() as i32 + 6;
-    matched(rest, name, 0).map(|score| score + run)
-}
-
-/// Whether a word starts at byte `at` of `text`: at its beginning, after anything that
-/// isn't a letter or digit, or at a capital after a small letter.
-fn word_start(text: &str, at: usize) -> bool {
-    let Some(before) = text[..at].chars().next_back() else {
-        return true;
-    };
-    let capital = || text[at..].chars().next().is_some_and(char::is_uppercase);
-    !before.is_alphanumeric() || before.is_lowercase() && capital()
-}
-
-/// Where the first word of `text` that begins with all of `query` starts.
-fn word_beginning_with(query: &str, text: &str) -> Option<usize> {
-    if query.is_empty() {
-        return None;
-    }
-    text.char_indices()
-        .map(|(at, _)| at)
-        .find(|at| word_start(text, *at) && begins_with(&text[*at..], query))
-}
-
-/// Whether `text` begins with all of `query`, whatever the case.
-fn begins_with(text: &str, query: &str) -> bool {
-    let mut letters = text.chars();
-    let mut typed = query.chars().flat_map(char::to_lowercase);
-    typed.all(|q| letters.next().is_some_and(|c| same_letter(c, q)))
-}
-
-/// Whether `c` is `lower`, whatever its case.
-fn same_letter(c: char, lower: char) -> bool {
-    c == lower || (!c.is_ascii() || c.is_ascii_uppercase()) && c.to_lowercase().eq([lower])
-}
-
 impl Palette {
     pub fn new(items: Vec<Item>) -> Self {
         let mut palette = Self {
@@ -729,11 +501,6 @@ impl Palette {
         Press::Stay
     }
 
-    /// Where the caret is in what's typed, in bytes.
-    pub fn caret(&self) -> usize {
-        self.query.caret()
-    }
-
     /// Puts the caret that far from the end of what's typed.
     pub fn set_after_caret(&mut self, back: usize) {
         self.query.set_back(back);
@@ -758,24 +525,6 @@ impl Palette {
         self.query.insert(text);
     }
 
-    /// Where what's typed starts in the field, how wide each of its letters is, and how
-    /// many of them are out of sight before the field's start: a query longer than the
-    /// field shows the part the caret is in.
-    fn typed_window(&self, area: Rect, measure: &dyn Measure) -> (f32, Rc<Vec<f32>>, usize) {
-        let font = Font {
-            size: INTERFACE_SIZE_PERCENT,
-            ..Font::default()
-        };
-        // Where a row's words start: after its icon, in a list whose rows have icons.
-        let after_icon = if self.has_icons() { AFTER_ICON } else { 0.0 };
-        let x = area.x as f32 + TEXT_INSET + after_icon;
-        let room = f32::from(area.right().saturating_sub(2)) - x - 0.5;
-        let advances = measure.advances(&self.query, font);
-        let before = self.query[..self.caret()].chars().count();
-        let hidden = hidden_before(&advances, before, room);
-        (x, advances, hidden)
-    }
-
     /// Whether this list's rows have icons. Then the field has its own, the search icon over
     /// the rows' icons and what's typed over their words. A list of plain rows, as the
     /// commands are, has what's typed over its words and no icon, as VS Code's has: with
@@ -798,11 +547,6 @@ impl Palette {
         }
     }
 
-    /// The cell what's typed starts in.
-    fn first_cell(&self, area: Rect) -> u16 {
-        area.x + if self.has_icons() { 4 } else { 2 }
-    }
-
     /// Puts the caret where the field was pressed, `x` with its fraction of a column: at the
     /// nearer edge of the letter there.
     pub fn press_field(&mut self, screen: Rect, x: f32, measure: &dyn Measure) {
@@ -813,25 +557,7 @@ impl Palette {
     /// The byte of what's typed a press or a drag at `x` stands at: the nearer edge of the
     /// letter there, and past the words, their end.
     pub fn field_place(&self, screen: Rect, x: f32, measure: &dyn Measure) -> usize {
-        let area = Self::area(screen);
-        let (painted, advances, hidden) = self.typed_window(area, measure);
-        // In cells the words start on a cell, a little before where they're painted.
-        let start = if measure.in_cells() {
-            f32::from(self.first_cell(area))
-        } else {
-            painted
-        };
-        let mut edge = start;
-        let mut letters = hidden;
-        for advance in advances.iter().skip(hidden) {
-            if x < edge + advance / 2.0 {
-                break;
-            }
-            edge += advance;
-            letters += 1;
-        }
-        let at = self.query.char_indices().nth(letters);
-        at.map_or(self.query.len(), |(at, _)| at)
+        self.view().field_place(screen, x, measure)
     }
 
     /// Takes what Quick Open is asked for, to list by at the next `filter`.
@@ -1249,53 +975,27 @@ impl Palette {
     /// Moves the pick by `delta` rows, over a rule or a group's name the way it's going, and
     /// back off one at either end.
     pub fn move_by(&mut self, delta: isize) {
-        let last = self.matches.len().saturating_sub(1) as isize;
-        let step = delta.signum();
-        let divider = |at: isize| {
-            let index = self.matches.get(at as usize);
-            index.is_some_and(|index| self.items[*index].divider())
-        };
-        let mut at = (self.selected as isize + delta).clamp(0, last);
-        while step != 0 && divider(at) && (0..=last).contains(&(at + step)) {
-            at += step;
-        }
-        while step != 0 && divider(at) && (0..=last).contains(&(at - step)) {
-            at -= step;
-        }
-        self.selected = at as usize;
+        let divider = |row: usize| self.items[self.matches[row]].divider();
+        self.selected = shared::step(self.matches.len(), self.selected, delta, divider);
         self.show_picked();
     }
 
     /// Moves the pick a screen of the list up or down, less a row, so the last one seen is
     /// the first.
     pub fn page(&mut self, down: bool) {
-        let rows = ROWS as isize - 1;
-        self.move_by(if down { rows } else { -rows });
+        self.move_by(if down { shared::PAGE } else { -shared::PAGE });
     }
 
     /// Scrolls the list by notches of the wheel. The pick stays on its row, in view or not.
     pub fn wheel(&mut self, notches: isize) {
-        let last = self.matches.len().saturating_sub(ROWS as usize) as isize;
-        self.top = (self.top as isize + notches * NOTCH).clamp(0, last) as usize;
+        self.top = shared::wheeled(self.matches.len(), self.top, notches);
     }
 
     /// Scrolls the list so the picked row is in it, with the rule or the name over it when
     /// it's the first of its group.
     fn show_picked(&mut self) {
-        let rows = ROWS as usize;
-        if self.selected < self.top {
-            self.top = self.selected;
-        } else if self.selected >= self.top + rows {
-            self.top = self.selected + 1 - rows;
-        }
-        let over = self
-            .top
-            .checked_sub(1)
-            .and_then(|over| self.matches.get(over));
-        if self.top == self.selected && over.is_some_and(|index| self.items[*index].divider()) {
-            self.top -= 1;
-        }
-        self.top = self.top.min(self.matches.len().saturating_sub(rows));
+        let divider = |row: usize| self.items[self.matches[row]].divider();
+        self.top = shared::in_view(self.matches.len(), self.selected, self.top, divider);
     }
 
     pub fn current(&self) -> Option<&Item> {
@@ -1303,43 +1003,33 @@ impl Palette {
     }
 
     pub fn area(screen: Rect) -> Rect {
-        let width = WIDTH.min(screen.w);
-        Rect::new(
-            screen.x + (screen.w - width) / 2,
-            // Below the breadcrumbs, so its edge doesn't run through them.
-            3,
-            width,
-            ROWS + HEADER_ROWS,
-        )
+        shared::area(screen)
     }
 
-    /// How many rows of the list are drawn: at least one, which says so when there's
-    /// nothing to list, so the field never moves as the list empties and fills.
-    fn rows(&self) -> u16 {
-        self.matches.len().clamp(1, ROWS as usize) as u16
+    /// The palette as the shared drawing sees it: its field, and where its list stands.
+    fn view(&self) -> Shown<'_> {
+        Shown {
+            query: &self.query,
+            hint: self.hint,
+            status: self.status_now(),
+            icons: self.has_icons(),
+            floating: self.folders.is_some(),
+            nothing: self.nothing(),
+            count: self.matches.len(),
+            top: self.top,
+            selected: self.selected,
+        }
     }
 
     /// What it covers now, with the rows it has.
     pub fn shown(&self, screen: Rect) -> Rect {
-        let area = Self::area(screen);
-        Rect::new(area.x, area.y, area.w, self.rows() + HEADER_ROWS)
+        self.view().shown(screen)
     }
 
     /// The row of the list at `(x, y)`, `y` with its fraction of a row. The rows are painted
     /// a little above the cells that hold their words, and a press lands on what's painted.
-    pub fn row_at(&self, screen: Rect, (x, y): (u16, f32), measure: &dyn Measure) -> Option<usize> {
-        let area = Self::area(screen);
-        if x < area.x || x >= area.right() {
-            return None;
-        }
-        let lift = if measure.in_cells() { 0.0 } else { LIST_LIFT };
-        let row = (y - (f32::from(area.y + HEADER_ROWS) - lift)).floor();
-        let shown = self
-            .matches
-            .len()
-            .saturating_sub(self.top)
-            .min(ROWS as usize);
-        (row >= 0.0 && (row as usize) < shown).then(|| self.top + row as usize)
+    pub fn row_at(&self, screen: Rect, at: (u16, f32), measure: &dyn Measure) -> Option<usize> {
+        self.view().row_at(screen, at, measure)
     }
 
     /// `hover` is where the pointer is, its row with the fraction.
@@ -1364,115 +1054,18 @@ impl Palette {
         hover: Option<(u16, f32)>,
         (measure, theme): (&dyn Measure, &Theme),
     ) {
-        use cellix_render::{RegionKind, region};
-        let start = grid.painted_so_far();
-        let area = self.shown(screen);
-        let fine = !measure.in_cells();
-        if self.folders.is_some() && fine {
-            // The folder picker can float over several different surfaces.
-            // Let the rounded panel supply its own background at the corners.
-            grid.over_background(|grid| raised(grid, area, theme));
-        } else {
-            raised(grid, area, theme);
-        }
-        let from = grid.painted_so_far();
-        let caret = self.draw_field(grid, area, measure, theme);
-        let drop = if fine { FIELD_DROP } else { 0.0 };
-        grid.lift_since(from, -drop);
-        // The caret in the middle of the box, wherever that's painted.
-        grid.cursor = Some((caret as u16, area.y));
-        let top = f32::from(area.y) + drop + (1.0 - CARET) / 2.0;
-        grid.caret = Some(Bounds::cells(caret, top, 0.0, CARET));
-        let from = grid.painted_so_far();
-        let pointed = hover.and_then(|at| self.row_at(screen, at, measure));
-        if self.matches.is_empty() {
-            let quiet = Style {
-                fg: theme.popup_dim,
-                bg: theme.popup,
-                ..theme.bar
+        let row = |row: usize, picked: bool| {
+            let index = self.matches[row];
+            let shown = match &self.items[index] {
+                Item::Gap => Row::Gap,
+                Item::Note(text) => Row::Note(text.clone()),
+                Item::Header(name) => Row::Header(name.clone()),
+                _ => Row::Pick(self.parts(row, index, picked, theme)),
             };
-            let inset = area.x as f32 + TEXT_INSET;
-            let end = area.right().saturating_sub(2);
-            let y = area.y + HEADER_ROWS;
-            grid.label_at(inset, area.x + 2, y, self.nothing(), quiet, end, 100);
-        }
-        let rows = self.matches.iter().enumerate();
-        for (row, index) in rows.skip(self.top).take(ROWS as usize) {
-            let y = area.y + HEADER_ROWS + (row - self.top) as u16;
-            let lit = (row == self.selected, pointed == Some(row));
-            let first = grid.painted_so_far();
-            self.draw_row(grid, (area, y), (row, *index), lit, measure, theme);
-            let mut state = 0;
-            if lit.0 {
-                state |= region::SELECTED;
-            }
-            if lit.1 {
-                state |= region::HOVER;
-            }
-            grid.tag(
-                first,
-                RegionKind::ListRow,
-                Bounds::cells(
-                    area.x as f32 + 1.,
-                    y as f32,
-                    area.w.saturating_sub(2) as f32,
-                    1.,
-                ),
-                region::key(("palette", index)),
-                state,
-                None,
-            );
-        }
-        self.draw_thumb(grid, area, theme);
-        if fine {
-            grid.lift_since(from, LIST_LIFT);
-        }
-        grid.tag_since(
-            start,
-            RegionKind::Menu,
-            Bounds::inset(area, 0., 0.),
-            region::key("palette"),
-        );
-    }
-
-    /// A thumb at the list's edge when there's more than is in view, in the gutter between
-    /// the picked row's band and the panel's edge: as much of the list's height as the rows
-    /// in view are of all the rows, and as far down it as they are.
-    fn draw_thumb(&self, grid: &mut Grid, area: Rect, theme: &Theme) {
-        let (all, shown) = (self.matches.len() as f32, f32::from(ROWS));
-        if all <= shown {
-            return;
-        }
-        let tall = (shown * shown / all).max(THUMB);
-        let down = (shown - tall) * self.top as f32 / (all - shown);
-        let top = f32::from(area.y + HEADER_ROWS) + down;
-        // In cells it's half blocks down the panel's last column, which a row's band leaves
-        // clear.
-        let style = Style {
-            fg: theme.popup_thumb(),
-            bg: theme.popup,
-            painted: true,
-            ..theme.bar
+            (index, shown)
         };
-        let x = area.right().saturating_sub(1);
-        let cells = top.round() as u16..(top + tall).round().max(top.round() + 1.0) as u16;
-        for y in cells {
-            grid.put_str(x, y, "▐", style, area.right());
-        }
-        // In the middle of the column between the band's end and the panel's edge, and
-        // lighter than the panel's edge line, which it read as a second one of.
-        let left = f32::from(area.right()) - 0.5 - THUMB_WIDE / 2.0;
-        let thumb = Bounds::cells(left, top + 0.1, THUMB_WIDE, tall - 0.2);
-        grid.panel(thumb, 12, Some(theme.popup_thumb()), None);
-        grid.tag_since(
-            grid.painted_so_far() - 1,
-            cellix_render::RegionKind::ScrollArea {
-                content_rows: self.matches.len().min(u32::MAX as usize) as u32,
-                top: self.top.min(u32::MAX as usize) as u32,
-            },
-            Bounds::cells(f32::from(x), f32::from(area.y + HEADER_ROWS), 1., shown),
-            cellix_render::region::key("palette scroll"),
-        );
+        self.view()
+            .draw(grid, screen, hover, &row, (measure, theme));
     }
 
     /// What the list's one row says when there's nothing in it.
@@ -1504,310 +1097,6 @@ impl Palette {
             Some(Item::NewOption(..)) => Some("Enter ticks or unticks it"),
             _ => None,
         }
-    }
-
-    /// The field: its box a column in from the panel's edges, where the picked row's band
-    /// stands too, the search icon and what's typed where a row's icon and words are, and
-    /// what's still happening at its far end. Returns where the caret stands.
-    fn draw_field(&self, grid: &mut Grid, area: Rect, measure: &dyn Measure, theme: &Theme) -> f32 {
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup_input(),
-            ..theme.bar
-        };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let y = area.y;
-        let inside = Rect::new(area.x + 1, y, area.w.saturating_sub(2), 1);
-        // In cells the box is a band of the field's colour.
-        grid.fill(inside, base);
-        let boxed = Bounds::inset(inside, 0.0, BOX_AIR);
-        grid.panel(boxed, 22, Some(base.bg), Some(theme.focus));
-        grid.tag_since(
-            grid.painted_so_far() - 1,
-            cellix_render::RegionKind::Field,
-            boxed,
-            cellix_render::region::key("palette query"),
-        );
-        if self.has_icons() {
-            grid.small_glyph(
-                area.x as f32 + TEXT_INSET,
-                y,
-                Icon::Search,
-                theme.popup_dim,
-                "⌕",
-                base,
-            );
-        }
-        let words = grid.painted_so_far();
-        let (x, advances, hidden) = self.typed_window(area, measure);
-        let cell = self.first_cell(area);
-        // A column inside the box's far edge, as the icon is inside its near one.
-        let right = area.right().saturating_sub(2);
-        let from = self.query.char_indices().nth(hidden);
-        let shown = &self.query[from.map_or(self.query.len(), |(from, _)| from)..];
-        let before = self.query[..self.caret()]
-            .chars()
-            .count()
-            .min(advances.len());
-        let wide = |letters: &[f32]| letters.iter().sum::<f32>();
-        // Just before the hint, which starts where what's typed will, so the first letter
-        // doesn't move anything; and just after the letter it follows.
-        let edge = x + wide(&advances[hidden..before]);
-        let selected = self.query.selection().is_some();
-        let caret = match caret_nudge_in(&self.query, &advances, before, selected) {
-            None => x - CARET_BEFORE,
-            // Clear of the letters either side of it, where there are pictures.
-            Some(nudge) if !measure.in_cells() => (edge + nudge).max(x - CARET_BEFORE),
-            Some(_) => edge + CARET_AFTER,
-        };
-        let end_of_words = x + wide(&advances[hidden..]);
-        // The status keeps clear of what's typed, and gives way to it when both don't fit:
-        // the query is what the person is working on.
-        let status = self.status_now().map(|text| {
-            let width = measure.width(
-                text,
-                Font {
-                    size: 85,
-                    ..Font::default()
-                },
-            );
-            (text, right as f32 - width)
-        });
-        let status = status.filter(|(_, left)| end_of_words + STATUS_GAP <= *left);
-        let end = status.map_or(right, |(_, left)| (left - STATUS_GAP / 2.0) as u16);
-        if self.query.is_empty() {
-            grid.label_at(x, cell, y, self.hint, dim, end, 100);
-        } else {
-            // What's selected of what shows, as the file shows its selection.
-            let from = from.map_or(self.query.len(), |(from, _)| from);
-            let selected = self
-                .query
-                .selection()
-                .map(|(a, b)| (a.max(from) - from, b.max(from) - from));
-            let mark = |grid: &mut Grid, drawn| {
-                if let Some(range) = selected {
-                    let pair = (measure, theme);
-                    box_selection(
-                        grid,
-                        (x, cell, y),
-                        shown,
-                        range,
-                        (100, end, BOX_SELECTION_INSET),
-                        base.bg,
-                        pair,
-                        drawn,
-                    );
-                }
-            };
-            mark(grid, false);
-            grid.label_at(x, cell, y, shown, base, end, 100);
-            mark(grid, true);
-        }
-        if let Some((text, _)) = status {
-            grid.label_right(right, y, text, dim, 85);
-            grid.drop_last(QUIET_DROP);
-        }
-        grid.lift_since(words, field_lift(measure));
-        caret.min(right as f32)
-    }
-
-    /// One row of the list: a rule, a group's name, or something to pick.
-    fn draw_row(
-        &self,
-        grid: &mut Grid,
-        (area, y): (Rect, u16),
-        (row, index): (usize, usize),
-        (picked, pointed): (bool, bool),
-        measure: &dyn Measure,
-        theme: &Theme,
-    ) {
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        if self.items[index] == Item::Gap {
-            let across = area.w as f32 - TEXT_INSET * 2.0;
-            let rule = Bounds::cells(area.x as f32 + TEXT_INSET, y as f32 + 0.5, across, 0.0);
-            grid.hairline(rule, theme.popup_border);
-            return;
-        }
-        if let Item::Note(text) = &self.items[index] {
-            let small = Style {
-                fg: theme.popup_dim,
-                ..base
-            };
-            let room = (area.w as f32 - TEXT_INSET * 2.0 - 2.0).max(1.0);
-            // A note that names a path after its words ("Makes /a/long/path") keeps the words
-            // and cuts only the path, so what it says is never the part that goes.
-            let shown = match text.find(" /").or_else(|| text.find(" ~")) {
-                Some(at) => {
-                    let (lead, path) = text.split_at(at + 1);
-                    let font = Font {
-                        size: QUIET_SIZE,
-                        ..Font::default()
-                    };
-                    let left = (room - measure.width(lead, font)).max(1.0);
-                    format!("{lead}{}", path_cut_at(path, left, QUIET_SIZE, measure))
-                }
-                None => path_cut_at(text, room, QUIET_SIZE, measure),
-            };
-            grid.label_at(
-                area.x as f32 + TEXT_INSET + AFTER_ICON,
-                area.x + 2,
-                y,
-                &shown,
-                small,
-                area.right(),
-                QUIET_SIZE,
-            );
-            return;
-        }
-        if let Item::Header(name) = &self.items[index] {
-            let small = Style {
-                fg: theme.popup_dim,
-                bold: true,
-                ..base
-            };
-            let inset = area.x as f32 + TEXT_INSET;
-            grid.label_at(inset, area.x + 2, y, name, small, area.right(), 80);
-            let font = Font {
-                size: 80,
-                ..Font::default()
-            };
-            let from = inset + measure.width(name, font) + 1.0;
-            let across = (area.x as f32 + area.w as f32 - TEXT_INSET - from).max(0.0);
-            let rule = Bounds::cells(from, y as f32 + 0.5, across, 0.0);
-            grid.hairline(rule, theme.popup_border);
-            return;
-        }
-        // The picked row's colour is in its cells too, which is all a terminal without
-        // pictures has to show it by.
-        let base = Style {
-            bg: if picked { theme.pick } else { theme.popup },
-            ..base
-        };
-        if picked || pointed {
-            let fill = if picked {
-                theme.pick
-            } else {
-                theme.popup_hover
-            };
-            if picked {
-                let cells = Rect::new(area.x + 1, y, area.w.saturating_sub(2), 1);
-                grid.fill(cells, base);
-            }
-            let band = Bounds::cells(
-                area.x as f32 + BAND_INSET,
-                y as f32 + BAND_AIR,
-                area.w as f32 - BAND_INSET * 2.0,
-                BAND_HEIGHT,
-            );
-            grid.panel(band, 18, Some(fill), None);
-        }
-        let parts = self.parts(row, index, picked, theme);
-        let quiet = Style {
-            // The picked row's band is lighter, so what's quiet on it needs to be lighter
-            // too, and still quieter than the words.
-            fg: if picked {
-                theme.quiet_on_pick()
-            } else {
-                theme.popup_dim
-            },
-            ..base
-        };
-        let right = area.right().saturating_sub(2);
-        let small = Font {
-            size: QUIET_SIZE,
-            ..Font::default()
-        };
-        // What's at the far end first: the words stop short of it.
-        let mut end = f32::from(right);
-        if let Some(far) = &parts.far {
-            grid.label_right(right, y, far, quiet, QUIET_SIZE);
-            grid.drop_last(QUIET_DROP);
-            end -= measure.width(far, small) + FAR_GAP;
-        }
-        let (mut x, mut cell) = (area.x as f32 + TEXT_INSET, area.x + 2);
-        if let Some((icon, fallback, colour)) = parts.icon {
-            let style = Style { fg: colour, ..base };
-            if self.folders.is_some() {
-                grid.small_glyph(x, y, icon, colour, fallback, style);
-            } else {
-                grid.glyph(x, y, icon, colour, fallback, style);
-            }
-            x += AFTER_ICON;
-            cell += 2;
-        }
-        // Words are cut at a cell's edge, so that's what a path is fitted to: fitted to the
-        // fraction of a cell past it, its last letter was cut through.
-        let stop = end.max(0.0) as u16;
-        let end = f32::from(stop);
-        // A path too long for its row keeps its end, which names the file or the folder,
-        // and loses the folders before it. What was picked out in it no longer stands where
-        // it did.
-        let (words, hits) = match parts.path {
-            true => {
-                let fitted = path_cut(&parts.words, end - x, measure);
-                let whole = fitted == parts.words;
-                (fitted, if whole { parts.hits.as_slice() } else { &[] })
-            }
-            false => (parts.words.clone(), parts.hits.as_slice()),
-        };
-        let lit = theme.accent;
-        let said = Style {
-            fg: parts.tone.unwrap_or(base.fg),
-            ..base
-        };
-        let after = runs(
-            grid,
-            (x, cell, y),
-            (&words, hits),
-            (said, lit),
-            (stop, 100),
-            measure,
-        );
-        if measure.in_cells() && matches!(self.items[index], Item::NewOption(..)) {
-            grid.set_style(Rect::new(cell, y, 1, 1), |s| Style { painted: true, ..s });
-        }
-        if parts.aside.is_empty() {
-            return;
-        }
-        // A column after the words, and nothing at all when there's no room to say much.
-        let (from, cell) = (after.0 + 1.0, after.1 + 1);
-        let room = end - from;
-        if room < 4.0 {
-            return;
-        }
-        let (aside, hits) = match parts.aside_path {
-            true => {
-                let fitted = path_cut_at(&parts.aside, room, QUIET_SIZE, measure);
-                let whole = fitted == parts.aside;
-                (
-                    fitted,
-                    if whole {
-                        parts.aside_hits.as_slice()
-                    } else {
-                        &[]
-                    },
-                )
-            }
-            false => (parts.aside.clone(), parts.aside_hits.as_slice()),
-        };
-        let size = (stop, QUIET_SIZE);
-        let painted = grid.painted_so_far();
-        runs(
-            grid,
-            (from, cell, y),
-            (&aside, hits),
-            (quiet, lit),
-            size,
-            measure,
-        );
-        grid.lift_since(painted, -QUIET_DROP);
     }
 
     /// What a row shows, for the item it is.
@@ -1885,6 +1174,7 @@ impl Palette {
                     crate::folders::NewOption::Harness => (Icon::Folder, "▸", theme.accent),
                 });
                 parts.words = format!("{} {name}", if *on { "☑" } else { "☐" });
+                parts.tick = true;
                 parts.aside = does.to_string();
             }
             Item::Note(_) => {}
@@ -1910,135 +1200,12 @@ impl Palette {
             }
             // In a command's name by choice, as it's scored.
             Item::Command(label, _) => {
-                let name = bare(label);
-                let before = label.chars().count() - name.chars().count();
-                let in_name = picked_out(self.typed(), name, false);
-                parts.hits = match in_name.is_empty() {
-                    true => picked_out(self.typed(), label, false),
-                    false => in_name.into_iter().map(|at| at + before).collect(),
-                };
+                parts.hits = command_parts(label, self.typed(), None).hits;
             }
             _ => parts.hits = picked_out(self.typed(), &parts.words, false),
         }
         parts
     }
-}
-
-/// What a row to pick shows: an icon, its words with the typed letters picked out,
-/// something quieter after them, and something at its far end.
-#[derive(Default)]
-struct Parts {
-    /// The icon, what a terminal without pictures shows for it, and its colour.
-    icon: Option<(Icon, &'static str, Rgb)>,
-    words: String,
-    /// Which letters of the words were typed.
-    hits: Vec<usize>,
-    /// Whether the words are a path, which loses the folders after its start when it's too long
-    /// for the row.
-    path: bool,
-    /// After the words and quieter: a file's folder, what a symbol sits in, what a task runs.
-    aside: String,
-    aside_hits: Vec<usize>,
-    aside_path: bool,
-    /// At the row's far end: its keys, a note, its group, the line it opens at.
-    far: Option<String>,
-    /// The words' own colour, where it isn't the list's: why a folder can't be made.
-    tone: Option<Rgb>,
-}
-
-/// Paints `text` from `x`, the letters in `hits` picked out in `lit` and bold. Returns
-/// where it ends, painted and in cells.
-fn runs(
-    grid: &mut Grid,
-    (x, cell, y): (f32, u16, u16),
-    (text, hits): (&str, &[usize]),
-    (style, lit): (Style, Rgb),
-    (end, size): (u16, u8),
-    measure: &dyn Measure,
-) -> (f32, u16) {
-    let chars: Vec<char> = text.chars().collect();
-    let font = Font {
-        size,
-        ..Font::default()
-    };
-    let (mut at_px, mut at_cell, mut i) = (x, cell, 0);
-    while i < chars.len() {
-        let hit = hits.contains(&i);
-        let run_end = (i..chars.len())
-            .find(|j| hits.contains(j) != hit)
-            .unwrap_or(chars.len());
-        let run: String = chars[i..run_end].iter().collect();
-        let shown = match hit {
-            true => Style {
-                fg: lit,
-                bold: true,
-                ..style
-            },
-            false => style,
-        };
-        grid.label_at(at_px, at_cell, y, &run, shown, end, size);
-        at_px += measure.width(&run, Font { bold: hit, ..font });
-        at_cell += (run_end - i) as u16;
-        i = run_end;
-    }
-    (at_px, at_cell)
-}
-
-/// A path that fits `room` cells: whole, or cut at its left.
-pub fn path_cut(text: &str, room: f32, measure: &dyn Measure) -> String {
-    path_cut_at(text, room, INTERFACE_SIZE_PERCENT, measure)
-}
-
-/// The same for a path at `size` percent of the interface font's. Too long, it keeps where it
-/// starts from, `~` or the root, and its end, which names it, and loses the folders between
-/// behind a "…", the first of them first: `~/…/parent/name`. Past that its name loses its
-/// start. Cut in the middle by letters, the "…" fell somewhere different in each row of a
-/// list, and through a folder's name (0.11.0's final review: 103, 133, 138).
-pub fn path_cut_at(text: &str, room: f32, size: u8, measure: &dyn Measure) -> String {
-    let font = Font {
-        size,
-        ..Font::default()
-    };
-    let fits = |tried: &str| measure.width(tried, font) <= room;
-    if fits(text) {
-        return text.to_string();
-    }
-    let sep = if text.contains('\\') && !text.contains('/') {
-        '\\'
-    } else {
-        '/'
-    };
-    let (root, rest) = match text.strip_prefix('~') {
-        Some(rest) if rest.starts_with(sep) => (format!("~{sep}"), &rest[1..]),
-        _ => match text.strip_prefix(sep) {
-            Some(rest) => (sep.to_string(), rest),
-            None => (String::new(), text),
-        },
-    };
-    let parts: Vec<&str> = rest.split(sep).filter(|part| !part.is_empty()).collect();
-    let joined = |from: usize| parts[from..].join(&sep.to_string());
-    // The folders nearest the end, as many as fit after the root and the "…".
-    for from in 1..parts.len() {
-        let tried = format!("{root}…{sep}{}", joined(from));
-        if fits(&tried) {
-            return tried;
-        }
-    }
-    let name = parts.last().copied().unwrap_or(rest);
-    let tried = format!("…{sep}{name}");
-    if fits(&tried) {
-        return tried;
-    }
-    let letters: Vec<char> = name.chars().collect();
-    for from in 1..letters.len() {
-        let tried: String = std::iter::once('…')
-            .chain(letters[from..].iter().copied())
-            .collect();
-        if fits(&tried) {
-            return tried;
-        }
-    }
-    "…".to_string()
 }
 
 /// What a text box shows.
@@ -2072,120 +1239,8 @@ impl<'a> Input<'a> {
     }
 }
 
-/// How far inside its row a one-row box's selection stands, at its top and its foot, in rows:
-/// it takes 0.69 of the terminal's line, round the words' ascenders and descenders and clear of
-/// the box's line. Paint of 0.7 of the line or more is a control that grows with a taller row
-/// (`cellix_render::raster::stood`), and at 0.78 and over it covered the box's focus ring;
-/// at 0.64 a "q" hung out of it (the ui-expert's reviews of 08-open-file-select and
-/// 11-find-select).
-pub const BOX_SELECTION_INSET: (f32, f32) = (0.16, 0.15);
-/// The same in a box of several rows, the comment's and the commit message's, where it has
-/// the row to itself: from 2 px over the ascenders to 2 px under the descenders. At 0.18 a "y"
-/// hung 2 px out of it (13-source-message-select).
-pub const ROWS_SELECTION_INSET: (f32, f32) = (0.11, 0.11);
-
-/// What's selected in a box's words, as the file shows its own: the selection's colour
-/// behind bytes `a..b` of `text`, whose words start at `x` (`cell` in cells) on row `y`, and
-/// the words on it kept readable. Paint goes under the words, so it's called before they're
-/// drawn; cells are coloured after, so it's called again once they are (`drawn`).
-#[allow(clippy::too_many_arguments)]
-pub fn box_selection(
-    grid: &mut Grid,
-    (x, cell, y): (f32, u16, u16),
-    text: &str,
-    (a, b): (usize, usize),
-    (size, right, (top, foot)): (u8, u16, (f32, f32)),
-    ground: Rgb,
-    (measure, theme): (&dyn Measure, &Theme),
-    drawn: bool,
-) {
-    let (a, b) = (a.min(text.len()), b.min(text.len()));
-    if a >= b || drawn != measure.in_cells() {
-        return;
-    }
-    let font = Font {
-        size,
-        ..Font::default()
-    };
-    let advances = measure.advances(text, font);
-    let letters = |bytes: usize| text[..bytes].chars().count().min(advances.len());
-    let (first, last) = (letters(a), letters(b));
-    let before: f32 = advances[..first].iter().sum();
-    let wide: f32 = advances[first..last].iter().sum();
-    // The file's own selection colour, as VS Code has one for every box: walked toward the
-    // accent only where it wouldn't show on the box's ground.
-    let band = if measure.in_cells() {
-        theme.selection_on(ground)
-    } else {
-        theme.selection
-    };
-    if measure.in_cells() {
-        let left = cell + before.round() as u16;
-        let wide = (wide.round() as u16).min(right.saturating_sub(left));
-        grid.set_style(Rect::new(left, y, wide, 1), |style| Style {
-            fg: theme.on_selection(style.fg, band),
-            bg: band,
-            ..style
-        });
-        return;
-    }
-    let from = x + before;
-    let wide = wide.min(f32::from(right) - from).max(0.0);
-    let tall = 1.0 - top - foot;
-    let shape = Bounds::cells(from, f32::from(y) + top, wide, tall);
-    grid.panel(shape, 0, Some(band), None);
-}
-
 /// Space between a text box's edge and its text: a column.
 const INPUT_PADDING: f32 = 1.0;
-
-/// Half the caret's width, in columns: it's painted a ninth of a column wide, or 2 px.
-const CARET_HALF: f32 = 0.05;
-/// How far past the end of a letter a caret stands where a space or the text's end comes
-/// next, in columns: 2 px, clear of an "r"'s arm, which reaches nearly to its letter's end.
-const CARET_PAST: f32 = 0.12;
-
-/// Where a caret stands from the edge between the letters either side of it, in columns,
-/// where there are pictures: just past the ink of a letter it follows when a space or the
-/// text's end comes next, a little further than the palette's caret stood after what's
-/// typed, as an "r"'s arm reached it there; in the middle
-/// of a space it follows; and centred on the edge between two letters, the only room there
-/// is. At the edge less 0.1 of a column, it stood on the ink of a letter after it, a "p"'s
-/// stem 1 px from it, and ran into an "r"'s arm before it at the end. `None` before the first
-/// letter, which each box places by its placeholder. `before` counts the letters before the
-/// caret, `advances` has one for each letter.
-/// With something `selected`, the caret stands on the selection's edge, as in the file, where
-/// it stood 2 or 3 px past the band (the ui-expert's review of 50-reply-double-click and
-/// 11-find-drag).
-pub fn caret_nudge_in(text: &str, advances: &[f32], before: usize, selected: bool) -> Option<f32> {
-    if selected && before > 0 {
-        return Some(0.0);
-    }
-    let index = before.checked_sub(1)?;
-    let mut letters = text.chars().skip(index);
-    let previous = letters.next()?;
-    let next = letters.next();
-    Some(if previous.is_whitespace() {
-        -advances.get(index).copied().unwrap_or(0.0) / 2.0 - CARET_HALF
-    } else if next.is_none_or(char::is_whitespace) {
-        CARET_PAST
-    } else {
-        -CARET_HALF
-    })
-}
-
-/// How many letters of a text are out of sight before the start of a box `room` columns
-/// wide, `before` of them standing before its caret: none, unless the caret would be past
-/// the box's end, and then as few as bring it inside. A text longer than its box shows the
-/// part the caret is in.
-pub fn hidden_before(advances: &[f32], before: usize, room: f32) -> usize {
-    let before = before.min(advances.len());
-    let mut hidden = 0;
-    while hidden < before && advances[hidden..before].iter().sum::<f32>() > room {
-        hidden += 1;
-    }
-    hidden
-}
 
 /// The part of a text box's words that shows: where they start, each letter's width, how
 /// many letters are out of sight before the box's start, and how many stand before the
@@ -2356,19 +1411,6 @@ pub(crate) fn input_with_air(
         // In the box's middle: raised, the words stand from head to tail about it.
         grid.set_caret(at.min(shown.last), y, 0.62);
     }
-}
-
-/// A floating panel with room above and below its rows. Paint reaches past the cells, so the
-/// cell tier keeps its plain box.
-pub fn raised(grid: &mut Grid, area: Rect, theme: &Theme) {
-    let base = Style {
-        fg: theme.text.fg,
-        bg: theme.popup,
-        ..theme.bar
-    };
-    grid.fill(area, base);
-    let bounds = Bounds::inset(area, 0.0, -PANEL_PADDING);
-    grid.popup(bounds, 28, theme.popup, theme.popup_border);
 }
 
 /// How far a bar that holds a text box reaches past its rows, in rows: a tenth, which

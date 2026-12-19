@@ -8,6 +8,7 @@
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
 mod chrome;
+mod palette;
 mod pane;
 mod prediction;
 mod question;
@@ -20,6 +21,7 @@ use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply, SHELL};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
+pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use question::Asking;
@@ -107,6 +109,8 @@ pub struct Window {
     opening: Option<(u64, String)>,
     /// The workspace's question, over everything while it's asked.
     pub asking: Asking,
+    /// The command palette, over the window while it's open.
+    pub palette: Palette,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -181,6 +185,7 @@ impl Window {
             tree_on: false,
             opening: None,
             asking: Asking::default(),
+            palette: Palette::default(),
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -637,6 +642,9 @@ impl Window {
             text.push_str(said);
         }
         self.chrome.draw_status(look, &text, layout.status, grid);
+        let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
+        let screen = self.palette_screen(measure);
+        (self.palette).draw(grid, screen, hover, (measure, &theme));
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
@@ -665,6 +673,11 @@ impl Window {
         self.lay_out();
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if self.palette.is_open() {
+            let mut out = self.palette_input(replica, input, measure);
+            out.extend(self.watch(replica));
+            return out;
         }
         let mut out = Vec::new();
         if self.waiting.is_empty() {
@@ -808,6 +821,10 @@ impl Window {
         let command = mods.ctrl || mods.cmd;
         if command {
             return match key {
+                Key::Char('p' | 'P') if mods.shift => {
+                    self.palette.open();
+                    Vec::new()
+                }
                 Key::Char('s') => self.act(replica, Action::Save),
                 Key::Char('w') => self.act(replica, Action::Close),
                 Key::Char('c') => self.copy(replica).into_iter().collect(),
@@ -834,6 +851,10 @@ impl Window {
             };
         }
         match key {
+            Key::F(1) => {
+                self.palette.open();
+                Vec::new()
+            }
             Key::Char(c) => self.type_text(replica, &c.to_string()),
             Key::Enter => self.type_text(replica, "\n"),
             Key::Tab => self.type_text(replica, "    "),

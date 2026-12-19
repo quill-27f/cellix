@@ -14804,6 +14804,20 @@
     "passes": true
   },
   {
+    "id": "state-palette-parity",
+    "milestone": 17,
+    "title": "A state window opens the command palette with Ctrl+Shift+P, drawn by the frame route's shared palette component: what's typed filters it, the field's caret and the pick move, pointing lights a row, Esc and a press outside close it, a press on a row runs its command on the file in front, and the command leads the list next time under RECENTLY USED, the same as on frames",
+    "test": "the_palette_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-palette-commands",
+    "milestone": 17,
+    "title": "A state window's palette sends the command picked as a Command act by its id to the file in front, does Select All and the next tab itself, takes typing into its field and not the file, and steps the pick over its headings",
+    "test": "the_palette_runs_a_command_on_the_file_in_front",
+    "passes": true
+  },
+  {
     "id": "state-question-keys",
     "milestone": 17,
     "title": "While the workspace asks its question a state window's keys and presses go to the dialog alone: a letter no answer starts with edits nothing, a press beside it opens nothing, and Right, Enter and Esc send Answer acts aimed at the question's id",

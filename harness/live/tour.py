@@ -4236,6 +4236,12 @@ with scene_home.tour_root(binary) as made:
     # Past the twelfth row, the list follows the pick and a thumb says where it is.
     shoot("09-commands-scrolled", [["keys", F1], ["until", PALETTE_UP], *[["keys", "\x1b[6~"]] * 12, ["wait", 0.4]],
           CODE_FILE)
+    # The same palette in a window drawn from the workspace's state (#115): its commands are
+    # those that edit the file in front, and the window's own.
+    on_state = [["keys", F1], ["until", PALETTE_UP], ["keys", "line"], ["until", "Duplicate Line"],
+                ["wait", 0.4]]
+    shoot("09-commands-state", on_state, CODE_FILE, env={"CELLIX_STATE": "on"})
+    shoot("09-commands-state-cells", on_state, CODE_FILE, env={"CELLIX_STATE": "on", "CELLIX_TIER": "cells"})
     shoot("10-branches", [["wait", 1.5], ["click", *FOOT("⎇", 2)], ["wait", 0.5]], CODE_FILE)
     # Once the file is read: a Ctrl+F while it said "Reading…" opened no bar.
     shoot("11-find", [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("f")], ["keys", "item"],
