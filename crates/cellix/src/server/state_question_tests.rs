@@ -1,0 +1,239 @@
+//! The workspace's question on both routes (#115 step 4): a frame window and a state window
+//! each draw it with `cellix_components::dialog`, and the same keys and presses pick and
+//! answer it the same.
+
+use super::state_harness::*;
+use super::*;
+use cellix_render::{Rect, RegionKind, Rgb, UNIT};
+
+/// A workspace with `notes.txt` open and edited, unsaved.
+fn workspace() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = core_with(&[("notes.txt", "one\n")]);
+    let notes = core.app().state_shell().active.unwrap();
+    core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    (dir, core)
+}
+
+/// The dialog's area on `grid`, from its region.
+fn dialog_area(grid: &Grid) -> Option<Rect> {
+    let region = (grid.regions().iter()).find(|r| r.kind == RegionKind::Dialog)?;
+    let b = region.bounds;
+    Some(Rect::new(
+        (b.x / UNIT) as u16,
+        (b.y / UNIT) as u16,
+        (b.w / UNIT) as u16,
+        (b.h / UNIT) as u16,
+    ))
+}
+
+/// What `area` shows: each cell's symbol and colours, but for the corners, which keep what's
+/// behind the dialog.
+fn cells(grid: &Grid, area: Rect) -> Vec<(u16, u16, String, Rgb, Rgb)> {
+    let mut cells = Vec::new();
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            let edge_x = x == area.x || x + 1 == area.right();
+            let edge_y = y == area.y || y + 1 == area.bottom();
+            if edge_x && edge_y {
+                continue;
+            }
+            let c = grid.cell(x, y);
+            cells.push((
+                x - area.x,
+                y - area.y,
+                c.symbol.to_string(),
+                c.style.fg,
+                c.style.bg,
+            ));
+        }
+    }
+    cells
+}
+
+/// A region: its kind, label and state, and where it stands from a corner.
+type Placed = (RegionKind, Option<String>, u8, i32, i32, i32, i32);
+
+/// Every region inside `area`, where it stands from the area's corner.
+fn regions_in(grid: &Grid, area: Rect) -> Vec<Placed> {
+    let (x, y) = (i32::from(area.x) * UNIT, i32::from(area.y) * UNIT);
+    let (right, bottom) = (x + i32::from(area.w) * UNIT, y + i32::from(area.h) * UNIT);
+    (grid.regions().iter())
+        .filter(|r| r.bounds.x >= x && r.bounds.y >= y && r.bounds.x < right && r.bounds.y < bottom)
+        .map(|r| {
+            let b = r.bounds;
+            (
+                r.kind.clone(),
+                r.label.clone(),
+                r.state,
+                b.x - x,
+                b.y - y,
+                b.w,
+                b.h,
+            )
+        })
+        .collect()
+}
+
+/// The middle of the first place `words` stand on `grid`, in columns and rows.
+fn middle_of(grid: &Grid, words: &str) -> (f32, f32) {
+    for y in 0..grid.height() {
+        let row: String = (0..grid.width())
+            .map(|x| grid.cell(x, y).symbol.to_string())
+            .collect();
+        if let Some(at) = row.find(words) {
+            let column = row[..at].chars().count() + words.chars().count() / 2;
+            return (column as f32 + 0.5, f32::from(y) + 0.5);
+        }
+    }
+    panic!("no {words} on the screen");
+}
+
+struct Both {
+    _frame_dir: tempfile::TempDir,
+    _state_dir: tempfile::TempDir,
+    frame_core: Core,
+    state_core: Core,
+    frame: FrameClient,
+    state: StateClient,
+}
+
+impl Both {
+    fn new() -> Self {
+        let (frame_dir, mut frame_core) = workspace();
+        let (state_dir, mut state_core) = workspace();
+        let mut frame = FrameClient::attach(&mut frame_core, (100, 30));
+        frame.settle(&mut frame_core);
+        let mut state = StateClient::attach(&mut state_core, (100, 30));
+        settle(&mut state_core, &mut [&mut state]);
+        Self {
+            _frame_dir: frame_dir,
+            _state_dir: state_dir,
+            frame_core,
+            state_core,
+            frame,
+            state,
+        }
+    }
+
+    /// Closes the edited file in each workspace, which asks whether to save it, and waits
+    /// for each window to show the question.
+    fn ask(&mut self) {
+        for core in [&mut self.frame_core, &mut self.state_core] {
+            core.app_mut().run(cellix_input::Command::CloseTab);
+        }
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while dialog_area(self.frame.mirror.grid()).is_none() {
+            assert!(Instant::now() < deadline, "the frame window never asked");
+            self.frame.settle(&mut self.frame_core);
+        }
+        settle_until(&mut self.state_core, &mut [&mut self.state], |c| {
+            dialog_area(&c[0].grid).is_some()
+        });
+    }
+
+    fn mouse(&mut self, kind: MouseKind, (x, y): (f32, f32)) {
+        let input = Input::Mouse {
+            kind,
+            steps: 1,
+            x,
+            y,
+            mods: Mods::default(),
+        };
+        self.frame.send(&mut self.frame_core, input.clone());
+        if kind == MouseKind::Move {
+            // A frame window is drawn a pointer's move at the frame pace, not at once.
+            self.frame_core.step(Instant::now() + FRAME_GAP);
+            self.frame.take();
+        }
+        self.state.input(input);
+        settle(&mut self.state_core, &mut [&mut self.state]);
+    }
+
+    /// Presses the button that says `words` in each window, where each shows it.
+    fn press(&mut self, words: &str) {
+        let at = middle_of(self.frame.mirror.grid(), words);
+        assert_eq!(
+            at,
+            middle_of(&self.state.grid, words),
+            "where {words} stands"
+        );
+        self.mouse(MouseKind::Left, at);
+        self.mouse(MouseKind::Up, at);
+    }
+
+    fn key(&mut self, key: Key) {
+        self.frame.key(&mut self.frame_core, key, false);
+        self.state.key(key, false);
+        settle(&mut self.state_core, &mut [&mut self.state]);
+    }
+
+    /// Asserts both windows show the same dialog, cell for cell and region for region, in
+    /// the same place, saying after what.
+    fn same(&self, after: &str) {
+        let frame = self.frame.mirror.grid();
+        let state = &self.state.grid;
+        let area = dialog_area(frame).unwrap_or_else(|| panic!("the frame's dialog, {after}"));
+        assert_eq!(
+            Some(area),
+            dialog_area(state),
+            "where the dialog stands, after {after}"
+        );
+        assert_eq!(
+            cells(frame, area),
+            cells(state, area),
+            "the dialog's cells, after {after}"
+        );
+        assert_eq!(
+            regions_in(frame, area),
+            regions_in(state, area),
+            "the dialog's regions, after {after}"
+        );
+        assert_eq!(
+            state.caret, None,
+            "no caret under the dialog, after {after}"
+        );
+        assert_eq!(self.state_core.grid_draws(), 0, "after {after}");
+        assert!(
+            self.state.state.problems.is_empty(),
+            "{:?}",
+            self.state.state.problems
+        );
+    }
+}
+
+/// Closing a file with unsaved changes asks the same question in both windows, in the same
+/// dialog: pointing at a button lights it, Right moves the pick, and pressing Don't Save
+/// answers it, closing the file without saving it, the same on both; the state route draws
+/// no grid on the server.
+#[test]
+fn the_question_is_the_same_on_frames_and_on_state() {
+    let mut both = Both::new();
+    both.ask();
+    both.same("asking");
+    let text = text_of(&both.state.grid);
+    assert!(text.contains("Save changes to notes.txt?"), "{text}");
+
+    let dont = middle_of(both.frame.mirror.grid(), "[Don't Save]");
+    both.mouse(MouseKind::Move, dont);
+    both.same("pointing at Don't Save");
+
+    both.key(Key::Right);
+    both.same("moving the pick with Right");
+
+    both.press("[Don't Save]");
+    settle_until(&mut both.state_core, &mut [&mut both.state], |c| {
+        dialog_area(&c[0].grid).is_none()
+    });
+    both.frame.settle(&mut both.frame_core);
+    assert_eq!(
+        dialog_area(both.frame.mirror.grid()),
+        None,
+        "answered on frames"
+    );
+    for core in [&both.frame_core, &both.state_core] {
+        assert!(core.app().state_shell().tabs.is_empty(), "notes.txt closed");
+        let root = core.app().workspace.root().to_path_buf();
+        let kept = std::fs::read_to_string(root.join("notes.txt")).unwrap();
+        assert_eq!(kept, "one\n", "not saved");
+    }
+}

@@ -806,3 +806,50 @@ fn ctrl_and_shift_choose_rows_in_the_tree_without_opening() {
     press(&mut f, 2, false, false);
     assert_eq!(chosen(&f), ["a.txt"]);
 }
+
+/// The workspace's question over the window takes its keys and presses: a letter no answer
+/// starts with edits nothing, a press beside the dialog does nothing, Right and Enter answer
+/// with the second button and Esc with Cancel, each naming the question it answers.
+#[test]
+fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_tree();
+    let button = |label: &str| Button {
+        label: label.into(),
+        destructive: false,
+    };
+    let question = Question {
+        id: 40,
+        title: "Save changes to a.txt?".into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: vec![button("Save"), button("Don't Save"), button("Cancel")],
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    f.draw();
+    let screen: String = (0..10).map(|y| f.row(y)).collect();
+    assert!(screen.contains("Save changes to a.txt?"), "{screen}");
+    assert!(screen.contains("[Don't Save]"), "{screen}");
+    assert_eq!(f.grid.caret, None, "no caret under the dialog");
+    f.sent.clear();
+
+    f.input(Input::Text("x".into()));
+    f.press(4, 2);
+    assert!(
+        f.acts().is_empty(),
+        "nothing typed or opened: {:?}",
+        f.acts()
+    );
+    assert_eq!(f.window.pending(), 0);
+
+    f.key(Key::Right, false);
+    f.key(Key::Enter, false);
+    f.key(Key::Esc, false);
+    let answers: Vec<_> = (f.acts().iter())
+        .map(|a| (a.target, a.action.clone()))
+        .collect();
+    assert_eq!(
+        answers,
+        [(40, Action::Answer(1)), (40, Action::Answer(2))],
+        "Don't Save, then Cancel"
+    );
+}

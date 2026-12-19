@@ -5416,6 +5416,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shell and puts the file in front once the shell lists it, or at once where a tab already
   has it. Ctrl and Shift choose rows together as on frames, by path, and open nothing.
   `state_explorer_tests` checks both routes side by side.
+- The workspace's question is one dialog on both routes (`cellix_components::dialog`): the
+  panel, its title and wrapped detail, and its buttons from the right edge, the picked one
+  filled and one that loses work in the error colour. A state window draws the first question
+  the server sent over everything and, while it's up, gives it every key and press, as a frame
+  window does. Each answer is an `Answer` act aimed at the question's id, so a press meant for
+  one question never answers another asked in its place. Esc answers with the button labelled
+  Cancel, since a state window has only the question's buttons to send.
+  `state_question_tests` checks both routes side by side.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop next, and the tests' state client.
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;

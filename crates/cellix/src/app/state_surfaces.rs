@@ -31,12 +31,7 @@ impl App {
                 .map(|(label, choice)| Button {
                     label: label.to_string(),
                     // As the dialog colours them: what throws work away for good.
-                    destructive: matches!(
-                        choice,
-                        Choice::Worktree(
-                            WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_)
-                        )
-                    ),
+                    destructive: choice.destroys(),
                 })
                 .collect(),
         })

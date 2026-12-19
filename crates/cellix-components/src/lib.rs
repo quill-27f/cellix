@@ -2,6 +2,7 @@
 pub mod cdp;
 pub mod commands;
 pub mod console;
+pub mod dialog;
 pub mod field;
 pub mod icons;
 pub mod keys;

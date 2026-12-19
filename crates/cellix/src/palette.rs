@@ -2436,26 +2436,7 @@ pub fn section_heading(
     }
 }
 
-/// A floating panel. Its corner cells keep what's behind them, so rounded corners show the
-/// page rather than a square of panel colour.
-pub fn popup(grid: &mut Grid, area: Rect, theme: &Theme) {
-    let base = Style {
-        fg: theme.text.fg,
-        bg: theme.popup,
-        ..theme.bar
-    };
-    for y in area.y..area.bottom() {
-        let edge = y == area.y || y + 1 == area.bottom();
-        let (x, w) = if edge {
-            (area.x + 1, area.w.saturating_sub(2))
-        } else {
-            (area.x, area.w)
-        };
-        grid.fill(Rect::new(x, y, w, 1), base);
-    }
-    let bounds = cellix_render::Bounds::inset(area, 0.0, 0.0);
-    grid.popup(bounds, 28, theme.popup, theme.popup_border);
-}
+pub use cellix_components::dialog::popup;
 
 #[cfg(test)]
 mod tests {

@@ -10,6 +10,7 @@
 mod chrome;
 mod pane;
 mod prediction;
+mod question;
 mod tree;
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 pub use chrome::Chrome;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
+pub use question::Asking;
 pub use tree::{Item, Pressed, Tree};
 
 use super::replica::{Applied, Doc, Replica};
@@ -82,6 +84,8 @@ pub struct Window {
     pub said: Option<String>,
     /// The cell the pointer is over, as the last move put it.
     pub hover: Option<(u16, u16)>,
+    /// Where in that cell, in columns and rows with their fractions.
+    pub pointer: (f32, f32),
     /// The person's theme, which the client sets from its own appearance.
     pub theme: Theme,
     /// A copy waiting for lines of its selection that aren't held yet.
@@ -92,6 +96,8 @@ pub struct Window {
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
     opening: Option<(u64, String)>,
+    /// The workspace's question, over everything while it's asked.
+    pub asking: Asking,
 }
 
 /// A selection to copy once all its lines are held, if its document hasn't changed by then.
@@ -123,11 +129,13 @@ impl Window {
             hits: Vec::new(),
             said: None,
             hover: None,
+            pointer: (0.0, 0.0),
             theme: Theme::default(),
             copying: None,
             tree: Tree::default(),
             tree_on: false,
             opening: None,
+            asking: Asking::default(),
         };
         window.lay_out();
         window
@@ -387,6 +395,9 @@ impl Window {
             text.push_str(said);
         }
         self.chrome.draw_status(look, &text, layout.status, grid);
+        // The workspace's question, over all of it, as a frame window shows it.
+        let pointer = self.hover.map(|_| self.pointer);
+        (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
     }
 
     /// What a press at a cell acts on, as the last draw laid it out.
@@ -406,10 +417,13 @@ impl Window {
         &mut self,
         replica: &mut Replica,
         input: &Input,
-        _measure: &dyn Measure,
+        measure: &dyn Measure,
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
+        if question::asked(replica).is_some() {
+            return self.question_input(replica, input, measure);
+        }
         let mut out = match input {
             Input::Text(text) => self.type_text(replica, text),
             Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
@@ -424,6 +438,38 @@ impl Window {
         self.clamp(replica);
         out.extend(self.watch(replica));
         out
+    }
+
+    /// Input while the workspace asks its question: it takes every key and press, as a frame
+    /// window's dialog does, and a pointer's move lights its buttons.
+    fn question_input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let answer = match input {
+            Input::Key { key, .. } => self.asking.key(replica, *key),
+            // A letter typed is a key to the question.
+            Input::Text(text) => match text.chars().collect::<Vec<_>>()[..] {
+                [c] => self.asking.key(replica, Key::Char(c)),
+                _ => None,
+            },
+            Input::Mouse { kind, x, y, .. } => match kind {
+                MouseKind::Move => {
+                    self.hover = Some((x.max(0.0) as u16, y.max(0.0) as u16));
+                    self.pointer = (*x, *y);
+                    None
+                }
+                MouseKind::Left => self.asking.press(measure, replica, screen, (*x, *y)),
+                _ => None,
+            },
+        };
+        match answer {
+            Some((id, index)) => self.act_on(replica, id, Action::Answer(index as u32)),
+            None => Vec::new(),
+        }
     }
 
     fn key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Vec<Out> {
@@ -513,6 +559,7 @@ impl Window {
             }
             MouseKind::Move => {
                 self.hover = Some(at);
+                self.pointer = (x, y);
                 Vec::new()
             }
             MouseKind::ScrollDown | MouseKind::ScrollUp => {

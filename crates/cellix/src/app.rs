@@ -2,7 +2,7 @@ mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
-use cellix_components::tabs;
+use cellix_components::{dialog, tabs};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -294,7 +294,7 @@ const FIND_WIDTH: u16 = 58;
 /// Columns beside the Find bar over the pane narrow enough to be cleared rather than show
 /// the ends of what's under it.
 const FIND_SLIVER: u16 = 4;
-const CONFIRM_WIDTH: u16 = 56;
+const CONFIRM_WIDTH: u16 = dialog::WIDTH;
 /// Rows of the card on a session that stopped without finishing, besides its detail: an
 /// edge, the title, a gap, the buttons and an edge.
 const STOPPED_CARD_ROWS: u16 = 5;
@@ -911,6 +911,16 @@ enum Choice {
     EndReview(String),
     /// Delete a role's file, the person having said Delete.
     DeleteRole(PathBuf),
+}
+
+impl Choice {
+    /// Whether it throws work away for good, which its button says in the error colour.
+    fn destroys(&self) -> bool {
+        matches!(
+            self,
+            Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
+        )
+    }
 }
 
 /// The engines behind a keymap. `vim` runs the real Neovim when it's installed, since the
@@ -1716,37 +1726,7 @@ const CODE_PILL: (f32, f32) = (8.0, 4.0);
 /// Where a card's command keeps its spaces while its words are wrapped, so it's one word.
 const HELD_SPACE: char = '\u{1f}';
 
-/// Words set in lines of `width` columns, measured by `wide`: a line takes words until the
-/// next would go past it, and never ends on a one-letter word, which stays with the word
-/// after it ("A comment" reads as one, and a line's end doesn't strand its article).
-pub(crate) fn wrap_words(text: &str, width: f32, wide: &dyn Fn(&str) -> f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let tried = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && wide(&tried) > width {
-            let ending = line.rsplit(' ').next().unwrap_or_default();
-            if ending.chars().count() == 1 && line.len() > ending.len() {
-                // The one-letter word at the line's end goes with the word after it.
-                let kept = line[..line.len() - ending.len() - 1].to_string();
-                lines.push(kept);
-                line = format!("{ending} {word}");
-            } else {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
-            }
-        } else {
-            line = tried;
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
+pub(crate) use cellix_components::measures::wrap_words;
 
 fn wrap_tip(text: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
     if width(text) <= room {
@@ -9940,21 +9920,43 @@ impl App {
     }
 
     fn confirm_area(&self, confirm: &Confirm) -> Rect {
-        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
-        let width = CONFIRM_WIDTH.min(screen.w);
-        let height = self.confirm_button_row(confirm)
-            + Self::project_choice_row(confirm)
-            + self.dialog_foot();
-        let y = (screen.h / 3).min(screen.h.saturating_sub(height));
-        Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
+        let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let under = Self::project_choice_row(confirm);
+        dialog::area(&*self.view.measure, self.screen(), lines.len(), under)
     }
 
-    /// The row of a dialog's buttons, from its top: the row after its words, as a card's are,
-    /// with a row between only where a button all but fills its row (`card_gap`). A detail
-    /// that doesn't fit one row wraps, and the buttons stand under its last line.
-    fn confirm_button_row(&self, confirm: &Confirm) -> u16 {
-        let width = CONFIRM_WIDTH.min(self.view.size.0);
-        2 + self.confirm_lines(confirm, width).len() as u16 + self.card_gap()
+    /// The whole window, which a dialog stands in the middle of.
+    fn screen(&self) -> Rect {
+        Rect::new(0, 0, self.view.size.0, self.view.size.1)
+    }
+
+    /// The buttons of the question asked, as the dialog draws them.
+    fn confirm_answers(confirm: &Confirm) -> Vec<dialog::Button<'_>> {
+        (confirm.buttons.iter())
+            .map(|(label, choice)| dialog::Button {
+                label,
+                destructive: choice.destroys(),
+            })
+            .collect()
+    }
+
+    /// The question asked as the shared dialog shows it, with its detail as `lines` and its
+    /// buttons as `buttons`.
+    fn confirm_dialog<'a>(
+        confirm: &'a Confirm,
+        lines: &'a [String],
+        buttons: &'a [dialog::Button<'a>],
+    ) -> dialog::Dialog<'a> {
+        dialog::Dialog {
+            title: &confirm.title,
+            lines,
+            buttons,
+            selected: confirm.selected,
+            under: Self::project_choice_row(confirm),
+            // The quit row has tails in Keep Running and Stop and Quit.
+            raised_words: (confirm.buttons.iter())
+                .any(|(_, choice)| matches!(choice, Choice::Stop)),
+        }
     }
 
     /// The dialog's detail in the lines it takes in the dialog's width, a row each.
@@ -9987,18 +9989,14 @@ impl App {
             lines.extend(self.wrap(detail, room));
             return lines;
         }
-        self.wrap(&confirm.detail, room)
+        dialog::lines(&*self.view.measure, &confirm.detail, width)
     }
 
     /// The rows a dialog has from its buttons' row to its foot: that row alone where a row
     /// has room, since its parts are raised to share the air round them
     /// (`measures::dialog_lifts`), and an empty row under it on the terminal's line.
     pub(crate) fn dialog_foot(&self) -> u16 {
-        if measures::roomy(&*self.view.measure) && !self.view.measure.in_cells() {
-            1
-        } else {
-            2
-        }
+        dialog::foot(&*self.view.measure)
     }
 
     /// Whether the pointer is on a large button at `(x, y)` that's painted `raised` rows up.
@@ -10007,123 +10005,16 @@ impl App {
         self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
-    /// Each button as (cells, x, y), laid out from the right edge.
-    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(String, u16, u16)> {
-        let area = self.confirm_area(confirm);
-        let mut x = area.right().saturating_sub(2);
-        let mut placed = Vec::new();
-        let y = area.y + self.confirm_button_row(confirm);
-        let mut extra = Self::project_choice_row(confirm);
-        for (label, _) in confirm.buttons.iter().rev() {
-            // The same room in each, which only a measured width gives proportional text.
-            let cells = measures::button_cells(label, &*self.view.measure);
-            x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x, y + extra));
-            if extra > 0 && placed.len() == 2 {
-                x = area.right().saturating_sub(2);
-                extra = 0;
-            } else {
-                x = x.saturating_sub(BUTTON_GAP);
-            }
-        }
-        placed.reverse();
-        placed
-    }
-
     fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
-        let start = grid.painted_so_far();
-        let theme = &self.view.theme;
-        let area = self.confirm_area(confirm);
-        popup(grid, area, theme);
-        let (lift, raise) =
-            measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
-        let words = grid.painted_so_far();
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
+        let look = cellix_components::look::Look {
+            theme: &self.view.theme,
+            measure: self.view.measure.as_ref(),
         };
-        let strong = Style {
-            bold: true,
-            fg: theme.heading,
-            ..base
-        };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        grid.label(
-            area.x + 2,
-            area.y + 1,
-            &confirm.title,
-            strong,
-            area.right().saturating_sub(1),
-        );
-        for (i, line) in self.confirm_lines(confirm, area.w).iter().enumerate() {
-            grid.label(
-                area.x + 2,
-                area.y + 2 + i as u16,
-                line,
-                dim,
-                area.right().saturating_sub(1),
-            );
-        }
-        grid.lift_since(words, lift);
-        let buttons = grid.painted_so_far();
-        for (i, (cells, x, y)) in self.confirm_buttons(confirm).iter().enumerate() {
-            let y = *y;
-            let on = i == confirm.selected;
-            let width = cells.chars().count() as u16;
-            let hovered = self.over_raised_button((*x, y), width, raise);
-            // A quiet button stands a step further off what's behind it when pointed at, as
-            // every one that isn't the main one does.
-            let quiet = theme.quiet_button(theme.popup);
-            let fill = match (on, hovered) {
-                (true, _) => theme.button,
-                (false, true) => theme.quiet_button(quiet),
-                (false, false) => quiet,
-            };
-            // What throws work away for good says so in the error colour, while Cancel is the
-            // one picked: it read as one more grey button.
-            let lost = matches!(
-                confirm.buttons[i].1,
-                Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
-            );
-            let fg = match (on, lost) {
-                (true, _) => theme.button_text,
-                (false, true) => theme.error,
-                (false, false) => theme.text.fg,
-            };
-            let style = Style {
-                fg,
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, confirm.buttons[i].0, fill, style);
-        }
-        // The quit row has tails in Keep Running and Stop and Quit.
-        // Leave the chips and their hit boxes in place. Raise the shared
-        // baseline by the same fraction of a line as text in a field.
-        if measures::roomy(&*self.view.measure)
-            && confirm
-                .buttons
-                .iter()
-                .any(|(_, choice)| matches!(choice, Choice::Stop))
-        {
-            let by = cellix_render::units(measures::FIELD_LIFT / self.view.measure.row_air());
-            for paint in &mut grid.paint[buttons..] {
-                if matches!(paint, Paint::Text { .. }) {
-                    paint.lift(by);
-                }
-            }
-        }
-        grid.lift_since(buttons, raise);
-        grid.tag_since(
-            start,
-            cellix_render::RegionKind::Dialog,
-            Bounds::inset(area, 0., 0.),
-            cellix_render::region::key("confirmation"),
-        );
+        let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let buttons = Self::confirm_answers(confirm);
+        let shown = Self::confirm_dialog(confirm, &lines, &buttons);
+        let pointer = self.view.hover.map(|_| self.view.pointer);
+        dialog::draw(look, self.screen(), &shown, pointer, grid);
     }
 
     fn overlay_key(&mut self, key: KeyEvent) {
@@ -14423,7 +14314,7 @@ impl App {
     /// line, where a button all but fills its row, and none on a row with room, where it
     /// stands in air of its own. A whole empty row there was 50 px of nothing in a card.
     fn card_gap(&self) -> u16 {
-        u16::from(!measures::roomy(self.view.measure.as_ref()))
+        dialog::gap(self.view.measure.as_ref())
     }
 
     /// A card's row of buttons, the first the one to press, on a card dropped `drop` rows under
@@ -22158,15 +22049,10 @@ impl App {
     /// A press on the question about the workspace: a button answers it, anywhere else
     /// leaves it up.
     fn confirm_click(&mut self, confirm: Confirm, mouse: MouseEvent) {
-        let spots = self.confirm_buttons(&confirm);
-        let width = |cells: &String| cells.chars().count() as u16;
-        // Where it's painted, raised in its row.
-        let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
-        let (x, fine) = mouse.at();
-        let at = (x, fine + raise);
-        let on = spots
-            .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
+        let lines = self.confirm_lines(&confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let buttons = Self::confirm_answers(&confirm);
+        let shown = Self::confirm_dialog(&confirm, &lines, &buttons);
+        let on = dialog::pressed(&*self.view.measure, self.screen(), &shown, mouse.at())
             .filter(|_| self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = on
