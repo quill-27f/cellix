@@ -211,6 +211,7 @@ impl CellixView {
             pulls: crate::files::Pulls::new(crate::files::cache()),
             uploads: Default::default(),
             uploaded: 0,
+            #[cfg(target_os = "macos")]
             browser: Default::default(),
         }
     }
