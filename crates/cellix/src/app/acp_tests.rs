@@ -216,7 +216,10 @@ fn an_acp_permission_is_answered_on_its_card_and_the_edit_goes_through_cellix() 
     let grid = until_shown(&mut app, "Fake ACP wants to edit notes.txt");
     // It needs the person, everywhere that counts: the tab's mark, the one count, and a row
     // in Notifications that can answer it.
-    assert_eq!(app.dock.sessions[index].mark(), Some(TabMark::NeedsYou));
+    assert_eq!(
+        app.dock.sessions[index].mark(),
+        Some(TabMark::NeedsYou { question: false })
+    );
     assert_eq!(app.needing_you(), 1);
     let key = format!(
         "ask:{}",

@@ -218,9 +218,13 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         // #127's design boards: the board stands in for the window (`BOARD`).
         name if name.starts_with("notice-") => {}
         "notifications" => app.page = Page::Notifications,
-        "inbox" => {
+        "inbox" | "inbox-dark" => {
             app.page = Page::Notifications;
-            app.library.theme = Theme::Light;
+            app.library.theme = if scene == "inbox" {
+                Theme::Light
+            } else {
+                Theme::Dark
+            };
             app.appearance(ctx);
             app.alerts.preview(&app.library.bookmarks);
         }

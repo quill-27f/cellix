@@ -7,4 +7,4 @@ pub mod window;
 
 pub use client::Client;
 pub use replica::{Applied, Doc, Problem, Replica, Splice};
-pub use window::{Hit, Out, Window};
+pub use window::{Hit, Kept, Out, Window};
