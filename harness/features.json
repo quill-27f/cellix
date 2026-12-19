@@ -14674,5 +14674,12 @@
     "title": "A grid drawn from data gets its pictures' pixels from the bitmaps the client holds, as a frame's do",
     "test": "a_grid_drawn_from_data_gets_its_pictures_pixels_from_what_is_held",
     "passes": true
+  },
+  {
+    "id": "state-refusal-scoped",
+    "milestone": 17,
+    "title": "A refusal of lines that names its document, watch and lines (1.23) drops only what waited for those lines there: typing, Save and a copy waiting in another file or for other lines go on, and one from a server before 1.23 drops every wait and says so",
+    "test": "a_refusal_drops_only_what_waited_for_its_own_lines",
+    "passes": true
   }
 ]

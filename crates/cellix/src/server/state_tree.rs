@@ -302,6 +302,9 @@ impl Asking {
             title: a.title,
             detail: a.detail,
             buttons: a.buttons,
+            // claude-surfaces fills these with the frame's starting pick and its Cancel.
+            default: None,
+            cancel: None,
         });
         self.current.as_ref()
     }

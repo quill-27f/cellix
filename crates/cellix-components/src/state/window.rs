@@ -15,7 +15,7 @@ mod program;
 use std::collections::HashMap;
 
 use cellix_render::{Grid, Measure, Rect, Rgb, Style};
-use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply};
+use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
@@ -505,14 +505,58 @@ impl Window {
             // Not of an action: lines asked for that the server won't send. What waited
             // for them would wait for good.
             if reply.serial == 0 {
-                self.waiting.clear();
-                self.waiting_for = None;
-                self.done_copying();
-                self.refused = (self.panes.iter())
-                    .filter_map(|p| p.doc)
-                    .filter_map(|id| Some((id, replica.doc(id)?.generation)))
-                    .collect();
+                match &reply.refused {
+                    Some(refused) => self.refused_lines(replica, refused),
+                    None => self.refused_anything(replica),
+                }
             }
+        }
+    }
+
+    /// Lines of one document refused, under the watch they were asked with: only what waited
+    /// for those lines there is dropped. One under another watch is of lines since asked
+    /// for again.
+    fn refused_lines(&mut self, replica: &Replica, refused: &Refused) {
+        let id = refused.id;
+        if replica
+            .doc(id)
+            .is_none_or(|d| d.generation != refused.generation)
+        {
+            return;
+        }
+        if !self.refused.contains(&(id, refused.generation)) {
+            self.refused.push((id, refused.generation));
+        }
+        let meets = |from: u32, to: u32| refused.lines.start <= to && from < refused.lines.end;
+        // What waits, waits in the focused pane for its selection's ends and the line either
+        // side, as watched.
+        let view = self.panes[self.focus].view();
+        let waits_there = (self.waiting_for.as_ref()).is_some_and(|(_, on, _)| *on == id)
+            && std::iter::once(view.caret.0)
+                .chain(view.anchor.map(|a| a.0))
+                .any(|line| meets(line.saturating_sub(1), line.saturating_add(1)));
+        if waits_there {
+            self.waiting.clear();
+            self.waiting_for = None;
+        }
+        if (self.copying).is_some_and(|c| c.id == id && meets(c.from.0, c.to.0)) {
+            self.done_copying();
+        }
+    }
+
+    /// A refusal that doesn't say what it's about, from a server before 1.23: everything
+    /// waiting for lines is dropped, and the window says so.
+    fn refused_anything(&mut self, replica: &Replica) {
+        let dropped = !self.waiting.is_empty() || self.copying.is_some();
+        self.waiting.clear();
+        self.waiting_for = None;
+        self.done_copying();
+        self.refused = (self.panes.iter())
+            .filter_map(|p| p.doc)
+            .filter_map(|id| Some((id, replica.doc(id)?.generation)))
+            .collect();
+        if dropped && let Some(said) = &mut self.said {
+            said.push_str(": what waited for lines was dropped");
         }
     }
 

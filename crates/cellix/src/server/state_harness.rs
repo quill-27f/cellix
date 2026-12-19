@@ -66,6 +66,8 @@ pub(crate) struct StateClient {
     pub(crate) streams: (cellix_wire::Encoder, cellix_wire::Encoder),
     /// Program lines sent to it, over every batch (1.23).
     pub(crate) program_lines: usize,
+    /// The replies that came, as sent.
+    pub(crate) replies: Vec<cellix_wire::state::Reply>,
 }
 
 /// The bytes a message takes on the wire: plain, and on a remote link through `stream`.
@@ -92,13 +94,14 @@ pub(crate) fn streams() -> (cellix_wire::Encoder, cellix_wire::Encoder) {
 
 impl StateClient {
     pub(crate) fn attach(core: &mut Core, size: (u16, u16)) -> Self {
+        Self::attach_at(core, size, cellix_wire::MINOR)
+    }
+
+    /// A window that says it speaks `minor`, to see what an older peer is sent.
+    pub(crate) fn attach_at(core: &mut Core, size: (u16, u16), minor: u16) -> Self {
         let (server, mut conn) = Pipe::pair();
-        conn.send(&hello(
-            cellix_wire::MINOR,
-            cellix_wire::state::VERSION,
-            size,
-        ))
-        .unwrap();
+        conn.send(&hello(minor, cellix_wire::state::VERSION, size))
+            .unwrap();
         core.connect(server).unwrap();
         Self {
             conn,
@@ -113,6 +116,7 @@ impl StateClient {
             largest: 0,
             streams: streams(),
             program_lines: 0,
+            replies: Vec::new(),
         }
     }
 
@@ -143,6 +147,9 @@ impl StateClient {
                 continue;
             }
             self.program_lines += program_lines(&msg);
+            if let ServerMsg::Reply(reply) = &msg {
+                self.replies.push(reply.clone());
+            }
             match msg {
                 msg if Client::wants(&msg) => {
                     let out = self.state.take(msg);

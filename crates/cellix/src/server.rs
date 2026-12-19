@@ -525,6 +525,7 @@ impl Core {
             self.links += 1;
             let mut new = state::Link::new(self.links, self.links);
             new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
+            new.refusals_named = hello.minor >= state::PROGRAM_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,

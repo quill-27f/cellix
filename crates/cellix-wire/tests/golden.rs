@@ -294,6 +294,7 @@ fn golden_state() -> Vec<Either> {
             outcome: Outcome::Rejected,
             revision: 2,
             correction: Some("read only".into()),
+            refused: None,
         })),
         Either::Client(ClientMsg::Resync(Resync {
             last_good: 3,
@@ -329,6 +330,8 @@ fn golden_tree() -> Vec<Either> {
                 destructive: true,
             },
         ],
+        default: None,
+        cancel: None,
     };
     let act = |serial, target, action| {
         Either::Client(ClientMsg::Act(Act {
@@ -426,7 +429,8 @@ fn golden_program() -> Vec<Either> {
         CellStyle, Colour, Cursor, Found, Head, Line, Placed, Row, Shape, Span, flags,
     };
     use cellix_wire::state::{
-        Act, Action, Change, Delta, Lines, Mark, Object, ProgramTab, Shell, Snapshot, Watch,
+        Act, Action, Button, Change, Delta, Lines, Mark, Object, Outcome, ProgramTab, Question,
+        Refused, Reply, Shell, Snapshot, Watch,
     };
     let head = Head {
         columns: 80,
@@ -614,6 +618,42 @@ fn golden_program() -> Vec<Either> {
         ),
         act(10, Action::Focus(true)),
         act(11, Action::Find("error".into())),
+        // A refusal that says which document and lines it's about (1.23).
+        Either::Server(ServerMsg::Reply(Reply {
+            serial: 0,
+            outcome: Outcome::Rejected,
+            revision: 4,
+            correction: Some("Line 21 of long.txt is too long to show here (9 MiB)".into()),
+            refused: Some(Refused {
+                id: 7,
+                generation: 3,
+                lines: Lines::new(20, 21),
+            }),
+        })),
+        // A question with the answers Enter and Esc give (1.23).
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 9,
+            seq: 10,
+            through: 0,
+            changes: vec![Change::Question(Question {
+                id: 41,
+                title: "Allow this site to read the clipboard?".into(),
+                detail: String::new(),
+                buttons: vec![
+                    Button {
+                        label: "Allow".into(),
+                        destructive: false,
+                    },
+                    Button {
+                        label: "Don't allow".into(),
+                        destructive: false,
+                    },
+                ],
+                default: Some(1),
+                cancel: Some(1),
+            })],
+        })),
     ]
 }
 

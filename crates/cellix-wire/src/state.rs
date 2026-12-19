@@ -235,6 +235,12 @@ pub struct Question {
     pub title: String,
     pub detail: String,
     pub buttons: Vec<Button>,
+    /// The answer Enter gives until the pick moves: the safe one, as Cancel or Don't allow (1.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u32>,
+    /// The answer Esc gives, as Cancel, Keep control or Don't allow (1.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<u32>,
 }
 
 /// Whole lines of a document from `first`, with the byte offset of the first.
@@ -465,6 +471,18 @@ pub struct Reply {
     pub revision: u64,
     /// Why, for the person.
     pub correction: Option<String>,
+    /// For a refusal not of an action (serial 0), the lines of one document it's about, so
+    /// what waits elsewhere goes on (1.23). One without it is about anything waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refused>,
+}
+
+/// Lines of a document the server won't send, as asked for under a watch's generation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub id: ObjectId,
+    pub generation: u32,
+    pub lines: Lines,
 }
 
 /// Asks for a snapshot of these objects, or of everything watched when empty, after the

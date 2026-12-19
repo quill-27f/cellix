@@ -5448,7 +5448,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   only what's still owed inside its lines. A copy asks for its selection's lines and lets go
   of them once copied or given up. A single line longer than a batch carries isn't sent: the
   window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
-  waited for it; typing there again asks again and is refused again.
+  waited for it; typing there again asks again and is refused again. From 1.23 the refusal
+  names its document, the watch's generation and the lines (`Reply::refused`). Only what
+  waited for those lines there is dropped, and one under an older watch drops nothing.
+  From a server before 1.23 every wait is dropped, and the window says so. From 1.23 a
+  `Question` also says which answer Enter gives until the pick moves (`default`) and which
+  Esc gives (`cancel`), as the frame route's dialog does.
 - A state window's input that waits for lines waits for them in one pane's document: if that
   document closes or leaves the pane first, what waited is dropped and said, never put into
   the document in front after it. The wait is for both ends of the selection, which are

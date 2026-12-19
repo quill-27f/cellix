@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use cellix_core::Buffer;
 use cellix_wire::state::{
-    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Reply, Shell,
-    Snapshot, Start, VERSION, Watch,
+    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused, Reply,
+    Shell, Snapshot, Start, VERSION, Watch,
 };
 
 use super::state_program::ProgramLink;
@@ -80,6 +80,8 @@ pub(super) struct Link {
     pub tree: TreeLink,
     /// The programs it watches (1.23).
     pub programs: ProgramLink,
+    /// Its client reads which document and lines a refusal is about (1.23).
+    pub refusals_named: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -149,11 +151,12 @@ fn chunks(
 }
 
 /// Says each line refused as too long to send, as a reply not of an action (serial 0): the
-/// window shows it and stops waiting for that line.
+/// window shows it and stops waiting for that line. A client from 1.23 is told which
+/// document, watch and line, so what waits elsewhere goes on.
 fn refuse(
     replies: &mut Vec<Reply>,
     shell: Option<&Shell>,
-    id: ObjectId,
+    (id, generation, named): (ObjectId, u32, bool),
     buffer: &Buffer,
     refused: Vec<(u32, usize)>,
 ) {
@@ -170,6 +173,11 @@ fn refuse(
                 "Line {} of {label} is too long to show here ({mib} MiB)",
                 line + 1
             )),
+            refused: named.then(|| Refused {
+                id,
+                generation,
+                lines: Lines::new(line, line + 1),
+            }),
         });
     }
 }
@@ -198,6 +206,7 @@ impl Link {
             resync: false,
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
+            refusals_named: false,
         }
     }
 
@@ -269,7 +278,14 @@ impl Link {
                 sent.extend(some);
                 watched.need.extend(left);
             }
-            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
+            let about = (*id, watched.generation, self.refusals_named);
+            refuse(
+                &mut self.replies,
+                self.shell.as_ref(),
+                about,
+                buffer,
+                refused,
+            );
             objects.push(Object::Document {
                 id: *id,
                 head: head(buffer),
@@ -459,7 +475,14 @@ impl Link {
                 left.extend(rest);
             }
             watched.need = left;
-            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
+            let about = (*id, watched.generation, self.refusals_named);
+            refuse(
+                &mut self.replies,
+                self.shell.as_ref(),
+                about,
+                buffer,
+                refused,
+            );
         }
         for id in gone {
             self.watched.remove(&id);
@@ -566,6 +589,7 @@ impl Link {
                 outcome,
                 revision,
                 correction: Some(why),
+                refused: None,
             });
         }
     }

@@ -1345,6 +1345,8 @@ fn a_line_refused_drops_what_waited_and_says_why() {
                 outcome: cellix_wire::state::Outcome::Rejected,
                 revision: 1,
                 correction: Some("Line 41 of a.txt is too long to show".into()),
+                // From a server before 1.23, which doesn't say what it's about.
+                refused: None,
             },
         );
         f.draw();
@@ -1353,7 +1355,7 @@ fn a_line_refused_drops_what_waited_and_says_why() {
     assert!(f.window.waiting.is_empty());
     assert_eq!(
         f.window.said.as_deref(),
-        Some("Line 41 of a.txt is too long to show")
+        Some("Line 41 of a.txt is too long to show: what waited for lines was dropped")
     );
     let generation = f.replica.doc(A).unwrap().generation;
     f.batch(0, vec![chunk_of(A, generation, &text, 30, 40)]);
@@ -1376,4 +1378,59 @@ fn a_line_refused_drops_what_waited_and_says_why() {
     assert!(f.window.waiting.is_empty());
     f.key(Key::Up, false);
     assert_eq!(f.window.panes[0].view().caret, (39, 0), "keys go in again");
+}
+
+/// A refusal that says what it's about (1.23) drops only what waited for those lines of that
+/// document under that watch: typing, Save and a copy waiting in another file, or for other
+/// lines, go on once their lines come (Codex's batch 7 review, 5).
+#[test]
+fn a_refusal_drops_only_what_waited_for_its_own_lines() {
+    use cellix_wire::state::{Outcome, Refused};
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let starts: Vec<u64> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i as u64 + 1))
+        .collect();
+    let refusal = |id, generation, line| Reply {
+        serial: 0,
+        outcome: Outcome::Rejected,
+        revision: 1,
+        correction: Some("Line is too long to show".into()),
+        refused: Some(Refused {
+            id,
+            generation,
+            lines: Lines::new(line, line + 1),
+        }),
+    };
+    for (about, line, stale) in [(B, 40, false), (A, 55, false), (A, 40, true)] {
+        let mut f = held_in(&text, &[(0, 12)]);
+        f.window.panes[0].place((40, 0), false);
+        f.key(Key::Char('a'), false);
+        f.key(Key::Char('s'), true);
+        assert_eq!(f.window.waiting.len(), 2);
+        let generation = f.replica.doc(A).unwrap().generation;
+        let generation = if stale {
+            generation.wrapping_sub(1)
+        } else {
+            generation
+        };
+        f.window
+            .reply(&f.replica, &refusal(about, generation, line));
+        assert_eq!(f.window.waiting.len(), 2, "kept: {about} {line} {stale}");
+        let generation = f.replica.doc(A).unwrap().generation;
+        f.batch(0, vec![chunk_of(A, generation, &text, 30, 50)]);
+        assert_eq!(edits(&f), [(A, starts[40], 0, "a".to_string())]);
+        assert!(
+            (f.acts().iter()).any(|a| a.action == Action::Save),
+            "{:?}",
+            f.acts()
+        );
+    }
+    // About the line typing waits for, under the watch it was asked with: it's dropped.
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.window.panes[0].place((40, 0), false);
+    f.key(Key::Char('a'), false);
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.window.reply(&f.replica, &refusal(A, generation, 40));
+    assert!(f.window.waiting.is_empty());
+    assert_eq!(f.window.said.as_deref(), Some("Line is too long to show"));
 }

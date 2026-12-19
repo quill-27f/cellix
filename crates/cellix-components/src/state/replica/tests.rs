@@ -538,6 +538,8 @@ fn a_question_comes_changes_and_goes() {
             label: "OK".into(),
             destructive: false,
         }],
+        default: None,
+        cancel: None,
     };
     let mut replica = holding("a\n");
     let applied = replica
