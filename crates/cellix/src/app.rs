@@ -2123,6 +2123,8 @@ pub struct App {
     sync_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// What runs sessions so they can outlive Cellix: Cellix itself, away from tests.
     host_program: Option<PathBuf>,
+    /// How long a host started for a session is waited for.
+    host_wait: std::time::Duration,
     /// Whether another Cellix opened this folder since this one did, and so serves its agents.
     pub agents_elsewhere: bool,
     /// The session on screen printed, and sessions out of sight did, since the loop asked.
@@ -2319,6 +2321,7 @@ impl App {
             kernel_command: None,
             pane_explained: false,
             host_program: std::env::current_exe().ok().filter(|_| !cfg!(test)),
+            host_wait: crate::server::START_MOST,
             agents_elsewhere: false,
             printed: false,
             behind: false,
@@ -13099,7 +13102,7 @@ impl App {
             .clone()
             .map(|program| crate::hold::own_program_from(program.clone(), &path).unwrap_or(program))
             .filter(|_| name != BROWSER)
-            .and_then(|program| {
+            .map(|program| {
                 let cell = self.cell_size();
                 let job = crate::hold::Job {
                     name: name.to_string(),
@@ -13112,11 +13115,13 @@ impl App {
                 };
                 let sessions = crate::hold::folder_of(self.workspace.root());
                 crate::hold::mark_project(self.workspace.root());
-                crate::hold::start(&program, &sessions, &job).ok()
+                crate::hold::start_within(&program, &sessions, &job, self.host_wait)
             });
         let mut session = match held {
-            Some(held) => Session::join(name, held, size, self.cell_size()),
-            None => Session::start(name, argv, env, folder, size, self.cell_size()),
+            Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
+            // Launched, it may be running the job: started again here, it would run twice.
+            Some(Err(e)) if crate::hold::launched(&e) => return Err(e),
+            Some(Err(_)) | None => Session::start(name, argv, env, folder, size, self.cell_size()),
         }?;
         session.member = member;
         self.dock.sessions.push(session);
@@ -55622,4 +55627,55 @@ while True:
             status_line(&app)
         );
     }
+}
+
+/// A host launched for a job that never answers leaves the job's outcome unknown: it isn't
+/// started again another way, which could run it twice (batch 5 review, 9).
+#[cfg(all(test, unix))]
+#[test]
+fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    // A host that's launched, counts itself, and never answers.
+    let host = dir.path().join("host");
+    std::fs::write(
+        &host,
+        format!(
+            "#!/bin/sh\necho launched >> '{}'\nsleep 2\n",
+            dir.path().join("launches").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.host_program = Some(host);
+    app.host_wait = std::time::Duration::from_millis(500);
+    let ran = dir.path().join("ran");
+    let argv = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        format!("echo ran >> '{}'", ran.display()),
+    ];
+    let started = app.spawn_session("Helper", &argv, &[], &root, None);
+    assert!(
+        started.as_ref().is_err_and(crate::hold::launched),
+        "{:?}",
+        started.map(|_| ())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !dir.path().join("launches").exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host was never launched"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("launches")).unwrap(),
+        "launched\n"
+    );
+    assert!(!ran.exists(), "the job was started again without its host");
 }

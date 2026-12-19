@@ -32,9 +32,12 @@ mod serve;
 mod state;
 mod state_tree;
 #[cfg(unix)]
-pub(crate) use serve::{Preparing, launch_watched};
+pub use serve::{
+    Asked, Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down, step_down_of,
+    stop,
+};
 #[cfg(unix)]
-pub use serve::{Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down, stop};
+pub(crate) use serve::{Preparing, launch_watched};
 
 #[cfg(not(unix))]
 pub fn run(_root: &std::path::Path) -> io::Result<()> {

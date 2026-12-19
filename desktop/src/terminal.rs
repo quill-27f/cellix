@@ -10,6 +10,8 @@ mod pointer_tests;
 #[cfg(all(test, unix))]
 mod reconnect;
 #[cfg(all(test, unix, feature = "cli-smoke"))]
+mod restart_tests;
+#[cfg(all(test, unix, feature = "cli-smoke"))]
 mod start_tests;
 mod wire;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
@@ -457,6 +459,8 @@ pub struct Terminal {
     focus: bool,
     light: bool,
     warning: Option<String>,
+    /// What Restart Workspace Server came to, on the workspace's banner.
+    pub(super) restart: Option<Restart>,
     offered: Option<String>,
     requested_copy: Option<std::time::Instant>,
     wheel: f32,
@@ -607,6 +611,7 @@ impl Terminal {
             focus: true,
             light: false,
             warning: None,
+            restart: None,
             offered: None,
             requested_copy: None,
             wheel: 0.,
@@ -1152,6 +1157,13 @@ impl Terminal {
         self.recovery.sharing = self.link.active();
         let a = self.recovery.retry();
         self.focus = true;
+        self.act(a);
+    }
+    /// `Recovery::join_new_server`, once the workspace has stopped on the server that was
+    /// ended by force.
+    pub(super) fn join_new_server(&mut self) {
+        self.recovery.sharing = self.link.active();
+        let a = self.recovery.join_new_server();
         self.act(a);
     }
     pub(super) fn reopen_folder(&mut self) {
@@ -2097,6 +2109,31 @@ impl Terminal {
                 }
             });
         }
+        if let Some(restart) = self.restart.clone() {
+            banner(ui, &mut |ui| match &restart {
+                Restart::Running => {
+                    ui.label("Restarting the workspace server…");
+                }
+                Restart::Done(said) => {
+                    if notice(ui, said, &["Dismiss"]).is_some() {
+                        self.restart = None;
+                    }
+                }
+                Restart::Failed {
+                    reason,
+                    command,
+                    on,
+                } => {
+                    // Short, so the next step fits beside Copy Command.
+                    let message = format!("Couldn't restart · {reason} · Run the command {on}");
+                    match notice(ui, &message, &["Copy Command", "Dismiss"]) {
+                        Some(0) => ui.ctx().copy_text(command.clone()),
+                        Some(_) => self.restart = None,
+                        None => {}
+                    }
+                }
+            });
+        }
         if banners > 0 && !client {
             ui.add_space(BANNER_GAP);
         }
@@ -2921,6 +2958,21 @@ fn banner_frame(ui: &mut Ui, dark: bool, inset: (f32, f32), add: &mut dyn FnMut(
             ui.spacing_mut().button_padding = vec2(12., 3.);
             ui.horizontal(|ui| add(ui));
         });
+}
+
+/// What Restart Workspace Server came to, as the workspace's banner says it (#116).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Restart {
+    Running,
+    /// What the restart said came of it: what was lost, what kept running.
+    Done(String),
+    /// Why it couldn't, the command that does it on the workspace's machine, and where it's
+    /// run: "in a terminal", or "on" the machine.
+    Failed {
+        reason: String,
+        command: String,
+        on: String,
+    },
 }
 
 /// A notice's words, cut short to fit, then its actions at the row's end, as

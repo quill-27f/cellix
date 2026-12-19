@@ -189,9 +189,10 @@ Usage: cellix [--wait] [files]
   cellix ls                 What's running in Cellix on this machine, by folder
   cellix server ls [--json] Each workspace server: folder, version, process, windows,
                             agents, memory, CPU and uptime
-  cellix server restart [FOLDER | --all]
+  cellix server restart [FOLDER | --all] [--force]
                             Starts the server again from the installed Cellix, keeping
-                            unsaved edits and running agents
+                            unsaved edits and running agents; --force ends one that
+                            doesn't answer, losing what it hadn't saved
   cellix server stop [FOLDER | --all] [--yes]
                             Ends the server and what runs in it
 

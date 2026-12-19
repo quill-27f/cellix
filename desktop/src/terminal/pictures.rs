@@ -598,7 +598,8 @@ mod tests {
         let picture = png_picture();
         let offer = bodies(&events.paste(vec![picture.clone()]));
         assert_eq!(offer.len(), 3);
-        let pw = offer[0].split("pw=").nth(1).unwrap().trim_end_matches(';');
+        // By the field's name: a base64 password can itself end in "pw==".
+        let pw = offer[0].split_once(":pw=").unwrap().1.trim_end_matches(';');
         assert!(
             offer[1].ends_with(&STANDARD.encode("image/png\n")),
             "{offer:?}"
@@ -609,7 +610,7 @@ mod tests {
         // A paste offered and never read doesn't hold up the next, which has its own password.
         events.offered_at = Some(Instant::now() - UNREAD);
         let offer = bodies(&events.paste(vec![picture.clone()]));
-        let pw2 = offer[0].split("pw=").nth(1).unwrap().trim_end_matches(';');
+        let pw2 = offer[0].split_once(":pw=").unwrap().1.trim_end_matches(';');
         assert_ne!(pw, pw2);
         let stale = bodies(&events.read(Some(pw), "image/png", || None));
         assert_eq!(stale, vec!["type=read:status=EPERM;"]);
@@ -637,9 +638,9 @@ mod tests {
         let mut events = PasteEvents::default();
         let first = bodies(&events.paste(vec![png_picture(), png_picture()]));
         let pw = first[0]
-            .split("pw=")
-            .nth(1)
+            .split_once(":pw=")
             .unwrap()
+            .1
             .trim_end_matches(';')
             .to_string();
         let wire = events.read(Some(&pw), "image/png", || None);

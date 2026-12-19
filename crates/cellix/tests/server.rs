@@ -1515,3 +1515,60 @@ fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
     assert_eq!(again.detach(), 0);
     stop_server(&place, helper);
 }
+
+/// A server that doesn't answer is named by exit 5, on standard output, by its process, when
+/// that started and its socket; `--force --expect=ID` ends it only while it's still that one,
+/// so a program that asked the person ends what they were asked about (batch 5 review, B1).
+#[test]
+fn a_forced_restart_ends_only_the_server_it_was_asked_about() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let at = folder.display().to_string();
+    let hang = [("CELLIX_SERVER_HANG_FOR_TEST", "1")];
+    let mut client = Client::attach(&place, &[], &hang, cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let before = server_ls(&place)[0]["pid"].as_u64().unwrap();
+    let asked = server(&place, &["restart", &at]);
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    let named: serde_json::Value = serde_json::from_slice(&asked.stdout).unwrap();
+    let id = named["hung"]["id"].as_str().unwrap().to_string();
+    assert_eq!(named["hung"]["pid"].as_u64(), Some(before), "{named}");
+    assert!(id.starts_with(&format!("{before}-")), "{id}");
+    // Another server by then, as one started since or a process that took its number is.
+    let parts: Vec<&str> = id.split('-').collect();
+    for other in [
+        format!("{}-{}-{}", parts[0], parts[1], "1"),
+        format!("{}-{}-{}", parts[0], "1", parts[2]),
+        format!("{}-{}-{}", before + 1, parts[1], parts[2]),
+    ] {
+        // Refused before anything is asked of it, not after a step-down's wait.
+        let began = Instant::now();
+        let refused = server(
+            &place,
+            &["restart", "--force", &format!("--expect={other}"), &at],
+        );
+        let said = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(
+            said.contains("isn't the one that was asked about"),
+            "{said}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(alive(before as u32), "ended though it was another");
+    }
+    let ended = server(
+        &place,
+        &["restart", "--force", &format!("--expect={id}"), &at],
+    );
+    assert!(ended.status.success(), "{ended:?}");
+    assert!(
+        String::from_utf8_lossy(&ended.stdout).contains("so it was ended"),
+        "{ended:?}"
+    );
+    assert!(!alive(before as u32), "the server asked about was ended");
+    drop(client);
+}

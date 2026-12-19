@@ -411,6 +411,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "focus"
         | "dock"
         | "details"
+        | "restart-menu"
+        | "restart-hung"
+        | "restart-done"
+        | "restart-failed"
         | "close"
         | "machine"
         | "exit"
@@ -830,6 +834,30 @@ if __name__ == "__main__":
                 "close" => app.page = Page::Close,
                 "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
                 "details" => app.page = Page::Diagnostics,
+                // Restart Workspace Server (#116): the row's menu, the question for a server
+                // that doesn't answer, and what the workspace's banner says after.
+                "restart-menu" => app.open_row_menu = true,
+                "restart-hung" => {
+                    app.hung = vec![crate::restart::Hung::new(
+                        app.tabs[0].entry.clone(),
+                        "Unsaved edits in Orchard will be lost; claude-1 keeps running.".into(),
+                        "4242-1797500000-88".into(),
+                    )];
+                }
+                "restart-done" => {
+                    app.tabs[0].client.restart = Some(crate::terminal::Restart::Done(
+                        "Workspace server restarted · Unsaved edits were lost; claude-1 kept \
+                         running"
+                            .into(),
+                    ));
+                }
+                "restart-failed" => {
+                    app.tabs[0].client.restart = Some(crate::terminal::Restart::Failed {
+                        reason: "The server didn't step down".into(),
+                        command: crate::restart::next_step(&app.tabs[0].entry),
+                        on: "in a terminal".into(),
+                    });
+                }
                 "machine" => {
                     // Show the sample location, keeping the real transport in its private folder.
                     let saved = Bookmark {
@@ -973,12 +1001,17 @@ if __name__ == "__main__":
                 )),
                 ..Default::default()
             },
-            |_| {
+            |ui| {
                 if matches!(scene, "saving-browser" | "unsaved-browser-light") {
                     #[cfg(target_os = "macos")]
                     app.advance_close(&scratch);
                 } else if scene == "local-folder" {
                     app.picker.as_mut().unwrap().show(&scratch);
+                } else if scene == "restart-hung" {
+                    app.hung_dialog(&scratch);
+                } else if scene == "restart-menu" {
+                    // The menu's area, measured in a whole frame of its own.
+                    app.draw(ui);
                 } else if scene.starts_with("restart-") {
                     app.restart_dialog(&scratch);
                 } else if scene == "remove" {
@@ -989,6 +1022,20 @@ if __name__ == "__main__":
             },
         );
         output.textures_delta.clear();
+        if scene == "restart-menu" {
+            // A menu's first frame only sizes it, unseen: a second shows it.
+            let mut again = scratch.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024., 640.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            again.textures_delta.clear();
+        }
         let areas = scratch.memory(|m| m.areas().clone());
         ctx.memory_mut(|m| *m.areas_mut() = areas);
     }

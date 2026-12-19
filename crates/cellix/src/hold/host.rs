@@ -98,6 +98,12 @@ fn ensure_private(folder: &Path) -> io::Result<()> {
 
 /// Starts a host for `job`, and connects to it. `program` is Cellix itself.
 pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
+    start_within(program, folder, job, crate::server::START_MOST)
+}
+
+/// `start`, waiting `wait` for the host to answer. Once it's launched, a failure is one of
+/// unknown outcome (`super::Launched`): the job may be running.
+pub fn start_within(program: &Path, folder: &Path, job: &Job, wait: Duration) -> io::Result<Held> {
     ensure_private(folder)?;
     let id = std::process::id();
     let stamp = std::time::SystemTime::now()
@@ -132,16 +138,18 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
         if started.running() == Some(false) {
             // Its socket may have come as it ended.
             return Held::connect(&socket).map_err(|_| {
-                io::Error::other(format!("the session's host ended as it started ({failed})"))
+                io::Error::other(super::Launched(format!(
+                    "the session's host ended as it started ({failed})"
+                )))
             });
         }
-        if began.elapsed() > crate::server::START_MOST {
+        if began.elapsed() > wait {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                format!(
+                super::Launched(format!(
                     "the session's host didn't start in {} s ({failed})",
-                    crate::server::START_MOST.as_secs()
-                ),
+                    wait.as_secs_f32()
+                )),
             ));
         }
         std::thread::sleep(Duration::from_millis(10));

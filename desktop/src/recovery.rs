@@ -929,6 +929,21 @@ impl Recovery {
         self.start(false)
     }
 
+    /// Its server was ended by force, at the person's word, after it stopped answering: no
+    /// goodbye came, so the workspace asked again for the server it had and was refused, or
+    /// found its session ended. It joins the folder's new server instead, without the old
+    /// identity, as after a restart (#116).
+    pub(super) fn join_new_server(&mut self) -> Option<Action> {
+        if !matches!(self.state, State::Blocked(_)) {
+            return None;
+        }
+        self.record("its server was ended by force");
+        self.identity = None;
+        self.brokerless = false;
+        self.transition(State::Retrying);
+        self.start(false)
+    }
+
     pub fn reopen_folder(&mut self) -> Option<Action> {
         if !self.can_reopen_folder() {
             return None;
