@@ -10929,7 +10929,8 @@ impl App {
     /// Code's editor makes room over its first line while its Find is open; a terminal's top
     /// row had nothing to scroll it out from under (#126, 108-terminal-find). Its program
     /// keeps its size, so it isn't told to redraw, and its last rows are out of sight until
-    /// Find moves on or is put away.
+    /// Find moves on or is put away. Where that would put the match out of sight too, it's
+    /// drawn only as much lower as keeps it in sight.
     fn find_lift(&self, screen: Rect) -> u16 {
         if !self.find_on_pane() || self.dock.listing() {
             return 0;
@@ -10940,11 +10941,32 @@ impl App {
         // The bar stands a row under the screen's top, which it leaves in sight.
         let bar = self.find_bar();
         let covered = bar.bottom().saturating_sub(screen.y);
-        let under = row >= i32::from(bar.y.saturating_sub(screen.y)) && row < i32::from(covered);
-        // A row more, so its first row has the row of air under the bar it has over it: right
-        // under, the panel's foot was 7 px over a "$" (ui-expert, 108-terminal-find-first).
-        let lift = covered + 1;
-        if under && lift < screen.h { lift } else { 0 }
+        // Where the match's row is drawn, in the window's rows: zoomed, a program's rows are
+        // smaller or larger than the window's, and compared row for row, one drawn under the
+        // bar was taken to be clear of it (Codex, batch 7's review, 9).
+        let zoom = self.program_zoom();
+        let scale = f32::from(zoom) / 100.0;
+        let (top, foot) = (row as f32 * scale, (row + 1) as f32 * scale);
+        let under = foot > f32::from(bar.y.saturating_sub(screen.y)) && top < f32::from(covered);
+        if !under {
+            return 0;
+        }
+        // Drawn that much lower, whether the match's row is still drawn: the program keeps its
+        // rows, and those past the screen's foot aren't. On a terminal four rows high the bar
+        // and its air left one row, and the match on the second was cut off.
+        let fits = |lift: u16| {
+            lift < screen.h
+                && row < i32::from(Self::program_size((screen.w, screen.h - lift), zoom).1)
+        };
+        // Lower by as much as clears the bar with `air` rows under it.
+        let clear = |air: u16| (f32::from(covered + air) - top).ceil().max(0.0) as u16;
+        // The whole screen under the bar and a row of air: right under, the panel's foot was
+        // 7 px over a "$" (ui-expert, 108-terminal-find-first). Else just the match, with its
+        // air, or, where even that doesn't fit, right under the bar.
+        [covered + 1, clear(1), clear(0)]
+            .into_iter()
+            .find(|&lift| fits(lift))
+            .unwrap_or(0)
     }
 
     /// Where the terminal in front is drawn and pressed: its screen, less the rows Find's
@@ -43825,6 +43847,137 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let (text, _) = row_chars(&grid, pane, pane.y + 1);
         assert!(text.starts_with("a queue here"), "{text:?}");
+    }
+
+    /// Polls until a line of the terminal in front has `want`: zoomed, its letters are
+    /// painted rather than set in the grid's cells.
+    fn printed(app: &mut App, want: &str) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            app.fit_dock();
+            let rows = app.dock.session().map(Session::rows).unwrap_or_default();
+            if rows.iter().any(|row| row.contains(want)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {want}: {rows:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Where the terminal's match is painted, zoomed, in units.
+    fn match_painted(grid: &Grid, colour: cellix_render::Rgb) -> Option<cellix_render::Bounds> {
+        let fills = grid.paint.iter().filter_map(|p| match p {
+            cellix_render::Paint::Image { bounds, color, .. } if *color == colour => Some(*bounds),
+            _ => None,
+        });
+        fills.min_by_key(|b| (b.y, b.x))
+    }
+
+    /// At half size two of a program's rows stand in a window row, so its rows from the
+    /// bar's second on are drawn under the bar's foot: compared row for row with the window's,
+    /// one was taken to be below it and left hidden (Codex, batch 7's review, 9). What's
+    /// compared is where it's drawn, and a press there still lands on it.
+    #[test]
+    fn a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.view.program_zoom = 50;
+        let lines = "for i in 0 1 2 3 4 5 6 7 8 9; do echo needle$i here; done; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        printed(&mut app, "needle9");
+        app.dock.focused = true;
+        assert_eq!(app.program_zoom(), 50);
+        let pane = app.dock_screen().unwrap();
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        let bar = app.find_bar();
+        // The program's row whose top, at half size, is drawn in the bar's last row: its
+        // own number is past the bar's rows, so row for row it was taken to be clear.
+        let row = (bar.bottom() - 1 - pane.y) * 2;
+        assert!(
+            row >= bar.bottom() - pane.y && row < 10,
+            "row {row}, bar {bar:?}"
+        );
+        typed(&mut app, &format!("needle{row}"));
+        shows(&mut app, "1 of 1");
+        let grid = screen(&app);
+        let unit = cellix_render::UNIT;
+        let current = app.view.theme.current_match();
+        let painted = match_painted(&grid, current).expect("the match is drawn");
+        assert!(
+            painted.y >= i32::from(bar.bottom()) * unit,
+            "the match painted from {} rows, the bar's end at {}",
+            painted.y as f32 / unit as f32,
+            bar.bottom()
+        );
+        assert!(
+            painted.y + painted.h <= i32::from(pane.bottom()) * unit,
+            "and in sight"
+        );
+        let x = (painted.x + painted.w / 2) as f32 / unit as f32;
+        let y = (painted.y + painted.h / 2) as f32 / unit as f32;
+        let size = app.dock.session().unwrap().size();
+        let ((_, line), _) = app.program_pointer(app.shown_screen(pane), size, (x, y));
+        assert_eq!(line, row, "a press on the match lands on its line");
+    }
+
+    /// On a terminal four rows high, the bar's rows and the row of air under them left one
+    /// row, too few for a match on the second: lifted that far it was cut off. It's lifted
+    /// only as far as the match is still in sight (Codex, batch 7's review, 9).
+    #[test]
+    fn a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        let lines = "echo first; echo 'a queue here'; echo third; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        shows(&mut app, "third");
+        let tall = app.dock_screen().unwrap().h;
+        app.handle(Event::Resize(160, 40 - (tall - 4)));
+        app.fit_dock();
+        let pane = app.dock_screen().unwrap();
+        assert_eq!(pane.h, 4, "{pane:?}");
+        app.dock.focused = true;
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        typed(&mut app, "queue");
+        shows(&mut app, "1 of 1");
+        let grid = screen(&app);
+        let bar = app.find_bar();
+        let current = app.view.theme.current_match();
+        let marked = (pane.y..pane.bottom())
+            .find(|y| (pane.x..pane.right()).any(|x| grid.cell(x, *y).style.bg == current))
+            .expect("the match is drawn");
+        assert!(
+            marked >= bar.bottom(),
+            "the match on row {marked}, the bar's rows end at {}",
+            bar.bottom()
+        );
+        let (_, line) = app.session_spot(pane.x + 4, marked);
+        assert_eq!(line, 1, "a press on the match lands on its line");
+        // On the pane's last row its ring ends short of the pane's border, which is drawn
+        // over the row's last pixel: it lost its foot there (ui-expert, the short scene).
+        assert_eq!(marked, pane.bottom() - 1, "on the last row");
+        let focus = app.view.theme.focus;
+        let ring = grid.paint.iter().find_map(|p| match p {
+            cellix_render::Paint::Panel { bounds, border, .. } if *border == Some(focus) => {
+                Some(*bounds)
+            }
+            _ => None,
+        });
+        let ring = ring.expect("the match is ringed");
+        let unit = cellix_render::UNIT;
+        assert!(
+            ring.y + ring.h <= i32::from(pane.bottom()) * unit - unit / 16,
+            "the ring ends at {}, the pane at {}",
+            ring.y + ring.h,
+            i32::from(pane.bottom()) * unit
+        );
     }
 
     /// What the stand-in agent wrote down, once it has `want`.
