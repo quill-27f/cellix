@@ -13152,7 +13152,7 @@ impl App {
             .clone()
             .map(|program| crate::hold::own_program_from(program.clone(), &path).unwrap_or(program))
             .filter(|_| name != BROWSER)
-            .and_then(|program| {
+            .map(|program| {
                 let cell = self.cell_size();
                 let job = crate::hold::Job {
                     name: name.to_string(),
@@ -13165,11 +13165,14 @@ impl App {
                 };
                 let sessions = crate::hold::folder_of(self.workspace.root());
                 crate::hold::mark_project(self.workspace.root());
-                crate::hold::start(&program, &sessions, &job).ok()
+                crate::hold::start(&program, &sessions, &job)
             });
         let mut session = match held {
-            Some(held) => Session::join(name, held, size, self.cell_size()),
-            None => Session::start(name, argv, env, folder, size, self.cell_size()),
+            Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
+            // Its program ran, though its host then failed: started here, it would run twice
+            // (noend 259c30a9 review, 2).
+            Some(Err(e)) if crate::hold::launched(&e) => return Err(e),
+            _ => Session::start(name, argv, env, folder, size, self.cell_size()),
         }?;
         session.member = member;
         self.dock.sessions.push(session);

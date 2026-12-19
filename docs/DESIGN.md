@@ -4618,16 +4618,25 @@ nothing) still serves the windows it has while an ACP agent or a terminal no hos
 since those end with it. A host never exits while its program runs, whatever happens to its socket, and
 holds an exclusive lock on its name (`<name>.lock`, closed on exec so its program never holds it)
 for as long as it runs. A start takes the name first by making that lock, which only one can
-make, and passes over a name with anything at it; the host then locks it, binds its socket, says
-in the lock which socket it bound, and only then starts the program, so a host whose bind fails
-has started nothing. It listens only once the program's pid is written beside the socket: a start
-that reaches it reads that pid at once. It signals its program only while it holds it unreaped, as a reaped one's
-number may be another's. It removes its files only while
+make, and passes over a name with anything at it, or where that can't be told. It keeps the lock
+open until it has seen how its host fared, takes a host that answers at the name for its own only
+while the lock there is still that one, and when it gives up, lets go only of that one. The host
+then locks it, binds its socket, says in the lock which socket it bound, and does all that can
+fail (reading the notes and putting them back without the environment, the terminal and its
+ends) before it starts the program, so a host whose bind or setup fails has started nothing. A
+host that fails before it answers takes away only its own socket; the name, its notes and its
+lock are its start's. Once the program runs, the host says so in the lock, writes the program's
+pid beside the socket, and only then listens: a start that reaches it reads that pid at once. If
+either of those fails, it ends the program through its own handle and waits for it before it
+goes, and its start says the program ran (`hold::launched`), so Cellix never starts it again
+itself in its place. It signals its program only while it holds it unreaped, as a reaped one's
+number may be another's, and nothing waits for the program under the lock a signal takes. It removes its files only while
 that lock file is still the one it holds, and its socket and notes only while the socket there
 is the one it bound, or none: one bound there since is another's. One whose program has ended,
 waiting to tell someone, goes once its socket is known gone (not found, or another's): nothing
 runs to be ended.
-A look at what runs never removes or moves a host's socket on an error. Only an entry whose lock
+A look at what runs never removes or moves a host's socket on an error, and never waits on one:
+it connects without waiting, as a connect to a full queue waits for good on Linux. Only an entry whose lock
 it can take, which the system lets go only as the host ends, and which says its host bound the
 very socket there, is put aside to be resumed, holding that lock until it's done; a lock that
 isn't a plain file (a FIFO would hold the look up) leaves the entry alone. A refused connect or a pid that's gone isn't proof: macOS refuses a

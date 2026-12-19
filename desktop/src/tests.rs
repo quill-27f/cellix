@@ -50,10 +50,14 @@ impl Drop for StopWhatRuns {
 
 /// Stops each session still held in `cache` through the host that holds it, which knows its
 /// program by its own handle on it, never by a pid: the number beside the socket may be another
-/// program's by now. It's the frame `Held::kill` sends: `k` and a length of nothing. Waits up to
-/// ten seconds for their sockets to go.
+/// program's by now. It's the frame `Held::kill` sends: `k` and a length of nothing. Only what's
+/// in the cache itself is reached, never through a link, and each host is seen to end by the
+/// connection it was sent that on closing, never by what's at its path: another can be bound
+/// there by then (noend 259c30a9 review, 3). Waits up to ten seconds in all.
 #[cfg(unix)]
 pub(crate) fn stop_held(cache: &std::path::Path) {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::FileTypeExt;
     use std::time::{Duration, Instant};
     let mut held = Vec::new();
     for folder in std::fs::read_dir(cache.join("cellix/sessions"))
@@ -61,6 +65,9 @@ pub(crate) fn stop_held(cache: &std::path::Path) {
         .flatten()
         .flatten()
     {
+        if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
         for file in std::fs::read_dir(folder.path())
             .into_iter()
             .flatten()
@@ -68,19 +75,32 @@ pub(crate) fn stop_held(cache: &std::path::Path) {
         {
             let socket = file.path();
             if socket.extension().is_some_and(|e| e == "sock")
+                && file.file_type().is_ok_and(|kind| kind.is_socket())
                 && let Some(mut host) = connect_within(&socket, Duration::from_secs(1))
             {
-                use std::io::Write;
                 let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
                 if host.write_all(b"k\0\0\0\0").is_ok() {
-                    held.push(socket);
+                    held.push(host);
                 }
             }
         }
     }
     let until = Instant::now() + Duration::from_secs(10);
-    while held.iter().any(|socket| socket.exists()) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(50));
+    for mut host in held {
+        let _ = host.set_read_timeout(Some(Duration::from_millis(100)));
+        let mut sent = [0; 4096];
+        while Instant::now() < until {
+            match host.read(&mut sent) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => break,
+            }
+        }
     }
 }
 

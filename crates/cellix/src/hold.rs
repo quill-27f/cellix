@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 mod host;
 #[cfg(unix)]
 pub use host::start_named;
-pub use host::{Held, Keys, keep_to_resume, left_running, serve, start, stopped};
+pub use host::{Held, Keys, keep_to_resume, launched, left_running, serve, start, stopped};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -586,6 +586,10 @@ mod host {
 
     pub fn left_running(_folder: &Path) -> Vec<(String, PathBuf)> {
         Vec::new()
+    }
+
+    pub fn launched(_error: &io::Error) -> bool {
+        false
     }
 
     pub fn stopped(_folder: &Path) -> Vec<super::Stopped> {

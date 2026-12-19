@@ -837,14 +837,27 @@ impl Drop for StopServer {
                 let out = child.wait_with_output()?;
                 Ok((out, hung))
             });
-        // Held by Cellix itself, as with no server, or left by a server that went.
+        // Held by Cellix itself, as with no server, or left by a server that went. Found
+        // without waiting on any (a look at what runs never waits on a full queue), and never
+        // through a link, which leads elsewhere; each ended through the connection made to it,
+        // and seen to end by that closing, never by what's at its path (noend 259c30a9
+        // review, 3 and 4).
         let mut held = Vec::new();
         for folder in std::fs::read_dir(cache.join("cellix/sessions"))
             .into_iter()
             .flatten()
             .flatten()
         {
+            if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
             for (_, socket) in cellix::hold::left_running(&folder.path()) {
+                use std::os::unix::fs::FileTypeExt;
+                let a_socket =
+                    std::fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_socket());
+                if !a_socket {
+                    continue;
+                }
                 // Bounded, as a connect to a full queue on Linux waits for good; then the frame
                 // `Held::kill` sends.
                 if let Ok(mut host) =
@@ -853,14 +866,35 @@ impl Drop for StopServer {
                     use std::io::Write;
                     let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
                     if host.write_all(b"k\0\0\0\0").is_ok() {
-                        held.push(socket);
+                        held.push((socket, host));
                     }
                 }
             }
         }
         let deadline = Instant::now() + WAIT;
-        while held.iter().any(|socket| socket.exists()) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+        let mut left = Vec::new();
+        for (socket, mut host) in held {
+            use std::io::Read;
+            let _ = host.set_read_timeout(Some(Duration::from_millis(100)));
+            let mut sent = [0; 4096];
+            let ended = loop {
+                match host.read(&mut sent) {
+                    Ok(0) => break true,
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => break true,
+                }
+                if Instant::now() > deadline {
+                    break false;
+                }
+            };
+            if !ended {
+                left.push(socket);
+            }
         }
         // Not asserted while the test is failing already: its own failure says more.
         if !std::thread::panicking() {
@@ -869,7 +903,6 @@ impl Drop for StopServer {
             let none =
                 String::from_utf8_lossy(&stopped.stderr).contains("no workspace server runs");
             assert!(stopped.status.success() || none, "{stopped:?}");
-            let left: Vec<_> = held.iter().filter(|socket| socket.exists()).collect();
             assert!(left.is_empty(), "never stopped: {left:?}");
         }
     }
