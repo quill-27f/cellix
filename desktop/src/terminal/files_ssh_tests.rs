@@ -158,11 +158,12 @@ fn over_ssh_desktop_opens_downloads_and_uploads_files() {
     }
 
     far.run(
-        "pkill -x cellix; rm -rf ~/work ~/outside.txt; mkdir -p ~/work/site/sub \
+        "pkill -x cellix; rm -rf ~/work ~/outside.txt ~/beyond; mkdir -p ~/work/site/sub ~/beyond \
          && head -c 40000000 /dev/urandom > ~/work/big_é.bin \
          && printf 'the far notes\\n' > ~/work/'été notes 1.txt' \
          && echo hi > ~/work/site/index.html && : > ~/work/site/sub/empty.txt \
-         && echo secret > ~/outside.txt && ln -s ~/outside.txt ~/work/leak.txt && echo ok",
+         && echo secret > ~/outside.txt && ln -s ~/outside.txt ~/work/leak.txt \
+         && ln -s ~/beyond ~/work/linkdir && echo ok",
     );
     let big = far.run("sha256sum ~/work/big_é.bin | cut -d' ' -f1");
 
@@ -218,6 +219,10 @@ fn over_ssh_desktop_opens_downloads_and_uploads_files() {
         "a name with spaces and accents survives: {opened}"
     );
     assert_eq!(std::fs::read(&copy).unwrap(), b"the far notes\n");
+    // What's opened is a copy: read-only, so an app says so, and the window says it's a copy.
+    assert!(std::fs::metadata(&copy).unwrap().permissions().readonly());
+    let said = w.until_warning("said it's a copy", |s| s.contains("read-only copy"));
+    assert!(said.contains("été notes 1.txt"), "{said}");
 
     // 2. A large file downloads whole, to Downloads, and is revealed there.
     w.menu("big_é.bin", "Download…");
@@ -335,6 +340,33 @@ fn over_ssh_desktop_opens_downloads_and_uploads_files() {
         "a cancelled upload leaves nothing"
     );
     assert!(w.term.view.as_ref().unwrap().upload_progress().is_none());
+
+    // 7. A folder chosen through a link that leaves the workspace takes nothing: the upload is
+    // refused with why, and nothing is written where the link leads.
+    w.until("drew the linked folder", |t| t.contains("linkdir"));
+    let at = w.at("linkdir", "linkdir", 1);
+    w.click(at, PointerButton::Primary, Modifiers::NONE);
+    let linked = local.join("linked é.bin");
+    std::fs::write(&linked, vec![7u8; 1000]).unwrap();
+    w.term.view.as_mut().unwrap().upload(vec![linked]);
+    let said = w.until_warning("refused the linked folder", |s| {
+        s.contains("Couldn't upload")
+    });
+    assert!(said.contains("inside this workspace"), "{said}");
+    for _ in 0..50 {
+        w.frame(Vec::new());
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        far.run("ls -A ~/beyond | wc -l | tr -d ' '"),
+        "0",
+        "nothing went where the link leads"
+    );
+    assert_eq!(
+        far.run("find ~ -name 'linked*' | wc -l | tr -d ' '"),
+        "0",
+        "and nothing landed anywhere else"
+    );
 
     far.run("pkill -x cellix; true");
 }
