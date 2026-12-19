@@ -2311,7 +2311,12 @@ and a row further down only on the terminal's line, where a button all but fills
 room a dialog ends with its buttons' row, and its parts are raised in their rows, by paint,
 so there's as much air over its title as under its buttons, about what its sides have (30 to
 33 px beside 34), and 24 px between its last line or control and its buttons
-(`measures::dialog_lifts`, `DIALOG_GAP`); a press lands where they're painted. With a row
+(`measures::dialog_lifts`, `DIALOG_GAP`); a press lands where they're painted. A press
+answers with the button drawn under it and nothing else: where a row can't hold all its
+buttons, the leftmost that aren't the safe answer (Cancel, or Don't allow where a site asks)
+go until it can, so none ever overlap, keys pick only among the buttons shown, and Enter on a
+pick left out answers with the safe one. With no safe answer, a row too narrow shows no button
+(Codex's batch 8 review, 2). With a row
 empty over the title and one under the buttons it had 65 px over and 54 under, and its buttons
 17 px under its words. A card in the window's corner, the
 logout notice or the offer to install a language's server, and the cards over the side pane

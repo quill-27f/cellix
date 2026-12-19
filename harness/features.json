@@ -14760,5 +14760,12 @@
     "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
     "test": "a_line_too_long_for_a_batch_is_refused_and_said",
     "passes": true
+  },
+  {
+    "id": "frame-dialog-narrow-press-is-drawn",
+    "milestone": 17,
+    "title": "In a window too narrow for all of a question's buttons, the dialog shows the safe answer, as Cancel, and leaves others out rather than overlap them: a press on what's drawn answers with that button, and a key for a button left out, as n for Don't Save, answers nothing, so the edit is kept",
+    "test": "a_narrow_dialog_answers_only_with_the_buttons_drawn",
+    "passes": true
   }
 ]

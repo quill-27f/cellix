@@ -1300,6 +1300,28 @@ struct Confirm {
     selected: usize,
 }
 
+impl Confirm {
+    /// Its safe answer's index (`Choice::is_safe`), where it has one.
+    fn safe(&self) -> Option<usize> {
+        self.buttons.iter().position(|(_, choice)| choice.is_safe())
+    }
+}
+
+impl Choice {
+    /// Whether it loses nothing and allows nothing, as Cancel does, and Don't allow where a
+    /// site asks: the button a dialog too narrow for all of them keeps.
+    fn is_safe(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(
+            self,
+            Choice::Browser(browser_actions::terminal::Decision::Deny)
+        ) {
+            return true;
+        }
+        matches!(self, Choice::Cancel)
+    }
+}
+
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
 /// What Paste from Clipboard says over SSH where the terminal doesn't hand its clipboard over.
@@ -9921,20 +9943,28 @@ impl App {
     }
 
     fn confirm_key(&mut self, mut confirm: Confirm, key: KeyEvent) {
-        let count = confirm.buttons.len();
+        // Keys answer only with the buttons drawn: in a window too narrow for all of them,
+        // the ones left out can't be picked, by an arrow, a letter or Enter.
+        let shown: Vec<usize> = (self.confirm_buttons(&confirm).into_iter())
+            .map(|(i, ..)| i)
+            .collect();
+        let at = |i: usize| shown.iter().position(|s| *s == i);
+        let count = shown.len();
         let picked = match key.key {
             Key::Esc => {
                 self.raised = None;
                 self.choose(Choice::Cancel);
                 return;
             }
-            Key::Enter => Some(confirm.selected),
-            Key::Right | Key::Down | Key::Tab => {
-                confirm.selected = (confirm.selected + 1) % count;
+            Key::Enter => Self::confirm_pick(&confirm, &shown),
+            Key::Right | Key::Down | Key::Tab if count > 0 => {
+                let next = at(confirm.selected).map_or(0, |a| (a + 1) % count);
+                confirm.selected = shown[next];
                 None
             }
-            Key::Left | Key::Up | Key::BackTab => {
-                confirm.selected = (confirm.selected + count - 1) % count;
+            Key::Left | Key::Up | Key::BackTab if count > 0 => {
+                let next = at(confirm.selected).map_or(count - 1, |a| (a + count - 1) % count);
+                confirm.selected = shown[next];
                 None
             }
             Key::Char('y' | 'Y') => Some(0),
@@ -9942,11 +9972,11 @@ impl App {
             Key::Char(c) => {
                 let letter = c.to_ascii_lowercase();
                 let starts = |label: &str| label.to_lowercase().starts_with(letter);
-                confirm.buttons.iter().position(|(label, _)| starts(label))
+                (shown.iter().copied()).find(|i| starts(confirm.buttons[*i].0))
             }
             _ => None,
         };
-        let picked = picked.filter(|i| *i < count && self.may_answer_here());
+        let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
@@ -10040,27 +10070,62 @@ impl App {
         self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
-    /// Each button as (cells, x, y), laid out from the right edge.
-    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(String, u16, u16)> {
+    /// Each button shown, as (index, cells, x, y), laid out from the right edge inside the
+    /// dialog's two columns of air: the last two on a row under the others where the dialog
+    /// has one. Where a row can't hold all of its buttons, the leftmost that aren't the safe
+    /// one (`Confirm::safe`) go until it can, and with no safe one the row shows none, so no
+    /// two ever overlap and what's pressed is what's drawn (Codex's batch 8 review, 2).
+    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(usize, String, u16, u16)> {
         let area = self.confirm_area(confirm);
-        let mut x = area.right().saturating_sub(2);
-        let mut placed = Vec::new();
         let y = area.y + self.confirm_button_row(confirm);
-        let mut extra = Self::project_choice_row(confirm);
-        for (label, _) in confirm.buttons.iter().rev() {
-            // The same room in each, which only a measured width gives proportional text.
-            let cells = measures::button_cells(label, &*self.view.measure);
-            x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x, y + extra));
-            if extra > 0 && placed.len() == 2 {
-                x = area.right().saturating_sub(2);
-                extra = 0;
-            } else {
+        let under = Self::project_choice_row(confirm);
+        let room = usize::from(area.w.saturating_sub(4));
+        let safe = confirm.safe();
+        // The same room in each, which only a measured width gives proportional text.
+        let cells: Vec<String> = (confirm.buttons.iter())
+            .map(|(label, _)| measures::button_cells(label, &*self.view.measure))
+            .collect();
+        let n = cells.len();
+        let split = if under > 0 { n.saturating_sub(2) } else { n };
+        let width = |shown: &[usize]| -> usize {
+            let words: usize = shown.iter().map(|i| cells[*i].chars().count()).sum();
+            words + shown.len().saturating_sub(1) * usize::from(BUTTON_GAP)
+        };
+        let mut placed = Vec::new();
+        for (row, extra) in [(0..split, 0), (split..n, under)] {
+            let mut shown: Vec<usize> = row.collect();
+            if safe.is_none() && width(&shown) > room {
+                shown.clear();
+            }
+            while width(&shown) > room && shown.len() > 1 {
+                match shown.iter().position(|i| Some(*i) != safe) {
+                    Some(at) => {
+                        shown.remove(at);
+                    }
+                    None => break,
+                }
+            }
+            // The safe one alone, though it's wider than the row, has nothing to overlap.
+            if width(&shown) > room && shown.iter().any(|i| Some(*i) != safe) {
+                shown.clear();
+            }
+            let mut x = area.right().saturating_sub(2);
+            for i in shown.into_iter().rev() {
+                x = x.saturating_sub(cells[i].chars().count() as u16);
+                placed.push((i, cells[i].clone(), x, y + extra));
                 x = x.saturating_sub(BUTTON_GAP);
             }
         }
-        placed.reverse();
+        placed.sort_by_key(|(i, ..)| *i);
         placed
+    }
+
+    /// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
+    /// the safe one, else none.
+    fn confirm_pick(confirm: &Confirm, shown: &[usize]) -> Option<usize> {
+        Some(confirm.selected)
+            .filter(|i| shown.contains(i))
+            .or(confirm.safe().filter(|i| shown.contains(i)))
     }
 
     fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
@@ -10103,9 +10168,12 @@ impl App {
         }
         grid.lift_since(words, lift);
         let buttons = grid.painted_so_far();
-        for (i, (cells, x, y)) in self.confirm_buttons(confirm).iter().enumerate() {
-            let y = *y;
-            let on = i == confirm.selected;
+        let placed = self.confirm_buttons(confirm);
+        let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
+        let pick = Self::confirm_pick(confirm, &shown);
+        for (i, cells, x, y) in &placed {
+            let (i, y) = (*i, *y);
+            let on = Some(i) == pick;
             let width = cells.chars().count() as u16;
             let hovered = self.over_raised_button((*x, y), width, raise);
             // A quiet button stands a step further off what's behind it when pointed at, as
@@ -22244,9 +22312,9 @@ impl App {
         let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
         let (x, fine) = mouse.at();
         let at = (x, fine + raise);
-        let on = spots
-            .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
+        let on = (spots.iter())
+            .find(|(_, c, x, y)| on_large_button((*x, *y), width(c), at))
+            .map(|(i, ..)| *i)
             .filter(|_| self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = on
@@ -33778,6 +33846,46 @@ mod tests {
         let (x, y) = find(&screen(&app), "[Don't Save]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         assert!(!screen(&app).text().contains("xfirst line"));
+    }
+
+    /// At 20 columns a dialog has no room for Save, Don't Save and Cancel side by side: it
+    /// shows Cancel alone, and a press on the C drawn there, or a key for a button not drawn,
+    /// never throws the edits away. The hit boxes were laid out for all three, so a press on
+    /// Cancel's C landed on Don't Save (Codex's batch 8 review, 2).
+    #[test]
+    fn a_narrow_dialog_answers_only_with_the_buttons_drawn() {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(20, 30));
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        let grid = screen(&app);
+        let (x, y) = find(&grid, "[C");
+        let row = grid.row_text(y);
+        assert!(row.contains("[Cancel]"), "Cancel drawn whole: {row:?}");
+        assert!(
+            !row.contains("Save"),
+            "no other button squeezed in: {row:?}"
+        );
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(!app.overlay_is_open(), "the press answered");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "nothing saved");
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "Cancel kept the tab and its edit");
+        typed(&mut app, "n");
+        assert!(app.overlay_is_open(), "n names no button drawn");
+        typed(&mut app, "s");
+        assert!(app.overlay_is_open(), "nor does s");
+        key(&mut app, Key::Right);
+        enter(&mut app);
+        assert!(
+            !app.overlay_is_open(),
+            "Enter answers with Cancel, the one drawn"
+        );
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "and never saved");
     }
 
     #[test]
