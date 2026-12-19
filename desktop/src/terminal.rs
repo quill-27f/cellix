@@ -135,6 +135,11 @@ impl Pty {
         ] {
             cmd.env_remove(name);
         }
+        // As over the wire (wire_link.rs): a host a test leaves running says which test.
+        #[cfg(test)]
+        if let Some(name) = std::thread::current().name() {
+            cmd.env("CELLIX_TEST_NAME", name);
+        }
         cmd.env("CELLIX_DESKTOP_PIXELS", if pixels { "1" } else { "0" });
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
@@ -3232,6 +3237,16 @@ fn a_clipboard_notice_says_who_asked_and_what() {
     assert!(long.contains(&format!("{}…”", "x".repeat(40))), "{long}");
     assert!(offered_message(false, "two\nlines").contains("“two…”"));
     assert!(!offered_message(false, "a\x1b[31mb").contains('\x1b'));
+}
+
+/// A Local workspace a test opens keeps its sessions in a cache of the test's own, and a host
+/// it starts is named for the test and ends with it (`start_tests` has the body).
+#[test]
+#[cfg(unix)]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn a_test_workspace_keeps_a_cache_of_its_own_and_its_host_ends_with_the_test() {
+    #[cfg(feature = "cli-smoke")]
+    start_tests::a_test_workspace_keeps_its_own_cache();
 }
 
 #[test]

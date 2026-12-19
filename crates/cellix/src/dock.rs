@@ -2541,6 +2541,15 @@ impl Session {
         }
     }
 
+    /// The row of its screen the match Find is on stands in, counted from the top; above or
+    /// below the screen, a row before 0 or past its last.
+    pub fn found_row(&self) -> Option<i32> {
+        let &(line, ..) = self.found_at.and_then(|at| self.found.get(at))?;
+        let grid = self.term.grid();
+        let top = grid.history_size() as i32 - grid.display_offset() as i32;
+        Some(line as i32 - top)
+    }
+
     /// Lets go of what Find marked.
     pub fn clear_found(&mut self) {
         self.found.clear();

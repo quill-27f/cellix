@@ -3,12 +3,9 @@
 set -euo pipefail
 if [[ ${1:-} != --check ]]; then
     mkdir -p /out
-    apt-get update -qq </dev/null
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        git tmux python3 libgl1-mesa-dev libxkbcommon-dev libwayland-dev \
-        libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev pkg-config \
-        </dev/null >/dev/null
-    rustup component add clippy rustfmt </dev/null
+    # The check's image has these already (harness/linux/image.sh); a plain rust image gets
+    # them here.
+    [[ -e /etc/cellix-check-image ]] || bash /image.sh
     useradd -m dev
     # Mount points start out owned by root. Never recursively chown a cache.
     mkdir /home/dev/src

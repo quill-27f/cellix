@@ -213,6 +213,87 @@ fn the_agents_lists_times_stand_in_one_column() {
     );
 }
 
+/// Where no row shows a state, there's no column of states for the times to stand clear of:
+/// they end at the row's end, as the commands under START do. With every agent idle the times
+/// stood 130 px short of it, keeping the room of a chip nothing drew (#126, 14-agents).
+#[test]
+fn with_no_state_shown_the_times_end_at_the_rows_end() {
+    use cellix_render::{FontMeasure, Measure, Paint};
+    let (_dir, mut app) = project();
+    // A command to compare with whatever is installed: Linux CI has no agent CLI at all.
+    app.agents.pretend_installed(&["claude"]);
+    for session in ["a", "b"] {
+        app.tab_for("Claude Code", session);
+        app.serve(Request::Agent(AgentEvent {
+            session: session.into(),
+            agent: "Claude Code".into(),
+            state: AgentState::Idle,
+            detail: "Ready".into(),
+            folder: "/w".into(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: None,
+        }));
+    }
+    app.run(cellix_input::Command::ListAgents);
+    // On cells: "<1m" ends in the column "claude" does.
+    let grid = screen(&app);
+    let end_of = |word: &str| {
+        (0..grid.height()).find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find(word)?;
+            row[at + word.len()..]
+                .trim()
+                .is_empty()
+                .then(|| row[..at].chars().count() + word.chars().count())
+        })
+    };
+    let time = end_of("<1m").unwrap_or_else(|| panic!("no time\n{}", grid.text()));
+    let command = end_of("claude").unwrap_or_else(|| panic!("no command\n{}", grid.text()));
+    assert_eq!(time, command, "\n{}", grid.text());
+    // With pictures: where their ink ends, to a pixel.
+    let measure = FontMeasure::new(17, 37);
+    app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 37)));
+    let grid = screen(&app);
+    let ends: Vec<(String, f32)> = (grid.paint.iter())
+        .filter_map(|p| match p {
+            Paint::Text {
+                x,
+                text,
+                font,
+                align_right,
+                ..
+            } if text == "<1m" || text == "claude" => {
+                let x = *x as f32 / cellix_render::UNIT as f32;
+                // A right-aligned text's x is where it ends.
+                let wide = if *align_right {
+                    0.0
+                } else {
+                    measure.width(text, *font)
+                };
+                Some((text.clone(), x + wide))
+            }
+            _ => None,
+        })
+        .collect();
+    let time = ends
+        .iter()
+        .find(|(t, _)| t == "<1m")
+        .expect("a painted time")
+        .1;
+    let command = ends
+        .iter()
+        .find(|(t, _)| t == "claude")
+        .expect("a painted command")
+        .1;
+    assert!(
+        (time - command).abs() * 17.0 < 1.0,
+        "the time ends at {time:.2} columns, the command at {command:.2}"
+    );
+}
+
 #[test]
 fn how_long_ago_is_said_in_a_few_letters() {
     use crate::agents::ago;

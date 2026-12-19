@@ -124,6 +124,42 @@ fn golden_bytes() -> Vec<u8> {
         ..ViewFacts::default()
     });
     cellix_wire::write(&mut out, &view, false).unwrap();
+    use cellix_wire::browser::{
+        Action, Task, Verb,
+        computer::{Capture, Emulation, Input as Computer},
+    };
+    for (id, input) in [
+        (
+            1,
+            Computer::Emulate {
+                emulation: Emulation::Viewport {
+                    width: 390,
+                    height: 844,
+                    dpr: 300,
+                    mobile: true,
+                    touch: true,
+                },
+            },
+        ),
+        (
+            2,
+            Computer::Capture {
+                capture: Capture::Element {
+                    selector: "main".into(),
+                },
+            },
+        ),
+    ] {
+        let task = ServerMsg::BrowserAction(Task {
+            id,
+            driver: "golden".into(),
+            action: Action {
+                tab: None,
+                verb: Verb::Computer { input },
+            },
+        });
+        cellix_wire::write(&mut out, &task, false).unwrap();
+    }
     let mut sender = Sender::new();
     let mut sent = Sent::with_budget(1 << 20, false);
     let setting = ServerMsg::Display(cellix_wire::DisplayChange {

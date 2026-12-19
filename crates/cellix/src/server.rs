@@ -516,6 +516,7 @@ impl Core {
             app.view.files_remote = hello.display.link == cellix_wire::Link::Remote;
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
+            app.view.browser_checks = app.view.native_browser && hello.minor >= 22;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;
@@ -1385,12 +1386,8 @@ impl Core {
 /// A summary as a peer of `minor` reads it: before 1.21 an agent's question is sent as a
 /// request for leave, which such a peer raises as needing you (#127).
 fn for_peer(summary: &mut Summary, minor: u16) {
-    if minor < 21 {
-        for item in &mut summary.inbox {
-            if item.kind == cellix_wire::InboxKind::Question {
-                item.kind = cellix_wire::InboxKind::Permission;
-            }
-        }
+    for item in &mut summary.inbox {
+        item.kind = item.kind.for_minor(minor);
     }
 }
 

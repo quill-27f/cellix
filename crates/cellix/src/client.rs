@@ -2163,6 +2163,9 @@ impl Remote {
     }
 
     fn chrome_at(&self, at: Instant) -> wire::Chrome {
+        // Each kind as this server reads it; until its Welcome says how new it is, as every
+        // server does, and again once that's known (`send_chrome` sends what changed).
+        let minor = self.welcome.as_ref().map_or(0, |welcome| welcome.minor);
         let room = self.chrome.room.get();
         let bar = if room == (0, 0) {
             wire::BarPlace::None
@@ -2177,7 +2180,7 @@ impl Remote {
             above: self.chrome.above.get().map(tab_out),
             workspaces: u16::try_from(self.chrome.workspaces).unwrap_or(u16::MAX),
             inbox_shared: (self.chrome.inbox_shared.iter().flatten())
-                .map(|row| listed_out(row, at))
+                .map(|row| listed_out(row, at, minor))
                 .collect(),
             agents_column: None,
             front: self.chrome.front,
@@ -2722,10 +2725,10 @@ fn waiting_in(item: &wire::InboxItem, now: Instant) -> Option<Waiting> {
     })
 }
 
-fn listed_out(row: &Listed, at: Instant) -> wire::InboxItem {
+fn listed_out(row: &Listed, at: Instant, minor: u16) -> wire::InboxItem {
     let item = &row.item;
     wire::InboxItem {
-        kind: kind_out(item.kind),
+        kind: kind_out(item.kind).for_minor(minor),
         key: item.key.clone(),
         title: item.title.clone(),
         detail: item.detail.clone(),
@@ -3286,6 +3289,68 @@ mod tests {
         assert!(
             matches!(server.try_recv(), Some(ClientMsg::Chrome(c)) if c.inbox_shared.is_empty())
         );
+    }
+
+    /// A question in the window's shared inbox reaches each folder's server in a kind that
+    /// server reads: a request for leave below 1.21, which knows no question and would drop
+    /// it as unknown, and a question from 1.21. Before the server's Welcome says which, it's
+    /// sent as the request for leave every server knows, then again as a question once a
+    /// server new enough says so (Codex's batch 6 review, 3).
+    #[test]
+    fn a_shared_question_reaches_each_server_in_a_kind_it_reads() {
+        for minor in [16, 20, 21, wire::MINOR] {
+            let (dir, mut server, mut window) = terminal_link();
+            let row = Listed {
+                item: Waiting {
+                    kind: crate::inbox::Kind::Question,
+                    key: "ask".into(),
+                    title: "Codex asks: which table first?".into(),
+                    detail: String::new(),
+                    target: crate::inbox::Target::Tests,
+                    since: Instant::now(),
+                },
+                place: "app".into(),
+                root: dir.path().to_owned(),
+                here: false,
+                answerable: false,
+            };
+            window.set_inbox_shared(Some(vec![row]));
+            window.poll();
+            let Some(ClientMsg::Chrome(early)) = server.try_recv() else {
+                panic!("no inbox before the Welcome")
+            };
+            assert_eq!(
+                early.inbox_shared[0].kind,
+                wire::InboxKind::Permission,
+                "before the Welcome, as every server reads it"
+            );
+            server
+                .send(&ServerMsg::Welcome(wire::Welcome {
+                    major: wire::MAJOR,
+                    minor,
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    runtime: "a".repeat(32),
+                    view: 1,
+                    folder: dir.path().display().to_string(),
+                }))
+                .unwrap();
+            window.poll();
+            window.poll();
+            let kinds: Vec<_> = std::iter::from_fn(|| server.try_recv())
+                .filter_map(|msg| match msg {
+                    ClientMsg::Chrome(chrome) => Some(chrome.inbox_shared[0].kind),
+                    _ => None,
+                })
+                .collect();
+            if minor < 21 {
+                assert!(
+                    kinds.is_empty(),
+                    "at 1.{minor} it was right already: {kinds:?}"
+                );
+            } else {
+                assert_eq!(kinds, [wire::InboxKind::Question], "at 1.{minor}");
+            }
+        }
     }
 
     #[test]

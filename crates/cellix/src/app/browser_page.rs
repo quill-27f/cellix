@@ -93,6 +93,7 @@ impl App {
 mod tests {
     use super::*;
     use cellix_agent::Request;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn taking_over_the_browser_stops_another_request_in_that_view() {
@@ -145,5 +146,49 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(std::fs::read(file).unwrap(), png.into_inner());
+    }
+
+    #[test]
+    fn a_desktop_without_the_page_checks_is_told_so_at_once() {
+        use cellix_wire::browser::{
+            Action, Verb,
+            computer::{Capture, Emulation, Input},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (100, 30));
+        app.view.native_browser = true;
+        app.view.browser_actions = true;
+        app.view.browser_computer = true;
+        let ask = |app: &mut App, input| {
+            let (reply, got) = std::sync::mpsc::channel();
+            let json = serde_json::to_string(&Action {
+                tab: None,
+                verb: Verb::Computer { input },
+            })
+            .unwrap();
+            app.browser_action(&json, Instant::now() + Duration::from_secs(60), reply);
+            got.try_recv().ok()
+        };
+        let emulate = || Input::Emulate {
+            emulation: Emulation::Reset,
+        };
+        let refused = ask(&mut app, emulate()).expect("answered without waiting");
+        assert!(refused.contains("Update Desktop"), "{refused}");
+        let capture = Input::Capture {
+            capture: Capture::Full,
+        };
+        assert!(ask(&mut app, capture).unwrap().contains("Update Desktop"));
+        assert!(app.take_outgoing(0).browser_action.is_none());
+        // The inputs an older Desktop knows still go through.
+        assert!(ask(&mut app, Input::Back).is_none());
+        assert!(app.take_outgoing(0).browser_action.is_some());
+        // And a current one gets the new ones.
+        let mut app = App::new(dir.path().to_owned(), (100, 30));
+        app.view.native_browser = true;
+        app.view.browser_actions = true;
+        app.view.browser_computer = true;
+        app.view.browser_checks = true;
+        assert!(ask(&mut app, emulate()).is_none());
+        assert!(app.take_outgoing(0).browser_action.is_some());
     }
 }

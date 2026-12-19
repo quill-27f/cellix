@@ -103,7 +103,13 @@ impl Origins {
 
 /// Lines `range` of a buffer as chunks, each at most `CHUNK_MOST` unless a single line is
 /// longer, while `budget` lasts: what it spends of it, and the lines left for a later batch.
-fn chunks(buffer: &Buffer, range: Lines, budget: &mut usize) -> (Vec<Chunk>, Option<Lines>) {
+/// A line longer than any batch carries isn't sent: it goes in `refused`, with its length.
+fn chunks(
+    buffer: &Buffer,
+    range: Lines,
+    budget: &mut usize,
+    refused: &mut Vec<(u32, usize)>,
+) -> (Vec<Chunk>, Option<Lines>) {
     let rope = buffer.rope();
     let total = rope.len_lines() as u32;
     let mut out = Vec::new();
@@ -111,6 +117,12 @@ fn chunks(buffer: &Buffer, range: Lines, budget: &mut usize) -> (Vec<Chunk>, Opt
     let end = range.end.min(total);
     while first < end && *budget > 0 {
         let start = rope.line_to_byte(first as usize);
+        let long = rope.line_to_byte(first as usize + 1) - start;
+        if long > BATCH_TEXT_MOST {
+            refused.push((first, long));
+            first += 1;
+            continue;
+        }
         let most = CHUNK_MOST.min(*budget);
         let mut last = end;
         while last > first + 1 && rope.line_to_byte(last as usize) - start > most {
@@ -129,6 +141,32 @@ fn chunks(buffer: &Buffer, range: Lines, budget: &mut usize) -> (Vec<Chunk>, Opt
     }
     let left = (first < end).then(|| Lines::new(first, end));
     (out, left)
+}
+
+/// Says each line refused as too long to send, as a reply not of an action (serial 0): the
+/// window shows it and stops waiting for that line.
+fn refuse(
+    replies: &mut Vec<Reply>,
+    shell: Option<&Shell>,
+    id: ObjectId,
+    buffer: &Buffer,
+    refused: Vec<(u32, usize)>,
+) {
+    let label = (shell.into_iter().flat_map(|s| s.tabs.iter()))
+        .find(|t| t.id == id)
+        .map_or("the file", |t| t.label.as_str());
+    for (line, long) in refused {
+        let mib = long.div_ceil(1 << 20);
+        replies.push(Reply {
+            serial: 0,
+            outcome: Outcome::Rejected,
+            revision: buffer.revision(),
+            correction: Some(format!(
+                "Line {} of {label} is too long to show here ({mib} MiB)",
+                line + 1
+            )),
+        });
+    }
 }
 
 fn head(buffer: &Buffer) -> Head {
@@ -207,11 +245,13 @@ impl Link {
             watched.need.clear();
             // What doesn't fit goes in the batches after, as asked for.
             let mut sent = Vec::new();
+            let mut refused = Vec::new();
             for range in &watched.interest {
-                let (some, left) = chunks(buffer, *range, &mut budget);
+                let (some, left) = chunks(buffer, *range, &mut budget, &mut refused);
                 sent.extend(some);
                 watched.need.extend(left);
             }
+            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
             objects.push(Object::Document {
                 id: *id,
                 head: head(buffer),
@@ -377,8 +417,9 @@ impl Link {
             watched.revision = Some(now);
             // Lines asked for, within the batch's budget; the rest wait for the next.
             let mut left = Vec::new();
+            let mut refused = Vec::new();
             for range in watched.need.drain(..) {
-                let (sent, rest) = chunks(buffer, range, &mut budget);
+                let (sent, rest) = chunks(buffer, range, &mut budget, &mut refused);
                 for chunk in sent {
                     changes.push(Change::Chunk {
                         id: *id,
@@ -390,6 +431,7 @@ impl Link {
                 left.extend(rest);
             }
             watched.need = left;
+            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
         }
         for id in gone {
             self.watched.remove(&id);

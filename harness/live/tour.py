@@ -98,6 +98,7 @@ EXPECT = {
     "108-terminal-ask": "FAILED",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
+    "108-terminal-find-first": "1 of 3",
     "109-problem-ask": "Undefined control sequence",
     "11-replace": "entry",
     "12-search": "SEARCH",
@@ -5422,6 +5423,11 @@ with scene_home.tour_root(binary) as made:
     found = [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0], ["keys", CTRL("f")],
              ["wait", 0.4], ["keys", "queue"], ["wait", 0.5]]
     shoot("108-terminal-find", found, CODE_FILE, size="150x44", env=in_shell(caches[2]))
+    # On to the first, which is on the row the bar stands over at the top of the terminal's
+    # text: the terminal is drawn lower while Find is on it (#126).
+    with tempfile.TemporaryDirectory(prefix="cx") as first:
+        shoot("108-terminal-find-first", [*found, ["keys", "\r"], ["wait", 0.5]], CODE_FILE,
+              size="150x44", env=in_shell(first))
     # A script in a terminal says it's waiting for the person through OSC 7501, as any program
     # can: the Agents list and Notifications say so as they would an agent's.
     caches += [tempfile.mkdtemp(prefix="cx") for _ in range(2)]
@@ -5457,9 +5463,11 @@ with scene_home.tour_root(binary) as made:
     forwards = "CELLIX_TEST_FORWARDS"
     for width, kind in (("170x44", "wide"), ("100x34", "narrow"), ("84x34", "narrowest")):
         for variant, look, pointer in (("", {}, False), ("-hover", {}, True),
-                                       ("-light", {"background": "eff1f5"}, True)):
+                                       ("-light", {"background": "eff1f5"}, False)):
             caches += [tempfile.mkdtemp(prefix="cx")]
-            port = 5170 + len(caches)
+            # The same port in every scene, so pictures compare run to run; each scene ends
+            # the server it started, so the next finds the port free.
+            port = 5173
             serve = f"python3 -m http.server {port} --bind 127.0.0.1 >/dev/null 2>&1 &\r"
             listed = [["keys", CTRL("j")], ["wait", 1.5], ["keys", serve], ["wait", 1.0],
                       *command("Show Ports"), ["until", str(port)]]
@@ -5469,7 +5477,14 @@ with scene_home.tour_root(binary) as made:
             env = {**in_shell(caches[-1]), forwards: f"{port}:51173,8080:51080"}
             shoot(f"175-ports-{kind}{variant}", listed, CODE_FILE, size=width, env=env,
                   expect=str(port), **look)
-    for cache in caches[-9:]:
+            subprocess.run(["pkill", "-9", "-f", f"http.server {port} --bind 127.0.0.1"])
+    # Nothing listens and nothing is forwarded: the list says what to do next.
+    for variant, look, width in (("", {}, "170x44"), ("-light", {"background": "eff1f5"}, "100x34")):
+        caches += [tempfile.mkdtemp(prefix="cx")]
+        empty = [["wait", 1.0], *command("Show Ports"), ["until", "No ports yet"], ["wait", 0.6]]
+        shoot(f"175-ports-empty{variant}", empty, CODE_FILE, size=width,
+              env=in_shell(caches[-1]), expect="No ports yet", **look)
+    for cache in caches[-11:]:
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
     # A paper that doesn't build: its problem in the list, the pointer on it.
