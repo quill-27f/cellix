@@ -234,4 +234,33 @@ fn a_state_window_types_pastes_presses_and_sizes_a_program() {
         "{:?}",
         client.state.window.said
     );
+
+    // A frame window that acts takes the sizing back: its pane's size, not the state
+    // window's.
+    let (server, mut frames) = cellix_wire::Pipe::pair();
+    frames
+        .send(&hello(cellix_wire::MINOR, 0, (120, 40)))
+        .unwrap();
+    core.connect(server).unwrap();
+    for _ in 0..6 {
+        core.step(Instant::now());
+        while frames.try_recv().is_some() {}
+    }
+    assert_eq!(session(&core, id).size(), (50, 10), "not before it acts");
+    frames
+        .send(&ClientMsg::Input(cellix_wire::Input::Key {
+            key: Key::Esc,
+            mods: Mods::default(),
+            repeat: false,
+        }))
+        .unwrap();
+    for _ in 0..6 {
+        core.step(Instant::now());
+        while frames.try_recv().is_some() {}
+    }
+    assert_ne!(
+        session(&core, id).size(),
+        (50, 10),
+        "the frame window's again"
+    );
 }
