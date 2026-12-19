@@ -1061,6 +1061,9 @@ pub struct Remote {
     /// The window drawn from the workspace's data, once the server started the state route
     /// (#115). Until then, and without it, the window shows the server's frames.
     state: RefCell<Option<state::Client>>,
+    /// Where the state window stood on the connection before, for this one's state window to
+    /// stand there once its server starts the route.
+    kept: Option<state::Kept>,
     /// The state route spoke something this window can't read: it connects again on frames.
     frames_only: bool,
     /// What came for the terminal.
@@ -1198,6 +1201,7 @@ impl Remote {
             },
             settings,
             state: RefCell::new(None),
+            kept: None,
             frames_only: false,
             clipboard: None,
             terminal: Vec::new(),
@@ -1378,10 +1382,9 @@ impl Remote {
             return Some(msg);
         }
         let size = self.size();
-        let state = self
-            .state
-            .get_mut()
-            .get_or_insert_with(|| state::Client::new(size));
+        let kept = &mut self.kept;
+        let state = (self.state.get_mut())
+            .get_or_insert_with(|| state::Client::resuming(size, kept.take()));
         let snapshot = matches!(msg, ServerMsg::Snapshot(_));
         let problems = state.problems.len();
         let out = state.take(msg);
@@ -1416,11 +1419,12 @@ impl Remote {
             ClientMsg::Paste(wire::Paste::Text(text)) => wire::Input::Text(text),
             other => return Some(other),
         };
+        let measure = self.measure.clone();
         let out = self
             .state
             .get_mut()
             .as_mut()
-            .map(|state| state.input(&input))
+            .map(|state| state.input(&input, measure.as_ref()))
             .unwrap_or_default();
         self.state_out(out);
         self.changed = true;
@@ -1572,9 +1576,11 @@ impl Remote {
     fn draw(&self, grid: &mut Grid) {
         match self.state.borrow_mut().as_mut() {
             Some(state) if state.started() => {
+                // The person's own appearance and fonts, never the server's.
+                state.window.theme = self.theme;
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
-                state.draw(&mut drawn);
+                state.draw(&mut drawn, self.measure.as_ref());
                 fit(&drawn, grid, self.theme.activity);
             }
             _ => self.draw_frame(grid),
@@ -1801,6 +1807,13 @@ impl Remote {
                 fresh.terminal_clipboard = self.terminal_clipboard;
                 fresh.restarted = self.restarted;
                 fresh.pending_files = std::mem::take(&mut self.pending_files);
+                // Only where the state window stood goes on, for the new server's start of the
+                // route to find: a server that doesn't start it draws frames, and none of the
+                // old replica is drawn or sent. One that fell back to frames stays on them.
+                fresh.kept = (self.state.get_mut().as_ref())
+                    .and_then(state::Client::kept)
+                    .or_else(|| self.kept.take());
+                fresh.frames_only = self.frames_only;
                 *self = fresh;
                 if self.welcome.is_some() {
                     self.notice = Some(Notice::Connecting);
@@ -2653,6 +2666,7 @@ fn kind_in(kind: wire::InboxKind) -> Option<crate::inbox::Kind> {
         wire::InboxKind::Context => Kind::Context,
         wire::InboxKind::Compass => Kind::Compass,
         wire::InboxKind::Clash => Kind::Clash,
+        wire::InboxKind::Question => Kind::Question,
         wire::InboxKind::Unknown => return None,
     })
 }
@@ -2668,6 +2682,7 @@ fn kind_out(kind: crate::inbox::Kind) -> wire::InboxKind {
         Kind::Context => wire::InboxKind::Context,
         Kind::Compass => wire::InboxKind::Compass,
         Kind::Clash => wire::InboxKind::Clash,
+        Kind::Question => wire::InboxKind::Question,
     }
 }
 
@@ -2814,6 +2829,110 @@ mod tests {
         }
         space.poll();
         until_drawn(&mut space, "row 70");
+    }
+
+    /// Typing just after the window is made shorter lands where the caret is, scrolled
+    /// down a file: the restart PTY test lost "small " typed after its resize now and then.
+    #[test]
+    fn typing_after_a_resize_lands_at_the_caret() {
+        use crate::server::state_harness::buffer_text;
+        let text: String = (1..=80).map(|n| format!("row {n}\n")).collect();
+        let (_dir, core, mut space) = state_window(&text);
+        until_drawn(&mut space, "row 5");
+        for _ in 0..40 {
+            space.handle(Event::Key(KeyEvent::plain(Key::Down)));
+        }
+        for c in "kept ".chars() {
+            space.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        space.handle(Event::Resize(70, 12));
+        for c in "small ".chars() {
+            space.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        while !buffer_text(&core.borrow(), "notes.txt").contains("kept small row 41") {
+            assert!(Instant::now() < deadline, "{}", drawn(&space));
+            space.poll();
+        }
+    }
+
+    /// A state window whose server is replaced by one that draws frames only (one with
+    /// `CELLIX_STATE=off`, or a Cellix from before #115) draws the new server's frames and
+    /// sends it the person's keys as input. It carried its whole state client across, which
+    /// went on drawing the old replica and sent the keys as actions no one took, so the
+    /// rollback to frames didn't work (batch 5's review, 10).
+    #[test]
+    #[cfg(unix)]
+    fn a_state_window_reconnected_to_a_frames_only_server_draws_its_frames() {
+        let (dir, _core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
+        let Space::Remote(remote) = &mut space else {
+            unreachable!()
+        };
+        // The new server, as `reach` hands it over: welcomed, and no state started.
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut server = wire::Stream::<ServerMsg, ClientMsg>::new(
+            theirs.try_clone().unwrap(),
+            theirs,
+            wire::StreamOptions::default(),
+        );
+        let welcome = ServerMsg::Welcome(wire::Welcome {
+            major: wire::MAJOR,
+            minor: wire::MINOR,
+            version: env!("CARGO_PKG_VERSION").into(),
+            runtime: "b".repeat(32),
+            view: 2,
+            folder: dir.path().display().to_string(),
+        });
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send(Ok(crate::server::Reached {
+            socket: ours,
+            answer: Vec::new(),
+            said: welcome,
+        }))
+        .unwrap();
+        remote.connecting = Some(receive);
+        remote.poll();
+        // Its first frame, unlike anything the old server's state showed.
+        let (cols, rows) = remote.size();
+        let mut next = Grid::new(cols, rows, remote.theme.activity);
+        next.label(0, 0, "Drawn by the new server", remote.theme.status, cols);
+        let mut sent = wire::ledger::Sent::new(remote.display.link);
+        let (frame, _) = wire::grid::Sender::new()
+            .frame(&next, None, &mut sent)
+            .unwrap();
+        wire::Conn::send(&mut server, &ServerMsg::Frame(frame)).unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            remote.poll();
+            let mut shown = Grid::new(cols, rows, Style::default());
+            remote.draw(&mut shown);
+            if shown.text().contains("Drawn by the new server") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the old state still drawn: {}",
+                crate::server::state_harness::text_of(&shown)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        remote.handle(Event::Key(KeyEvent::plain(Key::Char('X'))));
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            match server.recv_timeout(std::time::Duration::from_millis(100)) {
+                Some(ClientMsg::Input(wire::Input::Key { key, .. })) => {
+                    assert_eq!(key, wire::Key::Char('X'));
+                    break;
+                }
+                Some(ClientMsg::Act(act)) => panic!("the key went as an action: {act:?}"),
+                _ => {}
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the key never reached the server"
+            );
+        }
     }
 
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {

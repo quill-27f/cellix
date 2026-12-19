@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_desktop_drop_names_local_files_and_carries_only_bounded_files_elsewhere() {
-        // A server before 1.18 can't take a file in pieces: what's over 20 MB is refused.
+        // A server before 1.24 can't take a file in pieces: what's over 20 MB is refused.
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("two words.txt");
         std::fs::write(&path, "hello").unwrap();
@@ -442,7 +442,7 @@ mod tests {
             .set_len(pictures::MOST + 1)
             .unwrap();
         for local in [true, false] {
-            let (mut term, server) = connected_at(local, 17);
+            let (mut term, server) = connected_at(local, 23);
             let name = path.display().to_string();
             let item = FileItem {
                 name: "two words.txt".into(),
@@ -480,7 +480,7 @@ mod tests {
         }
     }
 
-    /// A file over 20 MB dropped on a server of 1.18 goes up in pieces, beginning with its name
+    /// A file over 20 MB dropped on a server of 1.24 goes up in pieces, beginning with its name
     /// and size, while the small one takes the message it always did; one over the stated limit
     /// is refused and says so.
     #[test]
@@ -498,7 +498,7 @@ mod tests {
             .unwrap()
             .set_len(cellix_wire::files::MAX_UPLOAD + 1)
             .unwrap();
-        let (mut term, server) = connected_at(false, 18);
+        let (mut term, server) = connected_at(false, 24);
         term.drop_paths(vec![small, large, huge], (1.25, 4.5));
         assert_eq!(
             read(&server),

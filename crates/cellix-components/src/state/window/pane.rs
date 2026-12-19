@@ -21,6 +21,9 @@ pub struct DocView {
     pub top: u32,
     pub caret: Place,
     pub anchor: Option<Place>,
+    /// The whole document is selected, as Select All leaves it: its bytes are 0 to its end
+    /// whether or not its last line is held.
+    pub whole: bool,
 }
 
 #[derive(Debug, Default)]
@@ -31,6 +34,10 @@ pub struct Pane {
     /// Where it was last drawn, and where its text starts.
     area: Rect,
     text_left: u16,
+    /// The file it showed before the server restarted, by path, and where it stood in it,
+    /// while the new server has no tab of that path: renamed or deleted meanwhile, which it
+    /// says in its place.
+    pub gone: Option<(String, DocView)>,
 }
 
 impl Pane {
@@ -51,6 +58,15 @@ impl Pane {
     pub fn view_mut(&mut self) -> Option<&mut DocView> {
         let id = self.doc?;
         Some(self.views.entry(id).or_default())
+    }
+
+    /// Where it stands in each document it has shown.
+    pub fn views(&self) -> impl Iterator<Item = (ObjectId, DocView)> + '_ {
+        self.views.iter().map(|(id, view)| (*id, *view))
+    }
+
+    pub fn set_view(&mut self, id: ObjectId, view: DocView) {
+        self.views.insert(id, view);
     }
 
     pub fn area(&self) -> Rect {
@@ -218,6 +234,7 @@ impl Pane {
         let anchor = view.anchor.unwrap_or(view.caret);
         view.anchor = extend.then_some(anchor);
         view.caret = (line, column);
+        view.whole = false;
         if line < view.top {
             view.top = line;
         } else if line >= view.top + rows {
@@ -232,6 +249,7 @@ impl Pane {
         if let Some(view) = self.view_mut() {
             view.anchor = Some((0, 0));
             view.caret = (last, end);
+            view.whole = true;
         }
     }
 
@@ -241,10 +259,10 @@ impl Pane {
             let anchor = view.anchor.unwrap_or(view.caret);
             view.caret = at;
             view.anchor = extend.then_some(anchor);
+            view.whole = false;
         }
     }
 
-    /// The selection's bytes in `doc`, or the caret's.
     /// The selection's ends, first first, if there is one.
     pub fn selection(&self) -> Option<(Place, Place)> {
         let view = self.view();
@@ -252,8 +270,12 @@ impl Pane {
         Some((anchor.min(view.caret), anchor.max(view.caret)))
     }
 
+    /// The selection's bytes in `doc`, or the caret's.
     pub fn range(&self, doc: &Doc) -> Option<(u64, u64)> {
         let view = self.view();
+        if view.whole {
+            return Some((0, doc.head.bytes));
+        }
         let caret = doc.byte_at(view.caret.0, view.caret.1)?;
         let anchor = match view.anchor {
             Some((line, column)) => doc.byte_at(line, column)?,
@@ -262,12 +284,25 @@ impl Pane {
         Some((caret.min(anchor), caret.max(anchor)))
     }
 
+    /// Scrolls so the caret is in view.
+    pub fn show_caret(&mut self) {
+        let rows = self.rows();
+        if let Some(view) = self.view_mut() {
+            if view.caret.0 < view.top {
+                view.top = view.caret.0;
+            } else if view.caret.0 >= view.top + rows {
+                view.top = view.caret.0 + 1 - rows;
+            }
+        }
+    }
+
     /// After an edit: the caret to `at`, the selection gone, and the caret in view.
     pub fn after_edit(&mut self, at: Place) {
         let rows = self.rows();
         if let Some(view) = self.view_mut() {
             view.caret = at;
             view.anchor = None;
+            view.whole = false;
             if at.0 >= view.top + rows {
                 view.top = at.0 + 1 - rows;
             }

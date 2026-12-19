@@ -1,7 +1,7 @@
 //! Synchronous CDP calls run on a worker. The native endpoint processes
 //! each call on AppKit's queue and invalidates it when the tab goes away.
 use super::drive::Answer;
-use cellix_components::cdp::{self, Console, Transport};
+use cellix_components::cdp::{self, Console, Emulated, Transport};
 use cellix_wire::browser::Task;
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -21,6 +21,7 @@ unsafe extern "C" {
 struct Channel {
     handle: *mut c_void,
     console: Console,
+    media: Emulated,
 }
 
 // SAFETY: the unique endpoint contains an atomic cancellation flag and
@@ -70,9 +71,17 @@ impl Transport for Channel {
     fn console(&mut self) -> &mut Console {
         &mut self.console
     }
+    fn emulated(&mut self) -> &mut Emulated {
+        &mut self.media
+    }
 }
 
-pub(super) fn command(page: *mut c_void, task: &Task, expected: &str) -> Receiver<Answer> {
+pub(super) fn command(
+    page: *mut c_void,
+    task: &Task,
+    expected: &str,
+    emulated: std::sync::Arc<std::sync::Mutex<Emulated>>,
+) -> Receiver<Answer> {
     // SAFETY: only called from the owning AppKit view's draw callback.
     let handle = unsafe { cellix_page_channel(page) };
     let (send, recv) = mpsc::channel();
@@ -84,6 +93,7 @@ pub(super) fn command(page: *mut c_void, task: &Task, expected: &str) -> Receive
     let mut channel = Channel {
         handle,
         console: Console::default(),
+        media: emulated.lock().map(|e| e.clone()).unwrap_or_default(),
     };
     let url = expected.to_owned();
     std::thread::spawn(move || {
@@ -94,7 +104,11 @@ pub(super) fn command(page: *mut c_void, task: &Task, expected: &str) -> Receive
             }
             cdp::act(&mut channel, "tab", task.action.verb, &context.document)
         };
-        let _ = send.send(Answer::new(task.id, run()));
+        let answer = run();
+        if let Ok(mut kept) = emulated.lock() {
+            *kept = channel.media.clone();
+        }
+        let _ = send.send(Answer::new(task.id, answer));
     });
     recv
 }

@@ -498,7 +498,7 @@ pub enum ClientMsg {
     Profile(crate::profile::Request),
     /// The remote ports this client forwards to its own machine over its SSH link, sent when
     /// they change and again when it connects: the Ports list shows them and offers to stop
-    /// them (1.19).
+    /// them (1.24).
     Forwards(Vec<Forward>),
     /// The client has applied the frame of this number.
     Ack {
@@ -720,7 +720,7 @@ pub enum ServerMsg {
     BrowserAction(crate::browser::Task),
     Profile(crate::profile::Reply),
     /// The person pressed Stop forwarding on this remote port: the client that forwards it
-    /// cancels the forward (1.19).
+    /// cancels the forward (1.24).
     StopForward(u16),
     /// A picture's header; its bytes follow in a frame of their own.
     Bitmap(BitmapHead),

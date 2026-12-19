@@ -573,3 +573,105 @@ fn the_notification_filter_menu_fits_its_rows_above_the_next_message() {
         "{menu:?} above row {message}"
     );
 }
+
+/// #127, the person's pick C: each notification leads with a pill of what it wants of the
+/// person, its shape and its verb, every pill one width so the titles line up, with more than
+/// 8 px of air before the shape and after the verb; on cells, the shape's character and the
+/// verb. An agent's question is a Question, not a request for leave.
+#[test]
+fn each_notification_says_what_it_wants_in_a_pill_of_one_width() {
+    use cellix_render::{FontMeasure, UNIT};
+    let (_dir, roots) = projects();
+    for cells in [true, false] {
+        let mut spaces = window(&roots);
+        if !cells {
+            spaces
+                .space_mut()
+                .set_measure(std::rc::Rc::new(FontMeasure::new(16, 50).with_type_row(36)));
+        }
+        let space = &mut spaces.list[0].space;
+        let note = |kind, key: &str, title: &str| Waiting {
+            kind,
+            key: key.to_string(),
+            title: title.to_string(),
+            detail: String::new(),
+            since: Instant::now(),
+            target: Target::Session("Claude Code".to_string()),
+        };
+        // Two agents ask from their tabs: Claude Code a question, as its AskUserQuestion is
+        // worded, Codex for leave.
+        space.tab_for("Claude Code", "s1");
+        space.serve(asking("Claude Code asks: Which table first"));
+        space.tab_for("Codex", "s2");
+        let Request::Agent(mut codex) = asking("Codex asks to Run cargo publish") else {
+            unreachable!()
+        };
+        (codex.session, codex.agent) = ("s2".to_string(), "Codex".to_string());
+        space.serve(Request::Agent(codex));
+        space
+            .inbox
+            .note(note(Kind::TestFailed, "tests", "Refunds failed"));
+        space
+            .inbox
+            .note(note(Kind::Finished, "done:c", "Turn finished"));
+        spaces.poll();
+        spaces.app_mut().run(Command::ShowInbox);
+        spaces.poll();
+        let grid = screen(&spaces);
+        let titles = [
+            ("Codex asks to Run cargo publish", "◉ APPROVE"),
+            ("Claude Code asks: Which table first", "? ANSWER"),
+            ("Refunds failed", "✗ FAILED"),
+            ("Turn finished", "✓ DONE"),
+        ];
+        let starts: Vec<u16> = titles.iter().map(|(t, _)| find(&grid, t).0).collect();
+        assert!(
+            starts.windows(2).all(|w| w[0] == w[1]),
+            "cells {cells}: the titles start in one column: {starts:?}\n{}",
+            grid.text()
+        );
+        if cells {
+            for (title, pill) in titles {
+                let (_, y) = find(&grid, title);
+                assert!(grid.row_text(y).contains(pill), "{pill:?} by {title:?}");
+            }
+            continue;
+        }
+        // The pills: one width, each with its verb painted inside it, 8 px clear of its ends.
+        let unit = UNIT as f32;
+        let mut widths = Vec::new();
+        for (title, pill) in titles {
+            let verb = pill.split(' ').nth(1).unwrap();
+            let (_, y) = find(&grid, title);
+            let row = |at: i32| (at as f32 / unit).floor() as u16 == y;
+            let chip = (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds, radius: 50, ..
+                    } if row(bounds.y) => Some(*bounds),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no pill by {title:?}"));
+            let words = (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Text { x, text, font, .. } if text == verb => Some((*x, *font)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no {verb} painted"));
+            let measure = FontMeasure::new(16, 50).with_type_row(36);
+            let verb_end =
+                words.0 as f32 / unit + cellix_render::Measure::width(&measure, verb, words.1);
+            let chip_end = (chip.x + chip.w) as f32 / unit;
+            assert!(
+                (chip_end - verb_end) * 16.0 >= 8.0,
+                "{verb}: {} px after it",
+                (chip_end - verb_end) * 16.0
+            );
+            widths.push(chip.w);
+        }
+        assert!(
+            widths.windows(2).all(|w| w[0] == w[1]),
+            "one width: {widths:?}"
+        );
+    }
+}

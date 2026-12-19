@@ -156,6 +156,8 @@ class Queue(unittest.TestCase):
     def test_low_disk_prunes_only_stale_incremental_sessions_of_its_own_worktree(self):
         crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
         stale, fresh = os.path.join(crate, "s-old"), os.path.join(crate, "s-new")
+        os.makedirs(os.path.join(self.root, "target", "debug"), exist_ok=True)
+        open(os.path.join(self.root, "target", "debug", ".cargo-lock"), "w").close()
         for d in (stale, fresh):
             os.makedirs(d)
             open(os.path.join(d, "dep-graph.bin"), "w").close()
@@ -167,6 +169,68 @@ class Queue(unittest.TestCase):
         self.assertTrue(os.path.exists(fresh))
         log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
         self.assertIn("pruned 1 stale incremental sessions", log)
+
+    def test_pruning_removes_whole_sessions_only_under_incremental_roots(self):
+        # Codex's batch 3 review, 6: names went through the shell's read, so a newline split one
+        # path into two removals, and any '*/incremental/*/s-*' under target matched.
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        split = os.path.join(crate, "s-old\nvictim")
+        os.makedirs(os.path.join(self.root, "target", "debug"), exist_ok=True)
+        open(os.path.join(self.root, "target", "debug", ".cargo-lock"), "w").close()
+        elsewhere = os.path.join(self.root, "target", "tour", "deep", "incremental", "x", "y", "s-old")
+        victim = os.path.join(self.root, "victim")
+        for d in (split, elsewhere, victim):
+            os.makedirs(d)
+            open(os.path.join(d, "keep"), "w").close()
+        hours_ago = time.time() - 7 * 3600
+        for d in (split, elsewhere):
+            os.utime(d, (hours_ago, hours_ago))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(split))
+        self.assertTrue(os.path.exists(os.path.join(victim, "keep")))
+        self.assertTrue(os.path.exists(elsewhere))
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn("pruned 1 stale incremental sessions", log)
+
+    def test_pruning_never_follows_a_link_or_a_folder_outside_cargos_profiles(self):
+        # Codex's batch 4 review, 4: a same-depth decoy and a profile linked elsewhere.
+        hours_ago = time.time() - 7 * 3600
+        decoy = os.path.join(self.root, "target", "tour", "incremental", "x", "s-old")
+        lookalike = os.path.join(self.root, "target", "tour", "debug", "incremental", "x", "s-old")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        foreign = os.path.join(outside.name, "incremental", "x", "s-old")
+        for d in (decoy, lookalike, foreign):
+            os.makedirs(d)
+            open(os.path.join(d, "keep"), "w").close()
+            os.utime(d, (hours_ago, hours_ago))
+        os.symlink(outside.name, os.path.join(self.root, "target", "release"))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertTrue(os.path.exists(os.path.join(decoy, "keep")))
+        self.assertTrue(os.path.exists(os.path.join(lookalike, "keep")))
+        self.assertTrue(os.path.exists(os.path.join(foreign, "keep")))
+
+    def test_a_ticket_in_the_systems_zone_keeps_its_place_whatever_the_readers_zone(self):
+        # Guards before 2026-12-18 08:00 wrote start times in the system's zone. Read in UTC
+        # alone, their live tickets were dropped and a heavy run lost its turn for 90 minutes.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        system_zone = {k: v for k, v in os.environ.items() if k != "TZ"}
+        started = subprocess.run(["ps", "-o", "lstart=", "-p", str(older.pid)],
+                                 env={**system_zone, "LC_ALL": "C"},
+                                 capture_output=True, text=True, check=True).stdout
+        with open(os.path.join(queue, f"0000000001.000000-{older.pid:07d}"), "w") as f:
+            f.write(started)
+        self.start("heavy", 1, 0, TZ="UTC")
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
 
 
 if __name__ == "__main__":

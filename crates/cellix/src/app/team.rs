@@ -1249,13 +1249,16 @@ mod tests {
         let started = call(&mut app, &lead, run(dir.path(), "reviewer", "codex", None));
         let grid = screen(&app);
         assert!(grid.text().contains("wants to start"), "{}", grid.text());
-        assert_eq!(app.dock.sessions[0].mark(), Some(TabMark::NeedsYou));
+        assert_eq!(
+            app.dock.sessions[0].mark(),
+            Some(TabMark::NeedsYou { question: false })
+        );
         assert_eq!(app.tile_state(), super::super::TileState::NeedsYou);
         // On its tab, the dot in the colour of what needs the person, where the spinner was.
         let y = app.dock_area().unwrap().y;
-        let dot = (0..grid.width()).find(|x| grid.cell(*x, y).symbol == "●");
+        let dot = (0..grid.width()).find(|x| grid.cell(*x, y).symbol == "◉");
         let dot = dot.unwrap_or_else(|| panic!("a dot: {}", grid.row_text(y)));
-        assert_eq!(grid.cell(dot, y).style.fg, app.view.theme.attention);
+        assert_eq!(grid.cell(dot, y).style.fg, app.view.theme.approval);
         // And its row in the Agents list.
         let rows = app.agent_rows();
         let row = rows.iter().find(|r| r.name == "Claude Code");
@@ -1780,6 +1783,21 @@ mod tests {
         // A press on the bar under the list opens nothing.
         click(&mut app, (x, foot));
         assert!(app.peek.is_none(), "{:?} opened from the foot", app.peek);
+        // The branch on that bar, under the list's columns, takes its press: Switch Branch
+        // opens (Codex's review of batch 3, 9: the list took every press in its columns).
+        app.branch = Some("main".into());
+        let (at, _) = app.status_branch().unwrap();
+        assert!(
+            at + 1 < app.agents_rail(),
+            "the branch at {at} isn't under the list"
+        );
+        click(&mut app, (at + 1, foot));
+        assert!(
+            matches!(app.view.overlay, Overlay::Palette(_)),
+            "the branch didn't open Switch Branch: {}",
+            screen(&app).text()
+        );
+        app.view.overlay = Overlay::None;
         // The wheel brings the last helper up, and a press on it opens it.
         for _ in 0..2 {
             app.handle(Event::Mouse(MouseEvent {

@@ -195,7 +195,7 @@ pub struct View {
     /// A remote port the person stopped forwarding, for the window to cancel.
     pub(super) stop_forward: Option<u16>,
     /// Its window opens files on its own computer, and takes a file's bytes to do it
-    /// (`ServerMsg::Files`, 1.18), and whether the workspace is on another machine than it.
+    /// (`ServerMsg::Files`, 1.24), and whether the workspace is on another machine than it.
     pub(crate) files_to_client: bool,
     pub(crate) files_remote: bool,
     /// A file the person asked to reveal, open with its app, or download, for the window.
@@ -959,6 +959,7 @@ fn kind_to_wire(kind: crate::inbox::Kind) -> cellix_wire::InboxKind {
         Kind::Context => cellix_wire::InboxKind::Context,
         Kind::Compass => cellix_wire::InboxKind::Compass,
         Kind::Clash => cellix_wire::InboxKind::Clash,
+        Kind::Question => cellix_wire::InboxKind::Question,
     }
 }
 
@@ -986,6 +987,7 @@ fn listed_from_wire(item: &cellix_wire::InboxItem) -> Option<Listed> {
         cellix_wire::InboxKind::Context => Kind::Context,
         cellix_wire::InboxKind::Compass => Kind::Compass,
         cellix_wire::InboxKind::Clash => Kind::Clash,
+        cellix_wire::InboxKind::Question => Kind::Question,
         cellix_wire::InboxKind::Unknown => return None,
     };
     let target = match &item.target {

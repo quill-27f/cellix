@@ -890,7 +890,7 @@ impl Core {
                 self.app.with_view(view, |app| app.transfer_message(&body))
             }
             // From a client older than the message, never sent: ignored if one is.
-            ClientMsg::Forwards(_) if self.clients[index].minor < 19 => {}
+            ClientMsg::Forwards(_) if self.clients[index].minor < cellix_wire::FORWARDS_SINCE => {}
             ClientMsg::Forwards(forwards) => self.app.with_view(view, |app| {
                 app.view.forwards = forwards.into_iter().map(|f| (f.remote, f.local)).collect();
             }),
@@ -1121,9 +1121,9 @@ impl Core {
             {
                 client.send(&ServerMsg::BrowserAction(task));
             }
-            // Only a client of 1.19 or later reports forwards, so only it can stop one.
+            // Only a client of 1.24 or later reports forwards, so only it can stop one.
             if let Some(port) = out.stop_forward
-                && client.minor >= 19
+                && client.minor >= cellix_wire::FORWARDS_SINCE
             {
                 client.send(&ServerMsg::StopForward(port));
             }
@@ -1354,15 +1354,18 @@ impl Core {
             }
             // The clients age items themselves. Compare at the previous send time,
             // then report the current ages only if something actually changed.
+            let minor = client.minor;
             let update = self.app.with_view(client.view, |app| {
                 if let Some(at) = client.summary_at {
                     let mut previous = app.summary_at(at);
+                    for_peer(&mut previous, minor);
                     previous.quit.result = client.quit;
                     if client.announce.is_empty() && client.summary.as_ref() == Some(&previous) {
                         return None;
                     }
                 }
                 let mut own = app.summary_at(now);
+                for_peer(&mut own, minor);
                 own.quit.result = client.quit;
                 Some(own)
             });
@@ -1376,6 +1379,18 @@ impl Core {
             }
         }
         next
+    }
+}
+
+/// A summary as a peer of `minor` reads it: before 1.21 an agent's question is sent as a
+/// request for leave, which such a peer raises as needing you (#127).
+fn for_peer(summary: &mut Summary, minor: u16) {
+    if minor < 21 {
+        for item in &mut summary.inbox {
+            if item.kind == cellix_wire::InboxKind::Question {
+                item.kind = cellix_wire::InboxKind::Permission;
+            }
+        }
     }
 }
 

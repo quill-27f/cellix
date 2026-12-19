@@ -2010,6 +2010,24 @@ and a press on the row of air counts as one on the heading (`on_sidebar_heading`
 sidebar has a row less for its list. What a view says when it has nothing to list wraps
 inside the sidebar, with two columns clear at its far edge.
 
+The Explorer's heading is measured as it's drawn and stays inside the sidebar, a column clear of
+its edge (`explorer::header_layout`). The folder's name gives way first, cut with "…" down to
+eight letters; the branch then, cut in its middle so its end, what tells branches apart, stays
+("feature/harv…orchard-block"); the name to four letters only where the branch would keep fewer
+than six; and where not a letter of the branch fits, the name has the row. The branch's picker
+is the bottom bar's branch button with a chevron, as it opens a list: the branch's mark and
+name, no fill at rest, where a fill read as a chosen row in the light theme, and lit under the
+pointer as the bar's items are, its region its chip and its chip the bar's height. The
+heading's words share one baseline: the branch's, a size over the name's, is raised a device
+pixel (`BRANCH_BASELINE`) with its chip, as each centred by its own size stood a pixel apart.
+A cut is moved to a "/" or "-" within three letters, so neither end is a piece of a word. On
+cells the picker stands two columns after the name, with "▾" after the branch. A
+whole branch's chip is as wide as its mark and words; a cut one's runs to the heading's end. Counted by the cells, a long
+folder's name pushed the branch to "m", with its chip still the whole name's width, past the
+sidebar into the editor (to-do 122, 17 December 2026); the first fix's four letters of the
+name read as nothing, and a branch cut at its end lost its distinguishing part (the
+ui-expert's review).
+
 A file's icon says its kind, as an icon theme's does: a disc with the letter cut out for Rust
 and Python, Markdown's mark, git's diamond, braces for JSON, brackets for a config, angle
 brackets for other code, and a page for the rest, each in its kind's colour. Folders are
@@ -3828,6 +3846,27 @@ It's per project, where the task log is. Notifications, above the workspaces, al
 every workspace's finished turns and what needs the person, by when; the queue is the review
 side of the same work, by what changed.
 
+### What a notification wants (#127)
+
+Every notification says at a glance what it wants of the person, one of four, the same in
+Desktop, a pixel terminal and the cell tier (`cellix_components::want::Want`, the person's
+pick of three options on 18 December 2026): approval to give (a request for leave, a plan,
+Compass's yes), a question to answer, something that failed (a test run, two agents meeting),
+and something done (a finished turn, a reply, context news). Each has one colour from the
+theme, approval's amber (`Theme::approval`, apart from failure's red) and the accent, the red
+and the green; a verb in a pill of that colour, APPROVE, ANSWER, FAILED, DONE; and a shape of
+its own, a ring round a dot, a question mark, a cross, a tick, so the four differ without
+colour. A row leads with its pill, every pill as wide as the widest verb's so the titles line
+up, with more than 8 px of air before the shape and after the verb; on cells the pill is the
+shape's character and the verb (`◉ APPROVE`, `? ANSWER`, `✗ FAILED`, `✓ DONE`; a plain
+console's font shows `* ? x V`). An agent's tab
+shows the same shape where its dot was, and a turn cut short shows the cross. A system
+notification can't be coloured, so its words start with what it wants: "Needs approval: …",
+"Question: …". A question is its own kind on the wire from 1.21; a client before that is sent
+it as a request for leave, which it raises as needing the person. Claude Code's
+AskUserQuestion is the question its hook can tell apart; Codex's and Gemini's hooks ask through
+permission or notification events that don't say, so theirs show as approval.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
@@ -3904,7 +3943,8 @@ it finds lands as suggestions, in Review under their lines and in Comments.
 Cellix keeps the open tabs, cursors and unsaved edits of each folder in `state.json` beside its
 sessions, written on the tick when they change and on exit, and opens them again on start, so a
 dropped connection or a restart loses no typing; edits made before the file changed on disk come
-back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits.
+back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits it
+asked about: an edit made after the answer, in any file, before the workspace has gone, is kept.
 
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is
@@ -5346,7 +5386,21 @@ up with an agent.
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
+| `cellix-crossterm` | crossterm 0.29.0 with one fix, carried until upstream has it (below) |
 | `cellix` | Binary and app views |
+
+**We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
+`cellix` depends on it as `crossterm`, so no code names it. Its only change is to the input
+source macOS uses (`src/event/source/unix/mio.rs`, marked at each change; `NOTICE` says what and
+why): that source returned a Resize as soon as it saw SIGWINCH, and dropped the tty's readiness
+that came in the same batch. kqueue's readiness is edge-triggered, so keys typed just after a
+window was resized waited until the next key, one resize in eight in the restart PTY test,
+while the loop spun on a stdin its own `poll()` saw readable. Now every token of a batch is
+taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
+because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
+is published with the other crates at Cellix's version. Linux already reads through crossterm's
+`use-dev-tty` source, which polls and has no edge to lose. When crossterm releases the fix,
+`cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)
 
@@ -5370,6 +5424,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   plus the window's own unconfirmed edits; the server moves it past others' edits since, and
   refuses an overlap as `Conflict`. Each splice says which of the window's actions made it
   (`by`), so the window drops what's confirmed and moves what's pending past the rest.
+- A window keeps its place across a reconnect and a server restart: each pane's file in
+  front, and its scroll, caret and selection in each file, found again by path among the
+  tabs the new server lists, since ids last only a server's life. Unsaved edits are the
+  server's to keep. A file no tab has after the restart was renamed or deleted, and its pane
+  says so until the path comes back or another tab is picked there; Ctrl+Tab and
+  Ctrl+Shift+Tab from it go to the first and the last tab. Only a path that names one tab is
+  stood on: a tab with no file has an empty path, and a path two tabs share leaves the
+  server's front shown. Only the place goes across: the new connection's window starts when
+  its own server starts the state route, and on a server that doesn't, the window draws its
+  frames.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
@@ -5390,6 +5454,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
   route draws its panes through it too, from `Session::shown_rows`. The program object
   (wire 1.17) is in the plan's §8.
+- A window draws in its own `theme`, which its client sets from the person's appearance,
+  and with the client's measure, lent for each draw and input as a `Look` (theme and
+  measure) rather than kept: a font measure keeps caches that can't cross threads, and a
+  window may live on another. Every part draws through the `Look` it's handed.
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
@@ -5407,11 +5475,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
   file the question was about in front of it for that moment, and a choice that throws work
   away asks again where that work changed since it was asked (Quit's Don't Save: the whole
-  set of unsaved files and their revisions). Once it's answered or changed every window is
-  told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  set of unsaved files and their revisions). A frame window's key or click answers a
+  question asked again only once that window has drawn it, so the second n of one "nn"
+  never answers a question its sender didn't see. Once it's answered or changed every
+  window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
   case of its name, never reused) to the document it acts on: the acting view's pane shows
   that document for that moment only, the command runs where the palette could run it, and
-  the pane goes back; one sent at a revision the document has moved past is refused, so a
+  the pane goes back (`App::in_front`, as for an answer: closing a document shown only for
+  that moment takes no pane with it, so a split keeps both its panes); one sent at a revision the document has moved past is refused, so a
   queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
   surface that sends it, tested. `Discard` closes a document without saving, after the
   window's own Save / Don't Save dialog, at the revision the window decided at and no
@@ -5421,7 +5492,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
   The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
   counted, never from content or the display offset; what can't be followed starts a new
-  epoch.
+  epoch. Every flush of the parser is counted, a synchronized update's end by time or by a
+  picture as much as `advance`, and a clear or switch of screen is looked for across read
+  boundaries and in text an update holds, which starts the epoch once it's flushed.
+- A state window's batches carry at most `BATCH_TEXT_MOST` (8 MiB) of lines; what a watch asks
+  for past that goes in the batches after, as the client applies them, and a new watch keeps
+  only what's still owed inside its lines. A copy asks for its selection's lines and lets go
+  of them once copied or given up.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
@@ -7264,7 +7341,7 @@ what this window forwards to its own computer. The server finds the listeners, a
 clash check does, and draws the list; a window that forwards over SSH (Desktop) reports its
 forwards with `Forwards`, and Stop forwarding comes back to that window alone as
 `StopForward`, because forwards belong to the window and its machine, not the workspace. Both
-messages are sent only to a peer that has them (1.19). A row is `PortRow` in
+messages are sent only to a peer that has them (1.24). A row is `PortRow` in
 `cellix-components::ports`: the remote port is its id, and a press is (id, action), so a
 client that draws from state sends the same Acts. Open in browser is the browser's own open of
 `http://localhost:PORT`, which the window forwards where it must. Where the whole button

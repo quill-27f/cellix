@@ -1435,7 +1435,7 @@ fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file()
     let path = dir.path().join(&name);
     let mut old = file_window(&mut core, 13);
     assert_eq!(exchange(&mut core, &mut old, begin.clone()), None);
-    let mut client = file_window(&mut core, 18);
+    let mut client = file_window(&mut core, 24);
     let mut send = |r| exchange(&mut core, &mut client, r);
     for request in [
         Upload {
@@ -1469,7 +1469,7 @@ fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file()
 /// What the workspace's person asked to open on their own computer, as the server sends it: a
 /// file on another machine is offered and read a chunk at a time by the window; on the window's
 /// own machine it's the path to open; a path outside the workspace is refused; a window before
-/// 1.18 is sent nothing (#106).
+/// 1.24 is sent nothing (#106).
 #[test]
 fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     use cellix_wire::files::{Open, Reply, Request};
@@ -1491,7 +1491,7 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
             _ => None,
         })
     };
-    let mut client = file_window(&mut core, 18);
+    let mut client = file_window(&mut core, 24);
     let Some(Reply::Offer { id, action, name }) = offer(&mut core, &mut client, notes.clone())
     else {
         panic!("no offer")
@@ -1549,7 +1549,7 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     ));
     // On the window's own machine it opens the path itself.
     let (dir2, mut core2) = self::core();
-    let mut local = file_window_on(&mut core2, 18, cellix_wire::Link::Local);
+    let mut local = file_window_on(&mut core2, 24, cellix_wire::Link::Local);
     let path = dunce::canonicalize(dir2.path()).unwrap().join("notes.txt");
     let view = core2.clients[0].view;
     core2.app.with_view(view, |app| {
@@ -1561,7 +1561,7 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     assert!(held.said.iter().any(|m| matches!(m,
         ServerMsg::Files(Reply::Open { action: Open::Reveal, target })
             if *target == path.display().to_string())));
-    // Before 1.18: nothing.
+    // Before 1.24: nothing.
     let (dir3, mut core3) = self::core();
     let mut old = file_window(&mut core3, 13);
     let view = core3.clients[0].view;
@@ -1573,4 +1573,43 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     let mut held = Held::default();
     held.take(&mut old, true);
     assert!(!held.said.iter().any(|m| matches!(m, ServerMsg::Files(_))));
+}
+
+/// An agent's question is its own kind from wire 1.21 (#127); a client before that is sent it
+/// as a request for leave, which it already raises as needing the person.
+#[test]
+fn a_question_reaches_an_older_client_as_a_request_for_leave() {
+    let (_dir, mut core) = core();
+    let (server, mut old) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (100, 30));
+    let ClientMsg::Hello(h) = &mut said else {
+        unreachable!()
+    };
+    h.minor = 20;
+    old.send(&said).unwrap();
+    core.connect(server).unwrap();
+    let mut new = attach(&mut core, (100, 30));
+    core.app_mut().inbox.note(crate::inbox::Waiting {
+        kind: crate::inbox::Kind::Question,
+        key: "question:1".to_string(),
+        title: "Claude Code asks: which table first?".to_string(),
+        detail: "Claude Code".to_string(),
+        since: Instant::now(),
+        target: crate::inbox::Target::Session("Claude Code".to_string()),
+    });
+    core.step(Instant::now());
+    let kinds = |conn: &mut cellix_wire::ClientConn| {
+        let mut held = Held::default();
+        held.take(conn, true);
+        held.said
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                ServerMsg::Summary(s) => Some(s.inbox.iter().map(|i| i.kind).collect::<Vec<_>>()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(kinds(&mut new), vec![cellix_wire::InboxKind::Question]);
+    assert_eq!(kinds(&mut old), vec![cellix_wire::InboxKind::Permission]);
 }

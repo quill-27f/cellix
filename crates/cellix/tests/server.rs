@@ -906,9 +906,24 @@ fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -
         .unwrap()
 }
 
+/// Whether process `pid` still runs: there, and not a zombie. One ended is a zombie until its
+/// parent takes its status, launchd for a server, which on a busy machine can be a moment after
+/// restart has seen it end, as Cellix sees one: `kill(pid, 0)` alone counted it alive, which
+/// made `server_restart_ends_a_stopped_server_whose_backlog_is_full` fail now and then.
 fn alive(pid: u32) -> bool {
     // SAFETY: kill with signal 0 only asks whether the process is there.
-    unsafe { libc::kill(pid as i32, 0) == 0 }
+    if unsafe { libc::kill(pid as i32, 0) } != 0 {
+        return false;
+    }
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return true;
+    };
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z')
 }
 
 /// `cellix server ls --json`, as a script reads it.
@@ -1561,12 +1576,12 @@ fn a_window_s_forwards_are_listed_and_stopped_by_that_window() {
     client.detach();
 }
 
-/// A window from before 1.19 forwards no port the server hears of, and is sent no message it
+/// A window from before 1.24 forwards no port the server hears of, and is sent no message it
 /// doesn't know: its forwards are ignored, and it is never told to stop one.
 #[test]
-fn a_window_before_1_19_is_neither_listed_nor_told_to_stop_a_forward() {
+fn a_window_before_1_24_is_neither_listed_nor_told_to_stop_a_forward() {
     let place = Place::new();
-    let mut client = Client::attach_as(&place, &place.root, &[], &[], cellix_wire::MAJOR, 18);
+    let mut client = Client::attach_as(&place, &place.root, &[], &[], cellix_wire::MAJOR, 23);
     client.wait_for("Cellix");
     client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
         remote: 5173,

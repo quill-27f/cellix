@@ -91,6 +91,16 @@ impl Grid {
         self.regions.clear();
     }
 
+    /// Raises by `by` units the controls painted from `from` on whose tops are in `on`, as
+    /// their paint is raised: a control's region is where its ink is.
+    pub fn lift_regions(&mut self, from: usize, on: std::ops::Range<i32>, by: i32) {
+        for region in &mut self.regions {
+            if region.paint.0 as usize >= from && on.contains(&region.bounds.y) {
+                region.bounds.y -= by;
+            }
+        }
+    }
+
     /// Tag the run just painted. Owner keys come from the view, never from
     /// the pointer state, the current frame or the index in the paint list.
     pub fn tag_since(&mut self, from: usize, kind: RegionKind, bounds: Bounds, owner: u64) {

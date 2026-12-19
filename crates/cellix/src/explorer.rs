@@ -9,6 +9,146 @@ use crate::theme::Theme;
 /// Rows above the tree: the EXPLORER title and the folder name.
 const HEADER_ROWS: u16 = 1;
 const BRANCH_SIZE: u8 = 90;
+/// Columns from the branch's chip's edge to its name: the air the bottom bar's branch button
+/// keeps, and the branch's mark, as that button has it (to-do 122).
+const BRANCH_LEAD: f32 = 0.6 + 1.95;
+/// Columns after the name: half a column, the chevron, and the chevron's own air.
+const BRANCH_TAIL: f32 = 0.5 + BRANCH_CHEVRON + 0.8;
+/// Columns the branch's chip takes besides the name.
+const BRANCH_ROOM: f32 = BRANCH_LEAD + BRANCH_TAIL;
+const BRANCH_CHEVRON: f32 = 0.9;
+/// Columns from the end of the folder's name to the branch's chip.
+const BRANCH_GAP: f32 = 1.5;
+/// Rows the branch's picker stands higher than its row's middle, so its words, a size over the
+/// folder's name's, stand on the name's baseline: a device pixel at 36 and 37 px lines.
+const BRANCH_BASELINE: f32 = 0.02;
+/// What the branch's picker is called, as a control.
+pub(crate) const BRANCH_LABEL: &str = "Switch Branch";
+/// The folder's letters the header keeps before the branch gives way too, and the fewest it
+/// keeps where the branch would otherwise show fewer than `BRANCH_LEAST` letters.
+const TITLE_LEAST: usize = 8;
+const TITLE_TINY: usize = 4;
+/// The branch's letters, "…" among them, the header keeps before the name gives the rest.
+const BRANCH_LEAST: usize = 6;
+
+/// What the Explorer's header shows in `area`'s first row: the folder's name, and the branch
+/// with where its letters start and where its chip ends, each cut with "…" to fit inside the
+/// sidebar. The name gives way first, to eight letters; the branch then, cut in its middle so
+/// its end, what tells branches apart, stays; and the name to four letters where the branch
+/// would keep fewer than six. A cut branch's chip runs to the header's end. Measured as drawn:
+/// by the cells, a long name pushed the branch to its first letter, with its chip still the
+/// whole name's width past the sidebar's edge (to-do 122). Four letters of the name read as
+/// nothing, and a branch cut at its end lost its distinguishing part (the ui-expert's review).
+pub(crate) struct Header {
+    pub title: String,
+    /// The branch as shown, the column its letters start at, and its chip's right edge.
+    pub branch: Option<(f32, String, f32)>,
+}
+
+impl Header {
+    /// Whether column `x` is on the branch's chip, as it's drawn.
+    pub(crate) fn on_branch(&self, x: f32) -> bool {
+        self.branch
+            .as_ref()
+            .is_some_and(|(at, _, end)| x >= at - BRANCH_LEAD && x < *end)
+    }
+}
+
+pub(crate) fn header_layout(
+    area: Rect,
+    root_name: &str,
+    branch: Option<&str>,
+    measure: &dyn Measure,
+) -> Header {
+    use crate::source::clip_as;
+    let title_font = crate::palette::title_font();
+    let small = Font {
+        size: BRANCH_SIZE,
+        ..Font::default()
+    };
+    let left = f32::from(area.x) + 2.0;
+    // A column of air before the sidebar's edge.
+    let room = (f32::from(area.right()) - 1.0 - left).max(0.0);
+    let end = left + room;
+    let name = root_name.to_uppercase();
+    let alone = |name: &str| Header {
+        title: clip_as(name, room, title_font, measure),
+        branch: None,
+    };
+    let Some(branch) = branch else {
+        return alone(&name);
+    };
+    let title_wide = |title: &str| measure.width(title, title_font);
+    let branch_takes = |shown: &str| BRANCH_GAP + measure.width(shown, small) + BRANCH_ROOM;
+    let kept = |letters: usize| -> String {
+        if name.chars().count() > letters {
+            format!("{}…", name.chars().take(letters).collect::<String>())
+        } else {
+            name.clone()
+        }
+    };
+    let starts = |title: &str| left + title_wide(title) + BRANCH_GAP + BRANCH_LEAD;
+    // Both whole, or the name cut to make room for the whole branch.
+    let whole = branch_takes(branch);
+    if title_wide(&kept(TITLE_LEAST)) + whole <= room {
+        let title = clip_as(&name, room - whole, title_font, measure);
+        let x = starts(&title);
+        let chip = x + measure.width(branch, small) + BRANCH_TAIL;
+        return Header {
+            branch: Some((x, branch.to_string(), chip)),
+            title,
+        };
+    }
+    // The branch cut in its middle, beside eight letters of the name, or four.
+    let least = BRANCH_LEAST.min(branch.chars().count());
+    for letters in [TITLE_LEAST, TITLE_TINY] {
+        let title = kept(letters);
+        let left_over = room - title_wide(&title) - branch_takes("");
+        let shown = clip_branch(branch, left_over, small, measure);
+        let fits = measure.width(&shown, small) <= left_over;
+        if fits && (shown.chars().count() >= least || letters == TITLE_TINY) && shown != "…" {
+            return Header {
+                branch: Some((starts(&title), shown, end)),
+                title,
+            };
+        }
+    }
+    // No room even for a letter of the branch: the name has the row.
+    alone(&name)
+}
+
+/// The branch cut in its middle to fit `room`, the cut moved to a "/" or "-" within three
+/// letters, so neither end is a piece of a word: "feature/…-block", not "featu…ard-block"
+/// (the ui-expert's review of to-do 122).
+fn clip_branch(branch: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
+    let cut = crate::source::clip_middle_as(branch, room, font, measure);
+    let Some((head, tail)) = cut.split_once('…') else {
+        return cut;
+    };
+    let fits = |text: &str| measure.width(text, font) <= room;
+    let separator = |c: char| c == '/' || c == '-';
+    // Back to the separator before the cut in the head, keeping it; on from the cut in the
+    // tail to just after one.
+    let head_chars: Vec<char> = head.chars().collect();
+    let tail_chars: Vec<char> = tail.chars().collect();
+    let head_end = (0..=3.min(head_chars.len().saturating_sub(1)))
+        .map(|back| head_chars.len() - back)
+        .find(|end| *end > 0 && separator(head_chars[end - 1]))
+        .unwrap_or(head_chars.len());
+    let tail_start = (0..=3.min(tail_chars.len().saturating_sub(1)))
+        .find(|on| *on > 0 && separator(tail_chars[on - 1]))
+        .unwrap_or(0);
+    let snapped = format!(
+        "{}…{}",
+        head_chars[..head_end].iter().collect::<String>(),
+        tail_chars[tail_start..].iter().collect::<String>()
+    );
+    if fits(&snapped) && snapped.chars().count() > 3 {
+        snapped
+    } else {
+        cut
+    }
+}
 /// What an empty folder offers under its name: what to press next, each a row that does it.
 const EMPTY_ACTIONS: [&str; 2] = ["New Document", "Start an Agent"];
 
@@ -207,49 +347,94 @@ impl Explorer {
         grid: &mut Grid,
         area: Rect,
         (root_name, branch, new_keys): (&str, Option<&str>, Option<&str>),
-        measure: &dyn Measure,
+        (measure, desktop): (&dyn Measure, bool),
         hover: Option<(u16, u16)>,
         theme: &Theme,
     ) {
         grid.fill(area, theme.sidebar);
-        // The folder's name, as every sidebar's title is.
-        let end = crate::palette::sidebar_title(grid, area, root_name, theme);
-        if let Some(branch) = branch {
-            // Proportional text is narrower than its cells, so measure it.
-            let title = crate::palette::title_font();
-            let small = Font {
-                size: BRANCH_SIZE,
-                ..Font::default()
-            };
-            let name = root_name.to_uppercase();
-            // Its chip starts a column and a half after the title, its letters a column in.
-            let x = area.x as f32 + 2.0 + measure.width(&name, title) + 2.5;
-            let chevron = 0.9;
-            let wide = measure.width(branch, small) + 1.0 + 0.5 + chevron + 0.8;
-            let hovered = hover.is_some_and(|h| h.1 == area.y && area.contains(h.0, h.1));
-            let fill = if hovered {
-                theme.row_active
+        let header = header_layout(area, root_name, branch, measure);
+        // The folder's name, as every sidebar's title is, cut to the room the header gives it.
+        let end = crate::palette::sidebar_title(grid, area, &header.title, theme);
+        if let Some((x, shown, chip_end)) = &header.branch {
+            use cellix_render::{RegionKind, region};
+            // The bottom bar's branch button, with a chevron as it opens a list: the branch's
+            // mark and its name, lit under the pointer, and no fill at rest, which read as a
+            // chosen row in the light theme (to-do 122).
+            let first = grid.painted_so_far();
+            let (x, chip_end) = (*x, *chip_end);
+            let from = x - BRANCH_LEAD;
+            // As tall as the bar's branch chip: the same control.
+            let (top, bottom) = crate::app::status_chip(measure);
+            let chip = Bounds::cells(from, area.y as f32 + top, chip_end - from, bottom - top);
+            let hovered = hover.is_some_and(|(hx, hy)| {
+                let middle = f32::from(hx) + 0.5;
+                hy == area.y && middle >= from && middle < chip_end
+            });
+            // Desktop lights what's under its own pointer over the region.
+            if hovered && !desktop {
+                grid.panel(chip, 22, Some(theme.row_hover), None);
+            }
+            let color = if hovered {
+                theme.text.fg
             } else {
-                theme.row_hover
+                theme.status.fg
             };
-            let pill = Bounds::cells(x - 1.0, area.y as f32 + 0.1, wide, 0.8);
-            grid.panel(pill, 18, Some(fill), None);
             let dim = Style {
-                fg: if hovered {
-                    theme.text.fg
-                } else {
-                    theme.status.fg
-                },
+                fg: color,
                 ..theme.sidebar
             };
-            grid.label_at(x, end + 1, area.y, branch, dim, area.right(), BRANCH_SIZE);
-            // A pixel higher in its chip, which a name with tails needs: "bugfix/typing".
-            grid.drop_last(-0.03);
+            // On cells: two columns after the name, the mark, a column, the branch and "▾",
+            // so the name and the picker don't read as one string.
+            let mark_cell = ((from + 0.6).floor() as u16).max(end + 2);
+            let words_cell = (x.floor() as u16).max(mark_cell + 2);
+            grid.glyph_in(
+                (from + 0.6, mark_cell),
+                area.y,
+                (Icon::Git, color),
+                "⎇",
+                dim,
+            );
+            // The bottom bar's branch mark's size, so the two read as one control.
+            let icon = crate::app::status_icon(measure);
+            let level = area.y as f32 + 0.5;
+            if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
+                let unit = cellix_render::UNIT as f32;
+                let middle = (bounds.x as f32 + bounds.w as f32 / 2.0) / unit;
+                *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
+            }
+            let last = chip_end.floor() as u16;
+            let after = grid.label_at(x, words_cell, area.y, shown, dim, last, BRANCH_SIZE);
+            if measure.in_cells() && after + 1 < area.right() {
+                grid.put_str(after + 1, area.y, "▾", dim, area.right());
+            }
             grid.paint.push(Paint::Icon {
-                bounds: Bounds::cells(x + wide - chevron - 1.95, area.y as f32 + 0.225, 0.8, 0.55),
+                bounds: Bounds::cells(
+                    chip_end - BRANCH_CHEVRON - 0.95,
+                    area.y as f32 + 0.225,
+                    0.8,
+                    0.55,
+                ),
                 icon: Icon::ChevronDown,
-                color: theme.status.fg,
+                color,
             });
+            grid.tag(
+                first,
+                RegionKind::StatusItem,
+                chip,
+                region::key(BRANCH_LABEL),
+                if hovered { region::HOVER } else { 0 },
+                Some(BRANCH_LABEL),
+            );
+            // Its words on the name's baseline: centred on the row each by its own size, the
+            // branch's stood a pixel under the name's capitals. The chip, mark and chevron go
+            // up with them, so the words stay in the chip's middle.
+            let lift = cellix_render::units(BRANCH_BASELINE);
+            let on_row = grid.paint.len();
+            for paint in &mut grid.paint[first..on_row] {
+                paint.lift(lift);
+            }
+            let row = i32::from(area.y) * cellix_render::UNIT;
+            grid.lift_regions(first, row..row + cellix_render::UNIT, lift);
         }
         if self.entries.is_empty() {
             self.draw_empty(grid, area, hover, theme, new_keys);

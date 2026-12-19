@@ -153,7 +153,7 @@ pub struct CellixView {
     /// Files going up to the workspace, and how many bytes of the one the server holds.
     uploads: crate::files::Uploads,
     uploaded: u64,
-    /// The forwards the server holds for this connection (`ClientMsg::Forwards`, 1.19): none
+    /// The forwards the server holds for this connection (`ClientMsg::Forwards`, 1.24): none
     /// before the first report, so an empty list is never sent.
     #[cfg(target_os = "macos")]
     forwards_sent: Vec<(u16, u16)>,
@@ -649,11 +649,15 @@ impl CellixView {
         std::mem::take(&mut self.heard)
     }
 
-    /// Tells a 1.19 server which remote ports this window forwards, when that changes, for its
+    /// Tells a 1.24 server which remote ports this window forwards, when that changes, for its
     /// Ports list. An older server is never sent it.
     #[cfg(target_os = "macos")]
     fn report_forwards(&mut self) {
-        if !self.remote || self.welcome().is_none_or(|w| w.minor < 19) {
+        if !self.remote
+            || self
+                .welcome()
+                .is_none_or(|w| w.minor < cellix_wire::FORWARDS_SINCE)
+        {
             return;
         }
         let forwards = self.browser.forwards();

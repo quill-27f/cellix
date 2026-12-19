@@ -1,8 +1,8 @@
-//! Wire 1.18. One outstanding chunk in each direction per window. A client
+//! Wire 1.24. One outstanding chunk in each direction per window. A client
 //! can only pull the item its own view offered, never request a path.
 use serde::{Deserialize, Serialize};
 
-pub const SINCE: u16 = 18;
+pub const SINCE: u16 = 24;
 pub const CHUNK: usize = 512 * 1024;
 pub const MAX_UPLOAD: u64 = 512 * 1024 * 1024;
 
