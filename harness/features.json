@@ -13962,6 +13962,27 @@
     "passes": true
   },
   {
+    "id": "server-offers-restart-for-installed-update",
+    "milestone": 17,
+    "title": "Once a newer Cellix is installed, every window on an older server offers Cellix <new> installed \u00b7 Restart Server on the bar, and a press restarts the workspace's server from it",
+    "test": "a_newer_cellix_installed_is_offered_and_restarts_the_server",
+    "passes": true
+  },
+  {
+    "id": "installed-version-compared-by-number",
+    "milestone": 17,
+    "title": "Only a higher version, compared number by number, counts as a newer Cellix installed",
+    "test": "only_a_higher_version_is_newer",
+    "passes": true
+  },
+  {
+    "id": "installed-update-offered-in-every-window",
+    "milestone": 17,
+    "title": "A newer Cellix installed is offered in every window attached to the older server",
+    "test": "a_newer_cellix_installed_is_offered_in_every_window",
+    "passes": true
+  },
+  {
     "id": "server-step-down-asks-only-the-listener-meant",
     "milestone": 17,
     "title": "A step-down asks only the process restart meant: a socket bound again by another since is sent nothing",
