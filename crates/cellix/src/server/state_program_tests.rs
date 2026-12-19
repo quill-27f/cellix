@@ -264,3 +264,57 @@ fn a_state_window_types_pastes_presses_and_sizes_a_program() {
         "the frame window's again"
     );
 }
+
+/// Find in a program a state window watches goes through all its numbered lines, history and
+/// screen, as the frame route's Find does, and comes back as matches by line number in the
+/// numbering it was found in.
+#[test]
+fn find_in_a_program_comes_back_by_line_number() {
+    use cellix_components::state::window::Said;
+    use cellix_wire::state::Action;
+
+    let (_dir, mut core, id) = with_program();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    while !printed(&core, id, "line 40") {
+        assert!(Instant::now() < deadline, "the program never printed");
+        settle(&mut core, &mut [&mut client]);
+    }
+    let watch = client
+        .state
+        .replica
+        .watch_program(id, vec![Lines::new(0, 0)]);
+    client.send(&ClientMsg::Watch(watch));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        held_screen(c[0], id).is_some_and(|rows| rows.iter().any(|r| r.text() == "line 40"))
+    });
+    let out = (client.state.window).program_out(id, vec![Said::Act(Action::Find("line 3".into()))]);
+    client.out(out);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state
+            .replica
+            .program(id)
+            .is_some_and(|p| p.found.is_some())
+    });
+    let prog = client.state.replica.program(id).unwrap();
+    let (epoch, found) = prog.found.clone().unwrap();
+    assert_eq!(epoch, prog.head.epoch);
+    // "line 3" and "line 30" to "line 39".
+    assert_eq!(found.len(), 11, "{found:?}");
+    for f in &found {
+        let row = session(&core, id).row(f.line).expect("a numbered line");
+        let text: String = row.text().chars().skip(usize::from(f.column)).collect();
+        assert!(
+            text.starts_with("line 3"),
+            "line {}: {:?}",
+            f.line,
+            row.text()
+        );
+        assert_eq!(f.columns, 6);
+    }
+    assert!(
+        client.state.window.said.is_none(),
+        "{:?}",
+        client.state.window.said
+    );
+}

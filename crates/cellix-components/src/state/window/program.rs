@@ -5,7 +5,7 @@
 //! it (the side pane is claude-surfaces') and turns what it says into messages.
 
 use cellix_render::{Grid, Rect, Style};
-use cellix_wire::state::program::Shape;
+use cellix_wire::state::program::{Found, Shape};
 use cellix_wire::state::{Action, Lines, ObjectId, ProgramTab, Watch};
 use cellix_wire::{Input, Key, Mods, MouseKind};
 
@@ -25,6 +25,14 @@ pub enum Said {
     Watch(Watch),
     /// Text for the person's clipboard.
     Clipboard(String),
+}
+
+/// What Find found in a program, if it was found in the numbering it has now.
+fn found_of(prog: &Prog) -> &[Found] {
+    match &prog.found {
+        Some((epoch, found)) if *epoch == prog.head.epoch => found,
+        _ => &[],
+    }
 }
 
 /// Whether a program's tab is an agent's, drawn as the frame route draws one
@@ -47,6 +55,8 @@ pub struct ProgramPart {
     /// The size last asked of the server, and the lines last watched.
     sized: Option<(u16, u16)>,
     watched: Option<(u32, Lines)>,
+    /// The match Find is on, of those the replica holds.
+    found_at: Option<usize>,
 }
 
 impl ProgramPart {
@@ -111,9 +121,20 @@ impl ProgramPart {
             .map(|y| prog.line(top + y).cloned().unwrap_or_default())
             .collect();
         let selection = self.ordered();
+        let found = found_of(prog);
+        let found_at = self.found_at;
         let mark = |x: u16, y: u16| {
+            let line = top + u32::from(y);
+            let on = |f: &&Found| f.line == line && x >= f.column && x < f.column + f.columns;
+            if let Some(index) = found.iter().position(|f| on(&f)) {
+                return Some(if Some(index) == found_at {
+                    theme.current_match()
+                } else {
+                    theme.found
+                });
+            }
             let (from, to) = selection?;
-            let at = (top + u32::from(y), x);
+            let at = (line, x);
             (at >= (from.1, from.0) && at <= (to.1, to.0)).then_some(theme.selection)
         };
         let screen_top = prog.screen().start;
@@ -257,6 +278,47 @@ impl ProgramPart {
         }
         said.extend(self.watch(replica, area).map(Said::Watch));
         said
+    }
+
+    /// Asks the server to find `query` in the program; what it finds comes to the replica.
+    pub fn find(&mut self, query: &str) -> Vec<Said> {
+        self.found_at = None;
+        vec![Said::Act(Action::Find(query.to_string()))]
+    }
+
+    /// Steps to the next match Find found, or the one before, from the newest at first, and
+    /// scrolls it into view a line below the area's top, asking for its lines.
+    pub fn step_found(&mut self, replica: &mut Replica, area: Rect, forward: bool) -> Vec<Said> {
+        let Some(prog) = replica.program(self.id) else {
+            return Vec::new();
+        };
+        let found = found_of(prog);
+        if found.is_empty() {
+            self.found_at = None;
+            return Vec::new();
+        }
+        let last = found.len() - 1;
+        let at = match (self.found_at, forward) {
+            (None, _) => last,
+            (Some(at), true) if at >= last => 0,
+            (Some(at), true) => at + 1,
+            (Some(0), false) => last,
+            (Some(at), false) => at.min(last + 1) - 1,
+        };
+        self.found_at = Some(at);
+        let line = found[at].line;
+        let top = self.top(prog);
+        if line < top || line >= top + u32::from(area.h) {
+            let screen = prog.screen().start;
+            let wanted = line
+                .saturating_sub(u32::from(area.h) / 3)
+                .clamp(prog.numbered().start, screen);
+            self.back = screen - wanted;
+        }
+        self.watch(replica, area)
+            .map(Said::Watch)
+            .into_iter()
+            .collect()
     }
 
     /// Back at the screen, nothing selected: as a key to the program leaves a terminal.

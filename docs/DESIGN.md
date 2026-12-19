@@ -5496,8 +5496,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the window that acted last sizes the programs: a state window that types, pastes or presses
   in one becomes it (`Views::programs_by`), giving each program the size its area last asked
   with `Resize`, and no frame view fits the pane meanwhile; a frame window's key or press
-  takes it back. Find, pictures and OSC 52 copies are in 1.23's wire and come in the commits
-  after. A
+  takes it back. A window's `Find` is answered in its next batch with a `Found` of every
+  match in the program's history and screen, by line number and with the epoch it was found
+  in, so a match from an older numbering is never marked; the window steps through them
+  itself. Pictures and OSC 52 copies are in 1.23's wire and come in the commits after. A
   window draws a program through its program part (`state::window::program`), in the area
   its layout gives it, on the side pane's ground, through the frame route's painter; its
   view back through history and its selection are its own, and what it's typed goes to the

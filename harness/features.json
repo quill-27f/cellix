@@ -14625,5 +14625,19 @@
     "title": "What a state window types, pastes and presses reaches a program in the side pane as the frame route's would, and the window sizes the programs once it has acted on one, as the frame window that acted last does",
     "test": "a_state_window_types_pastes_presses_and_sizes_a_program",
     "passes": true
+  },
+  {
+    "id": "state-program-find",
+    "milestone": 17,
+    "title": "Find in a program a state window watches goes through its history and screen as the frame route's Find does, and comes back as matches by line number in the numbering it was found in",
+    "test": "find_in_a_program_comes_back_by_line_number",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-find",
+    "milestone": 17,
+    "title": "A state window's program part marks what Find found as the frame route does and steps through it each way round, scrolling a match into view and asking for its lines",
+    "test": "a_program_part_finds_and_steps_through_what_was_found",
+    "passes": true
   }
 ]

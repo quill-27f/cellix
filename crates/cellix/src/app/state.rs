@@ -134,6 +134,48 @@ impl App {
         Ok(())
     }
 
+    /// What Find finds in program `id` (1.23): every match in its history and screen, as
+    /// the frame route's Find looks, by line number in the numbering it's in now, with that
+    /// numbering's epoch. Refused where the program is gone, has no terminal, or the query
+    /// can't be read.
+    pub(crate) fn state_program_find(
+        &self,
+        id: ObjectId,
+        query: &str,
+    ) -> Result<(u32, Vec<cellix_wire::state::program::Found>), String> {
+        use cellix_core::pattern::{Options, char_ranges};
+        let session = self.state_session(id).ok_or("That program has closed")?;
+        if session.acp.is_some() {
+            return Err("Find isn't in this tab".into());
+        }
+        let matcher = Options::default().matcher(query)?;
+        let lines = session.lines();
+        let mut starts = Vec::with_capacity(lines.len());
+        let mut at = 0;
+        for line in &lines {
+            starts.push(at);
+            at += line.chars().count() + 1;
+        }
+        let head = session.program_head();
+        // The text's first line is the oldest of its history.
+        let first = i64::from(head.base) - i64::from(session.history());
+        let found = char_ranges(&matcher, &lines.join("\n"), FOUND_MOST)
+            .into_iter()
+            .filter_map(|(start, end)| {
+                let line = starts.partition_point(|s| *s <= start).saturating_sub(1);
+                let column = start - starts.get(line).copied().unwrap_or(0);
+                let room = lines.get(line).map_or(0, |l| l.chars().count());
+                let columns = (end - start).min(room.saturating_sub(column)).max(1);
+                Some(cellix_wire::state::program::Found {
+                    line: u32::try_from(first + line as i64).ok()?,
+                    column: u16::try_from(column).ok()?,
+                    columns: u16::try_from(columns).ok()?,
+                })
+            })
+            .collect();
+        Ok((head.epoch, found))
+    }
+
     /// A program in the side pane by its identity on the state route.
     pub(crate) fn state_session(&self, id: ObjectId) -> Option<&crate::dock::Session> {
         self.dock.sessions.iter().find(|s| s.object == id)
@@ -237,6 +279,9 @@ impl App {
             .ok_or_else(|| format!("{name} isn't a text file"))
     }
 }
+
+/// The most matches Find in a program sends, as the frame route's Find keeps.
+const FOUND_MOST: usize = 10_000;
 
 /// The wire's mouse kind as the input's.
 fn mouse_kind(kind: cellix_wire::MouseKind) -> MouseKind {

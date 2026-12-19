@@ -540,6 +540,12 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Find(query) if self.programs.on() => app
+                .state_program_find(id, &query)
+                .map(|(epoch, found)| {
+                    (self.programs.found).push(Change::Found { id, epoch, found });
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Key { .. }
             | Action::Paste(_)
             | Action::Mouse { .. }

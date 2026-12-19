@@ -5309,3 +5309,10 @@ Each finding was shown by a test that failed first, then fixed.
 - Test: `a_state_window_types_pastes_presses_and_sizes_a_program`, a program reading a typed line, a pasted line and an SGR mouse press at its cell, with its size unchanged until the window acts. Red first: the keys were refused, so nothing was read.
 - The same test then attaches a frame window: its size stays the state window's until the frame window presses a key, then it's the frame pane's again (red without the hand-back in `App::handle`).
 - Unverified: Find, pictures and OSC 52 copies still to come. On the side branch `claude-state-wire123`.
+
+## 2026-12-19 · Find in a program in a state window (#115, wire 1.23, side branch)
+
+- A window's `Find` on a program is answered in its next batch with a `Found`. It holds every match in the program's history and screen, found as the frame route's Find finds them (`cellix_core::pattern`, at most 10,000), by line number, with the epoch of the numbering. `App::state_program_find` numbers them from the oldest history line, `base − history`.
+- `ProgramPart::find` asks, and `step_found` steps through what came, from the newest, each way round. A match off the view is scrolled to a line below the area's top, and its lines are asked for. The part marks matches as the frame route does: the one it's on in `current_match`, the others in `found`. Matches from an older numbering aren't marked.
+- Tests: `find_in_a_program_comes_back_by_line_number` (red first: Find was refused and nothing came) and `a_program_part_finds_and_steps_through_what_was_found`, written before `find` and `step_found` existed. Its first draft had two mistakes of its own, which I fixed in the test: it expected no watch on the first step, though the part had never watched its view, and it expected a wrap where the steps don't wrap.
+- Unverified: Find doesn't follow new output; the window asks again. Pictures and OSC 52 copies still to come. On the side branch `claude-state-wire123`.

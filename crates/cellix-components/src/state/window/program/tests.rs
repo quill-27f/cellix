@@ -275,3 +275,62 @@ fn a_program_part_selects_and_copies_and_sizes_its_program() {
         })
     );
 }
+
+/// Find asks the server, which numbers what it finds; the part marks each match it holds,
+/// the one it's on as the frame route does, and steps from the newest, each way round,
+/// scrolling a match off the view into it and asking for its lines.
+#[test]
+fn a_program_part_finds_and_steps_through_what_was_found() {
+    use cellix_wire::state::program::Found;
+
+    let (mut replica, mut part) = holding(false);
+    assert_eq!(part.find("ev"), [Said::Act(Action::Find("ev".into()))]);
+    let at = |line, column, columns| Found {
+        line,
+        column,
+        columns,
+    };
+    replica
+        .delta(Delta {
+            epoch: 4,
+            base: 1,
+            seq: 2,
+            through: 0,
+            changes: vec![Change::Found {
+                id: PROGRAM,
+                epoch: 1,
+                found: vec![at(2, 0, 2), at(11, 2, 2), at(12, 0, 1)],
+            }],
+        })
+        .unwrap()
+        .unwrap();
+    let theme = Theme::named(None);
+    let bg = |grid: &Grid, x: u16, y: u16| grid.cell(AREA.x + x, AREA.y + y).style.bg;
+    // Watching its screen, as the window does once the program's head comes.
+    assert!(part.watch(&mut replica, AREA).is_some());
+
+    // On the newest, on the screen: marked as the one Find is on, the other there as found.
+    let said = part.step_found(&mut replica, AREA, true);
+    assert!(said.is_empty(), "{said:?}");
+    let grid = drawn(&part, &replica, true);
+    assert_eq!(bg(&grid, 0, 2), theme.current_match());
+    assert_eq!(bg(&grid, 2, 1), theme.found);
+    assert_eq!(bg(&grid, 3, 1), theme.found);
+    assert_ne!(bg(&grid, 4, 1), theme.found);
+
+    // Back one, still on the screen, then back to one in history: scrolled to with a line
+    // above it showing, and its lines asked for.
+    part.step_found(&mut replica, AREA, false);
+    assert_eq!(part.back, 0);
+    let grid = drawn(&part, &replica, true);
+    assert_eq!(bg(&grid, 2, 1), theme.current_match());
+    let said = part.step_found(&mut replica, AREA, false);
+    assert_eq!(part.back, 9);
+    assert_eq!(watched(&said), Some(vec![Lines::new(1, 4)]));
+    // Back from the oldest goes round to the newest, on the screen again.
+    part.step_found(&mut replica, AREA, false);
+    assert_eq!(part.back, 0);
+    // And forward from the newest round to the oldest.
+    part.step_found(&mut replica, AREA, true);
+    assert_eq!(part.back, 9);
+}
