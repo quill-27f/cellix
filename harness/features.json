@@ -14684,6 +14684,20 @@
     "passes": true
   },
   {
+    "id": "terminal-find-zoomed-match-clear-of-bar",
+    "milestone": 17,
+    "title": "A zoomed terminal's match is kept clear of the Find bar by where its row is drawn, not its number, and a press on it lands on its line (Codex, batch 7's review, 9)",
+    "test": "a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-short-screen-match-fits",
+    "milestone": 17,
+    "title": "On a terminal too short for the bar and a row of air above its match, the match is drawn only as much lower as keeps it in sight (Codex, batch 7's review, 9)",
+    "test": "a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits",
+    "passes": true
+  },
+  {
     "id": "browser-geo-edge",
     "milestone": 17,
     "title": "A geolocation at the edge of the integers is refused without overflow",

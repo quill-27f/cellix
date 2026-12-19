@@ -2806,11 +2806,14 @@ impl Session {
             let row = line as i32 - top;
             if (0..i32::from(area.h)).contains(&row) && column < area.w {
                 let wide = columns.min(area.w - column);
+                // On the last row the pane's border is drawn over the row's last pixel, and
+                // took the ring's foot with it (ui-expert, 108-terminal-find-first-short).
+                let last = row == i32::from(area.h) - 1;
                 let shape = Bounds::cells(
                     f32::from(area.x + column),
                     f32::from(area.y) + row as f32,
                     f32::from(wide),
-                    1.0,
+                    if last { 15.0 / 16.0 } else { 1.0 },
                 );
                 grid.panel(shape, 4, None, Some(theme.focus));
             }

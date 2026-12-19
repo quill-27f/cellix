@@ -123,6 +123,20 @@
   "108-terminal-find": {
     "'queue.push(4).is_err()\\n' right of a line": 2
   },
+  "108-terminal-find-first": {
+    "'assertion failed: queue.push(4).is_err()' left of a line": 4,
+    "'assertion failed: queue.push(4).is_err()' right of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
+    "'queue.push(4).is_err()\\n' left of a line": 4,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
+    "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
+    "'thread panicked at src/queue.rs:16:9:' right of a line": 2
+  },
+  "108-terminal-find-first-short": {
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
+  },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
   },
@@ -4147,13 +4161,5 @@
   },
   "scale-wide-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
-  },
-  "108-terminal-find-first": {
-    "'assertion failed: queue.push(4).is_err()' left of a line": 4,
-    "'assertion failed: queue.push(4).is_err()' right of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
-    "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
-    "'thread panicked at src/queue.rs:16:9:' right of a line": 2
   }
 }
