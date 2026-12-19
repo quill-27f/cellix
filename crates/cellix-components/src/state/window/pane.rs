@@ -153,10 +153,17 @@ impl Pane {
             match doc.line(line) {
                 Some(text) => {
                     let mut x = self.text_left;
-                    for (column, c) in text.chars().enumerate() {
+                    // The server's runs give bytes of the line, in order.
+                    let mut runs = doc.colours(line).iter().peekable();
+                    for (column, (at, c)) in text.char_indices().enumerate() {
                         let chosen = selection
                             .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
-                        let s = if chosen { ink.selected } else { ink.text };
+                        let mut s = if chosen { ink.selected } else { ink.text };
+                        let at = at as u32;
+                        while runs.next_if(|r| r.end <= at).is_some() {}
+                        if let Some(run) = runs.peek().filter(|r| r.start <= at) {
+                            s.fg = ink.token(run.token);
+                        }
                         x = grid.put_str(x, y, c.encode_utf8(&mut [0; 4]), s, right);
                         if x >= right {
                             break;

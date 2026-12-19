@@ -14893,5 +14893,12 @@
     "title": "A state window's panes draw their text, line numbers, selection and missing lines in the window's own theme, light as well as dark",
     "test": "a_panes_body_is_drawn_in_the_windows_theme",
     "passes": true
+  },
+  {
+    "id": "state-colours",
+    "milestone": 17,
+    "title": "A state window from wire 1.31 is sent the highlighter's colours of the lines it watches, keeps them with their lines across edits, and draws them in its own theme; a 1.30 window is sent none",
+    "test": "a_window_is_sent_its_codes_colours_from_1_31",
+    "passes": true
   }
 ]

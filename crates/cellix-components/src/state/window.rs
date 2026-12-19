@@ -14,8 +14,8 @@ mod program;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Measure, Rect, Style};
-use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply};
+use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, Token};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
@@ -36,14 +36,16 @@ enum Found {
     Gone,
     Many,
 }
-/// A pane's styles, from the window's theme: its text, line numbers, selection, and the
-/// mark of a line not here yet.
+
+/// A pane's styles, from the window's theme: its text, line numbers, selection, the mark of
+/// a line not here yet, and the colours of the code's tokens.
 #[derive(Clone, Copy)]
 pub struct Ink {
     pub text: Style,
     pub gutter: Style,
     pub selected: Style,
     pub missing: Style,
+    theme: Theme,
 }
 
 impl Ink {
@@ -59,6 +61,23 @@ impl Ink {
                 fg: theme.gutter.fg,
                 ..theme.text
             },
+            theme: *theme,
+        }
+    }
+
+    /// The colour a token of code is drawn in: the theme's, as the frame route's editor maps
+    /// the highlighter's tokens, and the text's own for one this client doesn't know.
+    pub fn token(&self, token: Token) -> Rgb {
+        let t = &self.theme;
+        match token {
+            Token::Keyword => t.keyword,
+            Token::String => t.string,
+            Token::Comment => t.comment,
+            Token::Function => t.function,
+            Token::Type => t.kind,
+            Token::Number | Token::Constant => t.number,
+            Token::Attribute | Token::Heading => t.accent,
+            Token::Unknown => t.text.fg,
         }
     }
 }

@@ -6663,6 +6663,42 @@ impl Editor {
         inks
     }
 
+    /// Highlights the text as it is now, if it wasn't: here for a small file, and for a
+    /// bigger one by asking the worker, whose answer `collect_highlights` takes.
+    fn ask_spans(&self, path: &Path, registry: &Registry) {
+        let revision = self.buffer.revision();
+        let rope = self.buffer.rope();
+        let mut cache = self.spans.borrow_mut();
+        if cache.as_ref().is_some_and(|(r, _)| *r == revision) {
+            return;
+        }
+        if rope.len_bytes() <= MAX_INLINE_HIGHLIGHT {
+            *cache = Some((revision, registry.highlight(path, &self.buffer.text())));
+            self.spans_bytes.set(rope.len_bytes());
+        } else if self.asked.get().0 != revision {
+            self.asked.set((revision, 0));
+            (self.worker.get_or_init(Worker::default)).request(path, self.buffer.text(), revision);
+        }
+    }
+
+    /// The highlighter's spans of the text as it is now, as a state window is sent them
+    /// (1.31): none until the worker answers for a bigger file, and none for a large one,
+    /// which the frame route colours a window at a time.
+    pub(crate) fn spans_now(&self) -> Option<std::cell::Ref<'_, [Span]>> {
+        let path = self.buffer.path()?;
+        if self.large() {
+            return None;
+        }
+        self.ask_spans(path, &self.registry);
+        let revision = self.buffer.revision();
+        std::cell::Ref::filter_map(self.spans.borrow(), |cache| {
+            (cache.as_ref())
+                .filter(|(r, _)| *r == revision)
+                .map(|(_, spans)| spans.as_slice())
+        })
+        .ok()
+    }
+
     fn draw_highlights(
         &self,
         grid: &mut Grid,
@@ -6680,25 +6716,15 @@ impl Editor {
             return;
         };
         let revision = self.buffer.revision();
-        let mut cache = self.spans.borrow_mut();
         let window;
+        if !self.large() {
+            self.ask_spans(path, registry);
+        }
+        let cache = self.spans.borrow();
         let (cached, spans): (u64, &[Span]) = if self.large() {
             window = self.large_colours(first_line, path);
             (revision, &window)
         } else {
-            if !cache.as_ref().is_some_and(|(r, _)| *r == revision) {
-                if rope.len_bytes() <= MAX_INLINE_HIGHLIGHT {
-                    *cache = Some((revision, registry.highlight(path, &self.buffer.text())));
-                    self.spans_bytes.set(rope.len_bytes());
-                } else if self.asked.get().0 != revision {
-                    self.asked.set((revision, 0));
-                    self.worker.get_or_init(Worker::default).request(
-                        path,
-                        self.buffer.text(),
-                        revision,
-                    );
-                }
-            }
             let Some((cached, spans)) = cache.as_ref() else {
                 return;
             };

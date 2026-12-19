@@ -8,9 +8,10 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 use cellix_core::Buffer;
+use cellix_lang::Span;
 use cellix_wire::state::{
-    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused, Reply,
-    Shell, Snapshot, Start, VERSION, Watch,
+    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused, Reply, Run,
+    Shell, Snapshot, Start, Token, VERSION, Watch,
 };
 
 use super::state_program::ProgramLink;
@@ -21,6 +22,8 @@ use crate::App;
 pub(super) const TREE_MINOR: u16 = 16;
 /// The first minor whose clients read programs.
 pub(super) const PROGRAM_MINOR: u16 = 30;
+/// The first minor whose clients read the colours of code.
+pub(super) const COLOUR_MINOR: u16 = 31;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -57,6 +60,8 @@ struct Watched {
     need: Vec<Lines>,
     /// The revision the client holds, or none until its head is sent.
     revision: Option<u64>,
+    /// The revision whose colours it was sent, and of which lines (1.31).
+    coloured: Option<(u64, Vec<Lines>)>,
 }
 
 /// The state route of one client.
@@ -82,6 +87,8 @@ pub(super) struct Link {
     pub programs: ProgramLink,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
+    /// Its client reads the colours of code (1.31).
+    pub colours: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -182,6 +189,62 @@ fn refuse(
     }
 }
 
+/// The colours of the lines a client watches that it wasn't sent at revision `now`: each
+/// line's runs of the highlighter's spans, by byte within the line. A line with none is sent
+/// too, so a window lets go of colours its text no longer has.
+fn colours(
+    buffer: &Buffer,
+    spans: &[Span],
+    watched: &mut Watched,
+    now: u64,
+) -> Vec<(u32, Vec<Run>)> {
+    let rope = buffer.rope();
+    let total = rope.len_lines() as u32;
+    let sent = match &mut watched.coloured {
+        Some((revision, sent)) if *revision == now => sent,
+        coloured => &mut coloured.insert((now, Vec::new())).1,
+    };
+    let mut out = Vec::new();
+    for range in &watched.interest {
+        let range = Lines::new(range.start.min(total), range.end.min(total));
+        for line in range.start..range.end {
+            if sent.iter().any(|s| s.start <= line && line < s.end) {
+                continue;
+            }
+            let from = rope.line_to_byte(line as usize);
+            let to = rope.line_to_byte(line as usize + 1);
+            let first = spans.partition_point(|s| s.end <= from);
+            let runs = (spans[first..].iter())
+                .take_while(|s| s.start < to)
+                .map(|s| Run {
+                    start: (s.start.max(from) - from) as u32,
+                    end: (s.end.min(to) - from) as u32,
+                    token: token(s.token),
+                })
+                .collect();
+            out.push((line, runs));
+        }
+        sent.push(range);
+    }
+    out
+}
+
+/// The wire's name for a kind of code.
+fn token(token: cellix_lang::Token) -> Token {
+    use cellix_lang::Token as T;
+    match token {
+        T::Keyword => Token::Keyword,
+        T::String => Token::String,
+        T::Comment => Token::Comment,
+        T::Function => Token::Function,
+        T::Type => Token::Type,
+        T::Number => Token::Number,
+        T::Constant => Token::Constant,
+        T::Attribute => Token::Attribute,
+        T::Heading => Token::Heading,
+    }
+}
+
 fn head(buffer: &Buffer) -> Head {
     Head {
         revision: buffer.revision(),
@@ -207,6 +270,7 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             refusals_named: false,
+            colours: false,
         }
     }
 
@@ -240,6 +304,7 @@ impl Link {
                     interest: vec![lines],
                     need: Vec::new(),
                     revision: Some(buffer.revision()),
+                    coloured: None,
                 },
             );
         }
@@ -269,6 +334,7 @@ impl Link {
                 continue;
             };
             watched.revision = Some(buffer.revision());
+            watched.coloured = None;
             watched.need.clear();
             // What doesn't fit goes in the batches after, as asked for.
             let mut sent = Vec::new();
@@ -335,6 +401,7 @@ impl Link {
             interest: Vec::new(),
             need: Vec::new(),
             revision: None,
+            coloured: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -457,6 +524,7 @@ impl Link {
                     head: head(buffer),
                 });
                 watched.need = watched.interest.clone();
+                watched.coloured = None;
             }
             watched.revision = Some(now);
             // Lines asked for, within the batch's budget; the rest wait for the next.
@@ -483,6 +551,19 @@ impl Link {
                 buffer,
                 refused,
             );
+            // After the text, so they're of the revision the window holds by then.
+            if self.colours
+                && let Some(spans) = app.state_spans(*id)
+            {
+                let lines = colours(buffer, &spans, watched, now);
+                if !lines.is_empty() {
+                    changes.push(Change::Colours {
+                        id: *id,
+                        revision: now,
+                        lines,
+                    });
+                }
+            }
         }
         for id in gone {
             self.watched.remove(&id);

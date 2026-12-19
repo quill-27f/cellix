@@ -5580,10 +5580,23 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view back through history and its selection are its own, and what it's typed goes to the
   program as actions, never predicted. A
   peer older than 1.30 is told of no programs.
+- **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
+  frame route's: after a batch's text of a document, a `Colours` change gives each line the
+  window watches its runs (`Run`: bytes of the line and a `Token`), at the revision it was
+  read at, a line with none included so a window lets go of colours its text lost. The
+  server keeps, per window and document, the revision it last sent colours of and which
+  lines, and sends again only lines not yet sent at the revision now: all of them after an
+  edit, only the new ones after a watch moves. A small file is highlighted as the batch is
+  made; a bigger one is asked of the editor's worker, its colours going in the batch after
+  it answers; a large one, which the frame route colours a window at a time, gets none yet.
+  The window keeps colours by line, takes only those of the revision it holds, moves them
+  with the lines after a splice and drops those of the lines it touched until new ones come,
+  and draws them in its own theme (`Ink::token`, the frame route's mapping of tokens to
+  theme colours); an unknown token is drawn as text. A peer older than 1.31 is sent none.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
-- Not yet on the state route: everything but the tabs and the text of plain documents —
-  highlighting, suggestions, find, splits, the side pane, Review and every other surface,
+- Not yet on the state route: everything but the tabs, the text of plain documents and its
+  colours (but a large file's) — suggestions, find, splits, the side pane, Review and every other surface,
   and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 

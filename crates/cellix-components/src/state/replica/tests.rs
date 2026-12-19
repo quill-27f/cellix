@@ -657,3 +657,50 @@ fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
         assert_eq!(doc.line(n), Some(format!("line {n}").as_str()));
     }
 }
+
+/// A document's colours come by line at a revision, and stay with their lines across an
+/// edit: the lines it touched lose theirs until new ones come, those after it move with it,
+/// and colours of a revision the document has moved past aren't taken.
+#[test]
+fn colours_stay_with_their_lines_across_an_edit() {
+    use cellix_wire::state::{Run, Token};
+    let mut replica = holding("fn a\nfn b\nfn c\nfn d\n");
+    let run = |token| {
+        vec![Run {
+            start: 0,
+            end: 2,
+            token,
+        }]
+    };
+    let colours = |revision, lines: &[u32]| Change::Colours {
+        id: DOC,
+        revision,
+        lines: lines.iter().map(|l| (*l, run(Token::Keyword))).collect(),
+    };
+    replica
+        .delta(delta(1, vec![colours(1, &[0, 1, 2, 3])]))
+        .unwrap();
+    let coloured = |replica: &Replica| -> Vec<u32> {
+        let doc = replica.doc(DOC).unwrap();
+        (0..doc.head.lines)
+            .filter(|l| !doc.colours(*l).is_empty())
+            .collect()
+    };
+    assert_eq!(coloured(&replica), [0, 1, 2, 3]);
+    // A new line typed inside line 1: line 1 and the new line 2 wait for theirs, and lines 2
+    // and 3 move down to 3 and 4.
+    replica
+        .delta(delta(2, vec![splice(1, 7, 0, 6, "x\ny")]))
+        .unwrap();
+    assert_eq!(coloured(&replica), [0, 3, 4]);
+    // Colours read at the revision before the edit are of lines that have moved.
+    replica.delta(delta(3, vec![colours(1, &[1, 2])])).unwrap();
+    assert_eq!(coloured(&replica), [0, 3, 4]);
+    replica.delta(delta(4, vec![colours(2, &[1, 2])])).unwrap();
+    assert_eq!(coloured(&replica), [0, 1, 2, 3, 4]);
+    // Two lines joined into one: the joined line waits, the rest move up.
+    replica
+        .delta(delta(5, vec![splice(2, 4, 1, 5, "")]))
+        .unwrap();
+    assert_eq!(coloured(&replica), [1, 2, 3]);
+}

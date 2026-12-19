@@ -1546,3 +1546,43 @@ fn a_panes_body_is_drawn_in_the_windows_theme() {
         let _ = w;
     }
 }
+
+/// A document's lines are drawn in the colours the server's highlighter gave them, through
+/// the window's own theme, in the dark theme and the light alike.
+#[test]
+fn a_documents_code_is_coloured_by_the_windows_theme() {
+    use cellix_wire::state::{Run, Token};
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("fn main() {}\n");
+        f.window.theme = theme;
+        let runs = vec![
+            Run {
+                start: 0,
+                end: 2,
+                token: Token::Keyword,
+            },
+            Run {
+                start: 3,
+                end: 7,
+                token: Token::Function,
+            },
+        ];
+        f.batch(
+            0,
+            vec![Change::Colours {
+                id: A,
+                revision: 1,
+                lines: vec![(0, runs)],
+            }],
+        );
+        f.draw();
+        let y = (0..f.grid.height())
+            .find(|y| f.grid.row_text(*y).contains("fn main"))
+            .expect("the line drawn");
+        let x = f.grid.row_text(y).find("fn main").unwrap() as u16;
+        assert_eq!(f.grid.cell(x, y).style.fg, theme.keyword, "fn");
+        assert_eq!(f.grid.cell(x + 3, y).style.fg, theme.function, "main");
+        assert_eq!(f.grid.cell(x + 7, y).style.fg, theme.text.fg, "(");
+        assert_eq!(f.grid.cell(x, y).style.bg, theme.text.bg);
+    }
+}

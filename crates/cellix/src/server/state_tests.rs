@@ -560,3 +560,58 @@ fn the_trace_on_the_state_route() {
         "opening sends a screen, not the file"
     );
 }
+
+/// A window from 1.31 is sent the highlighter's colours of the lines it watches, and draws
+/// them in its theme; after an edit, the lines' colours at the new revision. One from 1.30 is
+/// sent none, since it couldn't read them.
+#[test]
+fn a_window_is_sent_its_codes_colours_from_1_31() {
+    use cellix_wire::state::Token;
+    let text = "fn main() {\n    let x = 1;\n}\n";
+    for minor in [cellix_wire::MINOR, 30] {
+        let (_dir, mut core) = core_with(&[("main.rs", text)]);
+        let mut client = StateClient::attach_at(&mut core, (60, 12), minor);
+        settle(&mut core, &mut [&mut client]);
+        let id = client.state.window.active().unwrap();
+        let doc = client.state.replica.doc(id).unwrap();
+        let tokens = |client: &StateClient, line| -> Vec<(u32, u32, Token)> {
+            let doc = client.state.replica.doc(id).unwrap();
+            (doc.colours(line).iter())
+                .map(|r| (r.start, r.end, r.token))
+                .collect()
+        };
+        assert_eq!(doc.line(0), Some("fn main() {"));
+        if minor < 31 {
+            assert!(tokens(&client, 0).is_empty() && tokens(&client, 1).is_empty());
+            assert!(client.state.problems.is_empty());
+            continue;
+        }
+        assert!(
+            tokens(&client, 0).contains(&(0, 2, Token::Keyword)),
+            "{:?}",
+            tokens(&client, 0)
+        );
+        assert!(
+            tokens(&client, 1).contains(&(4, 7, Token::Keyword)),
+            "{:?}",
+            tokens(&client, 1)
+        );
+        let theme = cellix_components::theme::Theme::named(None);
+        let (x, y) = (0..client.grid.height())
+            .find_map(|y| (client.grid.row_text(y).find("fn main")).map(|x| (x as u16, y)))
+            .expect("the line drawn");
+        assert_eq!(client.grid.cell(x, y).style.fg, theme.keyword);
+        // A line put above: the colours are of the new revision, and still the keyword's.
+        client.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut client]);
+        let doc = client.state.replica.doc(id).unwrap();
+        assert_eq!(doc.line(1), Some("fn main() {"));
+        assert!(
+            tokens(&client, 1).contains(&(0, 2, Token::Keyword)),
+            "{:?}",
+            tokens(&client, 1)
+        );
+        assert!(tokens(&client, 0).is_empty(), "{:?}", tokens(&client, 0));
+        assert!(client.state.problems.is_empty());
+    }
+}

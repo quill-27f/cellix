@@ -3,11 +3,11 @@
 //! batch it builds on, each object's revision and the bounds of what is held, and only
 //! then does it replace what the window draws from.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Folder, Head, Lines, Object, ObjectId, Question, Shell, Snapshot, Start,
-    Watch, break_ends, ends_with_break, without_break,
+    Change, Chunk, Delta, Folder, Head, Lines, Object, ObjectId, Question, Run, Shell, Snapshot,
+    Start, Watch, break_ends, ends_with_break, without_break,
 };
 
 mod folders;
@@ -102,6 +102,8 @@ pub struct Doc {
     held: Vec<Held>,
     /// Lines the newest watch asked for that haven't come yet.
     coming: Vec<Lines>,
+    /// How held lines are coloured, by line, as the server's highlighter read them.
+    colours: BTreeMap<u32, Vec<Run>>,
 }
 
 impl Doc {
@@ -112,7 +114,47 @@ impl Doc {
             generation: 0,
             held: Vec::new(),
             coming: Vec::new(),
+            colours: BTreeMap::new(),
         }
+    }
+
+    /// How line `line` is coloured: runs by byte within it, none until they come.
+    pub fn colours(&self, line: u32) -> &[Run] {
+        self.colours.get(&line).map_or(&[], Vec::as_slice)
+    }
+
+    /// Takes the colours of lines read at `revision`; ones of another revision are of lines
+    /// that may have moved since, and new ones follow.
+    fn take_colours(&mut self, revision: u64, lines: Vec<(u32, Vec<Run>)>) {
+        if revision != self.head.revision {
+            return;
+        }
+        for (line, runs) in lines {
+            if line < self.head.lines {
+                self.colours.insert(line, runs);
+            }
+        }
+    }
+
+    /// Keeps colours with their lines across a splice at byte `at` that makes the document
+    /// `lines` lines long: those of the lines it touched go until new ones come, and those
+    /// after it move by the lines it added or took away. Where the splice's line isn't held
+    /// none can be placed, so all go.
+    fn move_colours(&mut self, at: u64, lines: u32, insert: &str) {
+        let Some((first, _)) = self.position_of(at) else {
+            self.colours.clear();
+            return;
+        };
+        let added = break_ends(insert).count() as i64;
+        let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
+        let removed = (added - moved).max(0) as u32;
+        let mut kept = std::mem::take(&mut self.colours);
+        let after = kept.split_off(&(first + removed + 1));
+        kept.retain(|line, _| *line < first);
+        for (line, runs) in after {
+            kept.insert((i64::from(line) + moved) as u32, runs);
+        }
+        self.colours = kept;
     }
 
     /// Whether `line` was asked for by the newest watch and is on its way.
@@ -352,6 +394,7 @@ impl Doc {
             return Err("a splice past the document's end".into());
         }
         let bytes = self.head.bytes - remove + insert.len() as u64;
+        self.move_colours(at, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
             self.held.clear();
@@ -969,6 +1012,18 @@ impl Replica {
                     }
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
+                Change::Colours {
+                    id,
+                    revision,
+                    lines,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id) {
+                        doc.take_colours(revision, lines);
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);

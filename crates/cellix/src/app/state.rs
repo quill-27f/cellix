@@ -187,6 +187,15 @@ impl App {
         self.state_index(id).map(|i| &self.editors[i].buffer)
     }
 
+    /// The highlighter's spans of document `id` at its revision now, when it has them.
+    pub(crate) fn state_spans(
+        &self,
+        id: ObjectId,
+    ) -> Option<std::cell::Ref<'_, [cellix_lang::Span]>> {
+        self.state_index(id)
+            .and_then(|i| self.editors[i].spans_now())
+    }
+
     pub(super) fn state_index(&self, id: ObjectId) -> Option<usize> {
         self.editors.iter().position(|e| e.object == id)
     }
