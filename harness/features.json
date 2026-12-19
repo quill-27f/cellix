@@ -14128,5 +14128,12 @@
     "title": "The bell's needs-you dot stands 8 px or more from the count beside it, in both themes, and the bell's place is no wider than its count (#131's and #126's reviews)",
     "test": "the_bells_dot_keeps_air_from_its_count",
     "passes": true
+  },
+  {
+    "id": "terminal-find-match-clear-of-bar",
+    "milestone": 17,
+    "title": "A terminal's match the Find bar would cover is drawn below it, presses land on what's drawn, and with Find put away the terminal is back in place (#126)",
+    "test": "a_terminal_match_under_the_find_bar_is_drawn_below_it",
+    "passes": true
   }
 ]

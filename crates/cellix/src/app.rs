@@ -10887,6 +10887,36 @@ impl App {
             if find.pane || (find.listed && find.looked == Looked::Pane))
     }
 
+    /// Rows the terminal in front is drawn lower while Find, over it, is on a match its bar
+    /// would cover: the rows down to the bar's foot and one of air. VS
+    /// Code's editor makes room over its first line while its Find is open; a terminal's top
+    /// row had nothing to scroll it out from under (#126, 108-terminal-find). Its program
+    /// keeps its size, so it isn't told to redraw, and its last rows are out of sight until
+    /// Find moves on or is put away.
+    fn find_lift(&self, screen: Rect) -> u16 {
+        if !self.find_on_pane() || self.dock.listing() {
+            return 0;
+        }
+        let Some(row) = self.dock.session().and_then(Session::found_row) else {
+            return 0;
+        };
+        // The bar stands a row under the screen's top, which it leaves in sight.
+        let bar = self.find_bar();
+        let covered = bar.bottom().saturating_sub(screen.y);
+        let under = row >= i32::from(bar.y.saturating_sub(screen.y)) && row < i32::from(covered);
+        // A row more, so its first row has the row of air under the bar it has over it: right
+        // under, the panel's foot was 7 px over a "$" (ui-expert, 108-terminal-find-first).
+        let lift = covered + 1;
+        if under && lift < screen.h { lift } else { 0 }
+    }
+
+    /// Where the terminal in front is drawn and pressed: its screen, less the rows Find's
+    /// bar makes room with (`find_lift`).
+    fn shown_screen(&self, screen: Rect) -> Rect {
+        let lift = self.find_lift(screen);
+        Rect::new(screen.x, screen.y + lift, screen.w, screen.h - lift)
+    }
+
     /// The Find bar, a row taller with the replace row. Over the pane it stands a row under
     /// the tab line, at its right, as it does over a file: on the row right under the line
     /// its panel, which reaches a tenth of a row past its own, lay over the line.
@@ -16496,7 +16526,7 @@ impl App {
     }
 
     fn dock_pointer(&self, mouse: MouseEvent) -> ((u16, u16), (f32, f32)) {
-        let screen = self.dock_screen().unwrap_or_default();
+        let screen = self.shown_screen(self.dock_screen().unwrap_or_default());
         let size = self
             .dock
             .session()
@@ -16505,7 +16535,7 @@ impl App {
     }
 
     fn session_spot(&self, x: u16, y: u16) -> (u16, u16) {
-        let screen = self.dock_screen().unwrap_or_default();
+        let screen = self.shown_screen(self.dock_screen().unwrap_or_default());
         let size = self
             .dock
             .session()
@@ -16756,15 +16786,20 @@ impl App {
                 }
             }
             Some(session) => {
+                let shown = self.shown_screen(screen);
+                if shown.y > screen.y {
+                    let room = Rect::new(screen.x, screen.y, screen.w, shown.y - screen.y);
+                    grid.fill(room, theme.sidebar);
+                }
                 let from = grid.painted_so_far();
                 self.draw_program(
                     grid,
-                    screen,
+                    shown,
                     session,
                     self.has_keys(self.dock.active),
                     theme.sidebar.bg,
                 );
-                self.inset_program(grid, screen, from);
+                self.inset_program(grid, shown, from);
                 self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
                     let mark = (session.mark())
@@ -25360,6 +25395,7 @@ impl App {
         let (Some(screen), Some(session)) = (self.dock_screen(), self.dock.session()) else {
             return;
         };
+        let screen = self.shown_screen(screen);
         let Some((x, y)) = session.cursor_in(screen, self.has_keys(self.dock.active)) else {
             return;
         };
@@ -43455,6 +43491,47 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let row = showing(&app, "late-needle").unwrap();
         assert_ne!(cell(&grid, row, 0), app.view.theme.current_match());
+    }
+
+    /// A match the Find bar would cover is drawn clear of it, as VS Code's editor makes room
+    /// over its first line while its Find is open: at the top of the terminal's text there was
+    /// nothing to scroll it out from under (#126, 108-terminal-find). A press lands on what's
+    /// drawn there, and with Find put away the terminal is back in its place.
+    #[test]
+    fn a_terminal_match_under_the_find_bar_is_drawn_below_it() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        let lines = "echo first; echo 'a queue here'; echo third; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        shows(&mut app, "third");
+        app.dock.focused = true;
+        let pane = app.dock_screen().unwrap();
+        let rows = app.dock.session().unwrap().rows();
+        assert_eq!(rows.get(1).map(String::as_str), Some("a queue here"));
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        typed(&mut app, "queue");
+        let grid = screen(&app);
+        assert!(grid.text().contains("1 of 1"), "{}", grid.text());
+        let bar = app.find_bar();
+        let current = app.view.theme.current_match();
+        let marked = (pane.y..pane.bottom())
+            .find(|y| (pane.x..pane.right()).any(|x| grid.cell(x, *y).style.bg == current))
+            .expect("the match is drawn");
+        assert!(
+            marked > bar.bottom(),
+            "the match on row {marked}, the bar's rows end at {}",
+            bar.bottom()
+        );
+        let (_, line) = app.session_spot(pane.x + 4, marked);
+        assert_eq!(line, 1, "a press on the match lands on its line");
+
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        let grid = screen(&app);
+        let (text, _) = row_chars(&grid, pane, pane.y + 1);
+        assert!(text.starts_with("a queue here"), "{text:?}");
     }
 
     /// What the stand-in agent wrote down, once it has `want`.

@@ -2242,7 +2242,9 @@ moving a column along where it would stand on one (`measures::clear_of_lines`): 
 and a tab's menu had their left line on the file's sheet's; the Find bar over the side pane
 stands a row under the tab line, as it does over a file, ends where the pane's lists' words do,
 two columns in, with its box from its edge where it has no chevron, and a sliver of what's
-under it either side is cleared. A band behind a pointed or picked row stands 8 px in from the sheet's line on both
+under it either side is cleared. While the match it's on in a terminal would be under it, the terminal is drawn lower, by
+the rows down to the bar's foot and a row of air, as VS Code's editor makes room over its first line; the
+program keeps its size (#126). A band behind a pointed or picked row stands 8 px in from the sheet's line on both
 sides (`measures::band`), counting the half of the frame's column the side pane's sheet starts
 in and the line's own two pixels (`measures::line_pixels`; counted as one, Problems' band
 stood 7 px from it), in the sidebar's lists too (Source Control's, the Timeline's and Agent
