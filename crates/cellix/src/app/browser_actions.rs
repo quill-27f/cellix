@@ -47,6 +47,20 @@ impl App {
         if self.view.browser_taken {
             return refuse(reply, "The person has taken over the browser");
         }
+        // An older Desktop can't read these inputs and would never answer: say so now rather
+        // than leave the caller waiting for the request to expire.
+        if self.view.native_browser
+            && !self.view.browser_checks
+            && matches!(
+                &action.verb,
+                cellix_wire::browser::Verb::Computer {
+                    input: cellix_wire::browser::computer::Input::Emulate { .. }
+                        | cellix_wire::browser::computer::Input::Capture { .. }
+                }
+            )
+        {
+            return refuse(reply, "Update Desktop to check pages at other sizes");
+        }
         let now = Instant::now();
         if deadline.saturating_duration_since(now) < Duration::from_secs(52) {
             return refuse(reply, "The browser request expired");

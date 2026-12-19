@@ -76,6 +76,7 @@ use crate::snippets::Snippet;
 use crate::source::{Hit as SourceHit, Source as SourceControl};
 
 mod agent_branch;
+pub(crate) mod answers;
 mod available;
 mod blink;
 mod brief;
@@ -931,6 +932,8 @@ enum Choice {
     /// Receive a file from the terminal's machine into this folder, replacing or keeping both
     /// where its name is already taken.
     ReceiveFile(String, PathBuf, crate::files::Conflict),
+    /// Stop the pane's session with this `local_id`, if it's still there. By its id, not its
+    /// place: a tab before it may go while the question is up (Codex's batch 3 review, 4).
     CloseSession(usize),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
@@ -1841,6 +1844,11 @@ pub struct App {
     /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
     /// over every window: any of them answers it, and the first answer closes it everywhere.
     asking: Option<Confirm>,
+    /// Who asked the question in `asking`, under what id, and of which file: a state window
+    /// answers that question alone, as the window that asked it would.
+    raised: Option<answers::Raised>,
+    /// The windows that have drawn the question in `asking` since it was asked.
+    question_seen: RefCell<Vec<view::ViewId>>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -1997,8 +2005,11 @@ pub struct App {
     /// The quit under way closes this workspace from its tile, on purpose, rather than
     /// quitting Cellix: what it stops is forgotten, as a closed tab's is.
     pub closing_workspace: bool,
-    /// The answer to quitting was not to save, so unsaved edits aren't kept for next time.
-    discarded: bool,
+    /// The unsaved files Quit's Don't Save threw away, at the revisions it was answered at:
+    /// those edits aren't kept for next time. An edit made since, in one of them or another
+    /// file, after Keep Running or a reconnect, is new work and is kept (Codex's batch 3
+    /// review, 3).
+    discarded: Vec<(cellix_wire::state::ObjectId, u64)>,
     /// Something for the workspaces around this one to do, taken by them.
     pub workspace_request: Option<WorkspaceRequest>,
     /// The Project setup page, while it's open: a harness's questions and its Review.
@@ -2074,6 +2085,12 @@ pub struct App {
     /// The prompts typed in to go on their own, by `cellix_agent::prompt_key`: one comment
     /// asked about from its card. The prompt hook asks, and hands that prompt nothing else.
     alone: Vec<u64>,
+    /// When each agent holding harness work was last told its pace, in milliseconds, by its
+    /// name: told at most every quarter of an hour (`Request::Pace`).
+    pace_told: HashMap<String, u64>,
+    /// How many of its rows the agents layout's list Desktop's workspace draws itself is
+    /// scrolled past (`draw_own_rail`).
+    rail_top: usize,
     /// A `Z` typed in Neovim's normal mode, waiting to see if it's `ZZ` or `ZQ`.
     neovim_z: bool,
     /// A review check waiting for an agent to be started.
@@ -2225,6 +2242,8 @@ impl App {
             panes: vec![0],
             views: view::Views::default(),
             asking: None,
+            raised: None,
+            question_seen: RefCell::new(Vec::new()),
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2245,6 +2264,8 @@ impl App {
             checks: checks::Checks::default(),
             comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
+            pace_told: HashMap::new(),
+            rail_top: 0,
             pending_review: None,
             neovim_z: false,
             finding: None,
@@ -2266,7 +2287,7 @@ impl App {
             sync_result: None,
             keep_running: false,
             closing_workspace: false,
-            discarded: false,
+            discarded: Vec::new(),
             workspace_request: None,
             setup_page: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
@@ -9795,13 +9816,20 @@ impl App {
                 self.stop_confirmed = true;
                 self.run(Command::Quit);
             }
-            Choice::CloseSession(index) => self.dock.close(index),
+            Choice::CloseSession(id) => {
+                if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
+                    self.dock.close(at);
+                }
+            }
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),
             },
             Choice::Discard(leaving) => {
-                self.discarded |= leaving == Leaving::Quit;
+                if leaving == Leaving::Quit {
+                    // What the question showed: the answer asks again if this changed.
+                    self.discarded = self.unsaved_now();
+                }
                 self.leave(leaving);
             }
             Choice::Delete(paths) => self.delete_paths(&paths),
@@ -9897,6 +9925,7 @@ impl App {
         let count = confirm.buttons.len();
         let picked = match key.key {
             Key::Esc => {
+                self.raised = None;
                 self.choose(Choice::Cancel);
                 return;
             }
@@ -9918,9 +9947,12 @@ impl App {
             }
             _ => None,
         };
-        match picked.and_then(|i| confirm.buttons.get(i)) {
-            Some((_, choice)) => self.choose(choice.clone()),
-            None => self.asking = Some(confirm),
+        let picked = picked.filter(|i| *i < count && self.may_answer_here());
+        self.asking = Some(confirm);
+        if let Some(index) = picked
+            && let Err(why) = self.answer(index)
+        {
+            self.say(why);
         }
     }
 
@@ -15308,7 +15340,8 @@ impl App {
                         Self::program_size(
                             (
                                 r.w.saturating_sub(
-                                    1 + u16::from(air && r.right() >= self.view.size.0),
+                                    (inside[at].x - r.x)
+                                        + u16::from(air && r.right() >= self.view.size.0),
                                 )
                                 .max(1),
                                 r.h.saturating_sub(1),
@@ -15461,12 +15494,13 @@ impl App {
             return;
         }
         let name = self.dock.sessions[index].name.clone();
+        let id = self.dock.sessions[index].local_id;
         self.put_question(Confirm {
             title: format!("Stop {name}?"),
             detail: "What it's doing will stop.".to_string(),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
-                ("Stop", Choice::CloseSession(index)),
+                ("Stop", Choice::CloseSession(id)),
             ],
             selected: 0,
         });
@@ -16805,7 +16839,7 @@ impl App {
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
                     let mark = (session.mark())
                         .unwrap_or(crate::dock::TabMark::NeedsYou { question: false });
-                    self.draw_asking_line(grid, screen, (&line, mark));
+                    self.draw_asking_line(grid, (area, screen), (&line, mark));
                 }
                 if session.stopped.is_some() || session.browser_failure.is_some() {
                     self.draw_stopped(grid);
@@ -16905,7 +16939,7 @@ impl App {
     fn draw_asking_line(
         &self,
         grid: &mut Grid,
-        screen: Rect,
+        (area, screen): (Rect, Rect),
         (line, session_mark): (&str, crate::dock::TabMark),
     ) {
         if screen.h < 3 || screen.w < 12 {
@@ -16913,7 +16947,14 @@ impl App {
         }
         let theme = &self.view.theme;
         let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
-        let row = Rect::new(screen.x, screen.y, screen.w, 1);
+        // Beside the file, where the program keeps its air from the sheet's line, the wash
+        // runs from that line, as it does to the pane's end on the right.
+        let (from, left) = if !self.agents_layout() && self.sheet_air(area) > 1 {
+            (area.x + 1, f32::from(area.x) + SHEET_EDGE)
+        } else {
+            (screen.x, f32::from(screen.x))
+        };
+        let row = Rect::new(from, screen.y, screen.right() - from, 1);
         let style = Style {
             fg: theme.text.fg,
             bg: ground,
@@ -16922,12 +16963,8 @@ impl App {
         };
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
-            let band = Bounds::cells(
-                f32::from(screen.x),
-                f32::from(screen.y),
-                f32::from(screen.w),
-                1.0,
-            );
+            let right = f32::from(screen.right());
+            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;
@@ -17483,7 +17520,9 @@ impl App {
                 if editor.conflict {
                     return Err(io::Error::other("Resolve the change on disk first"));
                 }
-                editor.buffer.save()?;
+                // Through the editor, as Save writes it: a notebook as its JSON, never the
+                // page it's edited as.
+                editor.save()?;
             }
         }
         Ok(())
@@ -19368,6 +19407,9 @@ impl App {
                 }
                 let _ = reply.send(found.is_some());
             }
+            Request::Pace { name, reply } => {
+                let _ = reply.send(self.pace_for(&name));
+            }
             Request::TakeThreads(reply) => {
                 let mut sent = Vec::new();
                 for thread in self.threads.iter_mut().filter(|t| t.waiting()) {
@@ -20184,6 +20226,15 @@ impl App {
                     .or(named)
                     .or_else(|| self.dock.sessions.iter().position(live))
                 {
+                    // A helper has no tab to bring forward: it's looked at in peek.
+                    Some(index)
+                        if !self.dock.sessions[index].tabbed
+                            && self.dock.sessions[index].called().is_some() =>
+                    {
+                        let name = self.dock.sessions[index].called().unwrap_or_default();
+                        let name = name.to_string();
+                        self.open_peek(&name);
+                    }
                     Some(index) => {
                         self.dock.active = Some(index);
                         self.dock.open = true;
@@ -20266,9 +20317,10 @@ impl App {
             .iter()
             .filter_map(|editor| {
                 let path = editor.buffer.path()?;
-                let unsaved =
-                    (editor.buffer.is_dirty() && !editor.buffer.incomplete() && !self.discarded)
-                        .then(|| editor.buffer.text());
+                let unsaved = (editor.buffer.is_dirty()
+                    && !editor.buffer.incomplete()
+                    && !self.thrown(editor))
+                .then(|| editor.buffer.text());
                 let (cursor, top) = editor
                     .restore_view
                     .unwrap_or((editor.selections.primary().head, editor.top));
@@ -20298,6 +20350,11 @@ impl App {
         }
     }
 
+    /// Whether `editor`'s unsaved edits are what Quit's Don't Save threw away, unchanged since.
+    fn thrown(&self, editor: &Editor) -> bool {
+        (self.discarded.iter()).any(|d| *d == (editor.object, editor.buffer.revision()))
+    }
+
     fn kept_pane(&self) -> KeptPane {
         KeptPane {
             splits: self.current_splits(),
@@ -20325,7 +20382,7 @@ impl App {
             let Some(path) = editor.buffer.path() else {
                 continue;
             };
-            let unsaved = editor.buffer.is_dirty() && !self.discarded;
+            let unsaved = editor.buffer.is_dirty() && !self.thrown(editor);
             let text = unsaved.then(|| editor.buffer.revision());
             let place = (editor.selections.primary().head, editor.top);
             (path, place, text, editor.zoom_asked()).hash(&mut mark);
@@ -21332,6 +21389,9 @@ impl App {
             self.press_agents_header(mouse.x);
             return;
         }
+        if self.press_own_rail(mouse) {
+            return;
+        }
 
         // Inside Claude Code the wheel comes with no position. Over the side pane it scrolls
         // the pane, which only the pointer's last move can tell; elsewhere it means the file.
@@ -22187,10 +22247,13 @@ impl App {
         let at = (x, fine + raise);
         let on = spots
             .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at));
-        match on {
-            Some(index) => self.choose(confirm.buttons[index].1.clone()),
-            None => self.asking = Some(confirm),
+            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
+            .filter(|_| self.may_answer_here());
+        self.asking = Some(confirm);
+        if let Some(index) = on
+            && let Err(why) = self.answer(index)
+        {
+            self.say(why);
         }
     }
 
@@ -24539,8 +24602,12 @@ impl App {
         grid.edge = Some(theme.activity.bg);
         if self.agents_layout() {
             self.draw_agents_header(grid);
+            self.draw_own_rail(grid);
             self.draw_dock(grid);
             self.draw_status(grid);
+            // A helper opened from the list is looked at here too: without it, its row's press
+            // opened peek and nothing showed it (to-do #128).
+            self.draw_peek(grid);
             self.draw_consent(grid);
             self.draw_tab_drag(grid);
             self.draw_overlay(grid);
@@ -26017,6 +26084,7 @@ impl App {
             grid.caret = None;
             grid.cursor = None;
             self.draw_confirm(grid, confirm);
+            self.saw_question();
         }
     }
 
@@ -37036,6 +37104,58 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
     }
 
+    /// Quit's Don't Save throws away the unsaved edits it asked about and no others: an
+    /// edit made after the answer, before the workspace has gone, in another file or in the
+    /// same one, is kept for next time (Codex's batch 3 review, 3).
+    #[test]
+    fn edits_after_quit_s_don_t_save_are_kept() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        app.open(&root.join("alpha.txt")).unwrap();
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "THROWAWAY ");
+        let object = |app: &App, name: &str| {
+            let at = app.editors.iter().position(|e| e.title() == name);
+            app.editors[at.expect(name)].object
+        };
+        let alpha = object(&app, "alpha.txt");
+        app.run(Command::Quit);
+        let (x, y) = find(&screen(&app), "Don't Save");
+        app.handle(mouse(MouseKind::Left, x, y));
+        assert!(app.quit);
+        // Another window's edits, queued behind the answer, before the workspace goes.
+        app.state_edit(alpha, 0, 0, "KEEP ").unwrap();
+        app.finish().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1, "alpha.txt's edit came back");
+        let text = |app: &App, name: &str| {
+            let at = app.editors.iter().position(|e| e.title() == name);
+            app.editors[at.expect(name)].buffer.text()
+        };
+        assert!(text(&again, "alpha.txt").starts_with("KEEP "));
+        assert!(
+            !text(&again, "beta.rs").contains("THROWAWAY"),
+            "what it asked about went"
+        );
+        drop(again);
+        // And in the file it asked about: an edit after the answer is new work, kept.
+        let mut app = App::new(root.clone(), (100, 30));
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "THROWAWAY ");
+        let beta = object(&app, "beta.rs");
+        app.run(Command::Quit);
+        let (x, y) = find(&screen(&app), "Don't Save");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.state_edit(beta, 0, 0, "LATER ").unwrap();
+        app.finish().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1, "beta.rs's later edit came back");
+        assert!(text(&again, "beta.rs").starts_with("LATER "));
+        let _ = fs::remove_dir_all(crate::hold::folder_of(&root));
+    }
+
     /// Unix only: the stand-in for loginctl is a shell script.
     #[test]
     #[cfg(unix)]
@@ -38179,8 +38299,45 @@ chmod +x terminal-browser"#,
             assert!(app.dock.sessions.is_empty());
             return;
         };
-        app.choose(Choice::CloseSession(0));
+        app.choose(Choice::CloseSession(app.dock.sessions[0].local_id));
         assert!(app.dock.sessions.is_empty());
+    }
+
+    /// Stop asks about one session and stops that one wherever its tab is by the answer:
+    /// after a tab before it ends, Stop doesn't stop the session now in its place, and once
+    /// the one asked about has gone, it stops nothing (Codex's batch 3 review, 4).
+    #[test]
+    fn stop_stops_the_session_it_asked_about() {
+        let (_dir, mut app) = project();
+        let root = app.workspace.root().to_path_buf();
+        for name in ["A", "B", "C", "D"] {
+            let script = format!("echo ready-{name}; sleep 30");
+            let argv = ["sh".to_string(), "-c".to_string(), script];
+            app.start_session(name, &argv, &[], &root);
+            shows(&mut app, &format!("ready-{name}"));
+        }
+        let names = |app: &App| -> Vec<String> {
+            app.dock.sessions.iter().map(|s| s.name.clone()).collect()
+        };
+        let stop = |app: &App| {
+            let asking = app.asking.as_ref().expect("it asks first");
+            (asking.buttons.iter())
+                .position(|(label, _)| *label == "Stop")
+                .expect("a Stop button")
+        };
+        // B is asked about; A, before it, ends before the answer.
+        app.close_session_tab(1);
+        let button = stop(&app);
+        app.dock.close(0);
+        assert_eq!(names(&app), ["B", "C", "D"]);
+        app.answer(button).unwrap();
+        assert_eq!(names(&app), ["C", "D"], "B stopped, and C kept");
+        // D is asked about and ends by itself before the answer: nothing else stops.
+        app.close_session_tab(1);
+        let button = stop(&app);
+        app.dock.close(1);
+        app.answer(button).unwrap();
+        assert_eq!(names(&app), ["C"], "nothing in D's place stopped");
     }
 
     #[test]
@@ -42835,6 +42992,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(json["nbformat_minor"], 5);
         assert!(!app.editors[0].buffer.is_dirty());
         assert!(screen(&app).text().contains("epoch one loss"));
+    }
+
+    /// Close Tab's and Quit's Save write a notebook as Save does, through its notebook: its
+    /// JSON with its outputs and counts, never the editable page it's shown as (Codex's batch
+    /// 3 review, 2).
+    #[test]
+    fn saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs() {
+        for leaving in [Command::CloseTab, Command::Quit] {
+            let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+            let (x, y) = find(&screen(&app), "train()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "re");
+            app.run(leaving);
+            assert!(
+                screen(&app).text().contains("Save changes to"),
+                "{leaving:?}"
+            );
+            typed(&mut app, "y");
+            enter(&mut app);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            let json: Value = serde_json::from_str(&saved)
+                .unwrap_or_else(|e| panic!("{leaving:?} wrote no notebook ({e}): {saved}"));
+            let cell = &json["cells"][1];
+            assert_eq!(cell["outputs"].as_array().unwrap().len(), 2, "{saved}");
+            assert_eq!(cell["source"], json!(["import torch\n", "retrain()"]));
+            assert_eq!(cell["execution_count"], 3);
+        }
     }
 
     #[test]

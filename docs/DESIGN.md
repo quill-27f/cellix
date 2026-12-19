@@ -3031,6 +3031,20 @@ computers on one machine; all see its output, and the program takes the size of 
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
 leave its own session id beside it.
 
+In tests only: a host started under a test keeps the test's name beside its socket
+(`CELLIX_TEST_NAME`, which Desktop's tests set to the running test's name on what they start), so
+one a test leaves running is named in the guard's log (`harness/reap.py`); it changes nothing
+else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
+test's own, beside its project and gone when the test's thread ends (removed until it's gone,
+as what the test started may still be writing in it), unless the test chose a
+cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
+where in the test's own its socket's folder goes with the test and it ends, as any host does.
+That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
+that ran on all the same is still named once the folder has gone; the reaper reads only the
+`.test` beside the socket and the one beside the test's cache folder, each only if it's a plain
+file, and no more than its first line of 512 bytes. People's Cellix keeps their own cache, and
+nothing reads the name.
+
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
 when that terminal goes. On macOS every process an app starts stays in the app's launchd job and
@@ -3737,6 +3751,20 @@ keyboard and pastes go to it while it's open; a press outside it or its × close
 press does nothing else. Keep as Tab gives it a tab of its own, in front. A helper that outlives
 its agent gets one too.
 
+A helper is listed whatever its hooks manage (to-do #128, 17 December 2026). Its own row stands
+for it only once its hooks have said something; Claude Code's record of its process links it to
+its conversation earlier, and from a linked worktree its hooks never reached Cellix (#124), so
+seven helpers stood in neither list. A notification that asks for a helper opens it in peek too,
+not as the pane's tab, and peek is drawn in the agents layout as everywhere else (a press on a
+helper opened it where nothing showed it, so its permission prompt couldn't be answered). The
+agents layout's list keeps each agent's helpers right under it, in the side pane's order, and in
+Desktop the workspace draws that list itself, beside the panes: Desktop's sidebar lists
+workspaces, and with the list's room given to the panes the person saw four panes and no way to
+their agents (#129). The header counts sessions and helpers apart, "1 session · 8 helpers", where
+it said "1 sessions" over nine. An agent that puts its name aside to start one
+(`env -u CELLIX_NAME cellix agent run`) starts it for the person, with a tab of its own: its call
+is still known to come from its session, but a parent is only what a caller names itself.
+
 An agent's name in any terminal's text, as in what one agent said to another, is a way to it:
 Ctrl+click on the name of a live agent opens a helper in peek, over the tab where the name was,
 and brings one with a tab of its own to the front, as their rows in the Agents list do. Other
@@ -3953,7 +3981,8 @@ it finds lands as suggestions, in Review under their lines and in Comments.
 Cellix keeps the open tabs, cursors and unsaved edits of each folder in `state.json` beside its
 sessions, written on the tick when they change and on exit, and opens them again on start, so a
 dropped connection or a restart loses no typing; edits made before the file changed on disk come
-back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits.
+back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits it
+asked about: an edit made after the answer, in any file, before the workspace has gone, is kept.
 
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is
@@ -5395,7 +5424,21 @@ up with an agent.
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
+| `cellix-crossterm` | crossterm 0.29.0 with one fix, carried until upstream has it (below) |
 | `cellix` | Binary and app views |
+
+**We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
+`cellix` depends on it as `crossterm`, so no code names it. Its only change is to the input
+source macOS uses (`src/event/source/unix/mio.rs`, marked at each change; `NOTICE` says what and
+why): that source returned a Resize as soon as it saw SIGWINCH, and dropped the tty's readiness
+that came in the same batch. kqueue's readiness is edge-triggered, so keys typed just after a
+window was resized waited until the next key, one resize in eight in the restart PTY test,
+while the loop spun on a stdin its own `poll()` saw readable. Now every token of a batch is
+taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
+because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
+is published with the other crates at Cellix's version. Linux already reads through crossterm's
+`use-dev-tty` source, which polls and has no edge to lose. When crossterm releases the fix,
+`cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)
 
@@ -5419,6 +5462,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   plus the window's own unconfirmed edits; the server moves it past others' edits since, and
   refuses an overlap as `Conflict`. Each splice says which of the window's actions made it
   (`by`), so the window drops what's confirmed and moves what's pending past the rest.
+- A window keeps its place across a reconnect and a server restart: each pane's file in
+  front, and its scroll, caret and selection in each file, found again by path among the
+  tabs the new server lists, since ids last only a server's life. Unsaved edits are the
+  server's to keep. A file no tab has after the restart was renamed or deleted, and its pane
+  says so until the path comes back or another tab is picked there; Ctrl+Tab and
+  Ctrl+Shift+Tab from it go to the first and the last tab. Only a path that names one tab is
+  stood on: a tab with no file has an empty path, and a path two tabs share leaves the
+  server's front shown. Only the place goes across: the new connection's window starts when
+  its own server starts the state route, and on a server that doesn't, the window draws its
+  frames.
 - A window asks for a screen either side of what it shows, again only when the view comes
   within half a screen of that, and lets go of the lines outside. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
@@ -5439,21 +5492,59 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
   route draws its panes through it too, from `Session::shown_rows`. The program object
   (wire 1.17) is in the plan's §8.
+- A window draws in its own `theme`, which its client sets from the person's appearance,
+  and with the client's measure, lent for each draw and input as a `Look` (theme and
+  measure) rather than kept: a font measure keeps caches that can't cross threads, and a
+  window may live on another. Every part draws through the `Look` it's handed.
 - **Wire 1.16: folders, questions, commands by id.** All of a workspace's object ids come
   from one space (`editor::next_object`). The `Shell` also carries each tab's remote and
   incomplete marks, the folder's name and the branch. A window asks for a folder's entries
-  by watching its id (the root is `TREE`); the server lists it on that first watch, then
+  by watching its id (the root is `TREE`), an id that names one life of the folder: one gone
+  from the disk or its parent's names keeps its id retired, and one made at that path
+  again is a new folder, so a `Gone` is final; the server lists it on that first watch, then
   every 2 s on a thread of its own, never on the loop, and keeps no listing no window
   watches. What changed goes as `Entries` (names set and removed, against the revision the
   window has) from a journal of 16 steps per folder, past which the whole `Folder` goes
   again. Entries are sorted folders first, then by name; a replica refuses a batch whose
   folder breaks that order. The question the workspace is asking (`Confirm`) is a
-  `Question` object every window gets: answering it is an `Act` on its id, and once it's
-  answered or changed every window is told `Gone`. A command goes as its stable id
-  (`commands::IDS`, snake case of its name, never reused) to `SHELL`, and the server runs
-  it only where it could run from the palette, refusing it with the reason otherwise.
-  `Discard` closes a document without saving, after the window's own Save / Don't Save
-  dialog. A peer older than 1.16 is sent none of these kinds.
+  `Question` object every window gets, under an id the workspace gives each question as
+  it's asked (the same words asked again are a new question): answering it is an `Act` on
+  that id. Every answer, a frame window's key or click as much as a state window's, goes
+  through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
+  file the question was about in front of it for that moment, and a choice that throws work
+  away asks again where that work changed since it was asked (Quit's Don't Save: the whole
+  set of unsaved files and their revisions). A frame window's key or click answers a
+  question asked again only once that window has drawn it, so the second n of one "nn"
+  never answers a question its sender didn't see. Once it's answered or changed every
+  window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
+  case of its name, never reused) to the document it acts on: the acting view's pane shows
+  that document for that moment only, the command runs where the palette could run it, and
+  the pane goes back (`App::in_front`, as for an answer: closing a document shown only for
+  that moment takes no pane with it, so a split keeps both its panes); one sent at a revision the document has moved past is refused, so a
+  queued undo never undoes another writer's edit. The shell (`SHELL`) takes no command yet: each comes with the
+  surface that sends it, tested. `Discard` closes a document without saving, after the
+  window's own Save / Don't Save dialog, at the revision the window decided at and no
+  later. A peer older than 1.16 is sent none of these kinds, and its 1.16 actions are
+  refused.
+- A watched program's lines are numbered, and each keeps its number as it scrolls into
+  history (`Session::numbering`, `Session::row`), so a window keeps what it holds by number.
+  The count is exact, from the history's growth with its limit raised by `COUNT_ROOM` while
+  counted, never from content or the display offset; what can't be followed starts a new
+  epoch. Every flush of the parser is counted, a synchronized update's end by time or by a
+  picture as much as `advance`, and a clear or switch of screen is looked for across read
+  boundaries and in text an update holds, which starts the epoch once it's flushed.
+- A state window's batches carry at most `BATCH_TEXT_MOST` (8 MiB) of lines; what a watch asks
+  for past that goes in the batches after, as the client applies them, and a new watch keeps
+  only what's still owed inside its lines. A copy asks for its selection's lines and lets go
+  of them once copied or given up. A single line longer than a batch carries isn't sent: the
+  window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
+  waited for it; typing there again asks again and is refused again.
+- A state window's input that waits for lines waits for them in one pane's document: if that
+  document closes or leaves the pane first, what waited is dropped and said, never put into
+  the document in front after it. The wait is for both ends of the selection, which are
+  watched and kept inside the document. A document whose head hasn't come isn't edited or
+  selected as an empty one; Select All is of the revision it was made at, and once the
+  document moves on the selection is what it highlights.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
@@ -6397,8 +6488,9 @@ project stands, what it would do first, and ask the person what to work on: type
 assigned). Its role names both ways and says to start on either at once: work typed to it
 needs no to-do, and comes from what the person says or, left to it, from the plans, progress
 notes, open to-dos and contract; a to-do assigned to it, which Cellix tells it of, goes through
-its inbox. It gives the other roles their parts with `cellix agent send`, `wait` and `read`,
-the reviewer reviewing what it changes before it calls the work done; to-dos are optional,
+its inbox. It may give the other roles parts with `cellix agent send`, `wait` and `read`, where
+a separate context is worth it (since 17 December 2026 its call, not a rule: see "The harness
+gets out of the agents' way" below); to-dos are optional,
 pinned with `cellix harness pin` for the person to follow and assign, and it never holds back
 work it was asked for until one is assigned. The other roles take work the lead sends them, the
 person types or the harness assigns, and answer whoever sent it (reversing 13 December's
@@ -6430,9 +6522,10 @@ recorded, can't delegate (`leadership::permits_binding`), so the page says to op
 first, which records it. The foot's button is the person's confirmation that
 `cellix harness native schedule` asks to be typed, the role's capabilities named in it: it reads
 both sessions from this window's tabs (`scheduler::Session::observed`) and records the binding
-ready to pull (`scheduler::prepare`, `schedule`), then types a note into the lead's tab, as
-`cellix agent send` would: the work is in its inbox, and where a session of its own takes it,
-to hand it on and tell that session with `cellix agent send`, each to start on it now. That
+ready to pull (`scheduler::prepare`, `schedule`), then types a note into the tab that takes it,
+as `cellix agent send` would: the work itself, what done looks like, the pace and the command
+that reports it done (`manage::assigned_note`; until 17 December 2026 the lead was told to read
+its inbox and hand the work on, to start on it now). That
 note waits up to ten minutes while the person types in the tab (it waited 120 s and was dropped
 unseen until 13 December 2026), and whether it reached the tab is said under To assign, with
 what to tell the lead where it didn't. What the press came to, given
@@ -6579,15 +6672,72 @@ project's and start it as any other:
   review").
 - The body: whose part it is and the approved revision (with `cellix harness revision ID` to
   read it), how it runs (a session of its own, or handed work by the lead), each of its stages
-  with when it comes and its outcome, and how to take assigned work: `cellix harness native
-  inbox`, then `delegate` for the lead, and `pull`, `ack` and `finish` for work of its own, with
-  `--workspace` from a linked worktree. It names no task, so it stays true as the work changes.
+  with when it comes and its outcome, how work reaches it, and the two commands it needs:
+  `cellix harness done N` to report assigned work done and `cellix harness report` for what stops
+  it, with `--workspace` from a linked worktree (until 17 December 2026, `inbox`, then `delegate`
+  for the lead, and `pull`, `ack` and `finish` in order, which still work). It names no task, so
+  it stays true as the work changes.
 
 A file already there is never written over, edited or not: approving again writes only what's
 missing, so the person's edits survive and a deleted role comes back. Files are written with
 `create_new`, which never follows a link at the name, into a `.cellix/roles` made one folder at a
 time that refuses a link on the way, so nothing lands outside the project. The approval stands
 whatever happens to the roles: one that can't be written is said on stderr, not an error.
+
+### The harness gets out of the agents' way (decided 17 December 2026, to-do #123)
+
+The harness was built for models that needed telling how to work: a lead that had to hand
+every part to a role ("Don't start helpers of your own to do another role's part", "Don't do
+those steps yourself"), a review of every change before it was called done, five bookkeeping
+commands in a fixed order (inbox, delegate, pull, ack, finish), and "at once" in place of a
+pace. Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)
+(8 December 2026) measured what such structure costs newer models: required delegation 55% more
+per task with no gain, a reviewer on every step 89% more, a booster 11% more, and a hidden,
+undersized budget finishing 41% of late tasks where a visible, fitting one finished all of
+them. Its advice is to give the goal, the reasons and what done looks like, check finished work
+once, show the resources, give a way to report a broken setup, and keep only the structure that
+enforces a real boundary or that measurement shows helps. Cellix's harness now does that, and
+the person keeps every approval they had (plans, accepting outcomes, pinned models).
+
+- **What agents are told** (`harness_revisions::roles`): how work reaches them; that doing the
+  work yourself is usually cheapest, and when another session is worth its cost (parts that
+  split cleanly and can run at once, a long search that would crowd its context, a check by
+  someone who didn't write the change), its own subagents included; to check finished work once
+  against its criteria. A contract that asks for an independent review (science, publication)
+  has it once, on finished work, with at most two rounds of fixes before the lead tells the
+  person what's open: the stage's cap, kept. Otherwise a fresh read is recommended, not
+  required, for a large or risky change (a protocol or file format others read, data or money
+  that can be lost, many files at once): by the reviewer role where there is one, which is also
+  there for work the person asks to have reviewed, or by a subagent of the lead's own. Dropping
+  the required review cost nothing on the eval's small tasks, but an independent review of a
+  batch of 0.39.0 found 13 bugs its authors and tests missed, three able to lose work (claude-1,
+  18 December 2026); the eval's ledger task, with a bug seeded where the visible tests don't
+  look, measures it. No step lists, no boosters,
+  and each rule says when it applies and why. `/claude-api prompt-audit` was run on these, the
+  assignment note, the plan's fan-out words and the skills, and what it found was acted on.
+- **Role files written before** stay as they are, edited or not. A session started with one is
+  told the words of now in place of the old (`roles::prompt_first`, which knows each earlier
+  text word for word, those of 13 to 17 December in `roles/before.rs`), and taking the harness
+  off still recognises them as approval's.
+- **One way in, one command out.** Assigned work reaches a session as a message typed into its
+  tab, carrying the work (`manage::assigned_note`), the same way the person and other agents
+  reach it; work for a role's own session goes to it directly, not through the lead.
+  `cellix harness done N --summary … [--artifact …]` reports it done, Cellix taking it through
+  the pull, acknowledge and finish the record keeps. The old commands stay, for one release, for
+  scripts and role files that name them.
+- **Pace** (`harness_revisions::pace`, Manage harness's Harness settings): Take the time needed
+  (the default) or Finish fast, and a time limit of none, 1, 2 or 4 hours. Agents are told it
+  with their work, and while a session holds harness work, its prompt hook (Claude Code, Codex,
+  Gemini) adds the to-do, the pace and the time gone, at most every quarter of an hour
+  (`Request::Pace`); Claude Code's hook after a tool call does too, as a long stretch of work
+  has no prompt.
+- **Reporting a broken setup**: `cellix harness report "what's wrong" [--task N]` records it
+  (`harness_revisions::problems`, schema 13 of the approval record) and Manage harness shows it
+  under Now, with who said it, when and about which to-do, until the person clears it. A report
+  is words, never an instruction: it changes no work, pin or approval. With no harness approved
+  there's nowhere to show it, and the agent is told to say it in its reply.
+- **Measured**: `harness/eval` runs real Claude Code sessions on the words before and now, on
+  the same tasks, and its results are in `docs/PROGRESS.md`.
 
 ## Desktop host
 

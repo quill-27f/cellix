@@ -7,6 +7,8 @@ pub mod manage;
 
 pub mod external;
 pub mod outcomes;
+pub mod pace;
+pub mod problems;
 pub mod reviews;
 pub mod roles;
 pub mod run_control;
@@ -72,6 +74,13 @@ pub struct Pin {
     journal_sha256: String,
 }
 
+impl Pin {
+    /// What the pinned to-do must meet to be done, as it was described when pinned.
+    pub fn criteria(&self) -> &[String] {
+        &self.task_criteria
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct History {
@@ -95,6 +104,12 @@ pub struct History {
     run_control: Vec<run_control::Change>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     lead_starts: BTreeMap<String, lead_start::Receipt>,
+    /// What agents reported wrong with their task or setup, for the person (schema 13).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    problems: Vec<problems::Problem>,
+    /// How the person wants work paced: fast or thorough, and a time limit (schema 13).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pace: Option<pace::Pace>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -213,6 +228,8 @@ fn empty(workspace: Workspace) -> History {
         worker_grants: BTreeMap::new(),
         run_control: Vec::new(),
         lead_starts: BTreeMap::new(),
+        problems: Vec::new(),
+        pace: None,
     }
 }
 
@@ -268,7 +285,9 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=12)
+        if !matches!(history.schema_version, 1..=13)
+            || history.schema_version < 13
+                && (!history.problems.is_empty() || history.pace.is_some())
             || history.schema_version < 10 && !history.worker_grants.is_empty()
             || history.schema_version < 8 && !history.lead_starts.is_empty()
             || history.schema_version < 9 && !history.stage_links.is_empty()
@@ -325,6 +344,7 @@ impl History {
         external::validate(&history)?;
         scheduler::validate(&history)?;
         run_control::validate(&history)?;
+        problems::validate(&history)?;
         lead_start::validate(&history)?;
         Ok(history)
     }

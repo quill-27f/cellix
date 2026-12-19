@@ -181,6 +181,12 @@ pub enum Hit {
     Settings,
     /// Assign's question: run the work as subagents or as a team.
     GiveAs(crate::fanout::Mode),
+    /// Reported's: the person has dealt with this report, by its id.
+    ClearProblem(u64),
+    /// Harness settings' Pace: fast, or the time the work needs.
+    Fast(bool),
+    /// Harness settings' Time limit, in minutes, or none.
+    Limit(Option<u32>),
     Confirm,
     CancelAsk,
 }
@@ -220,6 +226,25 @@ pub struct Manage {
     pub doing: Vec<Doing>,
     /// When the revision was approved, in seconds, where the record says.
     pub approved_at: Option<u64>,
+    /// How the person wants work paced, as agents are told it: fast, or the time it needs,
+    /// and a time limit in minutes.
+    pub fast: bool,
+    pub limit: Option<u32>,
+    /// What agents reported wrong with their task or setup, not cleared yet, newest first.
+    pub problems: Vec<Reported>,
+}
+
+/// What an agent reported wrong, as Manage harness shows it until the person clears it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reported {
+    pub id: u64,
+    /// The name the agent goes by here.
+    pub by: String,
+    /// The to-do it's about, as the agent named it.
+    pub task: Option<String>,
+    pub text: String,
+    /// When, in seconds.
+    pub at: u64,
 }
 
 /// Work given out and not reported yet, as Now's Doing says it.
@@ -1377,15 +1402,20 @@ impl Pen<'_> {
         }
         let theme = self.theme;
         let fill = mix(self.ground, theme.text.fg, 0.06);
+        let (from, to) = self.body_rows(top - above, top + f32::from(rows) + below);
         if let Some(grid) = self.grid.as_deref_mut() {
-            let bounds = Bounds::cells(
-                f32::from(x),
-                top - above,
-                f32::from(right - x),
-                f32::from(rows) + above + below,
-            );
+            let bounds = Bounds::cells(f32::from(x), from, f32::from(right - x), to - from);
             grid.panel(bounds, 30, Some(fill), Some(theme.border));
         }
+    }
+
+    /// Rows `from` to `to` cut to the page's body: a panel scrolled part way out of it painted
+    /// over the tab row above (the ui-expert's review, 17 December 2026).
+    fn body_rows(&self, from: f32, to: f32) -> (f32, f32) {
+        (
+            from.max(f32::from(self.area.y)),
+            to.min(f32::from(self.area.bottom())),
+        )
     }
 
     /// A raised card from `x` to `right`, `rows` tall from row `r`, its line brighter under the
@@ -1410,13 +1440,9 @@ impl Pen<'_> {
         if top + f32::from(rows) <= f32::from(self.area.y) || top >= f32::from(self.area.bottom()) {
             return;
         }
+        let (from, to) = self.body_rows(top - 0.3, top + f32::from(rows) + 0.3);
         if let Some(grid) = self.grid.as_deref_mut() {
-            let bounds = Bounds::cells(
-                f32::from(x),
-                top - 0.3,
-                f32::from(right - x),
-                f32::from(rows) + 0.6,
-            );
+            let bounds = Bounds::cells(f32::from(x), from, f32::from(right - x), to - from);
             grid.panel(bounds, 30, Some(fill), Some(edge));
         }
     }
@@ -2837,6 +2863,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r += 1;
     let (after, pressed) = now_card(pen, page, m, &state, (x, right), r);
     r = after + 1;
+    r = reported(pen, m, (x, right), r);
     r = team_rows(pen, page, &state, (x, right), r);
     r = work_rows(pen, page, m, (x, right), r, pressed);
     r = going(pen, m, (x, right), r);
@@ -3333,6 +3360,61 @@ fn going(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     r + 1
 }
 
+/// How many reports Reported shows; the rest are counted under them.
+const REPORTS_SHOWN: usize = 3;
+
+/// Reported: what agents said stops them (a missing file, a credential that fails), under
+/// Now, where the person looks first, each with who said it, when and about which to-do, and
+/// Clear once they've dealt with it. Nothing while nobody has reported anything. Agents
+/// reported through `cellix harness report` from 17 December 2026; before, a broken setup was
+/// worked around or said in a reply that scrolled away. Gives the row after it.
+fn reported(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
+    if m.problems.is_empty() {
+        return r;
+    }
+    pen.heading((x, r), "Reported by agents", right);
+    r += 1;
+    let fg = pen.theme.text.fg;
+    let quiet = pen.quiet();
+    // Who said it in the colour of what needs a look, as it stops the work.
+    let warning = pen.theme.warning();
+    for problem in m.problems.iter().take(REPORTS_SHOWN) {
+        let clear = "Clear";
+        let wide = pen.button_width(clear);
+        let stop = right.saturating_sub(wide + 2);
+        let mut said = format!("{} · {}", problem.by, when(problem.at));
+        if let Some(task) = &problem.task {
+            let task = task.trim_start_matches('#');
+            let task = if task.bytes().all(|b| b.is_ascii_digit()) {
+                format!("#{task}")
+            } else {
+                task.to_string()
+            };
+            said.push_str(&format!(" · about {task}"));
+        }
+        pen.words((x, r), &said, (warning, false, NOTE), stop);
+        pen.button(
+            (right.saturating_sub(wide), r),
+            clear,
+            Weight::Quiet,
+            Hit::ClearProblem(problem.id),
+        );
+        r += 1;
+        // The words are under the button's row, so they take the column's whole width.
+        r += pen.para((x, r), &problem.text, (fg, 100), right);
+    }
+    let more = m.problems.len().saturating_sub(REPORTS_SHOWN);
+    if more > 0 {
+        let words = if more == 1 {
+            "1 more reported: clear these to see it".to_string()
+        } else {
+            format!("{more} more reported: clear these to see them")
+        };
+        r += pen.para((x, r), &words, (quiet, NOTE), right);
+    }
+    r + 1
+}
+
 /// Harness settings: a row that folds and unfolds them, saying what's in it while folded, and
 /// unfolded whether work runs, who leads, what each role opens in, the agents it can use and
 /// replace or remove, as they were. Gives the row after it.
@@ -3375,7 +3457,7 @@ fn settings(
     }
     r += 1;
     // What's in it, folded or not, so the heading is never bare and nothing jumps.
-    let words = "Pause, who leads, agents it can use, replace or remove";
+    let words = "Pause, pace, who leads, agents it can use, replace or remove";
     r += pen.para((x + 2, r), words, (quiet, NOTE), right);
     if !open {
         return r;
@@ -3425,6 +3507,33 @@ fn settings(
         let at = label(pen, (x, r), name, stacked);
         r = at + pen.para((value, at), &words, (second, 100), right);
     }
+    // Pace: what agents are told with their work of being quick or thorough, and the time
+    // to plan for (17 December 2026, to-do #123). Picked at once, as an agent's pick is: it
+    // changes what agents are told from now on, and nothing already said.
+    // Each track ends on the column's edge, as Roles open in's and the buttons do.
+    let track = |pen: &mut Pen, name: &str, options: &[(String, bool, Hit)], r: u16| {
+        let at = label(pen, (x, r), name, stacked);
+        let wide: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
+        let from = right.saturating_sub(wide).max(value);
+        at + pen.choices((from, at), options, right)
+    };
+    let options = [
+        (
+            "Take the time needed".to_string(),
+            !m.fast,
+            Hit::Fast(false),
+        ),
+        ("Finish fast".to_string(), m.fast, Hit::Fast(true)),
+    ];
+    r = track(pen, "Pace", &options, r);
+    let options: Vec<(String, bool, Hit)> = [None, Some(60), Some(120), Some(240)]
+        .into_iter()
+        .map(|limit| {
+            let words = limit.map_or("None".to_string(), |m| format!("{} h", m / 60));
+            (words, m.limit == limit, Hit::Limit(limit))
+        })
+        .collect();
+    r = track(pen, "Time limit", &options, r);
     r += 1;
 
     // Who leads.

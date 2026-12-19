@@ -50,6 +50,10 @@ function (expected, action) {
             [control.innerText, control.getAttribute("aria-label"),control.getAttribute("title")].join(" ")))
             return fail("Leave account controls to the person");
     }
+    if (action.measure) {
+        const [l,t,r,b] = rect(el);
+        return {box:[l+scrollX,t+scrollY,r+scrollX,b+scrollY]};
+    }
     if (action.selector || action.ref) {
         el.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
         const [l,t,r,b] = rect(el);

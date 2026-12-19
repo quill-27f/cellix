@@ -2,11 +2,11 @@
 //! takes the server's state messages into the replica, lets the window follow them, and says
 //! what goes back. The transport and the presenting of the grid are the caller's.
 
-use cellix_render::Grid;
+use cellix_render::{Grid, Measure};
 use cellix_wire::state::Resync;
 use cellix_wire::{ClientMsg, Input, ServerMsg};
 
-use super::{Out, Problem, Replica, Window};
+use super::{Kept, Out, Problem, Replica, Window};
 
 #[derive(Debug, Default)]
 pub struct Client {
@@ -14,6 +14,9 @@ pub struct Client {
     pub window: Window,
     /// What was wrong with batches that came, oldest first, for tests and logs.
     pub problems: Vec<Problem>,
+    /// Where a window on an earlier connection stood, to stand there once this one's server
+    /// starts the state route.
+    carried: Option<Kept>,
 }
 
 impl Client {
@@ -21,6 +24,26 @@ impl Client {
         Self {
             window: Window::new(size, 0),
             ..Self::default()
+        }
+    }
+
+    /// A client for a new connection, whose window stands where `kept` stood once the server
+    /// starts the state route. Until then, and if it never does, nothing of the old one is
+    /// drawn or sent.
+    pub fn resuming(size: (u16, u16), kept: Option<Kept>) -> Self {
+        Self {
+            carried: kept,
+            ..Self::new(size)
+        }
+    }
+
+    /// Where the window stands, to carry to the next connection: where it was carried from
+    /// if the route hasn't started here yet.
+    pub fn kept(&self) -> Option<Kept> {
+        if self.replica.started() {
+            Some(self.window.kept(&self.replica))
+        } else {
+            self.carried.clone()
         }
     }
 
@@ -52,8 +75,16 @@ impl Client {
         let mut out = Vec::new();
         match msg {
             ServerMsg::StateStart(start) => {
+                // Again, after a reconnect or a restart: the window stands where it stood,
+                // found by path among the new server's tabs.
+                let kept = self.kept();
+                self.carried = None;
+                let size = self.window.size;
                 self.replica = Replica::new(&start);
-                self.window = Window::new(self.window.size, start.epoch);
+                self.window = match kept {
+                    Some(kept) => Window::resumed(size, start.epoch, kept),
+                    None => Window::new(size, start.epoch),
+                };
             }
             ServerMsg::Snapshot(snapshot) => {
                 let seq = snapshot.seq;
@@ -83,7 +114,7 @@ impl Client {
                     self.problems.push(problem);
                 }
             },
-            ServerMsg::Reply(reply) => self.window.reply(&reply),
+            ServerMsg::Reply(reply) => self.window.reply(&self.replica, &reply),
             _ => {}
         }
         out
@@ -97,9 +128,9 @@ impl Client {
         }))
     }
 
-    /// Takes the person's input.
-    pub fn input(&mut self, input: &Input) -> Vec<Out> {
-        self.window.input(&mut self.replica, input)
+    /// Takes the person's input, placed with the client's `measure`.
+    pub fn input(&mut self, input: &Input, measure: &dyn Measure) -> Vec<Out> {
+        self.window.input(&mut self.replica, input, measure)
     }
 
     /// The window's new size, and the lines it now wants.
@@ -107,11 +138,11 @@ impl Client {
         if self.window.size == size {
             return Vec::new();
         }
-        self.window.size = size;
-        self.window.watch(&mut self.replica)
+        self.window.resize(&mut self.replica, size)
     }
 
-    pub fn draw(&mut self, grid: &mut Grid) {
-        self.window.draw(&self.replica, grid);
+    /// Draws the window with the client's `measure`, in the window's theme.
+    pub fn draw(&mut self, grid: &mut Grid, measure: &dyn Measure) {
+        self.window.draw(&self.replica, grid, measure);
     }
 }

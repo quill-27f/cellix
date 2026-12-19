@@ -41,6 +41,20 @@ fn term_config() -> Config {
     }
 }
 
+/// Lines a counted program's history may grow past its limit, so that every line scrolled into
+/// it is counted (#115): the oldest go in a batch once half of this is used.
+pub(crate) const COUNT_ROOM: usize = 1024;
+
+/// How the state route numbers a program's lines (#115, `docs/plans/client-drawing.md` §8):
+/// the screen's top row is line `base`, the rows under it count on from there, and the history
+/// above it counts down to 0. A line keeps its number as it scrolls into history until the
+/// epoch changes, which starts the numbers again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Numbering {
+    pub epoch: u32,
+    pub base: u32,
+}
+
 /// Columns the file beside the pane keeps, and the pane's own least, at the width it opens.
 pub(crate) const MIN_MAIN: u16 = 44;
 pub(crate) const MIN_WIDTH: u16 = 40;
@@ -484,7 +498,35 @@ pub struct Session {
     /// An agent spoken to over the Agent Client Protocol rather than run in a terminal: the
     /// tab is its conversation, drawn by Cellix (`acp.rs`, `app/acp_tab.rs`).
     pub acp: Option<Box<crate::acp::Tab>>,
+    /// Its lines numbered for windows on the state route that watch it.
+    counting: Counting,
 }
+
+/// Whether a session's lines are numbered, and how far.
+#[derive(Debug)]
+struct Counting {
+    on: bool,
+    numbering: Numbering,
+    /// The history it keeps, which its main screen's may pass by `COUNT_ROOM` while counted.
+    limit: usize,
+    /// The main screen's limit was raised and not yet put back.
+    lifted: bool,
+    /// The last bytes of what came before, so a sequence split across reads is still seen.
+    tail: Vec<u8>,
+    /// A clear or a switch of screen was seen in text the parser still holds, in a
+    /// synchronized update: lines can't be followed once it's flushed.
+    unfollowable: bool,
+}
+
+/// What, in a program's output, leaves lines that can't be followed by their numbers: a
+/// cleared history, a reset, and the alternate screen's switches.
+const UNFOLLOWABLE: [&[u8]; 5] = [
+    b"\x1b[3J",
+    b"\x1bc",
+    b"\x1b[?1049",
+    b"\x1b[?1047",
+    b"\x1b[?47",
+];
 
 /// A person's typing into a session, as it holds back what agents send it.
 #[derive(Clone, Copy, Debug, Default)]
@@ -947,6 +989,14 @@ impl Session {
             rejoined: false,
             watching: false,
             acp: None,
+            counting: Counting {
+                on: false,
+                numbering: Numbering::default(),
+                limit: term_config().scrolling_history,
+                lifted: false,
+                tail: Vec::new(),
+                unfollowable: false,
+            },
         }
     }
 
@@ -1462,7 +1512,7 @@ impl Session {
                     self.answer_about_cells(&text, past);
                     self.forget_on_clear(&text);
                     let (was, held) = (self.updating(), self.parser.sync_bytes_count());
-                    self.parser.advance(&mut self.term, &text);
+                    self.advance(&text);
                     if past {
                         self.forget_answers();
                     }
@@ -1479,7 +1529,7 @@ impl Session {
                 Piece::Graphics(command) => {
                     // Text inside a synchronized update waits in the parser, cursor moves
                     // included, and a picture goes wherever the cursor is.
-                    self.parser.stop_sync(&mut self.term);
+                    self.stop_sync();
                     let mut outcome = self.protocol.command(&command);
                     if past {
                         outcome.reply = None;
@@ -1516,10 +1566,16 @@ impl Session {
             .update_deadline()
             .is_some_and(|deadline| now >= deadline)
         {
-            self.parser.stop_sync(&mut self.term);
+            self.stop_sync();
             return true;
         }
         false
+    }
+
+    /// Flushes the text a synchronized update holds onto the screen, counting the lines it
+    /// scrolls as `advance` counts them.
+    fn stop_sync(&mut self) {
+        self.counted(&[], |session| session.parser.stop_sync(&mut session.term));
     }
 
     /// What the terminal emulator would answer of what it was just shown, which isn't answered
@@ -1632,7 +1688,7 @@ impl Session {
         });
         if !shown.cursor_stays {
             let down = "\r\n".repeat(rows.ceil() as usize);
-            self.parser.advance(&mut self.term, down.as_bytes());
+            self.advance(down.as_bytes());
         }
     }
 
@@ -1878,6 +1934,7 @@ impl Session {
             columns: columns as usize,
             lines: rows as usize,
         });
+        self.renumber();
     }
 
     /// The columns and rows the program was last given.
@@ -1906,6 +1963,8 @@ impl Session {
             columns: size.0 as usize,
             lines: size.1 as usize,
         });
+        // Reflowed, its lines aren't the ones a window holds.
+        self.renumber();
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -2533,8 +2592,135 @@ impl Session {
         shown.then_some((area.x + x, area.y + y))
     }
 
+    /// Whether it's drawn as an agent's chat, whose neutral panels take the theme's colours.
+    pub fn drawn_as_agent(&self) -> bool {
+        self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some()
+    }
+
     /// The rows it shows now, top first, as data: what the state route sends and what both
     /// routes draw (`cellix_components::terminal`).
+    /// Starts or stops numbering its lines, as windows on the state route start and stop
+    /// watching it. Started, the numbers begin again.
+    pub fn count_lines(&mut self, on: bool) {
+        if on && !self.counting.on {
+            self.counting.on = true;
+            self.renumber();
+        }
+        self.counting.on = on;
+    }
+
+    pub fn numbering(&self) -> Numbering {
+        self.counting.numbering
+    }
+
+    /// A new epoch: the lines are numbered again from the start of the history there is.
+    fn renumber(&mut self) {
+        let history = self.history();
+        let numbering = &mut self.counting.numbering;
+        numbering.epoch = numbering.epoch.wrapping_add(1);
+        numbering.base = history;
+    }
+
+    /// Lines in its history: none on the alternate screen.
+    pub fn history(&self) -> u32 {
+        u32::try_from(self.term.grid().history_size()).unwrap_or(u32::MAX)
+    }
+
+    /// Passes what the program wrote to the terminal, counting the lines that scroll into its
+    /// history.
+    fn advance(&mut self, bytes: &[u8]) {
+        self.counted(bytes, |session| {
+            session.parser.advance(&mut session.term, bytes)
+        });
+    }
+
+    /// Runs `flush`, which puts what the program wrote, `bytes`, or text the parser held, on
+    /// the screen, counting the lines that scroll into its history. The main screen's history
+    /// may hold `COUNT_ROOM` lines past its limit while counted, so every line that goes in
+    /// adds one to it; the oldest go in a batch.
+    fn counted(&mut self, bytes: &[u8], flush: impl FnOnce(&mut Self)) {
+        let alternate = |term: &Term<Events>| term.mode().contains(TermMode::ALT_SCREEN);
+        let main = !alternate(&self.term);
+        let (limit, on) = (self.counting.limit, self.counting.on);
+        if main && (on || self.counting.lifted) {
+            let grid = self.term.grid_mut();
+            if !on || grid.history_size() > limit + COUNT_ROOM / 2 {
+                grid.update_history(limit);
+            }
+            if on {
+                grid.update_history(limit + COUNT_ROOM);
+            }
+            self.counting.lifted = on;
+        }
+        let seen = self.unfollowable_in(bytes);
+        let before = self.term.grid().history_size();
+        flush(self);
+        if !on {
+            return;
+        }
+        self.counting.unfollowable |= seen;
+        let after = self.term.grid().history_size();
+        // Gone to the other screen and maybe back: the main one's history may have moved
+        // while it wasn't the one to count.
+        let switched = main == alternate(&self.term);
+        if self.counting.unfollowable {
+            // Until the parser lets go of what it holds, the clear may be yet to come.
+            if !self.updating() {
+                self.counting.unfollowable = false;
+                self.renumber();
+            } else if after != before {
+                self.renumber();
+            }
+            return;
+        }
+        if !main && !switched {
+            return;
+        }
+        let base = after
+            .checked_sub(before)
+            // At the room's end lines may have gone uncounted.
+            .filter(|_| !switched && after < limit + COUNT_ROOM)
+            .and_then(|grown| u32::try_from(grown).ok())
+            .and_then(|grown| self.counting.numbering.base.checked_add(grown))
+            .filter(|base| *base < u32::MAX / 2);
+        match base {
+            Some(base) => self.counting.numbering.base = base,
+            None => self.renumber(),
+        }
+    }
+
+    /// Whether `bytes`, after what came before them, hold what leaves lines that can't be
+    /// followed, a sequence split across reads included. Keeps their end for the next.
+    fn unfollowable_in(&mut self, bytes: &[u8]) -> bool {
+        const KEEP: usize = 6;
+        let tail = &mut self.counting.tail;
+        let mut seam = std::mem::take(tail);
+        seam.extend_from_slice(&bytes[..bytes.len().min(KEEP)]);
+        let seen = (UNFOLLOWABLE.iter()).any(|s| contains(bytes, s) || contains(&seam, s));
+        let kept = if bytes.len() >= KEEP {
+            &bytes[bytes.len() - KEEP..]
+        } else {
+            &seam[seam.len().saturating_sub(KEEP)..]
+        };
+        *tail = kept.to_vec();
+        seen
+    }
+
+    /// Line `line` as the state route numbers it, as data: in the history or on the screen.
+    pub fn row(&self, line: u32) -> Option<program::Row> {
+        let grid = self.term.grid();
+        let at = i64::from(line) - i64::from(self.counting.numbering.base);
+        let history = grid.history_size() as i64;
+        if at < -history || at >= grid.screen_lines() as i64 {
+            return None;
+        }
+        let row = &grid[Line(at as i32)];
+        let cells = (0..grid.columns())
+            .filter_map(|column| shown_cell(&row[Column(column)]))
+            .collect();
+        Some(row_of(cells))
+    }
+
     pub fn shown_rows(&self) -> Vec<program::Row> {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
@@ -2548,16 +2734,7 @@ impl Session {
             else {
                 continue;
             };
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let marks = cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default();
-            row.push((
-                cell.c,
-                cell_style(cell),
-                cell.flags.contains(Flags::WIDE_CHAR),
-                marks,
-            ));
+            row.extend(shown_cell(cell));
         }
         rows.into_iter().map(row_of).collect()
     }
@@ -2616,11 +2793,10 @@ impl Session {
                 })
             })
             .flatten();
-        let agent = self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some();
         let look = terminal::Look {
             theme,
             ground,
-            agent,
+            agent: self.drawn_as_agent(),
         };
         let columns = u16::try_from(self.term.columns()).unwrap_or(u16::MAX);
         terminal::draw_rows(grid, area, columns, &self.shown_rows(), &look, mark, cursor);
@@ -2732,6 +2908,20 @@ fn cell_style(cell: &alacritty_terminal::term::cell::Cell) -> program::CellStyle
 
 /// A cell as the screen shows it: its char, look, whether it's wide, and the marks on it.
 type ShownCell = (char, program::CellStyle, bool, Vec<char>);
+
+/// A cell as data, unless it's a wide char's right half.
+fn shown_cell(cell: &alacritty_terminal::term::cell::Cell) -> Option<ShownCell> {
+    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+        return None;
+    }
+    let marks = cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default();
+    Some((
+        cell.c,
+        cell_style(cell),
+        cell.flags.contains(Flags::WIDE_CHAR),
+        marks,
+    ))
+}
 
 /// Cells of a row as runs of one look and width, without the blank ones at its end.
 fn row_of(mut cells: Vec<ShownCell>) -> program::Row {
@@ -5551,6 +5741,155 @@ mod tests {
         (sender, session)
     }
 
+    /// The state route numbers a program's lines so that a window keeps those it holds as they
+    /// scroll into history (#115): each line keeps its number, counted exactly after the
+    /// history is full and when the program scrolls only part of its screen, and a new epoch
+    /// starts where lines can't be followed: a cleared history, a resize, the alternate screen.
+    #[test]
+    fn a_programs_lines_keep_their_numbers_as_they_scroll_into_history() {
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        session.count_lines(true);
+        let feed = |session: &mut Session, out: &str| {
+            assert!(program.send(out.as_bytes().to_vec()));
+            session.poll(&theme);
+        };
+        let text = |session: &Session, line: u32| session.row(line).map(|row| row.text());
+        let start = session.numbering();
+        feed(&mut session, "line 1\r\nline 2\r\nline 3\r\n");
+        assert_eq!(session.numbering(), start, "nothing scrolled yet");
+        assert_eq!(text(&session, start.base).as_deref(), Some("line 1"));
+
+        // Past a full history, a hundred lines at a time as a busy program writes them: the
+        // screen's five rows end with the cursor's empty one, so each line after the fourth
+        // pushed one into history.
+        let mut written = 3;
+        for _ in 0..120 {
+            let lines: String = (0..100)
+                .map(|n| format!("n {}\r\n", written + 1 + n))
+                .collect();
+            written += 100;
+            feed(&mut session, &lines);
+        }
+        let now = session.numbering();
+        assert_eq!(now.epoch, start.epoch, "every line was counted");
+        assert_eq!(now.base, start.base + written - 4);
+        assert_eq!(
+            text(&session, now.base).as_deref(),
+            Some(format!("n {}", written - 3).as_str())
+        );
+        assert_eq!(
+            text(&session, now.base - 9000).as_deref(),
+            Some(format!("n {}", written - 9003).as_str())
+        );
+        assert!(session.history() as usize <= 10_000 + COUNT_ROOM);
+
+        // A program that scrolls the rows under a fixed top row moves nothing into history.
+        feed(&mut session, "\x1b[2;5r\x1b[5;1Hx\r\ny\r\nz\r\n\x1b[r");
+        assert_eq!(session.numbering(), now);
+        assert_eq!(
+            text(&session, now.base).as_deref(),
+            Some(format!("n {}", written - 3).as_str()),
+            "the fixed row stays"
+        );
+        feed(&mut session, "\x1b[5;1H\r\nlast\r\n");
+        assert_eq!(session.numbering().base, now.base + 2);
+        // "last" was written on the bottom row and moved up one by the line after it.
+        assert_eq!(text(&session, now.base + 2 + 3).as_deref(), Some("last"));
+
+        // Lines that can't be followed start a new epoch, numbered from the history's start.
+        let epochs = |session: &Session| session.numbering().epoch;
+        let before = epochs(&session);
+        feed(&mut session, "\x1b[3J");
+        assert_eq!(epochs(&session), before + 1, "a cleared history");
+        assert_eq!(session.numbering().base, session.history());
+        session.resize((30, 5), (10, 20));
+        assert_eq!(epochs(&session), before + 2, "a resize");
+        feed(&mut session, "\x1b[?1049h");
+        assert_eq!(epochs(&session), before + 3, "onto the alternate screen");
+        feed(
+            &mut session,
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n",
+        );
+        assert_eq!(epochs(&session), before + 3, "which keeps no history");
+        assert_eq!(session.history(), 0);
+        feed(&mut session, "\x1b[?1049l");
+        assert_eq!(epochs(&session), before + 4, "and off it");
+    }
+
+    /// Every flush of the parser is counted: a synchronized update whose time ran out numbers
+    /// its lines as one that ended does, and a cleared history starts a new epoch whether its
+    /// sequence came split across reads or held in an update, though as many lines follow it
+    /// as were there. Only the parser's `advance` was counted, and the clear only looked for
+    /// in one read (Codex's batch 2 review, 11).
+    #[test]
+    fn every_flush_of_the_parser_is_counted_and_a_split_clear_seen() {
+        let theme = Theme::named(Some("dark"));
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        let start = || {
+            let (program, mut session) = fed();
+            session.count_lines(true);
+            (program, session)
+        };
+        let feed = |program: &crate::wake::Feed, session: &mut Session, out: &str| {
+            assert!(program.send(out.as_bytes().to_vec()));
+            session.poll(&theme);
+        };
+        let text = |session: &Session, line: u32| session.row(line).map(|row| row.text());
+        let lines = |from: u32, to: u32, word: &str| -> String {
+            (from..to).map(|n| format!("{word} {n}\r\n")).collect()
+        };
+
+        // An update that ends, and one whose time runs out: the same numbers, the same lines.
+        let numbered = |ended: bool| {
+            let (program, mut session) = start();
+            feed(&program, &mut session, &lines(0, 3, "a"));
+            let update = format!("\x1b[?2026h{}", lines(0, 20, "u"));
+            feed(&program, &mut session, &update);
+            if ended {
+                feed(&program, &mut session, "\x1b[?2026l");
+            } else {
+                assert!(session.end_overdue_update(later), "its time ran out");
+            }
+            let n = session.numbering();
+            let from = n.base.saturating_sub(session.history());
+            let shown: Vec<_> = (from..n.base + 4).map(|l| text(&session, l)).collect();
+            (n, shown)
+        };
+        let (ended, timed_out) = (numbered(true), numbered(false));
+        assert!(ended.1.iter().all(Option::is_some), "{ended:?}");
+        assert_eq!(timed_out, ended);
+
+        // A clear split across reads, with as many lines after it as there were.
+        let (program, mut session) = start();
+        feed(&program, &mut session, &lines(0, 50, "a"));
+        let before = session.numbering();
+        feed(&program, &mut session, "b\r\n\x1b[3");
+        let history = session.history();
+        feed(
+            &program,
+            &mut session,
+            &format!("J{}", lines(0, history + 1, "c")),
+        );
+        assert!(session.history() >= history);
+        assert_ne!(
+            session.numbering().epoch,
+            before.epoch,
+            "split across reads"
+        );
+
+        // A clear held in an update, flushed when its time runs out.
+        let (program, mut session) = start();
+        feed(&program, &mut session, &lines(0, 50, "a"));
+        let before = session.numbering();
+        let history = session.history();
+        let update = format!("\x1b[?2026h\x1b[3J{}", lines(0, history + 5, "c"));
+        feed(&program, &mut session, &update);
+        assert!(session.end_overdue_update(later));
+        assert!(session.history() >= history);
+        assert_ne!(session.numbering().epoch, before.epoch, "held in an update");
+    }
+
     /// What the state route sends of a program's screen draws the same, cell for cell, as the
     /// frame route draws the screen itself, after the rows went through the wire's encoding:
     /// colours by number and by RGB, bold, inverse, dim, underlines, strike, a wide char, a
@@ -5585,7 +5924,7 @@ mod tests {
         let look = terminal::Look {
             theme: &theme,
             ground: theme.sidebar.bg,
-            agent: false,
+            agent: session.drawn_as_agent(),
         };
         terminal::draw_rows(&mut state, area, 40, &rows, &look, |_, _| None, None);
         assert_eq!(state, frame, "{}\n---\n{}", state.text(), frame.text());
@@ -5619,6 +5958,48 @@ mod tests {
         assert!(rows[3].spans.is_empty(), "a blank row is sent as nothing");
     }
 
+    /// In an agent's chat a neutral panel the agent painted in its launch colours is drawn in
+    /// the theme's, and a wide char is a run of two cells of its own background, so one alone
+    /// on such a panel is a panel too, as the frame route drew it before the shared painter.
+    /// A single narrow cell of that colour stays a swatch (Codex's batch 1 review, 12).
+    #[test]
+    fn a_wide_char_alone_on_an_agents_neutral_panel_is_drawn_as_a_panel() {
+        let theme = Theme::named(Some("dark"));
+        let (program, mut session) = fed();
+        assert!(session.drawn_as_agent());
+        let pale = "\x1b[31;48;2;230;230;230m";
+        let output = format!("a{pale}\u{6f22}\x1b[0mb\r\na{pale}X\x1b[0mb");
+        assert!(program.send(output.into_bytes()));
+        session.poll(&theme);
+        let mut grid = Grid::new(40, 5, Style::default());
+        session.draw(&mut grid, Rect::new(0, 0, 40, 5), &theme, false);
+        assert_eq!(grid.cell(1, 0).symbol, "\u{6f22}");
+        assert_eq!(
+            grid.cell(1, 0).style.bg,
+            theme.row_hover,
+            "the wide char's panel"
+        );
+        assert_eq!(grid.cell(1, 1).symbol, "X");
+        assert_eq!(
+            grid.cell(1, 1).style.bg,
+            Rgb(230, 230, 230),
+            "a swatch stays"
+        );
+
+        // A run cut by a pane narrower than the program is a panel at the pane's edge too.
+        let (program, mut session) = fed();
+        let output = format!("\x1b[1;20H{pale}XY\x1b[0m");
+        assert!(program.send(output.into_bytes()));
+        session.poll(&theme);
+        let mut grid = Grid::new(40, 5, Style::default());
+        session.draw(&mut grid, Rect::new(0, 0, 20, 5), &theme, false);
+        assert_eq!(grid.cell(19, 0).symbol, "X");
+        assert_eq!(
+            grid.cell(19, 0).style.bg,
+            theme.row_hover,
+            "the run's first cell"
+        );
+    }
     /// A program that begins a synchronized update and never ends it, as one killed halfway
     /// through does: what it wrote is held, which changes nothing on screen, until the
     /// update's time is up. Then it shows, with nothing more coming.

@@ -29,11 +29,13 @@ class Queue(unittest.TestCase):
             job.wait()
         self.dir.cleanup()
 
-    def start(self, name, slots, seconds, slot_load="1000"):
+    def start(self, name, slots, seconds, slot_load="1000", **extra):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CELLIX_GUARD") and k != "CI"}
+        # Pruning only where a test asks for it: the real disk decides otherwise.
         env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
-                   CELLIX_GUARD_SLOT_LOAD=slot_load)
+                   CELLIX_GUARD_SLOT_LOAD=slot_load, CELLIX_GUARD_PRUNE_GB="0")
+        env.update(extra)
         job = subprocess.Popen(
             ["bash", GUARD, "--label", name, "--",
              "sh", "-c", f'echo {name} >> "$0"; sleep {seconds}', self.order],
@@ -111,6 +113,179 @@ class Queue(unittest.TestCase):
         self.assertEqual(label, "beside")
         self.assertTrue(why.startswith("waiting: load "), why)
         self.assertNotIn("beside", self.started())
+
+    def test_a_ticket_whose_pid_now_belongs_to_another_process_holds_nobody_up(self):
+        # Codex's batch 1 review, 13: a dead guard's pid reused by a live process kept its
+        # ticket at the head of the queue for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        with open(os.path.join(queue, f"0000000001.000000-{other.pid:07d}"), "w") as f:
+            f.write("a start time that isn't this process's\n")
+        self.start("heavy", 1, 0)
+        self.until_started("heavy", within=10)
+
+    def test_an_older_guards_empty_ticket_keeps_its_place_while_its_guard_runs(self):
+        # Codex's batch 2 review, 12: worktrees that haven't merged this write empty tickets,
+        # and dropping them as stale would leave their heavy runs waiting for good.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        open(os.path.join(queue, f"1-{older.pid:07d}"), "w").close()
+        self.start("heavy", 1, 0)
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
+
+    def test_a_waiting_guard_puts_back_its_own_ticket_if_it_vanishes(self):
+        # claude-desk's heavy run waited 45 minutes after an older guard dropped its ticket.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        self.start("holder", 2, 4)
+        self.until_started("holder")
+        self.start("heavy", 1, 0)
+        deadline = time.monotonic() + 10
+        while not [t for t in os.listdir(queue) if not t.startswith(".")]:
+            self.assertLess(time.monotonic(), deadline, "the heavy run never queued")
+            time.sleep(0.05)
+        for t in os.listdir(queue):
+            os.remove(os.path.join(queue, t))
+        self.until_started("heavy", within=20)
+
+    def test_low_disk_prunes_only_stale_incremental_sessions_of_its_own_worktree(self):
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        stale, fresh = os.path.join(crate, "s-old"), os.path.join(crate, "s-new")
+        os.makedirs(os.path.join(self.root, "target", "debug"), exist_ok=True)
+        open(os.path.join(self.root, "target", "debug", ".cargo-lock"), "w").close()
+        for d in (stale, fresh):
+            os.makedirs(d)
+            open(os.path.join(d, "dep-graph.bin"), "w").close()
+        hours_ago = time.time() - 2 * 3600
+        os.utime(stale, (hours_ago, hours_ago))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(stale))
+        self.assertTrue(os.path.exists(fresh))
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn("pruned 1 stale incremental sessions and artifacts", log)
+
+    def test_pruning_removes_whole_sessions_only_under_incremental_roots(self):
+        # Codex's batch 3 review, 6: names went through the shell's read, so a newline split one
+        # path into two removals, and any '*/incremental/*/s-*' under target matched.
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        split = os.path.join(crate, "s-old\nvictim")
+        os.makedirs(os.path.join(self.root, "target", "debug"), exist_ok=True)
+        open(os.path.join(self.root, "target", "debug", ".cargo-lock"), "w").close()
+        elsewhere = os.path.join(self.root, "target", "tour", "deep", "incremental", "x", "y", "s-old")
+        victim = os.path.join(self.root, "victim")
+        for d in (split, elsewhere, victim):
+            os.makedirs(d)
+            open(os.path.join(d, "keep"), "w").close()
+        hours_ago = time.time() - 2 * 3600
+        for d in (split, elsewhere):
+            os.utime(d, (hours_ago, hours_ago))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(split))
+        self.assertTrue(os.path.exists(os.path.join(victim, "keep")))
+        self.assertTrue(os.path.exists(elsewhere))
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn("pruned 1 stale incremental sessions and artifacts", log)
+
+    def test_pruning_never_follows_a_link_or_a_folder_outside_cargos_profiles(self):
+        # Codex's batch 4 review, 4: a same-depth decoy and a profile linked elsewhere.
+        hours_ago = time.time() - 2 * 3600
+        decoy = os.path.join(self.root, "target", "tour", "incremental", "x", "s-old")
+        lookalike = os.path.join(self.root, "target", "tour", "debug", "incremental", "x", "s-old")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        foreign = os.path.join(outside.name, "incremental", "x", "s-old")
+        for d in (decoy, lookalike, foreign):
+            os.makedirs(d)
+            open(os.path.join(d, "keep"), "w").close()
+            os.utime(d, (hours_ago, hours_ago))
+        os.symlink(outside.name, os.path.join(self.root, "target", "release"))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertTrue(os.path.exists(os.path.join(decoy, "keep")))
+        self.assertTrue(os.path.exists(os.path.join(lookalike, "keep")))
+        self.assertTrue(os.path.exists(os.path.join(foreign, "keep")))
+
+    def test_a_ticket_in_the_systems_zone_keeps_its_place_whatever_the_readers_zone(self):
+        # Guards before 2026-12-18 08:00 wrote start times in the system's zone. Read in UTC
+        # alone, their live tickets were dropped and a heavy run lost its turn for 90 minutes.
+        queue = os.path.join(self.root, ".git", "cellix-guard", "queue")
+        os.makedirs(queue, exist_ok=True)
+        older = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(older.kill)
+        system_zone = {k: v for k, v in os.environ.items() if k != "TZ"}
+        started = subprocess.run(["ps", "-o", "lstart=", "-p", str(older.pid)],
+                                 env={**system_zone, "LC_ALL": "C"},
+                                 capture_output=True, text=True, check=True).stdout
+        with open(os.path.join(queue, f"0000000001.000000-{older.pid:07d}"), "w") as f:
+            f.write(started)
+        self.start("heavy", 1, 0, TZ="UTC")
+        time.sleep(5)
+        self.assertNotIn("heavy", self.started())
+        older.kill()
+        older.wait()
+        self.until_started("heavy", within=10)
+
+    def test_low_disk_prunes_by_how_close_it_is_to_the_floor(self):
+        # Under 30 GB a session left alone for an hour goes; under 22 GB, one left for ten
+        # minutes. One touched a minute ago always stays.
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        os.makedirs(os.path.join(self.root, "target", "debug"), exist_ok=True)
+        open(os.path.join(self.root, "target", "debug", ".cargo-lock"), "w").close()
+        ages = {"s-twenty": 20 * 60, "s-ninety": 90 * 60, "s-now": 60}
+        def make():
+            for name, age in ages.items():
+                d = os.path.join(crate, name)
+                os.makedirs(d, exist_ok=True)
+                t = time.time() - age
+                os.utime(d, (t, t))
+        make()
+        first = self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000", CELLIX_GUARD_PRUNE_ALL_GB="0")
+        self.until_started("job")
+        first.wait()
+        self.assertEqual(sorted(os.listdir(crate)), ["s-now", "s-twenty"])
+        make()
+        self.start("job2", 2, 0, CELLIX_GUARD_PRUNE_GB="100000", CELLIX_GUARD_PRUNE_ALL_GB="100000")
+        self.until_started("job2")
+        self.assertEqual(os.listdir(crate), ["s-now"])
+
+    def test_low_disk_also_prunes_a_profiles_artifacts_untouched_for_a_day(self):
+        debug = os.path.join(self.root, "target", "debug")
+        os.makedirs(os.path.join(debug, "incremental"), exist_ok=True)
+        open(os.path.join(debug, ".cargo-lock"), "w").close()
+        old, new = os.path.join(debug, "deps", "libold-1.rlib"), os.path.join(debug, "deps", "libnew-2.rlib")
+        os.makedirs(os.path.dirname(old))
+        for f in (old, new):
+            open(f, "w").close()
+        two_days = time.time() - 2 * 86400
+        os.utime(old, (two_days, two_days))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(new))
+
+    def test_low_disk_never_prunes_a_worktree_another_job_is_building_in(self):
+        # Codex's batch 7 review, 1: a second slot's guard pruned the first job's build.
+        crate = os.path.join(self.root, "target", "debug", "incremental", "cellix-1")
+        os.makedirs(os.path.join(self.root, "target", "debug"), exist_ok=True)
+        open(os.path.join(self.root, "target", "debug", ".cargo-lock"), "w").close()
+        stale = os.path.join(crate, "s-old")
+        os.makedirs(stale)
+        hours_ago = time.time() - 2 * 3600
+        os.utime(stale, (hours_ago, hours_ago))
+        self.start("building", 2, 6)
+        self.until_started("building")
+        self.start("beside", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("beside")
+        self.assertTrue(os.path.exists(stale), "pruned while another job ran in this worktree")
 
 
 if __name__ == "__main__":

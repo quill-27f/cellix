@@ -310,9 +310,17 @@ impl App {
             let mut members = self.dock.sessions.iter().filter_map(|c| c.member.as_ref());
             called.is_some_and(|name| members.any(|m| m.parent.as_deref() == Some(name)))
         };
+        // Its own row stands for it once its hooks have said something. Linked to its
+        // conversation by what Claude Code writes of its process isn't that: from a linked
+        // worktree its hooks never reached this Cellix (#124), and seven helpers stood in
+        // neither list (to-do #128).
+        let reported = |s: &Session| {
+            let id = s.agent_session.as_deref();
+            id.is_some_and(|id| self.agents.running.iter().any(|e| e.session == id))
+        };
         let helpers = self.dock.sessions.iter().enumerate().filter(|(_, s)| {
             let placed = self.parent_row(s).is_some() || has_helpers(s);
-            !s.exited && s.agent_session.is_none() && placed
+            !s.exited && !reported(s) && placed
         });
         helpers
             .filter_map(|(index, session)| {
@@ -1068,6 +1076,68 @@ mod tests {
         assert!(!grid.text().contains("NEEDS YOU"), "{}", grid.text());
     }
 
+    /// What a Claude Code helper's hooks would say, under the conversation Claude Code itself
+    /// wrote of its process.
+    fn says_in(app: &mut App, name: &str, conversation: &str, state: AgentState) {
+        app.serve(Request::Agent(AgentEvent {
+            session: conversation.into(),
+            agent: "Claude Code".into(),
+            state,
+            detail: "Working".into(),
+            folder: String::new(),
+            pid: None,
+            transcript: String::new(),
+            name: name.into(),
+            prompt: String::new(),
+            by: None,
+        }));
+    }
+
+    /// A Claude Code helper is linked to its conversation by what Claude Code writes of its
+    /// process, before its hooks say anything, and whether they ever reach this Cellix or not:
+    /// from a linked worktree they didn't (to-do #124). Linked and unheard, it stood in
+    /// neither list, as no helper row stands for an agent whose hooks report and no reported
+    /// row was there for it: seven helpers were nowhere in the Agents list (to-do #128). It
+    /// stands under its agent, one row, before and after its hooks say something, and a press
+    /// on it shows it.
+    #[test]
+    #[cfg(unix)]
+    fn a_claude_helper_stands_under_its_agent_before_and_after_its_hooks_report() {
+        let (dir, mut app, fake) = project();
+        app.team.always = true;
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let _started = call(&mut app, &lead, run(dir.path(), "claude-2", "claude", None));
+        shows_in(&mut app, "claude-2", "fake agent up");
+        // As Claude Code's own record of its process links it (`Session::take_registered`).
+        let index = app.member_index("claude-2").expect("started");
+        app.dock.sessions[index].hold_conversation("conv-2");
+        app.run(Command::ListAgents);
+        let grid = screen(&app);
+        let agent = row_after(&grid, "WORKING", "Claude Code");
+        let helper = row_after(&grid, "WORKING", "claude-2");
+        assert_eq!(helper, agent + 1, "{}", grid.text());
+        assert!(grid.row_text(helper).contains('└'), "{}", grid.text());
+        // Its hooks report: the same row, once.
+        says_in(&mut app, "claude-2", "conv-2", AgentState::Working);
+        let grid = screen(&app);
+        let row = |y: &u16| grid.row_text(*y).contains("claude-2 helper");
+        assert_eq!((0..grid.height()).filter(row).count(), 1, "{}", grid.text());
+        let helper = row_after(&grid, "WORKING", "claude-2");
+        assert_eq!(helper, row_after(&grid, "WORKING", "Claude Code") + 1);
+        // A press on it shows its screen, and what's typed reaches it.
+        let x = grid.row_text(helper).find("claude-2").unwrap();
+        let x = grid.row_text(helper)[..x].chars().count() as u16;
+        click(&mut app, (x, helper));
+        assert_eq!(app.peek.as_deref(), Some("claude-2"));
+        assert!(screen(&app).text().contains("fake agent up"));
+        for c in "hello".chars() {
+            app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        shows_in(&mut app, "claude-2", "got: hello");
+    }
+
     /// A helper's row and peek's header say one state, and the section counts agents: ready,
     /// its row under its working agent has the done dot peek shows, its name bright and regular,
     /// under "WORKING 1", where it stood in "IDLE 1" with no mark by its hook's word while peek
@@ -1597,6 +1667,155 @@ mod tests {
         let list = answered(&mut app, &listed).out;
         let ds = list.as_array().unwrap().iter().find(|a| a["name"] == "ds");
         assert_eq!(ds.expect("listed")["kind"], "claude");
+    }
+
+    /// Desktop's agents layout: Desktop paints the workspace's grid with no Workspaces layer
+    /// round it, so the workspace draws the list itself, down the left under the header, each
+    /// helper a step in under its agent. The person saw four panes and no way to their agents
+    /// (to-do #129), and a press on a helper's row opened peek where nothing drew it, so a
+    /// helper asking for permission couldn't be answered (#128). Its screen shows over the
+    /// panes, what's typed reaches it, and Keep as Tab gives it a pane of its own.
+    #[test]
+    #[cfg(unix)]
+    fn desktop_lists_agents_and_their_helpers_beside_the_panes_and_opens_a_helper() {
+        let (dir, mut app, fake) = project();
+        app.team.always = true;
+        app.view.desktop = true;
+        app.view.direct_desktop = true;
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let started = call(&mut app, &lead, run(dir.path(), "codex-1", "codex", None));
+        shows_in(&mut app, "codex-1", "fake agent up");
+        says(&mut app, "codex-1", AgentState::Idle, "Ready");
+        assert_eq!(answered(&mut app, &started).code, code::OK);
+        says(&mut app, "codex-1", AgentState::NeedsYou, "Allow Bash?");
+        app.run(Command::Layout(2));
+        assert!(app.agents_layout() && app.own_rail());
+        let grid = screen(&app);
+        let rail = app.agents_rail();
+        assert!(rail >= 20, "a list beside the panes: {rail}");
+        assert!(app.dock_area().unwrap().x >= rail, "the panes beside it");
+        // The header counts its helper, in words that agree with the count.
+        let header = grid.row_text(0);
+        assert!(header.contains("1 session · 1 helper"), "{header}");
+        // Its agent, and the helper a step in right under it, in the list.
+        let list = |grid: &Grid, y: u16| {
+            grid.row_text(y)
+                .chars()
+                .take(rail.into())
+                .collect::<String>()
+        };
+        let agent = (1..grid.height()).find(|y| list(&grid, *y).contains("Claude Code"));
+        let agent = agent.unwrap_or_else(|| panic!("no agent in the list:\n{}", grid.text()));
+        let helper = list(&grid, agent + 1);
+        assert!(
+            helper.contains("codex-1") && helper.contains('└'),
+            "{}",
+            grid.text()
+        );
+
+        // A press on it shows its screen over the panes, and what's typed reaches it.
+        let x = helper.find("codex-1").unwrap();
+        let x = helper[..x].chars().count() as u16;
+        click(&mut app, (x, agent + 1));
+        assert_eq!(app.peek.as_deref(), Some("codex-1"));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("fake agent up") && text.contains("[Keep as Tab]"),
+            "{text}"
+        );
+        for c in "yes".chars() {
+            app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        shows_in(&mut app, "codex-1", "got: yes");
+
+        // Keep as Tab: a pane of its own, counted as a session.
+        let at = find(&screen(&app), "[Keep as Tab]");
+        click(&mut app, (at.0 + 1, at.1));
+        let index = app.member_index("codex-1").unwrap();
+        assert!(app.dock.sessions[index].tabbed);
+        assert!(app.peek.is_none());
+        let header = screen(&app).row_text(0);
+        assert!(
+            header.contains("2 sessions") && !header.contains("helper"),
+            "{header}"
+        );
+    }
+
+    /// Desktop's list of more agents than its window has rows for: a press on the bar at the
+    /// foot, under the list, opens nothing, and the wheel scrolls the list three rows a notch
+    /// as the terminal's does, so the helpers past its foot can be reached. The press took the
+    /// first hidden row, and the wheel was swallowed (Codex's review of batch 2, 13).
+    #[test]
+    #[cfg(unix)]
+    fn desktop_scrolls_its_agents_list_and_takes_presses_only_on_its_rows() {
+        let (dir, mut app, fake) = project();
+        app.team.always = true;
+        app.view.desktop = true;
+        app.view.direct_desktop = true;
+        app.handle(Event::Resize(160, 12));
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let helpers: Vec<String> = (1..=11).map(|n| format!("h{n:02}")).collect();
+        for name in &helpers {
+            let started = call(&mut app, &lead, run(dir.path(), name, "codex", None));
+            shows_in(&mut app, name, "fake agent up");
+            says(&mut app, name, AgentState::Idle, "Ready");
+            assert_eq!(answered(&mut app, &started).code, code::OK);
+        }
+        app.run(Command::Layout(2));
+        assert!(app.own_rail());
+        let x = 6;
+        let foot = app.size().1 - 1;
+        // The list's rows end over the bar at the foot, and the last helper isn't among them.
+        let grid = screen(&app);
+        let listed = |grid: &Grid, name: &str| {
+            (1..foot).any(|y| {
+                grid.row_text(y)
+                    .chars()
+                    .take(20)
+                    .collect::<String>()
+                    .contains(name)
+            })
+        };
+        assert!(!listed(&grid, "h11"), "{}", grid.text());
+        // A press on the bar under the list opens nothing.
+        click(&mut app, (x, foot));
+        assert!(app.peek.is_none(), "{:?} opened from the foot", app.peek);
+        // The branch on that bar, under the list's columns, takes its press: Switch Branch
+        // opens (Codex's review of batch 3, 9: the list took every press in its columns).
+        app.branch = Some("main".into());
+        let (at, _) = app.status_branch().unwrap();
+        assert!(
+            at + 1 < app.agents_rail(),
+            "the branch at {at} isn't under the list"
+        );
+        click(&mut app, (at + 1, foot));
+        assert!(
+            matches!(app.view.overlay, Overlay::Palette(_)),
+            "the branch didn't open Switch Branch: {}",
+            screen(&app).text()
+        );
+        app.view.overlay = Overlay::None;
+        // The wheel brings the last helper up, and a press on it opens it.
+        for _ in 0..2 {
+            app.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::ScrollDown,
+                x,
+                y: 3,
+                fine_x: f32::from(x),
+                fine_y: 3.5,
+                mods: Mods::default(),
+            }));
+        }
+        let grid = screen(&app);
+        assert!(listed(&grid, "h11"), "{}", grid.text());
+        let y = (1..foot)
+            .find(|y| grid.row_text(*y).contains("h11"))
+            .unwrap();
+        click(&mut app, (x, y));
+        assert_eq!(app.peek.as_deref(), Some("h11"));
     }
 
     #[test]

@@ -187,6 +187,41 @@ fn a_program_in_the_pane_keeps_a_column_of_air_by_the_windows_edge() {
     assert_eq!(app.session_size(), Some((screen_area.w, screen_area.h)));
 }
 
+/// A program in the pane beside the file stands `PROGRAM_AIR` px clear of its sheet's line,
+/// as one in the agents layout does of its border: it stood half a column in from the sheet's
+/// edge, 7 px from the line in the tour (#126). On either side of the window, and on cells
+/// one column in as before.
+#[test]
+fn a_program_in_the_side_pane_keeps_its_air_from_the_sheets_line() {
+    let (_dir, mut app) = project((150, 40));
+    app.run(Command::ListAgents);
+    let line = measures::line_pixels(&*app.view.measure);
+    for left in [false, true] {
+        if left {
+            app.settings.side_pane = Some("left".to_string());
+        }
+        assert_eq!(app.pane_on_left(), left);
+        let pane = app.dock_area().unwrap();
+        let screen_area = app.dock_screen().unwrap();
+        let sheet_line = (f32::from(pane.x) + SHEET_EDGE) * CELL + line;
+        let air = f32::from(screen_area.x) * CELL - sheet_line;
+        assert!(
+            air >= 16.0,
+            "{air} px from the sheet's line, the pane on the left: {left}"
+        );
+        assert_eq!(screen_area.right(), pane.right(), "to the pane's end");
+        // The program is as wide as what's drawn of it, less the column by the window's side.
+        assert_eq!(app.session_size(), Some((screen_area.w - 1, screen_area.h)));
+    }
+    app.set_measure(Rc::new(CellMeasure));
+    let pane = app.dock_area().unwrap();
+    assert_eq!(
+        app.dock_screen().unwrap().x,
+        pane.x + 1,
+        "on cells, the column it had"
+    );
+}
+
 /// The sheet beside the file starts half way across the pane's first column and ends at
 /// the window's side; its line is inside each edge, two pixels thick as the painter draws it
 /// here. Returns the gaps between those lines' far sides and a band.

@@ -60,6 +60,25 @@ impl Held {
         self.chunk.first + self.lines()
     }
 
+    /// Its lines within `keep`, cut at line boundaries, if any.
+    fn part(&self, keep: Lines) -> Option<Held> {
+        let first = self.chunk.first.max(keep.start);
+        let last = self.last().min(keep.end);
+        if first >= last {
+            return None;
+        }
+        let from = self.starts[(first - self.chunk.first) as usize];
+        let to = (self.starts)
+            .get((last - self.chunk.first) as usize)
+            .copied()
+            .unwrap_or(self.chunk.text.len());
+        Some(Held::new(Chunk {
+            first,
+            start: self.chunk.start + from as u64,
+            text: self.chunk.text[from..to].to_string(),
+        }))
+    }
+
     /// Line `n` of the chunk, without its line end.
     fn line(&self, n: usize) -> &str {
         let text = &self.chunk.text;
@@ -78,6 +97,8 @@ pub struct Doc {
     /// The newest watch sent for it.
     pub generation: u32,
     held: Vec<Held>,
+    /// Lines the newest watch asked for that haven't come yet.
+    coming: Vec<Lines>,
 }
 
 impl Doc {
@@ -87,13 +108,21 @@ impl Doc {
             known: true,
             generation: 0,
             held: Vec::new(),
+            coming: Vec::new(),
         }
     }
 
+    /// Whether `line` was asked for by the newest watch and is on its way.
+    pub fn coming(&self, line: u32) -> bool {
+        self.coming.iter().any(|c| c.start <= line && line < c.end)
+    }
+
     /// Whether `line` is the empty line after a document's last line end, or the one line of
-    /// an empty document: no chunk holds it, and it's known once the line before it is.
+    /// an empty document: no chunk holds it, and it's known once the line before it is. Not
+    /// of a document whose head hasn't come, which isn't known to be empty.
     fn trailing_empty(&self, line: u32) -> bool {
-        line + 1 == self.head.lines
+        self.known
+            && line + 1 == self.head.lines
             && (self.head.bytes == 0
                 || self.held.last().is_some_and(|h| {
                     h.chunk.end() == self.head.bytes && ends_with_break(&h.chunk.text)
@@ -151,22 +180,34 @@ impl Doc {
             let text = held.chunk.text.get(held.starts[n]..within)?;
             return Some((held.chunk.first + n as u32, text.chars().count()));
         }
-        (self.head.bytes == 0 && at == 0).then_some((0, 0))
+        (self.known && self.head.bytes == 0 && at == 0).then_some((0, 0))
     }
 
-    /// The text of bytes `from..to`, if one held chunk has all of it.
-    pub fn text(&self, from: u64, to: u64) -> Option<&str> {
-        if from == to {
-            return Some("");
+    /// The text of bytes `from..to`, if the held chunks have all of it, however many it was
+    /// sent in.
+    pub fn text(&self, from: u64, to: u64) -> Option<String> {
+        if from >= to {
+            return Some(String::new());
         }
-        let held = self
-            .held
-            .iter()
-            .find(|h| h.chunk.start <= from && to <= h.chunk.end())?;
-        let start = held.chunk.start;
-        held.chunk
-            .text
-            .get((from - start) as usize..(to - start) as usize)
+        let mut text = String::new();
+        let mut at = from;
+        for held in &self.held {
+            let (start, end) = (held.chunk.start, held.chunk.end());
+            if end <= at || start > at {
+                continue;
+            }
+            let stop = to.min(end);
+            text.push_str(
+                held.chunk
+                    .text
+                    .get((at - start) as usize..(stop - start) as usize)?,
+            );
+            at = stop;
+            if at == to {
+                return Some(text);
+            }
+        }
+        None
     }
 
     /// The parts of `want` not held.
@@ -204,28 +245,25 @@ impl Doc {
         self.held.iter().map(|h| h.chunk.text.len()).sum()
     }
 
-    /// Lets go of everything outside `keep`, whole chunks at a time, as a window does under
-    /// its memory budget. A chunk is cut at line boundaries.
-    pub fn evict(&mut self, keep: Lines) {
-        let mut kept = Vec::new();
-        for held in self.held.drain(..) {
-            let first = held.chunk.first.max(keep.start);
-            let last = held.last().min(keep.end);
-            if first >= last {
-                continue;
+    /// Lets go of everything outside the ranges `keep`, as a window does under its memory
+    /// budget. A chunk is cut at line boundaries.
+    pub fn evict(&mut self, keep: &[Lines]) {
+        let mut keep = keep.to_vec();
+        keep.sort_by_key(|k| k.start);
+        let mut merged: Vec<Lines> = Vec::with_capacity(keep.len());
+        for k in keep {
+            match merged.last_mut() {
+                Some(last) if k.start <= last.end => last.end = last.end.max(k.end),
+                _ => merged.push(k),
             }
-            let from = held.starts[(first - held.chunk.first) as usize];
-            let to = (held.starts)
-                .get((last - held.chunk.first) as usize)
-                .copied()
-                .unwrap_or(held.chunk.text.len());
-            kept.push(Held::new(Chunk {
-                first,
-                start: held.chunk.start + from as u64,
-                text: held.chunk.text[from..to].to_string(),
-            }));
         }
-        self.held = kept;
+        let keep = merged;
+        let held = std::mem::take(&mut self.held);
+        self.held = (held.iter())
+            .flat_map(|h| keep.iter().filter_map(|k| h.part(*k)))
+            .collect();
+        self.held.sort_by_key(|h| h.chunk.first);
+        self.join();
     }
 
     fn check_chunk(&self, chunk: &Chunk) -> Result<(), String> {
@@ -252,8 +290,26 @@ impl Doc {
         self.check_chunk(&chunk)?;
         let new = Held::new(chunk);
         let (first, last) = (new.chunk.first, new.last());
-        self.held
-            .retain(|h| h.last() <= first || h.chunk.first >= last);
+        // What came is no longer on its way.
+        self.coming = (self.coming.iter())
+            .flat_map(|c| {
+                [
+                    Lines::new(c.start, c.end.min(first)),
+                    Lines::new(c.start.max(last), c.end),
+                ]
+            })
+            .filter(|c| c.start < c.end)
+            .collect();
+        // What it overlaps is replaced line for line: the lines held before and after it stay.
+        let held = std::mem::take(&mut self.held);
+        for h in held {
+            if h.last() <= first || h.chunk.first >= last {
+                self.held.push(h);
+                continue;
+            }
+            self.held.extend(h.part(Lines::new(h.chunk.first, first)));
+            self.held.extend(h.part(Lines::new(last, h.last())));
+        }
         // A neighbour must agree on where the new one starts or ends.
         for h in &self.held {
             if h.last() == first && h.chunk.end() != new.chunk.start
@@ -293,6 +349,20 @@ impl Doc {
             return Err("a splice past the document's end".into());
         }
         let bytes = self.head.bytes - remove + insert.len() as u64;
+        if at == 0 && end == self.head.bytes {
+            // The whole document replaced: all of it is known again, as what was put in.
+            self.held.clear();
+            self.head.bytes = bytes;
+            self.head.lines = lines.max(1);
+            if !insert.is_empty() {
+                self.take(Chunk {
+                    first: 0,
+                    start: 0,
+                    text: insert.to_string(),
+                })?;
+            }
+            return Ok(());
+        }
         let shift_bytes = insert.len() as i64 - remove as i64;
         let shift_lines = i64::from(lines.max(1)) - i64::from(self.head.lines);
         let total_bytes = self.head.bytes;
@@ -354,8 +424,13 @@ impl Doc {
 
     /// Applies an edit made here, counting the lines it leaves as the server would.
     pub fn splice_text(&mut self, at: u64, remove: u64, insert: &str) -> Result<(), String> {
+        if at == 0 && remove == self.head.bytes {
+            // The whole of it, held or not: what's left is what was put in.
+            let lines = break_ends(insert).count() as u32 + 1;
+            return self.splice(at, remove, lines, insert);
+        }
         let removed = self.text(at, at + remove).ok_or("not held")?;
-        let lines = i64::from(self.head.lines) - break_ends(removed).count() as i64
+        let lines = i64::from(self.head.lines) - break_ends(&removed).count() as i64
             + break_ends(insert).count() as i64;
         self.splice(at, remove, lines.max(1) as u32, insert)
     }
@@ -376,14 +451,17 @@ pub struct Replica {
     folders: HashMap<ObjectId, Folder>,
     /// The folders watched: one sent after it was let go is passed over.
     open_folders: HashSet<ObjectId>,
+    /// Folders watched since their last whole listing: changes from a watch before are
+    /// passed over until the server sends them whole again, as it does on a new watch.
+    awaiting: HashSet<ObjectId>,
     /// The workspace's questions waiting for an answer, in the order asked (1.16).
     pub questions: Vec<Question>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
-    /// Whether the last repair still held something unreadable: once more, and the window
-    /// goes back to frames.
-    unreadable: bool,
+    /// Snapshots in a row that held something unreadable: the first is asked for again, and
+    /// after a second the window goes back to frames.
+    unreadable: u8,
     started: bool,
 }
 
@@ -449,6 +527,7 @@ impl Replica {
     /// A watch of a folder the window opened: the server sends it whole, then its changes.
     pub fn watch_folder(&mut self, id: ObjectId) -> Watch {
         self.open_folders.insert(id);
+        self.awaiting.insert(id);
         let generation = self.generations.entry(id).or_default();
         *generation += 1;
         let all = vec![Lines::new(0, u32::MAX)];
@@ -464,6 +543,7 @@ impl Replica {
     /// Lets go of a folder the window closed, and of what it held of it.
     pub fn unwatch_folder(&mut self, id: ObjectId) -> Watch {
         self.open_folders.remove(&id);
+        self.awaiting.remove(&id);
         self.folders.remove(&id);
         self.unwatch(id)
     }
@@ -487,14 +567,15 @@ impl Replica {
         let generation = self.generations.entry(id).or_default();
         *generation += 1;
         doc.generation = *generation;
-        if let (Some(first), Some(last)) = (ranges.first(), ranges.last()) {
-            doc.evict(Lines::new(first.start, last.end));
+        if !ranges.is_empty() {
+            doc.evict(&ranges);
         }
-        let need = if !doc.known {
+        let need: Vec<Lines> = if !doc.known {
             ranges.clone()
         } else {
             ranges.iter().flat_map(|r| doc.missing(*r)).collect()
         };
+        doc.coming = need.clone();
         Watch {
             id,
             generation: doc.generation,
@@ -559,8 +640,8 @@ impl Replica {
             }
         }
         if unknown {
-            let again = self.unreadable;
-            self.unreadable = true;
+            let again = self.unreadable > 0;
+            self.unreadable = self.unreadable.saturating_add(1);
             return Err(Problem::Resync {
                 ids: Vec::new(),
                 why: if again {
@@ -570,7 +651,7 @@ impl Replica {
                 },
             });
         }
-        self.unreadable = false;
+        self.unreadable = 0;
         let mut applied = Applied {
             seq: snapshot.seq,
             ..Applied::default()
@@ -584,6 +665,8 @@ impl Replica {
             self.questions = std::mem::take(&mut questions);
             applied.questions = true;
             self.folders.clear();
+            // Each open folder waits for its whole listing again: those carried here have it.
+            self.awaiting.extend(self.open_folders.iter().copied());
         }
         if !questions.is_empty() {
             for question in questions {
@@ -593,6 +676,7 @@ impl Replica {
         }
         for folder in folders {
             if self.open_folders.contains(&folder.id) {
+                self.awaiting.remove(&folder.id);
                 applied.folders.push(folder.id);
                 self.folders.insert(folder.id, folder);
             }
@@ -609,7 +693,7 @@ impl Replica {
     /// Whether the replica gave up on reading this server's state: the window goes back to
     /// frames.
     pub fn unreadable(&self) -> bool {
-        self.unreadable
+        self.unreadable >= 2
     }
 
     /// Applies a delta whole, or nothing of it.
@@ -741,7 +825,9 @@ impl Replica {
                     set,
                     removed,
                 } => {
-                    if !self.open_folders.contains(&id) {
+                    // Let go of since, or opened again and waiting to be sent whole.
+                    let whole = folder_work.contains_key(&id);
+                    if !self.open_folders.contains(&id) || (self.awaiting.contains(&id) && !whole) {
                         continue;
                     }
                     let folder = match folder_work.entry(id) {
@@ -767,6 +853,8 @@ impl Replica {
                     applied.questions = true;
                 }
                 Change::Unknown(_) => {
+                    // The snapshot asked for is the repair: unreadable too, and it gives up.
+                    self.unreadable = self.unreadable.max(1);
                     return Err(Problem::Resync {
                         ids: Vec::new(),
                         why: "a change this window can't read".into(),
@@ -781,6 +869,9 @@ impl Replica {
         for (id, doc) in work {
             self.docs.insert(id, doc);
         }
+        for id in folder_work.keys() {
+            self.awaiting.remove(id);
+        }
         self.folders.extend(folder_work);
         if let Some(questions) = questions {
             self.questions = questions;
@@ -788,9 +879,10 @@ impl Replica {
         for id in gone {
             self.docs.remove(&id);
             applied.docs.retain(|d| *d != id);
-            if self.folders.remove(&id).is_some() {
-                self.open_folders.remove(&id);
-            }
+            // Gone before its listing came as much as after: closed, never open and empty.
+            self.folders.remove(&id);
+            self.open_folders.remove(&id);
+            self.awaiting.remove(&id);
             applied.folders.retain(|f| *f != id);
         }
         self.seq = delta.seq;

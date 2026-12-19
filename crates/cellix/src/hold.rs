@@ -125,6 +125,81 @@ pub fn folder_of_process(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+/// The user process `pid` runs as, where the system says.
+#[cfg(target_os = "linux")]
+pub fn owner_of(pid: u32) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}"))
+        .ok()
+        .map(|m| m.uid())
+}
+
+#[cfg(target_os = "macos")]
+pub fn owner_of(pid: u32) -> Option<u32> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: as `front_group`'s.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size) };
+    (read == size).then_some(info.pbi_uid)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn owner_of(_pid: u32) -> Option<u32> {
+    None
+}
+
+/// When process `pid` started, in the system's own units: what tells it from a process that
+/// took its number after it ended.
+#[cfg(target_os = "linux")]
+pub fn started_of(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (name) state ppid ...`, the name can hold brackets: its start time is the 22nd
+    // field, the 20th after the name.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn started_of(pid: u32) -> Option<u64> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: as `front_group`'s.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size) };
+    (read == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn started_of(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// The program file process `pid` runs, where the system says. On Linux one an upgrade has
+/// since taken away ends in " (deleted)".
+#[cfg(target_os = "linux")]
+pub fn program_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn program_of(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let mut path = vec![0u8; 4096];
+    // SAFETY: proc_pidpath writes at most the buffer's length into it, saying how much it did.
+    let read = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    let read = usize::try_from(read).ok().filter(|n| *n > 0)?;
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&path[..read])))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn program_of(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
 /// Where a held program's output goes: a channel, or a session's feed, which wakes Cellix's
 /// loop as it comes (`wake.rs`).
 pub trait Sink: Send + 'static {
@@ -196,7 +271,7 @@ impl Stopped {
 
     /// Forgets it, once it has been resumed, started fresh or closed.
     pub fn forget(&self) {
-        for extension in ["json", "log", "agent", "pid", "quit"] {
+        for extension in ["json", "log", "agent", "pid", "quit", "test"] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
     }

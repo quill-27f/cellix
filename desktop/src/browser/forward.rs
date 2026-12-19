@@ -8,12 +8,56 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use url::{Host, Url};
 
-#[derive(Default)]
+/// How a route's SSH control command runs. Tests replace it; nothing else does.
+type Control = fn(&Route, &str) -> Result<(), String>;
+
 pub(super) struct Tunnel {
     private: Option<TempDir>,
     routes: Vec<Route>,
     spare: Vec<Reservation>,
     pending: Option<Pending>,
+    /// Routes whose cancel is running. Their listeners are still live.
+    stopping: Vec<Stopping>,
+    stop_error: Option<String>,
+    /// Set when a stop finished since `settle` last said so.
+    changed: bool,
+    /// Stopped forwards. A page loaded through one still holds its local
+    /// address, so the port stays bound here and is never handed to another
+    /// service. The route is kept only to map that address back.
+    retired: Vec<Retired>,
+    /// Local ports an open page is still on. A retired one among them is never let go.
+    in_use: Vec<u16>,
+    control: Control,
+}
+
+struct Retired {
+    route: Route,
+    _hold: Option<Reservation>,
+}
+
+/// More than a person stops in one session; the oldest are let go after this.
+const MAX_RETIRED: usize = 64;
+
+struct Stopping {
+    route: Route,
+    result: Receiver<Result<(), String>>,
+}
+
+impl Default for Tunnel {
+    fn default() -> Self {
+        Self {
+            private: None,
+            routes: Vec::new(),
+            spare: Vec::new(),
+            pending: None,
+            stopping: Vec::new(),
+            stop_error: None,
+            changed: false,
+            retired: Vec::new(),
+            in_use: Vec::new(),
+            control: Route::ssh,
+        }
+    }
 }
 
 struct Pending {
@@ -101,10 +145,15 @@ struct Route {
     socket: PathBuf,
     target: Destination,
     port: u16,
+    control: Control,
 }
 
 impl Route {
     fn control(&self, op: &str) -> Result<(), String> {
+        (self.control)(self, op)
+    }
+
+    fn ssh(&self, op: &str) -> Result<(), String> {
         let forward = format!(
             "localhost:{}:{}:{}",
             self.port, self.target.host, self.target.port
@@ -146,12 +195,14 @@ impl Route {
         socket: PathBuf,
         target: Destination,
         reservation: Reservation,
+        control: Control,
     ) -> Result<Self, String> {
         let port = reservation.port;
         let route = Self {
             socket,
             target,
             port,
+            control,
         };
         drop(reservation);
         route.control("forward")?;
@@ -239,6 +290,8 @@ impl Tunnel {
             });
         }
         self.spare.clear();
+        self.stopping.clear();
+        self.retired.clear();
         let routes = std::mem::take(&mut self.routes);
         if !routes.is_empty() {
             std::thread::spawn(move || {
@@ -249,10 +302,124 @@ impl Tunnel {
         }
     }
 
+    /// Routes whose listener is live: established ones, and those whose cancel hasn't finished.
+    fn live(&self) -> impl Iterator<Item = &Route> {
+        self.routes
+            .iter()
+            .chain(self.stopping.iter().map(|s| &s.route))
+    }
+
+    /// Live routes as (remote port, local port).
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn forwards(&self) -> Vec<(u16, u16)> {
+        self.live().map(|r| (r.target.port, r.port)).collect()
+    }
+
+    /// Finish stops that were started. A route leaves the list only once SSH
+    /// has cancelled it, and its port becomes a reservation again. One SSH
+    /// refused stays listed with the reason in `stop_error`. True when the
+    /// list changed.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn settle(&mut self) -> bool {
+        self.reap();
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Tell the tunnel which addresses pages are open on, each frame. A retired forward's
+    /// port is kept reserved, and mapped back, for as long as one of them is on it.
+    #[allow(dead_code)] // Called by the browser each frame.
+    pub fn pages_on<'a>(&mut self, urls: impl IntoIterator<Item = &'a str>) {
+        self.in_use = urls
+            .into_iter()
+            .filter_map(|u| Url::parse(u).ok()?.port())
+            .collect();
+        self.trim_retired();
+    }
+
+    /// Let the oldest retired ports go past the limit, except those a page is still on.
+    fn trim_retired(&mut self) {
+        let mut excess = self.retired.len().saturating_sub(MAX_RETIRED);
+        let in_use = &self.in_use;
+        self.retired.retain(|r| {
+            if excess > 0 && !in_use.contains(&r.route.port) {
+                excess -= 1;
+                return false;
+            }
+            true
+        });
+    }
+
+    fn reap(&mut self) {
+        let mut changed = false;
+        for Stopping { route, result } in std::mem::take(&mut self.stopping) {
+            match result.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => self.stopping.push(Stopping { route, result }),
+                Ok(Ok(())) => {
+                    changed = true;
+                    let _hold = Reservation::bind(route.port).ok();
+                    self.retired.push(Retired { route, _hold });
+                    self.trim_retired();
+                }
+                Ok(Err(why)) => {
+                    changed = true;
+                    self.stop_error = Some(why);
+                    self.routes.push(route);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    changed = true;
+                    self.stop_error =
+                        Some("SSH stopped before it could cancel the forward.".into());
+                    self.routes.push(route);
+                }
+            }
+        }
+        self.changed |= changed;
+    }
+
+    /// Why the last stop failed, once.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn stop_error(&mut self) -> Option<String> {
+        self.stop_error.take()
+    }
+
+    /// Cancel every established route to this remote port, off the UI thread.
+    /// Returns whether one was, or already is being, stopped.
+    #[allow(dead_code)] // Used by the Ports list (#110); drop with it.
+    pub fn stop(&mut self, remote_port: u16) -> bool {
+        let (stopped, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.routes)
+            .into_iter()
+            .partition(|r| r.target.port == remote_port);
+        self.routes = kept;
+        let found = !stopped.is_empty()
+            || self
+                .stopping
+                .iter()
+                .any(|s| s.route.target.port == remote_port);
+        for route in stopped {
+            let (send, result) = mpsc::channel();
+            let cancel = route.clone();
+            std::thread::spawn(move || {
+                let _ = send.send(cancel.control("cancel"));
+            });
+            self.stopping.push(Stopping { route, result });
+        }
+        found
+    }
+
+    /// Keep a reservation for every route this tunnel could still open.
+    fn top_up(&mut self) {
+        let used = self.routes.len() + self.stopping.len() + usize::from(self.pending.is_some());
+        while self.spare.len() + used < MAX_ROUTES {
+            match Reservation::bind(0) {
+                Ok(guard) => self.spare.push(guard),
+                Err(_) => break,
+            }
+        }
+    }
+
     pub fn ports(&self) -> String {
         let mut listeners = self
-            .routes
-            .iter()
+            .live()
             .map(|r| r.port)
             .chain(self.spare.iter().map(|r| r.port))
             .chain(self.pending.iter().map(|p| p.port))
@@ -268,14 +435,22 @@ impl Tunnel {
     }
 
     pub fn original(&self, address: &str) -> String {
-        Self::resolve(&self.routes, address)
+        Self::resolve(&self.known(), address)
     }
 
     // A closing page can outlive the SSH forwards. Remember only the
     // address mapping. Never re-open a port to finish saving.
     pub(super) fn origin_map(&self) -> impl Fn(&str) -> String + use<> {
-        let routes = self.routes.clone();
+        let routes = self.known();
         move |address| Self::resolve(&routes, address)
+    }
+
+    /// Every route a page might still hold an address of.
+    fn known(&self) -> Vec<Route> {
+        self.live()
+            .chain(self.retired.iter().map(|r| &r.route))
+            .cloned()
+            .collect()
     }
 
     fn resolve(routes: &[Route], address: &str) -> String {
@@ -314,6 +489,7 @@ impl Tunnel {
         let Some(target) = Destination::local(&url) else {
             return Ok(Some(address.into()));
         };
+        self.reap();
         if let Some(pending) = &self.pending {
             let result = match pending.result.try_recv() {
                 Ok(result) => result,
@@ -340,7 +516,12 @@ impl Tunnel {
         if let Some(route) = self.routes.iter().find(|r| r.target == target) {
             return Ok(Some(route.address(url)));
         }
-        if self.routes.len() >= MAX_ROUTES {
+        // Its stop is running. If SSH refuses, the listener comes back and
+        // is reused; if it succeeds, a new forward starts then. Never both.
+        if self.stopping.iter().any(|s| s.route.target == target) {
+            return Ok(None);
+        }
+        if self.routes.len() + self.stopping.len() >= MAX_ROUTES {
             return Err("Close and reopen the browser to release its 16 forwarded ports.".into());
         }
         let socket = self
@@ -350,11 +531,7 @@ impl Tunnel {
             .map(|p| p.join("master"))
             .filter(|p| p.exists())
             .ok_or("The SSH connection cannot forward ports. Reconnect this workspace.")?;
-        if self.routes.is_empty() && self.spare.is_empty() {
-            self.spare = (0..MAX_ROUTES)
-                .filter_map(|_| Reservation::bind(0).ok())
-                .collect();
-        }
+        self.top_up();
         let reservation = self
             .spare
             .pop()
@@ -365,9 +542,10 @@ impl Tunnel {
             result: receive,
             cancelled: false,
         });
+        let control = self.control;
         std::thread::spawn(move || {
             if let Err(mpsc::SendError(Ok(route))) =
-                send.send(Route::forward(socket, target, reservation))
+                send.send(Route::forward(socket, target, reservation, control))
             {
                 route.cancel();
             }
@@ -393,6 +571,7 @@ pub(super) mod tests {
             socket: private.join("master"),
             target: Destination::local(&Url::parse(url).unwrap()).unwrap(),
             port: 55001,
+            control: Route::ssh,
         });
         let mapped = tunnel.poll(url).unwrap().unwrap();
         assert_eq!(mapped, "http://127.0.0.1:55001/harvest?year=2026#today");
@@ -400,6 +579,183 @@ pub(super) mod tests {
         for other in ["http://127.0.0.1:55002/", "https://example.test:55001/"] {
             assert_eq!(tunnel.original(other), other);
         }
+    }
+
+    #[test]
+    fn forwards_list_established_routes_and_stop_removes_one() {
+        let mut tunnel = Tunnel::default();
+        for (origin, port) in [
+            ("http://127.0.0.1:8080", 55301),
+            ("http://localhost:3000", 55302),
+        ] {
+            tunnel.routes.push(Route {
+                socket: PathBuf::new(),
+                target: Destination::local(&Url::parse(origin).unwrap()).unwrap(),
+                port,
+                control: fine,
+            });
+        }
+        assert_eq!(tunnel.forwards(), vec![(8080, 55301), (3000, 55302)]);
+        assert!(!tunnel.stop(9999));
+        assert!(tunnel.stop(8080));
+        assert_eq!(
+            tunnel.forwards().len(),
+            2,
+            "listed until SSH has cancelled it"
+        );
+        settled(&mut tunnel);
+        assert_eq!(tunnel.forwards(), vec![(3000, 55302)]);
+    }
+
+    fn fine(_: &Route, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn cancel_fails(_: &Route, op: &str) -> Result<(), String> {
+        if op == "cancel" {
+            Err("SSH could not cancel the forward.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn with_master(control: Control) -> Tunnel {
+        let mut tunnel = Tunnel::attach(&mut Command::new("ssh"));
+        std::fs::write(tunnel.private.as_ref().unwrap().path().join("master"), "").unwrap();
+        tunnel.control = control;
+        tunnel
+    }
+
+    fn open(tunnel: &mut Tunnel, url: &str) -> Result<String, String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(address) = tunnel.poll(url)? {
+                return Ok(address);
+            }
+            assert!(Instant::now() < deadline, "the forward never settled");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn settled(tunnel: &mut Tunnel) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !tunnel.settle() {
+            assert!(Instant::now() < deadline, "the stop never settled");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_stop_that_ssh_refuses_keeps_the_live_listener_listed() {
+        let mut tunnel = with_master(cancel_fails);
+        let port = open(&mut tunnel, "http://localhost:3000")
+            .unwrap()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .trim_end_matches('/')
+            .parse::<u16>()
+            .unwrap();
+        assert!(tunnel.stop(3000));
+        settled(&mut tunnel);
+        assert_eq!(
+            tunnel.forwards(),
+            vec![(3000, port)],
+            "the listener is still live"
+        );
+        assert!(tunnel.ports().contains(&port.to_string()));
+        assert!(tunnel.stop_error().unwrap().contains("could not cancel"));
+    }
+
+    #[test]
+    fn opening_and_stopping_forwards_never_uses_up_the_reservations() {
+        let mut tunnel = with_master(fine);
+        open(&mut tunnel, "http://localhost:3000").unwrap();
+        for n in 0..40u16 {
+            let remote = 4000 + n;
+            open(&mut tunnel, &format!("http://localhost:{remote}")).unwrap();
+            assert!(tunnel.stop(remote));
+            settled(&mut tunnel);
+            assert_eq!(tunnel.forwards().len(), 1, "cycle {n}");
+        }
+        open(&mut tunnel, "http://localhost:5000").unwrap();
+    }
+
+    fn local_port(address: &str) -> u16 {
+        Url::parse(address).unwrap().port().unwrap()
+    }
+
+    #[test]
+    fn a_stopped_forwards_port_is_not_given_to_the_next_service() {
+        let mut tunnel = with_master(fine);
+        let page = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert!(tunnel.stop(3000));
+        settled(&mut tunnel);
+        let next = open(&mut tunnel, "http://localhost:4000").unwrap();
+        assert_ne!(local_port(&page), local_port(&next));
+        assert_eq!(
+            tunnel.original(&page),
+            "http://localhost:3000/",
+            "a page still open on the old port keeps meaning 3000"
+        );
+        assert_eq!(tunnel.original(&next), "http://localhost:4000/");
+        assert!(
+            !tunnel
+                .ports()
+                .contains(&format!("localhost:{}", local_port(&page))),
+            "the old port is not offered to pages again"
+        );
+    }
+
+    #[test]
+    fn a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it() {
+        let mut tunnel = with_master(fine);
+        let page = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert!(tunnel.stop(3000));
+        settled(&mut tunnel);
+        for n in 0..(MAX_RETIRED as u16 + 1) {
+            tunnel.pages_on([page.as_str()]);
+            let remote = 4000 + n;
+            open(&mut tunnel, &format!("http://localhost:{remote}")).unwrap();
+            assert!(tunnel.stop(remote));
+            settled(&mut tunnel);
+            assert_ne!(
+                local_port(&open(&mut tunnel, "http://localhost:9").unwrap()),
+                local_port(&page),
+                "stop {n} gave the open page's port to another service"
+            );
+            assert!(tunnel.stop(9));
+            settled(&mut tunnel);
+        }
+        assert_eq!(tunnel.original(&page), "http://localhost:3000/");
+        tunnel.pages_on([]);
+        assert!(
+            tunnel.retired.len() <= MAX_RETIRED,
+            "once the page is closed the old ports are let go again"
+        );
+    }
+
+    fn slow_cancel_fails(_: &Route, op: &str) -> Result<(), String> {
+        if op == "cancel" {
+            std::thread::sleep(Duration::from_millis(150));
+            Err("SSH could not cancel the forward.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn opening_an_address_waits_for_its_stop_instead_of_forwarding_it_twice() {
+        let mut tunnel = with_master(slow_cancel_fails);
+        let first = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert!(tunnel.stop(3000));
+        let again = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert_eq!(
+            local_port(&first),
+            local_port(&again),
+            "the refused stop left the first listener, which is reused"
+        );
+        assert_eq!(tunnel.forwards().len(), 1);
     }
 
     #[test]
@@ -429,6 +785,7 @@ pub(super) mod tests {
                 socket: PathBuf::new(),
                 target: Destination::local(&Url::parse(origin).unwrap()).unwrap(),
                 port,
+                control: Route::ssh,
             });
         }
         let source = "http://127.0.0.1:55301/app";
