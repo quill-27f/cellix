@@ -14492,5 +14492,12 @@
     "title": "A state window draws its tab strip with the same component as a frame window: with more files than fit, both show the same tabs, chips, regions and hover, and pointing, pressing a tab, turning the strip with the wheel and pressing a tab's × do the same on both, with no grid drawn on the server for the state window",
     "test": "the_tab_strip_is_the_same_on_frames_and_on_state",
     "passes": true
+  },
+  {
+    "id": "state-explorer-tree",
+    "milestone": 17,
+    "title": "A state window draws the Explorer's tree with the same component as a frame window: the same header, rows and regions, and pressing a folder, pointing at a row and pressing a file in it do the same on both, with no grid drawn on the server for the state window",
+    "test": "the_explorer_tree_is_the_same_on_frames_and_on_state",
+    "passes": true
   }
 ]

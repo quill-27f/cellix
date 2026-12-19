@@ -156,3 +156,19 @@ pub fn fallback(icon: Icon) -> &'static str {
         _ => "?",
     }
 }
+
+/// A folder's colour, for the names that mean something, as VS Code's icon themes do.
+pub fn folder_color(name: &str) -> Rgb {
+    match name {
+        "src" | "lib" | "app" | "crates" | "packages" => Rgb(120, 170, 240),
+        "test" | "tests" | "spec" | "__tests__" => Rgb(120, 200, 150),
+        "docs" | "doc" => Rgb(110, 190, 220),
+        ".github" | ".git" | ".gitlab" => Rgb(235, 130, 110),
+        ".claude" | ".codex" | ".cursor" => Rgb(230, 150, 110),
+        "target" | "dist" | "build" | "out" | "node_modules" | ".venv" => Rgb(135, 135, 155),
+        "scripts" | "harness" | "bin" | "tools" => Rgb(170, 200, 110),
+        "terraform" | "infra" | "deploy" | "k8s" => Rgb(165, 140, 235),
+        "assets" | "public" | "static" | "images" => Rgb(230, 190, 100),
+        _ => Rgb(143, 168, 205),
+    }
+}

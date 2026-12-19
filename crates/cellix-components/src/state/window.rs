@@ -10,16 +10,18 @@
 mod chrome;
 mod pane;
 mod prediction;
+mod tree;
 
 use std::collections::HashMap;
 
 use cellix_render::{Grid, Measure, Rect};
-use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply};
+use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply, SHELL};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
+pub use tree::{Item, Pressed, Tree};
 
 use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
@@ -30,6 +32,8 @@ use crate::theme::Theme;
 pub enum Hit {
     Tab(ObjectId),
     Close(ObjectId),
+    /// A row of the tree, counted from the first shown.
+    Entry(usize),
     /// A place in a pane's text, by line and column in chars.
     Text {
         pane: usize,
@@ -51,6 +55,8 @@ pub enum Out {
 /// Where each part of the window stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The Explorer's tree at the left, where the server sends folders and there's room.
+    pub tree: Option<Rect>,
     pub tabs: Rect,
     /// One area per pane, side by side.
     pub panes: Vec<Rect>,
@@ -80,6 +86,12 @@ pub struct Window {
     pub theme: Theme,
     /// A copy waiting for lines of its selection that aren't held yet.
     copying: Option<Copying>,
+    pub tree: Tree,
+    /// Whether the server sends the tree's folders (1.16).
+    pub tree_on: bool,
+    /// A file the tree asked to open, by the serial of that act and its path: put in front
+    /// once the shell lists it.
+    opening: Option<(u64, String)>,
 }
 
 /// A selection to copy once all its lines are held, if its document hasn't changed by then.
@@ -113,6 +125,9 @@ impl Window {
             hover: None,
             theme: Theme::default(),
             copying: None,
+            tree: Tree::default(),
+            tree_on: false,
+            opening: None,
         };
         window.lay_out();
         window
@@ -134,21 +149,33 @@ impl Window {
         self.prediction.len()
     }
 
-    /// The parts' areas: the tab row on top, the status row at the foot, and the panes side
-    /// by side between them.
+    /// The tree's columns: a quarter of the window within the sidebar's bounds, as a frame
+    /// window's, and none in a window too narrow for one beside the file.
+    fn tree_width(&self) -> u16 {
+        let w = self.size.0;
+        if !self.tree_on || w < crate::tree::COMPACT_WIDTH {
+            return 0;
+        }
+        (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH)
+    }
+
+    /// The parts' areas: the tree at the left above the status row, the tab row on top of
+    /// the rest, the status row at the foot, and the panes side by side between them.
     pub fn layout(&self) -> Layout {
         let (w, h) = self.size;
-        let body = Rect::new(0, 1, w, h.saturating_sub(2));
+        let left = self.tree_width();
+        let body = Rect::new(left, 1, w - left, h.saturating_sub(2));
         let n = self.panes.len().max(1) as u16;
         let panes = (0..n)
             .map(|i| {
                 let x = body.w * i / n;
                 let right = body.w * (i + 1) / n;
-                Rect::new(x, body.y, right - x, body.h)
+                Rect::new(body.x + x, body.y, right - x, body.h)
             })
             .collect();
         Layout {
-            tabs: Rect::new(0, 0, w, 1),
+            tree: (left > 0).then(|| Rect::new(0, 0, left, h.saturating_sub(1))),
+            tabs: Rect::new(left, 0, w - left, 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
         }
@@ -164,6 +191,7 @@ impl Window {
     /// Takes in what a batch changed, and says what to ask for.
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
+        self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         if applied.shell {
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
             for (i, pane) in self.panes.iter_mut().enumerate() {
@@ -174,6 +202,12 @@ impl Window {
             }
             let shown = self.chrome.take_shell(replica, self.active());
             self.set_active(shown);
+            if let Some((_, path)) = &self.opening
+                && let Some(tab) = replica.shell.tabs.iter().find(|t| &t.path == path)
+            {
+                self.set_active(Some(tab.id));
+                self.opening = None;
+            }
         }
         for id in &applied.dropped {
             self.watched.remove(id);
@@ -208,6 +242,10 @@ impl Window {
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
         self.lay_out();
         let mut out = Vec::new();
+        if self.layout().tree.is_some() {
+            let folders = self.tree.watch(replica);
+            out.extend(folders.into_iter().map(|w| Out::Send(ClientMsg::Watch(w))));
+        }
         // Each shown document, with every pane's wanted and comfortable lines.
         let mut shown: Vec<(ObjectId, Vec<(Lines, Lines)>)> = Vec::new();
         for pane in &self.panes {
@@ -264,6 +302,13 @@ impl Window {
     pub fn reply(&mut self, reply: &Reply) {
         if self.prediction.reply(reply) {
             self.said = reply.correction.clone();
+            if self
+                .opening
+                .as_ref()
+                .is_some_and(|(serial, _)| *serial == reply.serial)
+            {
+                self.opening = None;
+            }
         }
     }
 
@@ -296,6 +341,9 @@ impl Window {
         let layout = self.layout();
         let active = self.active();
         let hover = self.hover;
+        if let Some(area) = layout.tree {
+            (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
+        }
         (self.chrome).draw_tabs(
             look,
             replica,
@@ -451,6 +499,18 @@ impl Window {
                 (self.chrome).turn(replica, kind == MouseKind::ScrollDown, active);
                 Vec::new()
             }
+            MouseKind::ScrollDown | MouseKind::ScrollUp
+                if self.layout().tree.is_some_and(|t| t.contains(at.0, at.1)) =>
+            {
+                let rows = 3 * isize::from(steps.max(1));
+                let by = if kind == MouseKind::ScrollUp {
+                    -rows
+                } else {
+                    rows
+                };
+                self.tree.scroll(replica, by);
+                Vec::new()
+            }
             MouseKind::Move => {
                 self.hover = Some(at);
                 Vec::new()
@@ -476,6 +536,10 @@ impl Window {
                     Vec::new()
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
+                Some(Hit::Entry(row)) => match self.tree.press(replica, row) {
+                    Some(Pressed::File(path)) => self.open(replica, path),
+                    _ => Vec::new(),
+                },
                 Some(Hit::Text { pane, line, column }) => {
                     self.focus = pane;
                     self.panes[pane].place((line, column), mods.shift);
@@ -589,6 +653,17 @@ impl Window {
                 insert,
             },
         )]
+    }
+
+    /// Puts a file in front: at once where a tab has it, or once the server has opened it.
+    fn open(&mut self, replica: &Replica, path: String) -> Vec<Out> {
+        if let Some(tab) = replica.shell.tabs.iter().find(|t| t.path == path) {
+            self.set_active(Some(tab.id));
+            return Vec::new();
+        }
+        let out = self.act_on(replica, SHELL, Action::Open(path.clone()));
+        self.opening = Some((self.serial, path));
+        out
     }
 
     /// Acts on the focused pane's document.

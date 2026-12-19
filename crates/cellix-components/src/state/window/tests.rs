@@ -573,3 +573,190 @@ fn copy_takes_text_across_chunks_and_waits_for_lines_not_held() {
     );
     assert_eq!(f.copied, [&short[at(1)..at(8) + 2]]);
 }
+
+const SRC: ObjectId = 30;
+const DEEP: ObjectId = 31;
+
+fn entry(name: &str, dir: bool, id: ObjectId) -> cellix_wire::state::Entry {
+    cellix_wire::state::Entry {
+        name: name.into(),
+        dir,
+        ignored: false,
+        status: None,
+        id,
+    }
+}
+
+fn folder(id: ObjectId, path: &str, entries: Vec<cellix_wire::state::Entry>) -> Change {
+    Change::Folder(cellix_wire::state::Folder {
+        id,
+        path: path.into(),
+        revision: 1,
+        entries,
+    })
+}
+
+/// The tree's watches sent, each with whether it asks for the folder or lets it go.
+fn folder_watches(f: &Fixture) -> Vec<(ObjectId, bool)> {
+    use cellix_wire::state::TREE;
+    (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Watch(w) if [TREE, SRC, DEEP].contains(&w.id) => {
+                Some((w.id, !w.ranges.is_empty()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A window of 80 × 10 from a server that sends the tree: the workspace's folder holds src,
+/// a.txt and b.txt, and a.txt is open.
+fn with_tree() -> Fixture {
+    use cellix_wire::state::TREE;
+    let mut replica = Replica::new(&Start {
+        version: VERSION,
+        epoch: 2,
+        kinds: vec!["Shell".into(), "Document".into(), "Folder".into()],
+    });
+    let applied = replica
+        .snapshot(Snapshot {
+            epoch: 2,
+            seq: 1,
+            objects: vec![
+                Object::Shell(Shell {
+                    revision: 1,
+                    tabs: vec![tab(A, "a.txt", false)],
+                    active: Some(A),
+                    root: "project".into(),
+                    ..Shell::default()
+                }),
+                Object::Document {
+                    id: A,
+                    head: head("one\n", 1),
+                    generation: 0,
+                    chunks: vec![Chunk {
+                        first: 0,
+                        start: 0,
+                        text: "one\n".into(),
+                    }],
+                },
+            ],
+            through: 0,
+        })
+        .unwrap();
+    let mut f = Fixture {
+        replica,
+        window: Window::new((80, 10), 2),
+        grid: Grid::new(1, 1, Theme::named(None).text),
+        seq: 1,
+        revision: 1,
+        sent: Vec::new(),
+        copied: Vec::new(),
+    };
+    let out = f.window.applied(&mut f.replica, &applied);
+    f.take(out);
+    let root = vec![
+        entry("src", true, SRC),
+        entry("a.txt", false, 0),
+        entry("b.txt", false, 0),
+    ];
+    f.batch(0, vec![folder(TREE, "", root)]);
+    f
+}
+
+/// The tree at the left watches the workspace's folder; pressing a folder opens it, watched,
+/// with what it holds under it, and pressing it again closes it and lets go of it and of a
+/// folder open inside it, which comes back open with it.
+#[test]
+fn the_tree_watches_the_folders_it_shows() {
+    use cellix_wire::state::TREE;
+    let mut f = with_tree();
+    assert_eq!(folder_watches(&f), [(TREE, true)]);
+    let tree = f.window.layout().tree.expect("a tree beside the file");
+    assert!(
+        f.window.layout().tabs.x >= tree.right(),
+        "the tabs after it"
+    );
+    assert!(f.row(0).contains("PROJECT"), "{}", f.row(0));
+    assert!(f.row(1).contains("src"), "{}", f.row(1));
+    assert!(f.row(3).contains("b.txt"), "{}", f.row(3));
+
+    f.sent.clear();
+    f.press(4, 1);
+    assert_eq!(folder_watches(&f), [(SRC, true)]);
+    let src = vec![entry("deep", true, DEEP), entry("main.rs", false, 0)];
+    f.batch(0, vec![folder(SRC, "src", src.clone())]);
+    assert!(f.row(2).contains("deep"), "{}", f.row(2));
+    assert!(f.row(3).contains("main.rs"), "{}", f.row(3));
+
+    f.press(4, 2);
+    f.batch(
+        0,
+        vec![folder(DEEP, "src/deep", vec![entry("x.rs", false, 0)])],
+    );
+    assert!(f.row(3).contains("x.rs"), "{}", f.row(3));
+
+    f.sent.clear();
+    f.press(4, 1);
+    assert_eq!(folder_watches(&f), [(SRC, false), (DEEP, false)]);
+    assert!(f.row(2).contains("a.txt"), "{}", f.row(2));
+
+    f.sent.clear();
+    f.press(4, 1);
+    f.batch(0, vec![folder(SRC, "src", src)]);
+    assert_eq!(folder_watches(&f), [(SRC, true), (DEEP, true)]);
+}
+
+/// A file pressed in the tree is asked of the server and put in front once the shell lists
+/// it; one already open comes to the front at once, asking nothing.
+#[test]
+fn a_file_pressed_in_the_tree_opens_in_front() {
+    use cellix_wire::state::SHELL;
+    let mut f = with_tree();
+    f.press(4, 3);
+    let act = *f.acts().last().expect("an act");
+    assert_eq!(
+        (act.target, &act.action),
+        (SHELL, &Action::Open("b.txt".into()))
+    );
+    // The server lists it, still hinting at a.txt.
+    let shell = Shell {
+        revision: 2,
+        tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        active: Some(A),
+        root: "project".into(),
+        ..Shell::default()
+    };
+    f.batch(act.serial, vec![Change::Shell(shell)]);
+    assert_eq!(f.window.active(), Some(B));
+
+    f.sent.clear();
+    f.press(4, 2);
+    assert_eq!(f.window.active(), Some(A));
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
+}
+
+/// A refused open says why, and the file the server lists later isn't put in front for it.
+#[test]
+fn a_refused_open_from_the_tree_says_why() {
+    use cellix_wire::state::Outcome;
+    let mut f = with_tree();
+    f.press(4, 3);
+    let serial = f.acts().last().expect("an act").serial;
+    f.window.reply(&Reply {
+        serial,
+        outcome: Outcome::Rejected,
+        revision: 0,
+        correction: Some("Could not open b.txt".into()),
+    });
+    assert_eq!(f.window.said.as_deref(), Some("Could not open b.txt"));
+    let shell = Shell {
+        revision: 2,
+        tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        active: Some(A),
+        root: "project".into(),
+        ..Shell::default()
+    };
+    f.batch(serial, vec![Change::Shell(shell)]);
+    assert_eq!(f.window.active(), Some(A));
+}

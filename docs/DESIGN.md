@@ -5405,6 +5405,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   window's `Chrome` each give it their tabs and draw through it, so the same pointer actions
   (pointing, pressing a tab or its ×, the wheel turning the strip) leave the same row, the
   same regions and the same workspace, which `state_tabs_tests` checks side by side.
+- The Explorer's tree is one component on both routes too (`cellix_components::tree`): the
+  header with the folder's name and the branch's picker, and the rows with their depth,
+  guides, chevrons, icons, names, git letters, selection wash and hover. The frame route's
+  `Explorer` and a state window's `Tree` each list their rows and draw through it. A state
+  window's tree stands at the left above the status row, as wide as a frame window's sidebar
+  (a quarter of the window, 26 to 29 columns, none under 70), only where the server sends
+  `Folder`s. It watches the workspace's folder and each folder opened inside one still open,
+  so closing a folder lets go of what's inside it. A press on a file sends `Open` to the
+  shell and puts the file in front once the shell lists it, or at once where a tab already
+  has it. `state_explorer_tests` checks both routes side by side.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop next, and the tests' state client.
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;

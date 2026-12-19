@@ -43,8 +43,10 @@ struct Both {
     frame: FrameClient,
     state: StateClient,
     /// The frame window's tab row: where its strip starts and how wide it is. The state
-    /// window's strip starts at its left edge and is as wide.
+    /// window's strip is as wide, after its tree.
     area: Rect,
+    /// Where the state window's strip starts.
+    at: u16,
 }
 
 impl Both {
@@ -55,8 +57,19 @@ impl Both {
         let mut frame = FrameClient::attach(&mut frame_core, (100, 30));
         frame.settle(&mut frame_core);
         let area = frame_core.app_mut().tab_row();
-        let mut state = StateClient::attach(&mut state_core, (area.w, 30));
+        // A state window whose strip, after its tree, is as wide as the frame window's.
+        use cellix_components::tree::{COMPACT_WIDTH, LEAST_WIDTH, WIDTH};
+        let tree = |w: u16| match w {
+            w if w < COMPACT_WIDTH => 0,
+            w => (w / 4).clamp(LEAST_WIDTH, WIDTH),
+        };
+        let width = (area.w..area.w + 2 * WIDTH)
+            .find(|w| w - tree(*w) == area.w)
+            .expect("a width for the strip");
+        let mut state = StateClient::attach(&mut state_core, (width, 30));
         settle(&mut state_core, &mut [&mut state]);
+        let tabs = state.state.window.layout().tabs;
+        assert_eq!(tabs.w, area.w, "the state window's strip");
         Self {
             frame_dir,
             state_dir,
@@ -65,6 +78,7 @@ impl Both {
             frame,
             state,
             area,
+            at: tabs.x,
         }
     }
 
@@ -84,7 +98,7 @@ impl Both {
             self.frame_core.step(Instant::now() + FRAME_GAP);
             self.frame.take();
         }
-        self.state.input(input(x));
+        self.state.input(input(self.at + x));
         settle(&mut self.state_core, &mut [&mut self.state]);
     }
 
@@ -99,12 +113,12 @@ impl Both {
         let state = &self.state.grid;
         assert_eq!(
             row(frame, self.area.x, self.area.w),
-            row(state, 0, self.area.w),
+            row(state, self.at, self.area.w),
             "the row, after {after}"
         );
         assert_eq!(
             tabs_from(frame, self.area.x),
-            tabs_from(state, 0),
+            tabs_from(state, self.at),
             "the tabs' regions, after {after}"
         );
         let open = |core: &Core| -> Vec<String> {

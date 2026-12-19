@@ -327,24 +327,7 @@ const TASK_TAB_NAME: f32 = 18.0;
 /// A sheet with more rows than this gives the Task page a row of air over its title.
 const TASK_AIR_FROM: u16 = 20;
 const PILL_RADIUS: u8 = tabs::PILL_RADIUS;
-/// The chip behind anything in the status bar that's under the pointer, from and to as
-/// fractions of its row. The branch, the count of problems, the bell and the button that
-/// quits all have this one. On a row with room it's the height of a workspace's chip beside
-/// it, in the row's middle.
-const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
-/// On the terminal's own line it's 8 px under the edge above, so it doesn't sit against the
-/// editor, and 5 px over the bar's foot, where there's no edge.
-const BELL_CHIP: (f32, f32) = (0.23, 0.86);
-
-/// The status bar's chip on rows of this measure, and the Explorer's branch picker's, the same
-/// control (to-do 122).
-pub(crate) fn status_chip(measure: &dyn Measure) -> (f32, f32) {
-    if crate::measures::roomy(measure) {
-        STATUS_CHIP
-    } else {
-        BELL_CHIP
-    }
-}
+pub(crate) use cellix_components::measures::{status_chip, status_icon};
 /// The size the mark before the count of problems is set at, of the interface font's: about
 /// the height of the branch's mark. At the words' size it was a quarter taller than that.
 const PROBLEM_MARK: u8 = 74;
@@ -376,12 +359,6 @@ fn cut_at_word(words: &str, room: usize) -> String {
             .map_or(kept.clone(), |(whole, _)| whole.to_string())
     };
     format!("{}…", kept.trim_end())
-}
-/// Keep the same scaled line as other small icons. In a short status chip
-/// leave each edge a sixteenth of that line clear, including on fitted rows.
-pub(crate) fn status_icon(measure: &dyn Measure) -> f32 {
-    let (top, bottom) = status_chip(measure);
-    cellix_render::SMALL_GLYPH.min((bottom - top) * measure.row_air() - 0.13)
 }
 /// Columns the bell has in the bar before its count, which its chip fills.
 const BELL_WIDTH: u16 = 3;
@@ -477,7 +454,7 @@ const RAIL_NAMES: [&str; 7] = [
 /// Below this width, opening the side pane puts the sidebar away, and a view opened there
 /// comes as a drawer over the file.
 const CROWDED_WIDTH: u16 = 120;
-const SIDEBAR_WIDTH: u16 = 29;
+const SIDEBAR_WIDTH: u16 = cellix_components::tree::WIDTH;
 /// The narrowest sidebar whose views' row ends with the button that hides it: every view's
 /// icon and the button, with a column clear at each end. A drawer narrower than this, between
 /// the rail and the side pane, has the button at the start of the tabs, where the one that
@@ -488,6 +465,8 @@ const SIDEBAR_WITH_BUTTON: u16 = VIEW_INSET * 2 + VIEW_STEP * ACTIVITY.len() as 
 /// columns the button stood at the start of the tabs, since a sidebar of 29 for it took
 /// another 50 px from the file.
 const SIDEBAR_MIN_WIDTH: u16 = SIDEBAR_WITH_BUTTON;
+// A state window's tree keeps the same bounds.
+const _: () = assert!(SIDEBAR_MIN_WIDTH == cellix_components::tree::LEAST_WIDTH);
 /// The sidebar's own button, the side pane's mirrored: the window with its left part filled
 /// ends the views' row and hides it, and in outline it starts the tabs and brings it back.
 /// Its columns, as many as a view's.
@@ -497,7 +476,7 @@ const HIDE_SIDEBAR_TIP: &str = "Hide Sidebar  Ctrl+B";
 const SHOW_SIDEBAR_TIP: &str = "Show Sidebar  Ctrl+B";
 /// Below this width the window is a side pane, as beside an agent: chrome gives way to
 /// the code, and the sidebar becomes a drawer that opens over it.
-const COMPACT_WIDTH: u16 = 70;
+const COMPACT_WIDTH: u16 = cellix_components::tree::COMPACT_WIDTH;
 /// Below this a page (Settings, Review, Project setup, Compass) is laid out compact as well:
 /// its own columns need the room a sidebar at a quarter of the window would take, so the
 /// sidebar is a drawer there, as it is beside a file in a window under `COMPACT_WIDTH`.
@@ -5804,6 +5783,12 @@ impl App {
     #[cfg(test)]
     pub(crate) fn tab_row(&self) -> Rect {
         self.tabs_area()
+    }
+
+    /// Where the Explorer's tree stands, for tests that compare it with a state window's.
+    #[cfg(test)]
+    pub(crate) fn tree_area(&self) -> Option<Rect> {
+        self.sidebar_area()
     }
 
     fn tabs_area(&self) -> Rect {
