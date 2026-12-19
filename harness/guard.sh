@@ -16,13 +16,16 @@
 #
 # Once the job ends, what it left running is ended and logged (harness/reap.py): programs built
 # in this worktree, started after the job began, still running a few seconds
-# (CELLIX_GUARD_REAP_GRACE, 10) after it, and the job's: in its process group, or naming the
-# run's own folder (CELLIX_GUARD_OWN, which harness/x sets). One that isn't the job's is logged
-# and left alone. Not while another job runs in this worktree, as what runs from here may be
-# that job's.
+# (CELLIX_GUARD_REAP_GRACE, 10) after it, and proven the job's: in its process group while the
+# group is still the job's, naming the run's own folder (CELLIX_GUARD_OWN, which harness/x
+# sets), or under one of those. Each is checked to be the same process before it's signalled.
+# One that isn't the job's is logged and left alone; one that can't be told is logged, left
+# and fails the job. Not while another job runs in this worktree, as what runs from here may
+# be that job's.
 #
 # Exit codes: the command's own, or
-#   70  it passed but left programs built here running: each is in guard.log, ended
+#   70  it passed but left programs built here running, ended or not to be told: each is in
+#       guard.log
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
 #   137 killed: over the memory or GPU budget, or the system ran out of memory
@@ -305,8 +308,9 @@ reap() {
   done
   # Only the job's: its process group, or what names the run's own folder (harness/x's), as a
   # host started apart does.
-  ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}" \
-    "$job_group" "${CELLIX_GUARD_OWN:-}")
+  ended=$(python3 -I "$(dirname "$0")/reap.py" sweep --top "$top" --start "$job_start" \
+    --end "${job_end:-$(date +%s)}" --grace "${CELLIX_GUARD_REAP_GRACE:-10}" --group "$job_group" \
+    --leader-start "$job_leader_start" --own "${CELLIX_GUARD_OWN:-}")
   reaped=$?
   # A reaper that failed found nothing it could say: not the same as nothing left running.
   if [ "$reaped" != 0 ]; then
@@ -320,7 +324,7 @@ reap() {
   printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r what pid cwd command; do
     case $what in
       ended) said="left running, ended" ;;
-      changed) said="left running, not ended: its number is another process's now" ;;
+      unsure) said="left running, not ended: whose it is, or that it ended, couldn't be told" ;;
       *) said="running, not ended, not this job's" ;;
     esac
     printf '%s\t%s\t%s\t%s: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
@@ -382,6 +386,9 @@ CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
 child=$!
 job_group=$child
 set +m
+# Its start to the microsecond, which its number can't share with a process given it later:
+# what was the job's is told by it once the job has ended (harness/reap.py).
+job_leader_start=$(python3 -I "$(dirname "$0")/reap.py" started "$child" 2>/dev/null)
 
 killed=""
 tick=0
@@ -427,6 +434,7 @@ while kill -0 "$child" 2>/dev/null; do
     echo "guard: stopping job: $killed" >&2
     stop_tree
     wait "$child" 2>/dev/null
+    job_end=$(python3 -I -c 'import time; print(time.time())')
     code=137; case $killed in timeout*) code=124 ;; esac
     record "$1" "$code" "$killed"
     reap > /dev/null
@@ -435,6 +443,7 @@ while kill -0 "$child" 2>/dev/null; do
 done
 wait "$child"
 code=$?
+job_end=$(python3 -I -c 'import time; print(time.time())')
 child=""
 if [ "$gpu" = 1 ]; then
   record "$1" "$code" "peak GPU: $gpu_peak bytes${gpu_mode:+ (libproc)}"

@@ -62,7 +62,9 @@ own_cache() {
   # The guard ends only what is a job's: what names this folder is this run's, as a host
   # started apart from its test is (harness/reap.py).
   export CELLIX_GUARD_OWN=$cache
-  trap 'pkill -f "session-host $cache/" 2>/dev/null; rm -rf "$cache"' EXIT
+  # No pkill here: what a job left is ended by the guard, only once it's proven the job's. A host
+  # whose socket goes with this folder ends by itself.
+  trap 'rm -rf "$cache"' EXIT
 }
 
 task=${1:-status}
