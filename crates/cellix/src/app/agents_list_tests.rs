@@ -220,6 +220,8 @@ fn the_agents_lists_times_stand_in_one_column() {
 fn with_no_state_shown_the_times_end_at_the_rows_end() {
     use cellix_render::{FontMeasure, Measure, Paint};
     let (_dir, mut app) = project();
+    // A command to compare with whatever is installed: Linux CI has no agent CLI at all.
+    app.agents.pretend_installed(&["claude"]);
     for session in ["a", "b"] {
         app.tab_for("Claude Code", session);
         app.serve(Request::Agent(AgentEvent {

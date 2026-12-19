@@ -5105,3 +5105,7 @@ given out, which Doing then lists one after the other.
 - Test: `a_terminal_match_under_the_find_bar_is_drawn_below_it` (red first: the match wasn't drawn anywhere in sight), with a press on the drawn match landing on its line and the terminal back in place after Escape.
 - New tour scene `108-terminal-find-first`: Find gone on to the first match, on the row the bar stands over, with the terminal drawn lower. The air check's six findings there are letters beside the found-match boxes, which a terminal draws cell for cell round the word; accepted into the baseline. 11-find and 40-hover-find take the minimap entry renamed in the last commit (its key is line 4's visible words, a letter shorter now); the whole tour will rename it in any other scene that shows that line.
 - Next: #107/#108.
+
+## 2026-12-19 · An Agents list test no longer needs an agent installed (batch 7's Linux check)
+
+- `with_no_state_shown_the_times_end_at_the_rows_end` compared the times' end with the `claude` command under START, which is listed only where Claude Code is installed: the Linux container has no agent CLI, so it failed there with "no command". It now pretends `claude` is installed (`pretend_installed`), as the other list tests do. Red on the Mac with nothing pretended installed ("no command"), green with it.
