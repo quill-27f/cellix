@@ -3123,7 +3123,11 @@ their conversations. "Stops", not "ends", which read as ending the conversation.
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
-from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
+from one window ended agents another was showing. Each window also says, quietly in its
+status bar when nothing else is said, which others have the workspace open, "Also open in
+Desktop on studio", by kind and machine as each says it attaches (wire 1.25, #108), so an
+edit arriving from another window isn't a surprise; Desktop's summary carries the same list
+for its chrome. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
 
 ### Work on another machine

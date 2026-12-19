@@ -35,15 +35,15 @@ pub use msg::{
     Welcome, WireCommand, WorkspaceAsk, key_event,
 };
 pub use summary::{
-    AboveTab, AgentRow, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState, StatusRoom,
-    Summary, TileState, Urgency,
+    AboveTab, AgentRow, Elsewhere, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState,
+    StatusRoom, Summary, TileState, Urgency,
 };
 
 /// The protocol's major version: a change or removal in anything sent bumps it, and peers of
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 21;
+pub const MINOR: u16 = 25;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.

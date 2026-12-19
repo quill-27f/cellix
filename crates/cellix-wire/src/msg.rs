@@ -180,6 +180,10 @@ pub struct Display {
     pub link: Link,
     /// Lines a wheel notch scrolls.
     pub wheel_lines: u8,
+    /// The name of the machine the client runs on, for the other windows' note that the
+    /// workspace is open here too (1.25, #108).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 impl Default for Display {
@@ -203,6 +207,7 @@ impl Default for Display {
             theme: None,
             link: Link::Local,
             wheel_lines: 3,
+            machine: None,
         }
     }
 }

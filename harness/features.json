@@ -14135,5 +14135,19 @@
     "title": "A terminal's match the Find bar would cover is drawn below it, presses land on what's drawn, and with Find put away the terminal is back in place (#126)",
     "test": "a_terminal_match_under_the_find_bar_is_drawn_below_it",
     "passes": true
+  },
+  {
+    "id": "windows-see-each-other",
+    "milestone": 17,
+    "title": "Each window says which others have its workspace open, by kind and machine, in its summary and quietly in its status bar, as they come and go (#108, wire 1.25)",
+    "test": "windows_see_each_other_come_and_go",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-words",
+    "milestone": 17,
+    "title": "The other windows are said in a few words, the same kind on the same machine counted together: \"Also open in 2 terminals on dev-box and Desktop on studio\" (#108)",
+    "test": "the_other_windows_are_said_by_kind_and_machine",
+    "passes": true
   }
 ]

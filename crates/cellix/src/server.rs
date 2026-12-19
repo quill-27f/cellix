@@ -112,6 +112,8 @@ struct Client {
     conn: ServerConn,
     view: ViewId,
     kind: ClientKind,
+    /// The machine it runs on, where it said, or this one over a local link (#108).
+    machine: Option<String>,
     caps: Caps,
     /// The grid it holds: the last one sent, with the number of the frame that made it.
     sender: grid::Sender,
@@ -571,6 +573,9 @@ impl Core {
             conn,
             view,
             kind: hello.client,
+            machine: hello.display.machine.clone().or_else(|| {
+                (hello.display.link == cellix_wire::Link::Local).then(crate::app::machine_name)
+            }),
             caps: hello.caps,
             sender: grid::Sender::new(),
             facts: None,
@@ -594,7 +599,25 @@ impl Core {
         self.tell_showing();
     }
 
-    fn tell_showing(&self) {
+    /// Tells each view which other windows are attached (#108), and the route how many of
+    /// each kind there are.
+    fn tell_showing(&mut self) {
+        let all: Vec<cellix_wire::Elsewhere> = (self.clients.iter())
+            .map(|client| cellix_wire::Elsewhere {
+                view: client.view,
+                kind: client.kind,
+                machine: client.machine.clone(),
+            })
+            .collect();
+        for client in &mut self.clients {
+            let others: Vec<_> = (all.iter())
+                .filter(|other| other.view != client.view)
+                .cloned()
+                .collect();
+            self.app
+                .with_view(client.view, |app| app.view.others = others);
+            client.stale = true;
+        }
         if let Some(showing) = &self.showing
             && let Ok(mut showing) = showing.lock()
         {

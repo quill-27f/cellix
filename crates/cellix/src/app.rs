@@ -1,3 +1,4 @@
+mod presence;
 mod tasks;
 mod workflow;
 
@@ -28948,6 +28949,7 @@ impl App {
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty());
         let hints;
+        let elsewhere;
         let left = if let Some(landing) = &landing {
             landing.as_str()
         } else if !self.neovim_line.is_empty() {
@@ -28964,6 +28966,13 @@ impl App {
             problem.as_str()
         } else if !proposed.is_empty() {
             proposed.as_str()
+        } else if !reviewing.is_empty() {
+            reviewing.as_str()
+        } else if let Some(said) = self.elsewhere_said() {
+            // Quietly, when nothing else is said: which other windows have it open, so an
+            // edit arriving from one isn't a surprise (#108).
+            elsewhere = said;
+            elsewhere.as_str()
         } else if self.editors.is_empty() && self.review.is_none() {
             // Hints only help a window with nothing in it yet.
             let count = if self.compact() {

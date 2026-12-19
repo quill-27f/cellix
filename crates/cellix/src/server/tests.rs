@@ -1424,3 +1424,62 @@ fn a_question_reaches_an_older_client_as_a_request_for_leave() {
     assert_eq!(kinds(&mut new), vec![cellix_wire::InboxKind::Question]);
     assert_eq!(kinds(&mut old), vec![cellix_wire::InboxKind::Permission]);
 }
+
+/// A client of `kind` on `machine`, attached.
+fn attach_from(core: &mut Core, kind: ClientKind, machine: &str) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (120, 30));
+    let ClientMsg::Hello(h) = &mut said else {
+        unreachable!()
+    };
+    h.client = kind;
+    h.display.machine = Some(machine.to_string());
+    client.send(&said).unwrap();
+    core.connect(server).unwrap();
+    client
+}
+
+/// Each window says which others have the workspace open (#108): in its summary, for
+/// Desktop's chrome, and quietly in its status bar, as they come and go.
+#[test]
+fn windows_see_each_other_come_and_go() {
+    let (_dir, mut core) = core();
+    let mut here = attach_from(&mut core, ClientKind::Terminal, "dev-box");
+    let mut held = Held::default();
+    let now = Instant::now();
+    core.step(now);
+    held.take(&mut here, true);
+    assert!(!text_of(held.mirror.grid()).contains("Also open"));
+    let others = |held: &Held| {
+        held.said.iter().rev().find_map(|m| match m {
+            ServerMsg::Summary(s) => Some(s.others.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(others(&held), Some(vec![]));
+
+    let mut there = attach_from(&mut core, ClientKind::Desktop, "studio");
+    let mut beside = Held::default();
+    core.step(now + SUMMARY_GAP);
+    held.take(&mut here, true);
+    beside.take(&mut there, true);
+    let seen = others(&held).unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].kind, ClientKind::Desktop);
+    assert_eq!(seen[0].machine.as_deref(), Some("studio"));
+    assert!(
+        text_of(held.mirror.grid()).contains("Also open in Desktop on studio"),
+        "{}",
+        text_of(held.mirror.grid())
+    );
+    let seen = others(&beside).unwrap();
+    assert_eq!(seen.len(), 1, "a window is never among its own others");
+    assert_eq!(seen[0].kind, ClientKind::Terminal);
+    assert!(text_of(beside.mirror.grid()).contains("Also open in Terminal on dev-box"));
+
+    drop(there);
+    core.step(now + SUMMARY_GAP * 2);
+    held.take(&mut here, true);
+    assert_eq!(others(&held), Some(vec![]));
+    assert!(!text_of(held.mirror.grid()).contains("Also open"));
+}

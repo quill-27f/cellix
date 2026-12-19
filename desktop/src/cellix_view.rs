@@ -252,6 +252,7 @@ impl CellixView {
                 Reach::Local
             },
             wheel_lines: 3,
+            machine: Some(machine_name()),
         }
     }
 
@@ -989,4 +990,26 @@ pub(crate) mod fake {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+/// The machine Desktop runs on, as the other windows on the workspace name it (#108): what
+/// `CELLIX_MACHINE` says, else the host's name up to its first dot, as the CLI's is.
+fn machine_name() -> String {
+    if let Some(named) = std::env::var("CELLIX_MACHINE")
+        .ok()
+        .filter(|n| !n.is_empty())
+    {
+        return named;
+    }
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is as long as it says, and the name is cut at its first zero.
+    let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+    if ok {
+        let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+        let name = String::from_utf8_lossy(&buffer[..end]);
+        if let Some(short) = name.split('.').next().filter(|n| !n.is_empty()) {
+            return short.to_string();
+        }
+    }
+    "this Mac".to_string()
 }

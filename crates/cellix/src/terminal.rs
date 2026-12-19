@@ -1528,6 +1528,7 @@ impl Display {
                 Link::Local
             },
             wheel_lines: u8::try_from(wheel_lines).unwrap_or(1),
+            machine: Some(crate::app::machine_name()),
         }
     }
 

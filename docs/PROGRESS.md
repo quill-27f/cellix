@@ -5105,3 +5105,11 @@ given out, which Doing then lists one after the other.
 - Test: `a_terminal_match_under_the_find_bar_is_drawn_below_it` (red first: the match wasn't drawn anywhere in sight), with a press on the drawn match landing on its line and the terminal back in place after Escape.
 - New tour scene `108-terminal-find-first`: Find gone on to the first match, on the row the bar stands over, with the terminal drawn lower. The air check's six findings there are letters beside the found-match boxes, which a terminal draws cell for cell round the word; accepted into the baseline. 11-find and 40-hover-find take the minimap entry renamed in the last commit (its key is line 4's visible words, a letter shorter now); the whole tour will rename it in any other scene that shows that line.
 - Next: #107/#108.
+
+## 2026-12-19 · Windows see each other (#108, wire 1.25, 0.39.0)
+
+- Each client says the machine it runs on as it attaches (`Display.machine`; a local link without one counts as this machine). The server tells every view which other windows are attached as they come and go (`View::others`), and each window says so quietly in its status bar when nothing else is said: "Also open in Desktop on studio", the same kind on the same machine counted together ("2 terminals on dev-box"). Desktop's summary carries the list too (`Summary.others`, `Elsewhere`), for its chrome; today Desktop shows it in the bar it draws from the grid.
+- Wire 1.25: both fields are named and skipped when empty, so an older peer reads past them; the golden file `wire-1.25.bin` is blessed, and 1.21's is replayed. MINOR is 25 on this branch with 22–24 not in it yet: they land in int-039 first (batch 6 and after), per TEAM-039.
+- Tests: `windows_see_each_other_come_and_go` (red first: the terminal's summary listed no Desktop after it attached), `the_other_windows_are_said_by_kind_and_machine`.
+- Unverified: no tour scene, as the tour drives one window; a two-window check by hand or on the SSH test host is still to do.
+- Next: #107, once claude-life's #116 is in int-039 (asked claude-2).

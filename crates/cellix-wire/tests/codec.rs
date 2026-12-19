@@ -45,6 +45,7 @@ fn hello() -> Hello {
             theme: Some("auto".into()),
             link: Link::Remote,
             wheel_lines: 3,
+            machine: Some("studio".into()),
         },
         caps: Caps {
             grid_history: true,
@@ -197,6 +198,11 @@ fn summary() -> Summary {
         version: "0.37.0".into(),
         context: Some(83),
         changes: true,
+        others: vec![cellix_wire::Elsewhere {
+            view: 2,
+            kind: ClientKind::Desktop,
+            machine: Some("studio".into()),
+        }],
     }
 }
 
