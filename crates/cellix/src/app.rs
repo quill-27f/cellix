@@ -270,8 +270,6 @@ const QUIT_FROM: u16 = 40;
 /// What it says where there are no pictures, and what it's called under the pointer.
 const QUIT_WORD: &str = "Quit";
 const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
-/// Columns its chip reaches either side of its middle. The mark is the bell's size.
-const QUIT_SIDE: f32 = 1.3;
 /// Settings on the bar at the foot: the sliders it has as a page, between the bell and the
 /// button that quits, since it's Cellix's over every workspace and not one view's. Its
 /// columns, as many as the bell's without a count, what it says where there are no
@@ -1710,15 +1708,18 @@ pub(crate) fn draw_quit(
     let middle = left + f32::from(cell.w) / 2.0;
     let (from, to) = status_chip(measure);
     let icon = status_icon(measure);
-    // The bell's chip, round it.
-    let chip = Bounds::cells(middle - QUIT_SIDE, top + from, QUIT_SIDE * 2.0, to - from);
+    // The bell's chip, round it, as Settings' is: the mark's square and `STATUS_PAD` either
+    // side. A fixed 1.3 columns left the power mark's ink 5 px from its chip's edge (#126,
+    // 13-quit-hover).
+    let side = icon + STATUS_PAD;
+    let chip = Bounds::cells(middle - side, top + from, side * 2.0, to - from);
     if hovered {
         grid.panel(chip, 22, Some(theme.row_hover), None);
     }
     // Half way between the chip of what's before it, which ends `QUIT_LEAD` short of its
     // cell, and its own: in the middle of its lead it stood 18 px from Settings' chip and
     // 28 from its own (the review of Settings on the foot).
-    let own = f32::from(cell.w) / 2.0 - QUIT_SIDE;
+    let own = f32::from(cell.w) / 2.0 - side;
     let lead = (f32::from(QUIT_LEAD) - own) / 2.0;
     let line = Bounds::cells(left - lead, top + from + 0.08, 0.0, to - from - 0.16);
     grid.hairline(line, theme.border);
@@ -5847,6 +5848,8 @@ impl App {
             && self.view.size.0.saturating_sub(least) >= roomy.iter().sum::<u16>() + tail + 16
         {
             roomy
+        } else if self.view.measure.in_cells() {
+            cellix_components::console::LETTER_SPANS
         } else {
             ACTION_SPANS
         };
@@ -6066,7 +6069,11 @@ impl App {
             let mark = Rect::new(cell.x, cell.y, 2, 1);
             toolbar::draw_icon(grid, (icon, ACTION_ICON), mark, color, ground);
         }
-        for (cell, icon, command, _) in self.pane_actions() {
+        let actions = self.pane_actions();
+        // Words for every action or letters for every one, by the strip's spans.
+        let words = (actions.iter().map(|a| a.0.w))
+            .eq(cellix_components::console::ACTION_SPANS.iter().copied());
+        for (cell, icon, command, _) in actions {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let on = self.action_on(command);
             // Docked, the panels' icons lead the pane's header, on its ground.
@@ -6119,7 +6126,8 @@ impl App {
                 theme.activity.fg
             };
             if self.view.measure.in_cells() {
-                cellix_components::console::draw_action(grid, icon, cell, color, ground, on);
+                let at = (icon, words);
+                cellix_components::console::draw_action(grid, at, cell, color, ground, on);
             } else {
                 toolbar::draw_icon(grid, (icon, ACTION_ICON), cell, color, ground);
             }
@@ -29521,20 +29529,48 @@ impl App {
             ..Font::default()
         };
         let digits = (count > 0).then(|| count.to_string());
-        // A third of a column clear of the bell's own edge, which is most of the way to
-        // the edge of its square.
-        let count_at = middle + icon * 0.85 + 0.35;
+        // Red as soon as anything needs the person, yellow while all that waits is news.
+        let lit = crate::inbox::bell_colour(&rows, theme).filter(|_| !showing);
+        let dotted = lit == Some(theme.attention);
+        // Columns to a row's height in the words' lines, as an icon's square is sized.
+        let across = self.view.measure.cell_pixels().map_or(2.0, |(wide, tall)| {
+            tall as f32 / self.view.measure.row_air().max(1.0) / wide.max(1) as f32
+        });
+        // A pixel across and down, in columns and rows; nothing on the cell tier.
+        let (px, py) = self
+            .view
+            .measure
+            .cell_pixels()
+            .map_or((0.0, 0.0), |(wide, tall)| {
+                (1.0 / wide.max(1) as f32, 1.0 / tall.max(1) as f32)
+            });
+        // On the bell's top right corner: 3 px further in and lower, its ring cut the bell's
+        // right shoulder away and left its wall standing under the dot as an "i" (#126's
+        // review, 146-bell-needs-you).
+        let dot_x = middle + icon * 0.6 + 3.0 * px;
+        // 8 px clear of the bell's ink, which ends most of the way to the edge of its square
+        // (it stood 7 px off, 145-bell-news), and with the dot, of the dot's ink, which it
+        // stood 7 px from (#131's review). A pixel over each, so placing it on the grid's
+        // units can't take it under; on cells, a third of a column.
+        let air = if px > 0.0 {
+            (crate::measures::LINE_AIR + 1.0) * px
+        } else {
+            0.35
+        };
+        let mut count_at = middle + icon * 0.85 + air;
+        if dotted && px > 0.0 {
+            count_at = count_at.max(dot_x + BELL_DOT * across / 2.0 + air);
+        }
         // Round the bell and its count, with air on every side of them.
         let right = digits.as_ref().map_or(middle + side, |d| {
             count_at + self.view.measure.width(d, font) + STATUS_PAD
         });
         let left = middle - side;
         let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-        if let Some(fill) = self.status_fill(hovered, showing) {
+        let fill = self.status_fill(hovered, showing);
+        if let Some(fill) = fill {
             grid.panel(chip, 22, Some(fill), None);
         }
-        // Red as soon as anything needs the person, yellow while all that waits is news.
-        let lit = crate::inbox::bell_colour(&rows, theme).filter(|_| !showing);
         let color = if let Some(lit) = lit {
             lit
         } else if hovered || showing {
@@ -29552,14 +29588,14 @@ impl App {
         // states differ in shape and not only in colour: in the light theme the amber and the
         // peach were near each other's lightness (0.25.0's review). It's cut out of the bell
         // by a ring of the bar's own colour.
-        if lit == Some(theme.attention) {
-            // Columns to a row's height in the words' lines, as an icon's square is sized.
-            let across = self.view.measure.cell_pixels().map_or(2.0, |(wide, tall)| {
-                tall as f32 / self.view.measure.row_air().max(1.0) / wide.max(1) as f32
-            });
-            for (size, fill) in [(BELL_DOT + 0.1, bar.bg), (BELL_DOT, theme.attention)] {
-                let x = middle + icon * 0.6 - size * across / 2.0;
-                let y = level - icon * 0.28 - size / 2.0;
+        // The ring is the chip's own ground where the chip is filled.
+        if dotted {
+            let ground = fill.unwrap_or(bar.bg);
+            // The ring 1.5 px wide, so the shoulder's curve stays; a twentieth of a row on cells.
+            let ring = if py > 0.0 { 3.0 * py } else { 0.1 };
+            for (size, fill) in [(BELL_DOT + ring, ground), (BELL_DOT, theme.attention)] {
+                let x = dot_x - size * across / 2.0;
+                let y = level - icon * 0.28 - 3.0 * py - size / 2.0;
                 let dot = Bounds::cells(x, y, size * across, size);
                 grid.panel(dot, (size * 50.0) as u8, Some(fill), None);
             }
@@ -29599,8 +29635,10 @@ impl App {
             return None;
         }
         let count = crate::inbox::count(&self.inbox_listed());
+        // As many columns as its digits: with one more, the bar's gap after the count was
+        // 73 px where every other gap is 54 (#126's review, 145-bell-news).
         let digits = if count > 0 {
-            count.to_string().len() as u16 + 1
+            count.to_string().len() as u16
         } else {
             0
         };
@@ -47233,9 +47271,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
     }
 
-    /// The bell is yellow while all that waits is a finished turn, and red as soon as
-    /// anything needs the person: an agent asking, a failed run, an answer to a comment, or
-    /// a mix with any of them. Its count on the cell tier says the same, in both themes.
+    /// The bell is the accent while all that waits is news, a finished turn or run, and amber
+    /// as soon as anything needs the person: an agent asking, an answer to a comment, or a mix
+    /// with any of them. Its count on the cell tier says the same, in both themes.
     #[test]
     fn the_bell_is_the_accent_for_news_and_amber_when_something_needs_you() {
         use cellix_agent::AgentState::{Idle, NeedsYou};
@@ -47324,6 +47362,109 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             assert_eq!(bell(&app).0, theme.attention, "asking");
             assert!(dotted(&app));
             assert_ne!(theme.attention, theme.news());
+        }
+    }
+
+    /// The power mark at the foot keeps as much air in its chip as Settings' sliders beside
+    /// it, `STATUS_PAD` either side of its square: with a fixed chip its ink stood 5 px from
+    /// the chip's edge (#126, 13-quit-hover). In the tour's cells and a taller row's.
+    #[test]
+    fn the_quit_mark_has_the_air_settings_has_in_its_chip() {
+        for (wide, tall) in [(17, 36), (17, 44)] {
+            let measure = cellix_render::FontMeasure::new(wide, tall);
+            let theme = Theme::default();
+            let mut grid = Grid::new(120, 30, theme.status);
+            let cell = quit_cell((120, 30)).expect("room for Quit");
+            let chip = draw_quit(&mut grid, cell, true, (&theme, &measure));
+            let mark = grid
+                .paint
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Icon {
+                        icon: Icon::Power,
+                        bounds,
+                        ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .expect("the power mark");
+            let pad = STATUS_PAD * cellix_render::UNIT as f32;
+            let (left, right) = (mark.x - chip.x, chip.x + chip.w - (mark.x + mark.w));
+            for (side, air) in [("left", left), ("right", right)] {
+                assert!(
+                    (air as f32 - pad).abs() <= 1.0,
+                    "{side}: {air} units of air, Settings keeps {pad} ({wide}x{tall})"
+                );
+            }
+        }
+    }
+
+    /// The dot on the bell while something needs the person stands 8 px clear of the count
+    /// beside it, as everything does of its neighbour: it stood 7 px from the "1" (#131's
+    /// review, 146-bell-needs-you). In the tour's cells, in both themes.
+    #[test]
+    fn the_bells_dot_keeps_air_from_its_count() {
+        for light in [false, true] {
+            let (_dir, mut app) = page_app("The cache goes first.\n");
+            app.follow_terminal_theme(Some(light));
+            app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+            app.tab_for("Claude Code", "s1");
+            app.serve(Request::Agent(agent(
+                cellix_agent::AgentState::NeedsYou,
+                "Needs your attention",
+            )));
+            let grid = screen(&app);
+            let y = app.size().1 - 1;
+            let row = i32::from(y) * cellix_render::UNIT;
+            let (at, end) = app.status_bell().unwrap();
+            let (left, right) = (i32::from(at) * 64, i32::from(end) * 64);
+            let attention = app.view.theme.attention;
+            let dot = grid
+                .paint
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        fill: Some(fill),
+                        ..
+                    } if *fill == attention
+                        && bounds.y >= row - 64
+                        && bounds.x >= left
+                        && bounds.x < right =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+                .expect("the dot");
+            let count = grid
+                .paint
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Text { x, y, text, .. }
+                        if (row - 64..row + 64).contains(y) && text == "1" && *x >= left =>
+                    {
+                        Some(*x)
+                    }
+                    _ => None,
+                })
+                .expect("the count");
+            let gap = (count - (dot.x + dot.w)) as f32 * 17.0 / cellix_render::UNIT as f32;
+            assert!(
+                gap >= measures::LINE_AIR,
+                "the count stands {gap:.1} px from the dot (light: {light})"
+            );
+            // The bell's place ends with its count: no column to spare after it.
+            let font = cellix_render::Font {
+                size: 90,
+                ..cellix_render::Font::default()
+            };
+            let ends = count as f32 / 64.0 + app.view.measure.width("1", font);
+            assert!(
+                f32::from(end) - ends < 1.0,
+                "{:.2} columns spare after the count",
+                f32::from(end) - ends
+            );
         }
     }
 
@@ -49627,6 +49768,29 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
     }
 
+    /// On the cell tier the pane's actions are all words or all letters, never some of each:
+    /// a narrow strip read "C T  W AI L", AI being short enough for its span (#126). Letters
+    /// stand two columns apart; words where the window is wide.
+    #[test]
+    fn the_cell_tiers_actions_are_all_words_or_all_letters() {
+        let (_dir, mut app) = project();
+        let strip = |app: &App| {
+            let grid = screen(app);
+            let actions = app.pane_actions();
+            let from = usize::from(actions[0].0.x);
+            let to = usize::from(actions.last().unwrap().0.right());
+            let row: Vec<char> = grid.row_text(actions[0].0.y).chars().collect();
+            row[from..to].iter().collect::<String>()
+        };
+        app.handle(Event::Resize(120, 30));
+        assert_eq!(strip(&app), " C T W A L  ", "letters, evenly");
+        app.handle(Event::Resize(180, 30));
+        let words = strip(&app);
+        for word in ["Notes", "Term", "Web", "AI", "View"] {
+            assert!(words.contains(word), "{word} in {words:?}");
+        }
+    }
+
     #[test]
     fn a_review_keeps_its_buttons_clear_of_the_icons() {
         let (_dir, mut app) = reviewed();
@@ -51920,6 +52084,41 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             matches!(p, Paint::Panel { fill: Some(fill), .. } if *fill == app.view.theme.minimap_view)
         });
         assert!(!marker, "no marker where there's nowhere to scroll");
+    }
+
+    /// Code cut off at the minimap stops a column short of it, the marker over the map
+    /// standing at least 8 px from the code's last letter: a long line ran to the map's edge
+    /// with no air (#126, 02-code-other-terminal).
+    #[test]
+    fn code_stops_short_of_the_minimap() {
+        let (dir, mut app) = project();
+        long_file(
+            &mut app,
+            &dir,
+            "wide.rs",
+            &format!("let x = \"{}\";\n", "w".repeat(300)),
+        );
+        let grid = screen(&app);
+        let marker = minimap_marker(&app);
+        let unit = cellix_render::UNIT;
+        // The first column the marker touches, and the column before the map's.
+        let map = (marker.x / unit) as u16;
+        let row = (0..grid.height())
+            .find(|y| grid.row_text(*y).contains("www"))
+            .expect("a long line");
+        let text = grid.row_text(row);
+        let last = text
+            .char_indices()
+            .filter(|(_, c)| *c == 'w')
+            .map(|(at, _)| text[..at].chars().count() as u16)
+            .filter(|x| *x < map)
+            .max()
+            .expect("its letters");
+        let air = (marker.x - i32::from(last + 1) * unit) as f32 * 10.0 / unit as f32;
+        assert!(
+            air >= measures::LINE_AIR,
+            "the code's last letter ends {air:.1} px from the map ({last} against {map})"
+        );
     }
 
     fn minimap_marker(app: &App) -> cellix_render::Bounds {

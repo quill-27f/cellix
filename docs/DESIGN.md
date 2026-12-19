@@ -577,7 +577,8 @@ as "l06" at the left, and "cc" and "1.1" at the right (0.12.0's release review).
 a table's cell has its dots up under its words' tails, inside the cell, where at the row's foot
 they lay on the cell's line.
 The middle is that of the columns the page has: the pane's, less its minimap's when one is
-showing, so a long page isn't pushed against its minimap. A page is laid out before that's
+showing, and a column of air before the map, so a long page or a line of code isn't pushed
+against it (#126). A page is laid out before that's
 decided, so its first frame is where it stays. A pane no wider than the page sets it as
 before, from its own margin, with blocks running into the right margin. A sheet of data (CSV, TSV) keeps the whole pane,
 since it's read across. `reading_width: false`, or Reading width under Settings, Editor, lets

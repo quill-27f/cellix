@@ -14093,5 +14093,40 @@
     "title": "A question in a window's shared inbox reaches each folder's server in a kind it reads: a request for leave below 1.21 and before the Welcome, a question from 1.21 (#127, Codex's batch 6 review)",
     "test": "a_shared_question_reaches_each_server_in_a_kind_it_reads",
     "passes": true
+  },
+  {
+    "id": "agents-times-no-state-column",
+    "milestone": 17,
+    "title": "Where no agent shows a state, the Agents list's times end at the row's end, with every other row's last word (#126)",
+    "test": "with_no_state_shown_the_times_end_at_the_rows_end",
+    "passes": true
+  },
+  {
+    "id": "code-air-before-minimap",
+    "milestone": 17,
+    "title": "Code cut off at the minimap stops a column short of it, its last letter 8 px or more from the map (#126)",
+    "test": "code_stops_short_of_the_minimap",
+    "passes": true
+  },
+  {
+    "id": "quit-chip-air",
+    "milestone": 17,
+    "title": "The power mark at the foot keeps the air Settings' mark keeps in its chip (#126)",
+    "test": "the_quit_mark_has_the_air_settings_has_in_its_chip",
+    "passes": true
+  },
+  {
+    "id": "cell-actions-words-or-letters",
+    "milestone": 17,
+    "title": "On the cell tier a pane's actions are all words or all letters, letters two columns apart, never some of each (#126)",
+    "test": "the_cell_tiers_actions_are_all_words_or_all_letters",
+    "passes": true
+  },
+  {
+    "id": "bell-dot-air",
+    "milestone": 17,
+    "title": "The bell's needs-you dot stands 8 px or more from the count beside it, in both themes, and the bell's place is no wider than its count (#131's and #126's reviews)",
+    "test": "the_bells_dot_keeps_air_from_its_count",
+    "passes": true
   }
 ]
