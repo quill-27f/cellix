@@ -2021,7 +2021,7 @@ impl Terminal {
         // right edge; a shell's where its text does.
         let inset = if client {
             let side = client_margin(ui.available_width(), cell.x);
-            (side, side + CELLIX_SHEET_INSET)
+            (side + BANNER_EDGE, side + CELLIX_SHEET_INSET - BANNER_EDGE)
         } else {
             (SHELL_PAD.x, SHELL_PAD.x)
         };
@@ -2936,6 +2936,10 @@ const BANNER_PAD: i8 = 16;
 /// points), so a notice over a client ends where the sheet under it does.
 const CELLIX_SHEET_INSET: f32 = 6.;
 
+/// A notice's sides stand on the sheet's own lines, not 6 points from them: two lines that
+/// close read as one, and the 8 px rule keeps a line off a line.
+const BANNER_EDGE: f32 = 3.;
+
 /// One notice row: a sheet-coloured box whose sides line up with what's under
 /// it (`inset` from the pane's left and right), its contents on one centred line.
 fn banner_frame(ui: &mut Ui, dark: bool, inset: (f32, f32), add: &mut dyn FnMut(&mut Ui)) {
@@ -2984,6 +2988,8 @@ fn notice(ui: &mut Ui, message: &str, actions: &[&str]) -> Option<usize> {
                 } else {
                     egui::Button::new(*action)
                 };
+                // The pill the Ports tab's Open and Stop are: one button shape in Desktop.
+                let button = button.corner_radius(BANNER_BUTTON_H / 2.);
                 if ui.add(button).clicked() {
                     pressed = Some(i);
                 }
@@ -3614,10 +3620,19 @@ fn notice_rows_keep_eight_pixels_and_line_up_with_the_grid() {
             }
             // Each notice's left side lines up with the grid's under it, its
             // right with the grid's or, over a client, with Cellix's sheets.
-            let right = area.max.x - if client { CELLIX_SHEET_INSET } else { 0. };
+            // Over a client a notice stands on the sheets' own lines, BANNER_EDGE in from the
+            // grid's sides, not 6 points from them (8 px rule).
+            let (left, right) = if client {
+                (
+                    area.min.x + BANNER_EDGE,
+                    area.max.x - CELLIX_SHEET_INSET + BANNER_EDGE,
+                )
+            } else {
+                (area.min.x, area.max.x)
+            };
             for b in &banners {
                 assert!(
-                    (b.min.x - area.min.x).abs() < 0.01 && (b.max.x - right).abs() < 0.01,
+                    (b.min.x - left).abs() < 0.01 && (b.max.x - right).abs() < 0.01,
                     "{client}: {b:?} {area:?}"
                 );
             }

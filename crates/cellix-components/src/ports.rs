@@ -66,6 +66,15 @@ impl PortRow {
         actions
     }
 
+    /// Whether the button does anything: Open needs something listening, or it opens a page
+    /// that isn't there.
+    pub fn can(&self, action: PortAction) -> bool {
+        match action {
+            PortAction::Open => self.listener.is_some(),
+            PortAction::Stop => true,
+        }
+    }
+
     /// Where it's forwarded, then who listens: what stands after its number.
     pub fn parts(&self) -> (String, String) {
         let forward = self
@@ -74,7 +83,7 @@ impl PortRow {
             .unwrap_or_default();
         let who = match &self.listener {
             Some(l) => format!("  {} \u{b7} {}", l.command, l.tab),
-            None => "  nothing listens now".to_string(),
+            None => format!("  nothing listens on {} yet", self.id),
         };
         (forward, who)
     }
@@ -231,7 +240,10 @@ impl PortsView<'_> {
     /// What a press at the cell does: the row's id and the action of the button pressed.
     pub fn press(&self, x: u16, y: u16, measure: &dyn Measure) -> Option<(u16, PortAction)> {
         let (row, buttons) = self.buttons_at(y, measure)?;
-        buttons.at(x, y).map(|action| (row.id, action))
+        buttons
+            .at(x, y)
+            .filter(|action| row.can(*action))
+            .map(|action| (row.id, action))
     }
 
     /// Draws the list.
@@ -337,7 +349,14 @@ impl PortsView<'_> {
             }
             grid.label(next, y, &said, words, end);
             for &(action, chip) in &buttons.0 {
-                self.draw_button(grid, theme, measure, chip, buttons.say(action));
+                self.draw_button(
+                    grid,
+                    theme,
+                    measure,
+                    chip,
+                    buttons.say(action),
+                    row.can(action),
+                );
             }
         }
     }
@@ -350,9 +369,10 @@ impl PortsView<'_> {
         measure: &dyn Measure,
         chip: Rect,
         words: &str,
+        enabled: bool,
     ) {
         let quiet = theme.quiet_button(theme.row_hover);
-        let on_it = self.hover.is_some_and(|h| chip.contains(h.0, h.1));
+        let on_it = enabled && self.hover.is_some_and(|h| chip.contains(h.0, h.1));
         let fill = if on_it {
             theme.quiet_button(quiet)
         } else {
@@ -360,7 +380,12 @@ impl PortsView<'_> {
         };
         let cells = measures::button_cells(words, measure);
         let style = Style {
-            fg: theme.text.fg,
+            // A button that does nothing now is dimmed; the row says why.
+            fg: if enabled {
+                theme.text.fg
+            } else {
+                theme.gutter.fg
+            },
             bg: if measure.in_cells() {
                 fill
             } else {
@@ -399,6 +424,8 @@ mod tests {
         assert_eq!(rows[2].listener, None);
         assert_eq!(rows[0].actions(), [PortAction::Open]);
         assert_eq!(rows[1].actions(), [PortAction::Open, PortAction::Stop]);
-        assert_eq!(rows[2].parts().1, "  nothing listens now");
+        assert_eq!(rows[2].parts().1, "  nothing listens on 8080 yet");
+        assert!(!rows[2].can(PortAction::Open) && rows[2].can(PortAction::Stop));
+        assert!(rows[1].can(PortAction::Open));
     }
 }

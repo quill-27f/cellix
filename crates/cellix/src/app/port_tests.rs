@@ -103,7 +103,7 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
     app.run(Command::ShowPorts);
     let text = screen(&app).text();
     assert!(text.contains("localhost:51001"), "{text}");
-    assert!(text.contains("nothing listens now"), "{text}");
+    assert!(text.contains("nothing listens on 8080 yet"), "{text}");
     assert_eq!(text.matches("Stop forwarding").count(), 2, "{text}");
     // The row of 8080 is the second.
     let (x, y) = find(&app, "8080");
@@ -115,6 +115,15 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
         .map(|(_, chip)| *chip)
         .expect("a stop button");
     assert!(x < stop.x);
+    // Open on a port nothing listens on does nothing: it would open a page that isn't there.
+    let open = buttons
+        .0
+        .iter()
+        .find(|(action, _)| *action == cellix_components::ports::PortAction::Open)
+        .map(|(_, chip)| *chip)
+        .expect("an open button");
+    app.handle(mouse(MouseKind::Left, open.x + 1, y));
+    assert!(app.take_outgoing(0).page_request.is_none());
     app.handle(mouse(MouseKind::Move, stop.x + 1, y));
     app.handle(mouse(MouseKind::Left, stop.x + 1, y));
     assert_eq!(app.take_outgoing(0).stop_forward, Some(8080));

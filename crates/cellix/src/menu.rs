@@ -751,26 +751,7 @@ impl Menu {
             } else {
                 0.0
             };
-            let proportional = lead + preview + measure.width(&item.label, plain) + detail + keys;
-            // A client that draws a row's words as cell text, as Desktop does before its own
-            // font paints, gives each character a cell: the menu holds that many too, so the
-            // longest item shows whole on every tier.
-            let in_cells = lead
-                + preview
-                + item.label.chars().count() as f32
-                + item
-                    .detail
-                    .as_deref()
-                    .map_or(0.0, |d| DETAIL_GAP + d.chars().count() as f32)
-                + item
-                    .keys
-                    .or(mark)
-                    .map_or(0.0, |k| GAP + k.chars().count() as f32);
-            if measure.in_cells() {
-                proportional
-            } else {
-                proportional.max(in_cells)
-            }
+            lead + preview + measure.width(&item.label, plain) + detail + keys
         };
         let widest = items.iter().map(row).fold(0.0, f32::max);
         // Leave a margin past the count and author on the comment
@@ -1385,14 +1366,15 @@ mod tests {
         }
     }
 
-    /// Where a client draws a row's words as cell text, a character a cell, the menu is as wide
-    /// as its longest item's characters, so "Open with Default App" isn't cut to "...Ap".
+    /// A menu on a pixel tier is as wide as its longest item's painted words, not the count of
+    /// its characters: there is no slack to the right of "Open with Default App".
     #[test]
-    fn a_menu_holds_the_characters_of_its_longest_item_in_cells() {
+    fn a_menu_is_sized_to_its_painted_words_on_a_pixel_tier() {
         let label = "Open with Default App";
         let items = vec![Item::run(label, Command::ShowBrowser)];
         let width = Menu::width(&items, &Slim);
-        assert!(usize::from(width) >= label.chars().count(), "{width}");
+        let painted = 0.5 * label.chars().count() as f32;
+        assert!(f32::from(width) <= painted + INSET * 2.0 + 2.0, "{width}");
     }
 
     /// The middle of a row, where a terminal without pixels puts the pointer.
