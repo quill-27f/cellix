@@ -5446,10 +5446,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shows and lets go of the rest, and a press goes to the part it lands in. A new surface is a
   part beside these.
 - Every client takes the state route through one `state::Client` (replica, window, and the
-  messages they answer with): the terminal window, Desktop next, and the tests' state client.
-  The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
-  once the server starts the route it draws the `Window`, sends it the person's keys, mouse
-  and pasted text, and connects again on frames after a second unreadable snapshot.
+  messages they answer with): the terminal window, Desktop's `CellixView` (#111), and the
+  tests' state client. Both windows offer state with `CELLIX_STATE=on` until step 6 makes it
+  the default; once the server starts the route they draw the `Window`, send it the person's
+  keys, mouse and pasted text, and connect again on frames after a second unreadable
+  snapshot. Desktop draws the window into a grid at its own cell size with its own font
+  measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
+  that grid as it paints a frame, so a held line scrolled to or a typed letter is on screen
+  in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
+  last grid shown, stale, until the new link draws.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame

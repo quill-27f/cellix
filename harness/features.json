@@ -14667,5 +14667,19 @@
     "title": "Typing on the empty line after a file's last line end, once the line before it was let go of, asks for that line too, so the typing goes in rather than waiting for good",
     "test": "typing_on_the_empty_last_line_asks_for_the_line_before_it",
     "passes": true
+  },
+  {
+    "id": "desktop-state-window-local-scroll-and-echo",
+    "milestone": 17,
+    "title": "A Desktop window offering state (CELLIX_STATE=on) draws a file from the server's data, scrolls the lines it holds and shows a typed letter within one 60 Hz frame over a link 300 ms slow each way, and the server's correction wins where another window deleted the line first (#111)",
+    "test": "desktop_state_window_scrolls_and_echoes_before_its_slow_server_and_takes_its_correction",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-unreadable-back-to-frames",
+    "milestone": 17,
+    "title": "A Desktop state view asks again after one unreadable snapshot and, after a second in a row, tells its holder to connect again and offers frames only (#111)",
+    "test": "desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots",
+    "passes": true
   }
 ]

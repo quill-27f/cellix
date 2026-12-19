@@ -1,0 +1,238 @@
+//! Desktop drawn from the workspace's data (#111, #115): with `CELLIX_STATE=on`, until state is
+//! the default, the view offers the state route, and once its server starts it the view
+//! hosts `cellix_components::state::Client`, as the terminal client does. The window draws
+//! its own grid with Desktop's pixel measure, scrolls the lines it holds and shows typed
+//! letters at once; the server's next update confirms or corrects them. `grid_paint` paints
+//! that grid as it paints a frame.
+
+use cellix_components::state;
+use cellix_components::theme::Theme;
+use cellix_render::{FontMeasure, Grid};
+use cellix_wire::{ClientMsg, Input, Paste, ServerMsg};
+
+use super::{CellixView, Heard};
+
+/// A server sends a pathless tab's path empty from 1.22: a place kept on one before would be
+/// taken for a file of the tab's title.
+const PATHS_FROM: u16 = 22;
+
+#[derive(Default)]
+pub(super) struct Route {
+    /// The state version this view offers.
+    pub(super) offer: u16,
+    client: Option<state::Client>,
+    /// Where the window stood on the link before, with that link's server's minor, for the
+    /// next server's start of the route to find.
+    kept: Option<(state::Kept, u16)>,
+    /// The state route spoke something this view can't read, twice: it takes frames.
+    frames_only: bool,
+    /// The grid the window last drew.
+    pub(super) drawn: Option<Grid>,
+    /// What's shown is the window's grid, not the last frame's.
+    pub(super) shown: bool,
+    /// Something changed what the window draws since it last drew.
+    pub(super) dirty: bool,
+    /// Desktop's own measure, made for the cell and font it's for.
+    measure: Option<(Key, FontMeasure)>,
+}
+
+/// What a measure is made for: the cell's width, row and line in pixels, and the family.
+type Key = (usize, usize, usize, String);
+
+impl Route {
+    pub(super) fn new() -> Self {
+        Self {
+            offer: offered(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The state version a view offers: none unless `CELLIX_STATE=on`, until the state route is
+/// the default (#115 step 6), as in the terminal.
+fn offered() -> u16 {
+    if std::env::var("CELLIX_STATE").as_deref() == Ok("on") {
+        cellix_wire::state::VERSION
+    } else {
+        0
+    }
+}
+
+impl CellixView {
+    /// The state version said in a Hello: none once the route couldn't be read.
+    pub(super) fn state_offer(&self) -> u16 {
+        if self.route.frames_only {
+            0
+        } else {
+            self.route.offer
+        }
+    }
+
+    /// A new link: where the window stood goes on, for the new server to find once it starts
+    /// the route; the old link's replica doesn't. Its last grid stays shown, stale, until
+    /// the new link draws.
+    pub(super) fn state_reconnect(&mut self) {
+        let minor = self.welcome.as_ref().map(|w| w.minor);
+        let kept = (self.route.client.take())
+            .and_then(|client| client.kept())
+            .or_else(|| self.route.kept.take().map(|(kept, _)| kept));
+        self.route.kept = kept.zip(minor);
+        self.route.dirty = false;
+    }
+
+    /// Whether the window draws from the workspace's data.
+    pub(crate) fn drawing_state(&self) -> bool {
+        (self.route.client.as_ref()).is_some_and(state::Client::started)
+    }
+
+    /// Takes a message of the state route into the window, or hands it back.
+    pub(super) fn take_state(&mut self, msg: ServerMsg) -> Option<ServerMsg> {
+        if !state::Client::wants(&msg) {
+            return Some(msg);
+        }
+        // As a frame: never one from a new link before its welcome.
+        let minor = self.welcome.as_ref().map(|w| w.minor)?;
+        let size = self.window_size();
+        let route = &mut self.route;
+        let client = route.client.get_or_insert_with(|| {
+            let kept = (route.kept.take())
+                .filter(|(_, old)| *old >= PATHS_FROM && minor >= PATHS_FROM)
+                .map(|(kept, _)| kept);
+            state::Client::resuming(size, kept)
+        });
+        let snapshot = matches!(msg, ServerMsg::Snapshot(_));
+        let problems = client.problems.len();
+        let out = client.take(msg);
+        if snapshot && client.started() && client.problems.len() == problems {
+            self.stale = false;
+            route.shown = true;
+        }
+        let unreadable = client.unreadable();
+        route.dirty = true;
+        self.state_out(out);
+        if unreadable {
+            // Twice something it can't read: the frames still say everything.
+            self.route.frames_only = true;
+            self.route.client = None;
+            self.route.kept = None;
+            self.stale = true;
+            self.heard.push(Heard::FramesOnly);
+        }
+        None
+    }
+
+    /// The person's input, to the window drawn from data: what it can do itself it does at
+    /// once, and what changes the workspace goes as actions. Says whether it took `msg`.
+    pub(super) fn state_input(&mut self, msg: &ClientMsg) -> bool {
+        if !self.drawing_state() {
+            return false;
+        }
+        let input = match msg {
+            ClientMsg::Input(input) => input.clone(),
+            ClientMsg::Paste(Paste::Text(text)) => Input::Text(text.clone()),
+            _ => return false,
+        };
+        // Presses land where the window last drew, so it has drawn what's shown.
+        self.draw_state();
+        self.restart_blink();
+        let (measure, client) = (&self.route.measure, &mut self.route.client);
+        let (Some((_, measure)), Some(client)) = (measure, client) else {
+            return false;
+        };
+        let out = client.input(&input, measure);
+        self.route.dirty = true;
+        self.state_out(out);
+        true
+    }
+
+    fn state_out(&mut self, out: Vec<state::Out>) {
+        for out in out {
+            match out {
+                state::Out::Send(msg) => {
+                    if let Some(link) = &mut self.link {
+                        link.send(&msg);
+                    }
+                }
+                state::Out::Clipboard(text) => self.heard.push(Heard::Clipboard(text)),
+            }
+        }
+    }
+
+    /// The window's new size, and the lines it now wants.
+    pub(super) fn state_resize(&mut self) {
+        let size = self.window_size();
+        if let Some(client) = &mut self.route.client {
+            let out = client.resize(size);
+            self.route.dirty = true;
+            self.state_out(out);
+        }
+    }
+
+    fn window_size(&self) -> (u16, u16) {
+        let display = self.display();
+        (display.cols, display.rows)
+    }
+
+    /// Draws the window into its grid where something changed, in the person's theme and
+    /// with Desktop's measure.
+    pub(super) fn draw_state(&mut self) {
+        // A view on frames never makes a measure.
+        if !self.drawing_state() {
+            return;
+        }
+        self.measure_for_layout();
+        if !self.route.dirty && self.route.drawn.is_some() {
+            return;
+        }
+        let theme = self.state_theme();
+        let (Some(client), Some((_, measure))) = (&mut self.route.client, &self.route.measure)
+        else {
+            return;
+        };
+        if !client.started() {
+            return;
+        }
+        client.window.theme = theme;
+        let mut grid = Grid::new(1, 1, cellix_render::Style::default());
+        client.draw(&mut grid, measure);
+        self.route.drawn = Some(grid);
+        self.route.dirty = false;
+    }
+
+    /// The person's theme, never the server's: Desktop's setting, and the system's light or
+    /// dark where it follows that.
+    fn state_theme(&self) -> Theme {
+        let name = match self.theme.as_deref() {
+            None | Some("auto" | "system") if self.light => "light",
+            None | Some("auto" | "system") => "dark",
+            Some(name) => name,
+        };
+        Theme::named(Some(name))
+    }
+
+    /// Makes the measure again where the cell or the font changed.
+    fn measure_for_layout(&mut self) {
+        let display = self.display();
+        let Some((width, row)) = display.cell else {
+            return;
+        };
+        let family = self.settings.font.resolved().to_string();
+        let line = (f32::from(row) / display.rows_tall).round().max(1.) as usize;
+        let key = (usize::from(width), usize::from(row), line, family);
+        if self.route.measure.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        let measure = FontMeasure::for_family(key.0, key.1, &key.3).with_type_row(key.2);
+        self.route.measure = Some((key, measure));
+        self.route.dirty = true;
+    }
+
+    /// Unconfirmed edits the window shows.
+    #[cfg(test)]
+    pub(crate) fn state_pending(&self) -> usize {
+        self.route.client.as_ref().map_or(0, |c| c.window.pending())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests;

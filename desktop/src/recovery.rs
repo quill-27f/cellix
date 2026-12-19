@@ -929,6 +929,17 @@ impl Recovery {
         self.start(false)
     }
 
+    /// The view couldn't read its server's state, twice: it connects to the same server
+    /// again, and offers frames only.
+    pub(super) fn reattach(&mut self, generation: u64) -> Option<Action> {
+        if generation != self.generation || !self.running() {
+            return None;
+        }
+        self.record("its state couldn't be read, so it's drawn from frames");
+        self.transition(State::Retrying);
+        self.start(false)
+    }
+
     pub fn reopen_folder(&mut self) -> Option<Action> {
         if !self.can_reopen_folder() {
             return None;

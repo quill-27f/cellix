@@ -8,6 +8,7 @@
 //! frame of the next link is a whole one, from a blank grid.
 
 mod input;
+mod state_route;
 pub use input::Asked;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -47,6 +48,9 @@ pub enum Heard {
         body: String,
     },
     Said(String),
+    /// The state route spoke what this view can't read, twice: the holder connects again,
+    /// for frames.
+    FramesOnly,
 }
 
 use cellix_desktop::Appearance as Settings;
@@ -148,6 +152,8 @@ pub struct CellixView {
     /// Desktop's theme setting, said in each Hello.
     theme: Option<String>,
     remote: bool,
+    /// The window drawn from the workspace's data, once a server starts the state route.
+    route: state_route::Route,
     #[cfg(target_os = "macos")]
     pub(crate) browser: crate::browser::Browser,
 }
@@ -197,6 +203,7 @@ impl CellixView {
             wake: Arc::new(OnceLock::new()),
             theme,
             remote,
+            route: state_route::Route::new(),
             #[cfg(target_os = "macos")]
             browser: Default::default(),
         }
@@ -261,6 +268,7 @@ impl CellixView {
         #[cfg(target_os = "macos")]
         self.browser.reset_actions();
         self.restart_blink();
+        self.state_reconnect();
         self.link = Some(link);
         self.welcome = None;
         self.shortcut_actions = false;
@@ -291,7 +299,7 @@ impl CellixView {
                 bitmaps: true,
                 clipboard_read: true,
                 files: true,
-                state: 0,
+                state: self.state_offer(),
             },
         });
         self.sent = Some(self.display());
@@ -337,6 +345,10 @@ impl CellixView {
     }
 
     pub(crate) fn send(&mut self, msg: &ClientMsg) -> bool {
+        // A window drawn from data takes the person's input itself.
+        if self.state_input(msg) {
+            return true;
+        }
         self.link.as_mut().is_some_and(|link| link.send(msg))
     }
 
@@ -359,6 +371,9 @@ impl CellixView {
     }
 
     pub fn grid(&self) -> Option<&Grid> {
+        if self.route.shown {
+            return self.route.drawn.as_ref();
+        }
         (self.mirror.seq() != 0).then(|| self.mirror.grid())
     }
 
@@ -371,6 +386,9 @@ impl CellixView {
         self.wake.get_or_init(|| ctx.clone());
         let mut ack = None;
         while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
+            let Some(msg) = self.take_state(msg) else {
+                continue;
+            };
             match msg {
                 ServerMsg::Welcome(welcome) => {
                     #[cfg(target_os = "macos")]
@@ -406,6 +424,7 @@ impl CellixView {
                     match self.mirror.apply(frame, &self.held) {
                         Ok(seq) => {
                             self.stale = false;
+                            self.route.shown = false;
                             ack = Some(seq);
                         }
                         Err(_) => {
@@ -458,7 +477,7 @@ impl CellixView {
                     #[cfg(not(target_os = "macos"))]
                     let _ = reply;
                 }
-                // Desktop doesn't offer state yet (#115 step 4).
+                // Taken by the state route above.
                 ServerMsg::StateStart(_)
                 | ServerMsg::Snapshot(_)
                 | ServerMsg::Delta(_)
@@ -468,6 +487,8 @@ impl CellixView {
                 | ServerMsg::Unknown => {}
             }
         }
+        // What came is drawn now, so the grid read before the next paint is the window's.
+        self.draw_state();
         // The last frame taken is acknowledged: the server sends the next as it is then.
         if let Some(seq) = ack {
             self.send(&ClientMsg::Ack { seq });
@@ -567,6 +588,7 @@ impl CellixView {
             self.paint.set_family(settings.font.resolved());
         }
         self.theme = Some(theme);
+        self.route.dirty = true;
         // The Settings page covers the workspace. Its live programs still need
         // their new dimensions before this view is painted again.
         if let Some((outer, scale, base)) = self.last_area {
@@ -576,7 +598,9 @@ impl CellixView {
 
     /// Tell the server which display to draw for whenever its size or look changes.
     pub fn arrange(&mut self, ui: &Ui, outer: Rect, base: egui::Vec2) -> Layout {
-        self.light = !ui.visuals().dark_mode;
+        let light = !ui.visuals().dark_mode;
+        self.route.dirty |= self.light != light;
+        self.light = light;
 
         let scale = ui.ctx().pixels_per_point();
         self.fit(outer, scale, base)
@@ -590,6 +614,7 @@ impl CellixView {
         let display = self.display();
         if self.welcome().is_some() && self.sent.as_ref() != Some(&display) {
             self.sent = Some(display.clone());
+            self.state_resize();
             self.send(&ClientMsg::Resize(display));
         }
         layout
@@ -599,7 +624,13 @@ impl CellixView {
         let layout = self.arrange(ui, outer, base);
         let painter = ui.painter_at(outer);
         painter.rect_filled(outer, 0., ui.visuals().panel_fill);
-        let Some(grid) = (self.mirror.seq() != 0).then(|| self.mirror.grid()) else {
+        self.draw_state();
+        let grid = if self.route.shown {
+            self.route.drawn.as_ref()
+        } else {
+            (self.mirror.seq() != 0).then(|| self.mirror.grid())
+        };
+        let Some(grid) = grid else {
             return;
         };
         let shown = self.shown(grid);

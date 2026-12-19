@@ -740,6 +740,8 @@ impl Terminal {
                 self.exited_cleanly = status == 0;
                 self.recovery.terminated(generation, status)
             }
+            // The view couldn't read its server's state: the same server again, on frames.
+            Heard::FramesOnly => self.recovery.reattach(generation),
             Heard::Bye(reason) => {
                 self.handed_on = matches!(
                     reason,
