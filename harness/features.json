@@ -14457,5 +14457,41 @@
     "title": "An element capture clips to the element in page coordinates",
     "test": "an_element_capture_clips_to_the_element_in_page_coordinates",
     "passes": true
+  },
+  {
+    "id": "browser-geo-edge",
+    "milestone": 17,
+    "title": "A geolocation at the edge of the integers is refused without overflow",
+    "test": "a_coordinate_at_the_edge_of_the_integers_is_refused_without_overflow",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-refused-not-kept",
+    "milestone": 17,
+    "title": "An emulation the browser refuses is not kept for later actions, and a failed reset keeps what was set",
+    "test": "an_emulation_the_browser_refuses_is_not_kept_for_later_actions",
+    "passes": true
+  },
+  {
+    "id": "browser-light-scheme",
+    "milestone": 17,
+    "title": "Light is asked for apart from the host's own color scheme",
+    "test": "light_is_asked_for_apart_from_the_hosts_own_setting",
+    "passes": true
+  },
+  {
+    "id": "browser-old-desktop-checks",
+    "milestone": 17,
+    "title": "A Desktop without the page checks is told so at once, and older inputs still go through",
+    "test": "a_desktop_without_the_page_checks_is_told_so_at_once",
+    "passes": true
+  },
+  {
+    "id": "forward-port-held-for-open-page",
+    "milestone": 17,
+    "title": "A forwarded port stays reserved for as long as a page is open on it",
+    "test": "a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it",
+    "passes": true,
+    "where": "desktop"
   }
 ]

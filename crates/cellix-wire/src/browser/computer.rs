@@ -72,7 +72,9 @@ impl Emulation {
             }
             Self::Cpu { rate } => (1..=20).contains(rate),
             Self::Network { latency, .. } => *latency <= 60_000,
-            Self::Geo { lat, lon } => lat.abs() <= 90_000_000 && lon.abs() <= 180_000_000,
+            Self::Geo { lat, lon } => {
+                lat.unsigned_abs() <= 90_000_000 && lon.unsigned_abs() <= 180_000_000
+            }
             Self::Timezone { id } => {
                 !id.is_empty()
                     && id.len() <= 64
@@ -214,4 +216,26 @@ pub fn modifiers<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<u8, &'s
         };
     }
     Ok(mask)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coordinate_at_the_edge_of_the_integers_is_refused_without_overflow() {
+        for (lat, lon) in [(i32::MIN, 0), (0, i32::MIN), (i32::MAX, 0), (0, i32::MAX)] {
+            let input = Input::Emulate {
+                emulation: Emulation::Geo { lat, lon },
+            };
+            assert!(input.validate().is_err(), "{lat} {lon}");
+        }
+        let edge = Input::Emulate {
+            emulation: Emulation::Geo {
+                lat: -90_000_000,
+                lon: 180_000_000,
+            },
+        };
+        assert!(edge.validate().is_ok());
+    }
 }

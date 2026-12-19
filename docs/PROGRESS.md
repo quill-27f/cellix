@@ -5252,3 +5252,11 @@ Each finding was shown by a test that failed first, then fixed.
 - Codex's batch 3 review, item 10: the scenes that wait for Desktop's own pointer to rest (bar-hover, tree-header-hover) take their picture with `visual::capture`, which the browser scenes' capture now calls too, on every Unix and not only macOS; on Linux a scene that took its picture lets its tabs go and closes, as macOS's does. The tree-header-hover scenes wait for the picker's "Switch Branch" region, which #122 tags. The whole default list of 80 scenes ran through, air clean.
 - Codex's batch 4 review, items 4.6 and 4.7 on #122: a press on the Explorer's heading opens Switch Branch only on the picker as it's drawn (`Header::on_branch`); one beside it on the name, or on a heading too narrow to show it, did too. The heading test's "20 columns" was clamped to the sidebar's least, 26: it's a compact window's drawer now, and every case asserts the heading is as wide as asked and that a press on the name opens nothing and one on the picker opens the list.
 - #127's options as Desktop scenes for the person to pick from: `notice-{a,b,c}-{light,dark}` draw a board (`desktop/src/design127.rs`) of the inbox with one of each kind, the banner with the macOS title's wording, and agents' tabs. A is a tinted mark and the kind's word, B an edge in the kind's colour, C a verb in a pill and a shape per kind. In dark, approval's salmon is near failed's red. Nothing of #127 is built until the pick.
+
+## 2026-12-18 · Batch 6 review fixes for the browser checks (#117, items 2, 11, 12, 13, 14)
+
+- A Desktop below wire 1.22 is refused at once for Emulate and Capture, before a pending call is registered; older Computer inputs still go through (`browser_checks`).
+- An emulation is kept only once the browser accepted all of it; a failed Reset keeps what was set. Light is now asked for apart from the host's own scheme (`scheme: Option<bool>`).
+- Geo validation uses `unsigned_abs`, so `i32::MIN` is refused instead of overflowing.
+- A retired forward's port stays reserved and mapped for as long as an open tab is on it (`Tunnel::pages_on`, fed each frame); the 64-port limit only lets go of ports no tab uses. Red proven by disabling the protection.
+- golden.rs now writes an Emulate and a Capture task; wire-1.22.bin re-blessed. Unverified: live Chromium, Linux.
