@@ -159,11 +159,14 @@ class Reap(unittest.TestCase):
         self.assertTrue(gone_within(pid))
 
     def test_what_runs_under_a_leftover_is_named_and_in_its_command(self):
-        ran = self.guard(f"{self.program} 120 121")
+        # A child of this run's own: pgrep looks machine-wide, and another agent's run of this
+        # test has a sleep of its own.
+        child = f"121.{os.getpid()}"
+        ran = self.guard(f"{self.program} 120 {child}")
         self.assertEqual(ran.returncode, 70, ran.stderr)
-        self.assertIn("(running: sleep 121)", self.logged())
+        self.assertIn(f"(running: sleep {child})", self.logged())
         [pid] = self.started()
-        children = running("^sleep 121$")
+        children = running(f"^sleep {re.escape(child)}$")
         # The test's own: a sleep isn't a program built here, which is all clean_up ends.
         for child in children:
             self.addCleanup(os.kill, child, signal.SIGKILL)
@@ -414,6 +417,34 @@ class Reap(unittest.TestCase):
         self.assertEqual(ran.returncode, 70, ran.stderr)
         [pid] = self.started()
         self.assertIn(f"left running: pid {pid}", self.logged())
+
+    def test_a_timed_out_job_is_stopped_by_its_group_and_nothing_outside_it(self):
+        # The job's own child is ended with it; one the job started in a session of its own is
+        # outside its group, and isn't, though it's a descendant: the guard stops a job by its
+        # group, never by walking numbers (Codex's c4ee578d review, 6; claude-2).
+        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
+               "CELLIX_GUARD_SLOTS": "1"}
+        env.pop("CI", None)
+        env.pop("CELLIX_GUARD_OWN", None)
+        tag = os.getpid()
+        apart = ("python3 -I -c 'import os, sys; os.setsid(); "
+                 "os.execv(\"/bin/sleep\", [\"sleep\", sys.argv[1]])'")
+        job = (f"sleep 300.{tag} & echo $! >> {self.pids}; "
+               f"{apart} 301.{tag} & echo $! >> {self.pids}; wait")
+        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--timeout", "3", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=out, stderr=err,
+                                 env=env, timeout=150)
+            err.seek(0)
+            said = err.read()
+        pids = self.started()
+        for pid in pids:
+            self.addCleanup(lambda p=pid: alive(p) and os.kill(p, signal.SIGKILL))
+        self.assertEqual(ran.returncode, 124, said)
+        self.assertEqual(len(pids), 2, said)
+        own, decoy = pids
+        self.assertTrue(gone_within(own), "the job's own child outlived its stop")
+        self.assertTrue(alive(decoy), "one outside the job's group was signalled")
 
     def test_what_ran_before_the_job_is_left_alone(self):
         before = subprocess.Popen([self.program, "120"])

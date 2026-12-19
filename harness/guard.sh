@@ -305,18 +305,17 @@ snapshot() {
   echo "$dir"
 }
 
-# Only ever signals real descendant pids. An empty tree must stay empty: `kill 0`
+# Stops the job by its process group, never by numbers read from a listing, which another
+# process may have by the time a signal reaches them (Codex's c4ee578d review, 6). The group's
+# leader is hold_group's, which waits out TERM, so the group has a member, and its number can't
+# be another's, until KILL; what the job started apart from its group, in a session of its own,
+# isn't stopped, and is said once the job has ended. Never `kill 0` or an empty number: that
 # would signal the guard's own process group, including whatever launched it.
-signal_tree() {
-  for p in $(tree "$child" | cut -s -d' ' -f2-); do
-    [ "$p" -gt 1 ] && [ "$p" != $$ ] && kill "$1" "$p" 2>/dev/null
-  done
-}
-
 stop_tree() {
-  signal_tree -TERM
+  [ -n "${child:-}" ] && [ "$child" -gt 1 ] && [ "$child" != $$ ] || return
+  kill -TERM -- "-$child" 2>/dev/null
   sleep 2
-  signal_tree -KILL
+  kill -KILL -- "-$child" 2>/dev/null
 }
 
 # The job's output, when what reads the guard's isn't a terminal: into files of the guard's own,
@@ -341,6 +340,25 @@ relay='
     last if $done;
     select(undef, undef, undef, 0.05) unless $moved;
   }
+'
+
+# The job's process group's leader: runs the job as its child and exits as it does, but once
+# asked to stop it waits, up to 30 s, for the guard's KILL, so the group isn't empty, and its
+# number free for another, between the guard's TERM and KILL.
+hold_group='
+  $SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { $stopping = 1 };
+  my $pid = fork() // die "guard: fork: $!\n";
+  if (!$pid) {
+    $SIG{TERM} = $SIG{INT} = $SIG{HUP} = "DEFAULT";
+    exec { $ARGV[0] } @ARGV;
+    print STDERR "guard: $ARGV[0]: $!\n";
+    exit 127;
+  }
+  1 while waitpid($pid, 0) != $pid && $!{EINTR};
+  my $status = $?;
+  my $until = time + 30;
+  sleep 1 while $stopping && time < $until;
+  exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 '
 
 # Finds what the job left running and logs each, with the command that ends it; signals
@@ -455,13 +473,13 @@ relayed() {
 set -m # the child gets its own process group, so ^C reaches the guard first
 if [ -z "$relay_dir" ]; then
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility "$@" < /dev/null &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null &
 elif [ -n "$one" ]; then
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility "$@" < /dev/null > "$relay_dir/out" 2>&1 &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$relay_dir/out" 2>&1 &
 else
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility "$@" < /dev/null > "$relay_dir/out" 2> "$relay_dir/err" &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$relay_dir/out" 2> "$relay_dir/err" &
 fi
 child=$!
 job_group=$child
