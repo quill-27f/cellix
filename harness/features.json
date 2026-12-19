@@ -14149,5 +14149,12 @@
     "title": "The other windows are said in a few words, the same kind on the same machine counted together: \"Also open in 2 terminals on dev-box and Desktop on studio\" (#108)",
     "test": "the_other_windows_are_said_by_kind_and_machine",
     "passes": true
+  },
+  {
+    "id": "windows-see-each-other-pty",
+    "milestone": 17,
+    "title": "Two real terminals on one workspace each say in the status bar that the other has it open, and the note goes with the window that quits (#108)",
+    "test": "pty_each_window_says_another_has_the_workspace_open",
+    "passes": true
   }
 ]
