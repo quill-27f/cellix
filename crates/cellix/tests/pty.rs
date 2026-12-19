@@ -744,6 +744,95 @@ fn copy_file_reaches_the_terminals_clipboard() {
     screen.wait_exit();
 }
 
+/// Stops a folder's server and what it runs once dropped, the test done or failed, as the person
+/// does with `cellix server stop`, and then each session still held in the test's cache, by its
+/// own socket, as stopping it in its tab does: Cellix ends no session by itself, so a test stops
+/// what its Cellix left running. Given the environment the test gave Cellix, so it reaches the
+/// same server and cache. Made after the folders it names, so it's dropped before them.
+#[cfg(unix)]
+struct StopServer {
+    folder: std::path::PathBuf,
+    env: Vec<(String, std::path::PathBuf)>,
+}
+
+#[cfg(unix)]
+impl StopServer {
+    fn new(folder: &Path, env: &[(&str, &Path)]) -> Self {
+        Self {
+            folder: folder.to_path_buf(),
+            env: env
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_path_buf()))
+                .collect(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StopServer {
+    fn drop(&mut self) {
+        let Ok(folder) = dunce::canonicalize(&self.folder) else {
+            return;
+        };
+        let mut stop = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        stop.args(["server", "stop"])
+            .arg(&folder)
+            .arg("--yes")
+            .current_dir(&folder)
+            .stdin(std::process::Stdio::null());
+        let has = |wanted: &str| self.env.iter().any(|(name, _)| name == wanted);
+        let cache = self
+            .env
+            .iter()
+            .find(|(name, _)| name == "XDG_CACHE_HOME")
+            .map_or_else(
+                || std::path::PathBuf::from(test_cache(&self.folder)),
+                |(_, cache)| cache.clone(),
+            );
+        if !has("XDG_CACHE_HOME") {
+            stop.env("XDG_CACHE_HOME", &cache);
+        }
+        if !has("HOME") {
+            stop.env("HOME", format!("{}/home", test_cache(&self.folder)));
+        }
+        for (name, value) in &self.env {
+            if value.as_os_str().is_empty() {
+                stop.env_remove(name);
+            } else {
+                stop.env(name, value);
+            }
+        }
+        let stopped = stop.output();
+        // Held by Cellix itself, as with no server, or left by a server that went.
+        let mut held = Vec::new();
+        for folder in std::fs::read_dir(cache.join("cellix/sessions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for (_, socket) in cellix::hold::left_running(&folder.path()) {
+                if let Ok(host) = cellix::hold::Held::connect(&socket) {
+                    host.kill();
+                    held.push(socket);
+                }
+            }
+        }
+        let deadline = Instant::now() + WAIT;
+        while held.iter().any(|socket| socket.exists()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Not asserted while the test is failing already: its own failure says more.
+        if !std::thread::panicking() {
+            let stopped = stopped.unwrap();
+            let none =
+                String::from_utf8_lossy(&stopped.stderr).contains("no workspace server runs");
+            assert!(stopped.status.success() || none, "{stopped:?}");
+            let left: Vec<_> = held.iter().filter(|socket| socket.exists()).collect();
+            assert!(left.is_empty(), "never stopped: {left:?}");
+        }
+    }
+}
+
 /// A test's Cellix keeps its sessions here, never in the real cache: what one leaves there, such
 /// as the workspaces it had open, would reach every other test's Cellix and the person's own.
 /// Three tests that built their command by hand took the person's, and every run left their
@@ -3228,6 +3317,8 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
         ("PATH", path.as_path()),
         ("XDG_CACHE_HOME", cache.path()),
     ];
+    // The stand-ins run on after Quit.
+    let _stop = StopServer::new(dir.path(), &env);
     let mut screen = Screen::start_with(dir.path(), &[], &env);
     screen.wait_for("other.txt");
     // The Agents list, through the palette, waited for until the palette has gone.
@@ -3366,6 +3457,8 @@ fn pty_each_agent_resumed_at_a_terminals_prompt_is_listed_as_its_hooks_say() {
         ("CELLIX_HELD", Path::new("")),
         ("TMUX", Path::new("")),
     ];
+    // The agents run on after Quit.
+    let _stop = StopServer::new(dir.path(), &env);
     let mut screen = Screen::start_with(dir.path(), &[], &env);
     screen.wait_for("other.txt");
     let palette = |screen: &mut Screen, words: &str, command: &str| {
@@ -9163,6 +9256,8 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         ],
         "confirm"
     ));
+    // Its lead and reviewer run on after it.
+    let _stop = StopServer::new(&root, &env);
     let mut screen = Screen::start_with(&root, &[], &env);
     screen.wait_for("README.md");
     // The to-do as the lead makes it from its tab, as its role says, with Cellix open on the
@@ -9429,6 +9524,8 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
     confirm(&["approve"], "approve");
     let revision = json(&["revisions"])["head"].as_str().unwrap().to_string();
 
+    // Its lead and reviewer run on after it.
+    let _stop = StopServer::new(&root, &env);
     let mut screen = Screen::start_at(
         &root,
         &[],
@@ -10243,6 +10340,8 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     }]});
     std::fs::write(config.join("cellix/settings.json"), settings.to_string()).unwrap();
     let env = [("HOME", home.path()), ("XDG_CONFIG_HOME", config.as_path())];
+    // Its server runs the ACP agent, and the side pane's shell.
+    let _stop = StopServer::new(dir.path(), &env);
     let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
     screen.wait_for("remember the milk");
     screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane, with its + after the tab
@@ -10278,6 +10377,8 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     assert!(screen.contents().contains("Edit notes.txt"));
     // The editor took the agent's write in, as it takes any agent's.
     screen.wait_for("edited by the fake agent");
+    screen.close();
+    let _ = screen.wait_end();
 }
 
 /// A stand-in for Codex that says it has started through Cellix's real hook, run as an agent
@@ -11499,20 +11600,20 @@ while True: signal.pause()
         r#"["keys","\\e[48;5u"]"#.into(),
     ]);
     steps.extend(changed("reset"));
-    headless(
-        dir.path(),
-        &steps,
-        &[
-            ("TERM_SIZE", Path::new("196x56")),
-            ("CELLIX_SCREEN_TEXT", &home.join("screen")),
-            ("CELLIX_APART", Path::new("session")),
-            ("CELLIX_SHELL_PATH", Path::new("read")),
-            ("PATH", Path::new(&path)),
-            ("HOME", home),
-            ("TMPDIR", home),
-            ("XDG_CACHE_HOME", home),
-        ],
-    );
+    let screen_text = home.join("screen");
+    let env = [
+        ("TERM_SIZE", Path::new("196x56")),
+        ("CELLIX_SCREEN_TEXT", &screen_text),
+        ("CELLIX_APART", Path::new("session")),
+        ("CELLIX_SHELL_PATH", Path::new("read")),
+        ("PATH", Path::new(&path)),
+        ("HOME", home),
+        ("TMPDIR", home),
+        ("XDG_CACHE_HOME", home),
+    ];
+    // Its shell and agent run on after it.
+    let _stop = StopServer::new(dir.path(), &env);
+    headless(dir.path(), &steps, &env);
     for kind in ["shell", "agent"] {
         let log = std::fs::read_to_string(dir.path().join(format!("{kind}.sizes"))).unwrap();
         // A second SIGWINCH can interrupt the first signal handler.

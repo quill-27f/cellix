@@ -35,35 +35,42 @@ pub fn start_headless() -> io::Result<()> {
 
 /// The route counts a client before handing over its connection. The core releases
 /// that count when the client goes. Delay loading files and sessions until a client
-/// actually needs the workspace. Once `gone` is set, the workspace's folder was deleted or
-/// moved away: it ends what's idle, and itself once nothing's kept (`App::end_idle_sessions`).
+/// actually needs the workspace. While `gone` is set, the workspace's folder was deleted or
+/// moved away: it ends nothing, and ends itself once it holds no session at all and
+/// `still_gone` says the folder is still gone (`App::sessions_running`).
 pub fn run_headless(
     incoming: Receiver<Stream<ServerMsg, ClientMsg>>,
     count: Arc<AtomicUsize>,
     running: &AtomicBool,
     route_done: &AtomicBool,
     gone: &AtomicBool,
+    still_gone: impl Fn() -> bool,
     make: impl FnOnce() -> io::Result<Core>,
 ) -> io::Result<()> {
     let mut make = Some(make);
     let mut core: Option<Core> = None;
-    let mut kept_before: Vec<String> = Vec::new();
+    // What it said still runs, once its folder went.
+    let mut said_before: Vec<String> = Vec::new();
     loop {
         if gone.load(Ordering::SeqCst) {
-            // Never made, it never saw its sessions say what they're doing: they're left to
-            // run, as a hang-up leaves them.
+            // Never made, it holds no session: what hosts keep for the folder runs on.
             let Some(server) = &mut core else {
                 return Ok(());
             };
-            let kept = server.app_mut().end_idle_sessions();
-            if kept.is_empty() {
+            // Nothing is ended. It goes only once it holds no session at all, and only if the
+            // folder is still gone then, as one put back just after a look keeps its server.
+            let running = server.app().sessions_running();
+            if running.is_empty() && still_gone() {
                 server.shutdown(true, ByeReason::Shutdown);
                 return Ok(());
             }
-            if kept != kept_before {
-                server.app_mut().note_kept(&kept);
-                kept_before = kept;
+            if !running.is_empty() && running != said_before {
+                server.app().note_kept(&running);
+                said_before = running;
             }
+        } else {
+            // Back: should it go again, it's said again.
+            said_before.clear();
         }
         if STOPPED.load(Ordering::Relaxed) || route_done.load(Ordering::SeqCst) {
             if let Some(core) = &mut core {
@@ -203,6 +210,7 @@ mod tests {
             &AtomicBool::new(false),
             &AtomicBool::new(false),
             &AtomicBool::new(false),
+            || false,
             || Ok(Core::new(crate::App::new(root.clone(), (80, 24)), None)),
         )
         .unwrap();

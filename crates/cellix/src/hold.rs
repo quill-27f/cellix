@@ -640,6 +640,10 @@ mod host {
             match *self {}
         }
 
+        pub fn leave(&self) {
+            match *self {}
+        }
+
         pub fn kill(&self) {
             match *self {}
         }

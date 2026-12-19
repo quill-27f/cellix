@@ -4748,8 +4748,8 @@
   {
     "id": "unreachable-host-ends",
     "milestone": 12,
-    "title": "A session host whose socket is gone, so nothing can attach to it again, ends its program and itself instead of running on unseen",
-    "test": "a_host_whose_socket_is_gone_ends_its_program",
+    "title": "A session host whose socket is gone keeps its program running, as Cellix never ends a program by itself; one still connected can stop it",
+    "test": "a_host_runs_on_when_its_socket_is_gone",
     "passes": true
   },
   {
@@ -13866,7 +13866,7 @@
   {
     "id": "server-ends-when-folder-gone",
     "milestone": 17,
-    "title": "A workspace server ends by itself once its folder is deleted, though a window is attached",
+    "title": "A workspace server holding no session ends by itself once its folder is deleted, though a window is attached",
     "test": "a_server_ends_when_its_folder_is_gone",
     "passes": true
   },
@@ -13964,8 +13964,29 @@
   {
     "id": "gone-folder-keeps-working-agents",
     "milestone": 17,
-    "title": "Once its folder is deleted or moved, a server ends idle agents and shells at their prompt, and keeps a working one until it goes idle, saying so",
-    "test": "a_gone_folder_ends_an_idle_agent_and_keeps_a_working_one_until_its_idle",
+    "title": "Once its folder is deleted or moved, a server ends nothing it holds, idle or at work, with no window attached; it stays while they run, saying so, and the person stops it",
+    "test": "a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions",
+    "passes": true
+  },
+  {
+    "id": "held-programs-run-on",
+    "milestone": 17,
+    "title": "Held programs run on through their folder moved away, a failed look at where they're held and a failed connection, whatever a shell is doing (marked or unmarked prompt, read, startup read after a printed mark, stopped job, exec, a script), until the person stops them",
+    "test": "held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect",
+    "passes": true
+  },
+  {
+    "id": "ended-host-goes-when-unreachable",
+    "milestone": 17,
+    "title": "A host whose program ended with nobody told goes once its socket is gone or another's; one whose program runs stays",
+    "test": "a_host_whose_program_ended_unseen_goes_once_its_socket_is_gone",
+    "passes": true
+  },
+  {
+    "id": "host-ending-keeps-a-rebound-socket",
+    "milestone": 17,
+    "title": "A host ending takes away its socket and the files beside it only while the socket at its path is the one it bound",
+    "test": "a_host_ending_leaves_a_socket_bound_again_at_its_path",
     "passes": true
   },
   {

@@ -4554,6 +4554,20 @@ The first view starts the workspace's `App`. It attaches to its own route like a
 so agent hooks, plans and `cellix open` reach that workspace. This internal connection
 doesn't count towards keeping the server alive. The server ends once all clients and
 external windows are gone, no request is underway and nothing in the folder is running.
+
+Cellix never ends a session by itself (decided 2026-12-18, after four rounds of review found
+each sign that a shell was idle wrong somewhere: a prompt's mark printed by anything, a
+`read`, a stopped job, a startup file, an `exec`). Once its folder is deleted or moved away, a
+server ends nothing it holds and exits only once it holds no session at all, the folder looked
+at again then. A host never exits while its program runs, whatever happens to its socket, and
+removes its socket and the files beside it only while that path is still the socket it bound.
+One whose program has ended, waiting to tell someone, goes once its socket is known gone (not
+found, or another's): nothing runs to be ended.
+A look at what runs never removes or moves a host's socket on an error: only one known to be
+dead, nothing listening and its program gone, is put aside to be resumed. The person ends what
+runs with `cellix server stop`. How Cellix lists and stops what a gone folder left is a later,
+separate design.
+
 When an upgrade replaces the program, Cellix asks the old server to save and step down
 before falling back to SIGTERM.
 
