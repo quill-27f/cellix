@@ -387,6 +387,51 @@ fn a_large_copy_comes_in_batches_within_the_budget() {
     );
 }
 
+/// One line longer than a batch may carry isn't sent in one past what a frame holds: it's
+/// refused, said in the window, and what's around it still comes. It went whole in one batch,
+/// which past 64 MiB a frame can't carry and the client was dropped (Codex's batch 6 review,
+/// 9).
+#[test]
+fn a_line_too_long_for_a_batch_is_refused_and_said() {
+    let mut text: String = (0..20).map(|n| format!("line {n:02}\n")).collect();
+    text.push_str(&"x".repeat(state::BATCH_TEXT_MOST + 128 * 1024));
+    text.push('\n');
+    text.extend((21..40).map(|n| format!("line {n:02}\n")));
+    let (_dir, mut core) = core_with(&[("long.txt", &text)]);
+    let mut client = StateClient::attach(&mut core, (160, 12));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        let shell = &c[0].state.replica.shell;
+        shell
+            .tabs
+            .iter()
+            .any(|t| t.path == "long.txt" && !t.incomplete)
+            && (c[0].state.replica.doc(shell.tabs[0].id))
+                .is_some_and(|d| d.head.bytes == text.len() as u64)
+    });
+    client.key(Key::Char('a'), true);
+    client.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 64 * 1024,
+        "a batch of {} bytes",
+        client.largest
+    );
+    assert!(client.copied.is_empty(), "nothing copied without line 21");
+    let foot = client.grid.text();
+    assert!(foot.contains("Line 21 of long.txt is too long"), "{foot}");
+    let doc = client
+        .state
+        .replica
+        .doc(client.state.window.active().unwrap())
+        .unwrap();
+    assert!(doc.line(22).is_some() || doc.line(19).is_some());
+    assert!(
+        client.state.problems.is_empty(),
+        "{:?}",
+        client.state.problems
+    );
+}
+
 /// The trace's typing and wheel cases on the state route (docs/plans/client-drawing.md §1):
 /// the 10.4 MB file of 160,000 lines in a 113 × 29 window, ten letters and ten notches, with
 /// the bytes both ways as the wire frames them, plain and deflated as on a remote link, and

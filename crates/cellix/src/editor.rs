@@ -51,6 +51,9 @@ const NARROW_PANE: u16 = 60;
 /// Heading levels the toolbar steps through before going back to plain text.
 const MAX_HEADING_CYCLE: usize = 3;
 const MINIMAP_WIDTH: u16 = 13;
+/// A column of air between code and the minimap: code cut off at the pane's minimap ran to its
+/// edge with none (#126, 02-code-other-terminal).
+const MINIMAP_AIR: u16 = 1;
 /// Lines of code a minimap fits in one row of the grid.
 const MINIMAP_LINES_PER_ROW: usize = 6;
 /// Columns of code a minimap shows, past which lines are cut off.
@@ -722,7 +725,7 @@ impl Editor {
         // A page not laid out yet is, as it would stand beside a minimap, so the answer is
         // the same before its first frame as after: one that fits that way fits without.
         if self.page.borrow().is_none() {
-            let beside = Rect::new(area.x, area.y, area.w - MINIMAP_WIDTH, area.h);
+            let beside = Rect::new(area.x, area.y, area.w - MINIMAP_WIDTH - MINIMAP_AIR, area.h);
             let _ = self.page(beside);
         }
         // A document that fits has nothing for a minimap to show.
@@ -751,7 +754,7 @@ impl Editor {
     /// Where text goes in `area` on the screen, in its cells.
     fn screen_area(&self, area: Rect) -> Rect {
         let side = if self.shows_minimap(area) {
-            MINIMAP_WIDTH
+            MINIMAP_WIDTH + MINIMAP_AIR
         } else {
             1
         };
@@ -914,10 +917,13 @@ impl Editor {
         if !self.rendered {
             return;
         }
+        // The pane again, from the text's width and the air before the track: a column short,
+        // its page was laid out a third time each frame and pushed the other window's out.
+        let before = self.view_width.get() + MINIMAP_AIR;
         let area = self.text_area(Rect::new(
-            track.x.saturating_sub(self.view_width.get()),
+            track.x.saturating_sub(before),
             track.y,
-            self.view_width.get() + track.w,
+            before + track.w,
             track.h,
         ));
         let page = self.page(area);
@@ -958,8 +964,9 @@ impl Editor {
     fn draw_minimap(&self, grid: &mut Grid, full: Rect, theme: &Theme) {
         let text = self.text_area(full);
         let screen = self.screen_area(full);
-        let track = Rect::new(screen.right(), full.y, full.w - screen.w, full.h);
-        grid.fill(track, theme.text);
+        let side = Rect::new(screen.right(), full.y, full.w - screen.w, full.h);
+        grid.fill(side, theme.text);
+        let track = Rect::new(side.x + MINIMAP_AIR, full.y, side.w - MINIMAP_AIR, full.h);
         let total = if self.rendered {
             self.page(text).len()
         } else {

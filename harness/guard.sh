@@ -207,8 +207,23 @@ admit() {
     # so no name is ever split or read back through the shell (Codex's batch 3 review, 6), and
     # nothing at all when the disk can't be read.
     case $disk in ''|*[!0-9]*) pruned=skipped ;; esac
+    # Never while another guarded job runs in this worktree: its build may be reading or
+    # writing the very files that look stale (Codex's batch 7 review, 1).
+    if [ -z "${pruned:-}" ]; then
+      for held in "$state"/lock "$state"/lock.*; do
+        [ -d "$held" ] && [ "$held" != "${lock:-}" ] || continue
+        [ "$(cat "$held/top" 2>/dev/null)" = "$top" ] || continue
+        other=$(cat "$held/pid" 2>/dev/null)
+        if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then pruned=busy; fi
+      done
+    fi
     if [ -z "${pruned:-}" ] && [ "$disk" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
       pruned=0
+      # How long a session must have been left alone: an hour under 30 GB, ten minutes under
+      # 22 GB, as near the 20 GB floor a cache costs less than every job stopping (the caches
+      # regrew 27 GB in five hours across eight worktrees on 2026-12-18; 6 hours never caught up).
+      age=60
+      [ "$disk" -ge "${CELLIX_GUARD_PRUNE_ALL_GB:-22}" ] || age=10
       # Cargo's own profiles only (a target triple or air's folder may sit between), no link
       # anywhere on the way, and the root must resolve inside this worktree's target
       # (Codex's batch 4 review, 4). Each removal that succeeds prints one x, so a name
@@ -225,11 +240,16 @@ admit() {
         # Cargo leaves .cargo-lock in every profile folder it builds into; a folder that only
         # looks like one isn't pruned.
         [ -e "$(dirname "$root")/.cargo-lock" ] || continue
-        n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +360 \
+        n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +"$age" \
           -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
         pruned=$((pruned + n))
+        # The same profile's artifacts no build has written for a day: each rebuild leaves the
+        # last one's hashed files in deps and build, and they held 44 GB in one worktree.
+        n=$(find -P "$(dirname "$root")/deps" "$(dirname "$root")/build" -mindepth 1 -maxdepth 1 \
+          -mtime +1 -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
+        pruned=$((pruned + n))
       done
-      printf '%s\t%s\t%s\tpruned %s stale incremental sessions at %s GB free\n' "$(date '+%F %T')" \
+      printf '%s\t%s\t%s\tpruned %s stale incremental sessions and artifacts at %s GB free\n' "$(date '+%F %T')" \
         "${label:-$1}" "$(pwd -P | sed 's|.*/||')" "$pruned" "${disk:-?}" >> "$log"
       disk=$(disk_gb)
     fi

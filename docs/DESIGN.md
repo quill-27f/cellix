@@ -577,7 +577,8 @@ as "l06" at the left, and "cc" and "1.1" at the right (0.12.0's release review).
 a table's cell has its dots up under its words' tails, inside the cell, where at the row's foot
 they lay on the cell's line.
 The middle is that of the columns the page has: the pane's, less its minimap's when one is
-showing, so a long page isn't pushed against its minimap. A page is laid out before that's
+showing, and a column of air before the map, so a long page or a line of code isn't pushed
+against it (#126). A page is laid out before that's
 decided, so its first frame is where it stays. A pane no wider than the page sets it as
 before, from its own margin, with blocks running into the right margin. A sheet of data (CSV, TSV) keeps the whole pane,
 since it's read across. `reading_width: false`, or Reading width under Settings, Editor, lets
@@ -2100,13 +2101,14 @@ on the card. Text is
 the text; the third is 0.55 of the way, #8d8e91, since herdr's dim (0.38, #696a6d) is 3.3 to 1
 on the sheet and what's read here stays at 4.5 to 1. Dim is kept for what can't be done and
 what git ignores. A selection is graphite's #394454. The blue is #76a8ff, the ring round a
-focused box #96b2d7. Meaning is herdr's: the spinner in the blue while an agent works, #f0705f
-when one needs you (herdr's blocked), green #4cc48c when one is done and for what's added,
+focused box #96b2d7. Meaning is herdr's, but for one colour: the spinner in the blue while an
+agent works, approval's amber #e3a93e when one needs you (herdr's blocked #f0705f until #131,
+when red came to mean a failure and nothing else), green #4cc48c when one is done and for what's added,
 graphite's yellow #d8be87 for what changed and its red #dc8c95 for what's removed or failed. A
 warning in the problems list is the yellow, beside an error in the red: in #f0705f it read as
 worse than the error (the light theme keeps its peach and red). A page's Important and Warning
 callouts are graphite's magenta #b5a2ce and the yellow. Only the words at the foot that say an
-agent needs you take #f0705f; the file's details at the bar's other end stay its quiet colour
+agent needs you take the amber; the file's details at the bar's other end stay its quiet colour
 (they took it too, which in a red read as errors). Matches Find isn't on are a wash of the
 yellow, 28% over the sheet, 1.9 to 1 (at 18% they were 1.48 and hard to find), and the one it's
 on is the blue at 35% with a ring of #96b2d7 round it where there are pixels
@@ -2240,7 +2242,9 @@ moving a column along where it would stand on one (`measures::clear_of_lines`): 
 and a tab's menu had their left line on the file's sheet's; the Find bar over the side pane
 stands a row under the tab line, as it does over a file, ends where the pane's lists' words do,
 two columns in, with its box from its edge where it has no chevron, and a sliver of what's
-under it either side is cleared. A band behind a pointed or picked row stands 8 px in from the sheet's line on both
+under it either side is cleared. While the match it's on in a terminal would be under it, the terminal is drawn lower, by
+the rows down to the bar's foot and a row of air, as VS Code's editor makes room over its first line; the
+program keeps its size (#126). A band behind a pointed or picked row stands 8 px in from the sheet's line on both
 sides (`measures::band`), counting the half of the frame's column the side pane's sheet starts
 in and the line's own two pixels (`measures::line_pixels`; counted as one, Problems' band
 stood 7 px from it), in the sidebar's lists too (Source Control's, the Timeline's and Agent
@@ -3885,6 +3889,17 @@ it as a request for leave, which it raises as needing the person. Claude Code's
 AskUserQuestion is the question its hook can tell apart; Codex's and Gemini's hooks ask through
 permission or notification events that don't say, so theirs show as approval.
 
+Every other sign that something needs the person follows the pill's amber (#131): the bell,
+Needs you's filter and count, the Agents' "needs you" chip, a workspace's chip at the foot, "An
+agent needs you" and the tabs' dots. The `attention` token is the `approval` amber in both
+themes (light a shade deeper, #8E5F00, so its words read 4.5 to 1 on the bar), and red means a failure and nothing else, so what failed in Compass (a catch-up that
+didn't finish, a run that failed, a record it couldn't read) moved from `attention` to `error`.
+News, a finished turn or run that waits without needing the person, wears the accent
+(`Theme::news`): its old yellow, the colour of what changed, was too near the amber to tell
+apart in the light theme. Compass's ▲ for a change of plan is in the quiet words' colour for the
+same reason. A result that didn't beat its bar or didn't hold stays amber: it's a
+finding to look at, not a failure.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
@@ -4335,7 +4350,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
 
 - **Its top**: a tab row, Workspaces (with how many), All projects (with what needs the person,
   in the attention colour) and Notifications (with how many wait: the attention colour while
-  anything needs the person, else the finished turns' yellow), and at the right "Back to
+  anything needs the person, else the news colour, the accent), and at the right "Back to
   <workspace> Esc", which Escape is too. No left pane: each tab is its list. The tabs switch by
   a press, Tab and the arrows across; the arrows down and the page keys scroll.
 - **The bar under it**: the workspace it was opened from is outlined and the others dimmed. The
@@ -5516,7 +5531,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - A state window's batches carry at most `BATCH_TEXT_MOST` (8 MiB) of lines; what a watch asks
   for past that goes in the batches after, as the client applies them, and a new watch keeps
   only what's still owed inside its lines. A copy asks for its selection's lines and lets go
-  of them once copied or given up.
+  of them once copied or given up. A single line longer than a batch carries isn't sent: the
+  window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
+  waited for it; typing there again asks again and is refused again.
+- A state window's input that waits for lines waits for them in one pane's document: if that
+  document closes or leaves the pane first, what waited is dropped and said, never put into
+  the document in front after it. The wait is for both ends of the selection, which are
+  watched and kept inside the document. A document whose head hasn't come isn't edited or
+  selected as an empty one; Select All is of the revision it was made at, and once the
+  document moves on the selection is what it highlights.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —
