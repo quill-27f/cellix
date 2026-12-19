@@ -11,7 +11,9 @@ hours, twenty-five at once, each looking at git in a folder that wasn't there.
 
 Each is said with its pid, when it started, the folder it ran in, what it ran, the test that
 started it where that can be read, and the command that ends it, for a person or agent to run
-deliberately. Nothing is signalled here: three rounds of Codex's reviews (of b0e8a9c5, 608d6aa6
+deliberately: only for what the last look read the same twice, as a number that changed while
+read is another process's, and one that couldn't be read may be anyone's; those are said, to be
+looked at before they're ended. Nothing is signalled here: three rounds of Codex's reviews (of b0e8a9c5, 608d6aa6
 and c4ee578d) found ways to signal a process that wasn't the job's, as a process can be told
 apart from one given its number only up to the moment before a signal, never through it. A leak
 is a test's bug, fixed where it starts.
@@ -24,7 +26,7 @@ Whose a process is decides only whether it fails the job:
   job's first, as recorded), or its folder or one of its arguments is in FOLDER, the run's own
   (harness/x's), by whole path components, as a host started apart names its socket there. Or
   it's under one of those, through a parent read the same before and after it and started
-  before it.
+  before it. Proven once, it stays so while the same process runs, though its parent ends.
 - `unsure`, which may be the job's and can't be told: in the job's group with that number now
   another's, or joined after the job ended; a read that failed, or a process that changed while
   it was read; one in the job's group or under the job's whose program couldn't be read. What a
@@ -38,10 +40,12 @@ processes' environments to themselves, even a child's, so a mark set in the job'
 can't be read back.
 
 Prints a line for each: `left`, `unsure` or `unowned`, its pid, when it started, its folder, the
-command that ends it (and what runs under it) and what it ran. Exits 3 if processes couldn't be
-listed: what's running is unknown, not nothing.
+command that ends it (and what runs under it), or `-`, and what it ran. Exits 3 if processes
+couldn't be listed: what's running is unknown, not nothing; and 1, past G and two minutes, if a
+look never ends.
 """
 import argparse
+import faulthandler
 import json
 import os
 import stat
@@ -259,13 +263,16 @@ class Job(NamedTuple):
 
 
 class Verdict(NamedTuple):
+    proven: set      # pids proven the job's, built here or not
     tops: dict       # pid -> its tree, itself first: built here, proven the job's
     unsure: dict     # pid -> why it may be the job's but can't be told
     unowned: list    # pids built here, started during the job, that nothing ties to it
 
 
-def judge(snap, job):
-    """Which of what's running is proven the job's, from one snapshot."""
+def judge(snap, job, known=frozenset()):
+    """Which of what's running is proven the job's, from one snapshot and what an earlier look
+    proved, `known`, as (pid, start): a process proven once stays so while it runs, though
+    what proved it, as its parent, has ended since (claude-review of 99f7baec, 3)."""
     procs, details = snap.procs, snap.details
 
     def candidate(pid):
@@ -285,6 +292,9 @@ def judge(snap, job):
     proven, unsure = set(), {}
     for pid in during:
         p = procs[pid]
+        if (pid, p.start) in known:
+            proven.add(pid)
+            continue
         if group is not None and p.pgid == group:
             if not why_not and started(p) <= job.end:
                 proven.add(pid)
@@ -339,7 +349,7 @@ def judge(snap, job):
             tops[pid] = tree
     unowned = sorted(pid for pid in during
                      if candidate(pid) and pid not in proven and pid not in unsure)
-    return Verdict(tops, unsure, unowned)
+    return Verdict(proven, tops, unsure, unowned)
 
 
 MOST = 512
@@ -441,9 +451,11 @@ def sweep(system, job, grace):
     until it has ended or for `grace` seconds, and never signalled."""
     until = time.time() + grace
     doubts, seen = {}, {}  # (pid, start) -> why; pid -> what a look read of it
+    known = set()  # (pid, start) a look proved the job's
     while True:
         snap = snapshot(system, job.me, job.start)
-        verdict = judge(snap, job)
+        verdict = judge(snap, job, frozenset(known))
+        known.update((pid, snap.procs[pid].start) for pid in verdict.proven)
         seen.update(snap.details)
         for pid, why in verdict.unsure.items():
             was = snap.procs.get(pid) or snap.changed.get(pid)
@@ -469,6 +481,14 @@ def sweep(system, job, grace):
         p = snap.procs.get(pid) or snap.changed.get(pid)
         return when(p.start if p else None)
 
+    def ending(pids):
+        # A command only for what the last look read the same twice: a number that changed
+        # while read is another's, and one that couldn't be read may be anyone's (claude-review
+        # of 99f7baec, 2). The rest are said, to be looked at before they're ended.
+        if all(p in snap.procs and p not in snap.changed for p in pids):
+            return "kill " + " ".join(str(p) for p in pids)
+        return None
+
     lines, listed = [], set()
     for top, tree in tops.items():
         cwd, said = said_of(top)
@@ -480,19 +500,18 @@ def sweep(system, job, grace):
             said += f" ({running})"
         if len(tree) > 1:
             said += " (running: " + "; ".join(said_of(p)[1] for p in tree[1:]) + ")"
-        lines.append(("left", top, started_of(top), cwd, said,
-                      "kill " + " ".join(str(p) for p in tree)))
+        lines.append(("left", top, started_of(top), cwd, said, ending(tree)))
         listed.update(tree)
     for pid, why in sorted(unsure.items()):
         if pid not in listed:
             listed.add(pid)
             cwd, said = said_of(pid)
-            lines.append(("unsure", pid, started_of(pid), cwd, f"{said} ({why})", f"kill {pid}"))
+            lines.append(("unsure", pid, started_of(pid), cwd, f"{said} ({why})", ending([pid])))
     for pid in verdict.unowned:
         if pid not in listed:
             listed.add(pid)
             cwd, said = said_of(pid)
-            lines.append(("unowned", pid, started_of(pid), cwd, said, f"kill {pid}"))
+            lines.append(("unowned", pid, started_of(pid), cwd, said, ending([pid])))
     return lines
 
 
@@ -521,11 +540,15 @@ def main():
     if args.leader_start:
         sec, _, usec = args.leader_start.partition(".")
         leader = (int(sec), int(usec or 0))
+    # A look that never ends would hold the guard and its slot: a read stuck on a mount, say.
+    # Past this it exits 1, which the guard takes as a look that couldn't be made.
+    faulthandler.dump_traceback_later(args.grace + 120, exit=True)
     me = os.getuid()
     job = Job(args.top, leader[0] + leader[1] / 1e6 if leader else args.start, args.end,
               int(args.group) if args.group else None, leader, private_folder(args.own, me), me)
     for what, pid, started_at, cwd, said, command in sweep(MacOS(), job, args.grace):
-        print(f"{what}\t{pid}\t{started_at}\t{one_line(cwd)}\t{command}\t{one_line(said)}")
+        print(f"{what}\t{pid}\t{started_at}\t{one_line(cwd)}\t{command or '-'}\t"
+              f"{one_line(said)}")
 
 
 if __name__ == "__main__":

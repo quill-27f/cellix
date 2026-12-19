@@ -378,6 +378,43 @@ class Reap(unittest.TestCase):
             other.kill()
             other.wait()
 
+    def test_a_leftover_holding_the_guards_output_doesnt_hold_its_caller(self):
+        # A leftover started with the job's own output kept the pipe a caller read the guard
+        # through, as verify's tee does, open until it ended: verify waited on it forever once
+        # nothing ended it (claude-review of 99f7baec, 1). The guard's output closes with it.
+        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
+               "CELLIX_GUARD_SLOTS": "1"}
+        env.pop("CI", None)
+        env.pop("CELLIX_GUARD_OWN", None)
+        job = f"echo before; {self.program} 120 & echo $! >> {self.pids}; exit 0"
+        guard = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
+                                 cwd=self.repo, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, env=env)
+        try:
+            code = guard.wait(timeout=150)
+            out, err = guard.communicate(timeout=10)
+        finally:
+            if guard.poll() is None:
+                guard.kill()
+        self.assertEqual(code, 70, err)
+        self.assertIn("before", out)
+        [pid] = self.started()
+        self.assertTrue(alive(pid), "a leftover was signalled")
+
+    def test_a_peer_job_in_the_worktree_doesnt_stop_the_look(self):
+        # Another job holding a slot in this worktree: what this job left is still looked for,
+        # by its own group and folder, and fails it (claude-review of 99f7baec, 5).
+        peer = os.path.join(self.repo, ".git", "cellix-guard", "lock.2")
+        os.makedirs(peer)
+        with open(os.path.join(peer, "pid"), "w") as f:
+            f.write(f"{os.getpid()}\n")
+        with open(os.path.join(peer, "top"), "w") as f:
+            f.write(f"{self.repo}\n")
+        ran = self.guard(f"{self.program} 120")
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        [pid] = self.started()
+        self.assertIn(f"left running: pid {pid}", self.logged())
+
     def test_what_ran_before_the_job_is_left_alone(self):
         before = subprocess.Popen([self.program, "120"])
         try:
@@ -515,13 +552,15 @@ class Report(unittest.TestCase):
         lines = self.sweep(Table(self.reap, {20: proc(pgid=77, start=(250, 0), cwd=OWN)}))
         self.assertEqual(list(lines), [("unowned", 20)])
 
-    def test_a_number_taken_while_it_was_read_is_unsure(self):
+    def test_a_number_taken_while_it_was_read_is_unsure_with_no_command(self):
         table = Table(self.reap, {20: proc()})
         table.on[("exe", 20, 1)] = lambda t: t.procs.update(
             {20: proc(pgid=77, start=(300, 0), exe="/usr/bin/other")})
         # One look: a later one would find the job's gone, and nothing to say.
         lines = self.sweep(table, grace=0)
         self.assertIn("changed while it was read", self.said(lines[("unsure", 20)]))
+        # Its number is another's: a kill would reach that one (claude-review of 99f7baec, 2).
+        self.assertIsNone(lines[("unsure", 20)][5])
 
     def test_the_child_of_a_parent_replaced_meanwhile_isnt_the_jobs(self):
         table = Table(self.reap, {20: proc()})
@@ -580,12 +619,25 @@ class Report(unittest.TestCase):
             self.assertEqual(self.reap.private_folder("own", me), [])
             self.assertEqual(self.reap.private_folder(private, me + 1), [])
 
-    def test_one_that_cant_be_read_is_unsure(self):
+    def test_one_that_cant_be_read_is_unsure_with_no_command(self):
         table = Table(self.reap, {20: proc(), 21: proc()})
         table.failing.add(21)
         lines = self.sweep(table)
-        self.assertIn(("left", 20), lines)
+        self.assertEqual(lines[("left", 20)][5], "kill 20")
         self.assertIn("couldn't be read", self.said(lines[("unsure", 21)]))
+        self.assertIsNone(lines[("unsure", 21)][5])
+
+    def test_one_the_job_s_through_its_parent_stays_so_once_the_parent_ends(self):
+        # Proven only through its parent, in a group of its own: the parent ending during grace
+        # doesn't make it nobody's (claude-review of 99f7baec, 3).
+        table = Table(self.reap, {20: proc(), 21: proc(ppid=20, pgid=77, start=(151, 0))})
+
+        def parent_ends(t):
+            del t.procs[20]
+            t.procs[21]["ppid"] = 1
+        table.on[("info", 20, 3)] = parent_ends
+        lines = self.sweep(table)
+        self.assertEqual(list(lines), [("left", 21)])
 
     def test_one_in_the_group_whose_program_wasnt_read_is_unsure(self):
         # Codex's c4ee578d review, 4: read the same twice, its program not at all, and gone

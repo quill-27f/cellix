@@ -23,8 +23,9 @@ means it was never admitted, 137 that it was killed for memory or GPU use, and 1
 timed out; a job that timed out leaves what each of its processes was doing, and a sample of
 each test binary, in `.git/cellix-guard/timeouts`, named in its line of `guard.log`. Exit 70
 means the job passed but left a program built here running: `guard.log` lists each with the test
-that started it, where that's known, and the command that ends it. The guard never signals one:
-fix the test where it leaks, then run that command yourself. Treat
+that started it, where that's known, and the command that ends it, or, where its number may be
+another's now, says to check it first. The guard never signals one: fix the test where it leaks,
+then run that command yourself. Treat
 137 as a bug to find. Do not raise budgets to get past it.
 
 **Nothing GPU runs by default.** Cellix has no GPU code. Windows opened for real-terminal
