@@ -10,6 +10,7 @@
 mod chrome;
 mod pane;
 mod prediction;
+mod program;
 
 use std::collections::HashMap;
 
@@ -20,6 +21,7 @@ use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 pub use chrome::Chrome;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
+pub use program::{ProgramPart, Said};
 
 use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
@@ -90,6 +92,9 @@ pub struct Window {
     serial: u64,
     pub chrome: Chrome,
     pub panes: Vec<Pane>,
+    /// The side pane's programs this window shows (1.23), each in the area the layout gives
+    /// it: the parts draw and take input there, and say through `program_out` what goes.
+    pub programs: Vec<ProgramPart>,
     /// The pane with the keyboard.
     pub focus: usize,
     pub prediction: Prediction,
@@ -164,6 +169,7 @@ impl Window {
             serial: 0,
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
+            programs: Vec::new(),
             focus: 0,
             prediction: Prediction::default(),
             watched: HashMap::new(),
@@ -917,6 +923,22 @@ impl Window {
                 insert,
             },
         )]
+    }
+
+    /// What a program's part said, as messages: its actions go to the program as `Act`s
+    /// (never predicted, so at no revision), its watches as they are, and its copies to the
+    /// clipboard.
+    pub fn program_out(&mut self, id: ObjectId, said: Vec<Said>) -> Vec<Out> {
+        (said.into_iter())
+            .map(|said| match said {
+                Said::Act(action) => {
+                    self.serial += 1;
+                    self.send(id, 0, action)
+                }
+                Said::Watch(watch) => Out::Send(ClientMsg::Watch(watch)),
+                Said::Clipboard(text) => Out::Clipboard(text),
+            })
+            .collect()
     }
 
     /// Acts on the focused pane's document.

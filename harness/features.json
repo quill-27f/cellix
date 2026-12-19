@@ -14597,5 +14597,26 @@
     "title": "A state window from before 1.23 is told of no programs",
     "test": "a_window_from_before_programs_is_not_told_of_them",
     "passes": true
+  },
+  {
+    "id": "state-program-part-draws",
+    "milestone": 17,
+    "title": "A state window's program part draws a program's screen from the lines held of it by number into the area it's given, with its cursor while it has the keyboard",
+    "test": "a_program_part_draws_its_screen_and_cursor_in_its_area",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-input",
+    "milestone": 17,
+    "title": "A state window's program part scrolls its own view back through a program's history, asking for those lines, and sends keys, and the mouse where the program takes it, to the program",
+    "test": "a_program_part_scrolls_its_history_and_sends_keys_and_mouse_to_the_program",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-select",
+    "milestone": 17,
+    "title": "A state window's program part selects a program's text by line number and copies it, and tells the program its size once each time its area changes",
+    "test": "a_program_part_selects_and_copies_and_sizes_its_program",
+    "passes": true
   }
 ]

@@ -1,0 +1,310 @@
+//! A program's part of a state window (1.23): one program of the side pane drawn into the
+//! area it's given, from the lines the replica holds of it, with this window's own viewport
+//! and selection. What it's typed and pressed goes to the program as actions, encoded on the
+//! server against the program's live modes; nothing it sends is predicted. The window places
+//! it (the side pane is claude-surfaces') and turns what it says into messages.
+
+use cellix_render::{Grid, Rect, Style};
+use cellix_wire::state::program::Shape;
+use cellix_wire::state::{Action, Lines, ObjectId, ProgramTab, Watch};
+use cellix_wire::{Input, Key, Mods, MouseKind};
+
+use crate::look::Look;
+use crate::state::replica::{Prog, Replica};
+use crate::terminal;
+
+/// Lines a wheel notch scrolls back, as the frame route's pane does.
+const WHEEL_LINES: u32 = 3;
+
+/// What the part asks of the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    /// An action on the program.
+    Act(Action),
+    /// A watch of what it shows now.
+    Watch(Watch),
+    /// Text for the person's clipboard.
+    Clipboard(String),
+}
+
+/// Whether a program's tab is an agent's, drawn as the frame route draws one
+/// (`Session::drawn_as_agent`): an agent run in the pane, or one in front in a shell.
+fn drawn_as_agent(tab: &ProgramTab) -> bool {
+    (!tab.exited && !tab.shell && !tab.browser) || tab.agent.is_some()
+}
+
+/// A place in the program's text: a column and a line by its number.
+type Place = (u16, u32);
+
+#[derive(Debug, Default)]
+pub struct ProgramPart {
+    pub id: ObjectId,
+    /// Lines scrolled back from its screen: 0 shows the screen.
+    pub back: u32,
+    /// Where a selection started and where it ends now, in the order made.
+    selection: Option<(Place, Place)>,
+    selecting: bool,
+    /// The size last asked of the server, and the lines last watched.
+    sized: Option<(u16, u16)>,
+    watched: Option<(u32, Lines)>,
+}
+
+impl ProgramPart {
+    pub fn new(id: ObjectId) -> Self {
+        Self {
+            id,
+            ..Self::default()
+        }
+    }
+
+    /// The line at the area's top.
+    fn top(&self, prog: &Prog) -> u32 {
+        let screen = prog.screen();
+        screen
+            .start
+            .saturating_sub(self.back)
+            .max(prog.numbered().start)
+    }
+
+    /// Where `(x, y)` of `area` is in the program's text.
+    fn place(&self, prog: &Prog, area: Rect, x: f32, y: f32) -> Place {
+        let column = (x.max(0.0) as u16).saturating_sub(area.x);
+        let row = (y.max(0.0) as u16).saturating_sub(area.y);
+        let column = column.min(prog.head.columns.saturating_sub(1));
+        let row = row.min(area.h.saturating_sub(1));
+        (column, self.top(prog) + u32::from(row))
+    }
+
+    fn ordered(&self) -> Option<(Place, Place)> {
+        let (a, b) = self.selection?;
+        let key = |p: Place| (p.1, p.0);
+        Some(if key(a) <= key(b) { (a, b) } else { (b, a) }).filter(|(a, b)| a != b)
+    }
+
+    /// Draws the program into `area`: its lines from the top of the viewport, the cursor
+    /// where it is on the screen while `focused` and showing the screen, the selection marked.
+    /// Lines not held yet are drawn blank. It stands on the side pane's ground, as on the
+    /// frame route, and an agent's chat is drawn as one there.
+    pub fn draw(&self, look: Look, replica: &Replica, area: Rect, focused: bool, grid: &mut Grid) {
+        let theme = look.theme;
+        let ground = theme.sidebar.bg;
+        grid.fill(
+            area,
+            Style {
+                bg: ground,
+                ..terminal::pane_of(theme)
+            },
+        );
+        let Some(prog) = replica.program(self.id) else {
+            return;
+        };
+        let agent = (replica.shell.programs.iter())
+            .find(|t| t.id == self.id)
+            .is_some_and(drawn_as_agent);
+        let look = terminal::Look {
+            theme,
+            ground,
+            agent,
+        };
+        let top = self.top(prog);
+        let rows: Vec<_> = (0..u32::from(area.h))
+            .map(|y| prog.line(top + y).cloned().unwrap_or_default())
+            .collect();
+        let selection = self.ordered();
+        let mark = |x: u16, y: u16| {
+            let (from, to) = selection?;
+            let at = (top + u32::from(y), x);
+            (at >= (from.1, from.0) && at <= (to.1, to.0)).then_some(theme.selection)
+        };
+        let screen_top = prog.screen().start;
+        let cursor = (prog.head.cursor)
+            .filter(|_| focused && self.back == 0 && top == screen_top)
+            .map(|c| terminal::Cursor {
+                at: (c.column, c.row),
+                shape: match c.shape {
+                    Shape::Bar => cellix_render::CursorShape::Bar,
+                    Shape::Underline => cellix_render::CursorShape::Underline,
+                    _ => cellix_render::CursorShape::Block,
+                },
+                blinks: c.blinks,
+            });
+        terminal::draw_rows(grid, area, prog.head.columns, &rows, &look, mark, cursor);
+    }
+
+    /// What the window watches of the program to show `area`: its viewport, and the screen,
+    /// which the server always sends. None while that's what it watches already.
+    pub fn watch(&mut self, replica: &mut Replica, area: Rect) -> Option<Watch> {
+        let (epoch, lines) = match replica.program(self.id) {
+            Some(prog) => {
+                let top = self.top(prog);
+                (prog.head.epoch, Lines::new(top, top + u32::from(area.h)))
+            }
+            None if self.watched.is_some() => return None,
+            None => (0, Lines::new(0, 0)),
+        };
+        if self.watched == Some((epoch, lines)) {
+            return None;
+        }
+        self.watched = Some((epoch, lines));
+        Some(replica.watch_program(self.id, vec![lines]))
+    }
+
+    /// The size the program is to be given to fill `area`, once each time it changes.
+    pub fn resize(&mut self, area: Rect) -> Option<Action> {
+        let size = (area.w, area.h);
+        if size.0 == 0 || size.1 == 0 || self.sized == Some(size) {
+            return None;
+        }
+        self.sized = Some(size);
+        Some(Action::Resize {
+            columns: size.0,
+            rows: size.1,
+        })
+    }
+
+    /// Takes the person's input over `area`.
+    pub fn input(&mut self, replica: &mut Replica, input: &Input, area: Rect) -> Vec<Said> {
+        let mut said = Vec::new();
+        let Some(prog) = replica.program(self.id) else {
+            return said;
+        };
+        let (mouse, alternate) = (prog.head.mouse, prog.head.alternate);
+        match input {
+            Input::Key { key, mods, .. } => {
+                if let Some(text) = self.copy_key(replica, *key, *mods) {
+                    said.push(Said::Clipboard(text));
+                    return said;
+                }
+                self.at_screen();
+                said.push(Said::Act(Action::Key {
+                    key: *key,
+                    mods: *mods,
+                }));
+            }
+            Input::Text(text) => {
+                self.at_screen();
+                for c in text.chars() {
+                    let key = match c {
+                        '\n' | '\r' => Key::Enter,
+                        '\t' => Key::Tab,
+                        c if c.is_control() => continue,
+                        c => Key::Char(c),
+                    };
+                    said.push(Said::Act(Action::Key {
+                        key,
+                        mods: Mods::default(),
+                    }));
+                }
+            }
+            Input::Mouse {
+                kind,
+                steps,
+                x,
+                y,
+                mods,
+            } => {
+                let wheel = matches!(kind, MouseKind::ScrollUp | MouseKind::ScrollDown);
+                let to_program = if wheel {
+                    mouse || alternate
+                } else {
+                    mouse && !mods.shift && !self.selecting
+                };
+                if to_program {
+                    let column = (x.max(0.0) as u16).saturating_sub(area.x);
+                    let row = (y.max(0.0) as u16).saturating_sub(area.y);
+                    let fine = (x - f32::from(area.x), y - f32::from(area.y));
+                    for _ in 0..(*steps).max(1) {
+                        said.push(Said::Act(Action::Mouse {
+                            kind: *kind,
+                            column,
+                            row,
+                            fine,
+                            mods: *mods,
+                        }));
+                    }
+                    if !wheel {
+                        return said;
+                    }
+                } else if wheel {
+                    let lines = WHEEL_LINES * u32::from((*steps).max(1));
+                    let most = prog.screen().start - prog.numbered().start;
+                    self.back = match kind {
+                        MouseKind::ScrollUp => (self.back + lines).min(most),
+                        _ => self.back.saturating_sub(lines),
+                    };
+                } else {
+                    let at = self.place(prog, area, *x, *y);
+                    match kind {
+                        MouseKind::Left => {
+                            self.selecting = true;
+                            self.selection = Some((at, at));
+                        }
+                        MouseKind::Drag if self.selecting => {
+                            if let Some((_, end)) = &mut self.selection {
+                                *end = at;
+                            }
+                        }
+                        MouseKind::Up if self.selecting => {
+                            self.selecting = false;
+                            if let Some((_, end)) = &mut self.selection {
+                                *end = at;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        said.extend(self.watch(replica, area).map(Said::Watch));
+        said
+    }
+
+    /// Back at the screen, nothing selected: as a key to the program leaves a terminal.
+    fn at_screen(&mut self) {
+        self.back = 0;
+        self.selection = None;
+        self.selecting = false;
+    }
+
+    /// The selected text, for Ctrl+Shift+C or Cmd+C with something selected.
+    fn copy_key(&self, replica: &Replica, key: Key, mods: Mods) -> Option<String> {
+        let copy = key == Key::Char('c') || key == Key::Char('C');
+        if !copy || !(mods.cmd || (mods.ctrl && mods.shift)) {
+            return None;
+        }
+        self.selected(replica)
+    }
+
+    /// The text selected, as far as it's held: one line to a line, each without what its
+    /// last cell leaves blank.
+    pub fn selected(&self, replica: &Replica) -> Option<String> {
+        let prog = replica.program(self.id)?;
+        let (from, to) = self.ordered()?;
+        let mut lines = Vec::new();
+        for at in from.1..=to.1 {
+            let text: Vec<char> = prog
+                .line(at)
+                .map(|r| r.text())
+                .unwrap_or_default()
+                .chars()
+                .collect();
+            let start = if at == from.1 { usize::from(from.0) } else { 0 };
+            let end = if at == to.1 {
+                usize::from(to.0) + 1
+            } else {
+                text.len()
+            };
+            let end = end.min(text.len());
+            let line: String = text
+                .get(start.min(end)..end)
+                .unwrap_or_default()
+                .iter()
+                .collect();
+            lines.push(line.trim_end().to_string());
+        }
+        Some(lines.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests;

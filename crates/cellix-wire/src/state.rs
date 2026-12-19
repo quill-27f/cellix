@@ -150,7 +150,7 @@ pub enum Mark {
 
 /// A program's tab in the side pane (1.23): the facts its tab is drawn from, so the window
 /// picks its mark and words by the same rules the pane does.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramTab {
     pub id: ObjectId,
     /// What its tab says, told apart from any that would read alike.

@@ -5493,6 +5493,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   server compares; a new epoch drops all of it. A program no window watches is not numbered
   and sends nothing. The kinds for Find, pictures, OSC 52 copies and input (`Key`, `Paste`,
   `Mouse`, `Resize`, `Focus`, `Find`) are in 1.23's wire and come in the commits after. A
+  window draws a program through its program part (`state::window::program`), in the area
+  its layout gives it, on the side pane's ground, through the frame route's painter; its
+  view back through history and its selection are its own, and what it's typed goes to the
+  program as actions, never predicted. A
   peer older than 1.23 is told of no programs.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
