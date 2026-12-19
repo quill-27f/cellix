@@ -4044,7 +4044,10 @@ printf '\033]777;cellix;1;state;%s\033\\' "$1"
             command,
         }));
         let ctx = Context::default();
-        let end = std::time::Instant::now() + Duration::from_secs(8);
+        // Waited for as Desktop waits for a workspace: until it's live or says it couldn't
+        // connect, up to Desktop's own minute. Beside a busy verify it took past the 8 s it
+        // once had.
+        let end = std::time::Instant::now() + Duration::from_secs(60);
         let mut logged_in = false;
         while !(term.live() && term.client_state().is_some()) {
             term.tick(&ctx);
@@ -4052,7 +4055,12 @@ printf '\033]777;cellix;1;state;%s\033\\' "$1"
                 term.input(b"test\r".to_vec());
                 logged_in = true;
             }
-            assert!(std::time::Instant::now() < end, "{}", term.diagnostics());
+            let state = term.connection_state();
+            assert!(
+                state.couldnt_connect().is_none() && std::time::Instant::now() < end,
+                "{state:?} {}",
+                term.diagnostics()
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         term

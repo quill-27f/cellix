@@ -2,7 +2,7 @@
 //! takes the server's state messages into the replica, lets the window follow them, and says
 //! what goes back. The transport and the presenting of the grid are the caller's.
 
-use cellix_render::Grid;
+use cellix_render::{Grid, Measure};
 use cellix_wire::state::Resync;
 use cellix_wire::{ClientMsg, Input, ServerMsg};
 
@@ -114,7 +114,7 @@ impl Client {
                     self.problems.push(problem);
                 }
             },
-            ServerMsg::Reply(reply) => self.window.reply(&reply),
+            ServerMsg::Reply(reply) => self.window.reply(&self.replica, &reply),
             _ => {}
         }
         out
@@ -128,9 +128,9 @@ impl Client {
         }))
     }
 
-    /// Takes the person's input.
-    pub fn input(&mut self, input: &Input) -> Vec<Out> {
-        self.window.input(&mut self.replica, input)
+    /// Takes the person's input, placed with the client's `measure`.
+    pub fn input(&mut self, input: &Input, measure: &dyn Measure) -> Vec<Out> {
+        self.window.input(&mut self.replica, input, measure)
     }
 
     /// The window's new size, and the lines it now wants.
@@ -141,7 +141,8 @@ impl Client {
         self.window.resize(&mut self.replica, size)
     }
 
-    pub fn draw(&mut self, grid: &mut Grid) {
-        self.window.draw(&self.replica, grid);
+    /// Draws the window with the client's `measure`, in the window's theme.
+    pub fn draw(&mut self, grid: &mut Grid, measure: &dyn Measure) {
+        self.window.draw(&self.replica, grid, measure);
     }
 }

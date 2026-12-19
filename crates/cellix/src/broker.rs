@@ -570,8 +570,10 @@ mod desk {
 /// (`crate::apart`), so nothing that ends them reaches it. It answers on the folder's socket a
 /// moment later.
 #[cfg(unix)]
-pub fn launch(root: &Path) -> io::Result<()> {
-    crate::server::launch(root)
+pub fn launch(root: &Path) -> io::Result<impl Fn() -> Option<bool>> {
+    // What it started, so a window waits for it while it runs (`cellix_agent::route::Launched`).
+    let started = crate::server::launch_watched(root)?;
+    Ok(move || started.running())
 }
 
 /// Whether a window here attaches to a broker, or serves the folder itself as Cellix did

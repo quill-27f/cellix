@@ -575,3 +575,39 @@ fn vscode_import_and_recorded_bindings_return_to_the_requesting_window_only() {
     assert!(!server.exists());
     assert!(!dir.path().join(".cellix/settings.json").exists());
 }
+
+/// Two frame windows (#130): one splits, shows a.txt in its second pane and closes it, so
+/// the workspace asks about a.txt; the other, whose pane shows b.txt, answers Don't Save
+/// with its key. a.txt closes, and b.txt keeps its unsaved edit.
+#[test]
+fn don_t_save_in_another_window_closes_the_file_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.txt", "b.txt"] {
+        fs::write(dir.path().join(name), "one\n").unwrap();
+    }
+    let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+    let main = app.views.current;
+    let other = attach(&mut app, (100, 30));
+    app.with_view(main, |app| {
+        app.open(&dir.path().join("a.txt")).unwrap();
+    });
+    typed(&mut app, main, "x");
+    app.with_view(main, |app| {
+        app.open(&dir.path().join("b.txt")).unwrap();
+    });
+    typed(&mut app, main, "y");
+    app.with_view(main, |app| {
+        app.run(Command::SplitPane);
+        app.open(&dir.path().join("a.txt")).unwrap();
+        app.run(Command::CloseTab);
+    });
+    let asked = app.with_view(other, |app| app.state_question().map(|q| q.title));
+    assert_eq!(asked.as_deref(), Some("Save changes to a.txt?"));
+    let front = app.with_view(other, |app| app.editors[app.active()].title());
+    assert_eq!(front, "b.txt", "the answering window shows b.txt");
+    key(&mut app, other, Key::Char('n'));
+    let titles: Vec<String> = app.editors.iter().map(|e| e.title()).collect();
+    assert_eq!(titles, ["b.txt"], "a.txt closed, b.txt kept");
+    assert!(app.editors[0].buffer.is_dirty(), "b.txt's edit kept");
+    assert_eq!(app.editors[0].buffer.text().to_string(), "yone\n");
+}

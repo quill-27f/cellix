@@ -75,6 +75,7 @@ use crate::snippets::Snippet;
 use crate::source::{Hit as SourceHit, Source as SourceControl};
 
 mod agent_branch;
+pub(crate) mod answers;
 mod available;
 mod blink;
 mod brief;
@@ -345,8 +346,9 @@ const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
 /// editor, and 5 px over the bar's foot, where there's no edge.
 const BELL_CHIP: (f32, f32) = (0.23, 0.86);
 
-/// The status bar's chip on rows of this measure.
-fn status_chip(measure: &dyn Measure) -> (f32, f32) {
+/// The status bar's chip on rows of this measure, and the Explorer's branch picker's, the same
+/// control (to-do 122).
+pub(crate) fn status_chip(measure: &dyn Measure) -> (f32, f32) {
     if crate::measures::roomy(measure) {
         STATUS_CHIP
     } else {
@@ -358,6 +360,9 @@ fn status_chip(measure: &dyn Measure) -> (f32, f32) {
 const PROBLEM_MARK: u8 = 74;
 /// Columns of air a status chip keeps either side of what it holds.
 const STATUS_PAD: f32 = 0.6;
+/// Columns the branch's mark's ink starts in from its place: the chip keeps as much more air
+/// after the name, or it had 16 px before the mark and 12 after the name.
+pub(crate) const BRANCH_MARK_BEARING: f32 = 0.25;
 /// The least between the status bar's words and the details at its other end, in cells:
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
@@ -384,7 +389,7 @@ fn cut_at_word(words: &str, room: usize) -> String {
 }
 /// Keep the same scaled line as other small icons. In a short status chip
 /// leave each edge a sixteenth of that line clear, including on fitted rows.
-fn status_icon(measure: &dyn Measure) -> f32 {
+pub(crate) fn status_icon(measure: &dyn Measure) -> f32 {
     let (top, bottom) = status_chip(measure);
     cellix_render::SMALL_GLYPH.min((bottom - top) * measure.row_air() - 0.13)
 }
@@ -1694,20 +1699,21 @@ pub(crate) fn quit_room(size: (u16, u16)) -> u16 {
 /// Draws the button that quits Cellix in its `cell` of the status bar: the power mark, or
 /// the word where there are no pictures, quiet until the pointer is on it, and a line before
 /// it that sets it apart from what the bar says.
+/// Draws the button that quits, its chip filled when `hovered`, and gives the chip.
 pub(crate) fn draw_quit(
     grid: &mut Grid,
     cell: Rect,
     hovered: bool,
     (theme, measure): (&Theme, &dyn Measure),
-) {
+) -> Bounds {
     let bar = theme.status;
     let (left, top) = (f32::from(cell.x), f32::from(cell.y));
     let middle = left + f32::from(cell.w) / 2.0;
     let (from, to) = status_chip(measure);
     let icon = status_icon(measure);
+    // The bell's chip, round it.
+    let chip = Bounds::cells(middle - QUIT_SIDE, top + from, QUIT_SIDE * 2.0, to - from);
     if hovered {
-        // The bell's chip, round it.
-        let chip = Bounds::cells(middle - QUIT_SIDE, top + from, QUIT_SIDE * 2.0, to - from);
         grid.panel(chip, 22, Some(theme.row_hover), None);
     }
     // Half way between the chip of what's before it, which ends `QUIT_LEAD` short of its
@@ -1725,6 +1731,7 @@ pub(crate) fn draw_quit(
     if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
         *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
     }
+    chip
 }
 
 /// A sheet's edge where there are pictures: its corners cut round in the frame's colour, and
@@ -1833,6 +1840,9 @@ pub struct App {
     /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
     /// over every window: any of them answers it, and the first answer closes it everywhere.
     asking: Option<Confirm>,
+    /// Who asked the question in `asking`, under what id, and of which file: a state window
+    /// answers that question alone, as the window that asked it would.
+    raised: Option<answers::Raised>,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2066,6 +2076,12 @@ pub struct App {
     /// The prompts typed in to go on their own, by `cellix_agent::prompt_key`: one comment
     /// asked about from its card. The prompt hook asks, and hands that prompt nothing else.
     alone: Vec<u64>,
+    /// When each agent holding harness work was last told its pace, in milliseconds, by its
+    /// name: told at most every quarter of an hour (`Request::Pace`).
+    pace_told: HashMap<String, u64>,
+    /// How many of its rows the agents layout's list Desktop's workspace draws itself is
+    /// scrolled past (`draw_own_rail`).
+    rail_top: usize,
     /// A `Z` typed in Neovim's normal mode, waiting to see if it's `ZZ` or `ZQ`.
     neovim_z: bool,
     /// A review check waiting for an agent to be started.
@@ -2217,6 +2233,7 @@ impl App {
             panes: vec![0],
             views: view::Views::default(),
             asking: None,
+            raised: None,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2237,6 +2254,8 @@ impl App {
             checks: checks::Checks::default(),
             comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
+            pace_told: HashMap::new(),
+            rail_top: 0,
             pending_review: None,
             neovim_z: false,
             finding: None,
@@ -5537,6 +5556,8 @@ impl App {
                 paint.lift(cellix_render::units(SIDEBAR_RAISE));
             }
         }
+        // Its controls with it: Desktop lights the branch's picker over its region.
+        grid.lift_regions(from, on_it, cellix_render::units(SIDEBAR_RAISE));
     }
 
     /// A press or the pointer on the row of air under the views is on the heading under it,
@@ -9880,6 +9901,7 @@ impl App {
         let count = confirm.buttons.len();
         let picked = match key.key {
             Key::Esc => {
+                self.raised = None;
                 self.choose(Choice::Cancel);
                 return;
             }
@@ -9901,9 +9923,12 @@ impl App {
             }
             _ => None,
         };
-        match picked.and_then(|i| confirm.buttons.get(i)) {
-            Some((_, choice)) => self.choose(choice.clone()),
-            None => self.asking = Some(confirm),
+        let picked = picked.filter(|i| *i < count);
+        self.asking = Some(confirm);
+        if let Some(index) = picked
+            && let Err(why) = self.answer(index)
+        {
+            self.say(why);
         }
     }
 
@@ -17426,7 +17451,9 @@ impl App {
                 if editor.conflict {
                     return Err(io::Error::other("Resolve the change on disk first"));
                 }
-                editor.buffer.save()?;
+                // Through the editor, as Save writes it: a notebook as its JSON, never the
+                // page it's edited as.
+                editor.save()?;
             }
         }
         Ok(())
@@ -19311,6 +19338,9 @@ impl App {
                 }
                 let _ = reply.send(found.is_some());
             }
+            Request::Pace { name, reply } => {
+                let _ = reply.send(self.pace_for(&name));
+            }
             Request::TakeThreads(reply) => {
                 let mut sent = Vec::new();
                 for thread in self.threads.iter_mut().filter(|t| t.waiting()) {
@@ -20124,6 +20154,15 @@ impl App {
                     .or(named)
                     .or_else(|| self.dock.sessions.iter().position(live))
                 {
+                    // A helper has no tab to bring forward: it's looked at in peek.
+                    Some(index)
+                        if !self.dock.sessions[index].tabbed
+                            && self.dock.sessions[index].called().is_some() =>
+                    {
+                        let name = self.dock.sessions[index].called().unwrap_or_default();
+                        let name = name.to_string();
+                        self.open_peek(&name);
+                    }
                     Some(index) => {
                         self.dock.active = Some(index);
                         self.dock.open = true;
@@ -21272,6 +21311,9 @@ impl App {
             self.press_agents_header(mouse.x);
             return;
         }
+        if self.press_own_rail(mouse) {
+            return;
+        }
 
         // Inside Claude Code the wheel comes with no position. Over the side pane it scrolls
         // the pane, which only the pointer's last move can tell; elsewhere it means the file.
@@ -21720,7 +21762,7 @@ impl App {
                 self.open_editor_menu(x, y, linked);
             }
             MouseKind::Left if in_sidebar && self.click_timeline(x, y) => {}
-            MouseKind::Left if in_sidebar && self.on_explorer_header(y) => {
+            MouseKind::Left if in_sidebar && self.on_explorer_header(mouse.fine_x, y) => {
                 self.run(Command::SwitchBranch);
             }
             MouseKind::Left if in_sidebar => self.click_explorer(y, mouse.mods),
@@ -21955,10 +21997,29 @@ impl App {
         count
     }
 
-    fn on_explorer_header(&self, y: u16) -> bool {
-        self.view.sidebar_view == SidebarView::Explorer
-            && self.branch.is_some()
-            && self.sidebar_area().is_some_and(|a| y == a.y)
+    /// Whether a press at (`x`, `y`) is on the Explorer's branch picker, as it's drawn: a press
+    /// beside it, or on a heading too narrow to show it, opened Switch Branch (Codex's review
+    /// of to-do 122).
+    fn on_explorer_header(&self, x: f32, y: u16) -> bool {
+        if self.view.sidebar_view != SidebarView::Explorer {
+            return false;
+        }
+        let Some(area) = self.sidebar_area().filter(|a| y == a.y) else {
+            return false;
+        };
+        let (tree, _) = self.timeline.split(area);
+        let name = self
+            .workspace
+            .root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let header = crate::explorer::header_layout(
+            tree,
+            &name.unwrap_or_default(),
+            self.branch.as_deref(),
+            &*self.view.measure,
+        );
+        header.on_branch(x)
     }
 
     fn overlay_mouse(&mut self, mouse: MouseEvent) {
@@ -22109,9 +22170,11 @@ impl App {
         let on = spots
             .iter()
             .position(|(c, x, y)| on_large_button((*x, *y), width(c), at));
-        match on {
-            Some(index) => self.choose(confirm.buttons[index].1.clone()),
-            None => self.asking = Some(confirm),
+        self.asking = Some(confirm);
+        if let Some(index) = on
+            && let Err(why) = self.answer(index)
+        {
+            self.say(why);
         }
     }
 
@@ -24460,8 +24523,12 @@ impl App {
         grid.edge = Some(theme.activity.bg);
         if self.agents_layout() {
             self.draw_agents_header(grid);
+            self.draw_own_rail(grid);
             self.draw_dock(grid);
             self.draw_status(grid);
+            // A helper opened from the list is looked at here too: without it, its row's press
+            // opened peek and nothing showed it (to-do #128).
+            self.draw_peek(grid);
             self.draw_consent(grid);
             self.draw_tab_drag(grid);
             self.draw_overlay(grid);
@@ -24508,8 +24575,15 @@ impl App {
                     let header = (name.as_str(), self.branch.as_deref(), new_keys.as_deref());
                     let measure = &*self.view.measure;
                     let (tree, below) = self.timeline.split(area);
-                    self.explorer
-                        .draw(grid, tree, header, measure, self.view.hover, theme);
+                    let desktop = self.view.desktop;
+                    self.explorer.draw(
+                        grid,
+                        tree,
+                        header,
+                        (measure, desktop),
+                        self.view.hover,
+                        theme,
+                    );
                     if let Some(below) = below {
                         self.draw_timeline(grid, below);
                     }
@@ -29113,16 +29187,21 @@ impl App {
             right.clear();
             right_x = end.saturating_sub(1);
         }
-        let item = |grid: &mut Grid, first: usize, (at, end): (u16, u16), label: &str| {
+        // An item's region is its chip as drawn, fitted to what it holds: Desktop lights what's
+        // under its pointer over the region, and by the item's cells, a column a letter and
+        // the row's full height, that was a box wider than the branch's name down to the
+        // window's foot, over the chip (to-do 121).
+        let item = |grid: &mut Grid, first: usize, chip: Bounds, label: &str| {
             use cellix_render::{RegionKind, region};
-            let hovered = self
-                .view
-                .hover
-                .is_some_and(|(x, row)| row == y && (at..end).contains(&x));
+            let unit = cellix_render::UNIT;
+            let hovered = self.view.hover.is_some_and(|(x, row)| {
+                row == y
+                    && (chip.x / unit..(chip.x + chip.w + unit - 1) / unit).contains(&i32::from(x))
+            });
             grid.tag(
                 first,
                 RegionKind::StatusItem,
-                Bounds::cells(at as f32, y as f32, end.saturating_sub(at) as f32, 1.),
+                chip,
                 region::key(label),
                 if hovered { region::HOVER } else { 0 },
                 Some(label),
@@ -29134,18 +29213,19 @@ impl App {
                 .view
                 .hover
                 .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-            if hovered {
-                // Round the mark and the name as they're drawn, with the same air after the
-                // name as before the mark: by the cells, a short name left three times as
-                // much at its end, and with half the pad before the mark it had 5 px there
-                // against 12 after the name.
-                let room = f32::from(end.saturating_sub(at + 2));
-                let name = self.view.measure.width(branch, status_font).min(room);
-                let (from, to) = status_chip(self.view.measure.as_ref());
-                let left = at as f32 - STATUS_PAD;
-                let right = at as f32 + 1.95 + name + STATUS_PAD;
-                let chip = Bounds::cells(left, y as f32 + from, right - left, to - from);
-                grid.panel(chip, 22, Some(self.view.theme.row_hover), None);
+            // Round the mark and the name as they're drawn, with the same air after the
+            // name as before the mark: by the cells, a short name left three times as
+            // much at its end, and with half the pad before the mark it had 5 px there
+            // against 12 after the name.
+            let room = f32::from(end.saturating_sub(at + 2));
+            let name = self.view.measure.width(branch, status_font).min(room);
+            let (from, to) = status_chip(self.view.measure.as_ref());
+            let left = at as f32 - STATUS_PAD;
+            // The mark's ink starts a little in from its place: as much air after the name.
+            let right = at as f32 + 1.95 + name + STATUS_PAD + BRANCH_MARK_BEARING;
+            let chip = Bounds::cells(left, y as f32 + from, right - left, to - from);
+            if let Some(fill) = self.status_fill(hovered, false) {
+                grid.panel(chip, 22, Some(fill), None);
             }
             let color = if hovered {
                 self.view.theme.text.fg
@@ -29154,8 +29234,17 @@ impl App {
             };
             let shown = Style { fg: color, ..bar };
             grid.glyph(at as f32, y, Icon::Git, color, "⎇", bar);
+            // The bar's icons' size, in the middle of its chip, as the bell's: at a glyph's
+            // own size it stood 4 px from the chip's top in Desktop.
+            let icon = status_icon(self.view.measure.as_ref());
+            let level = y as f32 + (from + to) / 2.0;
+            if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
+                let unit = cellix_render::UNIT as f32;
+                let middle = (bounds.x as f32 + bounds.w as f32 / 2.0) / unit;
+                *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
+            }
             grid.label_at(at as f32 + 1.95, at + 2, y, branch, shown, end, 90);
-            item(grid, first, (at, end), branch);
+            item(grid, first, chip, branch);
         }
         let mut x = start;
         let problem_font = Font {
@@ -29164,14 +29253,9 @@ impl App {
         };
         if let Some(problems) = &problems {
             let first = grid.painted_so_far();
-            if let Some((at, end)) = self.status_problems()
-                && self
-                    .view
-                    .hover
-                    .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end)
-            {
-                // Round the mark and the count as they're drawn. By the cells the chip
-                // began on the mark's own edge and ran well past the count.
+            // Round the mark and the count as they're drawn. By the cells the chip
+            // began on the mark's own edge and ran well past the count.
+            let chip = self.status_problems().map(|(at, end)| {
                 let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
                 let wide = self.view.measure.width(count_mark, problem_font)
                     + 0.4
@@ -29179,8 +29263,12 @@ impl App {
                 let (from, to) = status_chip(self.view.measure.as_ref());
                 let left = at as f32 - STATUS_PAD;
                 let chip = Bounds::cells(left, y as f32 + from, wide + STATUS_PAD * 2.0, to - from);
-                grid.panel(chip, 22, Some(self.view.theme.row_hover), None);
-            }
+                let hovered = (self.view.hover).is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+                if let Some(fill) = self.status_fill(hovered, false) {
+                    grid.panel(chip, 22, Some(fill), None);
+                }
+                chip
+            });
             // The mark at the size of the bar's other marks, and the count at its words'.
             // Both were at full size, the one thing in the bar that was.
             let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
@@ -29205,8 +29293,8 @@ impl App {
             );
             let after = format!("{count}  ");
             x = grid.label_at(x as f32 + mark + 0.4, x + 2, y, &after, bar, right_x, 90);
-            if let Some(spot) = self.status_problems() {
-                item(grid, first, spot, "Problems");
+            if let Some(chip) = chip {
+                item(grid, first, chip, "Problems");
             }
         }
         // What Cellix itself is waiting on, with a spinner: a band of the bar to itself, so a
@@ -29292,45 +29380,72 @@ impl App {
             (&shown, &right),
             zoom_words.as_deref(),
         );
-        if let Some(spot) = self.status_zoom() {
-            item(grid, first, spot, "Zoom");
+        if let Some(chip) = self.zoom_chip(y) {
+            item(grid, first, chip, "Zoom");
         }
         if let Some(spot) = self.status_workspaces() {
             let first = grid.painted_so_far();
-            self.draw_status_workspaces(grid, spot, y);
-            item(grid, first, spot, "Workspaces");
+            let chip = self.draw_status_workspaces(grid, spot, y);
+            item(grid, first, chip, "Workspaces");
         }
         if let Some(spot) = self.status_compass() {
             let first = grid.painted_so_far();
-            self.draw_status_compass(grid, spot, y);
-            item(grid, first, spot, "Compass");
+            let chip = self.draw_status_compass(grid, spot, y);
+            item(grid, first, chip, "Compass");
         }
         if let Some(spot) = bell {
             let first = grid.painted_so_far();
-            self.draw_status_bell(grid, spot, y);
-            item(grid, first, spot, "Notifications");
+            let chip = self.draw_status_bell(grid, spot, y);
+            item(grid, first, chip, "Notifications");
         }
         if let Some(spot) = self.status_settings() {
             let first = grid.painted_so_far();
-            self.draw_status_settings(grid, spot, y);
-            item(grid, first, spot, "Settings");
+            let chip = self.draw_status_settings(grid, spot, y);
+            item(grid, first, chip, "Settings");
         }
         if let Some(cell) = quit {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let start = grid.painted_so_far();
-            draw_quit(
+            let chip = draw_quit(
                 grid,
                 cell,
-                hovered,
+                self.status_fill(hovered, false).is_some(),
                 (&self.view.theme, self.view.measure.as_ref()),
             );
-            item(grid, start, (cell.x, cell.right()), "Quit");
+            item(grid, start, chip, "Quit");
         }
     }
 
     /// The file's details at the bar's right end, `right` being `shown` as one line, ending
     /// at `right_end`. Among them the zoom's words are a button: lit under the pointer and
     /// while their menu is open, as the branch is, and kept for a press to find.
+    /// What fills a status item's chip: the tint while what it opens shows, and the hover's
+    /// colour under the pointer, except in Desktop, which lights what's under its own pointer
+    /// over the item's region at once (to-do 121). None otherwise.
+    fn status_fill(&self, hovered: bool, showing: bool) -> Option<Rgb> {
+        if showing {
+            Some(self.view.theme.tint)
+        } else if hovered && !self.view.desktop {
+            Some(self.view.theme.row_hover)
+        } else {
+            None
+        }
+    }
+
+    /// The zoom's words' chip, centred on their ink: the "%" they end with stops well short
+    /// of its advance, which left the chip 8 px of air before the words and 14 after them
+    /// (the ui-expert's review of the menu).
+    fn zoom_chip(&self, y: u16) -> Option<Bounds> {
+        let (start, end) = self.view.status_zoom.get()?;
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        Some(Bounds::cells(
+            start - STATUS_PAD - PERCENT_BEARING,
+            y as f32 + top,
+            end - start + STATUS_PAD * 2.0,
+            bottom - top,
+        ))
+    }
+
     fn draw_status_details(
         &self,
         grid: &mut Grid,
@@ -29378,21 +29493,11 @@ impl App {
         // the details either side as they were. The chip is centred on the words' ink: the
         // "%" they end with stops well short of its advance, which left the chip 8 px of
         // air before the words and 14 after them (the ui-expert's review of the menu).
-        let (top, bottom) = status_chip(self.view.measure.as_ref());
-        let chip = Bounds::cells(
-            start - STATUS_PAD - PERCENT_BEARING,
-            y as f32 + top,
-            end - start + STATUS_PAD * 2.0,
-            bottom - top,
-        );
         // Open, on the tint as Settings' is: in the light theme the hover's colour is
         // lighter than the bar and the chip read as nothing.
-        let fill = if opened {
-            self.view.theme.tint
-        } else {
-            self.view.theme.row_hover
-        };
-        grid.panel(chip, 22, Some(fill), None);
+        if let (Some(chip), Some(fill)) = (self.zoom_chip(y), self.status_fill(hovered, opened)) {
+            grid.panel(chip, 22, Some(fill), None);
+        }
         let lit = Style {
             fg: self.view.theme.text.fg,
             ..bar
@@ -29425,7 +29530,7 @@ impl App {
 
     /// The bell at the right end of the status bar, as VS Code has it, with how much waits in
     /// every workspace. It lights while something waits and the inbox isn't showing.
-    fn draw_status_bell(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
+    fn draw_status_bell(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
         let theme = &self.view.theme;
         let bar = theme.status;
         let rows = self.inbox_listed();
@@ -29451,14 +29556,13 @@ impl App {
         // A third of a column clear of the bell's own edge, which is most of the way to
         // the edge of its square.
         let count_at = middle + icon * 0.85 + 0.35;
-        if hovered || showing {
-            let fill = if showing { theme.tint } else { theme.row_hover };
-            // Round the bell and its count, with air on every side of them.
-            let right = digits.as_ref().map_or(middle + side, |d| {
-                count_at + self.view.measure.width(d, font) + STATUS_PAD
-            });
-            let left = middle - side;
-            let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+        // Round the bell and its count, with air on every side of them.
+        let right = digits.as_ref().map_or(middle + side, |d| {
+            count_at + self.view.measure.width(d, font) + STATUS_PAD
+        });
+        let left = middle - side;
+        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+        if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
         }
         // Red as soon as anything needs the person, yellow while all that waits is news.
@@ -29500,6 +29604,7 @@ impl App {
                 grid.drop_last(level - (y as f32 + 0.5));
             }
         }
+        chip
     }
 
     /// The name of the icon in the status bar under (`x`, `y`), with the columns it spans.
@@ -29562,7 +29667,7 @@ impl App {
 
     /// Settings' button: the sliders, the bell's size and in its kind of chip, on the tint
     /// and in the accent while the page is open, and the gear where there are no pictures.
-    fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
+    fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
         let theme = &self.view.theme;
         let bar = theme.status;
         let hovered = self
@@ -29575,9 +29680,8 @@ impl App {
         let middle = at as f32 + f32::from(SETTINGS_WIDTH) - side;
         let (top, bottom) = status_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
-        if hovered || showing {
-            let fill = if showing { theme.tint } else { theme.row_hover };
-            let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+        let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+        if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
         }
         // Open, the sliders are in the accent: in the light theme the words' colour is
@@ -29602,6 +29706,7 @@ impl App {
         if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
             *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
         }
+        chip
     }
 
     /// Where the count of problems sits in the status bar, as (start, end) columns.
@@ -29733,9 +29838,20 @@ impl App {
 
     /// Where the branch sits in the status bar, as (start, end) columns.
     fn status_branch(&self) -> Option<(u16, u16)> {
-        let name = self.branch.as_ref()?.chars().count() as u16;
+        let branch = self.branch.as_ref()?;
         let at = self.status_start();
-        Some((at, at + 2 + name.min(STATUS_BRANCH_WIDTH) + 1))
+        // To its chip's end as measured, so what follows starts the same way after any name:
+        // by its letters, the hints stood 85 px after "mainline" and 28 after a long branch
+        // (the ui-expert's review of to-do 121).
+        if self.view.measure.in_cells() {
+            // A column a letter, as drawn: the mark, a space, the name and a space.
+            let name = branch.chars().count() as u16;
+            return Some((at, at + 2 + name.min(STATUS_BRANCH_WIDTH) + 1));
+        }
+        let name = self.view.measure.width(branch, STATUS_FONT);
+        let room = f32::from(STATUS_BRANCH_WIDTH);
+        let chip = 1.95 + name.min(room) + STATUS_PAD + BRANCH_MARK_BEARING;
+        Some((at, at + chip.ceil() as u16 + 1))
     }
 
     /// How many columns the status bar's `words` take as they're drawn: painted, their
@@ -36977,6 +37093,366 @@ chmod +x terminal-browser"#,
         }
     }
 
+    /// To-do 122: the Explorer's header with a long folder's name and a branch. By the cells,
+    /// the name took the row, the branch showed its first letter with no "…", and its chip,
+    /// the whole name's width, ran past the sidebar into the editor. Now everything on the
+    /// header row stays inside the sidebar, the name gives way first, the branch keeps its
+    /// letters or ends in "…", and its chip is as wide as the words it holds, at every width,
+    /// painted and on cells.
+    #[test]
+    fn the_explorer_header_fits_its_sidebar_with_a_long_folder_and_branch() {
+        for cells in [false, true] {
+            for branch in ["mainline", "feature/harvest-planning-by-orchard-block"] {
+                // 20 is a compact window's drawer: a sidebar beside a file is 26 at least.
+                for width in [20u16, 26, 34, 48, 70] {
+                    explorer_header_fits(cells, branch, width);
+                }
+            }
+        }
+    }
+
+    fn explorer_header_fits(cells: bool, branch: &str, width: u16) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("MusicAIPDomainIntelligenceDocs");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "notes\n").unwrap();
+        let drawer = width < SIDEBAR_MIN_WIDTH;
+        let mut app = App::new(root, (if drawer { width } else { 160 }, 30));
+        if !cells {
+            app.set_measure(Rc::new(
+                cellix_render::FontMeasure::new(16, 50).with_type_row(36),
+            ));
+        }
+        app.set_branch(branch);
+        if drawer {
+            app.view.drawer = true;
+        } else {
+            app.set_sidebar_width(width);
+        }
+        let grid = screen(&app);
+        let area = app.sidebar_area().expect("the sidebar shows");
+        assert_eq!(area.w, width, "the heading is as wide as asked");
+        let y = area.y;
+        let unit = cellix_render::UNIT as f32;
+        let measure = app.view.measure.clone();
+        let right = f32::from(area.right());
+        let said = format!("cells {cells}, {branch}, {width} columns");
+        let on_row = |at: i32| (at as f32 / unit).round() as u16 == y;
+        let mut texts = Vec::new();
+        let mut panels = Vec::new();
+        for paint in &grid.paint {
+            match paint {
+                Paint::Text {
+                    x,
+                    y: at,
+                    text,
+                    font,
+                    ..
+                } if on_row(*at) => {
+                    let end = *x as f32 / unit + measure.width(text, *font);
+                    assert!(
+                        end <= right - 0.5,
+                        "{said}: {text:?} ends at {end}, past {right}"
+                    );
+                    texts.push((text.clone(), *font, *x as f32 / unit, *at));
+                }
+                Paint::Panel { bounds, .. }
+                    if on_row(bounds.y) && bounds.h < cellix_render::UNIT =>
+                {
+                    panels.push(*bounds);
+                }
+                _ => {}
+            }
+        }
+        // At rest the picker has no fill: a fill read as a chosen row.
+        assert!(panels.is_empty(), "{said}: filled at rest: {panels:?}");
+        let title = texts
+            .iter()
+            .find(|(_, font, _, _)| font.bold)
+            .unwrap_or_else(|| panic!("{said}: no title in {texts:?}"));
+        assert!(title.0.starts_with("MUSI"), "{said}: {:?}", title.0);
+        let shown = texts.iter().find(|(_, font, _, _)| !font.bold);
+        // The heading's words stand on one baseline, as drawn: the name's capitals and the
+        // branch's first letters, which have no tails, end on the same row of pixels.
+        if let (Some(shown), false) = (shown, cells) {
+            use cellix_render::{Rasterizer, SoftwareRasterizer};
+            let (wide, tall) = (16usize, 50usize);
+            let mut raster = SoftwareRasterizer::new(wide, tall)
+                .unwrap()
+                .with_type_row(36);
+            // The heading is raised into the row over it: picture both.
+            let rows: Vec<_> = [y - 1, y]
+                .iter()
+                .map(|row| raster.row(&grid, *row))
+                .collect();
+            let ground = app.view.theme.on_frame().sidebar.bg;
+            let foot = |from: f32, to: f32| {
+                let (from, to) = ((from * wide as f32) as usize, (to * wide as f32) as usize);
+                let mut last = None;
+                for (r, image) in rows.iter().enumerate() {
+                    for line in 0..image.height {
+                        let inked = (from..to.min(image.width)).any(|x| {
+                            let i = (line * image.width + x) * 3;
+                            let Rgb(gr, gg, gb) = ground;
+                            let px = (image.rgb[i], image.rgb[i + 1], image.rgb[i + 2]);
+                            px.0.abs_diff(gr)
+                                .max(px.1.abs_diff(gg))
+                                .max(px.2.abs_diff(gb))
+                                > 60
+                        });
+                        if inked {
+                            last = Some(r * tall + line);
+                        }
+                    }
+                }
+                last
+            };
+            let name_foot = foot(title.2, title.2 + 3.0);
+            let branch_foot = foot(shown.2, shown.2 + 1.5);
+            assert!(name_foot.is_some(), "{said}: no ink under the name");
+            assert_eq!(
+                name_foot, branch_foot,
+                "{said}: the heading's words stand on one line"
+            );
+        }
+        let picker = grid.regions().iter().find(|r| {
+            r.kind == cellix_render::RegionKind::StatusItem
+                && r.label.as_deref() == Some(crate::explorer::BRANCH_LABEL)
+        });
+        if width >= 26 {
+            let (text, font, x, _) = shown.unwrap_or_else(|| panic!("{said}: no branch shown"));
+            assert!(
+                text == branch || (text.contains('…') && text.chars().count() >= 3),
+                "{said}: the branch reads {text:?}"
+            );
+            if text != branch {
+                // Cut in its middle: its end, what tells branches apart, stays.
+                let tail: String = branch.chars().rev().take(2).collect();
+                let shown_tail: String = text.chars().rev().take(2).collect();
+                assert_eq!(
+                    shown_tail, tail,
+                    "{said}: the branch keeps its end: {text:?}"
+                );
+            }
+            if text != branch {
+                assert!(
+                    title.0.ends_with('…'),
+                    "{said}: the name gives way first: {:?}",
+                    title.0
+                );
+            }
+            // The picker's region is its chip: air and the branch's mark before the words, the
+            // chevron's room after them.
+            let chip = picker
+                .unwrap_or_else(|| panic!("{said}: no picker region"))
+                .bounds;
+            let (from, to) = (chip.x as f32 / unit, (chip.x + chip.w) as f32 / unit);
+            // Its region stands where its words do, raised with the heading: Desktop lights it.
+            let words_middle = title.3 as f32 / unit + 0.5;
+            let chip_middle = (chip.y as f32 + chip.h as f32 / 2.0) / unit;
+            assert!(
+                (words_middle - chip_middle).abs() < 0.05,
+                "{said}: the chip's middle {chip_middle}, the words' {words_middle}"
+            );
+            assert!(
+                to <= right - 0.5,
+                "{said}: the chip ends at {to}, past {right}"
+            );
+            let words = measure.width(text, *font);
+            assert!((x - from - 2.55).abs() < 0.05, "{said}: {from} before {x}");
+            if text == branch {
+                assert!(
+                    (to - (x + words) - (0.5 + 0.9 + 0.8)).abs() < 0.05,
+                    "{said}: the chip ends {} after the words",
+                    to - (x + words)
+                );
+            } else {
+                // Cut, it runs to the header's end, a column in from the sidebar's.
+                assert!(
+                    (to - (right - 1.0)).abs() < 0.05,
+                    "{said}: the chip ends at {to}"
+                );
+                assert!(
+                    x + words <= to - 2.0,
+                    "{said}: the words reach {}",
+                    x + words
+                );
+            }
+            if cells {
+                let row: String = (area.x..area.right())
+                    .map(|c| grid.cell(c, y).symbol.as_str().to_string())
+                    .collect();
+                assert!(row.contains(text.as_str()), "{said}: {row:?}");
+            }
+        }
+        if width >= 34 {
+            // The name gives way only to eight letters before the branch does.
+            let letters = title.0.trim_end_matches('…').chars().count();
+            assert!(letters >= 8, "{said}: the name reads {:?}", title.0);
+        }
+        if width >= 70 {
+            assert_eq!(
+                shown.map(|s| s.0.as_str()),
+                Some(branch),
+                "{said}: room for it whole"
+            );
+        }
+        // A press opens Switch Branch on the picker as drawn, and not beside it on the name.
+        let press = |app: &mut App, x: f32| {
+            for kind in [MouseKind::Left, MouseKind::Up] {
+                app.handle(Event::Mouse(MouseEvent {
+                    kind,
+                    x: x as u16,
+                    y,
+                    fine_x: x,
+                    fine_y: f32::from(y) + 0.5,
+                    mods: Mods::default(),
+                }));
+            }
+            let opened = matches!(app.view.overlay, Overlay::Palette(_));
+            app.view.overlay = Overlay::None;
+            opened
+        };
+        let chip =
+            picker.map(|region| (region.bounds.x as f32 + region.bounds.w as f32 / 2.0) / unit);
+        assert!(
+            !press(&mut app, title.2 + 0.5),
+            "{said}: a press on the name"
+        );
+        match chip {
+            Some(middle) => assert!(press(&mut app, middle), "{said}: a press on the picker"),
+            None => {
+                let end = f32::from(area.right()) - 1.5;
+                assert!(!press(&mut app, end), "{said}: no picker, nothing to press");
+            }
+        }
+    }
+
+    /// To-do 121: Desktop's bottom bar, light, with the pointer on the branch. Desktop tints a
+    /// control under the pointer over its region, and the branch's region was its cells, a
+    /// column a letter and the row's full height: a box wider than the name, from the row's
+    /// top to the window's foot, over the chip drawn for it. The region is the chip now, as
+    /// drawn, with even air round the mark and the name, 8 px off the row's foot, and the
+    /// bar's words beside it stand on the same line.
+    #[test]
+    fn the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name() {
+        for desktop in [true, false] {
+            bottom_bar_chip_fits(desktop);
+        }
+    }
+
+    fn bottom_bar_chip_fits(desktop: bool) {
+        use cellix_render::{Rasterizer, RegionKind, SoftwareRasterizer};
+        const CELL: (usize, usize) = (16, 50);
+        let (_dir, mut app) = project();
+        if desktop {
+            app.use_desktop("light".into());
+        }
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(CELL.0, CELL.1).with_type_row(36),
+        ));
+        app.set_branch("mainline");
+        let y = app.size().1 - 1;
+        let (at, _) = app.status_branch().unwrap();
+        app.handle(mouse(MouseKind::Move, at + 3, y));
+        let grid = screen(&app);
+        let unit = cellix_render::UNIT as f32;
+        let region = grid
+            .regions()
+            .iter()
+            .find(|r| r.kind == RegionKind::StatusItem && r.label.as_deref() == Some("mainline"))
+            .expect("the branch is a status item");
+        let chips: Vec<cellix_render::Bounds> = grid.paint
+            [region.paint.0 as usize..region.paint.1 as usize]
+            .iter()
+            .filter_map(|p| match p {
+                Paint::Panel { bounds, .. } => Some(*bounds),
+                _ => None,
+            })
+            .collect();
+        // Desktop lights the region itself; a terminal has the chip drawn, and it's the region.
+        let drawn = if desktop { vec![] } else { vec![region.bounds] };
+        assert_eq!(
+            chips, drawn,
+            "desktop {desktop}: one chip, and it is the region"
+        );
+        let b = region.bounds;
+        let px = |v: i32, size: usize| v as f32 / unit * size as f32;
+        let (left, right) = (px(b.x, CELL.0), px(b.x + b.w, CELL.0));
+        let (top, bottom) = (px(b.y, CELL.1), px(b.y + b.h, CELL.1));
+        let row_top = f32::from(y) * CELL.1 as f32;
+        let row_foot = row_top + CELL.1 as f32;
+        // Inside its row, clear of its edges: the region was the row's full height, and lit
+        // to the window's foot.
+        assert!(
+            row_foot - bottom >= 5.0,
+            "{} px over the foot",
+            row_foot - bottom
+        );
+        assert!(
+            top - row_top >= 5.0,
+            "{} px under the row's top",
+            top - row_top
+        );
+
+        // The ink in the row: the mark and the name inside the chip, and the hints after it.
+        let mut raster = SoftwareRasterizer::new(CELL.0, CELL.1)
+            .unwrap()
+            .with_type_row(36);
+        let image = raster.row(&grid, y);
+        let grounds = [app.view.theme.status.bg, app.view.theme.row_hover];
+        let pixel = |x: usize, y: usize| {
+            let i = (y * image.width + x) * 3;
+            Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+        };
+        let inked = |x: usize, y: usize| {
+            let Rgb(r, g, b) = pixel(x, y);
+            grounds.iter().all(|Rgb(gr, gg, gb)| {
+                r.abs_diff(*gr).max(g.abs_diff(*gg)).max(b.abs_diff(*gb)) > 60
+            })
+        };
+        let ink_in = |from: usize, to: usize| {
+            let columns: Vec<usize> = (from..to)
+                .filter(|x| (0..image.height).any(|y| inked(*x, y)))
+                .collect();
+            let rows: Vec<usize> = (0..image.height)
+                .filter(|y| (from..to).any(|x| inked(x, *y)))
+                .collect();
+            (columns, rows)
+        };
+        let (columns, rows) = ink_in(left as usize, right as usize);
+        let (ink_left, ink_right) = (columns[0] as f32, *columns.last().unwrap() as f32 + 1.0);
+        let (before, after) = (ink_left - left, right - ink_right);
+        assert!(
+            before >= 6.0 && (before - after).abs() <= 3.0,
+            "desktop {desktop}: {before} px before the mark, {after} px after the name"
+        );
+        let ink_middle = (rows[0] + rows.last().unwrap() + 1) as f32 / 2.0 + row_top;
+        assert!(
+            (ink_middle - (top + bottom) / 2.0).abs() <= 2.5,
+            "desktop {desktop}: the name stands {} px off the chip's middle",
+            ink_middle - (top + bottom) / 2.0
+        );
+        // The hints stand on the name's baseline: neither "Ctrl+" nor "mainline" has a tail,
+        // so the lowest ink of each is its baseline.
+        let hints = grid
+            .paint
+            .iter()
+            .find_map(|p| match p {
+                Paint::Text { x, text, .. } if text.contains("open") => Some(*x),
+                _ => None,
+            })
+            .expect("the hints are painted");
+        let from = (hints as f32 / unit * CELL.0 as f32) as usize;
+        let (_, hint_rows) = ink_in(from, (from + 3 * CELL.0).min(image.width));
+        let (_, name_rows) = ink_in(ink_left as usize + 2 * CELL.0, ink_right as usize);
+        assert_eq!(
+            hint_rows.last(),
+            name_rows.last(),
+            "desktop {desktop}: the bar's words stand on one line"
+        );
+    }
+
     /// Scene 286. The air check finds rules and sheet edges, but a quiet
     /// button is a fill. Measure the actual ink against that fill.
     #[test]
@@ -42295,6 +42771,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(json["nbformat_minor"], 5);
         assert!(!app.editors[0].buffer.is_dirty());
         assert!(screen(&app).text().contains("epoch one loss"));
+    }
+
+    /// Close Tab's and Quit's Save write a notebook as Save does, through its notebook: its
+    /// JSON with its outputs and counts, never the editable page it's shown as (Codex's batch
+    /// 3 review, 2).
+    #[test]
+    fn saving_a_notebook_on_close_or_quit_keeps_its_json_and_its_outputs() {
+        for leaving in [Command::CloseTab, Command::Quit] {
+            let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+            let (x, y) = find(&screen(&app), "train()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "re");
+            app.run(leaving);
+            assert!(
+                screen(&app).text().contains("Save changes to"),
+                "{leaving:?}"
+            );
+            typed(&mut app, "y");
+            enter(&mut app);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            let json: Value = serde_json::from_str(&saved)
+                .unwrap_or_else(|e| panic!("{leaving:?} wrote no notebook ({e}): {saved}"));
+            let cell = &json["cells"][1];
+            assert_eq!(cell["outputs"].as_array().unwrap().len(), 2, "{saved}");
+            assert_eq!(cell["source"], json!(["import torch\n", "retrain()"]));
+            assert_eq!(cell["execution_count"], 3);
+        }
     }
 
     #[test]

@@ -613,3 +613,45 @@ fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
         assert_eq!(doc.line(n), Some(format!("line {n}").as_str()));
     }
 }
+
+/// A folder closed and opened again takes its whole listing first: changes still on their
+/// way from the watch before are passed over, not taken as a broken batch.
+#[test]
+fn a_folder_opened_again_takes_its_whole_listing_first() {
+    use cellix_wire::state::{Folder, TREE};
+    let mut replica = with_tree();
+    replica.unwatch_folder(TREE);
+    replica.watch_folder(TREE);
+    let late = Change::Entries {
+        id: TREE,
+        from: 1,
+        to: 2,
+        set: vec![entry("b.txt", false, 0)],
+        removed: Vec::new(),
+    };
+    replica.delta(delta(2, vec![late])).unwrap();
+    assert!(
+        replica.folder(TREE).is_none(),
+        "nothing taken before the whole listing"
+    );
+    assert!(replica.folder_open(TREE));
+    let whole = Folder {
+        id: TREE,
+        path: String::new(),
+        revision: 2,
+        entries: vec![entry("src", true, 30), entry("a.txt", false, 0)],
+    };
+    replica
+        .delta(delta(3, vec![Change::Folder(whole)]))
+        .unwrap();
+    assert_eq!(names(&replica, TREE), ["src", "a.txt"]);
+}
+
+/// A folder gone before its first listing came isn't left open and empty.
+#[test]
+fn a_folder_gone_before_its_listing_is_closed() {
+    let mut replica = holding("a\n");
+    replica.watch_folder(30);
+    replica.delta(delta(1, vec![Change::Gone(30)])).unwrap();
+    assert!(!replica.folder_open(30));
+}

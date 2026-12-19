@@ -1,0 +1,10 @@
+{
+  "title": "Export expenses as CSV",
+  "description": "Add `--format csv` to report.cli so the expenses can be opened in a spreadsheet: a header row `date,payee,amount,category`, amounts in units with two decimals as the table shows them, and quoting that survives commas and quotes in payees. `--format table` is the default and stays as it is; `--category` works with both.",
+  "criteria": [
+    "`--format csv` writes the header and one row per expense, readable by Python's csv module",
+    "payees with commas or quotes come back unchanged",
+    "`--format table` is the default and unchanged; `--category` filters either format",
+    "the existing tests still pass"
+  ]
+}

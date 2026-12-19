@@ -13,7 +13,7 @@ mod prediction;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Rect, Rgb, Style};
+use cellix_render::{Grid, Measure, Rect, Rgb, Style};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
@@ -22,12 +22,11 @@ pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 
 use super::replica::{Applied, Doc, Replica};
+use crate::look::Look;
+use crate::theme::Theme;
 
 pub(crate) const TEXT: Style = style(Rgb(212, 212, 212), Rgb(30, 30, 30));
 pub(crate) const GUTTER: Style = style(Rgb(110, 118, 129), Rgb(30, 30, 30));
-pub(crate) const TAB: Style = style(Rgb(150, 150, 150), Rgb(45, 45, 45));
-pub(crate) const TAB_ACTIVE: Style = style(Rgb(255, 255, 255), Rgb(30, 30, 30));
-pub(crate) const STATUS: Style = style(Rgb(204, 204, 204), Rgb(24, 24, 24));
 pub(crate) const SELECTED: Style = style(Rgb(212, 212, 212), Rgb(38, 79, 120));
 /// What a pane says of a file it showed that the server, restarted, has no tab of.
 const GONE: &str = "was renamed or deleted while the server restarted";
@@ -100,6 +99,8 @@ pub struct Window {
     hits: Vec<(Rect, Hit)>,
     /// A word for the person on the status row, as a refused action's reason.
     pub said: Option<String>,
+    /// The person's theme, which the client sets from its own appearance.
+    pub theme: Theme,
     /// A copy waiting for lines of its selection that aren't held yet.
     copying: Option<Copying>,
     /// Where it stood on the server before, to stand there again once this one lists its
@@ -108,6 +109,14 @@ pub struct Window {
     /// Input that came while the caret's line was on its way, in order, to take once it's
     /// here: typing there was dropped.
     waiting: Vec<Input>,
+    /// The pane and document the waiting input is for, and the document's name: closed or
+    /// gone from that pane before its lines come, what waited is dropped and said, never
+    /// put into the file in front after it.
+    waiting_for: Option<(usize, ObjectId, String)>,
+    /// Documents shown when the server refused lines asked for, as too long to send, with
+    /// the watch they were asked by: a line still marked as on its way may be one of them,
+    /// so input waiting on one asks again, and is refused again, not left waiting for good.
+    refused: Vec<(ObjectId, u32)>,
     /// The input just taken edits where a line isn't held yet.
     blocked: bool,
 }
@@ -160,9 +169,12 @@ impl Window {
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
+            theme: Theme::default(),
             copying: None,
             kept: None,
             waiting: Vec::new(),
+            waiting_for: None,
+            refused: Vec::new(),
             blocked: false,
         };
         window.lay_out();
@@ -184,13 +196,18 @@ impl Window {
         };
         let panes = (self.panes.iter())
             .map(|pane| {
+                // Select All is of one server's revision, which the next doesn't count by.
+                let view_of = |view: DocView| DocView {
+                    whole: None,
+                    ..view
+                };
                 let mut views: Vec<(String, DocView)> = (pane.views())
-                    .filter_map(|(id, view)| Some((path(id)?, view)))
+                    .filter_map(|(id, view)| Some((path(id)?, view_of(view))))
                     .collect();
                 let front = match (pane.doc, &pane.gone) {
                     (Some(id), _) => path(id),
                     (None, Some((path, view))) => {
-                        views.push((path.clone(), *view));
+                        views.push((path.clone(), view_of(*view)));
                         Some(path.clone())
                     }
                     (None, None) => None,
@@ -423,11 +440,14 @@ impl Window {
                 _ => pane.view().top.saturating_add(2 * pane.rows()),
             };
             let mut want = vec![pane.wanted(lines)];
-            // The caret's line, where typing goes, though scrolled away from it.
+            // The caret's line, where typing goes, though scrolled away from it, and the
+            // selection's other end, which typing over it needs as much.
             if i == self.focus {
-                let line = pane.view().caret.0;
-                let caret = Lines::new(line, line.saturating_add(1));
-                want.push((caret, caret));
+                let view = pane.view();
+                for line in std::iter::once(view.caret.0).chain(view.anchor.map(|a| a.0)) {
+                    let end = Lines::new(line, line.saturating_add(1));
+                    want.push((end, end));
+                }
             }
             match shown.iter_mut().find(|(d, _)| *d == id) {
                 Some((_, wants)) => wants.extend(want),
@@ -471,9 +491,20 @@ impl Window {
     }
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
-    pub fn reply(&mut self, reply: &Reply) {
+    pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
         if self.prediction.reply(reply) {
             self.said = reply.correction.clone();
+            // Not of an action: lines asked for that the server won't send. What waited
+            // for them would wait for good.
+            if reply.serial == 0 {
+                self.waiting.clear();
+                self.waiting_for = None;
+                self.done_copying();
+                self.refused = (self.panes.iter())
+                    .filter_map(|p| p.doc)
+                    .filter_map(|id| Some((id, replica.doc(id)?.generation)))
+                    .collect();
+            }
         }
     }
 
@@ -493,15 +524,20 @@ impl Window {
         }
     }
 
-    /// Draws the window into `grid`, at the window's size, and keeps where presses land.
-    pub fn draw(&mut self, replica: &Replica, grid: &mut Grid) {
+    /// Draws the window into `grid`, at the window's size, in its theme and with the client's
+    /// `measure`, and keeps where presses land.
+    pub fn draw(&mut self, replica: &Replica, grid: &mut Grid, measure: &dyn Measure) {
+        let theme = self.theme;
+        let look = Look {
+            theme: &theme,
+            measure,
+        };
         let (w, h) = self.size;
         *grid = Grid::new(w, h, TEXT);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
-        self.chrome
-            .draw_tabs(replica, active, layout.tabs, grid, &mut self.hits);
+        (self.chrome).draw_tabs(look, replica, active, layout.tabs, grid, &mut self.hits);
         for (i, area) in layout.panes.iter().enumerate() {
             let Some(id) = self.panes[i].doc else {
                 self.panes[i].set_area(*area);
@@ -544,7 +580,7 @@ impl Window {
             text.push_str("  ");
             text.push_str(said);
         }
-        self.chrome.draw_status(&text, layout.status, grid);
+        self.chrome.draw_status(look, &text, layout.status, grid);
     }
 
     /// What a press at a cell acts on, as the last draw laid it out.
@@ -559,8 +595,13 @@ impl Window {
         })
     }
 
-    /// Takes the person's input.
-    pub fn input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+    /// Takes the person's input, placed with the client's `measure`, as the window was drawn.
+    pub fn input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        _measure: &dyn Measure,
+    ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
         let mut out = Vec::new();
@@ -572,6 +613,7 @@ impl Window {
         // waits behind it.
         let blocked = std::mem::take(&mut self.blocked);
         if blocked {
+            self.wait_here(replica);
             self.ask_for_caret(replica);
         }
         if blocked || !self.waiting.is_empty() {
@@ -590,6 +632,18 @@ impl Window {
     /// Takes the input that waited, in order, as far as the lines it edits are here.
     fn replay(&mut self, replica: &mut Replica) -> Vec<Out> {
         let mut out = Vec::new();
+        if let Some((pane, id, label)) = &self.waiting_for
+            && !self.waiting.is_empty()
+        {
+            let open = replica.shell.tabs.iter().any(|t| t.id == *id);
+            if !open || self.focus != *pane || self.active() != Some(*id) {
+                let went = if open { "left its pane" } else { "closed" };
+                self.said = Some(format!(
+                    "{label} {went} before its lines came: what was typed there was dropped"
+                ));
+                self.waiting.clear();
+            }
+        }
         let mut rest = std::mem::take(&mut self.waiting).into_iter();
         while let Some(input) = rest.next() {
             self.blocked = false;
@@ -597,22 +651,47 @@ impl Window {
             if std::mem::take(&mut self.blocked) {
                 self.waiting.push(input);
                 self.waiting.extend(rest);
+                self.wait_here(replica);
                 self.ask_for_caret(replica);
                 break;
             }
         }
+        if self.waiting.is_empty() {
+            self.waiting_for = None;
+        }
         out
     }
 
-    /// Where input waits for the caret's line and it isn't on its way, asks for it again,
-    /// though it was asked for: it may have been let go since. Not where it's on its way,
-    /// since asking again makes the answer coming an older watch's, which is dropped.
+    /// Binds the input about to wait to the pane with the keyboard and its document.
+    fn wait_here(&mut self, replica: &Replica) {
+        let Some(id) = self.active() else {
+            return;
+        };
+        let label = (replica.shell.tabs.iter())
+            .find(|t| t.id == id)
+            .map_or_else(|| "The file".to_string(), |t| t.label.clone());
+        self.waiting_for = Some((self.focus, id, label));
+    }
+
+    /// Where input waits for the caret's line, or the selection's other end, and it isn't
+    /// on its way, asks for it again, though it was asked for: it may have been let go
+    /// since. Not where it's on its way, since asking again makes the answer coming an older
+    /// watch's, which is dropped.
     fn ask_for_caret(&mut self, replica: &Replica) {
         let Some(id) = self.active() else {
             return;
         };
-        let line = self.panes[self.focus].view().caret.0;
-        if !replica.doc(id).is_some_and(|d| d.coming(line)) {
+        let view = self.panes[self.focus].view();
+        let ends = std::iter::once(view.caret.0).chain(view.anchor.map(|a| a.0));
+        let doc = replica.doc(id);
+        let lacking = ends
+            .filter(|line| doc.is_none_or(|d| d.line(*line).is_none()))
+            .collect::<Vec<_>>();
+        let refused = doc.is_some_and(|d| self.refused.contains(&(id, d.generation)));
+        if lacking.is_empty()
+            || refused
+            || (lacking.iter()).any(|line| !doc.is_some_and(|d| d.coming(*line)))
+        {
             self.watched.remove(&id);
         }
     }
@@ -639,8 +718,11 @@ impl Window {
                 Key::Char('w') => self.act(replica, Action::Close),
                 Key::Char('c') => self.copy(replica).into_iter().collect(),
                 Key::Char('a') => {
-                    if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
-                        self.panes[self.focus].select_all(&doc);
+                    match self.active().map(|id| self.shown(replica, id)) {
+                        Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),
+                        // Its head isn't here yet: Select All waits for it, as typing does.
+                        Some(_) => self.blocked = true,
+                        None => {}
                     }
                     Vec::new()
                 }
@@ -799,10 +881,12 @@ impl Window {
             return Vec::new();
         };
         let Some(doc) = self.shown(replica, id) else {
+            self.blocked = true;
             return Vec::new();
         };
         let Some((from, to)) = self.panes[self.focus].range(&doc) else {
-            // The caret's line isn't here yet: the input waits for it.
+            // The document's head or a line of the selection isn't here yet: the input
+            // waits for it.
             self.blocked = true;
             return Vec::new();
         };

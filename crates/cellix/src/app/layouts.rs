@@ -205,12 +205,109 @@ impl App {
     /// The agents layout's list, narrower in a narrow window: under a third of it, never
     /// under `RAIL_LEAST`, and `RAIL` where there's room.
     pub(crate) fn agents_rail(&self) -> u16 {
-        // A terminal draws the list in Workspaces. Desktop has its own
-        // sidebar outside this grid and no Workspaces layer to fill a rail.
-        if self.view.direct_desktop {
-            return 0;
+        // A terminal draws the list in Workspaces, and Desktop's workspace draws it itself
+        // (`draw_own_rail`): Desktop's own sidebar lists workspaces, not agents, and with no
+        // list here the person saw four panes and no way to their agents (to-do #129). Beside
+        // that sidebar Desktop's list is narrower, its agents' rows alone: at the terminal's
+        // width the two took half the window and stacked the panes in one column.
+        let widest = if self.view.direct_desktop {
+            RAIL_LEAST
+        } else {
+            RAIL
+        };
+        widest.min((self.view.size.0 * 3 / 10).max(RAIL_LEAST))
+    }
+    /// Whether this workspace draws the agents layout's list itself: Desktop paints its grid
+    /// with no Workspaces layer round it to draw one.
+    pub(crate) fn own_rail(&self) -> bool {
+        self.view.direct_desktop && self.agents_layout()
+    }
+    /// The agents in the list this workspace draws, in its order, with how deep each stands:
+    /// by what needs the person, each agent's helpers right under it.
+    fn own_rail_rows(&self) -> Vec<(crate::agents::Row, u8)> {
+        let rows = self.agent_rows();
+        let ordered = crate::agents::ordered(&rows).into_iter();
+        ordered.map(|(row, depth)| (row.clone(), depth)).collect()
+    }
+    /// The agents layout's list in Desktop, down the window's left under the header: each
+    /// agent a row as the terminal's list has it, a helper a step in under its agent.
+    pub(super) fn draw_own_rail(&self, grid: &mut Grid) {
+        if !self.own_rail() {
+            return;
         }
-        RAIL.min((self.view.size.0 * 3 / 10).max(RAIL_LEAST))
+        let theme = &self.view.theme;
+        let rail = self.agents_rail();
+        let foot = self.view.size.1.saturating_sub(1);
+        grid.fill(
+            Rect::new(0, 1, rail, foot.saturating_sub(1)),
+            theme.activity,
+        );
+        let rows = self.own_rail_rows();
+        if rows.is_empty() {
+            let quiet = Style {
+                fg: theme.popup_dim,
+                ..theme.activity
+            };
+            grid.label_at(2.0, 2, 1, "No agents running", quiet, rail - 2, 89);
+        }
+        let shown = rows.iter().enumerate().skip(self.own_rail_top(rows.len()));
+        for (i, (row, depth)) in shown.take(self.own_rail_room()) {
+            let y = 1 + (i - self.own_rail_top(rows.len())) as u16;
+            let active = self.layout_session_active(&row.session);
+            let measure = self.view.measure.as_ref();
+            crate::workspaces::paint_rail_agent(
+                grid,
+                (y, rail),
+                (row, *depth, active),
+                theme,
+                measure,
+            );
+        }
+    }
+    /// A press on the list Desktop's workspace draws: the agent on that row is looked at, its
+    /// pane in front or, for a helper, its screen in peek. Returns whether it was on the list:
+    /// the rows it draws, not the header over them or the bar at the foot under them, whose
+    /// branch took no press while the list took every one in its columns (Codex's review of
+    /// batch 3, 9).
+    pub(super) fn press_own_rail(&mut self, mouse: MouseEvent) -> bool {
+        let rows = 1..=self.own_rail_room() as u16;
+        if !self.own_rail()
+            || self.overlay_is_open()
+            || mouse.x >= self.agents_rail()
+            || !rows.contains(&mouse.y)
+        {
+            return false;
+        }
+        let rows = self.own_rail_rows();
+        let top = self.own_rail_top(rows.len());
+        match mouse.kind {
+            // Three rows a notch, as the terminal's list scrolls; it swallowed the wheel and
+            // the rows past the foot couldn't be reached (Codex's review of batch 2, 13).
+            MouseKind::ScrollUp => self.rail_top = top.saturating_sub(3),
+            MouseKind::ScrollDown => {
+                let most = rows.len().saturating_sub(self.own_rail_room());
+                self.rail_top = (top + 3).min(most);
+            }
+            MouseKind::Left => {
+                if let Some((row, _)) = rows.get(top + usize::from(mouse.y - 1)) {
+                    let id = row.session.clone();
+                    self.look_at_agent(&id);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+    /// How many rows the list Desktop's workspace draws has room for: from under the header to
+    /// over the bar at the foot.
+    fn own_rail_room(&self) -> usize {
+        usize::from(self.view.size.1.saturating_sub(2))
+    }
+    /// The first of `count` rows the list shows: as scrolled, and no further than shows its
+    /// last row at its foot, as the list shrinks.
+    fn own_rail_top(&self, count: usize) -> usize {
+        self.rail_top
+            .min(count.saturating_sub(self.own_rail_room()))
     }
     /// Whether the panes stand one above another: the agents layout's area is too narrow
     /// for two to keep `PANE_LEAST` columns each.
@@ -1225,10 +1322,14 @@ impl App {
             !self.source.entries.is_empty(),
         )
     }
+    /// Whether the agent with this row is the one looked at: a helper while peek shows it, and
+    /// otherwise the agent whose pane is in front.
     pub(crate) fn layout_session_active(&self, id: &str) -> bool {
-        self.dock
-            .active
-            .is_some_and(|active| self.agent_tab(id) == Some(active))
+        let tab = self.agent_tab(id);
+        if self.peek.is_some() {
+            return tab.is_some() && tab == self.peeked();
+        }
+        self.dock.active.is_some_and(|active| tab == Some(active))
     }
     fn layout_file(&self) -> Option<(String, bool)> {
         let buffer = &self.editors.get(self.active())?.buffer;
@@ -1283,15 +1384,30 @@ impl App {
         };
         let buttons = self.header_buttons();
         let name = file_name_of(self.workspace.root());
-        let count = self.dock.sessions.iter().filter(|s| s.tabbed).count();
+        let live = self.dock.sessions.iter().filter(|s| !s.exited);
+        let (tabs, helpers): (Vec<_>, Vec<_>) = live.partition(|s| s.tabbed);
         let text_end = buttons.last().unwrap().0.x - 2;
+        // Its helpers too: "1 sessions" stood over nine running (to-do #129).
         let suffix = if text_end >= self.agents_rail() + 28 {
-            format!(" · {count} sessions")
+            let mut said = match tabs.len() {
+                1 => " · 1 session".to_string(),
+                n => format!(" · {n} sessions"),
+            };
+            match helpers.len() {
+                0 => {}
+                1 => said.push_str(" · 1 helper"),
+                n => said.push_str(&format!(" · {n} helpers")),
+            }
+            said
         } else {
             String::new()
         };
         let rail = self.agents_rail();
-        let start = rail + 10;
+        // Desktop's list is this workspace's own, and the title stands over it.
+        let title = if self.own_rail() { 2 } else { rail + 2 };
+        // What it is then starts where the panes' words do, as the title starts where the
+        // list's do.
+        let start = if self.own_rail() { rail + 2 } else { rail + 10 };
         let prefix = if text_end.saturating_sub(start) >= 28 {
             "layout · "
         } else {
@@ -1300,7 +1416,7 @@ impl App {
         let fixed = (prefix.chars().count() + suffix.chars().count()) as u16;
         let room = text_end.saturating_sub(start + fixed);
         let name = crate::context::elide(&name, room as f32, self.view.measure.as_ref());
-        grid.label_at((rail + 2) as f32, rail + 2, 0, "AGENTS", strong, start, 85);
+        grid.label_at(f32::from(title), title, 0, "AGENTS", strong, start, 85);
         grid.label_at(
             start as f32,
             start,
@@ -1827,22 +1943,28 @@ fn layout_thumbnails_leave_room_inside_the_selected_menu_row() {
 
 #[test]
 #[cfg_attr(not(unix), ignore = "the test session needs a Unix shell")]
-fn desktop_uses_the_space_beside_its_own_workspace_list_for_the_agents_layout() {
+fn desktop_keeps_the_agents_list_beside_the_panes_in_the_agents_layout() {
+    // Desktop's sidebar lists workspaces, not agents: with the list's room given to the panes,
+    // the person saw four panes and no way to their agents (to-do #129). Desktop's workspace
+    // draws the list itself where the terminal's Workspaces layer draws it.
     #[cfg(unix)]
     {
         let mut app = agents_at(130, 44);
         let width = app.view.size.0;
         let terminal = app.dock_area().unwrap();
         assert_eq!(terminal.x, RAIL);
+        assert!(!app.own_rail(), "the terminal's Workspaces layer draws it");
         app.view.desktop = true;
         app.view.direct_desktop = true;
+        assert!(app.own_rail());
+        // Narrower beside Desktop's own sidebar, and the panes take the rest.
+        let rail = app.agents_rail();
+        assert!(rail >= RAIL_LEAST && rail < terminal.x, "{rail}");
         let desktop = app.dock_area().unwrap();
-        assert_eq!((desktop.x, desktop.w), (0, width));
+        assert_eq!((desktop.x, desktop.right()), (rail, terminal.right()));
         let groups = app.group_rects();
         assert_eq!(groups.len(), 4);
-        assert!(groups.iter().any(|(_, r)| r.x == 0));
+        assert!(groups.iter().all(|(_, r)| r.x >= app.agents_rail()));
         assert!(groups.iter().any(|(_, r)| r.right() == width));
-        app.view.direct_desktop = false;
-        assert_eq!(app.dock_area(), Some(terminal));
     }
 }

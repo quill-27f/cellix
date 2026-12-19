@@ -551,25 +551,30 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
         .parent()
         .unwrap();
     let path = format!("{}:/usr/bin:/bin", upgraded.display());
-    let mut broker = KillOnDrop(spawn_copied(
-        Command::new(&installed)
-            .arg("workspace-broker")
-            .arg(&root)
-            .current_dir(&root)
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", home.join(".config"))
-            .env("XDG_CACHE_HOME", home.join(".cache"))
-            .env("XDG_DATA_HOME", home.join(".local/share"))
-            .env("PATH", &path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    ));
+    let start = || {
+        KillOnDrop(spawn_copied(
+            Command::new(&installed)
+                .arg("workspace-broker")
+                .arg(&root)
+                .current_dir(&root)
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
+                .env("XDG_CACHE_HOME", home.join(".cache"))
+                .env("XDG_DATA_HOME", home.join(".local/share"))
+                .env("PATH", &path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        ))
+    };
+    let mut broker = start();
     // The copy is cold, as an upgrade's is: it's waited for as a client waits.
     wait_broker(&mut broker.0, &root);
-    // A window attached, as Cellix on the folder keeps it.
+    // A window attached, as Cellix on the folder keeps it. A broker with nothing to do ends
+    // after two seconds, so on a busy machine this one may have gone before the window came:
+    // it's started again, as a window starts one.
     let socket = cellix_agent::socket_path(&root);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + cellix::server::START_MOST;
     let _window = loop {
         if let Ok(mut stream) = UnixStream::connect(&socket) {
             let line = format!(
@@ -579,11 +584,16 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
             writeln!(stream, "{line}").unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut welcome = String::new();
-            reader.read_line(&mut welcome).unwrap();
-            assert!(welcome.contains(r#""attached":true"#), "{welcome}");
-            break stream;
+            let _ = reader.read_line(&mut welcome);
+            if welcome.contains(r#""attached":true"#) {
+                break stream;
+            }
         }
-        assert!(Instant::now() < deadline, "the broker never answered");
+        if broker.0.try_wait().unwrap().is_some() {
+            broker = start();
+            wait_broker(&mut broker.0, &root);
+        }
+        assert!(Instant::now() < deadline, "no broker took the window");
         std::thread::sleep(Duration::from_millis(50));
     };
 
@@ -671,6 +681,15 @@ fn wait_broker(broker: &mut std::process::Child, root: &std::path::Path) {
         assert!(Instant::now() < deadline, "the broker never answered");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Whether the broker a test started as process `pid` still runs, as a window's launch says
+/// of the one it started (`cellix_agent::route::Launched`). One that ended and wasn't waited
+/// for yet still counts: the window then waits its minute, as it would for one still starting.
+#[cfg(unix)]
+fn broker_runs(pid: u32) -> Option<bool> {
+    // SAFETY: kill with signal 0 only asks whether the process is there.
+    Some(unsafe { libc::kill(pid as i32, 0) } == 0)
 }
 
 /// Starts `program` as `root`'s broker, as a window does.
@@ -764,11 +783,10 @@ fn a_window_attaches_again_once_its_broker_is_ended() {
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
     let brokers = std::sync::Mutex::new(Vec::new());
     let launch = || {
-        brokers
-            .lock()
-            .unwrap()
-            .push(start_broker(program, &root, &home));
-        Ok(())
+        let broker = start_broker(program, &root, &home);
+        let pid = broker.0.id();
+        brokers.lock().unwrap().push(broker);
+        Ok(move || broker_runs(pid))
     };
     let (mut window, _) =
         cellix_agent::attach(&root, Default::default(), (false, false, false), launch).unwrap();
@@ -784,11 +802,10 @@ fn a_window_attaches_again_once_its_broker_is_ended() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let launch = || {
-        brokers
-            .lock()
-            .unwrap()
-            .push(start_broker(program, &root, &home));
-        Ok(())
+        let broker = start_broker(program, &root, &home);
+        let pid = broker.0.id();
+        brokers.lock().unwrap().push(broker);
+        Ok(move || broker_runs(pid))
     };
     window.attach_again(false, launch).unwrap();
     assert!(!window.broker_gone());
@@ -798,6 +815,88 @@ fn a_window_attaches_again_once_its_broker_is_ended() {
     assert_eq!(answer.code, cellix_agent::team::code::OK, "{said}");
     drop(window);
     drop(first);
+}
+
+/// A window waits for the broker it started while that runs, as a client waits for a server
+/// it started: beside a full check one took past the 5 s a window once gave it, and the window
+/// failed to attach with NotFound, the socket the broker hadn't made yet. One that ended
+/// without answering is given up on at once, not waited for.
+#[test]
+#[cfg(unix)]
+fn a_window_waits_for_the_broker_it_started_while_that_runs() {
+    use std::process::Stdio;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    let dir = short_dir();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let root = root.canonicalize().unwrap();
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+
+    // Slow: the broker starts seven seconds after it's launched, its process running all along.
+    let slow = Mutex::new(None);
+    let launch = || {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 7; exec \"$0\" workspace-broker \"$1\""])
+            .arg(program)
+            .arg(&root)
+            .current_dir(&root);
+        test_env(&mut command, &home);
+        let broker = KillOnDrop(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let pid = broker.0.id();
+        *slow.lock().unwrap() = Some(broker);
+        Ok(move || broker_runs(pid))
+    };
+    let began = Instant::now();
+    let (window, _) =
+        cellix_agent::attach(&root, Default::default(), (false, false, false), launch).unwrap();
+    assert!(
+        began.elapsed() >= Duration::from_secs(7),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!window.broker_gone());
+    drop(window);
+    drop(slow);
+
+    // Ended: what was launched exits without making a broker.
+    let ended = Arc::new(Mutex::new(None::<std::process::Child>));
+    let launch = || {
+        let child = Command::new("sh")
+            .args(["-c", "exit 3"])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        *ended.lock().unwrap() = Some(child);
+        let ended = ended.clone();
+        Ok(move || {
+            let mut child = ended.lock().unwrap();
+            Some(child.as_mut().unwrap().try_wait().unwrap().is_none())
+        })
+    };
+    let began = Instant::now();
+    let failed = cellix_agent::attach(&root, Default::default(), (false, false, false), launch)
+        .err()
+        .expect("no broker took the window");
+    assert!(
+        failed.to_string().contains("ended as it started"),
+        "{failed}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 /// On Linux a broker whose program an upgrade took away is known by it ("… (deleted)"), and a
@@ -824,11 +923,10 @@ fn a_window_replaces_a_broker_whose_program_an_upgrade_took() {
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
     let started = std::sync::Mutex::new(Vec::new());
     let launch = || {
-        started
-            .lock()
-            .unwrap()
-            .push(start_broker(program, &root, &home));
-        Ok(())
+        let broker = start_broker(program, &root, &home);
+        let pid = broker.0.id();
+        started.lock().unwrap().push(broker);
+        Ok(move || broker_runs(pid))
     };
     let (window, _) =
         cellix_agent::attach(&root, Default::default(), (false, false, false), launch).unwrap();
@@ -1143,7 +1241,32 @@ fn todo_verbs_write_the_workspace_list() {
                 && item["description"] == "The first pass."),
         "{json}"
     );
-    done(&["todo", "describe", &parent]);
+    // With no words it's read, as an agent reading a to-do means it, and kept (to-do #125);
+    // `show` says the whole of it.
+    assert_eq!(
+        done(&["todo", "describe", &parent]).trim(),
+        "The first pass."
+    );
+    let shown = done(&["todo", "show", &parent]);
+    for words in [
+        "Ship the release",
+        "State: ",
+        "Owner: ",
+        "Sub-tasks:",
+        "Write the changelog",
+        "Description:\nThe first pass.",
+    ] {
+        assert!(shown.contains(words), "{words:?} missing:\n{shown}");
+    }
+    let shown: serde_json::Value =
+        serde_json::from_str(&done(&["todo", "show", &parent, "--json"])).unwrap();
+    assert_eq!(shown["item"]["description"], "The first pass.", "{shown}");
+    assert_eq!(
+        shown["children"][0]["text"], "Write the changelog",
+        "{shown}"
+    );
+    // An empty argument takes it away.
+    done(&["todo", "describe", &parent, ""]);
     let json = done(&["todo", "list", "--json"]);
     let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
     assert!(
@@ -1152,6 +1275,7 @@ fn todo_verbs_write_the_workspace_list() {
             .any(|item| item["text"] == "Ship the release" && item["description"] == ""),
         "taken away: {json}"
     );
+    assert!(done(&["todo", "show", &parent]).contains("No description."));
     done(&["todo", "set", &child, "done"]);
     let json = done(&["todo", "list", "--json"]);
     let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
@@ -3097,9 +3221,13 @@ fn desktop_reconnect_checks_the_original_broker_before_taking_focus() {
     let mut broker = None;
     let modes = (false, false, false);
     let reconnect = |id: &str| {
-        cellix_agent::attach_runtime(&root, Default::default(), modes, Some(id), || {
-            panic!("must not launch")
-        })
+        cellix_agent::attach_runtime(
+            &root,
+            Default::default(),
+            modes,
+            Some(id),
+            || -> std::io::Result<()> { panic!("must not launch") },
+        )
     };
     assert!(reconnect(&"0".repeat(32)).is_err());
     let (window, _) = cellix_agent::attach(&root, Default::default(), modes, || {

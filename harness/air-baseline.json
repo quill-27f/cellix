@@ -649,6 +649,18 @@
   "331-setup-sign-in-narrow": {
     "'led×er' above a line": 5
   },
+  "332-manage-harness-reported": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "333-manage-harness-reported-72": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "334-manage-harness-pace": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
+  "335-manage-harness-pace-72": {
+    "'▾ HARNESS SETTINGS' below a line": 0
+  },
   "34-hover-header": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },

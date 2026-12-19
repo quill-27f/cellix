@@ -5,7 +5,7 @@ use cellix_wire::state::{
 };
 
 use super::*;
-use cellix_render::{RegionKind, region};
+use cellix_render::{CellMeasure, RegionKind, region};
 
 const A: ObjectId = 7;
 const B: ObjectId = 8;
@@ -98,7 +98,7 @@ impl Fixture {
     }
 
     fn input(&mut self, input: Input) {
-        let out = self.window.input(&mut self.replica, &input);
+        let out = self.window.input(&mut self.replica, &input, &CellMeasure);
         self.take(out);
         self.draw();
     }
@@ -139,7 +139,8 @@ impl Fixture {
     }
 
     fn draw(&mut self) {
-        self.window.draw(&self.replica, &mut self.grid);
+        self.window
+            .draw(&self.replica, &mut self.grid, &CellMeasure);
     }
 
     /// The server's batch: these changes on top of the last.
@@ -389,6 +390,37 @@ fn panes_side_by_side_watch_both_documents() {
     assert_eq!(watches(&f), [(B, true)]);
 }
 
+/// The tab and status rows take the window's own theme, which its client sets from the
+/// person's appearance (plan §5), in the dark theme and the light alike.
+#[test]
+fn the_chrome_is_drawn_in_the_window_s_theme() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("one\ntwo\n");
+        f.window.theme = theme;
+        f.draw();
+        let (w, h) = f.window.size;
+        let row = f.grid.row_text(0);
+        let behind = row.find("b.txt").expect("b.txt's tab") as u16;
+        assert_eq!(
+            f.grid.cell(1, 0).style,
+            theme.tab_active,
+            "the tab in front"
+        );
+        assert_eq!(f.grid.cell(behind, 0).style, theme.tab, "a tab behind");
+        assert_eq!(
+            f.grid.cell(w - 1, 0).style,
+            theme.tab,
+            "the row after the tabs"
+        );
+        assert_eq!(f.grid.cell(0, h - 1).style, theme.status, "the status row");
+        assert_eq!(
+            f.grid.cell(w - 1, h - 1).style,
+            theme.status,
+            "the status row's end"
+        );
+    }
+}
+
 /// A window holding lines `parts` of `text` as document A, each part a chunk of its own.
 fn held_in(text: &str, parts: &[(u32, u32)]) -> Fixture {
     let starts: Vec<usize> = std::iter::once(0)
@@ -550,7 +582,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
     };
     let drawn = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, TEXT);
-        client.draw(&mut grid);
+        client.draw(&mut grid, &CellMeasure);
         (0..grid.height())
             .map(|y| {
                 (0..grid.width())
@@ -589,16 +621,19 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
         vec![A],
     ));
     for _ in 0..45 {
-        client.input(&Input::Key {
-            key: Key::Down,
-            mods: Mods::default(),
-            repeat: false,
-        });
+        client.input(
+            &Input::Key {
+                key: Key::Down,
+                mods: Mods::default(),
+                repeat: false,
+            },
+            &CellMeasure,
+        );
     }
     // The lines it stands on, as the server sends what's watched.
     client.take(snapshot(2, 2, vec![], vec![A]));
     for _ in 0..3 {
-        client.input(&shift(Key::Right));
+        client.input(&shift(Key::Right), &CellMeasure);
     }
     let before = client.window.panes[0].view();
     assert_eq!(before.caret, (45, 3));
@@ -695,7 +730,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     };
     let status = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, TEXT);
-        client.draw(&mut grid);
+        client.draw(&mut grid, &CellMeasure);
         let y = grid.height() - 1;
         (0..grid.width())
             .map(|x| grid.cell(x, y).symbol.clone())
@@ -725,7 +760,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         vec![1],
     ));
     for _ in 0..5 {
-        client.input(&key(Key::Down, false));
+        client.input(&key(Key::Down, false), &CellMeasure);
     }
     assert_eq!(client.window.panes[0].view().caret, (5, 0));
     // With no path, the status row names it by its label.
@@ -759,12 +794,12 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         vec![41],
     ));
     assert_eq!(client.window.active(), None);
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(40));
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(41));
     for _ in 0..5 {
-        client.input(&key(Key::Down, false));
+        client.input(&key(Key::Down, false), &CellMeasure);
     }
     client.take(start(5));
     client.take(snapshot(
@@ -781,7 +816,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     );
 
     // a.txt gone, b.txt and c.txt left: Ctrl+Shift+Tab goes to the last tab.
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     client.take(start(6));
     client.take(snapshot(
         6,
@@ -791,7 +826,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     ));
     assert_eq!(client.window.active(), None);
     assert!(status(&mut client).contains("renamed or deleted"));
-    client.input(&key(Key::BackTab, true));
+    client.input(&key(Key::BackTab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(61));
     // c.txt gone, b.txt and d.txt left: Ctrl+Tab goes to the first.
     client.take(start(7));
@@ -802,7 +837,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         vec![],
     ));
     assert_eq!(client.window.active(), None);
-    client.input(&key(Key::Tab, true));
+    client.input(&key(Key::Tab, true), &CellMeasure);
     assert_eq!(client.window.active(), Some(70));
 
     // b.txt gone, then back with no key pressed: the word that it's gone goes with it.
@@ -1092,4 +1127,253 @@ fn typing_waiting_for_a_line_on_its_way_doesnt_ask_again() {
         .collect();
     assert_eq!(edits, [(at, "a".to_string()), (at + 1, "b".to_string())]);
     assert!(!f.row(7).contains("Waiting"), "{}", f.row(7));
+}
+
+/// The lines of `text` from `first` to `end` as a chunk of `id`, at revision 1.
+fn chunk_of(id: ObjectId, generation: u32, text: &str, first: u32, end: u32) -> Change {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .chain(std::iter::once(text.len()))
+        .collect();
+    let (from, to) = (starts[first as usize], starts[end as usize]);
+    Change::Chunk {
+        id,
+        generation,
+        revision: 1,
+        chunk: Chunk {
+            first,
+            start: from as u64,
+            text: text[from..to].into(),
+        },
+    }
+}
+
+fn edits(f: &Fixture) -> Vec<(ObjectId, u64, u64, String)> {
+    (f.acts().iter())
+        .filter_map(|a| match &a.action {
+            Action::Edit { at, remove, insert } => Some((a.target, *at, *remove, insert.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Typing and a Save that wait for a file's lines are for that file: closed elsewhere before
+/// its lines come, what waited is dropped and the window says so. It went into the file in
+/// front after, here B, and saved it (Codex's batch 6 review, 5).
+#[test]
+fn input_waiting_for_a_file_that_closes_is_dropped_and_said() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let other = "other\n";
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.window.panes[0].place((40, 0), false);
+    f.key(Key::Char('a'), false);
+    f.key(Key::Char('s'), true);
+    assert!(f.acts().is_empty(), "{:?}", f.sent);
+    // Another window closes A: B is in front now.
+    f.batch(
+        0,
+        vec![
+            Change::Shell(Shell {
+                revision: 3,
+                tabs: vec![tab(B, "b.txt", false)],
+                ..Shell::default()
+            }),
+            Change::Gone(A),
+        ],
+    );
+    assert_eq!(f.window.active(), Some(B));
+    let generation = f.replica.doc(B).map_or(0, |d| d.generation);
+    f.batch(
+        0,
+        vec![
+            Change::Invalidate {
+                id: B,
+                head: head(other, 1),
+            },
+            chunk_of(B, generation, other, 0, 2),
+        ],
+    );
+    assert!(f.acts().is_empty(), "nothing done to B: {:?}", f.acts());
+    let said = f.window.said.clone().unwrap_or_default();
+    assert!(said.contains("a.txt"), "{said}");
+    assert!(!f.row(7).contains("Waiting"), "{}", f.row(7));
+    // Typing now goes into B.
+    f.key(Key::Char('b'), false);
+    assert_eq!(edits(&f), [(B, 0, 0, "b".to_string())]);
+}
+
+/// Select All covers the text it highlighted: another writer's text after it isn't taken in
+/// by typing over it, and a window restored after a restart doesn't carry it. Typing removed
+/// all six bytes, three of them never highlighted (Codex's batch 6 review, 6).
+#[test]
+fn select_all_covers_only_the_text_it_highlighted() {
+    let mut f = fixture("abc");
+    f.key(Key::Char('a'), true);
+    assert!(
+        (f.window.kept(&f.replica).panes[0].views.iter())
+            .all(|(_, v)| v.whole == DocView::default().whole),
+        "not carried to another server"
+    );
+    let append = f.splice(3, 0, "xyz", 0);
+    f.batch(0, vec![append]);
+    f.key(Key::Char('X'), false);
+    assert_eq!(edits(&f), [(A, 0, 3, "X".to_string())]);
+    assert_eq!(f.acts()[0].revision, 2);
+}
+
+/// A file not yet known, as a tab just picked, isn't taken for an empty one: typing and Select
+/// All wait for its head and lines. Its stand-in head of one empty line let Ctrl+A then x put
+/// x in at 0, removing nothing (Codex's batch 6 review, 7).
+#[test]
+fn a_file_not_yet_known_is_not_edited_as_an_empty_one() {
+    let other = "hello\nworld\n";
+    for select in [false, true] {
+        let mut f = fixture("alpha\nbeta\n");
+        f.key(Key::Tab, true);
+        assert_eq!(f.window.active(), Some(B));
+        assert!(!f.replica.doc(B).unwrap().known);
+        if select {
+            f.key(Key::Char('a'), true);
+        }
+        f.key(Key::Char('x'), false);
+        assert!(edits(&f).is_empty(), "{:?}", f.acts());
+        let generation = f.replica.doc(B).unwrap().generation;
+        f.batch(
+            0,
+            vec![
+                Change::Invalidate {
+                    id: B,
+                    head: head(other, 1),
+                },
+                chunk_of(B, generation, other, 0, 2),
+            ],
+        );
+        let remove = if select { other.len() as u64 } else { 0 };
+        assert_eq!(edits(&f), [(B, 0, remove, "x".to_string())], "{select}");
+    }
+}
+
+/// A selection whose far end isn't held asks for that end's line, and typing over it goes in
+/// once it comes; an end past a file another writer shortened comes inside it. Only the
+/// caret's line was asked for, so the edit waited for good, and every key behind it
+/// (Codex's batch 6 review, 8).
+#[test]
+fn a_selections_far_end_is_asked_for_and_kept_inside_the_file() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let starts: Vec<u64> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i as u64 + 1))
+        .collect();
+    let mut f = held_in(&text, &[(0, 60)]);
+    f.window.panes[0].place((2, 0), false);
+    f.window.panes[0].place((50, 0), true);
+    f.window.panes[0].show_caret();
+    f.replica.doc_mut(A).unwrap().evict(&[Lines::new(44, 60)]);
+    f.key(Key::Char('x'), false);
+    assert!(edits(&f).is_empty(), "{:?}", f.acts());
+    let watch = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("a watch");
+    assert!(
+        watch.need.iter().any(|r| r.start <= 2 && 2 < r.end),
+        "the anchor's line asked for: {watch:?}"
+    );
+    // The server's answer: what the watch needs.
+    let answer = (watch.need.iter())
+        .map(|r| chunk_of(A, watch.generation, &text, r.start, r.end))
+        .collect();
+    f.batch(0, answer);
+    assert_eq!(
+        edits(&f),
+        [(A, starts[2], starts[50] - starts[2], "x".to_string())]
+    );
+
+    // Another writer cuts the file to ten lines under a selection of lines 50 to 55.
+    let mut f = held_in(&text, &[(0, 60)]);
+    f.window.panes[0].place((50, 0), false);
+    f.window.panes[0].place((55, 0), true);
+    f.batch(
+        0,
+        vec![Change::Splice {
+            id: A,
+            from: 1,
+            to: 2,
+            at: starts[10],
+            remove: text.len() as u64 - starts[10],
+            lines: 11,
+            insert: String::new(),
+            by: 0,
+        }],
+    );
+    assert_eq!(f.window.panes[0].view().anchor, Some((10, 0)));
+    // The lines it cut are asked for again, and come.
+    let generation = f.replica.doc(A).unwrap().generation;
+    let cut = &text[..starts[10] as usize];
+    f.batch(
+        0,
+        vec![Change::Chunk {
+            id: A,
+            generation,
+            revision: 2,
+            chunk: Chunk {
+                first: 0,
+                start: 0,
+                text: cut.into(),
+            },
+        }],
+    );
+    f.key(Key::Char('y'), false);
+    assert_eq!(edits(&f), [(A, starts[10], 0, "y".to_string())]);
+}
+
+/// A line the server can't send, too long for any batch, is said, and typing that waited
+/// for it is dropped rather than left waiting for good (Codex's batch 6 review, 9).
+#[test]
+fn a_line_refused_drops_what_waited_and_says_why() {
+    let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    let mut f = held_in(&text, &[(0, 12)]);
+    f.window.panes[0].place((40, 0), false);
+    f.key(Key::Char('a'), false);
+    assert!(!f.window.waiting.is_empty());
+    let refuse = |f: &mut Fixture| {
+        f.window.reply(
+            &f.replica,
+            &Reply {
+                serial: 0,
+                outcome: cellix_wire::state::Outcome::Rejected,
+                revision: 1,
+                correction: Some("Line 41 of a.txt is too long to show".into()),
+            },
+        );
+        f.draw();
+    };
+    refuse(&mut f);
+    assert!(f.window.waiting.is_empty());
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("Line 41 of a.txt is too long to show")
+    );
+    let generation = f.replica.doc(A).unwrap().generation;
+    f.batch(0, vec![chunk_of(A, generation, &text, 30, 40)]);
+    assert!(edits(&f).is_empty(), "{:?}", f.acts());
+    // Typed there again, the line, still marked as on its way, is asked for again rather
+    // than waited for, and refused again: the window doesn't wait for good.
+    f.sent.clear();
+    f.key(Key::Char('b'), false);
+    let watch = (f.sent.iter())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("asked again");
+    assert!(
+        watch.need.iter().any(|r| r.start <= 40 && 40 < r.end),
+        "{watch:?}"
+    );
+    refuse(&mut f);
+    assert!(f.window.waiting.is_empty());
+    f.key(Key::Up, false);
+    assert_eq!(f.window.panes[0].view().caret, (39, 0), "keys go in again");
 }

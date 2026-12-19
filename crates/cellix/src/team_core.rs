@@ -1114,7 +1114,11 @@ impl Team {
             None => self.free_name(sessions, &kind),
         };
         let caller = caller_index(sessions, from);
-        let parent = caller.and_then(|i| sessions[i].called().map(str::to_string));
+        // A caller that has put its name aside (`env -u CELLIX_NAME cellix agent run …`)
+        // starts an agent of the person's, with a tab of its own: its session still found it
+        // by where it's held, and it was recorded as the parent all the same (to-do #128).
+        let parent = (caller.filter(|_| from.name.is_some()))
+            .and_then(|i| sessions[i].called().map(str::to_string));
         let someone = if from.agent { "An agent" } else { "You" };
         // The person knows an agent by what it is, the sentence's subject, and which one by its
         // tab's name as the tab shows it, said after the sentence (`Start::tab`).

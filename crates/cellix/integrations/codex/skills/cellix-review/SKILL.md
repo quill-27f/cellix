@@ -29,10 +29,12 @@ It fails if there's no such comment, so read the result.
 
 When you've done what a comment asks, say so with `cellix reply <id> --done "what you did"`. Its
 card shows it addressed by you, and the reviewer resolves it or says it isn't done, which reaches
-you as a reply. Don't resolve comments yourself.
+you as a reply. Leave resolving to the reviewer: they decide whether your change answers
+the comment.
 
 A `<proposed_plan>` reaches the reviewer by itself when your turn ends. For any other plan, write
 it to a Markdown file and run
 `cellix plan <file>`. It waits for the reviewer. It prints `Approved.` when you can go ahead, and
 exits 1 with what to change when the plan is sent back. With a project harness's roles open, it
-may also say which of the plan's steps it gave to which role: don't do those steps yourself.
+may also say which of the plan's steps it gave to which role. Those steps are under way in
+other sessions, so doing one yourself would do it twice.

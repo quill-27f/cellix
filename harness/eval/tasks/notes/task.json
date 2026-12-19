@@ -1,0 +1,10 @@
+{
+  "title": "Sync local edits both ways",
+  "description": "notes only pulls from the server so far (`sync.pull`). Add `sync.push(store, server)`, which sends the notes edited here since the last sync, and `sync.run(store, server)`, which pushes and then pulls, so that edits made here and edits made elsewhere both end up on both sides. When the server already has a newer revision of a note edited here (someone else changed it first), the edit made here must not be lost: keep it as a note of its own whose text is ours, beside the server's version. server.py is a stand-in for the real server and behaves as it does.",
+  "criteria": [
+    "after `sync.run`, every note edited here is on the server, and the store holds the server's newest revision of every note",
+    "an edit made here that conflicts with a newer one on the server is kept as a note of its own, not lost",
+    "an edit is sent once: a second `sync.run` with nothing new sends nothing",
+    "the existing tests still pass"
+  ]
+}
