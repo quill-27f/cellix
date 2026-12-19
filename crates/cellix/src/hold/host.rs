@@ -98,28 +98,47 @@ fn ensure_private(folder: &Path) -> io::Result<()> {
 
 /// Starts a host for `job`, and connects to it. `program` is Cellix itself.
 pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
-    ensure_private(folder)?;
     let id = std::process::id();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let socket = folder.join(format!("{id}-{stamp}.sock"));
+    let names = std::iter::once(format!("{id}-{stamp}"))
+        .chain((1..).map(move |n| format!("{id}-{stamp}-{n}")));
+    start_named(program, folder, job, names)
+}
+
+/// `start`, at the first of `names` nobody has. A name is taken by making its lock, which only
+/// one can make, before anything is written at it, and one with anything at it already is
+/// passed over: two starts in one process can come to the same name, and the second wrote over
+/// the first's notes and was handed the first's host (noend fixes' review, 1).
+#[doc(hidden)]
+pub fn start_named(
+    program: &Path,
+    folder: &Path,
+    job: &Job,
+    names: impl IntoIterator<Item = String>,
+) -> io::Result<Held> {
+    ensure_private(folder)?;
+    let socket = reserve(folder, names)?;
     let notes = socket.with_extension("json");
     // The program learns where it's held, so an agent's hooks can leave word of how to
     // resume it beside its socket.
     let mut job = job.clone();
     job.env
         .push(format!("{}={}", super::HELD_VAR, socket.display()));
-    std::fs::write(&notes, serde_json::to_vec(&job)?)?;
+    let written = std::fs::write(&notes, serde_json::to_vec(&job)?);
     // Apart from this window, its terminal and the app that runs it, so none of them ending
     // takes the program with it.
     let dir = folder.to_path_buf();
-    let (_, started) = crate::apart::start_watched(
-        program,
-        &[OsStr::new("session-host"), socket.as_os_str()],
-        &dir,
-        "host",
-    )?;
+    let launched = written.and_then(|()| {
+        crate::apart::start_watched(
+            program,
+            &[OsStr::new("session-host"), socket.as_os_str()],
+            &dir,
+            "host",
+        )
+    });
+    let (_, started) = launched.inspect_err(|_| give_up(&socket))?;
     // Waited for while it runs, as a client waits for a server it started: a first start
     // after an update, or one on a busy machine, took past the 5 s it once had, and the
     // agent failed with "No such file or directory", the socket it hadn't made yet.
@@ -132,6 +151,7 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
         if started.running() == Some(false) {
             // Its socket may have come as it ended.
             return Held::connect(&socket).map_err(|_| {
+                give_up(&socket);
                 io::Error::other(format!("the session's host ended as it started ({failed})"))
             });
         }
@@ -148,6 +168,60 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
     }
 }
 
+/// How many names a start tries before it gives up.
+const NAMES_TRIED: usize = 64;
+
+/// The socket's path of the first of `names` that's free in `folder`, taken: its lock is made
+/// there, which only one can make. A name with a socket or notes at it, from a Cellix before
+/// names were locked or a start that never finished, is passed over and left as it is.
+fn reserve(folder: &Path, names: impl IntoIterator<Item = String>) -> io::Result<PathBuf> {
+    for name in names.into_iter().take(NAMES_TRIED) {
+        let socket = folder.join(format!("{name}.sock"));
+        let lock = socket.with_extension(LOCK);
+        match make_lock(&lock) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        let used = ["sock", "json"]
+            .iter()
+            .any(|extension| std::fs::symlink_metadata(socket.with_extension(extension)).is_ok());
+        if used {
+            let _ = std::fs::remove_file(&lock);
+            continue;
+        }
+        return Ok(socket);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AddrInUse,
+        format!("no name was free in {}", folder.display()),
+    ))
+}
+
+/// Makes the lock at `path`, which must not be there yet: a name's, taken.
+fn make_lock(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Lets go of the name a start took and came to nothing with: its notes and lock, once no host
+/// holds the lock and no socket was bound at it.
+fn give_up(socket: &Path) {
+    let lock = socket.with_extension(LOCK);
+    if let Some(_held) = open_lock(&lock).and_then(|file| locked(file, &lock))
+        && std::fs::symlink_metadata(socket).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        let _ = std::fs::remove_file(socket.with_extension("json"));
+        let _ = std::fs::remove_file(&lock);
+    }
+}
+
 /// The sessions left running for a project, with what each is called.
 pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
@@ -161,28 +235,30 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
             // Its host is gone without finishing, as when the machine restarted, so what it
             // held is put aside to be offered again. A job that can't be read is forgotten.
             // Only once that's known: the lock its host holds while it lives is free, which
-            // the system does only as the host ends. A refused connect isn't (macOS refuses
-            // one when the backlog is full), nor is its program's having ended (a host waits
-            // for someone to see that), so a socket with no lock, from a Cellix before
-            // 0.39.0, is left as it is: taking a live host's socket away leaves its program
-            // with no one to reach it. One that isn't a socket at all, with no lock, reaches
-            // nobody. The lock is held until the entry is gone, so no host starts at its name
-            // meanwhile.
+            // the system does only as the host ends, and says it bound this very socket. A
+            // refused connect isn't (macOS refuses one when the backlog is full), nor is its
+            // program's having ended (a host waits for someone to see that), nor a free lock
+            // alone: a host whose bind failed leaves one beside a socket that's another's. So
+            // a socket with no lock, from a Cellix before 0.39.0, is left as it is: taking a
+            // live host's socket away leaves its program with no one to reach it. One that
+            // isn't a socket at all reaches nobody, and is taken away under a lock made for
+            // it. The lock is held until the entry is gone, so no host starts at its name
+            // meanwhile, and one that can't be told, such as a lock that isn't a file, leaves
+            // the entry alone.
             let lock = path.with_extension(LOCK);
-            let free = free_lock(&path);
-            let no_host = free.is_some()
-                || (std::fs::symlink_metadata(&lock)
-                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-                    && std::fs::symlink_metadata(&path).is_ok_and(|m| {
-                        use std::os::unix::fs::FileTypeExt;
-                        !m.file_type().is_socket()
-                    }));
-            if no_host && file_of(&path) == seen {
+            let held = match std::fs::symlink_metadata(&lock) {
+                Ok(_) => open_lock(&lock)
+                    .and_then(|file| locked(file, &lock))
+                    .filter(|file| seen.is_some() && bound_by(file) == seen),
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !a_socket(&path) => {
+                    make_lock(&lock).ok().and_then(|file| locked(file, &lock))
+                }
+                Err(_) => None,
+            };
+            if held.is_some() && file_of(&path) == seen {
                 put_aside(&path);
                 let _ = std::fs::remove_file(&path);
-                if free.is_some() {
-                    let _ = std::fs::remove_file(&lock);
-                }
+                let _ = std::fs::remove_file(&lock);
             }
             continue;
         }
@@ -199,12 +275,37 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
 /// The lock a host holds on its name while it lives, beside its socket.
 const LOCK: &str = "lock";
 
-/// The lock at `socket`'s name, taken: its host is gone. None while a host holds it, when there
-/// is none, or when the file locked is no longer the one at its path.
-fn free_lock(socket: &Path) -> Option<std::fs::File> {
-    let path = socket.with_extension(LOCK);
-    let file = std::fs::OpenOptions::new().read(true).open(&path).ok()?;
-    locked(file, &path)
+/// Whether what's at `path` is a socket, or can't be looked at: only what's seen not to be one
+/// is taken for a placeholder.
+fn a_socket(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .is_none_or(|m| m.file_type().is_socket())
+}
+
+/// The lock file at `path`, opened: only a plain file, never one a link leads to, and never
+/// waiting, as opening a FIFO with no writer does, which held up the broker's look for good
+/// (noend fixes' review, 4).
+fn open_lock(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+/// The socket a host's lock says it bound, as (device, inode): written once it had, so a lock
+/// with nothing in it, or another socket, is from a host whose bind failed.
+fn bound_by(lock: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::unix::fs::FileExt;
+    let mut text = [0; 64];
+    let read = lock.read_at(&mut text, 0).ok()?;
+    let text = std::str::from_utf8(&text[..read]).ok()?;
+    let (dev, ino) = text.trim().split_once(' ')?;
+    Some((dev.parse().ok()?, ino.parse().ok()?))
 }
 
 /// `file`, once it holds the exclusive lock on itself and is still the file at `path`: one
@@ -231,7 +332,14 @@ fn take_name(socket: &Path) -> io::Result<std::fs::File> {
         .create(true)
         .truncate(false)
         .mode(0o600)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(&path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} isn't a file", path.display()),
+        ));
+    }
     locked(file, &path).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::AddrInUse,
@@ -886,7 +994,7 @@ fn serve_client(
     (shared, visit): (&Arc<Mutex<Shared>>, u64),
     writer: &Outbox,
     master: &Arc<Mutex<Box<dyn MasterPty + Send>>>,
-    pid: Option<u32>,
+    program: &Arc<Program>,
     socket: &Path,
 ) {
     while let Ok((kind, payload)) = read_frame(&mut stream) {
@@ -936,21 +1044,14 @@ fn serve_client(
                     }
                     shared.stopping = true;
                 }
-                if let Some(pid) = pid {
-                    // SAFETY: only signals the process this host started, and its group.
-                    unsafe {
-                        libc::kill(-(pid as i32), libc::SIGHUP);
-                        libc::kill(pid as i32, libc::SIGHUP);
-                    }
+                if program.signal(libc::SIGHUP) {
                     // One that doesn't end on a hang-up, a shell that traps it or a program
-                    // that ignores it, is ended all the same a moment later.
+                    // that ignores it, is ended all the same a moment later, unless it was
+                    // waited for meanwhile.
+                    let program = program.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(STOP_GRACE);
-                        // SAFETY: as above; a group that has already gone is no one's.
-                        unsafe {
-                            libc::kill(-(pid as i32), libc::SIGKILL);
-                            libc::kill(pid as i32, libc::SIGKILL);
-                        }
+                        program.signal(libc::SIGKILL);
                     });
                 }
             }
@@ -961,8 +1062,91 @@ fn serve_client(
 
 /// Runs a job, serving its socket until the program has ended and someone has been told.
 pub fn serve(socket: &Path) -> io::Result<()> {
-    // Before anything is made at its name.
-    let _ = NAME.set(take_name(socket)?);
+    // The name first, before anything is made at it; then the socket, before anything is
+    // started: a host that couldn't bind had started its program and written its pid at a
+    // name that was another's (noend fixes' review, 2). It listens only once its program's
+    // pid is written: a start reads it as soon as the host answers.
+    let name = take_name(socket)?;
+    if std::fs::symlink_metadata(socket).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!("{} is another's", socket.display()),
+        ));
+    }
+    let quiet = bind_quiet(socket)?;
+    let bound = file_of(socket);
+    let _ = BOUND.set(bound);
+    // Said in the lock: what a look takes as this host's word that the socket is its own.
+    if let Some((dev, ino)) = bound {
+        use std::os::unix::fs::FileExt;
+        let _ = name.write_all_at(format!("{dev} {ino}\n").as_bytes(), 0);
+    }
+    let _ = NAME.set(name);
+    let served = run(socket, quiet);
+    if served.is_err() {
+        take_away(socket);
+    }
+    served
+}
+
+/// A socket bound at `path` that doesn't listen yet: it holds the path, and a connect is
+/// refused, which a start waits out, until `listen`.
+fn bind_quiet(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: a zeroed sockaddr_un is a valid, empty address.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.len() >= address.sun_path.len() || bytes.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} can't be a socket's path", path.display()),
+        ));
+    }
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (to, from) in address.sun_path.iter_mut().zip(bytes) {
+        *to = *from as libc::c_char;
+    }
+    let length = std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        address.sun_len = length as u8;
+    }
+    // SAFETY: a new socket, owned below.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the socket just made, owned by nothing else.
+    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    // Not the program's: it's started while this is open.
+    // SAFETY: flags on a socket this owns.
+    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the address is filled in to `length`, within its size.
+    let bound = unsafe {
+        libc::bind(
+            fd.as_raw_fd(),
+            (&raw const address).cast::<libc::sockaddr>(),
+            length as libc::socklen_t,
+        )
+    };
+    if bound != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
+/// Runs the job at `socket`, whose name is held and whose socket is bound, not yet listening.
+fn run(socket: &Path, quiet: std::os::fd::OwnedFd) -> io::Result<()> {
     let notes = socket.with_extension("json");
     let job: Job = serde_json::from_slice(&std::fs::read(&notes)?)?;
     let pair = native_pty_system()
@@ -990,6 +1174,12 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     if let Some(pid) = pid {
         let _ = std::fs::write(socket.with_extension("pid"), pid.to_string());
     }
+    // Only now does a start reach it, so what it reads beside the socket is there.
+    // SAFETY: the bound socket this owns.
+    if unsafe { libc::listen(quiet.as_raw_fd(), 128) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let listener = UnixListener::from(quiet);
     let reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
     let fd = pair.master.as_raw_fd().ok_or(io::ErrorKind::Unsupported)?;
     let (exit, notify) = UnixStream::pair()?;
@@ -1001,8 +1191,6 @@ pub fn serve(socket: &Path) -> io::Result<()> {
         ..job
     };
     std::fs::write(&notes, serde_json::to_vec(&quiet)?)?;
-    let listener = UnixListener::bind(socket)?;
-    let _ = BOUND.set(file_of(socket));
     let mut started_at = Vec::with_capacity(8);
     for number in [quiet.size.0, quiet.size.1, quiet.pixels.0, quiet.pixels.1] {
         started_at.extend(number.to_be_bytes());
@@ -1058,10 +1246,17 @@ pub fn serve(socket: &Path) -> io::Result<()> {
         }
     });
 
+    let program = Arc::new(Program {
+        pid,
+        reaped: Mutex::new(false),
+    });
     let ended = shared.clone();
     let place = socket.to_path_buf();
+    let waited = program.clone();
     std::thread::spawn(move || {
-        let _ = child.wait();
+        waited.wait(|| {
+            let _ = child.wait();
+        });
         // A child can exit before the reader has run. Wake the reader
         // and wait for its last call to take_output, however long that takes.
         drop(notify);
@@ -1106,14 +1301,80 @@ pub fn serve(socket: &Path) -> io::Result<()> {
         }
         let (writer, master, leaving) = (writer.clone(), master.clone(), shared.clone());
         let place = socket.to_path_buf();
+        let program = program.clone();
         std::thread::spawn(move || {
-            serve_client(stream, (&leaving, visit), &writer, &master, pid, &place);
+            serve_client(
+                stream,
+                (&leaving, visit),
+                &writer,
+                &master,
+                &program,
+                &place,
+            );
             if let Ok(mut shared) = leaving.lock() {
                 shared.clients.retain(|c| c.visit != visit);
             }
         });
     }
     Ok(())
+}
+
+/// The program this host started, signalled only while it's held unreaped: until it's waited
+/// for, its number, and its group's, can't be another's. The waiter reaped it before the rest
+/// of the host heard it had ended, and a stop meanwhile signalled a number free to be reused
+/// (noend fixes' review, 3).
+struct Program {
+    pid: Option<u32>,
+    reaped: Mutex<bool>,
+}
+
+impl Program {
+    /// Sends `signal` to the program and its group, unless it has been reaped. Says whether it
+    /// was sent.
+    fn signal(&self, signal: libc::c_int) -> bool {
+        let Some(pid) = self.pid.and_then(|pid| i32::try_from(pid).ok()) else {
+            return false;
+        };
+        let Ok(reaped) = self.reaped.lock() else {
+            return false;
+        };
+        if *reaped {
+            return false;
+        }
+        // SAFETY: the process this host started and its group, which it holds unreaped, so the
+        // numbers are still theirs.
+        unsafe {
+            libc::kill(-pid, signal);
+            libc::kill(pid, signal);
+        }
+        true
+    }
+
+    /// Waits for the program to end, leaving it unreaped, then `reap`s it under the lock a
+    /// signal takes: no signal goes out once it has been.
+    fn wait(&self, reap: impl FnOnce()) {
+        if let Some(pid) = self.pid {
+            loop {
+                // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                // SAFETY: waits on this host's own child, leaving it to be reaped.
+                let waited = unsafe {
+                    libc::waitid(
+                        libc::P_PID,
+                        pid as libc::id_t,
+                        &mut info,
+                        libc::WEXITED | libc::WNOWAIT,
+                    )
+                };
+                if waited == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    break;
+                }
+            }
+        }
+        let mut reaped = self.reaped.lock().unwrap_or_else(|e| e.into_inner());
+        reap();
+        *reaped = true;
+    }
 }
 
 /// How long a program asked to stop has to end on its hang-up before it's killed.
@@ -1150,6 +1411,13 @@ fn file_of(path: &Path) -> Option<(u64, u64)> {
 /// live host, and while the socket there is the one it bound or none: one bound there since,
 /// with its own notes, is another's. Its lock goes last, and is let go as the host exits.
 fn finish(socket: &Path) -> ! {
+    take_away(socket);
+    crate::apart::release();
+    std::process::exit(0);
+}
+
+/// What `finish` takes away, and a host that failed after binding.
+fn take_away(socket: &Path) {
     use std::os::unix::fs::MetadataExt;
     let lock = socket.with_extension(LOCK);
     let name = NAME.get().and_then(|file| file.metadata().ok());
@@ -1173,8 +1441,6 @@ fn finish(socket: &Path) -> ! {
         }
         let _ = std::fs::remove_file(&lock);
     }
-    crate::apart::release();
-    std::process::exit(0);
 }
 
 #[cfg(test)]
@@ -1211,9 +1477,98 @@ mod tests {
             let file = std::fs::File::create(socket.with_extension("lock")).unwrap();
             // SAFETY: an exclusive lock on a file of this test's own.
             assert_eq!(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) }, 0);
+            // As its host says once it bound the socket.
+            let (dev, ino) = file_of(&socket).unwrap();
+            (&file)
+                .write_all(format!("{dev} {ino}\n").as_bytes())
+                .unwrap();
             file
         });
         (socket, held)
+    }
+
+    /// A lock come free says its host ended, but not that the socket beside it was that host's:
+    /// one whose bind failed, at a name a host from before locks still listens at, leaves a free
+    /// lock there that never said it bound anything. Taking the entry away then cost a live
+    /// program its socket (noend fixes' review, 2).
+    #[test]
+    fn a_free_lock_that_never_said_it_bound_the_socket_leaves_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        let (socket, _) = left_entry(&folder, false);
+        std::fs::write(socket.with_extension("lock"), "").unwrap();
+        left_running(&folder);
+        assert!(socket.exists(), "the socket was taken away");
+        assert!(socket.with_extension("json").exists(), "its notes went");
+
+        // Nor one that says it bound another socket.
+        std::fs::write(socket.with_extension("lock"), "1 2\n").unwrap();
+        left_running(&folder);
+        assert!(socket.exists(), "the socket was taken away");
+    }
+
+    /// A look at what's left never waits on its lock: a FIFO there with no writer held the
+    /// broker's look for good, as opening one waits for a writer (noend fixes' review, 4).
+    #[test]
+    fn a_fifo_at_a_lock_never_holds_up_the_look() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        let (socket, _) = left_entry(&folder, false);
+        let fifo = std::ffi::CString::new(
+            socket
+                .with_extension("lock")
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        // SAFETY: makes a FIFO at a path of this test's own.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (done, looked) = std::sync::mpsc::channel();
+        let at = folder.clone();
+        std::thread::spawn(move || {
+            let _ = done.send(left_running(&at));
+        });
+        let found = looked.recv_timeout(Duration::from_secs(5));
+        assert!(found.is_ok(), "the look waited on the FIFO");
+        assert!(
+            socket.exists(),
+            "an entry that can't be told was taken away"
+        );
+        // Whatever still waits on it is let go.
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(socket.with_extension("lock"));
+    }
+
+    /// Once the program is reaped, its number is free for the system to give another, and its
+    /// group's with it: a stop or its later kill then signals nothing (noend fixes' review, 3).
+    #[test]
+    fn a_reaped_program_is_never_signalled() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let program = Program {
+            pid: Some(child.id()),
+            reaped: Mutex::new(false),
+        };
+        program.wait(|| {
+            child.wait().unwrap();
+        });
+        assert!(!program.signal(0), "a reaped program was signalled");
+
+        // One still running is.
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let program = Program {
+            pid: Some(child.id()),
+            reaped: Mutex::new(false),
+        };
+        assert!(program.signal(libc::SIGKILL));
+        program.wait(|| {
+            child.wait().unwrap();
+        });
     }
 
     /// A refused connect and a dead pid aren't proof a host is gone: a full backlog is refused

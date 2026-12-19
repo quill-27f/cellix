@@ -60,7 +60,7 @@ impl Drop for StopWhatRuns {
             {
                 let socket = file.path();
                 if socket.extension().is_some_and(|e| e == "sock")
-                    && let Ok(mut host) = std::os::unix::net::UnixStream::connect(&socket)
+                    && let Some(mut host) = connect_within(&socket, Duration::from_secs(1))
                 {
                     use std::io::Write;
                     let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
@@ -75,6 +75,22 @@ impl Drop for StopWhatRuns {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// A connection to `socket`, given up after `wait`: on Linux a connect to a listener whose
+/// queue is full waits for good, and a write timeout set once it's made can't bound that
+/// (noend fixes' review, 5). One left waiting ends with the test's process.
+#[cfg(unix)]
+fn connect_within(
+    socket: &std::path::Path,
+    wait: std::time::Duration,
+) -> Option<std::os::unix::net::UnixStream> {
+    let (made, connected) = std::sync::mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = made.send(std::os::unix::net::UnixStream::connect(socket));
+    });
+    connected.recv_timeout(wait).ok()?.ok()
 }
 
 /// A pid beside a socket may name another program by the time a test ends: the host's own

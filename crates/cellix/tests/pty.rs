@@ -845,9 +845,16 @@ impl Drop for StopServer {
             .flatten()
         {
             for (_, socket) in cellix::hold::left_running(&folder.path()) {
-                if let Ok(host) = cellix::hold::Held::connect(&socket) {
-                    host.kill();
-                    held.push(socket);
+                // Bounded, as a connect to a full queue on Linux waits for good; then the frame
+                // `Held::kill` sends.
+                if let Ok(mut host) =
+                    cellix_agent::route::connect_within(&socket, Duration::from_secs(1))
+                {
+                    use std::io::Write;
+                    let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
+                    if host.write_all(b"k\0\0\0\0").is_ok() {
+                        held.push(socket);
+                    }
                 }
             }
         }

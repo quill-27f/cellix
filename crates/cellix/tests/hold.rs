@@ -164,6 +164,50 @@ fn running(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// Two starts can come to the same name, as two in one process in the same fraction of a
+/// second: the second never writes over the first's notes, and the host it's handed is its
+/// own, never the first's, whose input and stop would have gone there (noend fixes' review, 1).
+#[test]
+fn a_start_never_takes_a_name_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let mut end = EndHeld::new(folder.clone());
+    let first = start(
+        &folder,
+        &job("First", "echo first-up; sleep 600", dir.path()),
+    );
+    end.hold(&first);
+    let (seen, _) = attach(&first);
+    read_until(&seen, "first-up");
+    let name = first
+        .socket
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let notes = std::fs::read(first.socket.with_extension("json")).unwrap();
+
+    let second = hold::start_named(
+        Path::new(env!("CARGO_BIN_EXE_cellix")),
+        &folder,
+        &job("Second", "echo second-up; sleep 600", dir.path()),
+        [name.clone(), format!("{name}-again")],
+    )
+    .unwrap();
+    end.hold(&second);
+    assert_ne!(
+        second.socket, first.socket,
+        "the second took the first's name"
+    );
+    assert_eq!(
+        std::fs::read(first.socket.with_extension("json")).unwrap(),
+        notes,
+        "the first's notes were written over"
+    );
+    let (again, _) = attach(&second);
+    read_until(&again, "second-up");
+}
+
 /// A host ending takes away its socket and the files beside it only while the socket at its
 /// path is the one it bound: one bound there since, with its own notes, is another host's,
 /// which taking it away would end (batch 5 review, 2).
@@ -804,18 +848,49 @@ fn run_in(held: &Held, seen: &Receiver<Vec<u8>>, line: &str, wanted: &str) -> St
     read_until(seen, wanted)
 }
 
-/// Ends what's held in `folder` once dropped, through each host, the test done or failed: Cellix
-/// ends none of them by itself, and they'd run on after the test's folder went.
-struct EndHeld(std::path::PathBuf);
+/// Ends what's held in `folder` once dropped, the test done or failed: Cellix ends none of them
+/// by itself, and they'd run on after the test's folder went. Each host it's given is ended
+/// through a connection of its own, made as it was given, which reaches it whatever has become
+/// of its socket since, as when the test is of that and failing (noend fixes' review, 5); any
+/// other still at its socket is ended through that.
+struct EndHeld {
+    folder: std::path::PathBuf,
+    hosts: Vec<(Held, i32)>,
+}
+
+impl EndHeld {
+    fn new(folder: std::path::PathBuf) -> Self {
+        Self {
+            folder,
+            hosts: Vec::new(),
+        }
+    }
+
+    /// Keeps a connection to `held`'s host, to end it through.
+    fn hold(&mut self, held: &Held) {
+        let host = cellix_agent::route::socket_peer(&held.socket, Duration::from_secs(5))
+            .unwrap()
+            .expect("the host's process") as i32;
+        self.hosts
+            .push((Held::connect(&held.socket).unwrap(), host));
+    }
+}
 
 impl Drop for EndHeld {
     fn drop(&mut self) {
         use std::os::unix::fs::PermissionsExt;
+        for (control, _) in &self.hosts {
+            control.kill();
+        }
         let open = |path: &Path| {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
         };
-        open(&self.0);
-        for entry in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+        open(&self.folder);
+        for entry in std::fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let socket = entry.path();
             if socket.extension().is_some_and(|e| e == "sock") {
                 open(&socket);
@@ -825,10 +900,36 @@ impl Drop for EndHeld {
             }
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !hold::left_running(&self.0).is_empty() && Instant::now() < deadline {
+        while (!hold::left_running(&self.folder).is_empty()
+            || self.hosts.iter().any(|(_, host)| running(*host)))
+            && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// A test's teardown ends a host it was given though its socket has gone and the test is
+/// failing: it keeps a connection of its own (noend fixes' review, 5).
+#[test]
+fn a_tests_teardown_ends_a_host_whose_socket_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Left", "echo up; sleep 600", dir.path()));
+    let (seen, _) = attach(&held);
+    read_until(&seen, "up");
+    let host = cellix_agent::route::socket_peer(&held.socket, Duration::from_secs(5))
+        .unwrap()
+        .expect("the host's process") as i32;
+    let mut end = EndHeld::new(folder.clone());
+    end.hold(&held);
+    std::fs::remove_file(&held.socket).unwrap();
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _end = end;
+        panic!("the test under the teardown failed");
+    }));
+    assert!(unwound.is_err());
+    assert!(!running(host), "the host outlived the teardown");
 }
 
 /// Waits for `file` to be written.
@@ -860,7 +961,12 @@ fn held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect() 
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let folder = dir.path().join("held");
-    let _end = EndHeld(folder.clone());
+    let mut end = EndHeld::new(folder.clone());
+    let mut start = |folder: &Path, job: &Job| {
+        let held = start(folder, job);
+        end.hold(&held);
+        held
+    };
     let rc = |name: &str, body: &str| {
         let path = dir.path().join(format!("{name}.rc"));
         std::fs::write(&path, body).unwrap();
@@ -1041,5 +1147,49 @@ fn a_host_whose_program_ended_unseen_goes_once_its_socket_is_gone() {
             "the host waits for good with its socket gone"
         );
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A host answers only once its program's pid is beside its socket: a start that read it at
+/// once, as a harness lead's start does to know later that its lead has ended, found none
+/// now and then, and never saw the lead end (noend fixes' verify). Asked with no pause between
+/// tries, which a start's own waits made rare.
+#[test]
+fn a_host_answers_only_once_its_programs_pid_is_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut end = EndHeld::new(folder.clone());
+    for n in 0..5 {
+        let socket = folder.join(format!("pid-{n}.sock"));
+        let notes = serde_json::to_vec(&job("Shell", "sleep 30", dir.path())).unwrap();
+        std::fs::write(socket.with_extension("json"), notes).unwrap();
+        let mut host = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("session-host")
+            .arg(&socket)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let held = loop {
+            if let Ok(held) = Held::connect(&socket) {
+                break held;
+            }
+            assert!(Instant::now() < deadline, "the host never answered");
+            std::hint::spin_loop();
+        };
+        let pid = std::fs::read_to_string(socket.with_extension("pid"));
+        end.hold(&held);
+        // Reaped as it ends, so the teardown sees it gone.
+        std::thread::spawn(move || host.wait());
+        let pid = pid.expect("the host answered before its program's pid was written");
+        assert!(
+            pid.trim().parse::<u32>().is_ok_and(|pid| pid > 0),
+            "{pid:?}"
+        );
     }
 }

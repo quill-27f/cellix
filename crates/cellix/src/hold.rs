@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
+#[cfg(unix)]
+pub use host::start_named;
 pub use host::{Held, Keys, keep_to_resume, left_running, serve, start, stopped};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
