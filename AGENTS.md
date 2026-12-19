@@ -21,10 +21,10 @@ to be under 1.5 times the cores (`CELLIX_GUARD_SLOT_LOAD`), since tests beside o
 on a busy machine ran ten times slower, and the limits that stop a job stay the same. Exit 75
 means it was never admitted, 137 that it was killed for memory or GPU use, and 124 that it
 timed out; a job that timed out leaves what each of its processes was doing, and a sample of
-each test binary, in `.git/cellix-guard/timeouts`, named in its line of `guard.log`. A stop ends
-the job's process group; what it started apart, in a session of its own as a PTY's child is, the
-stop can't reach, so the budgets don't count it, and a stop lists each still running with what it
-holds and the command that ends it. Exit 70
+each test binary, in `.git/cellix-guard/timeouts`, named in its line of `guard.log`. The budgets count all the job
+started; a stop ends its process group, and what it started apart from it, in a session of its
+own as the cellix a PTY test drives is, the stop can't reach: each still running is listed with
+what it holds and the command that ends it. Exit 70
 means the job passed but left a program built here running: `guard.log` lists each with the test
 that started it, where that's known, and the command that ends it, which checks it's still the
 process that started then, or, where its number may be another's now, says to check it first.

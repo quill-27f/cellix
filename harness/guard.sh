@@ -37,7 +37,7 @@
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
 #   137 killed: over the memory or GPU budget, or the system ran out of memory. The budgets count
-#       the job's process group, which is what a stop ends; what the job started apart from it,
+#       all the job started; a stop ends its process group, and what it started apart from it,
 #       in a session of its own, is listed, with what it holds and its command, after a stop
 set -u
 
@@ -83,27 +83,21 @@ load_limit() { awk -v c="$(sysctl -n hw.ncpu 2>/dev/null)" -v f="$slot_load" 'BE
 over() { awk -v l="${1:-0}" -v m="$2" 'BEGIN { exit !(l >= m) }'; }
 gpu_stat() { ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | grep -o "\"$1\"=[0-9]*" | head -1 | cut -d= -f2; }
 
-# Prints "total_mb pid pid ..." for the job's process group, $1: what a stop reaches, so what
-# the budgets count. What the job started apart, in a session of its own, as a PTY's child is,
-# a stop can't reach, so it isn't counted the job's: counted, a 137 left its memory in use
-# (claude-review's guard recheck, N2). A stop lists it instead (`apart`).
+# Prints "total_mb pid pid ..." for pid and all its descendants, by their parents, in a session of
+# their own or not: what the budgets count. The cellix a PTY test drives, and what Cellix starts
+# apart, as ACP agents and hooks, run outside the job's group, and a leak there is what a 137 is
+# for (claude-review of fb7c9285). A stop ends only the group; what of this survives it is listed
+# with what it holds (`apart`).
 tree() {
-  ps -A -o pid=,pgid=,rss= | awk -v group="$1" '
-    $2 == group { total += $3; list = list " " $1 }
-    END { print int(total / 1024) list }'
-}
-
-# Prints pid and all its descendants, by their parents, in a session of their own or not: what
-# a timeout's look samples, which only reads.
-descendants() {
-  ps -A -o pid=,ppid= | awk -v root="$1" '
-    { ppid[$1] = $2 }
+  ps -A -o pid=,ppid=,rss= | awk -v root="$1" '
+    { ppid[$1] = $2; rss[$1] = $3 }
     END {
       keep[root] = 1
       do { grew = 0
         for (p in ppid) if (!(p in keep) && (ppid[p] in keep)) { keep[p] = 1; grew = 1 }
       } while (grew)
-      for (p in keep) if (p in ppid) print p
+      for (p in keep) if (p in rss) { total += rss[p]; list = list " " p }
+      print int(total / 1024) list
     }'
 }
 
@@ -340,7 +334,7 @@ snapshot() {
   find "$state/timeouts" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} + 2>/dev/null
   name=$(printf '%s' "${label:-$1}" | tr -c 'A-Za-z0-9._-' '_')
   dir=$state/timeouts/$(date '+%Y%m%d-%H%M%S')-$name-$$
-  pids=$(descendants "$child")
+  pids=$(tree "$child" | cut -s -d' ' -f2-)
   [ -n "$pids" ] && mkdir -p "$dir" || return 1
   ps -o pid=,ppid=,stat=,wchan=,etime=,%cpu=,command= -p "$(echo $pids | tr ' ' ,)" \
     > "$dir/processes.txt" 2>&1
@@ -368,60 +362,67 @@ snapshot() {
 # would signal the guard's own process group, including whatever launched it.
 stop_tree() {
   [ -n "${child:-}" ] && [ "$child" -gt 1 ] && [ "$child" != $$ ] || return
-  # Its leader still there, just before: the group's number is the job's.
-  kill -0 "$child" 2>/dev/null || return
+  # The group still there, just before: while any of it runs its number is the job's, though
+  # its leader may have ended since the job was last looked at (claude-review of fb7c9285, 1).
+  kill -0 -- "-$child" 2>/dev/null || return
   kill -TERM -- "-$child" 2>/dev/null
   sleep 2
   kill -KILL -- "-$child" 2>/dev/null
 }
 
-# The job's output, where what reads the guard's isn't a terminal: into files of the guard's own,
+# The job's output, where what reads the guard's isn't a terminal: into pipes of the guard's own,
 # which this copies on to the guard's own output until the job has ended. A leftover that kept
 # the job's output, as a program started with inherited stdio does, held a pipe the guard was
 # read through, as verify's tee, open until it ended, and verify waited on it for good once the
-# guard stopped ending leftovers (claude-review of 99f7baec, 1). Now it holds a file no one
-# reads; the guard's own output closes when the guard and this are done. Copies `out` to its
-# stdout and `err` to its stderr, each where there is one: a stream that's a terminal stays the
-# job's own, so cargo keeps its colours (claude-review's guard recheck, N3). Once `done` is in
-# its folder or the guard has gone, it copies what each held then, and no more, and stops: a
-# leftover still writing isn't the job's output, and copying until it stopped held the guard,
-# and its slot, for good while it wrote faster than the guard was read (the recheck, N1).
-# Emptied as it leaves, so one writing on fills no disk.
+# guard stopped ending leftovers (claude-review of 99f7baec, 1). Now it holds a pipe only this
+# reads. Copies `out` to its stdout and `err` to its stderr, each where there is one: a stream
+# that's a terminal stays the job's own, so cargo keeps its colours (the guard recheck, N3).
+# Each pass copies what a pipe held as it began, so a writer faster than the guard is read can't
+# keep one going, and the job's end unseen (the recheck, N1). Once `done` is in its folder it
+# copies what the pipes held then, the last of the job's own, says `copied`, and reads on without
+# copying until `reaped`: a leftover writing on isn't held up while the guard looks for it. Then
+# it leaves, and one that writes after that is told its reader has gone, as by any pipe's, where
+# a file would have grown, unseen, for as long as it ran (claude-2, on fb7c9285). It also leaves
+# once the guard has gone.
 relay='
+  use Fcntl;
   my ($dir) = @ARGV;
   my $parent = getppid();
   my ($moved, @streams);
   for (["out", *STDOUT], ["err", *STDERR]) {
     my ($name, $to) = @$_;
     next unless -e "$dir/$name";
-    open(my $from, "<", "$dir/$name") or exit 1;
-    push @streams, { from => $from, path => "$dir/$name", to => $to, copied => 0 };
+    sysopen(my $from, "$dir/$name", O_RDONLY | O_NONBLOCK) or exit 1;
+    push @streams, { from => $from, to => $to };
   }
   sub put { my ($fh, $data) = @_; while (length $data) { my $n = syswrite($fh, $data) // exit 0; substr($data, 0, $n) = "" } }
+  # What a pipe holds now, as FIONREAD says on macOS.
+  sub held { map { my $n = "\0" x 4; ioctl($_->{from}, 0x4004667f, $n) ? unpack("i", $n) : 0 } @streams }
   sub pass {
-    my ($s, $most) = @_;
-    while (1) {
-      my $want = 65536;
-      if (defined $most) { last if $s->{copied} >= $most; $want = $most - $s->{copied} if $most - $s->{copied} < $want }
-      my $n = sysread($s->{from}, my $buf, $want);
+    my ($s, $most, $keep) = @_;
+    while ($most > 0) {
+      my $n = sysread($s->{from}, my $buf, $most < 65536 ? $most : 65536);
       last unless $n;
-      put($s->{to}, $buf);
-      $s->{copied} += $n;
+      put($s->{to}, $buf) if $keep;
+      $most -= $n;
       $moved = 1;
     }
   }
-  # Each pass copies what a file held as the pass began: a writer faster than the guard is
-  # read kept an open-ended pass going, and the end of the job unseen.
-  sub held { map { (stat $_->{path})[7] // 0 } @streams }
+  sub gone { getppid() != $parent }
   while (1) {
-    my $done = -e "$dir/done" || getppid() != $parent;
+    my $done = -e "$dir/done" || gone();
     my @held = held();
     $moved = 0;
-    pass($streams[$_], $held[$_]) for 0 .. $#streams;
-    if ($done) {
-      truncate($_->{path}, 0) for @streams;
-      exit 0;
-    }
+    pass($streams[$_], $held[$_], 1) for 0 .. $#streams;
+    last if $done;
+    select(undef, undef, undef, 0.05) unless $moved;
+  }
+  open(my $said, ">", "$dir/copied");
+  close $said;
+  until (-e "$dir/reaped" || gone()) {
+    my @held = held();
+    $moved = 0;
+    pass($streams[$_], $held[$_], 0) for 0 .. $#streams;
     select(undef, undef, undef, 0.05) unless $moved;
   }
 '
@@ -543,7 +544,7 @@ if [ ! -t 1 ] || [ ! -t 2 ]; then
   # A terminal stays the job's own; what isn't one goes through a file. Reopened, /dev/stdout
   # is the guard's own stdout, as /dev/fd/1 is on macOS.
   out_to=/dev/stdout err_to=/dev/stderr one=""
-  if [ ! -t 1 ]; then out_to=$relay_dir/out; : > "$out_to"; fi
+  if [ ! -t 1 ]; then out_to=$relay_dir/out; mkfifo "$out_to" || exit 2; fi
   if [ ! -t 2 ]; then
     # One file when the two are one, so what's said keeps its order.
     # By its exit, not its output, which $( ) would take for its own.
@@ -551,7 +552,7 @@ if [ ! -t 1 ] || [ ! -t 2 ]; then
       perl -e 'exit(join(":", (stat STDOUT)[0, 1]) eq join(":", (stat STDERR)[0, 1]) ? 0 : 1)'; then
       one=1
     else
-      err_to=$relay_dir/err; : > "$err_to"
+      err_to=$relay_dir/err; mkfifo "$err_to" || exit 2
     fi
   fi
   perl -e "$relay" "$relay_dir" &
@@ -562,6 +563,12 @@ fi
 relayed() {
   [ -n "$relay_dir" ] || return 0
   : > "$relay_dir/done"
+  while [ ! -e "$relay_dir/copied" ] && kill -0 "$relay_pid" 2>/dev/null; do sleep 0.05; done
+}
+# Once what the job left has been looked for: the job's pipes are let go.
+released() {
+  [ -n "$relay_dir" ] || return 0
+  : > "$relay_dir/reaped"
   wait "$relay_pid" 2>/dev/null
 }
 
@@ -638,6 +645,7 @@ while kill -0 "$child" 2>/dev/null; do
     record "$1" "$code" "$killed"
     said_apart "$away"
     reap > /dev/null
+    released
     exit "$code"
   fi
 done
@@ -652,6 +660,7 @@ else
   record "$1" "$code" ok
 fi
 left=$(reap)
+released
 if [ "$left" = failed ]; then
   # Not a count: what's running is unknown.
   if [ "$code" = 0 ]; then

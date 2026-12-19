@@ -507,13 +507,14 @@ class Reap(unittest.TestCase):
         self.assertEqual(guard.wait(timeout=10), 0)
         self.assertTrue(got.startswith(b"before"), got[:40])
 
-    def test_memory_the_group_stop_cant_reach_isnt_counted_as_the_jobs(self):
-        # A program the job started in a session of its own is outside the group the guard
-        # stops, so counting it to the budget gave a 137 that left the memory in use
-        # (claude-review's guard recheck, N2).
+    def test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop(self):
+        # What a PTY test drives runs in a session of its own: counted to the budget, a leak
+        # there stops the job, whose group is stopped; what holds the memory apart from it is
+        # listed with what it holds and the command that ends it, never signalled (claude-review
+        # of fb7c9285, N2).
         big = ("python3 -I -c 'import os, time; os.setsid(); b = b\"x\" * (400 << 20); "
-               "time.sleep(30)'")
-        job = f"{big} & echo $! >> {self.pids}; sleep 4; exit 0"
+               "time.sleep(60)'")
+        job = f"{big} & echo $! >> {self.pids}; sleep 30; exit 0"
         with tempfile.TemporaryFile("w+") as err:
             ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
                                   "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
@@ -522,8 +523,62 @@ class Reap(unittest.TestCase):
             said = err.read()
         [apart] = self.started()
         self.addCleanup(lambda: alive(apart) and os.kill(apart, signal.SIGKILL))
-        self.assertNotIn("over memory budget", said)
-        self.assertEqual(ran.returncode, 0, said)
+        self.assertEqual(ran.returncode, 137, said)
+        self.assertIn("over memory budget", said)
+        self.assertTrue(alive(apart), "the stop reached one outside the job's group")
+        found = re.findall(rf"^guard: still running apart from the job's group: pid {apart} "
+                           rf"started [^\n]*, holding (\d+) MB,[^\n]*; end it with: ([^\n]*)$",
+                           said, re.M)
+        self.assertEqual(len(found), 1, said)
+        self.assertGreater(int(found[0][0]), 300, said)
+        subprocess.run(["sh", "-c", found[0][1]], check=True)
+        self.assertTrue(gone_within(apart))
+
+    def test_a_group_whose_leader_ended_just_before_the_stop_is_still_stopped(self):
+        # The leader can end while the guard samples a timed-out job; the rest of its group
+        # still runs past its time, and the group's number can't be another's while any of it
+        # does (claude-review of fb7c9285, 1).
+        deps = os.path.join(self.repo, "target", "debug", "deps")
+        os.makedirs(deps)
+        sampled = os.path.join(deps, "slow-0123")
+        shutil.copy(self.program, sampled)
+        tag = os.getpid()
+        job = (f"{sampled} 30 & sleep 300.{tag} & echo $! >> {self.pids}; sleep 3; exit 0")
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--timeout", "2", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
+                                 stderr=err, env=self.env(), timeout=150)
+            err.seek(0)
+            said = err.read()
+        [member] = self.started()
+        self.addCleanup(lambda: alive(member) and os.kill(member, signal.SIGKILL))
+        self.assertEqual(ran.returncode, 124, said)
+        self.assertTrue(gone_within(member), "the rest of the group ran on past its timeout")
+
+    def test_a_leftover_writing_on_once_the_guard_has_gone_finds_its_output_closed(self):
+        # The job's output is a pipe of the guard's own: once the guard has looked and gone,
+        # a leftover writing on is told its reader has gone, as by any pipe's, rather than
+        # filling a file no one can see for as long as it runs (claude-2, on fb7c9285).
+        broken = os.path.join(self.repo, "broken")
+        writer = ("python3 -I -c 'import sys, time\n"
+                  "try:\n"
+                  "    while True: sys.stdout.write(\"w\" * 4096); sys.stdout.flush(); "
+                  "time.sleep(0.01)\n"
+                  f"except BrokenPipeError: open(\"{broken}\", \"w\").close(); time.sleep(60)'")
+        job = f"{writer} & echo $! >> {self.pids}; sleep 0.5; exit 0"
+        with tempfile.TemporaryFile("w+") as err:
+            guard = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
+                                     cwd=self.repo, stdout=subprocess.PIPE, stderr=err,
+                                     env=self.env())
+            guard.stdout.read()
+            guard.stdout.close()
+            self.assertEqual(guard.wait(timeout=60), 0)
+        for pid in self.started():
+            self.addCleanup(lambda p=pid: alive(p) and os.kill(p, signal.SIGKILL))
+        until = time.time() + 10
+        while not os.path.exists(broken) and time.time() < until:
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(broken), "the leftover's writes went on into a file")
 
     def test_a_memory_stop_says_what_runs_apart_from_the_group_and_how_to_end_it(self):
         # Stopped for memory, the job's group ends; what it started in a session of its own
@@ -858,7 +913,7 @@ class Report(unittest.TestCase):
         # Another agent's process, caught as it started or ended, couldn't have its arguments
         # read: said as maybe the job's, it failed a job that passed. Its program was read, and
         # isn't one built here, so it's no leftover of the job's.
-        table = Table(self.reap, {50: proc(exe="/usr/bin/other"), 51: proc()})
+        table = Table(self.reap, {50: proc(pgid=77, exe="/usr/bin/other"), 51: proc()})
         # Another's, unreadable through the first look only, as one starting or ending is; one
         # built here that stays so is still said.
         table.on[("argv", 50, 1)] = lambda t: t.failing.add(50)
@@ -867,6 +922,20 @@ class Report(unittest.TestCase):
         lines = self.sweep(table)
         self.assertNotIn(("unsure", 50), lines)
         self.assertIn(("unsure", 51), lines)
+
+    def test_one_caught_mid_exec_in_the_jobs_group_is_still_looked_for(self):
+        # Its program read as the shell it was, its arguments not read as it became one built
+        # here: in the job's group, it isn't passed over as another's (claude-review of
+        # fb7c9285, 2).
+        table = Table(self.reap, {60: proc(exe="/bin/sh")})
+        table.on[("argv", 60, 1)] = lambda t: t.failing.add(60)
+
+        def became(t):
+            t.failing.discard(60)
+            t.procs[60]["exe"] = BUILT
+        table.on[("info", 60, 2)] = became
+        lines = self.sweep(table)
+        self.assertTrue(("left", 60) in lines or ("unsure", 60) in lines, lines)
 
     def test_one_that_ends_during_grace_isnt_said(self):
         table = Table(self.reap, {20: proc()})

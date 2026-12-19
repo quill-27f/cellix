@@ -3043,9 +3043,11 @@ job left: it lists each, with the command that ends it while it's the process th
 and fails the job (exit 70), since a
 process can be told apart from another given its number only up to the moment before a signal,
 and three rounds of review found ways a guard that signalled leftovers ended one not the job's.
-A leak is the test's bug, fixed where it starts. A stop for a timeout or a budget ends the job's
-process group, and the budgets count that group alone: what the job started in a session of its
-own, as a PTY's child, the stop can't reach, so it's listed after the stop rather than counted.
+A leak is the test's bug, fixed where it starts. The budgets count all a job started, the cellix
+a PTY test drives in a session of its own too; a stop for a timeout or a budget ends the job's
+process group, which can't reach that, so what survives the stop is listed with what it holds.
+The job's output, where the guard's isn't a terminal, goes through pipes of the guard's own, let
+go once the guard has looked, so a leftover writing on is told its reader has gone.
 That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
 that ran on all the same is still named once the folder has gone; the reaper reads only the
 `.test` beside the socket and the one beside the test's cache folder, each only if it's a plain

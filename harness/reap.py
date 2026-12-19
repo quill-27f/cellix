@@ -174,7 +174,15 @@ class Snapshot(NamedTuple):
     unsure: dict     # pid -> why it couldn't be told
     changed: dict    # pid -> Proc first read, for a number another process took meanwhile
     undetailed: set  # this user's, started during the job, read the same twice, details unread
-    programs: dict = {}  # pid -> its program, where a read gave it, the unsure's too
+    programs: dict = {}  # pid -> Partial: what was read of one this user's, the unsure's too
+
+
+class Partial(NamedTuple):
+    """What a look read of a process before a read of it failed: its first read, its program,
+    and its folder where that was read."""
+    proc: Proc
+    exe: str
+    cwd: object  # str, or None where it wasn't read
 
 
 def snapshot(system, me, since):
@@ -194,15 +202,17 @@ def snapshot(system, me, since):
     for pid, proc in first.items():
         if proc.uid != me or started(proc) < since:
             continue
+        exe = cwd = None
         try:
             exe = system.exe(pid)
-            if exe is not None:
-                programs[pid] = exe
             cwd = system.cwd(pid) if exe is not None else None
             argv = system.argv(pid) if cwd is not None else None
         except Unsure as e:
             unsure[pid] = str(e)
             continue
+        finally:
+            if exe is not None:
+                programs[pid] = Partial(proc, exe, cwd)
         if argv is not None:
             details[pid] = Details(exe, cwd, argv)
         else:
@@ -273,6 +283,14 @@ class Verdict(NamedTuple):
     unowned: list    # pids built here, started during the job, that nothing ties to it
 
 
+def tied(partial, proven, group, job):
+    """Whether what was read of a process ties it to the job: in its group, under what's proven
+    the job's, or in the run's own folder, or with its folder unread, which can't be told."""
+    p = partial.proc
+    return (group is not None and p.pgid == group) or p.ppid in proven \
+        or partial.cwd is None or within(partial.cwd, job.own)
+
+
 def judge(snap, job, known=frozenset()):
     """Which of what's running is proven the job's, from one snapshot and what an earlier look
     proved, `known`, as (pid, start): a process proven once stays so while it runs, though
@@ -322,10 +340,13 @@ def judge(snap, job, known=frozenset()):
     unsure = {pid: why for pid, why in unsure.items() if pid not in proven and candidate(pid)}
     # What may be the job's but couldn't be read, or changed while it was.
     for pid, why in snap.unsure.items():
-        # Its program read, and not one built here: whatever it is, it's no leftover of the
-        # job's. Another agent's process caught starting or ending, as anyone's of this user
-        # is now and then, failed a job that passed.
-        if pid in snap.programs and not job.built_here(snap.programs[pid]):
+        # Its program read, not one built here, and nothing tying it to the job: another
+        # agent's process caught starting or ending, as anyone's of this user is now and then,
+        # which failed a job that passed. One tied to the job may have been caught as it
+        # became one built here, so it's still looked at (claude-review of fb7c9285, 2).
+        partial = snap.programs.get(pid)
+        if partial is not None and not job.built_here(partial.exe) \
+                and not tied(partial, proven, group, job):
             continue
         unsure.setdefault(pid, f"it couldn't be read: {why}")
     for pid, was in snap.changed.items():
