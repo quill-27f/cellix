@@ -14660,5 +14660,12 @@
     "title": "A state window's place goes across a reconnect only between servers that both welcome at 1.22 or later; otherwise it starts afresh",
     "test": "a_state_windows_place_is_carried_only_between_servers_from_1_22",
     "passes": true
+  },
+  {
+    "id": "state-empty-last-line-asked",
+    "milestone": 17,
+    "title": "Typing on the empty line after a file's last line end, once the line before it was let go of, asks for that line too, so the typing goes in rather than waiting for good",
+    "test": "typing_on_the_empty_last_line_asks_for_the_line_before_it",
+    "passes": true
   }
 ]

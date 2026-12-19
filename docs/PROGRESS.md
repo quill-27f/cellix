@@ -5348,3 +5348,10 @@ Each finding was shown by a test that failed first, then fixed.
 - Test: `a_state_windows_place_is_carried_only_between_servers_from_1_22`, a reconnect for each pair of minors. Red first: a place kept on a 1.21 server was carried.
 - Batch 5's review 10 (the stale replica after reconnecting to a frame peer) was already fixed and is on int-039.
 - Next: batch 7's review 6 and 7 on claude-state, then 5 on 1.23 with Question's default and cancel for claude-surfaces.
+
+## 2026-12-19 · The empty last line's line before is asked for (#115, batch 7's review, 6)
+
+- No chunk holds the empty line after a file's last line end. The replica knows it only from the line before it. A window that had let that line go, with the caret on the empty line, asked for the empty line alone. The server had no bytes to send for it, so typing there waited for good. The focused pane's watch now asks for the line either side of each selection end. The empty line's neighbour comes with it, and a move up or down has the line it lands on.
+- Test: `typing_on_the_empty_last_line_asks_for_the_line_before_it`, a 300-line file with the caret on its empty last line, paged to the top so line 299 is let go of, then typed in. Red first: nothing was edited. The review's one Page Up kept the line in the window's wanted lines, so the test pages to the top.
+- `a_copy_lets_go_of_the_lines_it_asked_for_once_done` checked that only one line past the screen stays watched. It now allows the caret's line with its neighbours, three lines.
+- Next: 7 (moves that measure a line not here yet).

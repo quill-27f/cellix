@@ -5505,7 +5505,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - A state window's input that waits for lines waits for them in one pane's document: if that
   document closes or leaves the pane first, what waited is dropped and said, never put into
   the document in front after it. The wait is for both ends of the selection, which are
-  watched and kept inside the document. A document whose head hasn't come isn't edited or
+  watched and kept inside the document, each with the line either side: the empty line after
+  a last line end is known only from the line before it. A document whose head hasn't come isn't edited or
   selected as an empty one; Select All is of the revision it was made at, and once the
   document moves on the selection is what it highlights.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached

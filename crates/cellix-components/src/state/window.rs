@@ -441,11 +441,13 @@ impl Window {
             };
             let mut want = vec![pane.wanted(lines)];
             // The caret's line, where typing goes, though scrolled away from it, and the
-            // selection's other end, which typing over it needs as much.
+            // selection's other end, which typing over it needs as much. With the line
+            // either side: a move up or down measures it, and the empty line after a last
+            // line end is known only from the line before it, since no chunk holds it.
             if i == self.focus {
                 let view = pane.view();
                 for line in std::iter::once(view.caret.0).chain(view.anchor.map(|a| a.0)) {
-                    let end = Lines::new(line, line.saturating_add(1));
+                    let end = Lines::new(line.saturating_sub(1), line.saturating_add(2));
                     want.push((end, end));
                 }
             }

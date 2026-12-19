@@ -917,11 +917,12 @@ fn a_copy_lets_go_of_the_lines_it_asked_for_once_done() {
                 _ => None,
             })
             .expect("a watch");
-        // What the pane shows, and the caret's own line, where the selection ended.
+        // What the pane shows, and the caret's own line, where the selection ended, with the
+        // line either side of it.
         watch
             .ranges
             .iter()
-            .all(|r| r.end <= 20 || r.end - r.start == 1)
+            .all(|r| r.end <= 20 || r.end - r.start <= 3)
     };
     for changed in [false, true] {
         let mut f = held_in(&text, &[(0, 12)]);
@@ -1376,4 +1377,41 @@ fn a_line_refused_drops_what_waited_and_says_why() {
     assert!(f.window.waiting.is_empty());
     f.key(Key::Up, false);
     assert_eq!(f.window.panes[0].view().caret, (39, 0), "keys go in again");
+}
+
+/// Typing on the empty line after a file's last line end, once the line before it was let go
+/// of, asks for that line too: the empty line is known only from it, and no chunk holds it,
+/// so asked for alone nothing came and the typing waited for good (Codex's batch 7 review, 6).
+#[test]
+fn typing_on_the_empty_last_line_asks_for_the_line_before_it() {
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = held_in(&text, &[(0, 300)]);
+    f.window.panes[0].place((300, 0), false);
+    f.window.panes[0].show_caret();
+    for _ in 0..20 {
+        f.key(Key::PageUp, false);
+    }
+    let doc = f.replica.doc(A).unwrap();
+    assert!(doc.line(299).is_none(), "the line before let go of");
+    assert!(
+        doc.line(300).is_none(),
+        "and with it what the empty line is known by"
+    );
+    f.key(Key::Char('x'), false);
+    assert!(edits(&f).is_empty(), "{:?}", f.acts());
+    let watch = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .expect("a watch");
+    // The server's answer: the lines the watch needs that hold bytes, as it sends no chunk
+    // for the empty last line.
+    let answer: Vec<Change> = (watch.need.iter())
+        .filter(|r| r.start < 300)
+        .map(|r| chunk_of(A, watch.generation, &text, r.start, r.end.min(300)))
+        .collect();
+    assert!(!answer.is_empty(), "the line before asked for: {watch:?}");
+    f.batch(0, answer);
+    assert_eq!(edits(&f), [(A, text.len() as u64, 0, "x".to_string())]);
 }
