@@ -795,13 +795,40 @@ fn shell_with(project: &Path, rc: &Path) -> Job {
 /// A prompt that marks itself as shell integration does (OSC 133 A).
 const MARKED: &str = "PS1=\"$(printf '\\033]133;A\\007')$ \"\n";
 
-/// Types `line` into `held`, and reads until `wanted`.
-fn run_in(held: &Held, seen: &Receiver<Vec<u8>>, line: &str, wanted: &str) {
+/// Types `line` into `held`, and reads until `wanted`: what it read, which may hold more.
+fn run_in(held: &Held, seen: &Receiver<Vec<u8>>, line: &str, wanted: &str) -> String {
     held.keys()
         .unwrap()
         .write_all(format!("{line}\n").as_bytes())
         .unwrap();
-    read_until(seen, wanted);
+    read_until(seen, wanted)
+}
+
+/// Ends what's held in `folder` once dropped, through each host, the test done or failed: Cellix
+/// ends none of them by itself, and they'd run on after the test's folder went.
+struct EndHeld(std::path::PathBuf);
+
+impl Drop for EndHeld {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let open = |path: &Path| {
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        };
+        open(&self.0);
+        for entry in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+            let socket = entry.path();
+            if socket.extension().is_some_and(|e| e == "sock") {
+                open(&socket);
+                if let Ok(host) = Held::connect(&socket) {
+                    host.kill();
+                }
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !hold::left_running(&self.0).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 /// Waits for `file` to be written.
@@ -833,6 +860,7 @@ fn held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect() 
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let folder = dir.path().join("held");
+    let _end = EndHeld(folder.clone());
     let rc = |name: &str, body: &str| {
         let path = dir.path().join(format!("{name}.rc"));
         std::fs::write(&path, body).unwrap();
@@ -874,14 +902,14 @@ fn held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect() 
     );
     let stopped = start(&folder, &shell_with(&project, &marked));
     let (told, _) = attach(&stopped);
-    run_in(
+    // What came with its go is kept: the shell's word that it stopped can be in the same read.
+    let mut text = run_in(
         &stopped,
         &told,
         r#"sh -c 'echo go-$((40+2)); kill -STOP $$; echo resumed-$((40+2))'"#,
         "go-42",
     );
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mut text = String::new();
     while !["Stopped", "Suspended", "stopped"]
         .iter()
         .any(|w| text.contains(w))
@@ -953,6 +981,11 @@ fn held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect() 
     for (held, ..) in &all {
         chmod(&held.socket, 0o000);
     }
+    // Which holds only where permissions are kept to, as they aren't for root.
+    assert!(
+        Held::connect(&all[0].0.socket).is_err(),
+        "a socket nobody may use was connected to: run as a user permissions apply to"
+    );
     let looked = hold::left_running(&folder);
     for (held, what, ..) in &all {
         chmod(&held.socket, 0o700);

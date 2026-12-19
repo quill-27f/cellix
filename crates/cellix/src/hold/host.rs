@@ -156,21 +156,33 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
         if path.extension().is_none_or(|e| e != "sock") {
             continue;
         }
-        if let Err(e) = UnixStream::connect(&path) {
+        let seen = file_of(&path);
+        if UnixStream::connect(&path).is_err() {
             // Its host is gone without finishing, as when the machine restarted, so what it
             // held is put aside to be offered again. A job that can't be read is forgotten.
-            // Only where that's known: nothing listens on its socket, or it isn't a socket at
-            // all, and the program it ran isn't running. Any other error, as permissions, no descriptors left or a
-            // backlog that's full, can come and go with the host alive, which taking its
-            // socket away would end.
-            let no_host = e.kind() == io::ErrorKind::ConnectionRefused
-                || std::fs::symlink_metadata(&path).is_ok_and(|m| {
-                    use std::os::unix::fs::FileTypeExt;
-                    !m.file_type().is_socket()
-                });
-            if no_host && program_gone(&path) {
-                let _ = std::fs::remove_file(&path);
+            // Only once that's known: the lock its host holds while it lives is free, which
+            // the system does only as the host ends. A refused connect isn't (macOS refuses
+            // one when the backlog is full), nor is its program's having ended (a host waits
+            // for someone to see that), so a socket with no lock, from a Cellix before
+            // 0.39.0, is left as it is: taking a live host's socket away leaves its program
+            // with no one to reach it. One that isn't a socket at all, with no lock, reaches
+            // nobody. The lock is held until the entry is gone, so no host starts at its name
+            // meanwhile.
+            let lock = path.with_extension(LOCK);
+            let free = free_lock(&path);
+            let no_host = free.is_some()
+                || (std::fs::symlink_metadata(&lock)
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                    && std::fs::symlink_metadata(&path).is_ok_and(|m| {
+                        use std::os::unix::fs::FileTypeExt;
+                        !m.file_type().is_socket()
+                    }));
+            if no_host && file_of(&path) == seen {
                 put_aside(&path);
+                let _ = std::fs::remove_file(&path);
+                if free.is_some() {
+                    let _ = std::fs::remove_file(&lock);
+                }
             }
             continue;
         }
@@ -184,18 +196,52 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Whether the program a host at `socket` ran is known to have ended: the host wrote no process
-/// beside its socket, or no process has that number now. One that can't be read says nothing.
-fn program_gone(socket: &Path) -> bool {
-    match std::fs::read_to_string(socket.with_extension("pid")) {
-        Err(e) => e.kind() == io::ErrorKind::NotFound,
-        Ok(pid) => pid.trim().parse::<i32>().is_ok_and(|pid| {
-            // SAFETY: signal 0 only asks whether the process is there.
-            let asked = unsafe { libc::kill(pid, 0) };
-            asked != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-        }),
-    }
+/// The lock a host holds on its name while it lives, beside its socket.
+const LOCK: &str = "lock";
+
+/// The lock at `socket`'s name, taken: its host is gone. None while a host holds it, when there
+/// is none, or when the file locked is no longer the one at its path.
+fn free_lock(socket: &Path) -> Option<std::fs::File> {
+    let path = socket.with_extension(LOCK);
+    let file = std::fs::OpenOptions::new().read(true).open(&path).ok()?;
+    locked(file, &path)
 }
+
+/// `file`, once it holds the exclusive lock on itself and is still the file at `path`: one
+/// taken away and made again meanwhile is another's.
+fn locked(file: std::fs::File, path: &Path) -> Option<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: a lock on a descriptor this function owns; it goes with the descriptor.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return None;
+    }
+    let own = file.metadata().ok().map(|m| (m.dev(), m.ino()));
+    (own.is_some() && file_of(path) == own).then_some(file)
+}
+
+/// Takes `socket`'s name for this host, for as long as it runs: nothing else here touches the
+/// files of a name whose lock is held. Closed on exec, so the program never holds it.
+fn take_name(socket: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = socket.with_extension(LOCK);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)?;
+    locked(file, &path).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!("{} is held", path.display()),
+        )
+    })
+}
+
+/// This host's lock on its name, held until it exits.
+static NAME: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
 /// The files a host keeps beside its socket, by extension.
 const BESIDE: [&str; 4] = ["json", "log", "agent", "pid"];
@@ -915,6 +961,8 @@ fn serve_client(
 
 /// Runs a job, serving its socket until the program has ended and someone has been told.
 pub fn serve(socket: &Path) -> io::Result<()> {
+    // Before anything is made at its name.
+    let _ = NAME.set(take_name(socket)?);
     let notes = socket.with_extension("json");
     let job: Job = serde_json::from_slice(&std::fs::read(&notes)?)?;
     let pair = native_pty_system()
@@ -1077,13 +1125,15 @@ static BOUND: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new
 /// Whether this host's socket is known to be out of reach: not found, or another file in its
 /// place. A look that fails any other way says nothing.
 fn unreachable(socket: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
     match std::fs::symlink_metadata(socket) {
         Err(e) => e.kind() == io::ErrorKind::NotFound,
-        Ok(_) => BOUND
+        // This look's own answer: a second could fail, and say nothing.
+        Ok(m) => BOUND
             .get()
             .copied()
             .flatten()
-            .is_some_and(|own| file_of(socket) != Some(own)),
+            .is_some_and(|own| (m.dev(), m.ino()) != own),
     }
 }
 
@@ -1095,16 +1145,33 @@ fn file_of(path: &Path) -> Option<(u64, u64)> {
         .map(|m| (m.dev(), m.ino()))
 }
 
-/// The program is over and someone knows: nothing is left to hold. Its socket and the files
-/// beside it are taken away only while the socket at its path is still the one it bound: one
-/// bound there since is another host's, with its own files of the same names.
+/// The program is over and someone knows: nothing is left to hold. Its files are taken away
+/// only while the lock at its name is still the one it holds, which nothing here takes from a
+/// live host, and while the socket there is the one it bound or none: one bound there since,
+/// with its own notes, is another's. Its lock goes last, and is let go as the host exits.
 fn finish(socket: &Path) -> ! {
-    let own = BOUND.get().copied().flatten();
-    if own.is_some() && file_of(socket) == own {
-        let _ = std::fs::remove_file(socket);
-        for extension in BESIDE {
-            let _ = std::fs::remove_file(socket.with_extension(extension));
+    use std::os::unix::fs::MetadataExt;
+    let lock = socket.with_extension(LOCK);
+    let name = NAME.get().and_then(|file| file.metadata().ok());
+    if name.is_some_and(|m| file_of(&lock) == Some((m.dev(), m.ino()))) {
+        let own = BOUND.get().copied().flatten();
+        let there = std::fs::symlink_metadata(socket);
+        let gone = there
+            .as_ref()
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        let mine = own.is_some()
+            && there
+                .as_ref()
+                .is_ok_and(|m| Some((m.dev(), m.ino())) == own);
+        if mine {
+            let _ = std::fs::remove_file(socket);
         }
+        if mine || gone {
+            for extension in BESIDE {
+                let _ = std::fs::remove_file(socket.with_extension(extension));
+            }
+        }
+        let _ = std::fs::remove_file(&lock);
     }
     crate::apart::release();
     std::process::exit(0);
@@ -1114,6 +1181,77 @@ fn finish(socket: &Path) -> ! {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    /// A session's entry as a host leaves one: notes, a socket nothing listens on now, and the
+    /// pid of a program no longer running. Without `lock`, there's no lock file at all.
+    fn left_entry(folder: &Path, lock: bool) -> (PathBuf, Option<std::fs::File>) {
+        ensure_private(folder).unwrap();
+        let socket = folder.join("1-2.sock");
+        let job = Job {
+            name: "Shell".into(),
+            argv: vec!["sh".into()],
+            env: Vec::new(),
+            folder: folder.to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        std::fs::write(
+            socket.with_extension("json"),
+            serde_json::to_vec(&job).unwrap(),
+        )
+        .unwrap();
+        drop(UnixListener::bind(&socket).unwrap());
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let pid = ended.id();
+        ended.wait().unwrap();
+        std::fs::write(socket.with_extension("pid"), pid.to_string()).unwrap();
+        let held = lock.then(|| {
+            use std::os::fd::AsRawFd;
+            let file = std::fs::File::create(socket.with_extension("lock")).unwrap();
+            // SAFETY: an exclusive lock on a file of this test's own.
+            assert_eq!(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) }, 0);
+            file
+        });
+        (socket, held)
+    }
+
+    /// A refused connect and a dead pid aren't proof a host is gone: a full backlog is refused
+    /// on macOS, and a host outlives its program until someone has seen it end. Only its lock
+    /// coming free is, which the system lets go only as the host ends, and nothing without one
+    /// is taken away: it costs a live host its socket and the program in it its viewers.
+    #[test]
+    fn an_entry_is_put_aside_only_once_its_hosts_lock_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        let aside = folder.join(super::super::STOPPED).join("1-2.json");
+
+        let (socket, _) = left_entry(&folder.join("unlocked"), false);
+        std::fs::remove_file(socket.with_extension("pid")).unwrap();
+        left_running(socket.parent().unwrap());
+        assert!(
+            socket.exists(),
+            "an entry with no pid and no lock was taken away"
+        );
+
+        let (socket, held) = left_entry(&folder, true);
+        left_running(&folder);
+        assert!(
+            socket.exists(),
+            "a refused entry whose host holds its lock was taken away"
+        );
+        assert!(!aside.exists());
+        drop(held);
+        left_running(&folder);
+        assert!(!socket.exists(), "an entry whose host is gone stayed");
+        assert!(aside.exists(), "its notes weren't put aside to resume");
+        for extension in ["pid", "json", "lock"] {
+            assert!(
+                !socket.with_extension(extension).exists(),
+                "{extension} stayed"
+            );
+        }
+    }
 
     /// Whether the program asked to hear of focus is followed through its output however
     /// it's cut: a request split between two reads, one among other modes, one taken back, a

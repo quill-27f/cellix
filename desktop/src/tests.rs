@@ -10,9 +10,8 @@ fn headless(ctx: &Context, input: RawInput, draw: impl FnMut(&mut Ui)) -> egui::
 
 /// Stops what a test's workspaces left running once dropped, the test done or failed, as the
 /// person does: `cellix server stop` on each folder, through `program` with `env`, then any
-/// session still held in `cache`, by the program its host names beside its socket. Cellix
-/// ends no session by itself, so what a test started would run on after it. The pointer tests
-/// have one of their own, for a workspace's single folder.
+/// session still held in `cache`, through its host. Cellix ends no session by itself, so what a
+/// test started would run on after it.
 #[cfg(unix)]
 pub(crate) struct StopWhatRuns {
     pub(crate) program: PathBuf,
@@ -24,16 +23,30 @@ pub(crate) struct StopWhatRuns {
 #[cfg(unix)]
 impl Drop for StopWhatRuns {
     fn drop(&mut self) {
+        use std::time::{Duration, Instant};
+        let until = Instant::now() + Duration::from_secs(10);
         for folder in &self.folders {
-            let _ = std::process::Command::new(&self.program)
+            let stop = std::process::Command::new(&self.program)
                 .args(["server", "stop"])
                 .arg(folder)
                 .arg("--yes")
                 .envs(self.env.iter().map(|(name, value)| (*name, value)))
                 .stdin(std::process::Stdio::null())
-                .output();
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            // A stop that hangs is ended by its own handle once the cleanup's time is up.
+            if let Ok(mut stop) = stop {
+                while stop.try_wait().is_ok_and(|ended| ended.is_none()) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let _ = stop.kill();
+                let _ = stop.wait();
+            }
         }
-        // A host keeps its program's pid beside its socket while it runs, and ends with it.
+        // A session still held is ended by the host that holds it, which knows its program by
+        // its own handle on it, never by a pid: the number beside the socket may be another
+        // program's by now. It's the frame `Held::kill` sends: `k` and a length of nothing.
         let mut held = Vec::new();
         for folder in std::fs::read_dir(self.cache.join("cellix/sessions"))
             .into_iter()
@@ -45,25 +58,49 @@ impl Drop for StopWhatRuns {
                 .flatten()
                 .flatten()
             {
-                let path = file.path();
-                if path.extension().is_some_and(|e| e == "pid")
-                    && let Ok(pid) = std::fs::read_to_string(&path)
-                    && let Ok(pid) = pid.trim().parse::<i32>()
+                let socket = file.path();
+                if socket.extension().is_some_and(|e| e == "sock")
+                    && let Ok(mut host) = std::os::unix::net::UnixStream::connect(&socket)
                 {
-                    // The program a host of this test's own cache runs. Desktop has libc only
-                    // on macOS, and these tests build on Linux too.
-                    let _ = std::process::Command::new("kill")
-                        .args(["-KILL", &pid.to_string()])
-                        .status();
-                    held.push(path.with_extension("sock"));
+                    use std::io::Write;
+                    let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
+                    if host.write_all(b"k\0\0\0\0").is_ok() {
+                        held.push(socket);
+                    }
                 }
             }
         }
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while held.iter().any(|socket| socket.exists()) && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        let until = Instant::now() + Duration::from_secs(10);
+        while held.iter().any(|socket| socket.exists()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// A pid beside a socket may name another program by the time a test ends: the host's own
+/// program may have ended while it waited to be seen, and the number gone to something else.
+/// What a test left is ended through the host it started, never by a number a file names.
+#[cfg(unix)]
+#[test]
+fn stopping_what_a_test_left_never_signals_a_pid_a_file_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = dir.path().join("cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    std::fs::write(sessions.join("left.pid"), other.id().to_string()).unwrap();
+    drop(StopWhatRuns {
+        program: "true".into(),
+        env: Vec::new(),
+        folders: vec![dir.path().to_path_buf()],
+        cache: dir.path().to_path_buf(),
+    });
+    let survived = other.try_wait().unwrap().is_none();
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(survived, "the guard signalled a process a pid file named");
 }
 
 pub(crate) fn frame(app: &mut Desktop, ctx: &Context, key: Option<(Modifiers, Key)>) -> String {

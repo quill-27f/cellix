@@ -802,7 +802,23 @@ impl Drop for StopServer {
                 stop.env(name, value);
             }
         }
-        let stopped = stop.output();
+        // A stop that hangs is ended by its own handle, and said, once the cleanup's time is up.
+        let deadline = Instant::now() + WAIT;
+        let stopped = stop
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                while child.try_wait()?.is_none() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let hung = child.try_wait()?.is_none();
+                if hung {
+                    let _ = child.kill();
+                }
+                let out = child.wait_with_output()?;
+                Ok((out, hung))
+            });
         // Held by Cellix itself, as with no server, or left by a server that went.
         let mut held = Vec::new();
         for folder in std::fs::read_dir(cache.join("cellix/sessions"))
@@ -823,7 +839,8 @@ impl Drop for StopServer {
         }
         // Not asserted while the test is failing already: its own failure says more.
         if !std::thread::panicking() {
-            let stopped = stopped.unwrap();
+            let (stopped, hung) = stopped.unwrap();
+            assert!(!hung, "server stop never ended: {stopped:?}");
             let none =
                 String::from_utf8_lossy(&stopped.stderr).contains("no workspace server runs");
             assert!(stopped.status.success() || none, "{stopped:?}");

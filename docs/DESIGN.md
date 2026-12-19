@@ -4560,11 +4560,18 @@ each sign that a shell was idle wrong somewhere: a prompt's mark printed by anyt
 `read`, a stopped job, a startup file, an `exec`). Once its folder is deleted or moved away, a
 server ends nothing it holds and exits only once it holds no session at all, the folder looked
 at again then. A host never exits while its program runs, whatever happens to its socket, and
-removes its socket and the files beside it only while that path is still the socket it bound.
-One whose program has ended, waiting to tell someone, goes once its socket is known gone (not
-found, or another's): nothing runs to be ended.
-A look at what runs never removes or moves a host's socket on an error: only one known to be
-dead, nothing listening and its program gone, is put aside to be resumed. The person ends what
+holds an exclusive lock on its name (`<name>.lock`, taken before anything is made there, closed
+on exec so its program never holds it) for as long as it runs. It removes its files only while
+that lock file is still the one it holds, and its socket and notes only while the socket there
+is the one it bound, or none: one bound there since is another's. One whose program has ended,
+waiting to tell someone, goes once its socket is known gone (not found, or another's): nothing
+runs to be ended.
+A look at what runs never removes or moves a host's socket on an error. Only an entry whose lock
+it can take, which the system lets go only as the host ends, is put aside to be resumed, holding
+that lock until it's done. A refused connect or a pid that's gone isn't proof: macOS refuses a
+connect when the backlog is full, and a host outlives its program until someone has seen it end.
+A socket with no lock, from a Cellix before 0.39.0, is left as it is; a file there that isn't a
+socket reaches nobody and goes. The person ends what
 runs with `cellix server stop`. How Cellix lists and stops what a gone folder left is a later,
 separate design.
 
