@@ -165,7 +165,12 @@ fn notes_of(socket: &Path) -> io::Result<Notes> {
 /// is refused, never taken for none.
 fn token_of(socket: &Path) -> io::Result<Option<String>> {
     let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST)?;
-    let notes: serde_json::Value = serde_json::from_slice(&bytes)?;
+    token_in(&bytes, socket)
+}
+
+/// `token_of`, of notes already read.
+fn token_in(bytes: &[u8], socket: &Path) -> io::Result<Option<String>> {
+    let notes: serde_json::Value = serde_json::from_slice(bytes)?;
     let refused = |said: &str| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -193,11 +198,15 @@ pub fn left_by_earlier(socket: &Path) -> bool {
 /// stops, so it's never said to run on (9502151b review, 1).
 pub const UNREAD: &str = "unknown: its notes can't be read";
 
-/// Whether what's at `socket` was left by an earlier Cellix, as its notes say by having no
-/// token. Nothing but the person closing its tab stops one. Notes that can't be read say
-/// nothing either way, and aren't.
+/// Whether what's at `socket` was left by an earlier Cellix, as its notes say: read once, they
+/// are a whole job's, with no token. Nothing but the person closing its tab stops one. Notes
+/// that can't be read, or that are no job's, as `{}`, say nothing either way, and aren't: they
+/// had no token either, and were promised to run on (841266a5 review, 3).
 pub fn said_earlier(socket: &Path) -> bool {
-    matches!(token_of(socket), Ok(None))
+    let Ok(bytes) = read_plain(&socket.with_extension("json"), NOTES_MOST) else {
+        return false;
+    };
+    serde_json::from_slice::<Job>(&bytes).is_ok() && matches!(token_in(&bytes, socket), Ok(None))
 }
 
 /// What's seen of a socket left by a Cellix from before tokens and of its folder, to tell
@@ -951,6 +960,9 @@ pub struct Held {
     out: Outbox,
     /// The token the host said, which its start made for it: none from a host from before.
     id: Option<String>,
+    /// Whether the host said its program ended: only that proves it did, as a connection that
+    /// went says nothing of the program.
+    ended: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Writes keys to a host, for the session to use like any writer.
@@ -1055,7 +1067,13 @@ impl Held {
             replayed: Arc::default(),
             out,
             id: id.map(str::to_string),
+            ended: Arc::default(),
         })
+    }
+
+    /// Whether the host said its program ended, as `listen` heard.
+    pub fn program_ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
     }
 
     /// The token this host said, which its start made for it.
@@ -1115,6 +1133,7 @@ impl Held {
         let foreground = self.foreground.clone();
         let size = self.size.clone();
         let replayed = self.replayed.clone();
+        let said_ended = self.ended.clone();
         let mut replies = self.out.clone();
         let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::Builder::new().spawn(move || {
@@ -1135,6 +1154,7 @@ impl Held {
                         }
                     }
                     EXITED => {
+                        said_ended.store(true, Ordering::SeqCst);
                         // Use the same queue as WATCH so the host sees the role first.
                         let _ = send_frame(&mut replies, SEEN, &[]);
                         break;

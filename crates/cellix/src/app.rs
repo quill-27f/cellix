@@ -937,6 +937,9 @@ enum Choice {
     /// Stop the pane's session with this `local_id`, if it's still there. By its id, not its
     /// place: a tab before it may go while the question is up (Codex's batch 3 review, 4).
     CloseSession(usize),
+    /// Stop and Run Again: the task's last run, in the tab of this id, stops, and the task runs
+    /// again once it's seen to end.
+    RerunTask(usize, Box<crate::tasks::Task>),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
@@ -4292,7 +4295,10 @@ impl App {
             }
         }
         self.poll_transfer();
-        let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
+        let turns = self.poll_all_turns()
+            | self.poll_source_search()
+            | self.poll_handoffs()
+            | self.poll_rerun();
         self.fit_pdf_tabs();
         let mut pdf = false;
         let mut loaded = false;
@@ -9786,7 +9792,6 @@ impl App {
             Choice::Cancel => {
                 #[cfg(unix)]
                 self.browser_question(browser_actions::terminal::Decision::Deny);
-                self.closed_for_task(None);
             }
             #[cfg(unix)]
             Choice::Browser(decision) => self.browser_question(decision),
@@ -9831,8 +9836,8 @@ impl App {
                     self.dock.sessions[at].agreed = true;
                     self.dock.close(at);
                 }
-                self.closed_for_task(Some(id));
             }
+            Choice::RerunTask(id, task) => self.stop_to_rerun(id, *task),
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),
@@ -13902,7 +13907,13 @@ impl App {
     /// leaves them running there, and that stopping them stops them for it too. On 13
     /// December 2026 a Codex Desktop was showing was stopped by quitting the terminal's Cellix.
     fn shared_quit_detail(&self, desktop: bool) -> String {
-        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        // What runs on is said apart, and never said to be stopped (841266a5 review).
+        let busy: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| s.busy() && !s.runs_on())
+            .collect();
+        if busy.is_empty() {
+            return self.runs_on_detail().unwrap_or_default();
+        }
         let names = and_list(busy.iter().map(|s| s.name.as_str()));
         let them = if busy.len() == 1 { "it" } else { "them" };
         let there = if desktop {
@@ -38401,20 +38412,161 @@ chmod +x terminal-browser"#,
         app.run_task(task.clone());
         let first = app.dock.sessions.last().unwrap().local_id;
         app.run_task(task);
-        let stop = (app
-            .asking
-            .as_ref()
-            .expect("running it again asks")
-            .buttons
-            .iter())
-        .position(|(label, _)| *label == "Stop")
-        .expect("a Stop button");
-        app.answer(stop).unwrap();
-        assert!(
+        let go = agree(&app);
+        app.answer(go).unwrap();
+        until(&mut app, "ran it again", |app| {
             (app.dock.sessions.iter())
-                .any(|s| s.name == "watch" && s.local_id != first && !s.exited),
-            "Stop closed the task's tab and didn't run it again"
+                .any(|s| s.name == "watch" && s.local_id != first && !s.exited)
+        });
+    }
+
+    /// The press that goes ahead in the question asked: the one that isn't Cancel.
+    fn agree(app: &App) -> usize {
+        let asking = app.asking.as_ref().expect("a question");
+        (asking.buttons.iter())
+            .position(|(label, _)| *label != "Cancel")
+            .expect("a button that goes ahead")
+    }
+
+    /// A rerun goes with its own question: one replaced by another, as the tab's own Stop,
+    /// runs nothing, and that Stop agreed to only stops it. The waiting rerun was kept by the
+    /// tab's id, so any later Stop of that tab ran it (841266a5 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_goes_only_with_the_question_that_asked_it() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        app.run_task(task);
+        assert!(app.asking.is_some(), "running it again asks");
+        let index = app.dock.sessions.len() - 1;
+        app.close_session_tab(index);
+        let stop = agree(&app);
+        app.answer(stop).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !(app.dock.sessions.iter()).any(|s| s.name == "watch" && !s.exited),
+            "the tab's own Stop ran the task again"
         );
+    }
+
+    /// A task runs again only once its last run is seen to end, never beside it: one that
+    /// outlives the hang-up a stop sends was still running as the next one started (841266a5
+    /// review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_starts_only_once_its_last_run_is_seen_to_end() {
+        let (dir, mut app) = project();
+        // What only one run may hold at a time: a run started beside another finds it taken.
+        // The words it says are split in its command, which is shown first.
+        let held = dir.path().join("held");
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: format!(
+                "mkdir '{0}' 2>/dev/null || {{ echo beside; exit 9; }}; trap '' HUP; \
+                 echo hol''ding; sleep 1; rmdir '{0}'; echo al''one",
+                held.display()
+            ),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        let printed = |app: &App, id: usize, words: &str| {
+            (app.dock.sessions.iter()).any(|s| {
+                s.local_id == id
+                    && (s.printed.as_deref())
+                        .is_some_and(|p| String::from_utf8_lossy(p).contains(words))
+            })
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        until(&mut app, "held it", |app| printed(app, first, "holding"));
+        app.run_task(task);
+        let go = agree(&app);
+        app.answer(go).unwrap();
+        until(&mut app, "ran it again", |app| {
+            (app.dock.sessions.iter()).any(|s| s.name == "watch" && s.local_id != first)
+        });
+        let second = (app.dock.sessions.iter())
+            .find(|s| s.name == "watch" && s.local_id != first)
+            .unwrap()
+            .local_id;
+        until(&mut app, "the second run ended", |app| {
+            (app.dock.sessions.iter()).any(|s| s.local_id == second && s.exited)
+        });
+        assert!(
+            printed(&app, second, "alone"),
+            "it ran again beside its last run, which still held what it holds"
+        );
+    }
+
+    /// When another window shows the workspace and all that runs is what an earlier Cellix
+    /// left, the question never says Stop Everywhere stops it: it runs on either way (841266a5
+    /// review, wording).
+    #[test]
+    #[cfg(unix)]
+    fn the_shared_quit_question_never_says_it_stops_what_runs_on() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let said = app.shared_quit_detail(false);
+        assert!(!said.contains("Stop Everywhere stops"), "{said}");
+        assert!(said.contains("keeps running either way"), "{said}");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Discard where an earlier Cellix left something running says so at once, rather than
+    /// ask a question that says it stops (841266a5 review, wording).
+    #[test]
+    #[cfg(unix)]
+    fn discard_where_something_runs_on_says_so_rather_than_ask() {
+        let (dir, mut app) = project();
+        let tree = dir.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        let record = cellix_review::agent_branch::Record {
+            agent: "Codex".to_string(),
+            program: "codex".to_string(),
+            branch: "agent/codex".to_string(),
+            path: tree.clone(),
+            into: "main".to_string(),
+        };
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: tree.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.ask_discard(record);
+        assert!(app.asking.is_none(), "it asked though nothing can go");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 
     /// A task is a task whatever it's called: one called Browser, or Terminal, still running,

@@ -504,8 +504,9 @@ fn runs_on(names: &[String]) -> String {
 /// What `server stop` asks about, as it stops it, and what it says runs on, of `left`.
 #[cfg(unix)]
 fn sorted(left: Vec<(String, std::path::PathBuf)>) -> (Vec<String>, Vec<String>) {
-    let (earlier, running): (Vec<_>, Vec<_>) =
-        (left.into_iter()).partition(|(_, socket)| crate::hold::said_earlier(socket));
+    let (earlier, running): (Vec<_>, Vec<_>) = (left.into_iter()).partition(|(name, socket)| {
+        name != crate::hold::UNREAD && crate::hold::said_earlier(socket)
+    });
     let earlier = earlier.into_iter().map(|(name, _)| name).collect();
     let running = running.into_iter().map(|(name, _)| name).collect();
     (running, earlier)
@@ -579,6 +580,8 @@ mod tests {
         };
         std::fs::write(folder.join("1-1.json"), job("")).unwrap();
         std::fs::write(folder.join("2-2.json"), "not notes").unwrap();
+        // Notes, but not a job's, nor a host's: nothing says whose (841266a5 review, 3).
+        std::fs::write(folder.join("4-4.json"), "{}").unwrap();
         std::fs::write(
             folder.join("3-3.json"),
             job(r#","id":"0123456789abcdef0123456789abcdef""#),
@@ -588,12 +591,17 @@ mod tests {
             ("Old".to_string(), folder.join("1-1.sock")),
             (crate::hold::UNREAD.to_string(), folder.join("2-2.sock")),
             ("New".to_string(), folder.join("3-3.sock")),
+            (crate::hold::UNREAD.to_string(), folder.join("4-4.sock")),
         ];
         let (asked, runs_on) = sorted(left);
         assert_eq!(runs_on, vec!["Old".to_string()], "said to run on");
         assert_eq!(
             asked,
-            vec![crate::hold::UNREAD.to_string(), "New".to_string()],
+            vec![
+                crate::hold::UNREAD.to_string(),
+                "New".to_string(),
+                crate::hold::UNREAD.to_string()
+            ],
             "asked about"
         );
     }

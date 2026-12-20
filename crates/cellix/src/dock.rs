@@ -1821,6 +1821,17 @@ impl Session {
         matches!(&self.link, Link::Held(held) if held.left_by_earlier())
     }
 
+    /// Whether its program is known to have ended: one of Cellix's own was reaped, and a
+    /// host's said so. A host's connection that only went says nothing of its program.
+    pub fn seen_to_end(&self) -> bool {
+        self.exited
+            && match &self.link {
+                Link::Own { .. } => true,
+                Link::Held(held) => held.program_ended(),
+                Link::Gone => false,
+            }
+    }
+
     /// Whether it runs on whatever here would stop it: what an earlier Cellix left running,
     /// until the person agrees to stop it by closing its tab. The one rule every way of
     /// stopping keeps (`stop`, `Dock::close`), so none, `cellix server stop`, quitting, an
