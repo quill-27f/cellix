@@ -238,11 +238,22 @@ impl App {
             return;
         };
         let record = work.record;
+        let running: Vec<String> = (self.running_in(&record.path).into_iter())
+            .map(|index| self.dock.sessions[index].name.clone())
+            .collect();
+        let stops = match running.len() {
+            0 => String::new(),
+            1 => format!(" {}, running there, stops.", running[0]),
+            _ => format!(
+                " {}, running there, stop.",
+                and_list(running.iter().map(String::as_str))
+            ),
+        };
         self.put_question(Confirm {
             title: format!("Discard {}'s worktree?", record.agent),
             detail: format!(
                 "Its folder and its branch {} go, with all the work in them. The project stays \
-                 as it is.",
+                 as it is.{stops}",
                 record.branch
             ),
             buttons: vec![
@@ -264,17 +275,25 @@ impl App {
             return;
         };
         let record = store.agents[at].clone();
-        let mut runs_on = false;
-        for index in (0..self.dock.sessions.len()).rev() {
-            let session = &self.dock.sessions[index];
-            if !session.exited && session.started_in() == Some(record.path.as_path()) {
-                runs_on |= !self.dock.close(index);
-            }
-        }
         // What an earlier Cellix left running there runs on, and its branch stays with it
-        // (`Session::runs_on`), which is said.
-        if runs_on {
+        // (`Session::runs_on`): seen before anything there stops, so a discard that can't go
+        // ahead stops nothing at all (9502151b review, 7).
+        let there = self.running_in(&record.path);
+        let runs_on: Vec<String> = (there.iter())
+            .filter(|&&index| self.dock.sessions[index].runs_on())
+            .map(|&index| self.dock.sessions[index].name.clone())
+            .collect();
+        if !runs_on.is_empty() {
+            self.say(format!(
+                "Kept {}'s worktree: {} runs on there, left by an earlier Cellix; close its tab \
+                 first",
+                record.agent,
+                and_list(runs_on.iter().map(String::as_str))
+            ));
             return;
+        }
+        for index in there.into_iter().rev() {
+            self.dock.close(index);
         }
         match agent_branch::discard(&root, &record) {
             Ok(()) => {
@@ -292,6 +311,16 @@ impl App {
                 record.agent
             )),
         }
+    }
+}
+
+impl App {
+    /// The tabs whose programs run in `folder`, by index, in order.
+    fn running_in(&self, folder: &Path) -> Vec<usize> {
+        (self.dock.sessions.iter().enumerate())
+            .filter(|(_, s)| !s.exited && s.started_in() == Some(folder))
+            .map(|(index, _)| index)
+            .collect()
     }
 }
 

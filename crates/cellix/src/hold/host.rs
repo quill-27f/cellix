@@ -189,13 +189,15 @@ pub fn left_by_earlier(socket: &Path) -> bool {
 }
 
 /// What `left_running` calls a host whose notes can't be read: what it runs, and whose it is,
-/// can't be told, and an earlier Cellix's is taken to be.
-pub const UNREAD: &str = "unknown, left by an earlier Cellix";
+/// can't be told. It may be a current one, which the server holds by its own connection and
+/// stops, so it's never said to run on (9502151b review, 1).
+pub const UNREAD: &str = "unknown: its notes can't be read";
 
-/// Whether what's at `socket` may have been left by an earlier Cellix: its notes have no
-/// token, or can't be read to say. Nothing but the person closing its tab stops one.
-pub fn maybe_earlier(socket: &Path) -> bool {
-    !matches!(token_of(socket), Ok(Some(_)))
+/// Whether what's at `socket` was left by an earlier Cellix, as its notes say by having no
+/// token. Nothing but the person closing its tab stops one. Notes that can't be read say
+/// nothing either way, and aren't.
+pub fn said_earlier(socket: &Path) -> bool {
+    matches!(token_of(socket), Ok(None))
 }
 
 /// What's seen of a socket left by a Cellix from before tokens and of its folder, to tell
@@ -551,16 +553,17 @@ impl Reservation {
     }
 
     /// Whether the host said in the lock that it may have started the program, if the lock can
-    /// be read: one that can't says nothing either way.
+    /// be read whole: one that can't, or that holds anything but the host's whole lines, says
+    /// nothing either way. A word written in part ran into the mark after it, and no line was
+    /// the mark (9502151b review, lock).
     fn launched(&self) -> Option<bool> {
         use std::os::unix::fs::FileExt;
         let mut text = [0; 128];
         let read = self.lock.read_at(&mut text, 0).ok()?;
-        Some(
-            String::from_utf8_lossy(&text[..read])
-                .lines()
-                .any(|line| line == LAUNCHED),
-        )
+        if u64::try_from(read).ok()? != self.lock.metadata().ok()?.len() {
+            return None;
+        }
+        said_launched(std::str::from_utf8(&text[..read]).ok()?)
     }
 
     /// Takes the name's lock again, without waiting: only while no host holds it, and while
@@ -596,6 +599,27 @@ impl Reservation {
 /// What a host writes on a line of its lock before it starts its program, and takes back only
 /// if the program couldn't be started.
 const LAUNCHED: &str = "launched";
+
+/// What a lock's `text` says of the program: started (`Some(true)`), or not (`Some(false)`)
+/// only where every line is whole and one the host writes, the socket it bound first, then the
+/// mark. Anything else says nothing.
+fn said_launched(text: &str) -> Option<bool> {
+    if text.is_empty() {
+        return Some(false);
+    }
+    let mut launched = false;
+    for (at, line) in text.strip_suffix('\n')?.split('\n').enumerate() {
+        let bound = line
+            .split_once(' ')
+            .is_some_and(|(dev, ino)| dev.parse::<u64>().is_ok() && ino.parse::<u64>().is_ok());
+        match line {
+            LAUNCHED if !launched => launched = true,
+            _ if at == 0 && bound => {}
+            _ => return None,
+        }
+    }
+    Some(launched)
+}
 
 /// Whether anything is at `path`, or can't be told: only what's seen not to be there isn't.
 fn something_at(path: &Path) -> bool {
@@ -2637,6 +2661,23 @@ mod tests {
             "a start whose host held its name was said to have run nothing: {said}"
         );
         assert!(lock.exists(), "the name was let go while its host held it");
+    }
+
+    /// A lock whose host's words ran together, as its word on the socket it bound written only
+    /// in part and the launch mark after it, is never read as saying nothing started: no line
+    /// was the mark, and its start ran the program again in its place (9502151b review, lock).
+    #[test]
+    fn a_lock_whose_words_ran_together_is_never_taken_to_say_nothing_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        ensure_private(&folder).unwrap();
+        let reservation = reserve(&folder, ["n".to_string()], "token").unwrap();
+        std::fs::write(folder.join("n.lock"), "123 4launched\n").unwrap();
+        let said = without_host(reservation, io::Error::other("it never answered"));
+        assert!(
+            launched(&said),
+            "a lock whose words ran together was read as nothing started: {said}"
+        );
     }
 
     /// A start that couldn't take its notes away is never said to have run nothing, though it

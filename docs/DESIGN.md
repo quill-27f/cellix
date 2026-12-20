@@ -4683,7 +4683,7 @@ that one rule, in `Session::stop` and `Dock::close`: `cellix server stop`, with 
 it, a task of its name opens a tab of its own, as a task's own tab is found by the id it
 started with, never by its name, and a move doesn't start. Each says it runs on and how to stop
 it, on the status bar or in what `server stop` prints, where a host whose notes can't be read
-is listed as unknown, left by an earlier Cellix, never passed over. It signals its program only while it holds it unreaped, as a reaped one's
+is listed as unknown, its notes unread, never passed over, and is asked about as what Stop stops: it may be a current host the server holds and stops, so it is never said to run on; only notes that say they have no token mark an earlier Cellix's. It signals its program only while it holds it unreaped, as a reaped one's
 number may be another's, and nothing waits for the program under the lock a signal takes. A
 program Cellix runs itself, with no host, is held the same way: its waiter looks and a stop
 signals in turn, and nothing is signalled once it's reaped. It removes its files only while

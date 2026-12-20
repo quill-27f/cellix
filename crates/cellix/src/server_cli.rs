@@ -501,17 +501,23 @@ fn runs_on(names: &[String]) -> String {
     }
 }
 
+/// What `server stop` asks about, as it stops it, and what it says runs on, of `left`.
+#[cfg(unix)]
+fn sorted(left: Vec<(String, std::path::PathBuf)>) -> (Vec<String>, Vec<String>) {
+    let (earlier, running): (Vec<_>, Vec<_>) =
+        (left.into_iter()).partition(|(_, socket)| crate::hold::said_earlier(socket));
+    let earlier = earlier.into_iter().map(|(name, _)| name).collect();
+    let running = running.into_iter().map(|(name, _)| name).collect();
+    (running, earlier)
+}
+
 /// Ends the server and what runs in it, once confirmed where agents or jobs run. What an
 /// earlier Cellix left runs on, and is said to.
 #[cfg(unix)]
 fn stop(folder: &Path, yes: bool) -> Result<String, (u8, String)> {
     use std::io::IsTerminal;
     running_here(folder)?;
-    let (earlier, running): (Vec<_>, Vec<_>) =
-        (crate::hold::left_running(&crate::hold::folder_of(folder)).into_iter())
-            .partition(|(_, socket)| crate::hold::maybe_earlier(socket));
-    let earlier: Vec<String> = earlier.into_iter().map(|(name, _)| name).collect();
-    let running: Vec<String> = running.into_iter().map(|(name, _)| name).collect();
+    let (running, earlier) = sorted(crate::hold::left_running(&crate::hold::folder_of(folder)));
     if !running.is_empty() && !yes {
         let what = running.join(", ");
         let asked = std::io::stdin().is_terminal() && {
@@ -555,6 +561,41 @@ mod tests {
         assert!(runs_on(&["Terminal".into()]).contains("Terminal runs on"));
         assert!(runs_on(&["Terminal".into()]).contains("only closing its tab"));
         assert!(runs_on(&["A".into(), "B".into()]).contains("A, B run on"));
+    }
+
+    /// A host whose notes can't be read is asked about, as what `server stop` may stop: it
+    /// may well be a current one, which the server holds by its own connection and stops,
+    /// and it was said to run on, unasked (9502151b review, 1). Only one whose notes say it
+    /// has no token runs on.
+    #[test]
+    #[cfg(unix)]
+    fn server_stop_asks_about_a_host_it_cant_read_and_never_says_it_runs_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let job = |id: &str| {
+            format!(
+                r#"{{"name":"x","argv":["sh"],"env":[],"folder":"/","size":[80,24],"pixels":[0,0],"member":null{id}}}"#
+            )
+        };
+        std::fs::write(folder.join("1-1.json"), job("")).unwrap();
+        std::fs::write(folder.join("2-2.json"), "not notes").unwrap();
+        std::fs::write(
+            folder.join("3-3.json"),
+            job(r#","id":"0123456789abcdef0123456789abcdef""#),
+        )
+        .unwrap();
+        let left = vec![
+            ("Old".to_string(), folder.join("1-1.sock")),
+            (crate::hold::UNREAD.to_string(), folder.join("2-2.sock")),
+            ("New".to_string(), folder.join("3-3.sock")),
+        ];
+        let (asked, runs_on) = sorted(left);
+        assert_eq!(runs_on, vec!["Old".to_string()], "said to run on");
+        assert_eq!(
+            asked,
+            vec![crate::hold::UNREAD.to_string(), "New".to_string()],
+            "asked about"
+        );
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub use host::{
     Held, Keys, bring_back, keep_to_resume, launched, left_running, serve, start, stopped,
 };
 #[cfg(unix)]
-pub use host::{UNREAD, left_by_earlier, maybe_earlier, start_named, start_named_within};
+pub use host::{UNREAD, left_by_earlier, said_earlier, start_named, start_named_within};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.

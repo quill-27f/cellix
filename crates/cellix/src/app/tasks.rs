@@ -22,6 +22,9 @@ pub struct State {
     /// The tab each task by its label last started in, by the id it started with: a tab is
     /// never found by its name, which another's can have too (972979ce review, 2).
     tabs: Vec<(String, usize)>,
+    /// A task to run again once the person has agreed to stop its last run, by that run's tab
+    /// id: their Stop closed the tab and ran nothing (9502151b review, 6).
+    waiting: Option<(usize, Task)>,
     /// Labels run, newest first, for the top of the picker.
     pub recently: Vec<String>,
     /// The problems each task printed, by its label.
@@ -141,9 +144,14 @@ impl App {
         let tab_of = |sessions: &[crate::dock::Session]| {
             before.and_then(|id| sessions.iter().position(|s| s.local_id == id))
         };
+        self.workflow.tasks.waiting = None;
         if let Some(index) = tab_of(&self.dock.sessions) {
             self.close_session_tab(index);
-            if tab_of(&self.dock.sessions).is_some() {
+            if let Some(id) = before.filter(|_| tab_of(&self.dock.sessions).is_some()) {
+                // Asked: it runs again once the person says Stop, and not if they cancel.
+                if self.asking.is_some() {
+                    self.workflow.tasks.waiting = Some((id, task));
+                }
                 return;
             }
         }
@@ -168,6 +176,15 @@ impl App {
         state.runs.push((task, false));
         // The keys stay where they were: a task is watched, not typed into.
         self.dock.focused = false;
+    }
+
+    /// Runs again the task whose last run's tab `id` the person agreed to stop, if one waits on
+    /// it. Anything else answered, as Cancel, lets it go.
+    pub(super) fn closed_for_task(&mut self, id: Option<usize>) {
+        let waiting = self.workflow.tasks.waiting.take();
+        if let Some((_, task)) = waiting.filter(|(waits_on, _)| Some(*waits_on) == id) {
+            self.run_task(task);
+        }
     }
 
     /// Takes in tasks that ended: their problems, and a word on how they went.

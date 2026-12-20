@@ -9786,6 +9786,7 @@ impl App {
             Choice::Cancel => {
                 #[cfg(unix)]
                 self.browser_question(browser_actions::terminal::Decision::Deny);
+                self.closed_for_task(None);
             }
             #[cfg(unix)]
             Choice::Browser(decision) => self.browser_question(decision),
@@ -9830,6 +9831,7 @@ impl App {
                     self.dock.sessions[at].agreed = true;
                     self.dock.close(at);
                 }
+                self.closed_for_task(Some(id));
             }
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
@@ -13840,9 +13842,13 @@ impl App {
         if !self.keep_running {
             // An agent stopped by quitting is kept to be resumed next time, as one the
             // machine's restart stopped is; one in a workspace closed on purpose isn't.
+            // What runs on, as what an earlier Cellix left, isn't stopped, so its record stays
+            // beside it to be joined again: kept aside, it was offered to be resumed while it
+            // still ran (9502151b review, 2).
             if !self.closing_workspace {
                 for session in &self.dock.sessions {
-                    if self.resumes_after_stop(session)
+                    if !session.runs_on()
+                        && self.resumes_after_stop(session)
                         && let Some(socket) = session.socket()
                     {
                         crate::hold::keep_to_resume(socket);
@@ -13904,10 +13910,14 @@ impl App {
         } else {
             "in the other window"
         };
-        format!(
+        let said = format!(
             "Close Here Only leaves {names} running {there}. Stop Everywhere stops {them} \
              there too."
-        )
+        );
+        match self.runs_on_detail() {
+            Some(runs_on) => format!("{said} {runs_on}"),
+            None => said,
+        }
     }
 
     /// What the dialog asking before quitting says: that Keep Running lets what's running go
@@ -13916,7 +13926,41 @@ impl App {
     /// are two things, and Stop read as forgetting them (a user who stopped to restart the
     /// machine). "Stops", not "ends", which read as ending the conversation.
     fn quit_detail(&self, can_keep: bool) -> String {
-        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        let said = self.quit_stops_detail(can_keep);
+        match self.runs_on_detail() {
+            Some(runs_on) if said.is_empty() => runs_on,
+            Some(runs_on) => format!("{said} {runs_on}"),
+            None => said,
+        }
+    }
+
+    /// What the quit question says runs on, whichever is pressed: what an earlier Cellix left,
+    /// which only closing its tab stops (`Session::runs_on`).
+    fn runs_on_detail(&self) -> Option<String> {
+        let runs_on: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.runs_on()).collect();
+        if runs_on.is_empty() {
+            return None;
+        }
+        let names = and_list(runs_on.iter().map(|s| s.name.as_str()));
+        let (keeps, it, tabs) = if runs_on.len() == 1 {
+            ("keeps", "it", "its tab stops it")
+        } else {
+            ("keep", "them", "their tabs stops them")
+        };
+        Some(format!(
+            "{names} {keeps} running either way: an earlier Cellix left {it}, so only closing \
+             {tabs}."
+        ))
+    }
+
+    /// What the quit question says of what quitting may stop.
+    fn quit_stops_detail(&self, can_keep: bool) -> String {
+        let busy: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| s.busy() && !s.runs_on())
+            .collect();
+        if busy.is_empty() {
+            return String::new();
+        }
         let names = and_list(busy.iter().map(|s| s.name.as_str()));
         if !can_keep {
             return format!("{names} will stop if you quit.");
@@ -38245,6 +38289,157 @@ chmod +x terminal-browser"#,
         app.answer(stop).unwrap();
         assert!(killed(&heard), "the person's Stop didn't stop it");
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Stop and Quit keeps aside to resume only what it stops: what an earlier Cellix left runs
+    /// on, so its record stays beside it, and the question says it keeps running. Kept aside,
+    /// its live socket had no notes, so it couldn't be joined again, and its card offered to
+    /// resume a second copy of the conversation it was still having (9502151b review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_keeps_aside_only_what_it_stops() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        let folder = crate::hold::folder_of(dir.path());
+        let word = serde_json::json!({"agent": "Codex", "session": "abc-123"});
+        fs::write(folder.join("9-9.agent"), word.to_string()).unwrap();
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.run(Command::Quit);
+        let asking = app.asking.as_ref().expect("quitting asks first");
+        assert!(
+            asking.detail.contains("earlier Cellix"),
+            "the question didn't say what keeps running: {}",
+            asking.detail
+        );
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop and Quit")
+            .expect("a Stop and Quit button");
+        app.answer(stop).unwrap();
+        assert!(!killed(&heard), "Stop and Quit ended it");
+        assert!(
+            folder.join("9-9.json").exists() && folder.join("9-9.agent").exists(),
+            "its record was kept aside though it runs on"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Discarding an agent's worktree where an earlier Cellix left something running stops
+    /// nothing at all: it closed the other tabs there first, then gave up on the discard, so
+    /// they were stopped for nothing (9502151b review, 7).
+    #[test]
+    #[cfg(unix)]
+    fn a_discard_that_cant_go_ahead_stops_nothing() {
+        let (dir, mut app) = project();
+        let root = app.workspace.root().to_path_buf();
+        let tree = dir.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        let store = cellix_review::agent_branch::Store {
+            own_worktree: false,
+            agents: vec![cellix_review::agent_branch::Record {
+                agent: "Codex".to_string(),
+                program: "codex".to_string(),
+                branch: "agent/codex".to_string(),
+                path: tree.clone(),
+                into: "main".to_string(),
+            }],
+        };
+        cellix_review::agent_branch::save(&root, &store).unwrap();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: tree.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.start_session("Shell", &["/bin/sh".to_string()], &[], &tree);
+        let current = app.dock.sessions.last().unwrap().local_id;
+        app.discard_branch_work(&tree);
+        assert!(
+            !killed(&heard),
+            "the discard ended what an earlier Cellix left"
+        );
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.local_id == current && !s.exited),
+            "a tab was stopped though the discard didn't go ahead"
+        );
+        assert!(
+            tree.exists(),
+            "the worktree went though something runs in it"
+        );
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Running a task again whose last run still runs asks, and once the person says Stop, the
+    /// task runs again, as asked: the tab closed and nothing ran (9502151b review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_run_again_runs_once_the_person_agrees_to_stop_its_last_run() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task);
+        let stop = (app
+            .asking
+            .as_ref()
+            .expect("running it again asks")
+            .buttons
+            .iter())
+        .position(|(label, _)| *label == "Stop")
+        .expect("a Stop button");
+        app.answer(stop).unwrap();
+        assert!(
+            (app.dock.sessions.iter())
+                .any(|s| s.name == "watch" && s.local_id != first && !s.exited),
+            "Stop closed the task's tab and didn't run it again"
+        );
+    }
+
+    /// A task is a task whatever it's called: one called Browser, or Terminal, still running,
+    /// is asked about before it's run again, never stopped silently as an idle browser or a
+    /// shell at its prompt (9502151b review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_called_like_a_browser_is_asked_about_before_it_runs_again() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "Browser".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task);
+        assert!(app.asking.is_some(), "running it again stopped it unasked");
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.local_id == first && !s.exited),
+            "its last run was stopped before the person said"
+        );
     }
 
     /// An agent an earlier Cellix left running runs on when the agent that started it ends,

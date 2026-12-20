@@ -1804,8 +1804,13 @@ impl Session {
     /// than waiting at its prompt, or anything an earlier Cellix left running, which is never
     /// stopped without asking.
     pub fn busy(&self) -> bool {
-        if self.exited || self.browser {
+        // A task is a task whatever it's called: one called Browser or Terminal runs its
+        // command, and is busy until it ends (9502151b review, 6).
+        if self.exited || (self.browser && !self.task()) {
             return false;
+        }
+        if self.task() {
+            return true;
         }
         self.left_by_earlier() || !self.shell || !self.waits_at_prompt()
     }
