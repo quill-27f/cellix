@@ -15299,5 +15299,12 @@
     "title": "A state window's editor shows a scrollbar thumb for a file longer than the pane, which moves as it scrolls, and its code stops short of it",
     "test": "a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar",
     "passes": true
+  },
+  {
+    "id": "state-sheets-on-the-frame",
+    "milestone": 17,
+    "title": "On pictures, a state window's editor and side pane are rounded sheets on the window's frame, with the frame between them, and none on cells",
+    "test": "the_editor_and_the_side_pane_are_sheets_on_the_frame",
+    "passes": true
   }
 ]

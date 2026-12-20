@@ -2174,6 +2174,10 @@ fn a_window_shows_its_side_panes_program_beside_the_editor() {
     let side = layout.side.expect("the side pane shows");
     assert_eq!(side.tabs.right(), 120);
     assert!(side.body.w >= 40, "{side:?}");
+    // A column clear at each side: of its line, and of the window's edge, where on pictures
+    // the pane's sheet draws its own.
+    assert_eq!(side.body.x, side.divider.right() + 1);
+    assert_eq!(side.body.right(), side.tabs.right() - 1, "{side:?}");
     assert_eq!(layout.tabs.right(), side.divider.x);
     assert!(layout.panes.iter().all(|p| p.right() <= side.divider.x));
     assert_eq!(layout.status.w, 120, "the status row runs under both");
@@ -2279,15 +2283,15 @@ fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
     drag(&mut f, MouseKind::Up, 80);
     let dragged = f.window.layout().side.unwrap();
     assert_eq!(dragged.divider.x, 80);
-    // 39 columns past the line, the first left blank before the program's text.
+    // 39 columns past the line, the first and the last left blank around the program's text.
     assert_eq!(
         (dragged.tabs.w, dragged.body.x, dragged.body.w),
-        (39, 82, 38)
+        (39, 82, 37)
     );
     assert!(f.acts().iter().any(|a| a.target == PROGRAM
         && a.action
             == Action::Resize {
-                columns: 38,
+                columns: 37,
                 rows: dragged.body.h
             }));
     drag(&mut f, MouseKind::Left, 80);
@@ -2429,4 +2433,60 @@ fn a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar() {
     assert!(down.first() > top.first(), "{top:?} then {down:?}");
     let f = fixture("hello\n");
     assert!(thumb(&f).is_empty(), "a file that fits");
+}
+
+/// A measure with pictures that lays words out as cells do.
+struct Pictures;
+
+impl cellix_render::Measure for Pictures {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        CellMeasure.advances(text, font)
+    }
+
+    fn in_cells(&self) -> bool {
+        false
+    }
+}
+
+/// Where there are pictures the editor and the side pane are sheets on the frame, as the
+/// frame route draws them: each with its corners cut round in the frame's colour and the
+/// theme's line round it, the side pane's starting half way across the column between
+/// them, which is the frame's. On cells there are none: the column's line says it.
+#[test]
+fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
+    use cellix_render::{Bounds, Paint};
+    let mut f = with_program();
+    let theme = f.window.theme;
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    let layout = f.window.layout();
+    let side = layout.side.unwrap();
+    let edges = |f: &Fixture| -> Vec<Bounds> {
+        (f.grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    radius,
+                    fill: None,
+                    border: Some(line),
+                    ..
+                } if *line == theme.border && *radius > 0 => Some(*bounds),
+                _ => None,
+            })
+            .collect()
+    };
+    let rows = f32::from(layout.status.y);
+    let left = f32::from(layout.tabs.x);
+    let divider = f32::from(side.divider.x);
+    let w = f32::from(f.window.size.0);
+    let main = Bounds::cells(left, 0.0, divider - left, rows);
+    let pane = Bounds::cells(divider + 0.5, 0.0, w - divider - 0.5, rows);
+    assert_eq!(edges(&f), [main, pane]);
+    let cut = (f.grid.paint.iter())
+        .filter(|p| matches!(p, Paint::Corners { color, .. } if *color == theme.activity.bg))
+        .count();
+    assert_eq!(cut, 2, "each sheet's corners");
+    // The column's half beside the file is the frame's.
+    assert_eq!(f.grid.cell(side.divider.x, 3).style.bg, theme.activity.bg);
+    f.draw();
+    assert!(edges(&f).is_empty(), "none on cells");
 }

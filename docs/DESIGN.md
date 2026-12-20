@@ -5748,8 +5748,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the scrollbar too, with its number emphasised; and, for a file longer than the pane, a
   scrollbar thumb in the pane's last column, as long against it as the pane is to the file.
   The code stops a column short of that column, so it never meets the thumb or the line or
-  edge beside the pane. Painted, the thumb stands a quarter row inside its ends and half a
-  column clear of the pane's right.
+  edge beside the pane. Painted, the thumb stands a quarter row inside its ends, at the left
+  of its column, clear of the pane's right.
+- **Sheets on the frame.** On pictures, as the frame route's sheets: the editor (its tabs and
+  panes) and the side pane are each a rounded sheet (radius 28, the sheet's line
+  `theme.border`) on the window's frame (`theme.activity`), which the tree and the status row
+  stand on. Nothing moves for them: they are drawn round the layout's areas, so the status
+  row, `Chrome.room` and what stands on them stay as they were. The line between editor and
+  side pane is the frame, the side sheet starting half way into it, a gap as the frame
+  route's. The side pane's program stands a column clear of the window's edge as well as of
+  its line. On cells there are no sheets: the line between them stays a hairline.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

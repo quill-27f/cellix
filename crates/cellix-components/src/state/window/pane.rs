@@ -414,11 +414,12 @@ fn scrollbar(grid: &mut Grid, track: Rect, (lines, top): (u32, u32), theme: &The
         grid.put_str(cells.x, y, "▐", Style { bg, ..thumb }, cells.right());
     }
     // Painted, it stands a quarter of a row inside its cells at each end, clear of the line
-    // under the tabs above it and the status row below, and half a column clear of whatever
-    // stands at the pane's right: its edge, or the side pane's line.
+    // under the tabs above it and the status row below. It keeps to the left of its column,
+    // the code being a column off, so it stands clear of whatever is at the pane's right: its
+    // sheet's edge, or the side pane's line.
     let inset = (f32::from(cells.h) - 0.5).clamp(0.0, 0.5) / 2.0;
     let bounds = Bounds::cells(
-        f32::from(cells.x) + 0.1,
+        f32::from(cells.x),
         f32::from(cells.y) + inset,
         0.4,
         f32::from(cells.h) - 2.0 * inset,
