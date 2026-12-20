@@ -537,6 +537,8 @@ pub struct Replica {
     /// after a second the window goes back to frames.
     unreadable: u8,
     started: bool,
+    /// What the server's Compass read and is doing (1.32).
+    pub compass: Option<crate::compass::Replica>,
 }
 
 /// What a batch changed, for the window to redraw and to watch again.
@@ -555,6 +557,8 @@ pub struct Applied {
     pub programs: Vec<ObjectId>,
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
+    /// Compass came or changed (1.32).
+    pub compass: bool,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
 }
@@ -735,6 +739,7 @@ impl Replica {
         let mut folders = Vec::new();
         let mut questions = Vec::new();
         let mut programs = Vec::new();
+        let mut compass = None;
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -773,6 +778,7 @@ impl Replica {
                         .map_err(|why| Problem::Resync { ids: vec![id], why })?;
                     programs.push((id, prog));
                 }
+                Object::Compass(shown) => compass = Some(*shown),
                 Object::Unknown(_) => unknown = true,
             }
         }
@@ -806,6 +812,13 @@ impl Replica {
             self.folders.clear();
             // Each open folder waits for its whole listing again: those carried here have it.
             self.awaiting.extend(self.open_folders.iter().copied());
+            // And Compass, where the server sends it.
+            self.compass = compass.take().map(crate::compass::Replica::new);
+            applied.compass = true;
+        }
+        if let Some(shown) = compass {
+            self.compass = Some(crate::compass::Replica::new(shown));
+            applied.compass = true;
         }
         if !questions.is_empty() {
             for question in questions {
@@ -857,6 +870,7 @@ impl Replica {
             });
         }
         let mut shell = None;
+        let mut compass = None;
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
         let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
         let mut program_work: HashMap<ObjectId, Prog> = HashMap::new();
@@ -1050,6 +1064,7 @@ impl Replica {
                         }
                     }
                 }
+                Change::Compass(shown) => compass = Some(*shown),
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);
@@ -1063,6 +1078,13 @@ impl Replica {
         if let Some(shell) = shell {
             self.shell = shell;
             applied.shell = true;
+        }
+        if let Some(shown) = compass {
+            match &mut self.compass {
+                Some(held) => held.shown = shown,
+                None => self.compass = Some(crate::compass::Replica::new(shown)),
+            }
+            applied.compass = true;
         }
         for (id, doc) in work {
             self.docs.insert(id, doc);

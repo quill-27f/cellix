@@ -14881,6 +14881,13 @@
     "passes": true
   },
   {
+    "id": "desktop-state-program-pictures",
+    "milestone": 17,
+    "title": "A picture a program placed in a Desktop state window's side pane shows once its bitmap comes, even after its place and with nothing else changed, isn't drawn before, and goes when the server forgets it (#111, 1.30)",
+    "test": "desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes",
+    "passes": true
+  },
+  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",
@@ -15011,6 +15018,34 @@
     "milestone": 17,
     "title": "Compass's views read what Compass read through one Source, so a replica of it, as a server sends a state window, draws the sidebar, a research project's page and All projects cell for cell as the window's own Compass does",
     "test": "compass_draws_a_replica_of_what_it_read_as_it_draws_itself",
+    "passes": true
+  },
+  {
+    "id": "compass-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window that speaks 1.32 is sent what the workspace's Compass read, whole and again as it changes, and its presses act on the server: tracking the workspace from it tracks it there, and an agent's note it answers leaves what needs you on both",
+    "test": "compass_comes_to_a_state_window_and_its_presses_act_here",
+    "passes": true
+  },
+  {
+    "id": "compass-gated-on-1-32",
+    "milestone": 17,
+    "title": "A state window that speaks 1.31 isn't told of Compass, is never sent it in a snapshot or a batch as what's tracked changes, and its Compass press is refused",
+    "test": "a_window_from_before_compass_is_never_sent_it",
+    "passes": true
+  },
+  {
+    "id": "compass-brief-presses-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window's presses in a Brief act on the server's Compass as its own window's do: on a workspace's preview, evidence it presses opens in the workspace, Refresh reads it again, a recommendation's action does nothing as in a preview, and deferring a selection is refused",
+    "test": "a_state_windows_brief_presses_act_on_the_servers_compass",
+    "passes": true
+  },
+  {
+    "id": "compass-views-in-components",
+    "milestone": 17,
+    "title": "Compass's sidebar and page draw in cellix-components from a replica of what a server sent, with nothing read from the machine they're drawn on, so a state window can draw them",
+    "test": "compass_draws_here_from_what_a_server_sent",
     "passes": true
   },
   {

@@ -605,10 +605,16 @@ impl CellixView {
                         }
                     }
                 }
+                // A state window draws a picture once its bitmap is held, and no more once
+                // it's let go of: either is a change to what it draws.
                 ServerMsg::Bitmap(head) => {
                     let _ = self.held.take(head);
+                    self.route.dirty = true;
                 }
-                ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
+                ServerMsg::ForgetBitmaps(ids) => {
+                    self.held.forget(&ids);
+                    self.route.dirty = true;
+                }
                 ServerMsg::Pointer(pointer) => self.pointer = pointer,
                 ServerMsg::Title(title) => self.title = Some(title),
                 ServerMsg::Files(reply) => self.files_reply(reply),
