@@ -14790,6 +14790,20 @@
     "passes": true
   },
   {
+    "id": "desktop-state-reconnect-keeps-place",
+    "milestone": 17,
+    "title": "A Desktop state window whose slow link drops keeps showing its last grid, stale, and over a new link as slow finds the file and the line it was scrolled to again, never showing the file's top on the way (#111)",
+    "test": "desktop_state_window_keeps_its_place_across_a_slow_reconnect",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-resize-from-held-lines",
+    "milestone": 17,
+    "title": "A Desktop state window resized over a link 300 ms slow each way lays out the lines it holds at the new size within one 60 Hz frame, its place kept, and the lines it lacked come after the round trip, never a wrong one (#111)",
+    "test": "desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link",
+    "passes": true
+  },
+  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",

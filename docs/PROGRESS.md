@@ -5551,3 +5551,12 @@ Each finding was shown by a test that failed first, then fixed.
 - First run, on int-039 2655add0: 764 passed, 1,271 failed. claude-surfaces 863, claude-panels 274, claude-state 118, 16 not sorted.
 - Test: `the_app_suites_state_mode_draws_and_types_through_a_state_window`. The frame route's Quit and Explorer row aren't on the state route's screen, a typed letter reaches the buffer as the window's action, and back on frames the App draws itself with the edit.
 - Unverified: the CI job hasn't run on GitHub yet (no push). The window's clipboard isn't readable by App tests, so a test of copying fails there whatever the window does.
+
+## 2026-12-20 · A Desktop state window reconnects and resizes over a slow link (#111)
+
+- Two tests now run Desktop's state route against the real CLI, behind a link 300 ms slow each way. The main test's setup moved into a shared `Bench` for this.
+  - `desktop_state_window_keeps_its_place_across_a_slow_reconnect`: the link drops after a scroll to row 016. The window keeps its last grid, stale. Over a new link as slow, every frame until the new server's lines are drawn shows row 016 at the top, never the file's top or an empty pane.
+  - `desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link`: smaller, the window lays out the lines it holds in 0.11 ms. Taller than before, it shows the held lines in place in 0.53 ms, and the rest come after the round trip, never a wrong line on the way. Debug build, measured to the grid.
+- Both passed at once, because the code was already there. Red was shown by breaking it: with no kept place carried, the reconnect showed row 001; with no redraw on resize, the grid kept its old size.
+- Desktop's Clippy, with its tests and `cli-smoke`, passes for Linux in the Linux check's image (claude-2 asked, after batch 8 broke there).
+- Next: pictures (`held.fill` and a redraw when a bitmap comes), once claude-state's side pane places programs in the window.
