@@ -495,6 +495,19 @@ pub const IDS: [(&str, Command); 182] = [
     ("show_ports", Command::ShowPorts),
 ];
 
+/// What works on the workspace rather than on a file: the agents and the terminal. A state
+/// window sends these to the shell, and the server runs them with or without a file open.
+pub fn on_workspace(command: Command) -> bool {
+    matches!(
+        command,
+        Command::OpenClaude
+            | Command::OpenCodex
+            | Command::OpenGemini
+            | Command::NewTerminal
+            | Command::ToggleTerminal
+    )
+}
+
 /// A palette command's id on the state route.
 pub fn id_of(command: Command) -> Option<&'static str> {
     IDS.iter().find(|(_, c)| *c == command).map(|(id, _)| *id)

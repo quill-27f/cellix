@@ -5819,3 +5819,13 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Test: `desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes`, against a fake server. A shell's screen with a picture placed shows nothing there until its bitmap comes alone, then shows its pixels, and drops it once the server forgets it. Red first: the picture was drawn with no pixels before its bitmap. With only the redraw removed, the picture never showed.
 - Merged claude-state at 998cdf66 for this (4d5a469a), which also brings 1.31 highlighting. It is queued for int-040.
 - Unverified: a real program's picture in Desktop's state window. The test's server is a fake, and no scene shows a program with a picture yet.
+
+## 2026-12-20 · A state window's palette opens agents and terminals (#115, claude-dstate's Desktop tests)
+
+- On the state route, Desktop's `restart_saves_before_launch_and_rejoins_the_same_running_agent` and `dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents` typed "Open Codex" into Ctrl+Shift+P and got "No matches". A state window's palette listed only what edits the file in front. And with no file open it sent commands to the shell, which ran none.
+- `commands::on_workspace` names what works on the workspace: Open Claude Code, Open Codex, Open Gemini CLI, New Terminal and Toggle Terminal. A state window's palette lists these and always sends them to the shell, even with a file in front. The server's `state_command` runs them there with or without a file open, as the frame route does. A command on the shell that works on a file is still refused, with the same words.
+- Tests:
+  - `the_palette_sends_the_agents_and_the_terminal_to_the_shell` (components): red, since nothing was sent.
+  - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
+- No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
+- Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.

@@ -1800,6 +1800,42 @@ fn the_palette_runs_a_command_on_the_file_in_front() {
     assert!(f.acts().is_empty(), "{:?}", f.acts());
 }
 
+/// The palette offers what works on the workspace, as the agents and the terminal, and sends
+/// those to the shell even with a file in front: a window with no file sent them nowhere, and
+/// didn't list them (Desktop's restart and reconnect tests found no "Open Codex").
+#[test]
+fn the_palette_sends_the_agents_and_the_terminal_to_the_shell() {
+    use cellix_wire::state::SHELL;
+    let mut f = fixture("one\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.draw();
+    for (typed, id) in [
+        ("Open Codex", "open_codex"),
+        ("Open Claude Code", "open_claude"),
+        ("New Terminal", "new_terminal"),
+    ] {
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        f.input(Input::Text(typed.into()));
+        let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+        assert!(shown.contains(typed), "{shown}");
+        f.sent.clear();
+        f.key(Key::Enter, false);
+        let sent: Vec<(ObjectId, Action)> = (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        assert_eq!(sent, [(SHELL, Action::Command(id.into()))], "{typed}");
+    }
+}
+
 /// A refusal that says what it's about (1.30) drops only what waited for those lines of that
 /// document under that watch: typing, Save and a copy waiting in another file, or for other
 /// lines, go on once their lines come (Codex's batch 7 review, 5).
