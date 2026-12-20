@@ -1578,6 +1578,8 @@ impl Remote {
             Some(state) if state.started() => {
                 // The person's own appearance and fonts, never the server's.
                 state.window.theme = self.theme;
+                // Its status row's words keep clear of the workspace chips, as a frame's do.
+                state.window.chrome.room = self.chrome.room.get();
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
                 state.draw(&mut drawn, self.measure.as_ref());
