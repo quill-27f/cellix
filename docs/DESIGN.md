@@ -5569,7 +5569,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
   that grid as it paints a frame, so a held line scrolled to or a typed letter is on screen
   in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
-  last grid shown, stale, until the new link draws.
+  last grid shown, stale, until the new link draws. A program's pictures come as the frame
+  route's bitmaps: both windows put the pixels they hold into the drawn grid by id
+  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame

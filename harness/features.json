@@ -14881,6 +14881,13 @@
     "passes": true
   },
   {
+    "id": "desktop-state-program-pictures",
+    "milestone": 17,
+    "title": "A picture a program placed in a Desktop state window's side pane shows once its bitmap comes, even after its place and with nothing else changed, isn't drawn before, and goes when the server forgets it (#111, 1.30)",
+    "test": "desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes",
+    "passes": true
+  },
+  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",

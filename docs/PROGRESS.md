@@ -5761,3 +5761,10 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 
 - `a_pasted_picture_is_offered_then_sent_only_to_its_password` failed once in a full verify, the read with the second password refused with EPERM (claude-ports' run, pictures.rs:617). Put down to two runs sharing the pasteboard, it was the test: it took an offer's password with `split("pw=").nth(1)`, and a password is base64 of 16 random bytes, ending in `==` after one of A, Q, g or w, so one in 256 ends in `pw==` and was cut at its own `pw=`. The read then named another password. Desktop's tests never touch the system pasteboard (`copied_picture` and `copied_files` are a thread-local stand-in under test; the AppKit test uses a pasteboard of its own).
 - The tests take the `pw` pair as `read_of` takes a key, cut at its first `=` only; `read_of` itself was right. Test: `a_password_ending_in_pw_is_read_whole`, red with the old parsing ("AAAA…" for "AAAA…pw==").
+
+## 2026-12-20 · A Desktop state window shows a program's pictures (#111, 1.30)
+
+- claude-state's side pane (1afa3df3) places the workspace's programs in a state window, so their pictures reach Desktop as the frame route's bitmaps. Desktop now fills the drawn window with the bitmaps it holds (`Held::fill` after `state.draw`, as the terminal client does). It also draws again when a `Bitmap` or `ForgetBitmaps` comes, because it draws only when something changed.
+- Test: `desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes`, against a fake server. A shell's screen with a picture placed shows nothing there until its bitmap comes alone, then shows its pixels, and drops it once the server forgets it. Red first: the picture was drawn with no pixels before its bitmap. With only the redraw removed, the picture never showed.
+- Merged claude-state at 998cdf66 for this (4d5a469a), which also brings 1.31 highlighting. It is queued for int-040.
+- Unverified: a real program's picture in Desktop's state window. The test's server is a fake, and no scene shows a program with a picture yet.
