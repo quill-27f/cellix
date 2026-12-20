@@ -83,6 +83,9 @@
   "09-commands-scrolled": {
     "''t outrun its c' left of a line": 2
   },
+  "09-commands-state": {
+    "'outrun its consumer.' right of a line": 2
+  },
   "10-branches": {
     "''t outrun its c' left of a line": 2
   },
@@ -122,6 +125,16 @@
   },
   "108-terminal-find": {
     "'queue.push(4).is_err()\\n' right of a line": 2
+  },
+  "108-terminal-find-first": {
+    "'assertion failed: queue.push(4).is_err()' left of a line": 4,
+    "'assertion failed: queue.push(4).is_err()' right of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
+    "'queue.push(4).is_err()\\n' left of a line": 4,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
+    "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
+    "'thread panicked at src/queue.rs:16:9:' right of a line": 2
   },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
@@ -1594,6 +1607,9 @@
   },
   "cells-09-commands-recent": {
     "'View: Toggle Word Wrap' above a line": 4
+  },
+  "cells-09-commands-state-cells": {
+    "'outrun its consumer.' right of a line": 2
   },
   "cells-102-stopped-card": {
     "'$ echo building the index' right of a line": 2,
@@ -3850,9 +3866,11 @@
     "ink at 1984x192 left of a line": 5
   },
   "desktop-native-menu": {
-    "ink at 1344x384 right of a line": 2,
-    "ink at 1344x448 right of a line": 2,
-    "ink at 1344x480 right of a line": 2
+    "ink at 1408x224 right of a line": 3,
+    "ink at 1408x320 right of a line": 2,
+    "ink at 1408x384 right of a line": 2,
+    "ink at 1408x480 right of a line": 2,
+    "ink at 1408x672 right of a line": 2
   },
   "desktop-native-palette": {
     "ink at 672x288 left of a line": 0,
@@ -4148,12 +4166,32 @@
   "scale-wide-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
   },
-  "108-terminal-find-first": {
-    "'assertion failed: queue.push(4).is_err()' left of a line": 4,
-    "'assertion failed: queue.push(4).is_err()' right of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
-    "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
-    "'thread panicked at src/queue.rs:16:9:' right of a line": 2
+  "175-ports-wide": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-hover": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-light": {
+    "'Stop forwarding' above a line": 3
+  },
+  "desktop-native-menu-light": {
+    "ink at 1408x224 right of a line": 3,
+    "ink at 1408x320 right of a line": 2,
+    "ink at 1408x384 right of a line": 2,
+    "ink at 1408x480 right of a line": 2,
+    "ink at 1408x672 right of a line": 2
+  },
+  "desktop-ports-dark": {
+    "ink at 1920x896 above a line": 3,
+    "ink at 1920x960 above a line": 3
+  },
+  "desktop-ports-light": {
+    "ink at 1920x896 above a line": 3,
+    "ink at 1920x960 above a line": 3
+  },
+  "108-terminal-find-first-short": {
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
   }
 }

@@ -191,6 +191,17 @@ pub struct View {
     pub(super) browser_calls: browser_actions::Calls,
     pub(crate) browser_taken: bool,
     pub(super) page_request: Option<(String, Option<String>)>,
+    /// The remote ports this window forwards to its own computer, with where each listens
+    /// there (`ClientMsg::Forwards`).
+    pub(crate) forwards: Vec<(u16, u16)>,
+    /// A remote port the person stopped forwarding, for the window to cancel.
+    pub(super) stop_forward: Option<u16>,
+    /// Its window opens files on its own computer, and takes a file's bytes to do it
+    /// (`ServerMsg::Files`, 1.24), and whether the workspace is on another machine than it.
+    pub(crate) files_to_client: bool,
+    pub(crate) files_remote: bool,
+    /// A file the person asked to reveal, open with its app, or download, for the window.
+    pub(crate) file_offer: Option<(cellix_wire::files::Open, std::path::PathBuf)>,
     pub(crate) page: Option<crate::above::Layer>,
     /// The tab of the layer above the workspaces, while it's up over this one: the bar's
     /// item for it shows it's open.
@@ -333,6 +344,11 @@ impl View {
             browser_calls: Default::default(),
             browser_taken: false,
             page_request: None,
+            forwards: Vec::new(),
+            stop_forward: None,
+            files_to_client: false,
+            files_remote: false,
+            file_offer: None,
             page: None,
             above: std::cell::Cell::new(None),
             inbox_shared: None,
@@ -408,6 +424,10 @@ pub struct Outgoing {
     /// This window quit while another was using the same workspace.
     pub detach: bool,
     pub page_request: Option<(String, Option<String>)>,
+    /// A remote port to stop forwarding (`ServerMsg::StopForward`).
+    pub stop_forward: Option<u16>,
+    /// A file to reveal, open or download on the window's computer (`ServerMsg::Files`).
+    pub file_offer: Option<(cellix_wire::files::Open, std::path::PathBuf)>,
     pub browser_action: Option<cellix_wire::browser::Task>,
     /// Text for the person's clipboard (`ServerMsg::Clipboard`).
     pub clipboard: Option<String>,
@@ -678,6 +698,8 @@ impl App {
             detach: std::mem::take(&mut app.view.detach),
             clipboard: app.view.outgoing_clipboard.take(),
             page_request: app.view.page_request.take(),
+            stop_forward: app.view.stop_forward.take(),
+            file_offer: app.view.file_offer.take(),
             browser_action: app.view.browser_calls.outgoing.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
             transfer: app.transfer_waiting(),

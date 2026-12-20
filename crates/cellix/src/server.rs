@@ -24,6 +24,8 @@ use crate::App;
 use crate::app::view::{Outgoing, ViewId};
 
 #[cfg(unix)]
+mod files;
+#[cfg(unix)]
 mod headless;
 pub mod input;
 mod profile;
@@ -114,6 +116,12 @@ struct Client {
     view: ViewId,
     kind: ClientKind,
     caps: Caps,
+    /// The protocol minor it said in its `Hello`.
+    minor: u16,
+    /// Its link to the workspace is another machine's.
+    link_remote: bool,
+    /// Its files, copied between it and the workspace: one upload and one download at a time (#106).
+    files: files::Files,
     /// The grid it holds: the last one sent, with the number of the frame that made it.
     sender: grid::Sender,
     facts: Option<ViewFacts>,
@@ -145,8 +153,6 @@ struct Client {
     reads: u32,
     /// It draws its own grid from the workspace's data (#115): no frames are drawn for it.
     state: Option<state::Link>,
-    /// The protocol's minor it speaks: what's newer is sent as what it reads.
-    minor: u16,
 }
 
 impl Client {
@@ -515,6 +521,9 @@ impl Core {
         self.app.with_view(view, |app| {
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
+            app.view.files_to_client =
+                hello.client == ClientKind::Desktop && hello.minor >= cellix_wire::files::SINCE;
+            app.view.files_remote = hello.display.link == cellix_wire::Link::Remote;
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
             app.view.browser_checks = app.view.native_browser && hello.minor >= 22;
@@ -587,6 +596,9 @@ impl Core {
             view,
             kind: hello.client,
             caps: hello.caps,
+            minor: hello.minor,
+            link_remote: hello.display.link == cellix_wire::Link::Remote,
+            files: files::Files::default(),
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
@@ -604,7 +616,6 @@ impl Core {
             focused: true,
             quit: QuitResult::Idle,
             reads: 0,
-            minor: hello.minor,
             state: link,
         });
         self.tell_showing();
@@ -898,6 +909,31 @@ impl Core {
             ClientMsg::Transfer(body) => {
                 self.app.with_view(view, |app| app.transfer_message(&body))
             }
+            // From a client older than the message, never sent: ignored if one is.
+            ClientMsg::Forwards(_) if self.clients[index].minor < cellix_wire::FORWARDS_SINCE => {}
+            ClientMsg::Forwards(forwards) => self.app.with_view(view, |app| {
+                app.view.forwards = forwards.into_iter().map(|f| (f.remote, f.local)).collect();
+            }),
+            // From a client older than the messages, never sent: ignored if one is.
+            ClientMsg::Files(_) if self.clients[index].minor < cellix_wire::files::SINCE => {}
+            ClientMsg::Files(request) => {
+                // An upload lands where the Explorer has a folder chosen, else the workspace's.
+                let dest = match request {
+                    cellix_wire::files::Request::Upload { .. } => {
+                        self.app.with_view(view, |app| app.upload_dir())
+                    }
+                    _ => self.root.clone(),
+                };
+                let client = &mut self.clients[index];
+                let reply = client.files.request(&self.root, &dest, request);
+                let published = client.files.take_published();
+                if let Some(reply) = reply {
+                    client.send(&ServerMsg::Files(reply));
+                }
+                if let Some(path) = published {
+                    self.app.with_view(view, |app| app.uploaded(&path));
+                }
+            }
             ClientMsg::Chrome(chrome) => self.app.set_chrome(view, &chrome),
             ClientMsg::Command(command) => self.command(index, command),
         }
@@ -1095,6 +1131,7 @@ impl Core {
             .map(|view| self.app.take_outgoing(view))
             .collect();
         let none = cellix_wire::DisplayChange::default();
+        let root = self.root.clone();
         for (client, out) in self.clients.iter_mut().zip(outs) {
             if out.detach {
                 client.quit = QuitResult::Kept;
@@ -1103,6 +1140,26 @@ impl Core {
                 && client.caps.browser
             {
                 client.send(&ServerMsg::BrowserAction(task));
+            }
+            // Only a client of 1.24 or later reports forwards, so only it can stop one.
+            if let Some(port) = out.stop_forward
+                && client.minor >= cellix_wire::FORWARDS_SINCE
+            {
+                client.send(&ServerMsg::StopForward(port));
+            }
+            if let Some((action, path)) = out.file_offer
+                && client.minor >= cellix_wire::files::SINCE
+            {
+                let reply = if client.link_remote {
+                    client.files.offer(&root, action, path, None)
+                } else {
+                    // Its computer is this one: it opens the path itself.
+                    cellix_wire::files::Reply::Open {
+                        action,
+                        target: path.display().to_string(),
+                    }
+                };
+                client.send(&ServerMsg::Files(reply));
             }
             if let Some((url, driver)) = out.page_request
                 && client.caps.browser
@@ -1492,6 +1549,8 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
 mod state_explorer_tests;
 #[cfg(test)]
 pub(crate) mod state_harness;
+#[cfg(test)]
+mod state_palette_tests;
 #[cfg(test)]
 mod state_program_tests;
 #[cfg(test)]

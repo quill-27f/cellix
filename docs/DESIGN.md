@@ -5418,6 +5418,12 @@ research (`Weigh`), building a brief, and what a brief is read from (`engineerin
 sent). `cellix compass --json` lists projects as before: the commit times and whether where it
 stands was read, which a window is sent, are left out of it.
 
+Compass's views read it through `cellix_components::compass::Source`: what's tracked and read,
+briefs, drifts, figures, the running catch-up and a preview. A window that reads projects itself
+answers from its own `Compass`; a state window answers from a `Replica` of what its server's
+Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
+server, where the folders are. Both draw the same cells.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -5516,16 +5522,38 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one question never answers another asked in its place. Esc answers with the button labelled
   Cancel, since a state window has only the question's buttons to send.
   `state_question_tests` checks both routes side by side.
+- A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
+  floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
+  (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
+  the frame route does.
+- The palette is one component on both routes (`cellix_components::palette`): where it stands,
+  its field, each row drawn from its `Parts`, the thumb, where a press lands, how what's typed
+  is scored and picked out, and how the pick steps over headings. What a palette lists stays
+  with whoever keeps the list: a frame window's Quick Open, symbols, folders and commands, and
+  a state window's commands. A state window opens it with Ctrl+Shift+P or F1, and while it's
+  open the palette takes every key and press, under the question. A command picked goes as
+  `Action::Command` by its id to the file in front. Select All and the next or previous tab
+  are the window's own and send nothing. A state window lists only the commands whose work it
+  can show: those that edit or save the file in front and those it does itself. The rest open
+  surfaces of the server's own view, or act on its process, as Quit would. It can't know what
+  the server can run now, so it lists those commands whether or not the file takes them, and
+  the server's refusal is said on the status row. The commands picked lately are the window's
+  own. `state_palette_tests` checks both routes side by side.
   A press answers with the button drawn under it and nothing else. Where a row can't hold
   all its buttons, the leftmost that aren't the safe answer (Cancel, Keep control, OK, or
   Don't allow where a site asks) go until it can, so none ever overlap. Keys pick only among
   the buttons shown, and Enter on a pick left out answers with the safe one. With no safe
   answer known, a row too narrow shows no button at all.
 - Every client takes the state route through one `state::Client` (replica, window, and the
-  messages they answer with): the terminal window, Desktop next, and the tests' state client.
-  The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
-  once the server starts the route it draws the `Window`, sends it the person's keys, mouse
-  and pasted text, and connects again on frames after a second unreadable snapshot.
+  messages they answer with): the terminal window, Desktop's `CellixView` (#111), and the
+  tests' state client. Both windows offer state with `CELLIX_STATE=on` until step 6 makes it
+  the default; once the server starts the route they draw the `Window`, send it the person's
+  keys, mouse and pasted text, and connect again on frames after a second unreadable
+  snapshot. Desktop draws the window into a grid at its own cell size with its own font
+  measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
+  that grid as it paints a frame, so a held line scrolled to or a typed letter is on screen
+  in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
+  last grid shown, stale, until the new link draws.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
@@ -7465,3 +7493,19 @@ The client reads its own VS Code folder on request. Only converted preferences
 cross the connection. The workspace accepts a fixed list of editor preferences.
 Cursor blink, editing mode and bindings are saved by the client. A changed
 keyboard goes back only to its window, which can update its other tabs.
+
+**Ports.** The Ports tab of the side pane lists what the workspace's programs listen on and
+what this window forwards to its own computer. The server finds the listeners, as the port
+clash check does, and draws the list; a window that forwards over SSH (Desktop) reports its
+forwards with `Forwards`, and Stop forwarding comes back to that window alone as
+`StopForward`, because forwards belong to the window and its machine, not the workspace. Both
+messages are sent only to a peer that has them (1.24). A row is `PortRow` in
+`cellix-components::ports`: the remote port is its id, and a press is (id, action), so a
+client that draws from state sends the same Acts. Open in browser is the browser's own open of
+`http://localhost:PORT`, which the window forwards where it must. Where the whole button
+words don't fit the pane they shorten to Open and Stop, and where even those would cover the
+number they appear only under the pointer.
+
+### Opening happens on your computer (#106)
+
+A file's Open, Reveal and Download run where the person sits: the server offers the file, Desktop pulls it in 512 KiB chunks into a cache it cleans, then hands it to the system. Uploads go the other way, one at a time, private until Commit. The server only reads inside the workspace and never follows a link. Terminal clients are not offered any of it.

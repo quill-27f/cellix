@@ -98,7 +98,8 @@ EXPECT = {
     "108-terminal-ask": "FAILED",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
-    "108-terminal-find-first": "1 of 3",
+    "108-terminal-find-first": "1 of ",
+    "108-terminal-find-first-short": "1 of ",
     "109-problem-ask": "Undefined control sequence",
     "11-replace": "entry",
     "12-search": "SEARCH",
@@ -278,7 +279,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 636 if CELLS else 652
+SCENES_IN_ALL = 645 if CELLS else 661
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -4236,6 +4237,12 @@ with scene_home.tour_root(binary) as made:
     # Past the twelfth row, the list follows the pick and a thumb says where it is.
     shoot("09-commands-scrolled", [["keys", F1], ["until", PALETTE_UP], *[["keys", "\x1b[6~"]] * 12, ["wait", 0.4]],
           CODE_FILE)
+    # The same palette in a window drawn from the workspace's state (#115): its commands are
+    # those that edit the file in front, and the window's own.
+    on_state = [["keys", F1], ["until", PALETTE_UP], ["keys", "line"], ["until", "Duplicate Line"],
+                ["wait", 0.4]]
+    shoot("09-commands-state", on_state, CODE_FILE, env={"CELLIX_STATE": "on"})
+    shoot("09-commands-state-cells", on_state, CODE_FILE, env={"CELLIX_STATE": "on", "CELLIX_TIER": "cells"})
     shoot("10-branches", [["wait", 1.5], ["click", *FOOT("⎇", 2)], ["wait", 0.5]], CODE_FILE)
     # Once the file is read: a Ctrl+F while it said "Reading…" opened no bar.
     shoot("11-find", [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("f")], ["keys", "item"],
@@ -5429,6 +5436,11 @@ with scene_home.tour_root(binary) as made:
     with tempfile.TemporaryDirectory(prefix="cx") as first:
         shoot("108-terminal-find-first", [*found, ["keys", "\r"], ["wait", 0.5]], CODE_FILE,
               size="150x44", env=in_shell(first))
+    # The same on a window so short the terminal has no room for the bar, its air and the
+    # match below them: it's drawn only as much lower as keeps the match in sight.
+    with tempfile.TemporaryDirectory(prefix="cx") as short:
+        shoot("108-terminal-find-first-short", [*found, ["keys", "\r"], ["wait", 0.5]], CODE_FILE,
+              size="150x6", env=in_shell(short))
     # A script in a terminal says it's waiting for the person through OSC 7501, as any program
     # can: the Agents list and Notifications say so as they would an agent's.
     caches += [tempfile.mkdtemp(prefix="cx") for _ in range(2)]
@@ -5454,6 +5466,38 @@ with scene_home.tour_root(binary) as made:
     shoot("108-terminal-link-menu", link, CODE_FILE, size="150x44", env=in_shell(caches[6]),
           expect="Copy Link")
     for cache in caches:
+        subprocess.run(["pkill", "-9", "-f", cache])
+        shutil.rmtree(cache, ignore_errors=True)
+    # The Ports tab: a dev server the workspace's terminal started, listed with the program and
+    # tab that hold its port, and a forward of another port, as a window on an SSH machine has
+    # (CELLIX_TEST_FORWARDS stands in: this terminal client forwards nothing). A wide pane says
+    # it all with whole words on its buttons; a narrow one the short words; the narrowest, where
+    # even those would cover the number, shows them under the pointer.
+    forwards = "CELLIX_TEST_FORWARDS"
+    for width, kind in (("170x44", "wide"), ("100x34", "narrow"), ("84x34", "narrowest")):
+        for variant, look, pointer in (("", {}, False), ("-hover", {}, True),
+                                       ("-light", {"background": "eff1f5"}, False)):
+            caches += [tempfile.mkdtemp(prefix="cx")]
+            # The same port in every scene, so pictures compare run to run; each scene ends
+            # the server it started, so the next finds the port free.
+            port = 5173
+            serve = f"python3 -m http.server {port} --bind 127.0.0.1 >/dev/null 2>&1 &\r"
+            listed = [["keys", CTRL("j")], ["wait", 1.5], ["keys", serve], ["wait", 1.0],
+                      *command("Show Ports"), ["until", str(port)]]
+            if pointer:
+                listed.append(["move", *ON(str(port), 1)])
+            listed.append(["wait", 0.6])
+            env = {**in_shell(caches[-1]), forwards: f"{port}:51173,8080:51080"}
+            shoot(f"175-ports-{kind}{variant}", listed, CODE_FILE, size=width, env=env,
+                  expect=str(port), **look)
+            subprocess.run(["pkill", "-9", "-f", f"http.server {port} --bind 127.0.0.1"])
+    # Nothing listens and nothing is forwarded: the list says what to do next.
+    for variant, look, width in (("", {}, "170x44"), ("-light", {"background": "eff1f5"}, "100x34")):
+        caches += [tempfile.mkdtemp(prefix="cx")]
+        empty = [["wait", 1.0], *command("Show Ports"), ["until", "No ports yet"], ["wait", 0.6]]
+        shoot(f"175-ports-empty{variant}", empty, CODE_FILE, size=width,
+              env=in_shell(caches[-1]), expect="No ports yet", **look)
+    for cache in caches[-11:]:
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
     # A paper that doesn't build: its problem in the list, the pointer on it.

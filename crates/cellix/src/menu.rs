@@ -78,6 +78,8 @@ pub enum Action {
     },
     PasteFiles(PathBuf),
     Reveal(PathBuf),
+    /// A file to reveal, open with its app or download, on the window's own computer (#106).
+    OfferFile(cellix_wire::files::Open, PathBuf),
     /// Opens a link's address as a click on it does: in the side pane's browser where there
     /// is one, the system's otherwise.
     OpenLink(String),
@@ -1350,6 +1352,30 @@ mod tests {
         assert_eq!(external[0].sub[0].label, "Open in System Browser");
     }
     use cellix_render::CellMeasure;
+
+    /// Letters half a cell wide, as a narrow proportional face measures.
+    struct Slim;
+
+    impl cellix_render::Measure for Slim {
+        fn advances(&self, text: &str, _font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+            std::rc::Rc::new(text.chars().map(|_| 0.5).collect())
+        }
+
+        fn in_cells(&self) -> bool {
+            false
+        }
+    }
+
+    /// A menu on a pixel tier is as wide as its longest item's painted words, not the count of
+    /// its characters: there is no slack to the right of "Open with Default App".
+    #[test]
+    fn a_menu_is_sized_to_its_painted_words_on_a_pixel_tier() {
+        let label = "Open with Default App";
+        let items = vec![Item::run(label, Command::ShowBrowser)];
+        let width = Menu::width(&items, &Slim);
+        let painted = 0.5 * label.chars().count() as f32;
+        assert!(f32::from(width) <= painted + INSET * 2.0 + 2.0, "{width}");
+    }
 
     /// The middle of a row, where a terminal without pixels puts the pointer.
     fn on(row: u16) -> f32 {
