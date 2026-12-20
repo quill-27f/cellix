@@ -755,6 +755,32 @@ fn a_question_carries_its_default_and_cancel() {
     assert_eq!(question.cancel, Some(2), "Esc is Cancel");
 }
 
+/// The question's default is the pick it started at when it was asked, never a window's
+/// moving one: another window's arrows on Don't Save don't make a window that gets the
+/// question later start there, where Enter would lose the edits (claude-review on ad94bb84).
+#[test]
+fn a_question_s_default_is_where_it_started_not_another_window_s_pick() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut frame = super::state_harness::FrameClient::attach(&mut core, (80, 24));
+    let mut a = Raw::attach(&mut core);
+    close_a_beside_b(&mut core, &mut a);
+    frame.settle(&mut core);
+    assert!(text(&frame).contains("Save changes to a.txt?"));
+    frame.send(
+        &mut core,
+        cellix_wire::Input::Key {
+            key: cellix_wire::Key::Right,
+            mods: cellix_wire::Mods::default(),
+            repeat: false,
+        },
+    );
+    let mut later = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut later]);
+    let question = later.replica.questions.first().cloned().expect("asked");
+    assert_eq!(question.default, Some(0), "starts at Save");
+}
+
 fn labels(core: &Core) -> Vec<String> {
     (core.app().state_shell().tabs.into_iter())
         .map(|t| t.label)

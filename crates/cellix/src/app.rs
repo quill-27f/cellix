@@ -917,7 +917,7 @@ enum Choice {
 
 impl Choice {
     /// Whether it throws work away for good, which its button says in the error colour.
-    fn destroys(&self) -> bool {
+    pub(crate) fn destroys(&self) -> bool {
         matches!(
             self,
             Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
@@ -40881,6 +40881,40 @@ chmod +x terminal-browser"#,
             "{detail}"
         );
         assert!(detail.contains("Saving replaces that edit"), "{detail}");
+    }
+
+    /// A question that starts on an answer that throws work away goes to a state window with
+    /// its safe answer as Enter's, so Enter there never loses the edits (claude-review on
+    /// ad94bb84).
+    #[test]
+    fn a_question_starting_on_a_loss_defaults_to_its_safe_answer() {
+        let (_dir, mut app) = project();
+        app.put_question(Confirm {
+            title: "Close without saving?".into(),
+            detail: String::new(),
+            buttons: vec![
+                ("Don't Save", Choice::Discard(Leaving::CloseTab)),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 0,
+        });
+        let asked = app.state_question().expect("asked");
+        assert_eq!((asked.default, asked.cancel), (1, Some(1)));
+
+        // With no Cancel, the first answer that loses nothing.
+        app.asking = None;
+        app.raised = None;
+        app.put_question(Confirm {
+            title: "An agent is running".into(),
+            detail: String::new(),
+            buttons: vec![
+                ("Stop", Choice::Stop),
+                ("Keep Running", Choice::KeepRunning),
+            ],
+            selected: 0,
+        });
+        let asked = app.state_question().expect("asked");
+        assert_eq!((asked.default, asked.cancel), (1, None));
     }
 
     #[test]

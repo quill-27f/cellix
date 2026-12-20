@@ -6024,3 +6024,10 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - The merge keeps both ways a new question gets a frame of its own (0.40's `question_sent`, which restarts the sender before the frame is made, and 0.39's `dialog_question`), and a state window's question now counts as on the screen only where the frame was really presented, as 0.39's acknowledgement does (`presented`, not a frame held back under a glide).
 - Test fixed, not weakened: `a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own` compared the whole screen before and after a question asked again, and under load the Timeline's git read, off the main thread, finished between the two looks ("Reading…", then "Not committed yet"). It now waits for the Timeline to read before the question is asked. It passed alone six times out of six; the failure was in a loaded verify. The test is in int-039 and int-040 too.
 
+## 2026-12-20 · A state window's question starts where it was asked, never on a loss (claude-review on ad94bb84)
+
+- `state_question` sent `default = confirm.selected`, which another window's arrow keys move: a state window that got the question later started where someone else had been pointing. The question now keeps the pick it was asked with (`Raised::start`), carried over when it's asked again.
+- And it never starts on what can't be taken back (`Choice::loses_work`, from 0.39, now in this tree): there it starts on the safe answer, or, where there's no Cancel, the first that loses nothing (Stop beside Keep Running starts on Keep Running).
+- Tests, red first: `a_question_s_default_is_where_it_started_not_another_window_s_pick` (was Some(1)), `a_question_starting_on_a_loss_defaults_to_its_safe_answer` (was (0, Some(1)); its no-Cancel case was (0, None) under the first rule, which took the start where there was no Cancel).
+- Next: #149, a state window's 300 ms wait and `Seen`.
+

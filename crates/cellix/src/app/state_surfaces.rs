@@ -27,8 +27,20 @@ impl App {
     /// The question the workspace is asking every window, if any.
     pub(crate) fn state_question(&self) -> Option<Asked> {
         let confirm = self.asking.as_ref()?;
+        let raised = self.raised.as_ref()?;
+        let cancel = (confirm.buttons.iter()).position(|(_, choice)| choice.is_safe());
+        // Where it started as it was asked, never a window's moving pick; and never on what
+        // can't be taken back (`Choice::loses_work`): there Enter's is the safe answer, or the
+        // first that loses nothing (claude-review on ad94bb84).
+        let loses = |at: usize| (confirm.buttons.get(at)).is_some_and(|(_, c)| c.loses_work());
+        let default = match raised.start {
+            start if loses(start) => cancel
+                .or_else(|| (0..confirm.buttons.len()).find(|at| !loses(*at)))
+                .unwrap_or(start),
+            start => start,
+        };
         Some(Asked {
-            id: self.raised.as_ref()?.id,
+            id: raised.id,
             title: confirm.title.clone(),
             detail: confirm.detail.clone(),
             buttons: (confirm.buttons.iter())
@@ -38,10 +50,8 @@ impl App {
                     destructive: choice.destroys(),
                 })
                 .collect(),
-            default: confirm.selected as u32,
-            cancel: (confirm.buttons.iter())
-                .position(|(_, choice)| choice.is_safe())
-                .map(|at| at as u32),
+            default: default as u32,
+            cancel: cancel.map(|at| at as u32),
         })
     }
 
