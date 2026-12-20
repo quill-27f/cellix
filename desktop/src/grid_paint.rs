@@ -816,6 +816,12 @@ mod tests {
                 ["Ctrl+Shift+8"]
             );
             assert!(saved.keyboard.mac);
+            // Settings put away, the view is shown again: keys reach only a view the person
+            // sees, and the first update it comes back in drops what came with it (Codex's
+            // final recheck, 3).
+            let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, base));
+            out.textures_delta.clear();
+            view.poll(&ctx);
             view.events(
                 &[egui::Event::Key {
                     key: egui::Key::Num8,

@@ -23,6 +23,8 @@ pub(crate) fn hello(minor: u16, state: u16, size: (u16, u16)) -> ClientMsg {
         caps: Caps {
             regions: true,
             state,
+            // It acknowledges a frame as it takes it, which for a test is as it shows it.
+            acks_shown: true,
             ..Caps::default()
         },
     })
@@ -68,6 +70,8 @@ pub(crate) struct StateClient {
     pub(crate) program_lines: usize,
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
+    /// Lines whose colours came, over every batch (1.31).
+    pub(crate) colour_lines: usize,
 }
 
 /// The bytes a message takes on the wire: plain, and on a remote link through `stream`.
@@ -117,7 +121,18 @@ impl StateClient {
             streams: streams(),
             program_lines: 0,
             replies: Vec::new(),
+            colour_lines: 0,
         }
+    }
+
+    /// Puts the window's side pane away, as Ctrl+J does, letting go of the program it
+    /// watched, for a test that watches programs by hand. Before a program is listed, none
+    /// brings it back, and none is sized to it.
+    pub(crate) fn side_away(&mut self) {
+        assert!(self.state.started(), "a window to put it away in");
+        self.state.window.side.put_away();
+        let out = self.state.window.watch(&mut self.state.replica);
+        self.out(out);
     }
 
     pub(crate) fn send(&mut self, msg: &ClientMsg) {
@@ -147,6 +162,14 @@ impl StateClient {
                 continue;
             }
             self.program_lines += program_lines(&msg);
+            if let ServerMsg::Delta(delta) = &msg {
+                self.colour_lines += (delta.changes.iter())
+                    .map(|c| match c {
+                        cellix_wire::state::Change::Colours { lines, .. } => lines.len(),
+                        _ => 0,
+                    })
+                    .sum::<usize>();
+            }
             if let ServerMsg::Reply(reply) = &msg {
                 self.replies.push(reply.clone());
             }

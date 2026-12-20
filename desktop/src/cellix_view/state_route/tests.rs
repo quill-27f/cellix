@@ -151,101 +151,25 @@ fn desktop_state_window_scrolls_and_echoes_before_its_slow_server_and_takes_its_
 /// server's correction wins where another window deleted the line under the letter first.
 #[cfg(feature = "cli-smoke")]
 fn scrolls_and_echoes_before_a_slow_server() {
-    use cellix_wire::WireCommand;
-    use std::process::{Command, Stdio};
-    let delay = Duration::from_millis(300);
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("orchard");
-    std::fs::create_dir(&folder).unwrap();
-    let text: String = (1..=300).map(|n| format!("row {n:03}\n")).collect();
-    std::fs::write(folder.join("notes.txt"), &text).unwrap();
-    let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix");
-    let server = || {
-        let mut command = Command::new(&cli);
-        command
-            .args(["attach", "--stdio", "--theme", "dark"])
-            .arg(&folder)
-            .env("HOME", dir.path())
-            .env("XDG_CACHE_HOME", dir.path())
-            .env("CELLIX_STATE", "on");
-        command
-    };
-    let ctx = Context::default();
-    let outer = Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.));
-    let base = vec2(8., 18.);
-    let frame = |view: &mut CellixView| {
-        let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, base));
-        out.textures_delta.clear();
-    };
-    let until = |view: &mut CellixView, what: &str, done: &dyn Fn(&CellixView) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let heard = view.poll(&ctx);
-            frame(view);
-            if done(view) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{what} never came: {heard:?}\n{}",
-                rows(view).join("\n")
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
-    let input = |view: &mut CellixView, events: &[Event]| {
-        view.events(events, true, true, (false, Modifiers::NONE));
-    };
+    let bench = Bench::new();
+    let input = Bench::input;
 
     // This window's link, slow both ways; what it sends can be held as well.
-    let mut child = server()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
     let held = Arc::new(AtomicBool::new(false));
     let mut view = offering();
-    frame(&mut view);
-    let link = Link::over(
-        slow_reader(child.stdout.take().unwrap(), delay),
-        slow_writer(child.stdin.take().unwrap(), delay, held.clone()),
-        1,
-        view.options(false),
-        view.waker(),
-    );
+    bench.frame(&mut view);
+    let (link, mut child) = bench.slow(&view, 1, held.clone());
     view.connect(link, None);
-    until(&mut view, "the welcome", &|v| v.welcome().is_some());
-    assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(
-        "notes.txt".into()
-    ))));
-    until(&mut view, "the file, drawn from data", &|v| {
-        v.drawing_state() && find(v, "row 001").is_some()
-    });
-    assert!(!view.stale());
+    bench.open(&mut view);
     // Its pane shows the file from its second row, under the tabs.
     assert!(rows(&view)[1].contains("row 001"), "{:?}", rows(&view));
 
     // Five lines of the wheel, three a line, over lines it holds: the next draw shows them,
     // with nothing asked of the server on the way.
-    let (y, x) = find(&view, "row 005").unwrap();
-    let over = at(&view, x, y);
-    input(&mut view, &[Event::PointerMoved(over)]);
-    let wheel = Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        delta: vec2(0., -5.),
-        modifiers: Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-    };
-    let started = Instant::now();
-    input(&mut view, &[wheel]);
-    view.draw_state();
-    let scrolled = started.elapsed();
-    assert!(rows(&view)[1].contains("row 016"), "{:?}", rows(&view));
+    let scrolled = bench.scroll(&mut view);
     eprintln!("the scroll reached the grid in {scrolled:?}");
     assert!(scrolled <= FRAME, "the scroll took {scrolled:?}");
-    frame(&mut view);
+    bench.frame(&mut view);
     assert!(rows(&view)[1].contains("row 016"), "{:?}", rows(&view));
 
     // A letter typed inside a line shows at once, though nothing it sends gets through.
@@ -270,10 +194,10 @@ fn scrolls_and_echoes_before_a_slow_server() {
 
     // Meanwhile another window, on a fast link, deletes that whole line.
     let mut other = offering();
-    frame(&mut other);
-    let link = Link::spawn(server(), 2, other.options(false), other.waker()).unwrap();
+    bench.frame(&mut other);
+    let link = Link::spawn(bench.server(), 2, other.options(false), other.waker()).unwrap();
     other.connect(link, None);
-    until(&mut other, "the other window's file", &|v| {
+    bench.until(&mut other, "the other window's file", &|v| {
         v.drawing_state() && find(v, "row 020").is_some()
     });
     let (oy, ox) = find(&other, "row 020").unwrap();
@@ -299,25 +223,269 @@ fn scrolls_and_echoes_before_a_slow_server() {
             key(egui::Key::Backspace, Modifiers::NONE),
         ],
     );
-    until(&mut other, "the deletion, confirmed", &|v| {
+    bench.until(&mut other, "the deletion, confirmed", &|v| {
         v.state_pending() == 0 && find(v, "row 020").is_none()
     });
 
     // Let this window's letter through: the server had taken the deletion first, so its
     // text wins, with no letter in it, in this window as in the other.
     held.store(false, Ordering::SeqCst);
-    until(&mut view, "the server's correction", &|v| {
+    bench.until(&mut view, "the server's correction", &|v| {
         v.state_pending() == 0 && find(v, "row 020").is_none() && !typed(v)
     });
     let (y, _) = find(&view, "row 019").unwrap();
     assert!(rows(&view)[y + 1].contains("row 021"), "{:?}", rows(&view));
-    other.poll(&ctx);
-    frame(&mut other);
+    other.poll(&bench.ctx);
+    bench.frame(&mut other);
     assert!(!typed(&other), "{:?}", rows(&other));
     drop(view);
     drop(other);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn desktop_state_window_keeps_its_place_across_a_slow_reconnect() {
+    #[cfg(feature = "cli-smoke")]
+    keeps_its_place_across_a_slow_reconnect();
+}
+
+/// A state window whose link drops goes on showing what it last drew, stale. Over a new link
+/// as slow as the first, it finds the file and the line it was scrolled to again, and it
+/// never shows the file's top or an empty pane on the way.
+#[cfg(feature = "cli-smoke")]
+fn keeps_its_place_across_a_slow_reconnect() {
+    let bench = Bench::new();
+    let held = Arc::new(AtomicBool::new(false));
+    let mut view = offering();
+    bench.frame(&mut view);
+    let (link, mut first) = bench.slow(&view, 1, held.clone());
+    view.connect(link, None);
+    bench.open(&mut view);
+    bench.scroll(&mut view);
+    bench.frame(&mut view);
+    let before = rows(&view);
+
+    // The link drops: the window stays as it was, marked stale.
+    let _ = first.kill();
+    let _ = first.wait();
+    bench.until(&mut view, "the link's end", &|v| v.stale());
+    assert_eq!(rows(&view), before);
+
+    // A new link, as slow. Every frame until the new server's window has drawn its lines
+    // shows the place it stood, the line it was scrolled to at the top.
+    let (link, mut second) = bench.slow(&view, 2, held);
+    view.connect(link, None);
+    bench.frame(&mut view);
+    bench.until(&mut view, "the file again, drawn from data", &|v| {
+        let rows = rows(v);
+        assert!(rows[1].contains("row 016"), "the place moved: {rows:?}");
+        v.drawing_state() && !v.stale()
+    });
+    bench.until(&mut view, "its lines", &|v| {
+        let rows = rows(v);
+        assert!(rows[1].contains("row 016"), "the place moved: {rows:?}");
+        (1..rows.len() - 1).all(|y| rows[y].contains(&format!("row {:03}", 15 + y)))
+    });
+    let _ = second.kill();
+    let _ = second.wait();
+}
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link() {
+    #[cfg(feature = "cli-smoke")]
+    resizes_over_a_slow_link();
+}
+
+/// Made smaller over a link 300 ms slow each way, a state window lays out the lines it holds
+/// at the new size within one frame, the line it was scrolled to still at the top. Made taller
+/// than it was, it shows at once every line it holds in its place, and the lines below come
+/// after the round trip, never a wrong one on the way.
+#[cfg(feature = "cli-smoke")]
+fn resizes_over_a_slow_link() {
+    let bench = Bench::new();
+    let mut view = offering();
+    bench.frame(&mut view);
+    let (link, mut child) = bench.slow(&view, 1, Arc::new(AtomicBool::new(false)));
+    view.connect(link, None);
+    bench.open(&mut view);
+    bench.scroll(&mut view);
+    bench.frame(&mut view);
+    let tall = rows(&view).len();
+    // Each row of the pane shows its own line, or none yet.
+    let in_place = |v: &CellixView| {
+        let rows = rows(v);
+        for (y, row) in rows.iter().enumerate().take(rows.len() - 1).skip(1) {
+            let line = format!("row {:03}", 15 + y);
+            assert!(
+                row.contains(&line) || !row.contains("row "),
+                "row {y} isn't {line}: {rows:?}"
+            );
+        }
+        rows
+    };
+
+    let resize = |view: &mut CellixView, size| {
+        bench.outer.set(Rect::from_min_size(Pos2::ZERO, size));
+        let started = Instant::now();
+        view.fit(bench.outer.get(), 1., BASE);
+        view.draw_state();
+        started.elapsed()
+    };
+    let took = resize(&mut view, vec2(700., 400.));
+    let rows = in_place(&view);
+    assert!(rows.len() < tall, "{rows:?}");
+    assert!(rows[1].contains("row 016"), "{rows:?}");
+    assert!(rows[rows.len() - 2].contains("row "), "{rows:?}");
+    eprintln!("the smaller window reached the grid in {took:?}");
+    assert!(took <= FRAME, "the resize took {took:?}");
+    bench.frame(&mut view);
+    in_place(&view);
+
+    let took = resize(&mut view, vec2(1050., 1000.));
+    let rows = in_place(&view);
+    assert!(rows.len() > tall, "{rows:?}");
+    assert!(rows[1].contains("row 016"), "{rows:?}");
+    eprintln!("the taller window reached the grid in {took:?}");
+    assert!(took <= FRAME, "the resize took {took:?}");
+    bench.until(&mut view, "the lines below", &|v| {
+        let rows = in_place(v);
+        (1..rows.len() - 1).all(|y| rows[y].contains("row "))
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The cell base the tests' windows are drawn at.
+#[cfg(feature = "cli-smoke")]
+const BASE: egui::Vec2 = vec2(8., 18.);
+
+/// A folder holding notes.txt, 300 numbered rows, and the built CLI to serve it, with
+/// `CELLIX_STATE=on`, as a Desktop window's server.
+#[cfg(feature = "cli-smoke")]
+struct Bench {
+    dir: tempfile::TempDir,
+    folder: std::path::PathBuf,
+    ctx: Context,
+    outer: std::cell::Cell<Rect>,
+}
+
+#[cfg(feature = "cli-smoke")]
+impl Bench {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("orchard");
+        std::fs::create_dir(&folder).unwrap();
+        let text: String = (1..=300).map(|n| format!("row {n:03}\n")).collect();
+        std::fs::write(folder.join("notes.txt"), &text).unwrap();
+        Self {
+            dir,
+            folder,
+            ctx: Context::default(),
+            outer: std::cell::Cell::new(Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.))),
+        }
+    }
+
+    fn server(&self) -> std::process::Command {
+        let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix");
+        let mut command = std::process::Command::new(cli);
+        command
+            .args(["attach", "--stdio", "--theme", "dark"])
+            .arg(&self.folder)
+            .env("HOME", self.dir.path())
+            .env("XDG_CACHE_HOME", self.dir.path())
+            .env("CELLIX_STATE", "on");
+        command
+    }
+
+    /// A link to a new server, 300 ms slow each way; what's sent waits too while `held`.
+    fn slow(
+        &self,
+        view: &CellixView,
+        generation: u64,
+        held: Arc<AtomicBool>,
+    ) -> (Link, std::process::Child) {
+        use std::process::Stdio;
+        let delay = Duration::from_millis(300);
+        let mut child = (self.server())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let link = Link::over(
+            slow_reader(child.stdout.take().unwrap(), delay),
+            slow_writer(child.stdin.take().unwrap(), delay, held),
+            generation,
+            view.options(false),
+            view.waker(),
+        );
+        (link, child)
+    }
+
+    fn frame(&self, view: &mut CellixView) {
+        let outer = self.outer.get();
+        let mut out = (self.ctx).run_ui(Default::default(), |ui| view.show(ui, outer, BASE));
+        out.textures_delta.clear();
+    }
+
+    /// Polls and draws `view` until `done`, for at most a minute.
+    fn until(&self, view: &mut CellixView, what: &str, done: &dyn Fn(&CellixView) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let heard = view.poll(&self.ctx);
+            self.frame(view);
+            if done(view) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what} never came: {heard:?}\n{}",
+                rows(view).join("\n")
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn input(view: &mut CellixView, events: &[Event]) {
+        view.events(events, true, true, (false, Modifiers::NONE));
+    }
+
+    /// Opens notes.txt once the server welcomes the view, and waits for it drawn from data.
+    fn open(&self, view: &mut CellixView) {
+        use cellix_wire::WireCommand;
+        self.until(view, "the welcome", &|v| v.welcome().is_some());
+        assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into()
+        ))));
+        self.until(view, "the file, drawn from data", &|v| {
+            v.drawing_state() && find(v, "row 001").is_some()
+        });
+        assert!(!view.stale());
+    }
+
+    /// Five lines of the wheel, three a line, over the pane: row 016 comes to its top. Says
+    /// how long the window took to draw it.
+    fn scroll(&self, view: &mut CellixView) -> Duration {
+        let (y, x) = find(view, "row 005").unwrap();
+        let over = at(view, x, y);
+        Self::input(view, &[Event::PointerMoved(over)]);
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0., -5.),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        let started = Instant::now();
+        Self::input(view, &[wheel]);
+        view.draw_state();
+        let took = started.elapsed();
+        assert!(rows(view)[1].contains("row 016"), "{:?}", rows(view));
+        took
+    }
 }
 
 /// The next message a client sent on `server`.
@@ -421,4 +589,179 @@ fn desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots() {
         panic!("no hello");
     };
     assert_eq!(hello.caps.state, 0);
+}
+
+/// A picture a program placed in the side pane shows once its bitmap comes, even when the
+/// bitmap comes after the place and nothing else changes, as a frame's does; until then
+/// nothing is drawn there, and once the server forgets the bitmap the picture goes.
+#[test]
+fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
+    use cellix_render::{Paint, Pixels};
+    use cellix_wire::BitmapHead;
+    use cellix_wire::state::program::{Head, Line, Placed, Row, Span};
+    use cellix_wire::state::{Change, Delta, ProgramTab};
+    use std::os::unix::net::UnixStream;
+    const PROGRAM: u64 = 9;
+    const PICTURE: u64 = 77;
+
+    let ctx = Context::default();
+    let outer = Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.));
+    let frame = |view: &mut CellixView| {
+        let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, vec2(8., 18.)));
+        out.textures_delta.clear();
+    };
+    let mut view = offering();
+    frame(&mut view);
+    let (client, mut server) = UnixStream::pair().unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let link = Link::over(
+        client.try_clone().unwrap(),
+        client,
+        1,
+        view.options(false),
+        view.waker(),
+    );
+    view.connect(link, None);
+    let ClientMsg::Hello(_) = next(&server) else {
+        panic!("no hello");
+    };
+    let send = |server: &mut UnixStream, msgs: &[ServerMsg]| {
+        server.write_all(&fake::bytes(msgs)).unwrap();
+    };
+    // A workspace whose one program is a shell: the window's side pane shows it, and
+    // watches it.
+    send(
+        &mut server,
+        &[
+            fake::welcome("a"),
+            ServerMsg::StateStart(Start {
+                version: cellix_wire::state::VERSION,
+                epoch: 1,
+                kinds: vec!["Shell".into(), "Program".into()],
+            }),
+            ServerMsg::Snapshot(Snapshot {
+                epoch: 1,
+                seq: 1,
+                objects: vec![Object::Shell(Shell {
+                    revision: 1,
+                    programs: vec![ProgramTab {
+                        id: PROGRAM,
+                        label: "zsh".into(),
+                        shell: true,
+                        ..ProgramTab::default()
+                    }],
+                    ..Shell::default()
+                })],
+                through: 0,
+            }),
+        ],
+    );
+    let poll = |view: &mut CellixView| {
+        view.poll(&ctx);
+        frame(view);
+    };
+    // Once the window has taken the shell, what it asked for has been sent.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.route.shown {
+        assert!(Instant::now() < deadline, "the window never drew");
+        poll(&mut view);
+    }
+    let generation = loop {
+        if let ClientMsg::Watch(watch) = next(&server)
+            && watch.id == PROGRAM
+        {
+            break watch.generation;
+        }
+    };
+
+    // Its screen, with a picture placed on its first line, and no bitmap yet.
+    send(
+        &mut server,
+        &[ServerMsg::Delta(Delta {
+            epoch: 1,
+            base: 1,
+            seq: 2,
+            through: 0,
+            changes: vec![
+                Change::Program {
+                    id: PROGRAM,
+                    head: Head {
+                        columns: 40,
+                        rows: 10,
+                        epoch: 1,
+                        ..Head::default()
+                    },
+                },
+                Change::Lines {
+                    id: PROGRAM,
+                    generation,
+                    lines: vec![Line {
+                        at: 0,
+                        row: Row {
+                            spans: vec![Span {
+                                text: "$ show".into(),
+                                ..Span::default()
+                            }],
+                        },
+                    }],
+                },
+                Change::Pictures {
+                    id: PROGRAM,
+                    placed: vec![Placed {
+                        bitmap: PICTURE,
+                        line: 0,
+                        column: 8,
+                        columns: 4.,
+                        rows: 1.,
+                        offset: (0., 0.),
+                        layer: 0,
+                        withheld: None,
+                    }],
+                },
+            ],
+        })],
+    );
+    let picture = |view: &CellixView| {
+        view.grid()?.paint.iter().find_map(|paint| match paint {
+            Paint::Image { bitmap, .. } if bitmap.id == PICTURE => Some(bitmap.pixels.len()),
+            _ => None,
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while find(&view, "$ show").is_none() {
+        assert!(Instant::now() < deadline, "no screen: {:?}", rows(&view));
+        poll(&mut view);
+    }
+    assert_eq!(picture(&view), None, "drawn before its pixels came");
+
+    // Its bitmap, alone, its pixels in the frame after its header: the next poll draws it.
+    let pixels = vec![200; 2 * 2 * 4];
+    send(
+        &mut server,
+        &[ServerMsg::Bitmap(BitmapHead {
+            id: PICTURE,
+            width: 2,
+            height: 2,
+            kind: Pixels::Rgba,
+            deflated: false,
+            bytes: Arc::new(Vec::new()),
+        })],
+    );
+    cellix_wire::write_bytes(&mut server, &pixels).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while picture(&view).is_none() {
+        assert!(Instant::now() < deadline, "the picture never showed");
+        poll(&mut view);
+    }
+    assert_eq!(picture(&view), Some(pixels.len()));
+
+    // The server lets it go: so does the window.
+    send(&mut server, &[ServerMsg::ForgetBitmaps(vec![PICTURE])]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while picture(&view).is_some() {
+        assert!(Instant::now() < deadline, "the picture stayed");
+        poll(&mut view);
+    }
 }

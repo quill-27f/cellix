@@ -67,6 +67,7 @@ fn shown<'a>(
         under: 0,
         raised_words: false,
         safe: safe(question),
+        dimmed: None,
     }
 }
 

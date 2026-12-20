@@ -42,10 +42,19 @@ pub struct Caps {
     /// the workspace's data instead of taking frames (1.13, `state`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub state: u16,
+    /// This window acknowledges a frame only once it's on the screen, so a key it sends was
+    /// decided under what that frame showed, and may answer a dialog drawn there (1.27).
+    /// Without it, a key answers no dialog but with Escape: its buttons still do.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub acks_shown: bool,
 }
 
 fn is_zero(n: &u16) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The first thing a client says. Frozen: its shape never changes in any version, so any
@@ -531,6 +540,15 @@ pub enum ClientMsg {
     /// sessions running in their hosts or not. Frozen.
     Shutdown {
         keep_sessions: bool,
+    },
+    /// Goes before an input: the dialog placement (`Frame::dialog`) the window had on the
+    /// screen as it read the input from the person's system, and for how long it had stood
+    /// there, seen, unmoved and uncovered. The server takes an answer that loses work only from
+    /// an input that comes after 300 ms of it, by the window's clock, so input queued or held
+    /// up on its way is never older than what it answers (1.27).
+    Seen {
+        dialog: u64,
+        ms: u32,
     },
     #[serde(other)]
     Unknown,

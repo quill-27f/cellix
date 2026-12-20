@@ -1012,25 +1012,7 @@ fn row_of(
     }
 }
 
-/// `text` cut at its end with "…" until it fits `room` cells.
-pub(crate) fn elide(text: &str, room: f32, measure: &dyn Measure) -> String {
-    elide_in(text, room, Font::default(), measure)
-}
-
-/// The same for text set in `font`.
-pub(crate) fn elide_in(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
-    if measure.width(text, font) <= room {
-        return text.to_string();
-    }
-    let mut chars: Vec<char> = text.chars().collect();
-    while chars.pop().is_some() {
-        let tried = format!("{}…", chars.iter().collect::<String>().trim_end());
-        if measure.width(&tried, font) <= room {
-            return tried;
-        }
-    }
-    String::new()
-}
+pub(crate) use cellix_components::measures::{elide, elide_in};
 
 fn scope_label(scope: Scope) -> &'static str {
     scope.label()

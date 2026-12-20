@@ -4,33 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::git::{Change, git, parse_name_status};
-
-/// One commit, as a history list shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Commit {
-    pub hash: String,
-    pub parents: Vec<String>,
-    pub author: String,
-    /// Seconds since the epoch, as the author dated it.
-    pub time: i64,
-    pub summary: String,
-    /// Branches and tags pointing at it, `HEAD -> ` taken off.
-    pub refs: Vec<String>,
-    /// Whether it's the commit checked out: HEAD points at it.
-    pub head: bool,
-    /// For a file's history, what the file was called in this commit.
-    pub path: Option<PathBuf>,
-}
-
-impl Commit {
-    pub fn short(&self) -> &str {
-        self.hash.get(..7).unwrap_or(&self.hash)
-    }
-
-    pub fn is_merge(&self) -> bool {
-        self.parents.len() > 1
-    }
-}
+pub use cellix_wire::review::Commit;
 
 const FIELDS: &str = "%H%x00%P%x00%an%x00%at%x00%D%x00%s";
 

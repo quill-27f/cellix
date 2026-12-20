@@ -264,6 +264,8 @@ fn a_conflict_is_said_before_anything_merges_and_discard_asks_first() {
     assert!(folder.exists(), "Escape keeps it");
     press(&mut app, crate::review::DISCARD_WORK, list);
     app.handle(Event::Key(KeyEvent::plain(Key::Char('d'))));
+    assert!(folder.exists(), "no letter discards");
+    app.press_button("Discard");
     assert!(!folder.exists(), "its folder is gone");
     assert!(git(&root, &["branch", "--list", "agent/codex"]).is_empty());
     assert!(

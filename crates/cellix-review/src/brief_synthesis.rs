@@ -9,7 +9,7 @@
 //! rounded from it. The older forms, plain paragraphs citing facts (2) and a selection of
 //! findings (1), are still accepted.
 use crate::compass::{self, Line, Tracked, brief::Brief};
-pub use cellix_wire::compass::brief_synthesis::{Layout, Saved};
+pub use cellix_wire::compass::brief_synthesis::{Layout, Saved, revision};
 use serde::Deserialize;
 use std::io;
 use std::path::Path;
@@ -105,25 +105,6 @@ pub fn parse(data: &[u8]) -> io::Result<Submission> {
             "Give \"version\": 3 with \"bottom_line\" and \"sections\", as `cellix compass brief prompt` says.",
         )),
     }
-}
-
-/// The evidence revision: what a summary was written from. It moves when a fact or a
-/// comparison changes, or the approved harness record does, and never with the read time,
-/// a to-do or a note being confirmed, so a summary isn't asked for again for nothing.
-pub fn revision(brief: &Brief) -> String {
-    let bytes = serde_json::to_vec(&(&brief.facts, &brief.comparisons))
-        .expect("brief fields are serializable");
-    let bytes = bytes.iter().chain(
-        brief
-            .approval_record_digest
-            .as_deref()
-            .unwrap_or("")
-            .as_bytes(),
-    );
-    let hash = bytes.fold(0xcbf29ce484222325u64, |h, byte| {
-        (h ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-    });
-    format!("brief-v2-{hash:016x}")
 }
 
 fn excerpt(finding: &compass::brief::Finding) -> (String, Vec<String>) {

@@ -27,6 +27,9 @@ pub const SHELL: ObjectId = 1;
 /// documents are, from the same count.
 pub const TREE: ObjectId = 2;
 
+/// Compass's identity (1.32): there is one per server, and its presses are acts on it.
+pub const COMPASS: ObjectId = 3;
+
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +304,8 @@ pub enum Object {
         generation: u32,
         lines: Vec<program::Line>,
     },
+    /// What Compass read and is doing, whole (1.32).
+    Compass(Box<crate::compass::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -380,8 +385,41 @@ pub enum Change {
     },
     /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.30).
     Copy { id: ObjectId, text: String },
+    /// How lines of a document are coloured at `revision`, as the server's highlighter reads
+    /// the whole file: each line's runs, by byte within the line (1.31).
+    Colours {
+        id: ObjectId,
+        revision: u64,
+        lines: Vec<(u32, Vec<Run>)>,
+    },
+    /// Compass, whole, as it changed (1.32).
+    Compass(Box<crate::compass::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
+}
+
+/// Bytes `start..end` of a line's text, of one kind of code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Run {
+    pub start: u32,
+    pub end: u32,
+    pub token: Token,
+}
+
+/// A kind of code, as the server's highlighter names it; the window's theme colours it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Token {
+    Keyword,
+    String,
+    Comment,
+    Function,
+    Type,
+    Number,
+    Constant,
+    Attribute,
+    Heading,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Changes to apply together, on top of batch `base`.
@@ -439,6 +477,8 @@ pub enum Action {
     Focus(bool),
     /// Find these words in a program's history and screen (1.30).
     Find(String),
+    /// What the person pressed in Compass, on `COMPASS` (1.32).
+    Compass(crate::compass::Press),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

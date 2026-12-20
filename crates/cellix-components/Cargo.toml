@@ -16,6 +16,7 @@ serde_json = "1"
 cellix-input = { path = "../cellix-input", version = "0.38.3" }
 cellix-render = { path = "../cellix-render", version = "0.38.3" }
 unicode-width = "0.2"
+unicode-segmentation = "1"
 
 [dev-dependencies]
 tempfile = "3"

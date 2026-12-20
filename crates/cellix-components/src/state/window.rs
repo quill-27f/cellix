@@ -13,12 +13,13 @@ mod pane;
 mod prediction;
 mod program;
 mod question;
+mod side;
 mod tree;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Measure, Rect, Style};
-use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL};
+use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
@@ -27,6 +28,7 @@ pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use program::{ProgramPart, Said};
 pub use question::Asking;
+pub use side::{Side, SideArea};
 pub use tree::{Item, Pressed, Tree};
 
 use super::replica::{Applied, Doc, Replica};
@@ -42,6 +44,22 @@ enum Found {
     Gone,
     Many,
 }
+
+/// The colour a token of code is drawn in (1.31): the theme's, as the frame route's editor
+/// maps the highlighter's tokens, and the text's own for one this client doesn't know.
+pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
+    match token {
+        Token::Keyword => theme.keyword,
+        Token::String => theme.string,
+        Token::Comment => theme.comment,
+        Token::Function => theme.function,
+        Token::Type => theme.kind,
+        Token::Number | Token::Constant => theme.number,
+        Token::Attribute | Token::Heading => theme.accent,
+        Token::Unknown => theme.text.fg,
+    }
+}
+
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -55,6 +73,10 @@ pub enum Hit {
         line: u32,
         column: usize,
     },
+    /// A program's tab in the side pane's strip.
+    Program(ObjectId),
+    /// The line between the editor and the side pane, dragged to size it.
+    SideLine,
 }
 
 /// What the window hands its client.
@@ -76,6 +98,8 @@ pub struct Layout {
     /// One area per pane, side by side.
     pub panes: Vec<Rect>,
     pub status: Rect,
+    /// The side pane at the right, while it shows: the editor has what's left of it.
+    pub side: Option<SideArea>,
 }
 
 /// One window's view of the workspace.
@@ -114,6 +138,9 @@ pub struct Window {
     opening: Option<(u64, String)>,
     /// The workspace's question, over everything while it's asked.
     pub asking: Asking,
+    /// The side pane: whether it shows, how wide, which program is in front, and whether it
+    /// has the keyboard, all this window's own.
+    pub side: Side,
     /// The command palette, over the window while it's open.
     pub palette: Palette,
     /// Where it stood on the server before, to stand there again once this one lists its
@@ -191,6 +218,7 @@ impl Window {
             tree_on: false,
             opening: None,
             asking: Asking::default(),
+            side: Side::default(),
             palette: Palette::default(),
             kept: None,
             waiting: Vec::new(),
@@ -353,7 +381,11 @@ impl Window {
     pub fn layout(&self) -> Layout {
         let (w, h) = self.size;
         let left = self.tree_width();
-        let body = Rect::new(left, 1, w - left, h.saturating_sub(2));
+        // The side pane takes its room off the right first; the editor has what's left.
+        let compact = w < crate::tree::COMPACT_WIDTH;
+        let side = self.side.area(self.size, left, compact);
+        let right = side.map_or(w, |s| s.divider.x);
+        let body = Rect::new(left, 1, right.saturating_sub(left), h.saturating_sub(2));
         let n = self.panes.len().max(1) as u16;
         let panes = (0..n)
             .map(|i| {
@@ -364,9 +396,10 @@ impl Window {
             .collect();
         Layout {
             tree: (left > 0).then(|| Rect::new(0, 0, left, h.saturating_sub(1))),
-            tabs: Rect::new(left, 0, w - left, 1),
+            tabs: Rect::new(left, 0, right.saturating_sub(left), 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
+            side,
         }
     }
 
@@ -422,6 +455,15 @@ impl Window {
                 self.opening = None;
             }
             self.resume(replica);
+            self.side.take_programs(&replica.shell.programs);
+            let programs = &replica.shell.programs;
+            self.programs
+                .retain(|p| programs.iter().any(|t| t.id == p.id));
+            for tab in programs {
+                if !self.programs.iter().any(|p| p.id == tab.id) {
+                    self.programs.push(ProgramPart::new(tab.id));
+                }
+            }
         }
         for id in &applied.dropped {
             self.watched.remove(id);
@@ -534,6 +576,35 @@ impl Window {
             let ranges = merged(wants.into_iter().map(|(wanted, _)| wanted).collect());
             self.watched.insert(id, ranges.clone());
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
+        }
+        out.extend(self.watch_programs(replica));
+        out
+    }
+
+    /// The program in front of the side pane, while it shows, is watched and sized to its
+    /// body; the others are let go of.
+    fn watch_programs(&mut self, replica: &mut Replica) -> Vec<Out> {
+        let body = self.layout().side.map(|s| s.body);
+        let (active, mut out, mut sized) = (self.side.active, Vec::new(), Vec::new());
+        for part in &mut self.programs {
+            match body.filter(|_| Some(part.id) == active) {
+                Some(body) => {
+                    sized.extend(part.resize(body).map(|action| (part.id, action)));
+                    out.extend(
+                        part.watch(replica, body)
+                            .map(|w| Out::Send(ClientMsg::Watch(w))),
+                    );
+                }
+                None => {
+                    out.extend(
+                        part.unwatch(replica)
+                            .map(|w| Out::Send(ClientMsg::Watch(w))),
+                    );
+                }
+            }
+        }
+        for (id, action) in sized {
+            out.extend(self.program_out(id, vec![Said::Act(action)]));
         }
         out
     }
@@ -664,7 +735,8 @@ impl Window {
                 continue;
             };
             if let Some(doc) = self.shown(replica, id) {
-                self.panes[i].draw(look, &doc, *area, i == self.focus, grid);
+                let focused = i == self.focus && !self.side.focused;
+                self.panes[i].draw(look, &doc, *area, focused, grid);
             }
             self.hits.push((
                 *area,
@@ -674,6 +746,12 @@ impl Window {
                     column: 0,
                 },
             ));
+        }
+        if let Some(area) = layout.side {
+            (self.side).draw_chrome(look, replica, area, hover, grid, &mut self.hits);
+            if let Some(part) = (self.programs.iter()).find(|p| Some(p.id) == self.side.active) {
+                part.draw(look, replica, area.body, self.side.focused, grid);
+            }
         }
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
@@ -749,6 +827,13 @@ impl Window {
         }
         if self.palette.is_open() {
             let mut out = self.palette_input(replica, input, measure);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // The side pane's, after the question's and the palette's, before the editor's.
+        if let Some(mut out) = self.side_input(replica, input) {
+            self.lay_out();
+            self.clamp(replica);
             out.extend(self.watch(replica));
             return out;
         }
@@ -842,6 +927,100 @@ impl Window {
         {
             self.watched.remove(&id);
         }
+    }
+
+    /// Input the side pane takes: Ctrl+J, which brings it with the keyboard or puts it away,
+    /// as the frame route's terminal key does, and with no program yet starts a terminal
+    /// there; keys while it has the keyboard; and presses,
+    /// the wheel and drags over it, or on the line beside it. A press elsewhere gives the
+    /// keyboard back to the editor. None for what's the editor's.
+    fn side_input(&mut self, replica: &mut Replica, input: &Input) -> Option<Vec<Out>> {
+        if let Input::Key {
+            key: Key::Char('j'),
+            mods,
+            ..
+        } = input
+            && mods.ctrl
+        {
+            if replica.shell.programs.is_empty() {
+                // The server starts one, as the frame route's key does; it shows when listed.
+                // A command goes to the file in front, as the palette's do.
+                self.side.bring();
+                let command = Action::Command("toggle_terminal".into());
+                return Some(self.act(replica, command));
+            }
+            let away = self.side.open && self.side.focused;
+            self.side.open = !away;
+            self.side.focused = !away;
+            return Some(Vec::new());
+        }
+        let area = self.layout().side;
+        match input {
+            Input::Key { .. } | Input::Text(_) if self.side.focused => {
+                Some(self.send_to_program(replica, input, area?.body))
+            }
+            Input::Mouse { kind, x, y, .. } => {
+                let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+                if self.side.dragging {
+                    match kind {
+                        MouseKind::Drag => {
+                            let left = self.tree_width();
+                            self.side.drag(at.0, self.size.0, left);
+                        }
+                        MouseKind::Up => self.side.dragging = false,
+                        _ => {}
+                    }
+                    return Some(Vec::new());
+                }
+                let area = area?;
+                let over_body = area.body.contains(at.0, at.1);
+                match kind {
+                    MouseKind::Left => match self.hit(at.0, at.1) {
+                        Some(Hit::SideLine) => {
+                            self.side.dragging = true;
+                            Some(Vec::new())
+                        }
+                        Some(Hit::Program(id)) => {
+                            self.side.active = Some(id);
+                            self.side.focused = true;
+                            Some(Vec::new())
+                        }
+                        _ if over_body => {
+                            self.side.focused = true;
+                            Some(self.send_to_program(replica, input, area.body))
+                        }
+                        _ => {
+                            self.side.focused = false;
+                            None
+                        }
+                    },
+                    MouseKind::ScrollDown | MouseKind::ScrollUp
+                        if area.tabs.contains(at.0, at.1) =>
+                    {
+                        self.side.turn(replica, *kind == MouseKind::ScrollDown);
+                        Some(Vec::new())
+                    }
+                    MouseKind::Move => None,
+                    MouseKind::Drag | MouseKind::Up if self.side.focused => {
+                        Some(self.send_to_program(replica, input, area.body))
+                    }
+                    _ if over_body => Some(self.send_to_program(replica, input, area.body)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Input for the program in front of the side pane, shown in `body`.
+    fn send_to_program(&mut self, replica: &mut Replica, input: &Input, body: Rect) -> Vec<Out> {
+        let active = self.side.active;
+        let Some(part) = self.programs.iter_mut().find(|p| Some(p.id) == active) else {
+            return Vec::new();
+        };
+        let id = part.id;
+        let said = part.input(replica, input, body);
+        self.program_out(id, said)
     }
 
     fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
@@ -1028,7 +1207,8 @@ impl Window {
                     self.panes[pane].place((line, column), mods.shift);
                     Vec::new()
                 }
-                None => Vec::new(),
+                // The side pane's own, which `side_input` took first.
+                Some(Hit::Program(_) | Hit::SideLine) | None => Vec::new(),
             },
             MouseKind::Drag => {
                 if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)

@@ -1,6 +1,6 @@
 use super::*;
-use cellix_review::compass::brief::Recommendation;
-use cellix_review::{brief_actions::State, compass::HarnessReport};
+use cellix_wire::compass::brief::Recommendation;
+use cellix_wire::compass::{HarnessReport, brief_actions::State};
 
 fn status(state: Option<&State>) -> &'static str {
     match state {
@@ -165,7 +165,7 @@ fn recommendation(
                     &format!(
                         "Not now hides it for {} days. Not useful hides it until its evidence \
                          changes.",
-                        cellix_review::brief_actions::DEFER_DAYS
+                        cellix_wire::compass::brief_actions::DEFER_DAYS
                     ),
                     (quiet, NOTE),
                     right,
@@ -212,7 +212,7 @@ fn recommendation(
 fn comparisons(
     pen: &mut Pen,
     page: &Page,
-    rows: &[cellix_review::compass::brief::Comparison],
+    rows: &[cellix_wire::compass::brief::Comparison],
     (x, mut r, findings_right): (u16, u16, u16),
 ) -> u16 {
     let text = pen.theme.text.fg;
@@ -337,8 +337,8 @@ fn summary(
     compass: &dyn Source,
     page: &Page,
     project: &Project,
-    brief: &cellix_review::compass::brief::Brief,
-    (saved, current): (Option<&cellix_review::brief_synthesis::Saved>, bool),
+    brief: &cellix_wire::compass::brief::Brief,
+    (saved, current): (Option<&cellix_wire::compass::brief_synthesis::Saved>, bool),
     (x, mut r, right): (u16, u16, u16),
 ) -> u16 {
     let text = pen.theme.text.fg;
@@ -411,7 +411,7 @@ fn summary(
                 }
             }
         }
-        let cited: Vec<&cellix_review::compass::brief::Fact> = if saved.written() {
+        let cited: Vec<&cellix_wire::compass::brief::Fact> = if saved.written() {
             let mut ids: Vec<&String> = saved.evidence.iter().flatten().collect();
             ids.dedup();
             brief
@@ -524,7 +524,7 @@ fn ask_compass(
     pen: &mut Pen,
     compass: &dyn Source,
     page: &Page,
-    (project, brief): (&Project, &cellix_review::compass::brief::Brief),
+    (project, brief): (&Project, &cellix_wire::compass::brief::Brief),
     (x, mut r, right): (u16, u16, u16),
 ) -> u16 {
     let text = pen.theme.text.fg;
@@ -568,7 +568,7 @@ fn ask_compass(
             right,
         );
     }
-    let revision = cellix_review::brief_synthesis::revision(brief);
+    let revision = cellix_wire::compass::brief_synthesis::revision(brief);
     for asked in project.asked.iter().take(ASKED_SHOWN) {
         r += 1;
         // The question in bold, wrapped as a paragraph is.
@@ -722,9 +722,9 @@ pub(super) fn project_brief(
         // What needs the person is the sidebar's to say while it's beside the Brief, and a
         // look with nothing new says nothing here. Otherwise it says how many of all that
         // needs the person are here, beside the bar's count of every tracked project's.
-        let needs = cellix_review::compass::needs_said(project, None);
-        let scoped = cellix_review::compass::needs_said(project, Some(compass.needs_count()));
-        let said: Vec<String> = cellix_review::compass::since(project, *seen)
+        let needs = cellix_wire::compass::needs_said(project, None);
+        let scoped = cellix_wire::compass::needs_said(project, Some(compass.needs_count()));
+        let said: Vec<String> = cellix_wire::compass::since(project, *seen)
             .into_iter()
             .filter_map(|s| {
                 if Some(&s) == needs.as_ref() {

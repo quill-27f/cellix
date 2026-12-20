@@ -1,0 +1,241 @@
+//! Compass on the state route (1.32) through the real codec: a window that reads it is sent
+//! what the workspace's Compass read, whole and again as it changes, and its presses do what
+//! the same press does in the server's own window. A window from before is never told of it.
+
+use super::state_harness::*;
+use super::*;
+use cellix_review::compass::{self as model, NeedKind, NewNote, NoteKind, Press};
+use cellix_wire::state::{Act, Action, COMPASS, Change, Object, Outcome};
+
+/// A workspace that is a repository with one commit, as Compass reads projects.
+fn repository() -> (tempfile::TempDir, Core) {
+    let (dir, core) = core_with(&[("README.md", "# Sync\n\nKeeps two folders the same.\n")]);
+    let root = core.app().workspace.root().to_path_buf();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "."],
+        &["commit", "-q", "-m", "Start"],
+    ] {
+        let done = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .status()
+            .unwrap();
+        assert!(done.success(), "git {args:?}");
+    }
+    (dir, core)
+}
+
+/// Presses `press` in the window's Compass, as its act with this serial.
+fn press(client: &mut StateClient, serial: u64, press: Press) {
+    let act = Act {
+        epoch: client.state.replica.epoch,
+        serial,
+        target: COMPASS,
+        revision: 0,
+        action: Action::Compass(press),
+    };
+    client.send(&ClientMsg::Act(act));
+}
+
+fn held(client: &StateClient) -> Option<&model::Shown> {
+    client.state.replica.compass.as_ref().map(|c| &c.shown)
+}
+
+/// A 1.32 window is told Compass is a kind it's sent and holds it from its first snapshot.
+/// Tracking the workspace from it tracks it here, and the read comes to it as the server's
+/// Compass has it. An agent's note waiting for a yes comes to it as a need, and its yes goes
+/// to the note: the need leaves both.
+#[test]
+fn compass_comes_to_a_state_window_and_its_presses_act_here() {
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.state.replica.kinds.iter().any(|k| k == "Compass"),
+        "{:?}",
+        client.state.replica.kinds
+    );
+    let first = held(&client).expect("Compass in the first snapshot");
+    assert!(first.tracked.is_empty(), "{first:?}");
+    assert_eq!(first.folders, vec![(root.clone(), None)]);
+
+    press(&mut client, 100, Press::Track { research: false });
+    settle_until(&mut core, &mut [&mut client], |c| {
+        held(c[0]).is_some_and(|s| s.projects.iter().any(|p| p.root == root))
+    });
+    assert_eq!(core.app().compass().tracking.tracked.len(), 1);
+    assert_eq!(held(&client), Some(&core.app().state_compass()));
+
+    let id = model::note(
+        &root,
+        NoteKind::Change,
+        NewNote {
+            title: "Sync over SSH".into(),
+            why: "No server to run".into(),
+            by: "claude".into(),
+            ..NewNote::default()
+        },
+    )
+    .unwrap();
+    press(&mut client, 101, Press::Refresh);
+    let waiting = |s: &model::Shown| {
+        (s.projects.iter())
+            .flat_map(|p| p.needs_shown())
+            .any(|n| n.kind == NeedKind::Confirm && n.id == id)
+    };
+    settle_until(&mut core, &mut [&mut client], |c| {
+        held(c[0]).is_some_and(waiting)
+    });
+
+    press(
+        &mut client,
+        102,
+        Press::Answer {
+            root: root.clone(),
+            id: id.clone(),
+            yes: true,
+        },
+    );
+    settle_until(&mut core, &mut [&mut client], |c| {
+        held(c[0]).is_some_and(|s| !waiting(s))
+    });
+    assert!(!waiting(&core.app().state_compass()));
+    assert!(client.replies.is_empty(), "{:?}", client.replies);
+}
+
+/// A window that speaks 1.31 isn't told of Compass, is never sent it in a snapshot or a batch,
+/// even as what's tracked changes, and a Compass press from it is refused.
+#[test]
+fn a_window_from_before_compass_is_never_sent_it() {
+    let (_dir, mut core) = repository();
+    let mut client = StateClient::attach_at(&mut core, (100, 30), state::COMPASS_MINOR - 1);
+    let (server, mut conn) = cellix_wire::Pipe::pair();
+    conn.send(&hello(
+        state::COMPASS_MINOR - 1,
+        cellix_wire::state::VERSION,
+        (100, 30),
+    ))
+    .unwrap();
+    core.connect(server).unwrap();
+    settle(&mut core, &mut [&mut client]);
+    core.app_mut().run(cellix_input::Command::CompassTrack);
+    settle_until(&mut core, &mut [&mut client], |_| true);
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    let mut said = Vec::new();
+    while core.app().compass().projects.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "Compass never read the workspace"
+        );
+        settle(&mut core, &mut [&mut client]);
+        while let Some(msg) = conn.try_recv() {
+            said.push(msg);
+        }
+    }
+    press(&mut client, 100, Press::Refresh);
+    for _ in 0..20 {
+        settle(&mut core, &mut [&mut client]);
+        while let Some(msg) = conn.try_recv() {
+            said.push(msg);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    assert!(!client.state.replica.kinds.iter().any(|k| k == "Compass"));
+    assert!(client.state.replica.compass.is_none());
+    let start = (said.iter()).find_map(|m| match m {
+        ServerMsg::StateStart(start) => Some(start.clone()),
+        _ => None,
+    });
+    assert!(
+        !start
+            .expect("a state start")
+            .kinds
+            .iter()
+            .any(|k| k == "Compass")
+    );
+    let compass_sent = said.iter().any(|m| match m {
+        ServerMsg::Snapshot(s) => s.objects.iter().any(|o| matches!(o, Object::Compass(_))),
+        ServerMsg::Delta(d) => d.changes.iter().any(|c| matches!(c, Change::Compass(_))),
+        _ => false,
+    });
+    assert!(!compass_sent, "an older window was sent Compass");
+    let refused = (client.replies.iter()).find(|r| r.serial == 100);
+    assert_eq!(refused.map(|r| r.outcome), Some(Outcome::Rejected));
+}
+
+/// A state window's presses in a Brief act on the server's Compass as its own window's do,
+/// here on a workspace's read-only preview, which acts on nothing tracked: the preview it asks
+/// for is read, a piece of evidence it presses opens in the workspace, Refresh reads it again
+/// as it changed, and a recommendation's action does nothing, as it does in a preview.
+/// Deferring a selection, which no window offers, is refused.
+#[test]
+fn a_state_windows_brief_presses_act_on_the_servers_compass() {
+    use cellix_review::compass::{BriefAct, BriefPress};
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    let mut proposal =
+        crate::harness::preview("Check the first signal", &["engineering"], &[], None).unwrap();
+    crate::harness::save(&root, &proposal).unwrap();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 100, Press::Preview { research: false });
+    let report = |c: &StateClient| {
+        held(c)
+            .and_then(|s| s.preview.as_ref())
+            .filter(|p| p.folder == root && !p.loading)
+            .and_then(|p| p.report.clone())
+    };
+    settle_until(&mut core, &mut [&mut client], |c| report(c[0]).is_some());
+    let read = report(&client).unwrap();
+    let rec = read.brief.recommendations[0].clone();
+    let link = (read.brief.findings.iter())
+        .flat_map(|f| &f.evidence)
+        .find(|e| e.contains(crate::harness::FILE_NAME))
+        .cloned()
+        .expect("the proposal among the evidence");
+    let brief = |press| Press::Brief {
+        root: root.clone(),
+        preview: true,
+        press,
+    };
+
+    press(
+        &mut client,
+        101,
+        brief(BriefPress::Act(rec.id.clone(), BriefAct::Ignore)),
+    );
+    press(&mut client, 102, brief(BriefPress::Evidence(link)));
+    press(
+        &mut client,
+        103,
+        brief(BriefPress::Selected(BriefAct::Defer, vec![rec])),
+    );
+    settle_until(&mut core, &mut [&mut client], |c| {
+        (c[0].state.replica.shell.tabs.iter()).any(|t| t.path.ends_with(crate::harness::FILE_NAME))
+    });
+    assert!(core.app().compass().brief_busy.is_none());
+    assert!(cellix_review::todos::list(&root).is_empty());
+    let refused: Vec<_> = (client.replies.iter())
+        .map(|r| (r.serial, r.outcome))
+        .collect();
+    assert_eq!(refused, vec![(103, Outcome::Rejected)]);
+
+    proposal.contract.objective = "Check the second signal".into();
+    std::fs::write(
+        root.join(crate::harness::FILE_NAME),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    press(&mut client, 104, brief(BriefPress::Refresh));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        report(c[0]).is_some_and(|r| format!("{:?}", r.brief).contains("Check the second signal"))
+    });
+    assert!(core.app().compass().tracking.tracked.is_empty());
+}

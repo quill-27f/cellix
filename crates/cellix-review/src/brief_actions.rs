@@ -2,7 +2,7 @@
 //! as the rest of Compass. Creating a work request grants no execution permissions.
 use crate::compass::{self, Line, Tracked, Tracking, brief::Recommendation};
 use crate::todos::{self, Item};
-pub use cellix_wire::compass::brief_actions::State;
+pub use cellix_wire::compass::brief_actions::{DEFER_DAYS, State};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -17,11 +17,6 @@ pub enum Action {
 }
 
 const SOURCE: &str = "compass-brief";
-
-/// How long Not now (Defer) keeps a recommendation out of the Brief: it then comes back on
-/// its own. Not useful (Ignore) keeps it out until its evidence changes, which gives it a
-/// new id, so the two aren't the same press under two names.
-pub const DEFER_DAYS: u64 = 7;
 
 pub(crate) fn project_states(lines: &[Line], items: &[Item]) -> BTreeMap<String, State> {
     let now = crate::todos::now();

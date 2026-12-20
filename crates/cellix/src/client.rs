@@ -66,6 +66,45 @@ impl Space {
         app.into()
     }
 
+    /// The window has presented what it drew of this workspace.
+    #[cfg(test)]
+    pub fn presented(&mut self) {
+        if let Some(seq) = self.take_unacked() {
+            self.acknowledge(seq);
+        }
+    }
+
+    /// The frame the window just presented, to acknowledge once the keys that were waiting
+    /// before it have gone (`acknowledge`).
+    pub fn take_unacked(&mut self) -> Option<u64> {
+        match self {
+            Self::Remote(remote) => remote.unacked.take(),
+            Self::Local(_) => None,
+        }
+    }
+
+    /// The screen just written shows this workspace, uncovered (`Remote::shown_now`).
+    pub fn shown_now(&mut self, now: Instant) {
+        if let Self::Remote(remote) = self {
+            remote.shown_now(now);
+        }
+    }
+
+    /// The screen shows none of this workspace now, behind another, covered or resized: no
+    /// dialog of it stands there seen.
+    pub fn unseen(&mut self) {
+        if let Self::Remote(remote) = self {
+            remote.seen_dialog = None;
+        }
+    }
+
+    /// Acknowledges frame `seq`, presented.
+    pub fn acknowledge(&mut self, seq: u64) {
+        if let Self::Remote(remote) = self {
+            remote.send(ClientMsg::Ack { seq });
+        }
+    }
+
     #[cfg(test)]
     pub fn as_local(&self) -> Option<&App> {
         match self {
@@ -1046,6 +1085,16 @@ pub struct Remote {
     grid: Grid,
     /// The number of the frame `grid` is, for the next frame's base.
     seq: u64,
+    /// The last frame taken in and not yet presented: acknowledged once it is (`presented`),
+    /// so the server counts what this window shows, not what it has taken in (Codex's batch 8
+    /// review, 3).
+    unacked: Option<u64>,
+    /// The dialog placement the last frame taken in draws (`Frame::dialog`).
+    frame_dialog: Option<u64>,
+    /// The dialog placement on the screen, and since when it has stood there seen: from its
+    /// first presenting where nothing covers it, and none once it's behind, covered or the
+    /// window resized. Each input says how long, by this clock (`ClientMsg::Seen`).
+    seen_dialog: Option<(u64, Instant)>,
     held: wire::ledger::Held,
     summary: wire::Summary,
     facts: wire::ViewFacts,
@@ -1185,6 +1234,9 @@ impl Remote {
         Remote {
             conn,
             wheel: None,
+            unacked: None,
+            frame_dialog: None,
+            seen_dialog: None,
             grid: Grid::new(display.cols, display.rows, theme.activity),
             seq: 0,
             held: wire::ledger::Held::new(),
@@ -1374,8 +1426,25 @@ impl Remote {
         let Some(msg) = self.state_input(msg) else {
             return;
         };
+        // Read from the person's system now: how long the dialog had stood on the screen.
+        if matches!(msg, ClientMsg::Input(_))
+            && let Some((dialog, since)) = self.seen_dialog
+        {
+            let ms = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let _ = self.conn.send(&ClientMsg::Seen { dialog, ms });
+        }
         // A connection that's gone shows as closed at the next poll.
         let _ = self.conn.send(&msg);
+    }
+
+    /// The screen just written shows this workspace, uncovered: the dialog its last frame
+    /// draws has stood there since it was first so, and one new to the screen starts now.
+    fn shown_now(&mut self, now: Instant) {
+        self.seen_dialog = match (self.frame_dialog, self.seen_dialog) {
+            (Some(dialog), Some((seen, since))) if seen == dialog => Some((seen, since)),
+            (Some(dialog), _) => Some((dialog, now)),
+            (None, _) => None,
+        };
     }
 
     /// Whether the window draws from the workspace's data.
@@ -1463,6 +1532,12 @@ impl Remote {
         (self.display.cols, self.display.rows)
     }
 
+    /// The frame taken in and not acknowledged yet, if any.
+    #[cfg(test)]
+    pub(crate) fn held_ack(&self) -> Option<u64> {
+        self.unacked
+    }
+
     /// A change to the workspace bar can take or give a row as a dialog opens.
     /// A click on the previous frame would land a row away on the server.
     pub(crate) fn frame_fits(&self) -> bool {
@@ -1532,6 +1607,15 @@ impl Remote {
                     self.state_out(out);
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
+                    // Its buttons move, or might: their time starts again once shown.
+                    self.seen_dialog = None;
+                    // What it took at the old size won't be presented: after the resize, which
+                    // leaves those frames nothing to answer, their credit goes back, so the
+                    // server sends one at this size, in front or behind (Codex's final
+                    // recheck, 5).
+                    if let Some(seq) = self.unacked.take() {
+                        self.send(ClientMsg::Ack { seq });
+                    }
                     // fit() may have sent this just after the server took its turn.
                     if self.core.is_some() {
                         self.next = Some(Instant::now());
@@ -1966,6 +2050,14 @@ impl Remote {
         self.state_out(out);
         self.display = display.clone();
         self.send(ClientMsg::Resize(display));
+        // Its buttons move, or might: their time starts again once shown.
+        self.seen_dialog = None;
+        // What it took in at the old size won't be presented now: acknowledged, after the
+        // resize, so the server forgets what those frames showed and sends one at the new
+        // size rather than wait for them.
+        if let Some(seq) = self.unacked.take() {
+            self.send(ClientMsg::Ack { seq });
+        }
         if self.core.is_some() {
             self.next = Some(Instant::now());
         }
@@ -1988,6 +2080,7 @@ impl Remote {
                     return;
                 }
                 let seq = frame.seq;
+                let dialog = frame.dialog;
                 if let Some(hint) = &frame.scroll {
                     let area = hint.area;
                     self.scroll = Some((area, hint.rows));
@@ -1996,13 +2089,20 @@ impl Remote {
                 match wire::grid::apply(&mut self.grid, frame, &self.held) {
                     Ok(()) => {
                         self.seq = seq;
+                        self.frame_dialog = dialog;
                         if matches!(self.notice, Some(Notice::Connecting | Notice::Starting)) {
                             self.notice = None;
                         }
                         if (self.grid.cursor, self.grid.caret) != caret {
                             self.blink.restart();
                         }
-                        self.send(ClientMsg::Ack { seq });
+                        if self.frame_fits() {
+                            self.unacked = Some(seq);
+                        } else {
+                            // At a size the window no longer has, it's never presented:
+                            // acknowledged now, or the server would wait for it for good.
+                            self.send(ClientMsg::Ack { seq });
+                        }
                     }
                     Err(_) => {
                         self.scroll = None;
@@ -2549,6 +2649,7 @@ fn hello(
             clipboard_read,
             files: false,
             state,
+            acks_shown: true,
         },
     })
 }
@@ -2800,6 +2901,101 @@ mod tests {
         while !drawn(space).contains(words) {
             assert!(Instant::now() < deadline, "no {words:?}: {}", drawn(space));
             space.poll();
+        }
+    }
+
+    /// A frame window's key answers the question only once the window has presented it:
+    /// the server's Save question taken in but not on the screen yet answers no n, since the
+    /// window acknowledges a frame as it presents it; presented, n answers Don't Save
+    /// (Codex's batch 8 review, 3).
+    #[test]
+    fn a_question_taken_in_answers_only_once_presented() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("notes.txt")).unwrap();
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        // Polls a while, presenting what it took in where `present`, as the terminal does.
+        let settle = |space: &mut Space, present: bool| {
+            for _ in 0..20 {
+                space.poll();
+                if present {
+                    space.presented();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        settle(&mut space, true);
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+        settle(&mut space, true);
+        assert!(drawn(&space).contains("xone"), "{}", drawn(&space));
+        space.handle(Event::Key(KeyEvent::ctrl('w')));
+        settle(&mut space, false);
+        assert!(drawn(&space).contains("Save changes"), "{}", drawn(&space));
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('n'))));
+        settle(&mut space, false);
+        assert!(
+            core.borrow().app().asking(),
+            "answered before it was presented"
+        );
+        settle(&mut space, true);
+        space.handle(Event::Key(KeyEvent::plain(Key::Char('n'))));
+        settle(&mut space, true);
+        assert!(
+            !core.borrow().app().asking(),
+            "n answers once it's presented"
+        );
+        assert!(!drawn(&space).contains("xone"), "Don't Save closed it");
+        assert_eq!(
+            std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "one\n"
+        );
+    }
+
+    /// A workspace behind takes frames it never presents; resized, it gives their credit back
+    /// with its resize, so the server sends one at the new size, and shown again it isn't left
+    /// waiting on a frame that never comes (Codex's final recheck, 5).
+    #[test]
+    fn a_workspace_behind_resized_gets_a_frame_at_its_new_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("notes.txt")).unwrap();
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        let fits = |space: &Space| matches!(space, Space::Remote(r) if r.frame_fits());
+        // Behind: frames taken as the server types, none presented.
+        for letter in "abcdef".chars() {
+            core.borrow_mut()
+                .app_mut()
+                .handle(Event::Key(KeyEvent::plain(Key::Char(letter))));
+            for _ in 0..10 {
+                space.poll();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        space.handle(Event::Resize(90, 24));
+        // In front again: presented whenever what it has fits, as the terminal does.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !fits(&space) {
+            space.poll();
+            assert!(Instant::now() < deadline, "no frame at the new size came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 

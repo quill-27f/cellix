@@ -225,6 +225,12 @@ impl ProgramPart {
         Some(replica.watch_program(self.id, vec![lines]))
     }
 
+    /// Lets go of the program while it isn't shown: once, until it's watched again.
+    pub fn unwatch(&mut self, replica: &mut Replica) -> Option<Watch> {
+        self.watched.take()?;
+        Some(replica.unwatch_program(self.id))
+    }
+
     /// The size the program is to be given to fill `area`, once each time it changes.
     pub fn resize(&mut self, area: Rect) -> Option<Action> {
         let size = (area.w, area.h);

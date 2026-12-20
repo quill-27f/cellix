@@ -373,11 +373,15 @@ fn a_watched_programs_pictures_come_by_number_within_a_budget() {
     stream.extend(b"end\n");
     let (dir, mut core) = two_files();
     std::fs::write(dir.path().join("stream"), &stream).unwrap();
+    // Watched by hand, not as the side pane shows it: put away before the program starts.
+    let mut watcher = StateClient::attach(&mut core, (100, 30));
+    let mut other = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut watcher, &mut other]);
+    watcher.side_away();
+    other.side_away();
     core.app_mut()
         .start_stand_in("Codex", "cat stream; sleep 60");
     let id = core.app().state_shell().programs[0].id;
-    let mut watcher = StateClient::attach(&mut core, (100, 30));
-    let mut other = StateClient::attach(&mut core, (100, 30));
     let deadline = Instant::now() + std::time::Duration::from_secs(30);
     while !printed(&core, id, "end") {
         assert!(Instant::now() < deadline, "never printed");
@@ -458,10 +462,13 @@ fn a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again() {
     let stream = format!("a\n{}{filler}{}{filler}end\n", picture(1), picture(2));
     let (dir, mut core) = two_files();
     std::fs::write(dir.path().join("stream"), stream).unwrap();
+    // Watched by hand, not as the side pane shows it: put away before the program starts.
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    client.side_away();
     core.app_mut()
         .start_stand_in("Codex", "cat stream; sleep 60");
     let id = core.app().state_shell().programs[0].id;
-    let mut client = StateClient::attach(&mut core, (100, 30));
     let deadline = Instant::now() + std::time::Duration::from_secs(30);
     while !printed(&core, id, "end") {
         assert!(Instant::now() < deadline, "never printed");
@@ -516,5 +523,29 @@ fn a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again() {
         sent(&third),
         (vec![a.bitmap], vec![b.bitmap]),
         "and sent again"
+    );
+}
+
+/// Ctrl+J in a state window with no program starts a terminal on the server, as the frame
+/// route's key does, and the window shows it in its side pane with the keyboard: what's
+/// typed then goes to the shell, not into the file.
+#[test]
+fn ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane() {
+    let (_dir, mut core) = two_files();
+    let mut client = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut client]);
+    let before = buffer_text(&core, "notes.txt");
+    client.key(Key::Char('j'), true);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.layout().side.is_some()
+    });
+    assert!(!core.app().state_shell().programs.is_empty());
+    assert!(client.state.window.side.focused);
+    client.typed("x");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(
+        buffer_text(&core, "notes.txt"),
+        before,
+        "nothing typed into the file"
     );
 }
