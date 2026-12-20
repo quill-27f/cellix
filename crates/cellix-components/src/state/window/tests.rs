@@ -221,6 +221,28 @@ fn the_tabs_and_lines_are_drawn_from_the_replica() {
     );
 }
 
+/// The status row shares the window's foot with the terminal's workspace chips: its words
+/// start after the room the chips take on the left and stop short of what they take on the
+/// right, as the frame route's do (claude-panels' finding on the state route).
+#[test]
+fn the_status_row_leaves_the_workspace_chips_their_room() {
+    let mut f = fixture("alpha\nbeta\n");
+    let width = f.grid.width();
+    f.window.chrome.room = (12, 20);
+    f.draw();
+    let row = f.row(7);
+    let chars: Vec<char> = row.chars().collect();
+    assert!(
+        chars.iter().take(13).all(|c| *c == ' '),
+        "words under the left chips: {row:?}"
+    );
+    assert!(row.contains("a.txt"), "{row:?}");
+    assert!(
+        chars.len() <= usize::from(width - 20),
+        "words under the right chips: {row:?}"
+    );
+}
+
 #[test]
 fn a_typed_letter_shows_before_the_server_answers_and_stays_after() {
     let mut f = fixture("alpha\nbeta\n");

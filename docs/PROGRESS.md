@@ -5725,3 +5725,10 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 
 - `a_pasted_picture_is_offered_then_sent_only_to_its_password` failed once in a full verify, the read with the second password refused with EPERM (claude-ports' run, pictures.rs:617). Put down to two runs sharing the pasteboard, it was the test: it took an offer's password with `split("pw=").nth(1)`, and a password is base64 of 16 random bytes, ending in `==` after one of A, Q, g or w, so one in 256 ends in `pw==` and was cut at its own `pw=`. The read then named another password. Desktop's tests never touch the system pasteboard (`copied_picture` and `copied_files` are a thread-local stand-in under test; the AppKit test uses a pasteboard of its own).
 - The tests take the `pw` pair as `read_of` takes a key, cut at its first `=` only; `read_of` itself was right. Test: `a_password_ending_in_pw_is_read_whole`, red with the old parsing ("AAAA…" for "AAAA…pw==").
+
+## 2026-12-20 · The state route's status row leaves the workspace chips their room (0.40)
+
+- claude-panels found the status row's words under the terminal's workspace chips on the state route: the state window drew them from column 0, where the frame route starts after the room the chips take (`StatusRoom`). The window's `Chrome` now has that room, which the terminal sets before each draw, and its words start a column after the chips and stop short of the right-hand ones.
+- Test, red first: `the_status_row_leaves_the_workspace_chips_their_room`. Tour: 09-commands-state and its cells tier, air clean (2 known).
+- Next on 0.40: the UI font on the state route's tab and status rows, status details on the right, and the editor's right padding at claude-state's side divider once it lands.
+

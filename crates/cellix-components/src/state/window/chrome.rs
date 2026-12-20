@@ -20,6 +20,9 @@ pub struct Chrome {
     strip: tabs::Strip,
     /// Where the wheel left the strip, as `tabs::strip` takes it.
     turned: Option<(usize, usize)>,
+    /// The columns the terminal's workspace chips take at the status row's left and right,
+    /// which its words keep clear of, as the frame route's do (`StatusRoom`).
+    pub room: (u16, u16),
 }
 
 impl Chrome {
@@ -131,12 +134,18 @@ impl Chrome {
         self.strip = strip;
     }
 
-    /// Draws the status row in `area`: `text` from its left.
+    /// Draws the status row in `area`: `text` from its left, clear of the workspace chips'
+    /// room at either end, with a column between them and the words.
     pub fn draw_status(&self, look: Look, text: &str, area: Rect, grid: &mut Grid) {
         let (w, status) = (area.x + area.w, look.theme.status);
         for x in area.x..w {
             grid.put_str(x, area.y, " ", status, w);
         }
-        grid.put_str(area.x, area.y, text, status, w);
+        let (left, right) = self.room;
+        let from = if left > 0 { area.x + left + 1 } else { area.x };
+        let to = w.saturating_sub(right);
+        if from < to {
+            grid.put_str(from, area.y, text, status, to);
+        }
     }
 }

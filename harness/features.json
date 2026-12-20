@@ -15180,5 +15180,12 @@
     "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
     "test": "a_wide_machine_name_in_the_note_is_never_cut",
     "passes": true
+  },
+  {
+    "id": "state-status-room",
+    "milestone": 17,
+    "title": "On the state route the status row's words keep clear of the terminal's workspace chips, as the frame route's do",
+    "test": "the_status_row_leaves_the_workspace_chips_their_room",
+    "passes": true
   }
 ]
