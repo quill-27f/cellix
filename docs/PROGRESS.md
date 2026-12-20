@@ -5699,3 +5699,20 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Found with a raw CDP probe (`harness/live/cdp_probe.py`, `PROBE=1`): in the terminal browser's Electron the end of a DevTools session leaves the page's colour scheme light whatever was set, even after an empty reset. Size, touch, dpr, CPU and network hold between actions; the scheme and the other media settings hold only inside an action, so a picture or a sweep shows them right and a read after does not. The marker on this route now says "dark in actions" (`Emulated::summary_for(false)`), and the prover proves the scheme there by an action's own picture (`scheme_holds=False`).
 - Not supported on the terminal browser: background tabs. Its Electron answers `Target.createTarget` with "Not supported", so a sweep there opens a visible tab; to be named in the release notes.
 - The one-off over SSH (phone step: after `emulate size 390 844 --dpr 3 --mobile --touch` and a navigate the page read dpr 1, touch false, width 390 still held from the earlier plain size; the same run passed in process mode, and the SSH case passed alone on rerun): not reproduced. A cause that fits it: `Browser::tabs()` told the kept store which tabs are open from the tabs that have a target, so a list with a tab the browser had not yet given a target (one loading) made `forget_closed` drop the tab's emulation; the next session then applied nothing, and Electron's sticky size from before showed through. `forget_closed` now ignores a list that is not whole, with a red-first test. Unproven as the cause of that one run; if it recurs, look at the tab list at that moment.
+
+## 2026-12-20 · The gone-server retry test waits for the server to be gone (Desktop flake)
+
+`terminal::reconnect::retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit`
+failed once under load in claude-dstate's verify: `Blocked(Startup)` where `Mismatch` was
+expected. It passed 6 of 6 alone. The test stopped the server, then retried as soon as the old
+bridge ended. The bridge ends when the server says goodbye, but the server's route lets the
+socket go up to 250 ms later (`route::serve` checks every quarter second). A retry in that
+window reached a server on its way out, not a gone one. The outage the test means outlasts
+the server, so it now waits for the server's socket to go. It first asserts the socket was
+there, so the wait can't pass on a wrong path. The state assert now prints the connection's
+diagnostics.
+
+Unverified: I couldn't reproduce the failure or tie the bridge's `startup` word to one error
+in that window. A real Retry pressed within that quarter second might still read
+"Couldn't open the workspace" instead of "stopped while disconnected". If it happens again,
+the diagnostics will say what the bridge reported. Passed 3 of 3 alone after the change.
