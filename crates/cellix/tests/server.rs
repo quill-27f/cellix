@@ -652,8 +652,22 @@ fn the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds() {
             .spawn()
             .unwrap();
         let spawned = start.elapsed();
+        // The socket's file is there from bind, a moment before the server listens on it: a
+        // connect in that moment is refused, so it's tried again until the wait runs out.
         let open = || {
-            let stream = UnixStream::connect(place.socket()).unwrap();
+            let deadline = Instant::now() + WAIT;
+            let stream = loop {
+                match UnixStream::connect(place.socket()) {
+                    Ok(stream) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::ConnectionRefused
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("connect: {error}"),
+                }
+            };
             stream.set_read_timeout(Some(WAIT)).unwrap();
             stream
         };

@@ -930,6 +930,10 @@ bitflags! {
         ///
         /// **Note:** this is set for the initial press of Num Lock itself.
         const NUM_LOCK = 0b0000_0100;
+        /// The key was reported by a `CSI … u` sequence (the Kitty keyboard protocol or fixterms'
+        /// CSI u), which names the key itself: a control byte that stands for two keys (Ctrl+3
+        /// and Esc) is not one of those.
+        const CSI_U = 0b0000_1000;
         const NONE = 0b0000_0000;
     }
 }

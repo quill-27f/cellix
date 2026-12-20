@@ -7039,6 +7039,13 @@ The launcher groups session recovery, three primary ways to connect and saved
 bookmarks. The workspace sidebar groups projects by machine. Cmd+1 through Cmd+9
 (Ctrl+Shift on Windows and Linux) select open workspaces in that same order, top to
 bottom, skipping folders that are only saved or running elsewhere.
+Ctrl+1 through Ctrl+8 show the focused pane's tab with that number, and Ctrl+9 its last
+tab, as VS Code does on a Mac (the file's tabs, or the side pane's while it has the keys;
+a number past the last tab does nothing, and a shell or agent in front never gets the digit).
+In a terminal only a Ctrl+digit the terminal reports as itself counts (the Kitty keyboard
+protocol or CSI u, `Key::Number`, wire 1.28): legacy terminals send control bytes for some of
+them (Ctrl+3 is Esc, Ctrl+4 and Ctrl+7 are Ctrl+\\ and Ctrl+/), which keep their meaning. Each
+tab's hover names its key, and the palette lists View: Open Tab 1 to 8 and Open Last Tab.
 Desktop checks the matching remote CLI and lists running workspaces in the
 background when a machine is added or selected. Discovery never takes focus.
 It names the machine's home folder too, and a Cellix running there is listed
