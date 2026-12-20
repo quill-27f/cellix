@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 mod devtools;
 use devtools::Page;
+#[cfg(test)]
+pub(crate) use devtools::pretend_emulating;
+pub(crate) use devtools::{clear_emulation, emulation_summary};
 
 #[derive(Deserialize)]
 struct Browser {
@@ -61,7 +64,7 @@ impl Browser {
         let mut data = self.control(json!({"cmd":"targets"}))?;
         let tabs: Vec<Tab> = serde_json::from_value(data["tabs"].take())
             .map_err(|_| "Could not read the browser tab list")?;
-        let open: Vec<&str> = tabs.iter().filter_map(|t| t.target.as_deref()).collect();
+        let open: Vec<Option<&str>> = tabs.iter().map(|t| t.target.as_deref()).collect();
         if let Some(port) = self.port {
             devtools::forget_closed(port, &open);
         }
@@ -271,6 +274,11 @@ impl Work {
                 verb => page.act(verb, &current),
             }
         })();
+        // The page has gone, and its emulation is kept: tell the window what the tab is now.
+        let _ = self.events.send(super::Notice::Emulating(
+            browser.port,
+            emulation_summary(browser.port),
+        ));
         // Equivalent to terminal-browser action done. Leave any following
         // human interaction to the person, even after a failed command.
         let _ = browser.control(json!({"cmd":"agent-release"}));

@@ -722,16 +722,19 @@ fn a_links_copy_reaches_the_terminals_clipboard() {
     // stopped with Cellix; at its prompt, Cellix quits at once. Either way it ends, and well.
     screen.send(b"\x11"); // Ctrl+Q
     let deadline = Instant::now() + WAIT;
-    let mut stopped = false;
+    // Pressed again until it quits: a press in the dialog's first 300 ms only dims the button.
+    let mut pressed: Option<Instant> = None;
     while screen.child.try_wait().unwrap().is_none() {
         if Instant::now() > deadline {
             let story = screen.story();
             panic!("still running:\n{}\n{story}", screen.contents());
         }
-        if !stopped && let Some((column, row)) = cell_of(&screen, "Stop and Quit") {
+        if pressed.is_none_or(|at| at.elapsed() > READ)
+            && let Some((column, row)) = cell_of(&screen, "Stop and Quit")
+        {
             let column = column + 1;
             screen.send(format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m").as_bytes());
-            stopped = true;
+            pressed = Some(Instant::now());
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -1243,6 +1246,59 @@ fn test_home(command: &mut CommandBuilder, dir: &Path) {
         }
     }
     command.env("HOME", home);
+}
+
+/// How long a test reads a dialog before an answer that loses work, as a person does:
+/// Cellix takes none in the first 300 ms its buttons stand (`DIALOG_ARM`).
+const READ: Duration = Duration::from_millis(400);
+
+/// The binary waits 300 ms before an answer that loses work: n at once, the moment Save
+/// changes? shows, dims Don't Save and leaves the question up; n after the wait closes the
+/// tab without saving. The unit tests run at no wait unless they ask for it, so this is the
+/// binary's own (claude-2's rule for Codex's recheck of ad643bff).
+#[test]
+#[cfg(unix)]
+fn an_answer_that_loses_work_waits_300_ms_in_the_binary() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt"]);
+    screen.wait_for("hello from a file");
+    screen.send(b"x");
+    screen.wait_for("xhello from a file");
+    let colour = |screen: &Screen| {
+        let (column, row) = cell_of(screen, "Don't Save")?;
+        let parser = screen.parser.lock().unwrap();
+        parser
+            .screen()
+            .cell(row - 1, column - 1 + 3)
+            .map(|c| c.fgcolor())
+    };
+    screen.send(b"\x17"); // Ctrl+W
+    screen.wait_for("Don't Save");
+    let before = colour(&screen);
+    screen.send(b"n");
+    let deadline = Instant::now() + Duration::from_millis(280);
+    let mut dimmed = false;
+    while Instant::now() < deadline {
+        if colour(&screen).is_some_and(|c| Some(c) != before) {
+            dimmed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dimmed, "Don't Save never dimmed:\n{}", screen.contents());
+    assert!(
+        screen.contents().contains("Don't Save"),
+        "n at once answered"
+    );
+    std::thread::sleep(READ);
+    screen.send(b"n");
+    screen.wait_gone("Don't Save");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
+        "hello from a file\n"
+    );
+    screen.send(b"\x11");
+    screen.wait_exit();
 }
 
 fn project() -> tempfile::TempDir {
@@ -3427,6 +3483,7 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
     press(&mut screen, "hello from a file");
     screen.send(b"\x11");
     screen.wait_for("Stop and Quit");
+    std::thread::sleep(READ);
     press(&mut screen, "Stop and Quit");
     screen.wait_exit();
 }
@@ -3570,6 +3627,7 @@ fn stopped_pair(split: bool) {
     ] {
         assert!(said.contains(words), "{words:?} in {said:?}");
     }
+    std::thread::sleep(READ);
     press(&mut screen, "[Stop and Quit]");
     screen.wait_exit();
     // Both are kept aside, marked as stopped by quitting.
@@ -3616,6 +3674,7 @@ fn stopped_pair(split: bool) {
     }
     again.send(b"\x11");
     again.wait_for("Stop and Quit");
+    std::thread::sleep(READ);
     press(&mut again, "Stop and Quit");
     again.wait_exit();
 }

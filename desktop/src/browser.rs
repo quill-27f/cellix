@@ -152,6 +152,8 @@ pub struct Page {
     sample: bool,
     #[cfg(feature = "visual")]
     error_sample: bool,
+    #[cfg(feature = "visual")]
+    emulating_sample: bool,
     preview: Option<egui::TextureHandle>,
     composing: bool,
     more: bool,
@@ -296,6 +298,7 @@ impl Browser {
             self.extensions.sample(scene.contains("review"));
         }
         self.error_sample = scene == "browser-error";
+        self.emulating_sample = scene.starts_with("browser-emulating");
         if self.error_sample {
             self.address = "http://127.0.0.1:1/".into();
             self.driver = None;
@@ -314,6 +317,14 @@ impl Browser {
             _ => inspect::Tab::Console,
         };
         self.requested = None;
+    }
+
+    /// Clear was pressed. Resetting the page takes over its DevTools connection, which ends an
+    /// action in progress, so the person and the agent are both told.
+    fn cleared(&mut self, acting: bool) {
+        if acting {
+            self.note = "Cleared; the agent's action was stopped".into();
+        }
     }
 
     pub fn request(&mut self, url: String, driver: Option<String>) {
@@ -482,6 +493,9 @@ impl Browser {
                 web.act("go", &self.address);
             } else {
                 web.load_sample();
+            }
+            if self.emulating_sample {
+                web.emulate_sample();
             }
             if self.tools {
                 web.act("tools", "1");
@@ -689,6 +703,22 @@ impl Browser {
             bar.set_height(28.);
             if self.driving(&ui, bar, out) {
                 web.act("stop", "");
+            }
+            page.min.y = bar.bottom();
+        }
+        let emulating = web.emulation();
+        let clearing = web.clearing();
+        if clearing {
+            web.retry_clear();
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+        if !emulating.is_empty() || clearing {
+            let mut bar = row(pane, page.top());
+            bar.set_height(28.);
+            if controls::emulation_bar(&ui, bar, &emulating, web.emulating_phone(), clearing) {
+                let acting = web.acting();
+                web.clear_emulation();
+                self.cleared(acting);
             }
             page.min.y = bar.bottom();
         }

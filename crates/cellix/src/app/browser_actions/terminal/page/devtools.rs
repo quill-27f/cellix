@@ -14,6 +14,8 @@ pub(super) struct Page {
     link: WebSocket<TcpStream>,
     target: String,
     key: String,
+    port: u16,
+    epoch: u64,
     request: u32,
     cancelled: Arc<AtomicBool>,
     console: cdp::Console,
@@ -30,23 +32,90 @@ fn kept() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, cd
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Closing a tab drops its emulation.
-pub(super) fn forget_closed(port: u16, open: &[&str]) {
+/// How many times each browser's emulation has been cleared. A page keeps its emulation only if
+/// no Clear came in while its action ran.
+fn epochs() -> std::sync::MutexGuard<'static, std::collections::HashMap<u16, u64>> {
+    static EPOCHS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u16, u64>>> =
+        std::sync::OnceLock::new();
+    EPOCHS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn epoch_of(port: u16) -> u64 {
+    epochs().get(&port).copied().unwrap_or(0)
+}
+
+/// What a page's action leaves behind when it ends, unless a Clear came in during it.
+fn store(key: &str, port: u16, epoch: u64, emulated: &cdp::Emulated) {
+    let mut kept = kept();
+    if epoch_of(port) != epoch {
+        return;
+    }
+    if emulated.is_default() {
+        kept.remove(key);
+    } else {
+        kept.insert(key.to_owned(), emulated.clone());
+    }
+}
+
+/// The keys of one browser's tabs: `port/target`.
+fn of(port: Option<u16>) -> String {
+    format!("{}/", port.unwrap_or(0))
+}
+
+/// What one browser's tabs are being made to look like, for the status bar.
+pub(crate) fn emulation_summary(port: Option<u16>) -> String {
+    let mine = of(port);
+    let mut parts: Vec<String> = kept()
+        .iter()
+        .filter(|(key, _)| key.starts_with(&mine))
+        // Electron leaves the page as it was when a DevTools session ends: its media settings hold
+        // only while an action runs, and the bar does not claim more.
+        .map(|(_, e)| e.summary_for(false))
+        .filter(|s| !s.is_empty())
+        .collect();
+    parts.sort();
+    parts.dedup();
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+pub(crate) fn pretend_emulating(port: u16) {
+    let now = cdp::Emulated {
+        viewport: Some((390, 844, 300, true, true)),
+        scheme: Some(true),
+        ..Default::default()
+    };
+    kept().insert(format!("{port}/test"), now);
+}
+
+/// The person cleared one browser, or it exited: its tabs' next action starts without it, and
+/// no other browser's tabs are touched.
+pub(crate) fn clear_emulation(port: Option<u16>) {
+    *epochs().entry(port.unwrap_or(0)).or_default() += 1;
+    let mine = of(port);
+    kept().retain(|key, _| !key.starts_with(&mine));
+}
+
+/// Closing a tab drops its emulation. A list with a tab the browser has not given a target to
+/// yet (one loading, say) is not the whole list: nothing is dropped by it, or a page being
+/// loaded would lose what it was told to be.
+pub(super) fn forget_closed(port: u16, open: &[Option<&str>]) {
+    if open.iter().any(Option::is_none) {
+        return;
+    }
     let mine = format!("{port}/");
     kept().retain(|key, _| {
         key.strip_prefix(&mine)
-            .is_none_or(|target| open.contains(&target))
+            .is_none_or(|target| open.contains(&Some(target)))
     });
 }
 
 impl Drop for Page {
     fn drop(&mut self) {
-        let mut kept = kept();
-        if self.emulated.is_default() {
-            kept.remove(&self.key);
-        } else {
-            kept.insert(self.key.clone(), self.emulated.clone());
-        }
+        store(&self.key, self.port, self.epoch, &self.emulated);
     }
 }
 
@@ -71,6 +140,8 @@ impl Page {
             link,
             target: target.into(),
             key: format!("{port}/{target}"),
+            port,
+            epoch: epoch_of(port),
             request: 0,
             cancelled,
             console: Default::default(),
@@ -196,4 +267,46 @@ impl cellix_components::cdp::Transport for Page {
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clear_during_an_action_is_not_undone_when_the_action_ends() {
+        let emulated = cdp::Emulated {
+            scheme: Some(true),
+            ..Default::default()
+        };
+        // The action began; the person pressed Clear; the action ends holding its older state.
+        let began = epoch_of(31);
+        pretend_emulating(31);
+        clear_emulation(Some(31));
+        store("31/ab", 31, began, &emulated);
+        assert_eq!(emulation_summary(Some(31)), "");
+        // An action that began after the Clear keeps what it set.
+        store("31/ab", 31, epoch_of(31), &emulated);
+        assert_eq!(emulation_summary(Some(31)), "dark in actions");
+        clear_emulation(Some(31));
+    }
+}
+
+#[test]
+fn a_tab_list_with_a_tab_still_loading_does_not_make_the_others_forget_theirs() {
+    let phone = cdp::Emulated {
+        viewport: Some((390, 844, 300, true, true)),
+        ..Default::default()
+    };
+    store("77/aa", 77, epoch_of(77), &phone);
+    store("77/bb", 77, epoch_of(77), &phone);
+    forget_closed(77, &[Some("aa"), None]);
+    assert!(
+        kept().contains_key("77/aa") && kept().contains_key("77/bb"),
+        "the list was not whole: the tab being loaded may be bb"
+    );
+    forget_closed(77, &[Some("aa")]);
+    assert!(kept().contains_key("77/aa"), "a tab still open keeps it");
+    assert!(!kept().contains_key("77/bb"), "a tab that is gone does not");
+    clear_emulation(Some(77));
 }
