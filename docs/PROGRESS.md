@@ -5908,3 +5908,11 @@ Done:
   - The old queue tests failed (2 of 2 tried, "never started").
   - An old reap test failed after 120 s.
   - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
+
+## 2026-12-20 · A Cellix that runs on after a stop says where it is (claude-2: pty flake in claude-dstate's verify)
+
+`a_stop_as_the_terminal_closes_still_ends_cellix` failed once under load in claude-dstate's verify, with "attempt 2: still running". The test gives Cellix 6 s to end after a stop and the terminal closing.
+- **Measured here:** it ends about 0.2 s after the stop alone, and 0.24 s at background priority (`taskpolicy -b`). Cellix's own watch thread ends it 2 s after any stop, and no lock was found that the watch could wait on.
+- **So it was stuck, not slow.** Raising the clock would only hide that, and it would weaken a test of Cellix's promise to end.
+- **What changed:** the test keeps its 6 s. Before it kills a Cellix that ran on, it prints what each thread was doing: `sample` on macOS, each thread's state and wait channel on Linux. The next failure will name the block.
+- **Unverified:** the cause itself. It hasn't recurred here.
