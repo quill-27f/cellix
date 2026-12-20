@@ -5738,3 +5738,13 @@ Done:
 - On the real volume, read-only: the prune's look takes half a second (21 GB).
 
 Unverified: a real check run that prunes and trims. Today's volume is under both limits.
+
+## 2026-12-20 · The guard makes its job's process group itself, so bash has nothing to warn about
+
+Done:
+- The guard started its job under `set -m`, so bash made the job's process group. Now and then bash printed "child setpgid … Operation not permitted" into a job's log. claude-2 saw it in logs.
+- The job's leader (the `hold_group` perl) now makes its own group with `POSIX::setpgid(0, 0)`, and `set -m` and `set +m` are gone.
+  - Before naming the group, or ever signalling it, the guard waits until the group exists.
+  - The leader resets INT, QUIT, TERM and HUP to their defaults before it runs the job. Without job control, bash would leave INT and QUIT ignored in a job it starts in the background; with job control it doesn't.
+- No red test: 60 runs of both guards (plain, `--gpu`, SLOTS=3) never printed the warning. bash prints it only when it starts something under `set -m`, and the job's start was the guard's only such start, so with no `set -m` there is nothing left for it to warn about.
+- Checks: the reap and queue suites pass. By hand, the job is in its leader's group, with INT and QUIT at their defaults.
