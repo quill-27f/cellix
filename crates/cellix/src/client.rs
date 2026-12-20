@@ -3072,6 +3072,7 @@ mod tests {
                 version: wire::state::VERSION,
                 epoch: 1,
                 kinds: vec!["Shell".into()],
+                minor: 0,
             }))
             .unwrap();
         server.send(&snapshot(1, unknown())).unwrap();

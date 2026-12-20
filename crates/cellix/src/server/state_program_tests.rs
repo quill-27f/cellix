@@ -549,3 +549,65 @@ fn ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane() {
         "nothing typed into the file"
     );
 }
+
+/// A Ctrl+press on a path in a program's output (1.33) opens the file the server finds from
+/// the program's folder, and the window that pressed puts it in front with its caret on the
+/// line named. A name that is no file here is refused and said. A window from before 1.33
+/// never sends it; one that did is refused.
+#[test]
+fn open_from_a_program_puts_the_file_it_names_in_front_at_its_line() {
+    use cellix_components::state::window::Said;
+    use cellix_wire::state::Action;
+
+    let (dir, mut core, id) = with_program();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/c.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    let open = |client: &mut StateClient, name: &str, line| {
+        let action = Action::OpenFrom {
+            name: name.into(),
+            line,
+        };
+        let out = (client.state.window).program_out(id, vec![Said::Act(action)]);
+        client.out(out);
+    };
+
+    open(&mut client, "src/c.txt", Some(2));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].label_of_active().as_deref() == Some("c.txt")
+    });
+    assert_eq!(client.state.window.panes[0].view().caret, (1, 0));
+    assert!(
+        client.state.window.said.is_none(),
+        "{:?}",
+        client.state.window.said
+    );
+
+    open(&mut client, "src/nope.rs", Some(4));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.said.is_some()
+    });
+    assert_eq!(
+        client.state.window.said.as_deref(),
+        Some("No file called src/nope.rs here")
+    );
+    assert_eq!(client.label_of_active().as_deref(), Some("c.txt"));
+
+    let mut old = StateClient::attach_at(&mut core, (100, 30), state::OPEN_FROM_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    assert_eq!(
+        old.state.replica.minor,
+        cellix_wire::MINOR,
+        "it's told the server's"
+    );
+    open(&mut old, "src/c.txt", Some(3));
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[1].state.window.said.is_some()
+    });
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Not something this server does")
+    );
+}

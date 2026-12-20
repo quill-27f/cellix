@@ -7,6 +7,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+pub use cellix_components::links::web_spans;
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Style};
 use cellix_review::threads::{ADDRESSED, Reply, Verdict, YOU};
 use cellix_review::{About, Thread};
@@ -2727,34 +2728,6 @@ fn tint_selected(
         let at = (x, f32::from(y));
         grid.text_run(at, f32::from(right), &text[a..b], (ink, false), font);
     }
-}
-
-/// Each web address in a run of words, as the bytes it takes: `http://` or `https://` to the
-/// next space, without the stop or bracket a sentence puts after it.
-pub fn web_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut from = 0;
-    while let Some(found) = text[from..].find("http") {
-        let start = from + found;
-        let rest = &text[start..];
-        let starts_word = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|before| !before.is_alphanumeric());
-        if !starts_word || !(rest.starts_with("http://") || rest.starts_with("https://")) {
-            from = start + 4;
-            continue;
-        }
-        let run = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let link =
-            rest[..run].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"', '\'']);
-        // The scheme alone links to nothing.
-        if link.len() > "https://".len() {
-            spans.push((start, start + link.len()));
-        }
-        from = start + run.max(4);
-    }
-    spans
 }
 
 /// Each thing in a run of words that a click opens, as the bytes it takes: a web address,

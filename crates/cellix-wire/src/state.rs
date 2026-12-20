@@ -38,9 +38,17 @@ pub struct Start {
     pub epoch: u64,
     /// The kinds of object the server can send, as `Object`'s arms are named.
     pub kinds: Vec<String>,
+    /// The server's minor version (1.33), so the window sends only what it reads; 0 from a
+    /// server before 1.33.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub minor: u16,
 }
 
 fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_zero16(n: &u16) -> bool {
     *n == 0
 }
 
@@ -394,6 +402,9 @@ pub enum Change {
     },
     /// Compass, whole, as it changed (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// The document this window's `OpenFrom` opened, to put in front with its caret on
+    /// `line`, counting from one, where the output named one (1.33).
+    Opened { id: ObjectId, line: Option<u32> },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -479,6 +490,14 @@ pub enum Action {
     Find(String),
     /// What the person pressed in Compass, on `COMPASS` (1.32).
     Compass(crate::compass::Press),
+    /// A Ctrl or Cmd press on what a program's output names, on the program (1.33): a web
+    /// address, opened as a page, or a file read from the program's folder, then the one it
+    /// started in, then the workspace's, at `line` counting from one. The server says which
+    /// document it opened with `Change::Opened`, to this window alone.
+    OpenFrom {
+        name: String,
+        line: Option<u32>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
