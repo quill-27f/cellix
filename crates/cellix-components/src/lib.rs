@@ -1,4 +1,5 @@
 //! Layout, drawing and interaction shared by Cellix windows.
+pub mod agents;
 pub mod cdp;
 pub mod commands;
 pub mod compass;
@@ -15,6 +16,9 @@ pub mod palette;
 pub mod ports;
 pub mod remote;
 pub mod review;
+pub mod servers;
+pub mod settings;
+pub mod settings_page;
 pub mod sidebar;
 pub mod state;
 pub mod support;

@@ -5566,6 +5566,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   client without them, as Desktop's state route is until rendered Markdown has a light home
   (later 0.40 work), gives `markdown::Plain`, and a card shows its words as written, broken
   where its rows end.
+- Settings is a component (`cellix_components::settings_page`): its sections, the filter,
+  every card, switch and keycap, the layouts' miniatures (`Miniature`, which the app's layouts
+  builds from their cuts), where a press lands and how focus steps. What's on the machine
+  reaches it as values (`Found`: the agents on the PATH and their hooks, the terminal
+  browser, and each language server's state and what Install would do), which the app looks
+  for (`settings_page::look`) and a state window would be sent. The tables it lists came along:
+  the language servers and their ways to install (`servers`; installing stays in the app's
+  `install`), the agents Cellix knows (`agents`), and the person's own agents, the choices a
+  setting can name and which file each setting is saved in (`settings`).
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

@@ -5652,6 +5652,15 @@ Each finding was shown by a test that failed first, then fixed.
 - First run, on int-039 2655add0: 764 passed, 1,271 failed. claude-surfaces 863, claude-panels 274, claude-state 118, 16 not sorted.
 - Test: `the_app_suites_state_mode_draws_and_types_through_a_state_window`. The frame route's Quit and Explorer row aren't on the state route's screen, a typed letter reaches the buffer as the window's action, and back on frames the App draws itself with the edit.
 - Unverified: the CI job hasn't run on GitHub yet (no push). The window's clipboard isn't readable by App tests, so a test of copying fails there whatever the window does.
+## 2026-12-20 · Settings' drawing into cellix-components (#115)
+
+- The app's settings_page.rs moved whole into `cellix_components::settings_page`, with its 18 tests: sections, filter, cards, switches, keycaps, scrolling, focus and where a press lands. The app's `settings_page` re-exports it and keeps `look`, which was `Found::look`: it asks the PATH, the hooks and `install` what's on this machine.
+- What the page lists came along as values: `servers` (the language servers, their ways to install and `Plan`; install's fetching stays in the app as a trait on `Release`), `agents` (the agents Cellix knows and what each is called), and `settings` (the person's own agents, the choices `ask_agent` and `compass_summaries` can name, and `scope_of`). Each is re-exported from where it was. The layouts' `Miniature` is drawn from components; the app's layouts builds one from a layout's cuts.
+- Test: `what_was_found_reaches_the_page_as_values`, a `Found` made by hand whose first server needs a command to copy, shows Copy there and Install beside it. Red with the page ignoring the plan.
+- Tour: 24 Settings scenes before and after (every section, hover, filter, key search and recording, the layouts' miniatures, light theme, Interface size 90, the left side pane, installs, notifications and scoped agents). 6 are byte for byte the same; in the other 18 the pixels differ only in one glyph-sized patch of the status bar's spinner, and in 17-settings-integrations also an agent's age in the sidebar (2 min, then 1 min). The air check finds the same in both (13-settings-hover's code at a line, from before). No ui-expert pass, as nothing drawn changed.
+- Unverified: a state window's Settings, which needs `Found`, the settings' values and the page's state on the wire.
+- Next: tasks and to-dos, once claude-gate's b2 (give, wrap) is in int-040.
+
 ## 2026-12-20 · The Comments pane's drawing into cellix-components (#115)
 
 - The app's threads.rs moved whole into `cellix_components::threads` (5,950 lines and its 15 tests): the list's head, the cards, the comment being written, the bulk rows, where a press lands, and `Laid`. The app's `threads` re-exports it. `Laid::times` and emoji's `rank` became plain pub, as they're read from the app's tests and picker now.

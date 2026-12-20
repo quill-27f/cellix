@@ -11,6 +11,8 @@ use cellix_review::Worktree;
 use crate::integrations;
 use crate::theme::Theme;
 
+pub use cellix_components::agents::{ACP, AGENTS, SHELL, display_name, likes};
+
 const SECTION_SIZE: u8 = 80;
 const DETAIL_SIZE: u8 = 85;
 /// Room between a section's heading and how many are in it, in cells.
@@ -58,26 +60,6 @@ const DOCKED_STEPS: [&str; 2] = [
     "An agent you start runs here, under the file.",
     "Select text in the file to comment or ask it.",
 ];
-/// Agents that can be started from here, as what the panel calls them and their programs.
-pub const AGENTS: [(&str, &str); 7] = [
-    ("Claude Code", "claude"),
-    ("Codex", "codex"),
-    ("Gemini CLI", "gemini"),
-    ("OpenCode", "opencode"),
-    ("Copilot CLI", "copilot"),
-    ("Cursor CLI", "cursor-agent"),
-    ("Kiro CLI", "kiro-cli"),
-];
-/// What the person's own agent works like when it speaks the Agent Client Protocol, and the
-/// word kept for that in its `like`: Cellix talks to it over the protocol in a tab of its
-/// own (`acp.rs`) rather than running it in a terminal.
-pub const ACP: (&str, &str) = ("ACP agent", "acp");
-
-/// What an agent the person added can work like, in the order the Add Agent dialog lists
-/// them: Cellix's own agents, then any that speaks the Agent Client Protocol.
-pub fn likes() -> impl Iterator<Item = (&'static str, &'static str)> {
-    AGENTS.iter().copied().chain([ACP])
-}
 
 /// Whether an agent offered speaks the Agent Client Protocol.
 pub fn speaks_acp(offered: &Offered) -> bool {
@@ -114,9 +96,6 @@ pub fn launch_args(program: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
-
-/// What the panel calls a plain shell, and what stands for it in `Hit::Start`.
-pub const SHELL: (&str, &str) = ("Terminal", "shell");
 
 /// The program a Terminal tab runs: the user's shell, or on Windows PowerShell, which every
 /// Windows has. There `SHELL` is unset, or a Unix path Git Bash left behind.
@@ -155,15 +134,6 @@ pub fn opener() -> Vec<String> {
 pub fn mark_of(kind: &str) -> (Icon, &'static str) {
     let icon = crate::dock::program_icon(display_name(kind), false, false);
     (icon, crate::toolbar::fallback(icon))
-}
-
-/// What the panel calls a program.
-pub fn display_name(program: &str) -> &'static str {
-    if program == ACP.1 {
-        return ACP.0;
-    }
-    let named = AGENTS.iter().find(|(_, p)| *p == program);
-    named.map_or(SHELL.0, |(name, _)| name)
 }
 
 /// The program of an agent the panel calls `name`.
