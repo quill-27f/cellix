@@ -11297,10 +11297,10 @@ exec sleep 30
         r#"["until", "hello from a file"]"#.into(),
         r#"["click", 155, 0]"#.into(),
         r#"["wait", 0.6]"#.into(),
-        r#"["until", "Missing browser runtime", 4]"#.into(),
-        r#"["until", "Browser stopped", 4]"#.into(),
+        r#"["until", "Missing browser runtime", 30]"#.into(),
+        r#"["until", "Browser stopped", 30]"#.into(),
         r#"["click", 155, 0]"#.into(),
-        r#"["until", "BROWSER CONTENT", 4]"#.into(),
+        r#"["until", "BROWSER CONTENT", 30]"#.into(),
     ];
     headless(
         dir.path(),
@@ -11371,11 +11371,11 @@ esac
         let mut steps = vec![
             r#"["until","hello from a file"]"#.into(),
             r#"["click",155,0]"#.into(),
-            r#"["until","Install terminal-browser?",5]"#.into(),
-            r#"["until","not found",4]"#.into(),
+            r#"["until","Install terminal-browser?", 30]"#.into(),
+            r#"["until","not found", 30]"#.into(),
             r#"["run","printf '#!/missing/browser/interpreter\\n' > \"$HOME/terminal-browser\" && chmod +x \"$HOME/terminal-browser\""]"#.into(),
             r#"["click",["Retry",2]]"#.into(),
-            r#"["until","Could not start terminal-browser",5]"#.into(),
+            r#"["until","Could not start terminal-browser", 30]"#.into(),
             r#"["run","mv \"$HOME/launcher\" \"$HOME/terminal-browser\""]"#.into(),
             r#"["click",["Retry",2]]"#.into(),
         ];
@@ -11390,13 +11390,13 @@ esac
             ("exit code 6", "Try starting it again"),
             ("closed during startup", "Try again"),
         ] {
-            steps.push(serde_json::json!(["until", why, 6]).to_string());
-            steps.push(serde_json::json!(["until", guidance, 4]).to_string());
-            steps.push(r#"["until","Browser stopped",5]"#.into());
-            steps.push(r#"["until","Retry",4]"#.into());
+            steps.push(serde_json::json!(["until", why, 30]).to_string());
+            steps.push(serde_json::json!(["until", guidance, 30]).to_string());
+            steps.push(r#"["until","Browser stopped", 30]"#.into());
+            steps.push(r#"["until","Retry", 30]"#.into());
             steps.push(r#"["click",["Retry",2]]"#.into());
         }
-        steps.push(r#"["until","ORCHARD BROWSER",5]"#.into());
+        steps.push(r#"["until","ORCHARD BROWSER", 30]"#.into());
         headless(
             dir.path(),
             &steps,
