@@ -142,6 +142,45 @@ exec /bin/sh -c "$remote""#,
             .as_mut()
             .unwrap()
             .send(&ClientMsg::Command(WireCommand::Detach));
+        t.disconnect();
+        drop(t);
+        // Cellix ends nothing by itself, so the test ends what it started before its home goes:
+        // the folder's server, and the leads in it. Removed while that server still wrote to
+        // its cache, the home stayed with `done` gone, and a lead waited for it for good, its
+        // server with it (seen under a full run's load: only `cache` was left).
+        let stopped = std::process::Command::new(home.join("cellix"))
+            .args(["server", "stop", "--yes"])
+            .arg(home.join("project"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        // Stopped, or none ran by then: nothing serves the folder either way.
+        assert!(matches!(stopped.status.code(), Some(0 | 3)), "{stopped:?}");
+        let end = Instant::now() + Duration::from_secs(30);
+        while let Some(left) = running_from(&home) {
+            assert!(
+                Instant::now() < end,
+                "still running from the test's home:\n{left}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
         TEST_SSH_PATH.with(|p| *p.borrow_mut() = None);
+        drop(dir);
+        assert!(!home.exists(), "the test's home outlived it");
     }
+}
+
+/// What still runs from `home`, as `ps` lists it, or None.
+fn running_from(home: &std::path::Path) -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .ok()?;
+    let home = home.display().to_string();
+    let left: Vec<&str> = std::str::from_utf8(&out.stdout)
+        .ok()?
+        .lines()
+        .filter(|line| line.contains(&home))
+        .collect();
+    (!left.is_empty()).then(|| left.join("\n"))
 }

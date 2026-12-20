@@ -5591,3 +5591,16 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Tests, red first: placement on blank cells, with a bar that has nothing at its right end (was placed before the left words), and with painted items over their cells (stood 25 columns too far left); Desktop end to end, here and over SSH: the offer drawn, a press restarts the server, the new one is Desktop's version and nothing more is offered. Live: `harness/live/old-server.sh` starts Linux in Docker with the 0.38.0 release's server on `~/work` (its own window left open, since a 0.38.0 server ends with its last window) and this build as `cellix`; `live_over_ssh_an_old_release_is_offered_desktops_cellix_and_keeps_an_edit` (ignored, needs that fixture) opened notes.txt, typed an unsaved edit, saw the offer naming the machine, pressed it, followed the new 0.38.3 server with the edit still shown, the file on disk unchanged, and no offer after. Passed twice.
 - Scenes `offer-dark` and `offer-hover-light` (the scene's server says 0.1.0); ui-expert: baseline, size, wording and contrast fine; the gap to the items was about twice theirs, now about 31 px against their 22–24, with the hover chip 18 px clear of the next item; the chip's padding is #116's own (0.4 column out, 0.7 after), kept so the two offers match. Air: no new findings.
 - Unverified: claude-life's final restart branch (Staying, wire 1.26) isn't merged yet, so the Staying question on a press is untested here; the press goes through `restart_workspace_server`, which that branch changes. Windows and Linux Desktop by hand.
+
+## 2026-12-20 · The lead test ends what it started before its home goes
+
+Done:
+- `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` (claude-desk's) left its server, a session host and a lead stand-in running in two full Desktop runs in a row (guard exit 70). Each time, only `cache/` was left of its temporary home.
+- What happened:
+  - Cellix ends nothing by itself, so after the test wrote `done` and detached, the folder's server ran on until its leads ended.
+  - The test then dropped its home at once. Removal took `done` with everything else, but couldn't remove `cache`, which the server was still writing to.
+  - The lead stand-in found `$HOME` still there and no `done`, and waited for good, with its server.
+- The fix: the test now ends its connection, stops the folder's server with `cellix server stop --yes` (which ends the leads in it), and waits until nothing runs from its home. Only then is the home dropped, and the test checks the home is really gone.
+- Red first: the old ending with these end checks failed 3/3 run alone, either with the home still there or with the server, its host and the lead still running 5 s later. The new ending passes 4/4.
+
+Next: claude-desk is told what changed in its test.
