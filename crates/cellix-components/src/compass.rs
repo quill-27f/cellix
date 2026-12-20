@@ -2,6 +2,10 @@
 //! [`Source`]: a window that reads projects itself answers from its own reader, and a state
 //! window from a [`Replica`] of what its server read, so both draw the same cells.
 
+#[cfg(test)]
+mod tests;
+pub mod view;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

@@ -5440,6 +5440,12 @@ answers from its own `Compass`; a state window answers from a `Replica` of what 
 Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
 server, where the folders are. Both draw the same cells.
 
+The views themselves live in `cellix_components::compass::view` (with `give`, the split button,
+and `wrap`, how a paragraph breaks into rows), so they draw with nothing of the machine they're
+on: what they say about a project (`since`, `needs_said`, a brief's `revision`) is worked out in
+`cellix-wire::compass` from what was sent. `cellix::compass_view`, `give` and
+`threads::{wrap, wrap_in}` re-export them.
+
 From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
 whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
 comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
@@ -5462,7 +5468,7 @@ surfaces of their own, aren't sent yet.
 |---|---|
 | `cellix-core` | Buffers, undo, workspace, commands |
 | `cellix-input` | Simple, Vim and Neovim modes |
-| `cellix-components` | Shared client components: console controls, and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
+| `cellix-components` | Shared client components: console controls, Compass's views (`compass::view`), and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
 | `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; since 1.13 the state route's messages (`state`); see `docs/plans/server-client.md` §4 and `docs/plans/client-drawing.md` §3 |

@@ -4,7 +4,7 @@
 //! and the ledger of ideas tried. All of it is worked out in `compass::scoreboard` from the
 //! project's files; this only lays it out.
 use super::*;
-use cellix_review::compass::scoreboard::{Bar, Outcome, ScoreRow, number};
+use cellix_wire::compass::scoreboard::{Bar, Outcome, ScoreRow, number};
 
 /// A value column on the scoreboard, in cells.
 const COLUMN: u16 = 17;
@@ -186,7 +186,7 @@ pub(super) fn scoreboard(
     let has_published = research
         .reference
         .iter()
-        .any(|r| r.kind == cellix_review::compass::scoreboard::ReferenceKind::Published);
+        .any(|r| r.kind == cellix_wire::compass::scoreboard::ReferenceKind::Published);
     match board.checked {
         Some(at) if now.saturating_sub(at) > STALE_DAYS * DAY => {
             r += warn(
@@ -425,7 +425,7 @@ pub(super) fn suggestions(
                 if !s.beats.is_empty() {
                     said.push_str(&format!(
                         ", past {}",
-                        cellix_review::compass::scoreboard::join_names(&s.beats)
+                        cellix_wire::compass::scoreboard::join_names(&s.beats)
                     ));
                 }
                 match s.gain {

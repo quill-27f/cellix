@@ -916,8 +916,221 @@ pub struct LocalBrief {
     pub current_synthesis: bool,
 }
 
+// ---------------------------------------------------------------------------------------
+// Words, as every client says them
+
+/// A day, in milliseconds.
+pub const DAY: u64 = 86_400_000;
+
+/// Markdown made plain: no emphasis, code marks or link targets, one space between words.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '*' | '`' => {}
+            ']' if chars.peek() == Some(&'(') => {
+                for skipped in chars.by_ref() {
+                    if skipped == ')' {
+                        break;
+                    }
+                }
+            }
+            '[' => {}
+            _ => out.push(ch),
+        }
+    }
+    clip(&out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The first sentence of some words, plain, capitalised and ended with a full stop.
+pub fn sentence(text: &str) -> String {
+    let text = plain(text);
+    let mut end = text.len();
+    let bytes = text.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(byte, b'.' | b'!' | b'?') && bytes.get(at + 1).is_none_or(|b| *b == b' ') {
+            end = at + 1;
+            break;
+        }
+    }
+    let mut first = text[..end].trim().to_string();
+    if first.is_empty() {
+        return first;
+    }
+    if let Some(ch) = first.chars().next()
+        && ch.is_lowercase()
+    {
+        first = ch.to_uppercase().collect::<String>() + &first[ch.len_utf8()..];
+    }
+    if !first.ends_with(['.', '!', '?']) {
+        first.push('.');
+    }
+    first
+}
+
+/// The same words, starting in lower case unless they start with a name or an acronym.
+pub fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(first), Some(second)) if first.is_uppercase() && !second.is_uppercase() => {
+            first.to_lowercase().collect::<String>() + &text[first.len_utf8()..]
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// What needs the person in `project`, in a sentence, counted as every count of it is
+/// (`Project::needs_shown`). With `across`, how many need the person in every tracked project,
+/// a count the bar and the sidebar say: where it's more, the sentence says which is which, as
+/// "2 things here need you" read as a different count beside a bar's "3 need you" (the release
+/// review of 0.36.0).
+pub fn needs_said(project: &Project, across: Option<usize>) -> Option<String> {
+    let needs = project.needs_shown();
+    // Its title as it's written, a sentence of its own: lowered after a colon, it read "the
+    // first: decide: How long…" (the release review of 0.36.0).
+    let title = &needs.first()?.title;
+    let mut chars = title.chars();
+    let first: String = chars.next().map_or(String::new(), |c| {
+        c.to_uppercase().collect::<String>() + chars.as_str()
+    });
+    let n = needs.len();
+    let count = match across.filter(|all| *all > n) {
+        None if n == 1 => "1 thing needs you".to_string(),
+        None => format!("{n} things need you"),
+        Some(all) if n == 1 => format!("1 thing here needs you, of {all} across tracked projects"),
+        Some(all) => format!("{n} things here need you, of {all} across tracked projects"),
+    };
+    Some(if n == 1 {
+        format!("{count}. {first}")
+    } else {
+        format!("{count}. First, {first}")
+    })
+}
+
+/// What changed after `t`, as a few plain sentences: commits, releases, milestones,
+/// decisions and changes of plan, and what needs the person now.
+pub fn since(project: &Project, t: u64) -> Vec<String> {
+    let mut said = Vec::new();
+    let commits = project.commit_times.iter().filter(|at| **at > t).count();
+    match commits {
+        0 => {}
+        1 => said.push("One commit.".to_string()),
+        n => said.push(format!("{n} commits.")),
+    }
+    let released: Vec<&Release> = project.releases.iter().filter(|r| r.at > t).collect();
+    match released.as_slice() {
+        [] => {}
+        [one] if one.summary.is_empty() => said.push(format!("Released {}.", one.version)),
+        [one] => said.push(format!(
+            "Released {}: {}",
+            one.version,
+            lower_first(&sentence(&one.summary))
+        )),
+        [first, .., last] => said.push(format!(
+            "Released {} to {}, {} releases.",
+            first.version,
+            last.version,
+            released.len()
+        )),
+    }
+    let merged: Vec<String> = project
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::Milestone && e.at > t)
+        .map(|e| {
+            e.title
+                .trim_start_matches("Merged ")
+                .trim_end_matches('.')
+                .to_string()
+        })
+        .collect();
+    if !merged.is_empty() {
+        said.push(format!("Merged {}.", merged.join(", ")));
+    }
+    let changed: Vec<&Event> = project
+        .events
+        .iter()
+        .filter(|e| {
+            e.at > t
+                && !matches!(
+                    e.kind,
+                    EventKind::Release | EventKind::Milestone | EventKind::Progress
+                )
+        })
+        .collect();
+    for event in changed.iter().rev().take(3) {
+        let mut line = event.title.clone();
+        if !event.confirmed {
+            line = format!("{} (unconfirmed)", line.trim_end_matches('.'));
+            line.push('.');
+        }
+        said.push(line);
+    }
+    if changed.len() > 3 {
+        said.push(format!(
+            "And {} more changes and decisions.",
+            changed.len() - 3
+        ));
+    }
+    said.extend(needs_said(project, None));
+    if said.is_empty() {
+        said.push("Nothing has changed since then.".to_string());
+    }
+    said
+}
+
+/// A run's history, read from its `history.jsonl`: each metric's samples, step by step, for
+/// the Runs view's charts. Absent values are gaps, never zeros: a metric without a value at
+/// a step is simply not there, and its line breaks.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RunHistory {
+    /// Each metric's series, in the order each first appeared in the file.
+    pub series: Vec<Series>,
+}
+
+/// One metric's samples, sorted by step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Series {
+    pub metric: String,
+    /// (step, value), sorted by step; the same step may stand once per metric, the last
+    /// line saying it winning.
+    pub points: Vec<(f64, f64)>,
+}
+
+impl RunHistory {
+    /// Whether the file said nothing readable.
+    pub fn is_empty(&self) -> bool {
+        self.series.is_empty()
+    }
+
+    /// A metric's series by name, once read.
+    pub fn metric(&self, name: &str) -> Option<&Series> {
+        self.series.iter().find(|s| s.metric == name)
+    }
+}
+
+/// Longest words kept from a note or a file's paragraph.
+pub const TEXT_LENGTH: usize = 2000;
+
+/// Words cut to `TEXT_LENGTH` characters, an ellipsis saying so.
+pub fn clip(text: &str) -> String {
+    match text.char_indices().nth(TEXT_LENGTH) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+/// The file a project's approved harness is kept in, from its folder.
+pub const HARNESS_FILE: &str = ".cellix/harness.json";
+
 /// What cellix-review's `brief_actions` keeps of a project.
 pub mod brief_actions {
+    /// How long Not now (Defer) keeps a recommendation out of the Brief: it then comes back on
+    /// its own. Not useful (Ignore) keeps it out until its evidence changes, which gives it a
+    /// new id, so the two aren't the same press under two names.
+    pub const DEFER_DAYS: u64 = 7;
+
     use serde::{Deserialize, Serialize};
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -936,6 +1149,25 @@ pub mod brief_actions {
 
 /// What cellix-review's `brief_synthesis` keeps of a project.
 pub mod brief_synthesis {
+    /// The evidence revision: what a summary was written from. It moves when a fact or a
+    /// comparison changes, or the approved harness record does, and never with the read time,
+    /// a to-do or a note being confirmed, so a summary isn't asked for again for nothing.
+    pub fn revision(brief: &super::brief::Brief) -> String {
+        let bytes = serde_json::to_vec(&(&brief.facts, &brief.comparisons))
+            .expect("brief fields are serializable");
+        let bytes = bytes.iter().chain(
+            brief
+                .approval_record_digest
+                .as_deref()
+                .unwrap_or("")
+                .as_bytes(),
+        );
+        let hash = bytes.fold(0xcbf29ce484222325u64, |h, byte| {
+            (h ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+        });
+        format!("brief-v2-{hash:016x}")
+    }
+
     use serde::{Deserialize, Serialize};
 
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
