@@ -66,10 +66,27 @@ impl Space {
         app.into()
     }
 
-    /// The window has presented what it drew of this workspace (`Remote::presented`).
+    /// The window has presented what it drew of this workspace.
+    #[cfg(test)]
     pub fn presented(&mut self) {
+        if let Some(seq) = self.take_unacked() {
+            self.acknowledge(seq);
+        }
+    }
+
+    /// The frame the window just presented, to acknowledge once the keys that were waiting
+    /// before it have gone (`acknowledge`).
+    pub fn take_unacked(&mut self) -> Option<u64> {
+        match self {
+            Self::Remote(remote) => remote.unacked.take(),
+            Self::Local(_) => None,
+        }
+    }
+
+    /// Acknowledges frame `seq`, presented.
+    pub fn acknowledge(&mut self, seq: u64) {
         if let Self::Remote(remote) = self {
-            remote.presented();
+            remote.send(ClientMsg::Ack { seq });
         }
     }
 
@@ -1467,13 +1484,10 @@ impl Remote {
         (self.display.cols, self.display.rows)
     }
 
-    /// The window has presented the grid the frames taken in left: the last of them is
-    /// acknowledged, so the server counts what the window shows, a question or a dialog's
-    /// buttons, only once it's on the screen (Codex's batch 8 review, 3).
-    pub(crate) fn presented(&mut self) {
-        if let Some(seq) = self.unacked.take() {
-            self.send(ClientMsg::Ack { seq });
-        }
+    /// The frame taken in and not acknowledged yet, if any.
+    #[cfg(test)]
+    pub(crate) fn held_ack(&self) -> Option<u64> {
+        self.unacked
     }
 
     /// A change to the workspace bar can take or give a row as a dialog opens.
@@ -1545,6 +1559,13 @@ impl Remote {
                     self.state_out(out);
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
+                    // What it took at the old size won't be presented: after the resize, which
+                    // leaves those frames nothing to answer, their credit goes back, so the
+                    // server sends one at this size, in front or behind (Codex's final
+                    // recheck, 5).
+                    if let Some(seq) = self.unacked.take() {
+                        self.send(ClientMsg::Ack { seq });
+                    }
                     // fit() may have sent this just after the server took its turn.
                     if self.core.is_some() {
                         self.next = Some(Instant::now());
@@ -2560,6 +2581,7 @@ fn hello(
             clipboard_read,
             files: false,
             state,
+            acks_shown: true,
         },
     })
 }
@@ -2868,6 +2890,45 @@ mod tests {
             std::fs::read_to_string(root.join("notes.txt")).unwrap(),
             "one\n"
         );
+    }
+
+    /// A workspace behind takes frames it never presents; resized, it gives their credit back
+    /// with its resize, so the server sends one at the new size, and shown again it isn't left
+    /// waiting on a frame that never comes (Codex's final recheck, 5).
+    #[test]
+    fn a_workspace_behind_resized_gets_a_frame_at_its_new_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("notes.txt")).unwrap();
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        let fits = |space: &Space| matches!(space, Space::Remote(r) if r.frame_fits());
+        // Behind: frames taken as the server types, none presented.
+        for letter in "abcdef".chars() {
+            core.borrow_mut()
+                .app_mut()
+                .handle(Event::Key(KeyEvent::plain(Key::Char(letter))));
+            for _ in 0..10 {
+                space.poll();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        space.handle(Event::Resize(90, 24));
+        // In front again: presented whenever what it has fits, as the terminal does.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !fits(&space) {
+            space.poll();
+            assert!(Instant::now() < deadline, "no frame at the new size came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[test]

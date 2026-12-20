@@ -89,6 +89,7 @@ fn golden_bytes() -> Vec<u8> {
             grid_history: true,
             regions: true,
             browser: true,
+            acks_shown: true,
             ..Caps::default()
         },
     });
@@ -552,6 +553,17 @@ fn a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands() {
         panic!("a hello");
     };
     assert_eq!(hello.caps.state, 0);
+
+    // A 1.22 Hello's caps don't say its window acknowledges only what it shows: they read
+    // as not (1.27).
+    let old = include_bytes!("golden/wire-1.22.bin");
+    let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut &old[..]) else {
+        panic!("a hello");
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode::<ClientMsg>(&payload).unwrap() else {
+        panic!("a hello");
+    };
+    assert!(!hello.caps.acks_shown);
 }
 
 #[test]

@@ -42,10 +42,19 @@ pub struct Caps {
     /// the workspace's data instead of taking frames (1.13, `state`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub state: u16,
+    /// This window acknowledges a frame only once it's on the screen, so a key it sends was
+    /// decided under what that frame showed, and may answer a dialog drawn there (1.27).
+    /// Without it, a key answers no dialog but with Escape: its buttons still do.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub acks_shown: bool,
 }
 
 fn is_zero(n: &u16) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The first thing a client says. Frozen: its shape never changes in any version, so any

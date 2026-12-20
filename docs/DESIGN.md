@@ -2318,7 +2318,14 @@ go until it can, so none ever overlap, keys pick only among the buttons shown, a
 pick left out answers with the safe one. With no safe answer, a row too narrow shows no button
 (Codex's batch 8 review, 2). Keys and presses answer against the dialog as that window shows
 it (`DialogDrawn`): a window this process draws shows what it draws, and a server's window shows
-a layout once its client acknowledges the frame drawn with it. Before it shows the question no
+a layout once its client acknowledges the frame that carried it. Layouts are numbered for the
+server's life, never from one again, so an acknowledgement of one question's layout can't name
+another's; a layout counts only with a frame that carried it, so a new question drawn in the
+pixels already sent gets a whole frame of its own at once. Every Resize, a font or interface
+size in the same cells too, leaves nothing shown, and an acknowledgement after it gives only its
+credit back. A letter answers only by itself, not with Ctrl or Alt. A window from before 1.27,
+which acknowledges as it takes frames (`Caps::acks_shown`), answers by its buttons and Escape
+alone, and its dialog says so. Before it shows the question no
 key but Escape answers, arrows included; a resize leaves what it showed stale until it shows the
 dialog at the new size; a row below the window has no button that answers; and Enter answers
 with the pick shown, or a safe one picked since, never with an answer moved to but not yet shown. A letter names the
@@ -2327,7 +2334,7 @@ one; y the first; another letter the first button it starts. No letter answers w
 taken back (`Choice::loses_work`, which names every choice so a new one is placed on purpose):
 deleting, discarding, removing, reloading, overwriting or replacing a file, ending a review
 with its drafts, posting, stopping what runs, undoing a turn, dropping a stash, abandoning a
-merge, lasting site access, but n's Don't Save, which its button names; those take a press or
+merge, lasting site access, exporting a PDF over its files, but n's Don't Save, which its button names; those take a press or
 Enter (Codex's review of a8cdda61 and its recheck of b57541d0). With a row
 empty over the title and one under the buttons it had 65 px over and 54 under, and its buttons
 17 px under its words. A card in the window's corner, the
@@ -4328,13 +4335,16 @@ left running when the last window went away. A request to open a file needs a wi
 
 `server::Core` polls the workspace once and draws each attached view separately. Each client
 has its own acknowledgement count and picture cache. A client acknowledges a frame once it has
-presented it, not when it takes it in: the terminal client after writing the screen, Desktop
-after painting the view. So a question or a dialog's buttons count as shown only when they are
-on the screen. Desktop polls every tab each update, so a view not painted since its last poll is
-behind, or its window minimised: it takes no keys, acknowledges frames as they come, and is
-current the moment it's shown, rather than holding the server back and showing an old frame. A
-frame taken in at a size the window no longer has is acknowledged as the resize goes, since it
-will never be presented. At three outstanding frames the server
+presented it, not when it takes it in, and after the input that came before it: the terminal
+client after writing a screen where no layer covers the workspace, once any keys already waiting
+have gone; Desktop as the update after the paint starts, once the paint's own update has sent
+its input. So a question or a dialog's buttons count as shown only when they are on the screen,
+and a key decided under the picture before never counts against the new one. Desktop polls
+every tab each update, so a view not painted since its last poll is behind, or its window
+minimised: it takes no keys, acknowledges frames as they come, and is current the moment it's
+shown, and the update it comes back in drops its input, sent before anyone saw it. A frame taken
+in at a size the window no longer has, in front or behind, is acknowledged after the resize,
+which leaves it nothing to answer, so its credit comes back. At three outstanding frames the server
 waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
 wheel input can echo inside the usual 16 ms interval. A program visible in any window wakes
 the server when it prints. Output hidden from every window waits for the half-second tick

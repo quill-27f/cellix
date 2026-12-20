@@ -2001,6 +2001,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut causes = Causes::default();
     causes.add(Cause::Resize);
     let mut last_present = Instant::now();
+    // A frame presented while keys were waiting: acknowledged once they've gone.
+    let mut acknowledge_after_keys: Option<(usize, u64)> = None;
     // Only the direct tier moves by less than a line, so elsewhere a notch stays short.
     let wheel_lines = if display.placement == Some(Placement::Direct) {
         3
@@ -2437,9 +2439,15 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
-                // On the screen now: the frames it shows are acknowledged.
-                if presented {
-                    spaces.space_mut().presented();
+                // On the screen now: the frame it shows is acknowledged, after any keys already
+                // waiting, which were decided under the screen before this one (Codex's final
+                // recheck, 4).
+                if presented && let Some(frame) = spaces.presented_frame() {
+                    if ct::poll(Duration::ZERO).unwrap_or(false) {
+                        acknowledge_after_keys = Some(frame);
+                    } else {
+                        spaces.acknowledge(frame);
+                    }
                 }
                 redraw = false;
             }
@@ -2669,6 +2677,11 @@ pub fn run(options: Options) -> io::Result<()> {
                             }
                         }
                     }
+                }
+                // The keys that were waiting have gone: the frame presented before them is
+                // acknowledged now.
+                if let Some(frame) = acknowledge_after_keys.take() {
+                    spaces.acknowledge(frame);
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.
                 if left {

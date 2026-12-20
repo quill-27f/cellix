@@ -54,6 +54,7 @@ fn hello() -> Hello {
             clipboard_read: true,
             files: true,
             state: cellix_wire::state::VERSION,
+            acks_shown: true,
         },
     }
 }

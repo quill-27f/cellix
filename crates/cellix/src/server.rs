@@ -120,6 +120,9 @@ struct Client {
     /// The dialog layouts frames sent to it drew, as (the frame's number, the layout's): its
     /// window shows one once it acknowledges that frame (`App::dialog_shown`).
     dialogs: Vec<(u64, u64)>,
+    /// The question of the last dialog layout a frame carried to it: a new one needs a frame
+    /// of its own, even in the same pixels (Codex's final recheck, 2).
+    dialog_question: Option<u64>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -582,6 +585,7 @@ impl Core {
             facts: None,
             acked: 0,
             dialogs: Vec::new(),
+            dialog_question: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -598,6 +602,11 @@ impl Core {
             minor: hello.minor,
             state: link,
         });
+        // A key from a window that acknowledges frames as it takes them may have been decided
+        // under anything: its buttons answer the question, and Escape (Codex's final recheck, 8).
+        let keys = hello.caps.acks_shown || self.clients.last().is_some_and(|c| c.state.is_some());
+        self.app
+            .with_view(view, |app| app.view.keys_answer_dialogs = keys);
         self.tell_showing();
     }
 
@@ -812,6 +821,12 @@ impl Core {
                     .conn
                     .set_deflate(display.link == cellix_wire::Link::Remote);
                 self.app.set_display(view, &display);
+                // A new size, font or interface size moves what was drawn, even in the same
+                // cells: what the window took before shows nothing to answer, and its
+                // acknowledgements after this only give their credit back (Codex's final
+                // recheck, 5).
+                self.clients[index].dialogs.clear();
+                self.app.with_view(view, App::forget_dialog_layouts);
             }
             ClientMsg::Focus(focused) => {
                 self.clients[index].focused = focused;
@@ -1236,12 +1251,19 @@ impl Core {
             client.facts = Some(facts);
         }
         let made = client.sender.frame_owned(next, scroll, &mut client.sent);
-        if let Some(number) = self.app.dialog_drawn(view) {
-            // The frame just made has it, or, where nothing changed, the last one sent.
+        if let Some((question, number)) = self.app.dialog_drawn(view) {
             let client = &mut self.clients[index];
-            let seq = client.sender.seq();
-            if client.dialogs.last() != Some(&(seq, number)) {
-                client.dialogs.push((seq, number));
+            if made.is_some() {
+                // The frame just made carries it.
+                client.dialogs.push((client.sender.seq(), number));
+                client.dialog_question = Some(question);
+            } else if client.dialog_question != Some(question) {
+                // A new question in the pixels already sent: no frame carries it, so a whole
+                // one goes, and it's shown once that's acknowledged.
+                // It answers what changed the question, so it goes at once.
+                client.sender.restart();
+                client.stale = true;
+                client.echo = true;
             }
             self.dialog_acked(index);
         }

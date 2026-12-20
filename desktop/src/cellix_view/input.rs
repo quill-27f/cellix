@@ -176,7 +176,9 @@ impl CellixView {
         pointer: (bool, egui::Modifiers),
     ) -> Vec<Asked> {
         let mut asked = Vec::new();
-        if self.stale || self.welcome.is_none() {
+        // Nobody saw it before this update painted it: what came in this update wasn't
+        // decided under it (Codex's final recheck, 3).
+        if self.stale || self.welcome.is_none() || self.came_back {
             return asked;
         }
         for event in events {

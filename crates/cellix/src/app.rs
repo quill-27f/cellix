@@ -1332,7 +1332,6 @@ impl Choice {
             | Choice::Cells(_)
             | Choice::Save(_)
             | Choice::KeepRunning
-            | Choice::ExportPdf(_)
             | Choice::PasteFiles(_, crate::files::Conflict::KeepBoth)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::KeepBoth)
             // Commits put on main, which git takes back.
@@ -1370,6 +1369,8 @@ impl Choice {
                 | WorktreeChoice::Discard(_),
             )
             | Choice::EndReview(_)
+            // Writes the export's TeX at once, and a build replaces its PDF.
+            | Choice::ExportPdf(_)
             | Choice::DeleteRole(_) => true,
         }
     }
@@ -1383,7 +1384,7 @@ impl App {
         let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
         self.draw(&mut grid);
         let view = self.views.current;
-        if let Some(number) = self.dialog_drawn(view) {
+        if let Some((_, number)) = self.dialog_drawn(view) {
             self.dialog_shown(view, number);
         }
     }
@@ -1422,12 +1423,21 @@ impl App {
 pub(crate) struct DialogDrawn {
     question: u64,
     drawn: Vec<(u64, DialogLayout)>,
-    last: u64,
     shown: Option<DialogLayout>,
 }
 
 /// A dialog's buttons shown, as (index, cells, x, y), with the one picked.
 type DialogLayout = (Vec<(usize, String, u16, u16)>, Option<usize>);
+
+/// The number of the last dialog layout drawn for a server's window, in this process: never
+/// restarted, so an acknowledgement of one question's layout can't name another's (Codex's
+/// final recheck, 1).
+static DIALOG_LAYOUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What a dialog says to a window whose keys can't answer it: one from before 1.27, which
+/// acknowledges frames as it takes them, so no key it sends is known to be decided under the
+/// dialog (Codex's final recheck, 8).
+const OLDER_WINDOW: &str = "Use the buttons: this Cellix is older than the server.";
 
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
@@ -6531,10 +6541,7 @@ impl App {
                 self.view.size = (w, h);
                 // What was drawn at the old size no longer stands where keys and presses
                 // would find it: they wait for the dialog drawn at this one.
-                if let Some(drawn) = self.view.dialog_drawn.get_mut() {
-                    drawn.drawn.clear();
-                    drawn.shown = None;
-                }
+                self.forget_dialog_layouts();
                 self.dock.docked = self.docked();
                 self.agents.docked = self.docked();
             }
@@ -10072,6 +10079,11 @@ impl App {
             self.asking = Some(confirm);
             return;
         };
+        // A window from before 1.27 answers by its buttons alone (`OLDER_WINDOW`).
+        if !self.view.keys_answer_dialogs {
+            self.asking = Some(confirm);
+            return;
+        }
         let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
         let at = |i: usize| shown.iter().position(|s| *s == i);
         let count = shown.len();
@@ -10089,7 +10101,8 @@ impl App {
                 confirm.selected = shown[next];
                 None
             }
-            Key::Char(c) => Self::confirm_letter(&confirm, c),
+            // A letter by itself: Ctrl+N or Alt+Y is another key (Codex's final recheck, 7).
+            Key::Char(c) if !key.mods.ctrl && !key.mods.alt => Self::confirm_letter(&confirm, c),
             _ => None,
         };
         let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
@@ -10164,9 +10177,18 @@ impl App {
             }
             lines.push(line);
             lines.extend(self.wrap(detail, room));
-            return lines;
+            return self.older_window_lines(lines, room);
         }
-        self.wrap(&confirm.detail, room)
+        let lines = self.wrap(&confirm.detail, room);
+        self.older_window_lines(lines, room)
+    }
+
+    /// `lines`, and after them, for a window whose keys don't answer, what to use instead.
+    fn older_window_lines(&self, mut lines: Vec<String>, room: f32) -> Vec<String> {
+        if !self.view.keys_answer_dialogs {
+            lines.extend(self.wrap(OLDER_WINDOW, room));
+        }
+        lines
     }
 
     /// The rows a dialog has from its buttons' row to its foot: that row alone where a row
@@ -10288,13 +10310,26 @@ impl App {
             .and_then(|drawn| drawn.shown.clone())
     }
 
-    /// The number of the dialog layout `view` drew last and hasn't shown yet, if it drew
-    /// one: the server keeps it with the frame that carried it.
-    pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<u64> {
+    /// The question and the number of the dialog layout `view` drew last and hasn't shown
+    /// yet, if it drew one: the server keeps it with the frame that carried it.
+    pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64)> {
         self.with_view(view, |app| {
             let drawn = app.view.dialog_drawn.borrow();
-            drawn.as_ref()?.drawn.last().map(|(number, _)| *number)
+            let drawn = drawn.as_ref()?;
+            drawn
+                .drawn
+                .last()
+                .map(|(number, _)| (drawn.question, *number))
         })
+    }
+
+    /// What `view` drew of the dialog stands nowhere now, as after a resize: its keys and
+    /// presses wait for the dialog drawn and shown again.
+    pub(crate) fn forget_dialog_layouts(&mut self) {
+        if let Some(drawn) = self.view.dialog_drawn.get_mut() {
+            drawn.drawn.clear();
+            drawn.shown = None;
+        }
     }
 
     /// `view`'s window has acknowledged a frame with the dialog layout numbered `number`:
@@ -10376,8 +10411,8 @@ impl App {
             if self.shown_on_ack {
                 // Shown once the frame drawn with it is acknowledged; a few stay waiting,
                 // so a frame drawn after it, and on its way too, doesn't starve it.
-                drawn.last += 1;
-                drawn.drawn.push((drawn.last, layout));
+                let number = DIALOG_LAYOUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                drawn.drawn.push((number, layout));
                 if drawn.drawn.len() > 8 {
                     drawn.drawn.remove(0);
                 }
@@ -34291,6 +34326,60 @@ mod tests {
         }
     }
 
+    /// A letter answers only by itself: Ctrl+N, Alt+N or Ctrl+Y on a drawn Save question
+    /// answer nothing, where a plain n is Don't Save; and on the site question Ctrl+A and Alt+A
+    /// grant nothing (Codex's final recheck, 7).
+    #[test]
+    fn a_letter_with_a_modifier_answers_nothing() {
+        let (dir, mut app) = project();
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        screen(&app);
+        for mods in [
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        ] {
+            for c in ['n', 'y', 'c'] {
+                app.handle(Event::Key(KeyEvent {
+                    key: Key::Char(c),
+                    mods,
+                }));
+                assert!(app.overlay_is_open(), "{mods:?}+{c} answered");
+                screen(&app);
+            }
+        }
+        typed(&mut app, "n");
+        assert!(!app.overlay_is_open(), "a plain n is Don't Save");
+        #[cfg(unix)]
+        {
+            let decided = app.ask_for_site_access(false);
+            screen(&app);
+            for mods in [
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+                Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+            ] {
+                app.handle(Event::Key(KeyEvent {
+                    key: Key::Char('a'),
+                    mods,
+                }));
+                assert!(decided.try_recv().is_err(), "{mods:?}+a granted access");
+            }
+            key(&mut app, Key::Esc);
+        }
+    }
+
     /// No letter answers with what can't be taken back: ending a review with its drafts,
     /// writing over a file there, a paste or a received file replacing one, posting, stopping
     /// what runs, undoing a turn, lasting site access. Each is asked in a wide window, drawn,
@@ -34317,6 +34406,10 @@ mod tests {
             ("Remove", Choice::Worktree(WorktreeChoice::Remove(path()))),
             ("Delete", Choice::Delete(vec![path()])),
             ("Discard", Choice::DiscardFile(path(), false)),
+            // Both write the export's TeX at once, and a build replaces its PDF (Codex's
+            // final recheck, 6).
+            ("Accept All in the PDF", Choice::ExportPdf(true)),
+            ("Show Them", Choice::ExportPdf(false)),
         ];
         #[cfg(unix)]
         {

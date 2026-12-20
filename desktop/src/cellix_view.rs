@@ -121,6 +121,15 @@ pub struct CellixView {
     /// each update, so one not painted since is behind, or its window minimised; it takes no
     /// keys, and acknowledges frames as they come, so it's current the moment it's shown.
     painted: bool,
+    /// The last frame painted, acknowledged as the next update starts: after the input of
+    /// the update it was painted in, which was decided under the picture before it (Codex's
+    /// final recheck, 3).
+    shown_ack: Option<u64>,
+    /// Painted at some time: a view that never was is a test's, or not yet shown.
+    ever_painted: bool,
+    /// This update is the first it's painted in since it was behind: its input, sent before
+    /// anyone saw it, is dropped.
+    came_back: bool,
     held: ledger::Held,
     paint: GridPaint,
     motion: bool,
@@ -174,6 +183,9 @@ impl CellixView {
             mirror: grid::Mirror::new(),
             unacked: None,
             painted: false,
+            shown_ack: None,
+            ever_painted: false,
+            came_back: false,
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
             motion: true,
@@ -274,6 +286,8 @@ impl CellixView {
         self.link = Some(link);
         self.unacked = None;
         self.painted = false;
+        self.shown_ack = None;
+        self.came_back = false;
         self.welcome = None;
         self.shortcut_actions = false;
         self.recording_shortcut = false;
@@ -304,6 +318,7 @@ impl CellixView {
                 clipboard_read: true,
                 files: true,
                 state: 0,
+                acks_shown: true,
             },
         });
         self.sent = Some(self.display());
@@ -380,6 +395,10 @@ impl CellixView {
 
     /// Takes in what the link brought, and says what the holder must act on.
     pub fn poll(&mut self, ctx: &Context) -> Vec<Heard> {
+        // The frame painted in the last update, its input gone now.
+        if let Some(seq) = self.shown_ack.take() {
+            self.send(&ClientMsg::Ack { seq });
+        }
         self.wake.get_or_init(|| ctx.clone());
         let mut ack = None;
         while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
@@ -483,6 +502,7 @@ impl CellixView {
         // The last frame taken is acknowledged once it's painted (`show`), where this view is
         // on the screen, and at once where it isn't: the server sends the next as it is then.
         let shown = std::mem::take(&mut self.painted);
+        self.came_back = !shown && self.ever_painted;
         if let Some(seq) = ack {
             self.unacked = Some(seq);
             ctx.request_repaint();
@@ -641,10 +661,13 @@ impl CellixView {
         } else if let Some(next) = self.next_change(grid) {
             ui.ctx().request_repaint_after(next);
         }
-        // Painted: the frames it shows are acknowledged.
+        // Painted: the frame it shows is acknowledged as the next update starts, once this
+        // update's input has gone.
         self.painted = true;
+        self.ever_painted = true;
         if let Some(seq) = self.unacked.take() {
-            self.send(&ClientMsg::Ack { seq });
+            self.shown_ack = Some(seq);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1015,11 +1038,114 @@ mod tests {
             Vec::<u64>::new()
         );
         paint(&mut view);
+        // Sent once the update's own input has gone, as the next update starts.
+        view.poll(&ctx);
         assert_eq!(acks(&said(&server, Duration::from_secs(5))), [2]);
         // Behind now, painted no more: the next poll acknowledges as it takes.
         view.poll(&ctx);
         frame(&mut server, &mut view, 3, false);
         assert_eq!(acks(&said(&server, Duration::from_secs(5))), [3]);
+    }
+
+    /// Input that came in the update a frame was painted in was decided under the picture
+    /// before it: it reaches the server ahead of that frame's acknowledgement, so the server
+    /// takes it against what was shown. And a view coming back from behind drops the input of
+    /// the update it comes back in, which nobody saw it for (Codex's final recheck, 3).
+    #[cfg(unix)]
+    #[test]
+    fn the_input_of_an_update_goes_before_its_frames_acknowledgement() {
+        use crate::wire_link::Link;
+        use std::{io::Write, os::unix::net::UnixStream};
+        let ctx = Context::default();
+        let mut view = CellixView::new(None, false);
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let link = Link::over(
+            client.try_clone().unwrap(),
+            client,
+            1,
+            view.options(false),
+            view.waker(),
+        );
+        view.connect(link, None);
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        let paint = |view: &mut CellixView| {
+            let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, vec2(8., 18.)));
+            out.textures_delta.clear();
+        };
+        let typed = |view: &mut CellixView, text: &str| {
+            view.events(
+                &[egui::Event::Text(text.into())],
+                true,
+                true,
+                (false, egui::Modifiers::NONE),
+            );
+        };
+        // What the view has said, waiting up to `wait` for the first word.
+        let said = |server: &UnixStream, wait: Duration| {
+            server.set_read_timeout(Some(wait)).unwrap();
+            let mut words = Vec::new();
+            while let Ok(cellix_wire::Incoming::Msg(bytes)) = cellix_wire::read(&mut &*server) {
+                words.push(cellix_wire::decode::<ClientMsg>(&bytes).unwrap());
+                server
+                    .set_read_timeout(Some(Duration::from_millis(50)))
+                    .unwrap();
+            }
+            words
+        };
+        // Input and acknowledgements, in the order they went.
+        let order = |words: Vec<ClientMsg>| -> Vec<String> {
+            (words.into_iter())
+                .filter_map(|w| match w {
+                    ClientMsg::Ack { seq } => Some(format!("ack {seq}")),
+                    ClientMsg::Input(cellix_wire::Input::Text(text)) => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        server
+            .write_all(&fake::bytes(&[
+                fake::welcome(&"a".repeat(32)),
+                fake::frame(&fake::grid("code"), 1),
+            ]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |v, _| !v.stale());
+        paint(&mut view);
+        said(&server, Duration::from_secs(5));
+        // An update on the screen: frame 2 comes, is painted, and n, typed under frame 1, goes.
+        server
+            .write_all(&fake::bytes(&[fake::frame(&fake::grid("code"), 2)]))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while view.mirror.seq() != 2 {
+            view.poll(&ctx);
+            assert!(Instant::now() < deadline, "frame 2 never came");
+            if view.mirror.seq() != 2 {
+                paint(&mut view);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        paint(&mut view);
+        typed(&mut view, "n");
+        view.poll(&ctx);
+        paint(&mut view);
+        assert_eq!(
+            order(said(&server, Duration::from_secs(5))),
+            ["n", "ack 2"],
+            "n went after frame 2's acknowledgement"
+        );
+        // Behind for an update, then back: the update it's back in drops its input.
+        view.poll(&ctx);
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "x");
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "y");
+        assert_eq!(
+            order(said(&server, Duration::from_secs(5))),
+            ["y"],
+            "the input of the update it came back in went"
+        );
     }
 }
 

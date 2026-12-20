@@ -17,6 +17,7 @@ fn hello(major: u16, runtime: Option<&str>, size: (u16, u16)) -> ClientMsg {
         },
         caps: Caps {
             regions: true,
+            acks_shown: true,
             ..Caps::default()
         },
     })
@@ -1493,6 +1494,260 @@ fn a_press_counts_against_the_dialog_the_window_has_shown() {
         text_of(held.mirror.grid()).contains("abcone"),
         "the edit kept"
     );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// An acknowledgement held back from one question's frame never lets a key answer the next:
+/// the window took Save changes? A's frame without acknowledging it, Esc put A away, Ctrl+W
+/// asked B, and B's frame came too, unacknowledged. A's acknowledgement arrives, then n: B
+/// was never shown, so n answers nothing and the edit stays (Codex's final recheck, 1).
+#[test]
+fn an_old_acknowledgement_never_shows_a_new_question() {
+    let (dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    // Steps without acknowledging, and says the last frame taken.
+    let take = |core: &mut Core, client: &mut ClientConn, held: &mut Held, now: &mut Instant| {
+        for _ in 0..4 {
+            *now += FRAME_GAP * 2;
+            core.step(*now);
+            held.take(client, false);
+        }
+        held.mirror.seq()
+    };
+    client.send(&ctrl('w', false)).unwrap();
+    let a = take(&mut core, &mut client, &mut held, &mut now);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    let esc = ClientMsg::Input(cellix_wire::Input::Key {
+        key: cellix_wire::Key::Esc,
+        mods: cellix_wire::Mods::default(),
+        repeat: false,
+    });
+    client.send(&esc).unwrap();
+    take(&mut core, &mut client, &mut held, &mut now);
+    assert!(!core.app().asking(), "Esc put A away");
+    client.send(&ctrl('w', false)).unwrap();
+    take(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().asking(), "B asked");
+    client.send(&ClientMsg::Ack { seq: a }).unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    for _ in 0..2 {
+        now += FRAME_GAP * 2;
+        core.step(now);
+    }
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(core.app().asking(), "n answered B on A's acknowledgement");
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+    // Shown, its frame acknowledged, B takes n as Don't Save.
+    client
+        .send(&ClientMsg::Ack {
+            seq: held.mirror.seq(),
+        })
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(!core.app().asking(), "n answers B once it's shown");
+}
+
+/// A question asked again in the same pixels as the one shown is a new question all the
+/// same: Esc and Ctrl+W in one read leave the window's grid as it was, so no frame would carry
+/// the new one, and an n before the window has a frame of it answers nothing (Codex's final
+/// recheck, 2).
+#[test]
+fn a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own() {
+    let (dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let shown = text_of(held.mirror.grid());
+    assert!(shown.contains("Save changes"));
+    let esc = ClientMsg::Input(cellix_wire::Input::Key {
+        key: cellix_wire::Key::Esc,
+        mods: cellix_wire::Mods::default(),
+        repeat: false,
+    });
+    client.send(&esc).unwrap();
+    client.send(&ctrl('w', false)).unwrap();
+    now += FRAME_GAP * 2;
+    core.step(now);
+    assert!(core.app().asking(), "asked again");
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    now += FRAME_GAP * 2;
+    core.step(now);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(
+        core.app().asking(),
+        "n answered a question no frame carried"
+    );
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert_eq!(text_of(held.mirror.grid()), shown, "the same pixels");
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(
+        !core.app().asking(),
+        "n answers it once a frame of it is shown"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// A resize that keeps the rows and columns, a new font or interface size, still moves
+/// what's drawn in them: a frame of Save changes? taken and not shown, then that resize, then
+/// its acknowledgement, which only returns the frame's credit, and n answers nothing (Codex's
+/// final recheck, 5).
+#[test]
+fn a_resize_in_the_same_cells_leaves_no_layout_to_answer() {
+    let (dir, mut core) = core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    for _ in 0..4 {
+        now += FRAME_GAP * 2;
+        core.step(now);
+        held.take(&mut client, false);
+    }
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    let taken = held.mirror.seq();
+    client
+        .send(&ClientMsg::Resize(Display {
+            cols: 80,
+            rows: 24,
+            interface_size: 125,
+            ..Display::default()
+        }))
+        .unwrap();
+    client.send(&ClientMsg::Ack { seq: taken }).unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    for _ in 0..2 {
+        now += FRAME_GAP * 2;
+        core.step(now);
+    }
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(
+        core.app().asking(),
+        "n answered a layout from before the resize"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// A window from before 1.27 acknowledges a frame as it takes it, not as it shows it, so
+/// its keys answer no dialog but with Escape: the dialog says to use its buttons, n and Enter
+/// leave it up, and a press on Don't Save answers as before (Codex's final recheck, 8).
+#[test]
+fn an_older_window_answers_a_dialog_by_its_buttons() {
+    let (dir, mut core) = core();
+    let (server, mut client) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (80, 24));
+    if let ClientMsg::Hello(hello) = &mut said {
+        hello.minor = 26;
+        hello.caps.acks_shown = false;
+    }
+    client.send(&said).unwrap();
+    core.connect(server).unwrap();
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let text = text_of(held.mirror.grid());
+    assert!(text.contains("Save changes"), "{text}");
+    assert!(
+        text.contains("Use the buttons: this Cellix is older than"),
+        "{text}"
+    );
+    let enter = ClientMsg::Input(cellix_wire::Input::Key {
+        key: cellix_wire::Key::Enter,
+        mods: cellix_wire::Mods::default(),
+        repeat: false,
+    });
+    for key in [
+        ClientMsg::Input(cellix_wire::Input::Text("n".into())),
+        enter,
+    ] {
+        client.send(&key).unwrap();
+        settle(&mut core, &mut client, &mut held, &mut now);
+        assert!(core.app().asking(), "a key answered for an older window");
+    }
+    let text = text_of(held.mirror.grid());
+    let (y, row) = (text.lines().enumerate())
+        .find(|(_, row)| row.contains("[Don't Save]"))
+        .expect("Don't Save drawn");
+    let x = row[..row.find("[Don't Save]").unwrap()].chars().count() as f32;
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client
+            .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+                steps: 1,
+                kind,
+                x: x + 2.5,
+                y: y as f32 + 0.5,
+                mods: cellix_wire::Mods::default(),
+            }))
+            .unwrap();
+    }
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(!core.app().asking(), "its press on Don't Save answers");
+    let root = dunce::canonicalize(dir.path()).unwrap();
     assert_eq!(
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
         "one\n"

@@ -14830,5 +14830,61 @@
     "title": "Desktop acknowledges a frame once it has painted it where the view is on the screen; a view behind or minimised acknowledges as frames come, so it's current the moment it's shown",
     "test": "a_view_acknowledges_a_frame_once_painted_and_one_behind_as_it_comes",
     "passes": true
+  },
+  {
+    "id": "frame-dialog-layout-numbers-unique",
+    "milestone": 17,
+    "title": "A late acknowledgement of one question's frame never shows the next question: dialog layouts are numbered for the server's life",
+    "test": "an_old_acknowledgement_never_shows_a_new_question",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-new-question-own-frame",
+    "milestone": 17,
+    "title": "A question asked again in the same pixels waits for a frame of its own before a key answers it",
+    "test": "a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-resize-same-cells",
+    "milestone": 17,
+    "title": "A resize in the same cells, a font or interface size, leaves no layout for an acknowledgement after it to show",
+    "test": "a_resize_in_the_same_cells_leaves_no_layout_to_answer",
+    "passes": true
+  },
+  {
+    "id": "wire-1-27-acks-shown",
+    "milestone": 17,
+    "title": "A window from before 1.27 answers a dialog by its buttons and Escape alone, and the dialog says so",
+    "test": "an_older_window_answers_a_dialog_by_its_buttons",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-letter-unmodified",
+    "milestone": 17,
+    "title": "A letter answers a dialog only by itself: Ctrl or Alt with it answers nothing",
+    "test": "a_letter_with_a_modifier_answers_nothing",
+    "passes": true
+  },
+  {
+    "id": "terminal-ack-uncovered",
+    "milestone": 17,
+    "title": "The terminal acknowledges no frame taken under a layer that covers the workspace",
+    "test": "a_frame_taken_under_a_layer_isnt_acknowledged",
+    "passes": true
+  },
+  {
+    "id": "terminal-ack-resize-behind",
+    "milestone": 17,
+    "title": "A workspace behind, resized, gives its frames' credit back and gets one at its new size",
+    "test": "a_workspace_behind_resized_gets_a_frame_at_its_new_size",
+    "passes": true
+  },
+  {
+    "id": "desktop-ack-after-input",
+    "milestone": 17,
+    "title": "Desktop's input of an update goes before the acknowledgement of the frame painted in it, and a view back from behind drops that update's input",
+    "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
+    "passes": true
   }
 ]

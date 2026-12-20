@@ -183,6 +183,9 @@ pub struct View {
     /// The workspace's question as this window last drew it, which its keys and presses
     /// answer against (`App::confirm_seen`).
     pub(super) dialog_drawn: std::cell::RefCell<Option<super::DialogDrawn>>,
+    /// Its keys may answer the workspace's question: false for a window from before 1.27,
+    /// which acknowledges frames as it takes them (`Caps::acks_shown`), so its buttons do.
+    pub(crate) keys_answer_dialogs: bool,
     /// Desktop's bridge has no terminal window to draw its All Projects or
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
@@ -329,6 +332,7 @@ impl View {
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
             dialog_drawn: std::cell::RefCell::new(None),
+            keys_answer_dialogs: true,
             direct_desktop: false,
             native_browser: false,
             browser_actions: false,

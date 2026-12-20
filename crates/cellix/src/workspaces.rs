@@ -386,6 +386,33 @@ impl Workspaces {
         &mut self.list[self.active].space
     }
 
+    /// The terminal has written to the screen what `draw` drew: the workspace in front
+    /// acknowledges the frames it shows.
+    #[cfg(test)]
+    pub fn presented(&mut self) {
+        if let Some(frame) = self.presented_frame() {
+            self.acknowledge(frame);
+        }
+    }
+
+    /// The frame of the workspace in front that the screen just written shows, as (workspace,
+    /// frame): none where a layer covers it, whose frames show nothing till it's put away and
+    /// the workspace written again (Codex's final recheck, 4).
+    pub fn presented_frame(&mut self) -> Option<(usize, u64)> {
+        if self.choosing || self.layer.is_some() {
+            return None;
+        }
+        let active = self.active;
+        self.space_mut().take_unacked().map(|seq| (active, seq))
+    }
+
+    /// Acknowledges a frame `presented_frame` gave.
+    pub fn acknowledge(&mut self, (index, seq): (usize, u64)) {
+        if let Some(workspace) = self.list.get_mut(index) {
+            workspace.space.acknowledge(seq);
+        }
+    }
+
     /// The `App` of the workspace in front, which is local in tests.
     #[cfg(test)]
     pub fn app(&self) -> &crate::app::App {
@@ -4690,6 +4717,85 @@ mod tests {
         let grid = screen(&spaces);
         assert_eq!((grid.width(), grid.height()), (44, 20));
         assert!(grid.row_text(19).contains("api-server"), "{}", grid.text());
+    }
+
+    /// What a layer covers isn't on the screen, so a frame taken in under it isn't
+    /// acknowledged: a question that came as Notifications came up never counts as shown
+    /// till the workspace is presented without the layer. A frame is taken in under the
+    /// layer and the screen presented: its acknowledgement waits; the layer put away and the
+    /// workspace presented, it goes (Codex's final recheck, 4).
+    #[test]
+    fn a_frame_taken_under_a_layer_isnt_acknowledged() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("api-server");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let cores: Rc<RefCell<Vec<Rc<RefCell<crate::server::Core>>>>> = Rc::default();
+        let kept = cores.clone();
+        let held: Starter = Box::new(move |root, size| {
+            let core = Rc::new(RefCell::new(crate::server::Core::new(
+                App::new(root, size),
+                None,
+            )));
+            kept.borrow_mut().push(core.clone());
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(core, &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((100, 30), "dev-box".to_string(), held);
+        spaces.open(root.clone());
+        spaces.space_mut().open(&root.join("notes.txt")).unwrap();
+        let drawn = |spaces: &mut Workspaces| {
+            let (width, height) = spaces.size();
+            let mut grid = Grid::new(width, height, spaces.space().background());
+            spaces.draw(&mut grid);
+        };
+        let held_ack = |spaces: &Workspaces| match spaces.space() {
+            Space::Remote(remote) => remote.held_ack(),
+            Space::Local(_) => None,
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while held_ack(&spaces).is_none() {
+            spaces.poll();
+            assert!(Instant::now() < deadline, "no frame came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drawn(&mut spaces);
+        spaces.presented();
+        assert_eq!(held_ack(&spaces), None, "presented, it's acknowledged");
+        spaces.show_tab(Tab::Notifications);
+        drawn(&mut spaces);
+        spaces.presented();
+        // The server writes under the layer: a frame comes and the screen is presented.
+        let core = cores.borrow()[0].clone();
+        core.borrow_mut()
+            .app_mut()
+            .handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while held_ack(&spaces).is_none() {
+            spaces.poll();
+            assert!(Instant::now() < deadline, "no frame came under the layer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drawn(&mut spaces);
+        spaces.presented();
+        assert!(
+            held_ack(&spaces).is_some(),
+            "a frame under the layer was acknowledged"
+        );
+        key(&mut spaces, Key::Esc, Mods::default());
+        drawn(&mut spaces);
+        spaces.presented();
+        assert_eq!(held_ack(&spaces), None, "shown, it's acknowledged");
     }
 
     #[test]
