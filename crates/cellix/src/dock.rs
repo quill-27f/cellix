@@ -350,6 +350,10 @@ pub struct Session {
     pub(crate) browser_target: Option<String>,
     pub(crate) browser_failure: Option<BrowserFailure>,
     pub local_id: usize,
+    /// Its identity on the state route (1.30), from the count documents take theirs from.
+    pub object: u64,
+    /// Bells it has rung, for a window to ring each new one (1.30).
+    bells: u32,
     term: Term<Events>,
     parser: Processor,
     events: Events,
@@ -982,6 +986,8 @@ impl Session {
             told_keys: None,
             rejoined: false,
             watching: false,
+            object: crate::editor::next_object(),
+            bells: 0,
             acp: None,
             counting: Counting {
                 on: false,
@@ -1877,6 +1883,10 @@ impl Session {
                 TermEvent::ResetTitle => {
                     changed |= self.title.take().is_some();
                 }
+                TermEvent::Bell => {
+                    self.bells = self.bells.wrapping_add(1);
+                    changed = true;
+                }
                 TermEvent::TextAreaSizeRequest(format) => {
                     let reply = format(WindowSize {
                         num_lines: self.size.1,
@@ -2591,8 +2601,6 @@ impl Session {
         self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some()
     }
 
-    /// The rows it shows now, top first, as data: what the state route sends and what both
-    /// routes draw (`cellix_components::terminal`).
     /// Starts or stops numbering its lines, as windows on the state route start and stop
     /// watching it. Started, the numbers begin again.
     pub fn count_lines(&mut self, on: bool) {
@@ -2715,6 +2723,73 @@ impl Session {
         Some(row_of(cells))
     }
 
+    /// The pictures it shows on the screen it's on now, by line number in its numbering
+    /// (1.30), each with its bitmap, under-the-text first, as `draw_pictures` draws them.
+    pub fn numbered_pictures(&self) -> Vec<(program::Placed, Bitmap)> {
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        // A picture's line counts from the top of the history, as Find's lines do.
+        let first = i64::from(self.counting.numbering.base) - i64::from(self.history());
+        let mut pictures: Vec<&Picture> = (self.pictures.iter())
+            .filter(|p| p.alternate == alternate)
+            .collect();
+        pictures.sort_by_key(|p| p.layer);
+        (pictures.into_iter())
+            .filter_map(|p| {
+                let line = u32::try_from(first + p.line as i64).ok()?;
+                let placed = program::Placed {
+                    bitmap: p.bitmap.id,
+                    line,
+                    column: p.column,
+                    columns: p.columns,
+                    rows: p.rows,
+                    offset: p.offset,
+                    layer: p.layer,
+                    withheld: None,
+                };
+                Some((placed, p.bitmap.clone()))
+            })
+            .collect()
+    }
+
+    /// Its head on the state route (1.30): how its lines are numbered and all else a window
+    /// draws besides them.
+    pub fn program_head(&self) -> program::Head {
+        let grid = self.term.grid();
+        let mode = *self.term.mode();
+        let asked = self.term.cursor_style();
+        let point = grid.cursor.point;
+        let shown = mode.contains(TermMode::SHOW_CURSOR) && asked.shape != CursorShape::Hidden;
+        let cursor = (shown.then(|| {
+            Some(program::Cursor {
+                column: u16::try_from(point.column.0).ok()?,
+                row: u16::try_from(point.line.0).ok()?,
+                shape: match asked.shape {
+                    CursorShape::Underline => program::Shape::Underline,
+                    CursorShape::Beam => program::Shape::Bar,
+                    _ => program::Shape::Block,
+                },
+                blinks: asked.blinking,
+            })
+        }))
+        .flatten();
+        let numbering = self.counting.numbering;
+        program::Head {
+            columns: u16::try_from(grid.columns()).unwrap_or(u16::MAX),
+            rows: u16::try_from(grid.screen_lines()).unwrap_or(u16::MAX),
+            epoch: numbering.epoch,
+            base: numbering.base,
+            history: self.history().min(numbering.base),
+            alternate: mode.contains(TermMode::ALT_SCREEN),
+            cursor,
+            mouse: mode.intersects(TermMode::MOUSE_MODE),
+            title: self.title.clone(),
+            bells: self.bells,
+            exited: self.exited,
+        }
+    }
+
+    /// The rows it shows now, top first, as data: what the state route sends and what both
+    /// routes draw (`cellix_components::terminal`).
     pub fn shown_rows(&self) -> Vec<program::Row> {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
@@ -3352,9 +3427,10 @@ impl Dock {
     }
 
     /// The names of what would stop if the pane closed.
-    /// What a program here last put on the clipboard, once.
-    pub fn take_copied(&mut self) -> Option<String> {
-        self.sessions.iter_mut().find_map(|s| s.copied.take())
+    /// What a program here last put on the clipboard, once, with the program's identity on
+    /// the state route.
+    pub fn take_copied(&mut self) -> Option<(cellix_wire::state::ObjectId, String)> {
+        (self.sessions.iter_mut()).find_map(|s| Some((s.object, s.copied.take()?)))
     }
 
     pub fn busy(&self) -> Vec<String> {

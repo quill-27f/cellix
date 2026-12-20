@@ -2179,6 +2179,10 @@ pub struct App {
     workflow: workflow::State,
     /// Set when the user asks to leave.
     pub quit: bool,
+    /// In a test with `CELLIX_APP_ROUTE=state`, what's drawn and pressed goes through the
+    /// workspace server's state route and a state client's window (#115 step 5).
+    #[cfg(test)]
+    pub(crate) route: crate::server::state_harness::RouteCell,
 }
 
 impl App {
@@ -2398,6 +2402,8 @@ impl App {
             search,
             workflow: workflow::State::default(),
             quit: false,
+            #[cfg(test)]
+            route: crate::server::state_harness::RouteCell::from_env(),
         };
         app.dock.docked = app.docked();
         app.agents.docked = app.docked();
@@ -4364,8 +4370,12 @@ impl App {
         for name in std::mem::take(&mut self.dock.ended) {
             self.say(format!("{name} ended, so its tab closed"));
         }
-        if let Some(text) = self.dock.take_copied() {
-            self.copy_text(text, "Copied");
+        if let Some((id, text)) = self.dock.take_copied() {
+            // A state window that pressed last pressed for it: the copy is that window's.
+            match self.views.programs_by {
+                Some(view) => self.views.program_copies.push((view, id, text)),
+                None => self.copy_text(text, "Copied"),
+            }
         }
         let searched = self.search.poll();
         let reviewed = self.review.as_mut().is_some_and(Review::poll) | self.poll_task_page();
@@ -6254,6 +6264,10 @@ impl App {
     }
 
     pub fn handle(&mut self, event: Event) {
+        #[cfg(test)]
+        let Some(event) = crate::server::state_harness::handle(self, event) else {
+            return;
+        };
         self.handle_input(event, None);
     }
 
@@ -6279,6 +6293,7 @@ impl App {
         };
         if acts {
             self.views.sizing = self.views.current;
+            self.views.programs_by = None;
         }
         // Whether Ctrl is held, for the pointer's link look. A key or a move carries it; a
         // terminal sends nothing when Ctrl alone goes down, so the shape follows at the next.
@@ -15215,8 +15230,9 @@ impl App {
 
     /// Keeps each session as big as the pane it's in.
     fn fit_dock(&mut self) {
-        // Only the window that acted last sizes them (`App::sizing_view`).
-        if !self.sizing_now() {
+        // Only the window that acted last sizes them (`App::sizing_view`), and none while a
+        // state window does (`Views::programs_by`).
+        if !self.sizing_now() || self.views.programs_by.is_some() {
             return;
         }
         if let (Some(screen), Some(size)) = (self.dock_screen(), self.session_size()) {
@@ -24408,6 +24424,10 @@ impl App {
     }
 
     pub fn draw(&self, grid: &mut Grid) {
+        #[cfg(test)]
+        if crate::server::state_harness::draw(self, grid) {
+            return;
+        }
         grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
         self.finish_caret(grid);
     }

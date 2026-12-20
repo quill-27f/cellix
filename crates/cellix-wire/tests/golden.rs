@@ -194,7 +194,11 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
-    for msg in golden_state().into_iter().chain(golden_tree()) {
+    for msg in golden_state()
+        .into_iter()
+        .chain(golden_tree())
+        .chain(golden_program())
+    {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
             Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -339,6 +343,7 @@ fn golden_state() -> Vec<Either> {
             outcome: Outcome::Rejected,
             revision: 2,
             correction: Some("read only".into()),
+            refused: None,
         })),
         Either::Client(ClientMsg::Resync(Resync {
             last_good: 3,
@@ -374,6 +379,8 @@ fn golden_tree() -> Vec<Either> {
                 destructive: true,
             },
         ],
+        default: None,
+        cancel: None,
     };
     let act = |serial, target, action| {
         Either::Client(ClientMsg::Act(Act {
@@ -411,6 +418,7 @@ fn golden_tree() -> Vec<Either> {
                     active: None,
                     root: "golden".into(),
                     branch: Some("main".into()),
+                    programs: Vec::new(),
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -462,9 +470,263 @@ fn golden_tree() -> Vec<Either> {
     ]
 }
 
+/// A program on the state route (1.30): its tab in the shell, a watch of its screen and some
+/// history, a snapshot of its head and lines, the changes that follow (head, lines, Find's
+/// answer, pictures, a copy it asked for) and every kind of input a window sends it.
+fn golden_program() -> Vec<Either> {
+    use cellix_wire::state::program::{
+        CellStyle, Colour, Cursor, Found, Head, Line, Placed, Row, Shape, Span, flags,
+    };
+    use cellix_wire::state::{
+        Act, Action, Button, Change, Delta, Lines, Mark, Object, Outcome, ProgramTab, Question,
+        Refused, Reply, Shell, Snapshot, Watch,
+    };
+    let head = Head {
+        columns: 80,
+        rows: 24,
+        epoch: 2,
+        base: 120,
+        history: 120,
+        alternate: false,
+        cursor: Some(Cursor {
+            column: 9,
+            row: 23,
+            shape: Shape::Bar,
+            blinks: true,
+        }),
+        mouse: false,
+        title: Some("cargo test".into()),
+        bells: 1,
+        exited: false,
+    };
+    let line = |at, text: &str| Line {
+        at,
+        row: Row {
+            spans: vec![
+                Span {
+                    text: text.into(),
+                    style: CellStyle {
+                        fg: Colour::Indexed(2),
+                        bg: Colour::Default,
+                        flags: flags::BOLD | flags::UNDERCURL,
+                        underline: Some(Colour::Rgb(255, 0, 0)),
+                        link: Some("https://example.com".into()),
+                    },
+                    wide: false,
+                    marks: vec![(0, "\u{301}".into())],
+                },
+                Span {
+                    text: "界".into(),
+                    style: CellStyle::default(),
+                    wide: true,
+                    marks: Vec::new(),
+                },
+            ],
+        },
+    };
+    let act = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 50,
+            revision: 0,
+            action,
+        }))
+    };
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 6,
+            seq: 7,
+            through: 5,
+            changes: vec![Change::Shell(Shell {
+                revision: 6,
+                programs: vec![
+                    ProgramTab {
+                        id: 50,
+                        label: "claude".into(),
+                        whole: "claude in cellix".into(),
+                        serial: 3,
+                        name: "claude".into(),
+                        agent: Some("claude".into()),
+                        shell: true,
+                        task: false,
+                        browser: false,
+                        running: true,
+                        exited: false,
+                        context: Some(42),
+                        mark: Some(Mark::NeedsYou),
+                        acp: false,
+                    },
+                    ProgramTab {
+                        id: 51,
+                        label: "codex".into(),
+                        mark: Some(Mark::Question),
+                        ..ProgramTab::default()
+                    },
+                    ProgramTab {
+                        id: 52,
+                        label: "gemini".into(),
+                        mark: Some(Mark::Failed),
+                        ..ProgramTab::default()
+                    },
+                ],
+                ..Shell::default()
+            })],
+        })),
+        Either::Client(ClientMsg::Watch(Watch {
+            id: 50,
+            generation: 1,
+            ranges: vec![Lines::new(100, 144)],
+            need: vec![Lines::new(100, 144)],
+            resolution: 0,
+        })),
+        Either::Server(ServerMsg::Snapshot(Snapshot {
+            epoch: 9,
+            seq: 8,
+            objects: vec![Object::Program {
+                id: 50,
+                head: head.clone(),
+                generation: 1,
+                lines: vec![line(100, "older"), line(120, "top")],
+            }],
+            through: 5,
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 8,
+            seq: 9,
+            through: 5,
+            changes: vec![
+                Change::Program {
+                    id: 50,
+                    head: Head {
+                        base: 121,
+                        history: 121,
+                        ..head
+                    },
+                },
+                Change::Lines {
+                    id: 50,
+                    generation: 1,
+                    lines: vec![line(144, "ok")],
+                },
+                Change::Found {
+                    id: 50,
+                    epoch: 2,
+                    found: vec![Found {
+                        line: 100,
+                        column: 0,
+                        columns: 5,
+                    }],
+                },
+                Change::Pictures {
+                    id: 50,
+                    placed: vec![
+                        Placed {
+                            bitmap: 1 << 60,
+                            line: 130,
+                            column: 4,
+                            columns: 10.0,
+                            rows: 5.5,
+                            offset: (0.25, 0.5),
+                            layer: -1,
+                            withheld: None,
+                        },
+                        Placed {
+                            bitmap: 9,
+                            line: 140,
+                            column: 0,
+                            columns: 40.0,
+                            rows: 20.0,
+                            offset: (0.0, 0.0),
+                            layer: 0,
+                            withheld: Some("too big to show here (300 MiB)".into()),
+                        },
+                    ],
+                },
+                Change::Copy {
+                    id: 50,
+                    text: "copied".into(),
+                },
+            ],
+        })),
+        act(
+            6,
+            Action::Key {
+                key: Key::Up,
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            },
+        ),
+        act(7, Action::Paste("pasted".into())),
+        act(
+            8,
+            Action::Mouse {
+                kind: cellix_wire::MouseKind::Left,
+                column: 3,
+                row: 4,
+                fine: (3.5, 4.25),
+                mods: Mods::default(),
+            },
+        ),
+        act(
+            9,
+            Action::Resize {
+                columns: 100,
+                rows: 30,
+            },
+        ),
+        act(10, Action::Focus(true)),
+        act(11, Action::Find("error".into())),
+        // A refusal that says which document and lines it's about (1.30).
+        Either::Server(ServerMsg::Reply(Reply {
+            serial: 0,
+            outcome: Outcome::Rejected,
+            revision: 4,
+            correction: Some("Line 21 of long.txt is too long to show here (9 MiB)".into()),
+            refused: Some(Refused {
+                id: 7,
+                generation: 3,
+                lines: Lines::new(20, 21),
+            }),
+        })),
+        // A question with the answers Enter and Esc give (1.30).
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 9,
+            seq: 10,
+            through: 0,
+            changes: vec![Change::Question(Question {
+                id: 41,
+                title: "Allow this site to read the clipboard?".into(),
+                detail: String::new(),
+                buttons: vec![
+                    Button {
+                        label: "Allow".into(),
+                        destructive: false,
+                    },
+                    Button {
+                        label: "Don't allow".into(),
+                        destructive: false,
+                    },
+                ],
+                default: Some(1),
+                cancel: Some(1),
+            })],
+        })),
+    ]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
-    for msg in golden_state().into_iter().chain(golden_tree()) {
+    for msg in golden_state()
+        .into_iter()
+        .chain(golden_tree())
+        .chain(golden_program())
+    {
         match msg {
             Either::Client(msg) => {
                 let bytes = cellix_wire::encode(&msg).unwrap();
@@ -741,9 +1003,9 @@ struct OldShell {
     active: Option<u64>,
 }
 
-/// 1.16's facts on a tab and the shell are fields a 1.13 window passes over, and a 1.13
-/// server's shell reads on 1.16 with them at their defaults: neither side needs the other's
-/// version to read the shell.
+/// 1.16's facts on a tab and the shell, and 1.30's programs, are fields a 1.13 window passes
+/// over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
+/// needs the other's version to read the shell.
 #[test]
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
@@ -760,6 +1022,22 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         active: Some(7),
         root: "golden".into(),
         branch: Some("main".into()),
+        programs: vec![cellix_wire::state::ProgramTab {
+            id: 50,
+            label: "zsh".into(),
+            whole: "zsh".into(),
+            serial: 1,
+            name: "zsh".into(),
+            agent: None,
+            shell: true,
+            task: false,
+            browser: false,
+            running: false,
+            exited: false,
+            context: None,
+            mark: None,
+            acp: false,
+        }],
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(
@@ -786,6 +1064,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             }],
             root: String::new(),
             branch: None,
+            programs: Vec::new(),
             ..new
         }
     );

@@ -11,19 +11,21 @@ mod chrome;
 mod palette;
 mod pane;
 mod prediction;
+mod program;
 mod question;
 mod tree;
 
 use std::collections::HashMap;
 
 use cellix_render::{Grid, Measure, Rect, Style};
-use cellix_wire::state::{Act, Action, Lines, ObjectId, Reply, SHELL};
+use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
+pub use program::{ProgramPart, Said};
 pub use question::Asking;
 pub use tree::{Item, Pressed, Tree};
 
@@ -84,6 +86,9 @@ pub struct Window {
     serial: u64,
     pub chrome: Chrome,
     pub panes: Vec<Pane>,
+    /// The side pane's programs this window shows (1.30), each in the area the layout gives
+    /// it: the parts draw and take input there, and say through `program_out` what goes.
+    pub programs: Vec<ProgramPart>,
     /// The pane with the keyboard.
     pub focus: usize,
     pub prediction: Prediction,
@@ -172,6 +177,7 @@ impl Window {
             serial: 0,
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
+            programs: Vec::new(),
             focus: 0,
             prediction: Prediction::default(),
             watched: HashMap::new(),
@@ -422,6 +428,8 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        // What a program copied after this window's key or press (1.30).
+        out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.replay(replica));
         self.clamp(replica);
         out.extend(self.watch(replica));
@@ -479,11 +487,13 @@ impl Window {
             };
             let mut want = vec![pane.wanted(lines)];
             // The caret's line, where typing goes, though scrolled away from it, and the
-            // selection's other end, which typing over it needs as much.
+            // selection's other end, which typing over it needs as much. With the line
+            // either side: a move up or down measures it, and the empty line after a last
+            // line end is known only from the line before it, since no chunk holds it.
             if i == self.focus {
                 let view = pane.view();
                 for line in std::iter::once(view.caret.0).chain(view.anchor.map(|a| a.0)) {
-                    let end = Lines::new(line, line.saturating_add(1));
+                    let end = Lines::new(line.saturating_sub(1), line.saturating_add(2));
                     want.push((end, end));
                 }
             }
@@ -542,14 +552,58 @@ impl Window {
             // Not of an action: lines asked for that the server won't send. What waited
             // for them would wait for good.
             if reply.serial == 0 {
-                self.waiting.clear();
-                self.waiting_for = None;
-                self.done_copying();
-                self.refused = (self.panes.iter())
-                    .filter_map(|p| p.doc)
-                    .filter_map(|id| Some((id, replica.doc(id)?.generation)))
-                    .collect();
+                match &reply.refused {
+                    Some(refused) => self.refused_lines(replica, refused),
+                    None => self.refused_anything(replica),
+                }
             }
+        }
+    }
+
+    /// Lines of one document refused, under the watch they were asked with: only what waited
+    /// for those lines there is dropped. One under another watch is of lines since asked
+    /// for again.
+    fn refused_lines(&mut self, replica: &Replica, refused: &Refused) {
+        let id = refused.id;
+        if replica
+            .doc(id)
+            .is_none_or(|d| d.generation != refused.generation)
+        {
+            return;
+        }
+        if !self.refused.contains(&(id, refused.generation)) {
+            self.refused.push((id, refused.generation));
+        }
+        let meets = |from: u32, to: u32| refused.lines.start <= to && from < refused.lines.end;
+        // What waits, waits in the focused pane for its selection's ends and the line either
+        // side, as watched.
+        let view = self.panes[self.focus].view();
+        let waits_there = (self.waiting_for.as_ref()).is_some_and(|(_, on, _)| *on == id)
+            && std::iter::once(view.caret.0)
+                .chain(view.anchor.map(|a| a.0))
+                .any(|line| meets(line.saturating_sub(1), line.saturating_add(1)));
+        if waits_there {
+            self.waiting.clear();
+            self.waiting_for = None;
+        }
+        if (self.copying).is_some_and(|c| c.id == id && meets(c.from.0, c.to.0)) {
+            self.done_copying();
+        }
+    }
+
+    /// A refusal that doesn't say what it's about, from a server before 1.30: everything
+    /// waiting for lines is dropped, and the window says so.
+    fn refused_anything(&mut self, replica: &Replica) {
+        let dropped = !self.waiting.is_empty() || self.copying.is_some();
+        self.waiting.clear();
+        self.waiting_for = None;
+        self.done_copying();
+        self.refused = (self.panes.iter())
+            .filter_map(|p| p.doc)
+            .filter_map(|id| Some((id, replica.doc(id)?.generation)))
+            .collect();
+        if dropped && let Some(said) = &mut self.said {
+            said.push_str(": what waited for lines was dropped");
         }
     }
 
@@ -861,8 +915,13 @@ impl Window {
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
-                if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
-                    self.panes[self.focus].step(&doc, key, mods.shift);
+                match self.active().map(|id| self.shown(replica, id)) {
+                    Some(Some(doc)) if doc.known && self.panes[self.focus].can_step(&doc, key) => {
+                        self.panes[self.focus].step(&doc, key, mods.shift);
+                    }
+                    // A line it measures isn't here: it waits for it, and typing behind it.
+                    Some(_) => self.blocked = true,
+                    None => {}
                 }
                 Vec::new()
             }
@@ -1074,6 +1133,22 @@ impl Window {
         let out = self.act_on(replica, SHELL, Action::Open(path.clone()));
         self.opening = Some((self.serial, path));
         out
+    }
+
+    /// What a program's part said, as messages: its actions go to the program as `Act`s
+    /// (never predicted, so at no revision), its watches as they are, and its copies to the
+    /// clipboard.
+    pub fn program_out(&mut self, id: ObjectId, said: Vec<Said>) -> Vec<Out> {
+        (said.into_iter())
+            .map(|said| match said {
+                Said::Act(action) => {
+                    self.serial += 1;
+                    self.send(id, 0, action)
+                }
+                Said::Watch(watch) => Out::Send(ClientMsg::Watch(watch)),
+                Said::Clipboard(text) => Out::Clipboard(text),
+            })
+            .collect()
     }
 
     /// Acts on the focused pane's document.
