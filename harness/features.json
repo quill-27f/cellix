@@ -15224,6 +15224,27 @@
     "passes": true
   },
   {
+    "id": "ports-empty-state-hierarchy",
+    "milestone": 17,
+    "title": "The empty Ports list says its state in the text's colour above a quieter explanation",
+    "test": "the_empty_ports_list_says_its_state_above_the_quiet_explanation",
+    "passes": true
+  },
+  {
+    "id": "needs-you-is-amber-and-only-failure-red",
+    "milestone": 17,
+    "title": "What needs the person is amber in every notification, and only a failed test is red",
+    "test": "what_needs_the_person_is_amber_and_only_a_failure_is_red",
+    "passes": true
+  },
+  {
+    "id": "desktop-inbox-needs-you-card-amber-pills",
+    "milestone": 17,
+    "title": "Desktop's needs-you cards have an amber border and dot, and their buttons are pills",
+    "test": "a_needs_you_card_is_amber_and_its_buttons_are_pills",
+    "passes": true
+  },
+  {
     "id": "dialog-arm-300ms",
     "milestone": 17,
     "title": "An answer that loses work is taken only once its dialog's buttons have stood 300 ms; sooner dims the button, and Escape answers at once",
@@ -15398,6 +15419,76 @@
     "milestone": 17,
     "title": "A cell size the terminal says after Cellix stopped waiting is taken, so a press in pixels after a resize lands by it, not by the guess",
     "test": "pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-keymap",
+    "milestone": 17,
+    "title": "Ctrl and a reported digit is the numbered tab's key; legacy control bytes are not",
+    "test": "a_reported_ctrl_digit_shows_a_tab_and_the_bytes_that_stand_for_one_do_not",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-files",
+    "milestone": 17,
+    "title": "Ctrl+1..8 shows the file's Nth tab, Ctrl+9 the last, past the last does nothing",
+    "test": "ctrl_and_a_number_shows_that_tab_and_ctrl_9_the_last",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-side-pane",
+    "milestone": 17,
+    "title": "With the side pane focused Ctrl+digits walk its tabs and never reach the program in front",
+    "test": "ctrl_and_a_number_walks_the_side_panes_tabs_when_it_has_focus",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-palette",
+    "milestone": 17,
+    "title": "The numbered tabs have their keys and nine palette entries; a person's own Ctrl+N wins",
+    "test": "the_numbered_tabs_have_their_keys_and_their_palette_entries",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-hover",
+    "milestone": 17,
+    "title": "A tab's hover names the key that shows it",
+    "test": "a_file_tab_names_the_key_that_shows_it",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-pty",
+    "milestone": 17,
+    "title": "A terminal's CSI u Ctrl+digits show tabs",
+    "test": "pty_ctrl_digits_reported_by_the_terminal_show_the_tabs",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-legacy-pty",
+    "milestone": 17,
+    "title": "Legacy Ctrl+3 stays Esc and Ctrl+4 still splits",
+    "test": "pty_legacy_control_bytes_keep_their_meaning_and_show_no_tab",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-desktop",
+    "milestone": 17,
+    "title": "Desktop sends Control and a digit as the numbered tab's key, Command and a digit not",
+    "test": "control_and_a_digit_is_a_numbered_tab_and_command_and_a_digit_is_not",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-wire-1-28",
+    "milestone": 17,
+    "title": "The numbered tab's key is wire 1.28 and round-trips",
+    "test": "a_numbered_tabs_key_round_trips_and_is_new_in_1_28",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-old-server",
+    "milestone": 17,
+    "title": "A server older than 1.28 is sent no numbered tab key",
+    "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
     "passes": true
   }
 ]

@@ -98,7 +98,17 @@ impl App {
         let height = self.ports_screen().map_or(0, |s| {
             s.h.saturating_sub(model::HEADER_ROWS.min(s.h.saturating_sub(1))) as usize
         });
-        self.port_rows().len().saturating_sub(height)
+        // The first row from which the rest fit: a row nothing listens behind takes two lines.
+        let rows = self.port_rows();
+        let (mut lines, mut shown) = (0usize, 0usize);
+        for row in rows.iter().rev() {
+            lines += usize::from(row.lines());
+            if lines > height {
+                break;
+            }
+            shown += 1;
+        }
+        rows.len() - shown
     }
 
     fn ports_top(&self) -> usize {

@@ -27,6 +27,11 @@ pub enum Key {
     PageUp,
     PageDown,
     F(u8),
+    /// A digit 1 to 9 pressed with Control, as the terminal reported it: the Kitty keyboard
+    /// protocol or CSI u, or a window's own keys. Legacy terminals send the control bytes for
+    /// some of those (Ctrl+3 is Esc, Ctrl+4 and Ctrl+7 are Ctrl+\ and Ctrl+/), which keep
+    /// their meaning and arrive as other keys, so this is never made from them.
+    Number(u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -175,6 +180,8 @@ pub enum Command {
     CloseTab,
     NextTab,
     PreviousTab,
+    /// Shows the focused pane's tab with this number, 1 to 8, or its last tab for 9.
+    ShowTab(u8),
     SplitPane,
     FocusNextPane,
     ToggleSidebar,

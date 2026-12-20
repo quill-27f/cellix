@@ -606,6 +606,15 @@ fn translate(event: ct::Event, pixels: Option<(usize, usize)>) -> Option<Event> 
     Some(match event {
         ct::Event::Key(k) if k.kind != KeyEventKind::Release => {
             let key = match k.code {
+                // Only a terminal that names the key itself (CSI u, Kitty's protocol) means a
+                // digit with Control: the control bytes that stand for Ctrl+3 to Ctrl+7 are
+                // Esc, Ctrl+\ and the others, and arrive as those.
+                KeyCode::Char(c @ '1'..='9')
+                    if k.modifiers == KeyModifiers::CONTROL
+                        && k.state.contains(ct::KeyEventState::CSI_U) =>
+                {
+                    Key::Number(c as u8 - b'0')
+                }
                 KeyCode::Char(c) => Key::Char(c),
                 KeyCode::Enter => Key::Enter,
                 KeyCode::Tab => Key::Tab,

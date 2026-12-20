@@ -1388,6 +1388,63 @@ fn pty_ctrl_shift_p_and_cmd_p_work_as_in_vs_code() {
     screen.wait_exit();
 }
 
+/// Ctrl and a digit, as a terminal with the Kitty keyboard protocol or CSI u reports it, shows
+/// that tab (Ctrl+1 to 8) or the last (Ctrl+9), as in VS Code on a Mac.
+#[test]
+#[cfg(unix)]
+fn pty_ctrl_digits_reported_by_the_terminal_show_the_tabs() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt", "other.txt"]);
+    screen.wait_for("other contents");
+    screen.send(b"\x1b[49;5u"); // Ctrl+1
+    screen.wait_for("hello from a file");
+    screen.wait_gone("other contents");
+    screen.send(b"\x1b[50;5u"); // Ctrl+2
+    screen.wait_for("other contents");
+    screen.wait_gone("hello from a file");
+    screen.send(b"\x1b[49;5u");
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[57;5u"); // Ctrl+9: the last
+    screen.wait_for("other contents");
+    screen.send(b"\x1b[49;5u");
+    screen.wait_for("hello from a file");
+    // A number past the last tab does nothing.
+    screen.send(b"\x1b[56;5u"); // Ctrl+8
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(screen.contents().contains("hello from a file"));
+    assert!(!screen.contents().contains("other contents"));
+    screen.send(b"\x11");
+    screen.wait_exit();
+}
+
+/// A legacy terminal's bytes for Ctrl+digit are other keys, which keep their meaning: Ctrl+3 is
+/// Esc and Ctrl+2 is NUL, which show no tab; Ctrl+4 (0x1c) still splits the pane.
+#[test]
+#[cfg(unix)]
+fn pty_legacy_control_bytes_keep_their_meaning_and_show_no_tab() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt", "other.txt"]);
+    screen.wait_for("other contents");
+    screen.send(b"\x1b"); // Ctrl+3, and Esc
+    screen.send(b"\x00"); // Ctrl+2
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(screen.contents().contains("other contents"));
+    assert!(!screen.contents().contains("hello from a file"));
+    screen.send(b"\x1c"); // Ctrl+4: split the pane
+    let deadline = Instant::now() + WAIT;
+    while screen.contents().matches("other contents").count() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the split never showed:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!screen.contents().contains("hello from a file"));
+    screen.send(b"\x11");
+    screen.wait_exit();
+}
+
 #[test]
 #[cfg(unix)]
 fn pty_harness_setup_from_the_palette_saves_in_the_open_workspace() {

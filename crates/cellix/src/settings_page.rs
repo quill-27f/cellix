@@ -5050,7 +5050,13 @@ mod tests {
         let bindings = keys::Bindings::default();
         for shortcut in keys::shortcuts(&Default::default()) {
             for key in &shortcut.keys {
-                let event = keys::parse(key).unwrap();
+                let mut event = keys::parse(key).unwrap();
+                // The numbered tabs' keys are the digit as a terminal reports it.
+                if let (cellix_input::Command::ShowTab(n), cellix_input::Key::Char(_)) =
+                    (shortcut.command, event.key)
+                {
+                    event.key = cellix_input::Key::Number(n);
+                }
                 assert_eq!(bindings.command(event), Some(shortcut.command), "{key}");
             }
         }
