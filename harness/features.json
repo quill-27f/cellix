@@ -15574,5 +15574,40 @@
     "title": "A tab list with a tab still loading does not make the other tabs forget their emulation",
     "test": "a_tab_list_with_a_tab_still_loading_does_not_make_the_others_forget_theirs",
     "passes": true
+  },
+  {
+    "id": "state-status-room",
+    "milestone": 17,
+    "title": "On the state route the status row's words keep clear of the terminal's workspace chips, as the frame route's do",
+    "test": "the_status_row_leaves_the_workspace_chips_their_room",
+    "passes": true
+  },
+  {
+    "id": "state-status-ui-font",
+    "milestone": 17,
+    "title": "On the state route the status row is in the interface font, with what's said at the left and the caret's place at the right, as the frame route's",
+    "test": "the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font",
+    "passes": true
+  },
+  {
+    "id": "state-pane-current-line",
+    "milestone": 17,
+    "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",
+    "test": "the_carets_line_is_marked_and_its_number_emphasised",
+    "passes": true
+  },
+  {
+    "id": "state-pane-scrollbar",
+    "milestone": 17,
+    "title": "A state window's editor shows a scrollbar thumb for a file longer than the pane, which moves as it scrolls, and its code stops short of it",
+    "test": "a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar",
+    "passes": true
+  },
+  {
+    "id": "state-sheets-on-the-frame",
+    "milestone": 17,
+    "title": "On pictures, a state window's editor and side pane are rounded sheets on the window's frame, with the frame between them, and none on cells",
+    "test": "the_editor_and_the_side_pane_are_sheets_on_the_frame",
+    "passes": true
   }
 ]

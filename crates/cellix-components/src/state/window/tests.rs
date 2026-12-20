@@ -185,9 +185,19 @@ impl Fixture {
             .to_string()
     }
 
-    /// What the window shows on text row `n`, after the line numbers' five columns.
+    /// What the window shows on text row `n`, after the line numbers' five columns and
+    /// before the scrollbar's track in the last.
     fn shown(&self, n: u16) -> String {
-        self.row(n + 1).chars().skip(5).collect()
+        let row: String = self
+            .row(n + 1)
+            .chars()
+            .take(usize::from(self.grid.width()) - 1)
+            .collect();
+        row.chars()
+            .skip(5)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     }
 
     fn acts(&self) -> Vec<&Act> {
@@ -207,7 +217,7 @@ fn the_tabs_and_lines_are_drawn_from_the_replica() {
     assert!(f.row(0).contains("b.txt"), "{}", f.row(0));
     assert_eq!(f.shown(0), "alpha");
     assert_eq!(f.shown(1), "beta");
-    assert!(f.row(7).contains("a.txt  Ln 1, Col 1"), "{}", f.row(7));
+    assert!(f.row(7).contains("Ln 1, Col 1"), "{}", f.row(7));
     let tabs: Vec<_> = (f.grid.regions().iter())
         .filter(|r| matches!(r.kind, RegionKind::Tab { .. }))
         .map(|r| (r.label.clone(), r.state))
@@ -218,6 +228,75 @@ fn the_tabs_and_lines_are_drawn_from_the_replica() {
             (Some("a.txt".into()), region::SELECTED),
             (Some("b.txt".into()), 0)
         ]
+    );
+}
+
+/// The status row is the frame route's: its words in the interface's font, not the code's,
+/// what's said at the left and where the caret is at the right, and no path, which the tab
+/// already names (VS Code's status bar).
+#[test]
+fn the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.window.said = Some("Saved a.txt".into());
+    f.draw();
+    let width = f.grid.width();
+    let row = f.row(7);
+    assert!(
+        !row.contains("a.txt  Ln"),
+        "no path before the caret: {row:?}"
+    );
+    let said = row.find("Saved a.txt").expect("said");
+    let caret = row.find("Ln 1, Col 1").expect("caret");
+    assert!(said < caret, "said left of the caret: {row:?}");
+    assert!(
+        row.trim_end().ends_with("Ln 1, Col 1"),
+        "the caret at the right: {row:?}"
+    );
+    assert!(
+        usize::from(width) - row.trim_end().chars().count() >= 1,
+        "a column after it: {row:?}"
+    );
+    let words: Vec<_> = (f.grid.paint.iter())
+        .filter_map(|p| match p {
+            cellix_render::Paint::Text { y, text, font, .. } if *y == 7 * cellix_render::UNIT => {
+                Some((text.clone(), font.mono))
+            }
+            _ => None,
+        })
+        .collect();
+    for wanted in ["Saved a.txt", "Ln 1, Col 1"] {
+        assert!(
+            words
+                .iter()
+                .any(|(text, mono)| text.contains(wanted) && !mono),
+            "{wanted} not in the interface font: {words:?}"
+        );
+    }
+}
+
+/// The status row shares the window's foot with the terminal's workspace chips: its words
+/// start after the room the chips take on the left and stop short of what they take on the
+/// right, as the frame route's do (claude-panels' finding on the state route).
+#[test]
+fn the_status_row_leaves_the_workspace_chips_their_room() {
+    let mut f = fixture("alpha\nbeta\n");
+    let width = f.grid.width();
+    f.window.chrome.room = (12, 6);
+    f.window.said = Some("Saved".into());
+    f.draw();
+    let row = f.row(7);
+    let chars: Vec<char> = row.chars().collect();
+    assert!(
+        chars.iter().take(13).all(|c| *c == ' '),
+        "words under the left chips: {row:?}"
+    );
+    assert!(
+        row.contains("Saved") && row.contains("Ln 1, Col 1"),
+        "{row:?}"
+    );
+    assert!(
+        chars.len() < usize::from(width - 6),
+        "words under the right chips: {row:?}"
     );
 }
 
@@ -448,8 +527,9 @@ fn the_pane_is_drawn_in_the_window_s_theme() {
         let row = f.grid.row_text(1);
         let text = row.find("alpha").expect("the first line") as u16;
         let (_, h) = f.window.size;
-        assert_eq!(f.grid.cell(1, 1).style, theme.gutter, "a line number");
-        assert_eq!(f.grid.cell(text, 1).style, theme.text, "a line's text");
+        // The second line: the caret's, the first, is on the current line's ground.
+        assert_eq!(f.grid.cell(1, 2).style, theme.gutter, "a line number");
+        assert_eq!(f.grid.cell(text, 2).style, theme.text, "a line's text");
         assert_eq!(
             f.grid.cell(text, h - 3).style.bg,
             theme.text.bg,
@@ -1090,9 +1170,9 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         client.input(&key(Key::Down, false), &CellMeasure);
     }
     assert_eq!(client.window.panes[0].view().caret, (5, 0));
-    // With no path, the status row names it by its label.
+    // The status row says where the caret is; the tab names it, by its label with no path.
     assert!(
-        status(&mut client).contains(" untitled  Ln 6, Col 1"),
+        status(&mut client).contains("Ln 6, Col 1"),
         "{}",
         status(&mut client)
     );
@@ -1951,12 +2031,22 @@ fn a_panes_body_is_drawn_in_the_windows_theme() {
             .expect("line 0 drawn");
         let x = f.grid.row_text(y).find("line 0").unwrap() as u16;
         assert_eq!(f.grid.cell(x, y).style.bg, theme.selection, "the selection");
-        assert_eq!(f.grid.cell(x + 4, y).style, theme.text, "the text after it");
-        assert_eq!(f.grid.cell(x - 3, y).style, theme.gutter, "the line number");
+        // The caret's line, on the current line's ground with its number emphasised.
+        let ground = Style {
+            bg: theme.line,
+            ..theme.text
+        };
+        assert_eq!(f.grid.cell(x + 4, y).style, ground, "the text after it");
+        let number = Style {
+            fg: theme.number_active,
+            bg: theme.line,
+            ..theme.gutter
+        };
+        assert_eq!(f.grid.cell(x - 3, y).style, number, "the line number");
         assert_eq!(
             f.grid.cell(w - 1, y).style.bg,
-            theme.text.bg,
-            "the row's end"
+            theme.line,
+            "the row's end, under the scrollbar"
         );
         let missing = (0..h)
             .find(|y| f.grid.row_text(*y).contains('…'))
@@ -2002,7 +2092,8 @@ fn a_documents_code_is_coloured_by_the_windows_theme() {
         assert_eq!(f.grid.cell(x, y).style.fg, theme.keyword, "fn");
         assert_eq!(f.grid.cell(x + 3, y).style.fg, theme.function, "main");
         assert_eq!(f.grid.cell(x + 7, y).style.fg, theme.text.fg, "(");
-        assert_eq!(f.grid.cell(x, y).style.bg, theme.text.bg);
+        // The caret's line, on the current line's ground.
+        assert_eq!(f.grid.cell(x, y).style.bg, theme.line);
     }
 }
 
@@ -2083,6 +2174,10 @@ fn a_window_shows_its_side_panes_program_beside_the_editor() {
     let side = layout.side.expect("the side pane shows");
     assert_eq!(side.tabs.right(), 120);
     assert!(side.body.w >= 40, "{side:?}");
+    // A column clear at each side: of its line, and of the window's edge, where on pictures
+    // the pane's sheet draws its own.
+    assert_eq!(side.body.x, side.divider.right() + 1);
+    assert_eq!(side.body.right(), side.tabs.right() - 1, "{side:?}");
     assert_eq!(layout.tabs.right(), side.divider.x);
     assert!(layout.panes.iter().all(|p| p.right() <= side.divider.x));
     assert_eq!(layout.status.w, 120, "the status row runs under both");
@@ -2188,15 +2283,15 @@ fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
     drag(&mut f, MouseKind::Up, 80);
     let dragged = f.window.layout().side.unwrap();
     assert_eq!(dragged.divider.x, 80);
-    // 39 columns past the line, the first left blank before the program's text.
+    // 39 columns past the line, the first and the last left blank around the program's text.
     assert_eq!(
         (dragged.tabs.w, dragged.body.x, dragged.body.w),
-        (39, 82, 38)
+        (39, 82, 37)
     );
     assert!(f.acts().iter().any(|a| a.target == PROGRAM
         && a.action
             == Action::Resize {
-                columns: 38,
+                columns: 37,
                 rows: dragged.body.h
             }));
     drag(&mut f, MouseKind::Left, 80);
@@ -2262,4 +2357,136 @@ fn ctrl_j_with_no_program_starts_a_terminal_in_the_side_pane() {
     );
     assert!(f.window.layout().side.is_some());
     assert!(f.window.side.focused, "it has the keyboard");
+}
+
+/// The caret's line is drawn on the theme's current-line ground, to the code's last column,
+/// with its number emphasised, as the frame route's editor draws it; only while the pane has
+/// the keyboard.
+#[test]
+fn the_carets_line_is_marked_and_its_number_emphasised() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("one\ntwo\nthree\n");
+        f.window.theme = theme;
+        f.key(Key::Down, false);
+        f.draw();
+        let pane = f.window.layout().panes[0];
+        let (caret, other) = (pane.y + 1, pane.y + 2);
+        assert_eq!(
+            f.grid.cell(pane.x + 5, caret).style.bg,
+            theme.line,
+            "its text"
+        );
+        assert_eq!(
+            f.grid.cell(pane.right() - 1, caret).style.bg,
+            theme.line,
+            "to the end"
+        );
+        assert_eq!(f.grid.cell(pane.x + 2, caret).style.fg, theme.number_active);
+        assert_eq!(f.grid.cell(pane.x + 2, other).style.fg, theme.gutter.fg);
+        assert_eq!(f.grid.cell(pane.x + 5, other).style.bg, theme.text.bg);
+    }
+    // Not where the keyboard is in the side pane.
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    f.press(side.body.x + 2, side.body.y + 1);
+    f.draw();
+    let pane = f.window.layout().panes[0];
+    let theme = f.window.theme;
+    assert_eq!(f.grid.cell(pane.x + 5, pane.y).style.bg, theme.text.bg);
+    assert_eq!(f.grid.cell(pane.x + 2, pane.y).style.fg, theme.gutter.fg);
+}
+
+/// A file longer than its pane shows a thumb in the pane's last column, as long as the pane
+/// is to the file, which the code stops a column short of so it never meets the thumb or the
+/// line beside it, and
+/// which moves down as the pane scrolls. A file that fits shows none.
+#[test]
+fn a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar() {
+    let text: String = (1..=30)
+        .map(|n| format!("line {n} {}\n", "x".repeat(60)))
+        .collect();
+    let mut f = fixture(&text);
+    let pane = f.window.layout().panes[0];
+    let track = pane.right() - 1;
+    let thumb = |f: &Fixture| -> Vec<u16> {
+        (pane.y..pane.bottom())
+            .filter(|y| f.grid.cell(track, *y).symbol.as_str() == "▐")
+            .collect()
+    };
+    let top = thumb(&f);
+    assert_eq!(top.first(), Some(&pane.y), "{top:?}");
+    assert!(top.len() < usize::from(pane.h), "{top:?}");
+    assert_eq!(
+        f.grid.cell(track - 2, pane.y).symbol.as_str(),
+        "x",
+        "the code"
+    );
+    assert_eq!(
+        f.grid.cell(track - 1, pane.y).symbol.as_str(),
+        " ",
+        "a column short of it"
+    );
+    f.wheel(true);
+    f.wheel(true);
+    f.draw();
+    let down = thumb(&f);
+    assert!(down.first() > top.first(), "{top:?} then {down:?}");
+    let f = fixture("hello\n");
+    assert!(thumb(&f).is_empty(), "a file that fits");
+}
+
+/// A measure with pictures that lays words out as cells do.
+struct Pictures;
+
+impl cellix_render::Measure for Pictures {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        CellMeasure.advances(text, font)
+    }
+
+    fn in_cells(&self) -> bool {
+        false
+    }
+}
+
+/// Where there are pictures the editor and the side pane are sheets on the frame, as the
+/// frame route draws them: each with its corners cut round in the frame's colour and the
+/// theme's line round it, the side pane's starting half way across the column between
+/// them, which is the frame's. On cells there are none: the column's line says it.
+#[test]
+fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
+    use cellix_render::{Bounds, Paint};
+    let mut f = with_program();
+    let theme = f.window.theme;
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    let layout = f.window.layout();
+    let side = layout.side.unwrap();
+    let edges = |f: &Fixture| -> Vec<Bounds> {
+        (f.grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    radius,
+                    fill: None,
+                    border: Some(line),
+                    ..
+                } if *line == theme.border && *radius > 0 => Some(*bounds),
+                _ => None,
+            })
+            .collect()
+    };
+    let rows = f32::from(layout.status.y);
+    let left = f32::from(layout.tabs.x);
+    let divider = f32::from(side.divider.x);
+    let w = f32::from(f.window.size.0);
+    let main = Bounds::cells(left, 0.0, divider - left, rows);
+    let pane = Bounds::cells(divider + 0.5, 0.0, w - divider - 0.5, rows);
+    assert_eq!(edges(&f), [main, pane]);
+    let cut = (f.grid.paint.iter())
+        .filter(|p| matches!(p, Paint::Corners { color, .. } if *color == theme.activity.bg))
+        .count();
+    assert_eq!(cut, 2, "each sheet's corners");
+    // The column's half beside the file is the frame's.
+    assert_eq!(f.grid.cell(side.divider.x, 3).style.bg, theme.activity.bg);
+    f.draw();
+    assert!(edges(&f).is_empty(), "none on cells");
 }
