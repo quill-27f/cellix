@@ -15306,5 +15306,19 @@
     "title": "On pictures, a state window's editor and side pane are rounded sheets on the window's frame, with the frame between them, and none on cells",
     "test": "the_editor_and_the_side_pane_are_sheets_on_the_frame",
     "passes": true
+  },
+  {
+    "id": "state-window-pointer",
+    "milestone": 17,
+    "title": "A state window says the pointer's shape over what's under it, as the frame route does: a bar over text, a hand over tabs and the tree, the two-way arrow on the side pane's line and while it's dragged",
+    "test": "the_pointer_says_what_a_press_does_where_it_is",
+    "passes": true
+  },
+  {
+    "id": "state-window-pointer-in-terminal",
+    "milestone": 17,
+    "title": "The terminal client takes a state window's pointer after each input, as it takes a frame window's from the server, and sets it by OSC 22",
+    "test": "a_state_window_says_its_pointer_over_the_file_and_the_tree",
+    "passes": true
   }
 ]

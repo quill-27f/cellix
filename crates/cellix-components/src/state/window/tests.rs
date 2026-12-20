@@ -2264,6 +2264,88 @@ fn the_side_pane_takes_the_keyboard_when_pressed_and_ctrl_j_puts_it_away() {
 /// The line between the editor and the side pane is dragged to size it, each side keeping
 /// its least, and the program is sized again to fit; a question over the window still takes
 /// the keys before the side pane does.
+/// The pointer says what a press does where it is, as the frame route's (`App::pointer`): a
+/// bar over text, the editor's and a program's, a hand over tabs and the tree's rows, and the
+/// two-way arrow on the side pane's line and while it's dragged. Desktop and the terminal ask
+/// it after each input.
+#[test]
+fn the_pointer_says_what_a_press_does_where_it_is() {
+    use cellix_wire::Pointer;
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    let moved = |f: &mut Fixture, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Move,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+        f.window.pointer(&f.replica)
+    };
+    assert_eq!(
+        f.window.pointer(&f.replica),
+        Pointer::Default,
+        "not moved yet"
+    );
+    let editor_tab = f.row(0).find("a.txt").unwrap() as u16;
+    assert_eq!(
+        moved(&mut f, editor_tab, 0),
+        Pointer::Pointer,
+        "the editor's tab"
+    );
+    assert_eq!(moved(&mut f, 10, 2), Pointer::Text, "the code");
+    assert_eq!(
+        moved(&mut f, side.divider.x, 5),
+        Pointer::EwResize,
+        "the line"
+    );
+    let program_tab = side.tabs.x as usize + f.row(0)[side.tabs.x as usize..].find("zsh").unwrap();
+    assert_eq!(
+        moved(&mut f, program_tab as u16, 0),
+        Pointer::Pointer,
+        "the program's tab"
+    );
+    assert_eq!(
+        moved(&mut f, side.body.x + 2, side.body.y + 1),
+        Pointer::Text,
+        "its screen"
+    );
+    let foot = f.window.layout().status.y;
+    assert_eq!(moved(&mut f, 1, foot), Pointer::Default, "the foot");
+    // Dragged, the arrow stays with it off the line.
+    f.press(side.divider.x, 5);
+    f.input(Input::Mouse {
+        kind: MouseKind::Drag,
+        steps: 1,
+        x: 80.5,
+        y: 5.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::EwResize);
+    f.input(Input::Mouse {
+        kind: MouseKind::Up,
+        steps: 1,
+        x: 80.5,
+        y: 5.5,
+        mods: Mods::default(),
+    });
+    let line = f.window.layout().side.unwrap().divider.x;
+    assert_eq!(
+        moved(&mut f, line - 3, 5),
+        Pointer::Text,
+        "let go, the code again"
+    );
+
+    let mut f = with_tree();
+    let tree = f.window.layout().tree.expect("the tree shows");
+    assert_eq!(
+        moved(&mut f, tree.x + 2, tree.y + 1),
+        Pointer::Pointer,
+        "a row of the tree"
+    );
+}
+
 #[test]
 fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
     use cellix_wire::state::{Button, Question};

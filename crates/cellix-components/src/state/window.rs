@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
-use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
+use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
 pub use chrome::Chrome;
 pub use palette::Palette;
@@ -792,6 +792,42 @@ impl Window {
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
     }
 
+    /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
+    /// editor's text and a program's, a hand over what a press acts on (the tab rows and the
+    /// tree), the two-way arrow on the side pane's line and while it's dragged, and the arrow
+    /// elsewhere and while a question or the palette stands over the window. Clients ask for
+    /// it after each input.
+    pub fn pointer(&self, replica: &Replica) -> Pointer {
+        if self.side.dragging {
+            return Pointer::EwResize;
+        }
+        let Some((x, y)) = self.hover else {
+            return Pointer::Default;
+        };
+        if question::asked(replica).is_some() || self.palette.is_open() {
+            return Pointer::Default;
+        }
+        let layout = self.layout();
+        let over = |r: Rect| r.contains(x, y);
+        match self.hit(x, y) {
+            Some(Hit::SideLine) => Pointer::EwResize,
+            Some(Hit::Text { .. }) => Pointer::Text,
+            Some(_) => Pointer::Pointer,
+            None if over(layout.tabs)
+                || layout.tree.is_some_and(over)
+                || layout.side.is_some_and(|s| over(s.tabs)) =>
+            {
+                Pointer::Pointer
+            }
+            None if layout.panes.iter().any(|p| over(*p))
+                || layout.side.is_some_and(|s| over(s.body)) =>
+            {
+                Pointer::Text
+            }
+            None => Pointer::Default,
+        }
+    }
+
     /// What a press at a cell acts on, as the last draw laid it out.
     pub fn hit(&self, x: u16, y: u16) -> Option<Hit> {
         let (_, hit) = self.hits.iter().find(|(r, _)| r.contains(x, y))?;
@@ -813,6 +849,18 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
+        // Where the pointer is, for `pointer`, whoever takes the move, and while input waits.
+        // A move alone, as on frames: a wheel or a press leaves what's lit where it was.
+        if let Input::Mouse {
+            kind: MouseKind::Move,
+            x,
+            y,
+            ..
+        } = input
+        {
+            self.hover = Some((x.max(0.0) as u16, y.max(0.0) as u16));
+            self.pointer = (*x, *y);
+        }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
         }

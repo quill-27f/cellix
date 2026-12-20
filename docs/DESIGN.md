@@ -5758,6 +5758,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   side pane is the frame, the side sheet starting half way into it, a gap as the frame
   route's. The side pane's program stands a column clear of the window's edge as well as of
   its line. On cells there are no sheets: the line between them stays a hairline.
+- **The pointer.** A state window takes the pointer's moves itself, so it says the pointer's
+  shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
+  by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
+  a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
+  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
+  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
+  sets its cursor.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
