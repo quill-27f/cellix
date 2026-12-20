@@ -5446,6 +5446,17 @@ on: what they say about a project (`since`, `needs_said`, a brief's `revision`) 
 `cellix-wire::compass` from what was sent. `cellix::compass_view`, `give` and
 `threads::{wrap, wrap_in}` re-export them.
 
+A window that draws Compass from a replica takes its presses with
+`cellix_components::compass::press::take`. What's the window's own, as on the frame route, stays
+there: its page (which project, view, event, row, the Runs view's pick, the Brief's selection and
+what it shows), and its sidebar's research box. What acts on the workspace goes to the server as
+`Press`es: opening a tracked project sends `Looked`, and acting on a Brief's selection sends the
+recommendations picked. When the person last looked at each project comes in `Shown::seen`, so a
+page opened in the window counts "Since you last looked" from where the server's window would.
+What the route doesn't carry yet (charting a run, opening a project's file from the page, Give's
+menu, Discuss, a recommendation's to-do, answering every note at once, Manage harness, Settings)
+is said in the window, never dropped.
+
 From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
 whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
 comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The

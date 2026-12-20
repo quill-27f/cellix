@@ -1313,6 +1313,10 @@ pub struct Shown {
     pub running: Option<Running>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
+    /// When the person last looked at each tracked project, where they have: what a page's
+    /// "Since you last looked" counts from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen: Vec<(PathBuf, u64)>,
 }
 
 /// What a state window asks of its server's Compass, as the person pressed it (1.32). What

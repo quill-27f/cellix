@@ -5793,3 +5793,12 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - `elide_in` is a private copy in the view, marked TEMP, until claude-panels' `measures::elide_in` (e3dd5dfe, int-040 batch 4) is merged here.
 - Fixed: the int-040 merge (0595baaa) had fused `compass-brief-presses-on-the-state-route` with `ports-list` in `harness/features.json`, so the ledger's JSON kept only the second and the first went uncounted. Split again; no other duplicate keys.
 - Next: the state window's Compass (sidebar, page and tab through `state/window.rs`'s seams), then a parity test between the two routes.
+
+## 2026-12-20 · A state window's presses on Compass (#115 step 5, c3 part 1)
+
+- `cellix_components::compass::press::take(hit, (here, source), page, side)` is what a press on Compass does in a window that draws it from a replica. The window's own page, sidebar and Brief selection change there as `App::use_compass_hit` changes the frame route's. What acts on the workspace comes back as `Press`es: Track with the sidebar's research box, `Looked` on opening a tracked project, answers, a selection's action with the recommendations picked, then cleared. What isn't carried yet comes back as words to say.
+- `Shown` gains `seen` (when the person last looked at each tracked project), so a page opened in a state window counts "Since you last looked" as the server's window does; `Source::seen` reads it, and the golden `wire-1.32.bin` (unreleased) is re-blessed with it.
+- Test: `a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server`.
+- Not carried yet, and said when pressed: charting a run (the histories are read on the server), opening a project's file from the page, Give's menu, Discuss, a recommendation's to-do, answering every note at once, Manage harness, Settings.
+- b2's note that `elide_in` was a private copy no longer stands: the int-040 merge (bd7f142a) took claude-panels' `measures::elide_in`.
+- Next: the window part itself, a ◈ Compass button on the status row and the page as a window-local tab, once claude-surfaces' status row (cc526f12) is in int-040.
