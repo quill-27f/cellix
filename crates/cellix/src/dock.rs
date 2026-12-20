@@ -1790,13 +1790,20 @@ impl Session {
         }
     }
 
-    /// Whether closing this would stop something: an agent, or a shell running a command
-    /// rather than waiting at its prompt.
+    /// Whether closing this would stop something: an agent, a shell running a command rather
+    /// than waiting at its prompt, or anything an earlier Cellix left running, which is never
+    /// stopped without asking.
     pub fn busy(&self) -> bool {
         if self.exited || self.browser {
             return false;
         }
-        !self.shell || !self.waits_at_prompt()
+        self.left_by_earlier() || !self.shell || !self.waits_at_prompt()
+    }
+
+    /// Whether its host was left by a Cellix from before hosts said who they are, joined
+    /// without proof that it's this workspace's: never stopped without asking the person.
+    pub fn left_by_earlier(&self) -> bool {
+        matches!(&self.link, Link::Held(held) if held.left_by_earlier())
     }
 
     /// Whether the program in front is the shell itself, waiting for a command.

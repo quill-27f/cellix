@@ -818,6 +818,18 @@ impl Drop for StopServer {
                 || std::path::PathBuf::from(test_cache(&self.folder)),
                 |(_, cache)| cache.clone(),
             );
+        // Only the test's own cache, a folder itself of this user's: one that's a link leads
+        // to another's, whose server and hosts are genuine, and they got the word to stop
+        // (noend d7a28be9 review, 6). Nothing is stopped through one.
+        let anchored = {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: geteuid only reads this process's user.
+            let me = unsafe { libc::geteuid() };
+            std::fs::symlink_metadata(&cache).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me)
+        };
+        if !anchored {
+            return;
+        }
         if !has("XDG_CACHE_HOME") {
             stop.env("XDG_CACHE_HOME", &cache);
         }
@@ -977,6 +989,75 @@ fn a_tests_teardown_reaches_only_its_own_hosts() {
             );
         }
     }
+}
+
+/// A stand-in for a genuine host at `socket`: each connection is told `token` first, as a host
+/// says it, and what's sent back is kept in what's returned.
+#[cfg(unix)]
+fn genuine_stand_in(socket: &Path, token: &str) -> Arc<Mutex<Vec<u8>>> {
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let mut said = vec![b'n'];
+    said.extend((token.len() as u32).to_be_bytes());
+    said.extend(token.as_bytes());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let keeping = heard.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.write_all(&said);
+            let keeping = keeping.clone();
+            std::thread::spawn(move || {
+                let mut buffer = [0; 256];
+                while let Ok(read) = stream.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                    keeping.lock().unwrap().extend(&buffer[..read]);
+                }
+            });
+        }
+    });
+    heard
+}
+
+/// A test's teardown never goes through a cache that's a link, however genuine what's in it:
+/// its host says the token its notes name, and got the word to stop (noend d7a28be9 review, 6).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_never_goes_through_a_linked_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    let notes = format!(
+        r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#,
+        folder.display()
+    );
+    let sessions = dir
+        .path()
+        .join("elsewhere/cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::write(sessions.join("1-2.json"), &notes).unwrap();
+    let heard = genuine_stand_in(&sessions.join("1-2.sock"), token);
+    let cache = dir.path().join("cache");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), &cache).unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    drop(StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", cache.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0"),
+        "a host through a linked cache was told to stop"
+    );
 }
 
 /// A test's Cellix keeps its sessions here, never in the real cache: what one leaves there, such

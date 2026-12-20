@@ -1588,11 +1588,13 @@ fn held_at(socket: &Path) -> Held {
     }
 }
 
-/// A start that can't tell whether its program ran says so, and is never taken for one that
-/// started nothing, which App runs again in a terminal of its own: a host that answers too late
-/// still starts it, and the job ran twice (noend final review, 1).
+/// A start that gives up waiting is never taken for one that started nothing while its host
+/// can still start the program, which App then runs again in a terminal of its own: a host
+/// that answered too late still started it, and the job ran twice (noend final review, 1).
+/// Either it says the program may run (`hold::launched`), and the late host runs it, once; or
+/// it has made sure first that nothing can, and the late host runs nothing (d7a28be9 review, 3).
 #[test]
-fn a_start_that_gives_up_waiting_says_its_program_may_run() {
+fn a_start_that_gives_up_waiting_never_lets_its_program_run_twice() {
     let dir = tempfile::tempdir().unwrap();
     let cellix = env!("CARGO_BIN_EXE_cellix");
     let slow = script(
@@ -1617,14 +1619,22 @@ fn a_start_that_gives_up_waiting_says_its_program_may_run() {
     )
     .err()
     .expect("the start gave up");
-    // The host comes all the same, and runs the program, once.
-    let held = held_at(&folder.join("n.sock"));
-    end.hold(&held);
-    assert!(
-        hold::launched(&failed),
-        "a start that gave up waiting was taken for one that started nothing: {failed}"
-    );
-    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "once\n");
+    if hold::launched(&failed) {
+        // The host comes all the same, and runs the program, once.
+        let held = held_at(&folder.join("n.sock"));
+        end.hold(&held);
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "once\n");
+    } else {
+        // The late host has its chance, and runs nothing: App runs the program, once.
+        std::thread::sleep(Duration::from_secs(5));
+        if let Ok(held) = Held::connect(&folder.join("n.sock")) {
+            end.hold(&held);
+        }
+        assert!(
+            !ran.exists(),
+            "a start said nothing ran, and its late host ran the program: {failed}"
+        );
+    }
 }
 
 /// A host that can't write its program's number, as at a FIFO nobody reads, never leaves its
@@ -1862,4 +1872,222 @@ fn a_look_at_what_runs_never_waits_on_its_notes_or_a_full_queue() {
         "a listener that never said who it is was taken for a host"
     );
     drop(listening);
+}
+
+/// A stand-in host at `socket`: each connection is sent `says`, a byte each `pace`, and
+/// everything sent back is kept in what's returned.
+fn stand_in_host(
+    socket: &Path,
+    says: Vec<u8>,
+    pace: Duration,
+) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    use std::io::Read;
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keeping = heard.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (says, keeping) = (says.clone(), keeping.clone());
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                if let Ok(mut reading) = stream.try_clone() {
+                    let keeping = keeping.clone();
+                    std::thread::spawn(move || {
+                        let mut buffer = [0; 256];
+                        while let Ok(read) = reading.read(&mut buffer) {
+                            if read == 0 {
+                                break;
+                            }
+                            keeping.lock().unwrap().extend(&buffer[..read]);
+                        }
+                    });
+                }
+                for byte in says {
+                    if pace > Duration::ZERO {
+                        std::thread::sleep(pace);
+                    }
+                    if stream.write_all(&[byte]).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(60));
+            });
+        }
+    });
+    heard
+}
+
+/// The frame a host says first: `n`, the token's length and the token.
+fn ident(token: &str) -> Vec<u8> {
+    let mut frame = vec![b'n'];
+    frame.extend((token.len() as u32).to_be_bytes());
+    frame.extend(token.as_bytes());
+    frame
+}
+
+/// Notes for `name` in `folder`, with `token` as their `id` field: absent where `None`, and
+/// `serde_json::Value::Null` for one that's there and null.
+fn notes_with(folder: &Path, name: &str, token: Option<serde_json::Value>) {
+    let mut notes = serde_json::to_value(job("Old", "true", folder)).unwrap();
+    if let Some(token) = token {
+        notes["id"] = token;
+    }
+    std::fs::write(folder.join(format!("{name}.json")), notes.to_string()).unwrap();
+}
+
+/// Notes whose token is there but isn't one, `null` among them, are never taken for notes from
+/// before tokens, which have none at all: what's at their socket was joined without a word
+/// (noend d7a28be9 review, 1).
+#[test]
+fn notes_that_name_a_token_that_isnt_one_are_never_joined_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    for (name, token) in [("1-1", serde_json::Value::Null), ("1-2", 7.into())] {
+        notes_with(&folder, name, Some(token));
+        let socket = folder.join(format!("{name}.sock"));
+        let heard = stand_in_host(&socket, Vec::new(), Duration::ZERO);
+        assert!(
+            Held::connect(&socket).is_err(),
+            "a host was joined though its notes named {name}'s token as no token"
+        );
+        assert!(heard.lock().unwrap().is_empty());
+    }
+}
+
+/// A host from before tokens, whose notes have none at all, is joined without one only where
+/// it can be nobody else's: right in the workspace's own hold folder, private and this user's.
+/// It then says it's from an earlier Cellix (noend d7a28be9 review, 1).
+#[test]
+fn a_host_from_before_tokens_is_joined_only_in_its_own_private_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    notes_with(&folder, "1-1", None);
+    let socket = folder.join("1-1.sock");
+    let _heard = stand_in_host(&socket, Vec::new(), Duration::ZERO);
+    let held = Held::connect_in(&socket, &folder).expect("a host from before is joined");
+    assert!(held.left_by_earlier());
+    // Not the workspace's own folder.
+    let other = sessions(dir.path(), "other");
+    assert!(
+        Held::connect_in(&socket, &other).is_err(),
+        "a host from before was joined from another workspace's folder"
+    );
+    // A folder others can get into.
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        Held::connect_in(&socket, &folder).is_err(),
+        "a host from before was joined from a folder others can get into"
+    );
+}
+
+/// A workspace's hold folder that's a link to another's is never looked through: both its notes
+/// and its host are genuine, and the token agrees, so the other's host was found and stopped
+/// (noend d7a28be9 review, 2).
+#[test]
+fn a_look_at_what_runs_never_goes_through_a_linked_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut end = EndHeld::new();
+    let theirs_folder = dir.path().join("theirs");
+    let theirs = start(
+        &theirs_folder,
+        &job("Theirs", "echo up; sleep 600", dir.path()),
+    );
+    end.hold(&theirs);
+    let mine = dir.path().join("mine");
+    std::os::unix::fs::symlink(&theirs_folder, &mine).unwrap();
+    assert!(
+        hold::left_running(&mine).is_empty(),
+        "another workspace's host was found through a linked folder"
+    );
+    let name = theirs.socket.file_name().unwrap();
+    assert!(
+        Held::connect_in(&mine.join(name), &mine).is_err(),
+        "another workspace's host was joined through a linked folder"
+    );
+    assert!(
+        hold::start(
+            Path::new(env!("CARGO_BIN_EXE_cellix")),
+            &mine,
+            &job("Mine", "true", dir.path())
+        )
+        .is_err(),
+        "a start went into another workspace's folder through a link"
+    );
+}
+
+/// A host binds its socket at a name of its own making, and takes away only what it made: what
+/// was at the name beside its socket it once used was taken away (noend d7a28be9 review, 4).
+#[test]
+fn a_host_never_takes_away_what_another_has_beside_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    let beside = folder.join("n.bind");
+    let _another = std::os::unix::net::UnixListener::bind(&beside).unwrap();
+    let mut end = EndHeld::new();
+    let held = hold::start_named(
+        Path::new(env!("CARGO_BIN_EXE_cellix")),
+        &folder,
+        &job("Mine", "echo up; sleep 600", dir.path()),
+        ["n".to_string()],
+    )
+    .unwrap();
+    end.hold(&held);
+    assert!(
+        std::fs::symlink_metadata(&beside).is_ok(),
+        "the host took away another's socket beside its name"
+    );
+}
+
+/// A connection the host can't serve, as when a thread for it can't be had, is let go, and
+/// the host and its program go on: the next connection is served. A failed thread once brought
+/// the host down with its program (noend d7a28be9 review, 5). In debug builds a host fails the
+/// thread for its next connection that the file `<name>.refuse` beside its socket names (1 its
+/// writer, 2 its reader), once.
+#[test]
+fn a_connection_the_host_cant_serve_is_let_go_and_the_program_runs_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    let mut end = EndHeld::new();
+    let held = hold::start_named(
+        Path::new(env!("CARGO_BIN_EXE_cellix")),
+        &folder,
+        &job("Mine", "echo up; sleep 600", dir.path()),
+        ["n".to_string()],
+    )
+    .unwrap();
+    end.hold(&held);
+    let (seen, _) = attach(&held);
+    read_until(&seen, "up");
+    for refused in 1..=2 {
+        std::fs::write(folder.join("n.refuse"), refused.to_string()).unwrap();
+        assert!(
+            Held::connect(&held.socket).is_err(),
+            "a connection whose {refused} thread couldn't be had was answered"
+        );
+    }
+    let again = Held::connect(&held.socket).expect("the host serves the next connection");
+    // What the program showed, kept by the host it still runs under.
+    let (seen, _) = attach(&again);
+    read_until(&seen, "up");
+}
+
+/// Five seconds is all a connection is given, from its connect to the end of the token, however
+/// slowly what answers says it: one a byte at a time took minutes (noend d7a28be9 review, 7).
+#[test]
+fn a_host_that_says_who_it_is_too_slowly_is_given_up_in_five_seconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    let token = "0123456789abcdef0123456789abcdef";
+    notes_with(&folder, "1-1", Some(token.into()));
+    let socket = folder.join("1-1.sock");
+    let _heard = stand_in_host(&socket, ident(token), Duration::from_millis(1500));
+    let began = Instant::now();
+    let joined = Held::connect(&socket);
+    assert!(
+        began.elapsed() < Duration::from_secs(7),
+        "a connection was given {:?}",
+        began.elapsed()
+    );
+    assert!(joined.is_err());
 }

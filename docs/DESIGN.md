@@ -4623,15 +4623,19 @@ open until it has seen how its host fared, and makes a token for it, kept in its
 connection to a host is told that token first (an `n` frame, which a Cellix from before ignores),
 and a start takes a host that answers at the name for its own only when it says the start's
 token, and while the lock there is still that one: anything else at the path, another listening
-there or a link to another's host, is never sent a thing. When it gives up, it lets go only of
-that one, and only once its host is seen to have ended and the lock says it started nothing; a
-start that gave up waiting, or whose name is another's by then, may have run its program, or
-still may, so it says so (`hold::launched`) and Cellix never starts it again itself in its
-place: the person chooses. The host then locks the name, binds its socket at a name beside it
-that only it uses and links it at the socket's path, which fails rather than take another's
-place, says in the lock which socket it bound, and does all that can fail (reading the notes and
+there or a link to another's host, is never sent a thing. When it gives up, it runs nothing
+itself only on proof that nothing ran or can: it holds the name's lock again, which no host
+then holds or can take before the name and its notes are let go, and the lock says nothing
+started. Any other end, a start that gave up waiting, a name that's another's by then, a host
+paused before it said a word or a look at whether it runs that couldn't tell, may have run its
+program, or still may, so it says so (`hold::launched`) and Cellix never starts it again itself
+in its place: the person chooses. The host then locks the name, binds its socket at a name
+beside it of its own making, which nobody can foresee, and links it at the socket's path, which
+fails rather than take another's place, takes away only the name it made, says in the lock which socket it bound, and does all that can fail (reading the notes and
 putting them back without the environment, the terminal and its ends, the log, opened without
-waiting, and the threads it serves with) before it listens. A host that fails before it answers
+waiting, and the threads it serves with) before it listens. Each connection's threads are had
+the same way, and only then is it told who answered: one whose thread can't be had is let go,
+and the host and its program go on. A host that fails before it answers
 takes away only its own socket; the name, its notes and its lock are its start's. Before the
 program can start, the host says in the lock that it may have, and starts nothing if that can't
 be said; it takes that back only when the program couldn't be started. It then writes the
@@ -4640,8 +4644,16 @@ start that reaches it reads that pid at once. If either of those fails, it ends 
 through its own handle and waits for it before it goes. Only a look at the program that says it
 has ended, or that it's no child of the host's, is its end; a look that fails otherwise is made
 again. A connection to a host (`Held::connect`) is only to a socket itself, never through a link,
-is made and told the token within five seconds, and the token must be the one the notes beside
-it name; notes from before tokens name none, and that host is taken as before. It signals its program only while it holds it unreaped, as a reaped one's
+in a hold folder that's a folder itself of this user's, in one too, and is made and told the
+whole token within five seconds in all, however slowly it comes; the token must be the one the
+notes beside it name. Notes from before tokens (a host an earlier Cellix left running across an
+update) have no token at all, and refusing them would leave a program the person started with
+nobody to reach it, so that host is joined without one, but only where it can be nobody else's:
+a socket itself, of this user's, right in the workspace's own hold folder, private and this
+user's. Notes whose token is there but isn't one, `null` among them, are refused. Such a host is
+never stopped without asking the person, who is told an earlier Cellix left it: closing its tab
+asks though its shell waits at its prompt, `cellix server stop --yes` asks rather than stop it,
+and an agent's Stop or its parent's end never stops it. It signals its program only while it holds it unreaped, as a reaped one's
 number may be another's, and nothing waits for the program under the lock a signal takes. A
 program Cellix runs itself, with no host, is held the same way: its waiter looks and a stop
 signals in turn, and nothing is signalled once it's reaped. It removes its files only while
@@ -4651,7 +4663,8 @@ waiting to tell someone, goes once its socket is known gone (not found, or anoth
 runs to be ended.
 A look at what runs never removes or moves a host's socket on an error, and never waits on one:
 it connects without waiting, as a connect to a full queue waits for good on Linux. It never
-follows a link at a socket's path, which leads to another workspace's host, and reads notes, as
+follows a link at a socket's path, or at the hold folder or the folder that holds it, which
+lead to another workspace's host, and reads notes, as
 everything that reads a host's files does, without waiting, never through a link, only from a
 plain file, and within a bound: a FIFO there held it up for good. Only an entry whose lock
 it can take, which the system lets go only as the host ends, and which says its host bound the

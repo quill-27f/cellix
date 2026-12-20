@@ -24,6 +24,10 @@ pub(crate) struct StopWhatRuns {
 impl Drop for StopWhatRuns {
     fn drop(&mut self) {
         use std::time::{Duration, Instant};
+        // Only through the test's own cache: see `anchored`.
+        if !anchored(&self.cache) {
+            return;
+        }
         let until = Instant::now() + Duration::from_secs(10);
         for folder in &self.folders {
             let stop = std::process::Command::new(&self.program)
@@ -65,9 +69,11 @@ pub(crate) fn stop_held(cache: &std::path::Path) {
         std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
     };
     let sessions = cache.join("cellix/sessions");
-    if !a_folder(&cache.join("cellix")) || !a_folder(&sessions) {
+    if !anchored(cache) || !a_folder(&cache.join("cellix")) || !a_folder(&sessions) {
         return;
     }
+    // Two seconds for every host to say who it is, all of them together.
+    let answered_by = Instant::now() + Duration::from_secs(2);
     let mut held = Vec::new();
     for folder in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
         if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -87,8 +93,12 @@ pub(crate) fn stop_held(cache: &std::path::Path) {
             let Some(id) = token_beside(&socket) else {
                 continue;
             };
-            if let Some(mut host) = connect_within(&socket, Duration::from_secs(1))
-                && says(&mut host, &id)
+            let left = answered_by.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            if let Some(mut host) = connect_within(&socket, left.min(Duration::from_secs(1)))
+                && says(&mut host, &id, answered_by)
             {
                 let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
                 if host.write_all(b"k\0\0\0\0").is_ok() {
@@ -137,13 +147,12 @@ fn token_beside(socket: &std::path::Path) -> Option<String> {
 }
 
 /// Whether what answered on `host` says `id` first, as Cellix's host does: `n`, its length, and
-/// the token. Given a second.
+/// the token, all of it by `by`, however slowly it comes: a second for each read took minutes
+/// (noend d7a28be9 review, 7).
 #[cfg(unix)]
-fn says(host: &mut std::os::unix::net::UnixStream, id: &str) -> bool {
-    use std::io::Read;
-    let _ = host.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+fn says(host: &mut std::os::unix::net::UnixStream, id: &str, by: std::time::Instant) -> bool {
     let mut head = [0; 5];
-    if host.read_exact(&mut head).is_err() || head[0] != b'n' {
+    if !read_by(host, &mut head, by) || head[0] != b'n' {
         return false;
     }
     let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
@@ -151,7 +160,41 @@ fn says(host: &mut std::os::unix::net::UnixStream, id: &str) -> bool {
         return false;
     }
     let mut said = vec![0; length];
-    host.read_exact(&mut said).is_ok() && said == id.as_bytes()
+    read_by(host, &mut said, by) && said == id.as_bytes()
+}
+
+/// Fills `buffer` from `host` by `by`.
+#[cfg(unix)]
+fn read_by(
+    host: &mut std::os::unix::net::UnixStream,
+    mut buffer: &mut [u8],
+    by: std::time::Instant,
+) -> bool {
+    use std::io::Read;
+    while !buffer.is_empty() {
+        let left = by.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || host.set_read_timeout(Some(left)).is_err() {
+            return false;
+        }
+        match host.read(buffer) {
+            Ok(0) => return false,
+            Ok(read) => buffer = &mut buffer[read..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+/// Whether `cache` is the test's own: a folder itself of this user's. One that's a link leads to
+/// another's, whose server and hosts are genuine, and they got the word to stop (noend d7a28be9
+/// review, 6). Nothing is stopped through one.
+#[cfg(unix)]
+fn anchored(cache: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid only reads this process's user.
+    let me = unsafe { libc::geteuid() };
+    std::fs::symlink_metadata(cache).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me)
 }
 
 /// A connection to `socket`, given up after `wait`: on Linux a connect to a listener whose
@@ -246,6 +289,107 @@ fn stopping_what_a_test_left_reaches_only_its_own_hosts() {
     assert!(
         !told_to_stop(&linked),
         "a host through a link in the cache was told to stop"
+    );
+}
+
+/// A stand-in for a genuine host at `socket`: each connection is told `token` first, as a host
+/// says it, a byte each `pace`, and what's sent back is kept in what's returned.
+#[cfg(unix)]
+fn genuine_stand_in(
+    socket: &std::path::Path,
+    token: &str,
+    pace: std::time::Duration,
+) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    use std::io::{Read, Write};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let mut said = vec![b'n'];
+    said.extend((token.len() as u32).to_be_bytes());
+    said.extend(token.as_bytes());
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keeping = heard.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (said, keeping) = (said.clone(), keeping.clone());
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                if let Ok(mut reading) = stream.try_clone() {
+                    std::thread::spawn(move || {
+                        let mut buffer = [0; 256];
+                        while let Ok(read) = reading.read(&mut buffer) {
+                            if read == 0 {
+                                break;
+                            }
+                            keeping.lock().unwrap().extend(&buffer[..read]);
+                        }
+                    });
+                }
+                for byte in said {
+                    std::thread::sleep(pace);
+                    if stream.write_all(&[byte]).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            });
+        }
+    });
+    heard
+}
+
+/// Notes naming `token`, and a stand-in for its genuine host, at `name` in `sessions`.
+#[cfg(unix)]
+fn genuine_session(
+    sessions: &std::path::Path,
+    name: &str,
+    pace: std::time::Duration,
+) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    let token = "0123456789abcdef0123456789abcdef";
+    let notes = format!(
+        r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"/","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#
+    );
+    std::fs::write(sessions.join(format!("{name}.json")), notes).unwrap();
+    genuine_stand_in(&sessions.join(format!("{name}.sock")), token, pace)
+}
+
+/// Stopping what a test left never goes through a cache that's a link, however genuine what's
+/// in it: its host says the token its notes name, and got the word to stop (noend d7a28be9
+/// review, 6).
+#[cfg(unix)]
+#[test]
+fn stopping_what_a_test_left_never_goes_through_a_linked_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = dir
+        .path()
+        .join("elsewhere/cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let heard = genuine_session(&sessions, "1-2", std::time::Duration::ZERO);
+    let cache = dir.path().join("cache");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), &cache).unwrap();
+    stop_held(&cache);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        !heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0"),
+        "a host through a linked cache was told to stop"
+    );
+}
+
+/// Stopping what a test left keeps to its time however slowly what answers says who it is: a
+/// second for each read, and each of them, took minutes (noend d7a28be9 review, 7).
+#[cfg(unix)]
+#[test]
+fn stopping_what_a_test_left_keeps_to_its_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = dir.path().join("cache/cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    for name in ["1-1", "1-2", "1-3"] {
+        genuine_session(&sessions, name, std::time::Duration::from_millis(600));
+    }
+    let began = std::time::Instant::now();
+    stop_held(&dir.path().join("cache"));
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "stopping took {:?}",
+        began.elapsed()
     );
 }
 

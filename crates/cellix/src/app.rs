@@ -14051,7 +14051,7 @@ impl App {
         let folder = crate::hold::folder_of(self.workspace.root());
         let mut names = Vec::new();
         for (name, socket) in crate::hold::left_running(&folder) {
-            let Ok(held) = crate::hold::Held::connect(&socket) else {
+            let Ok(held) = crate::hold::Held::connect_in(&socket, &folder) else {
                 continue;
             };
             let size = self.session_size().unwrap_or((80, 24));
@@ -15497,9 +15497,14 @@ impl App {
         }
         let name = self.dock.sessions[index].name.clone();
         let id = self.dock.sessions[index].local_id;
+        let detail = if self.dock.sessions[index].left_by_earlier() {
+            "An earlier Cellix left it running. What it's doing will stop."
+        } else {
+            "What it's doing will stop."
+        };
         self.put_question(Confirm {
             title: format!("Stop {name}?"),
-            detail: "What it's doing will stop.".to_string(),
+            detail: detail.to_string(),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
                 ("Stop", Choice::CloseSession(id)),
@@ -37887,6 +37892,76 @@ chmod +x terminal-browser"#,
             .unwrap();
         }
         notes
+    }
+
+    /// A terminal an earlier Cellix left running, from before hosts said who they are, is never
+    /// stopped without asking the person, though its shell waits at its prompt, and the
+    /// question says where it came from (noend d7a28be9 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn what_an_earlier_cellix_left_is_stopped_only_once_the_person_says() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        // A host from before: it says nothing of who it is, shows a prompt and says the shell
+        // waits at it.
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                frames.extend([b'p', 0, 0, 0, 1, 1]);
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = stream.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+            }
+        });
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let index = (app.dock.sessions.iter())
+            .position(|s| s.socket().is_some_and(|s| s.ends_with("9-9.sock")))
+            .expect("the terminal left running is joined");
+        let killed = |heard: &Arc<std::sync::Mutex<Vec<u8>>>| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+        };
+        app.close_session_tab(index);
+        let asking = app.asking.as_ref().expect("closing it asks first");
+        assert!(
+            asking.detail.contains("An earlier Cellix left it running"),
+            "{}",
+            asking.detail
+        );
+        assert!(!killed(&heard), "it was stopped before the person said");
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop")
+            .expect("a Stop button");
+        app.answer(stop).unwrap();
+        assert!(killed(&heard), "Stop didn't stop it");
+        let _ = fs::remove_dir_all(&folder);
     }
 
     /// One kept by Stop and Quit says so, rather than "without finishing", and closed, its

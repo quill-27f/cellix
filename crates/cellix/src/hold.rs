@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 mod host;
 pub use host::{Held, Keys, keep_to_resume, launched, left_running, serve, start, stopped};
 #[cfg(unix)]
-pub use host::{start_named, start_named_within};
+pub use host::{left_by_earlier, start_named, start_named_within};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -625,6 +625,14 @@ mod host {
     impl Held {
         pub fn connect(_socket: &Path) -> io::Result<Self> {
             Err(unsupported())
+        }
+
+        pub fn connect_in(_socket: &Path, _folder: &Path) -> io::Result<Self> {
+            Err(unsupported())
+        }
+
+        pub fn left_by_earlier(&self) -> bool {
+            false
         }
 
         pub fn keys(&self) -> io::Result<Keys> {

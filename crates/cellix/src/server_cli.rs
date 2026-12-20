@@ -482,20 +482,35 @@ fn restart(folder: &Path, force: bool) -> Result<String, (u8, String)> {
 #[cfg(unix)]
 const STEP_DOWN: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Whether `--yes` stops what runs without asking: never where an earlier Cellix left something
+/// running, joined without proof it's this workspace's, which the person is asked about first
+/// (noend d7a28be9 review, 1).
+#[cfg(unix)]
+fn yes_covers(earlier: &[String]) -> bool {
+    earlier.is_empty()
+}
+
 /// Ends the server and what runs in it, once confirmed where agents or jobs run.
 #[cfg(unix)]
 fn stop(folder: &Path, yes: bool) -> Result<String, (u8, String)> {
     use std::io::IsTerminal;
     running_here(folder)?;
-    let running: Vec<String> = crate::hold::left_running(&crate::hold::folder_of(folder))
-        .into_iter()
-        .map(|(name, _)| name)
+    let left = crate::hold::left_running(&crate::hold::folder_of(folder));
+    let earlier: Vec<String> = (left.iter())
+        .filter(|(_, socket)| crate::hold::left_by_earlier(socket))
+        .map(|(name, _)| name.clone())
         .collect();
-    if !running.is_empty() && !yes {
+    let running: Vec<String> = left.into_iter().map(|(name, _)| name).collect();
+    let before = if earlier.is_empty() {
+        String::new()
+    } else {
+        format!(" An earlier Cellix left {} running.", earlier.join(", "))
+    };
+    if !running.is_empty() && !(yes && yes_covers(&earlier)) {
         let what = running.join(", ");
         let asked = std::io::stdin().is_terminal() && {
             eprint!(
-                "Stopping {} ends what runs in it: {what}. Stop it? [y/N] ",
+                "Stopping {} ends what runs in it: {what}.{before} Stop it? [y/N] ",
                 folder.display()
             );
             let mut answer = String::new();
@@ -505,10 +520,18 @@ fn stop(folder: &Path, yes: bool) -> Result<String, (u8, String)> {
         if !asked {
             return Err((
                 code::NOT_CONFIRMED,
-                format!(
-                    "{} runs {what}; not stopped. Add --yes to stop it and them",
-                    folder.display()
-                ),
+                if earlier.is_empty() {
+                    format!(
+                        "{} runs {what}; not stopped. Add --yes to stop it and them",
+                        folder.display()
+                    )
+                } else {
+                    format!(
+                        "{} runs {what}; not stopped.{before} Run this in a terminal to be \
+                         asked, as --yes doesn't stop what an earlier Cellix left",
+                        folder.display()
+                    )
+                },
             ));
         }
     }
@@ -524,6 +547,15 @@ fn stop(folder: &Path, yes: bool) -> Result<String, (u8, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--yes` never stops what an earlier Cellix left running: the person is asked first,
+    /// told so (noend d7a28be9 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn yes_never_covers_what_an_earlier_cellix_left() {
+        assert!(yes_covers(&[]));
+        assert!(!yes_covers(&["Terminal".to_string()]));
+    }
 
     #[test]
     fn how_long_a_server_has_run_is_said_in_its_largest_units() {

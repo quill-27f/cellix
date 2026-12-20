@@ -80,20 +80,50 @@ fn send_frame(stream: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<(
     stream.write_all(&frame)
 }
 
-/// The token a host says first, refused if what comes first is anything else.
-fn read_ident(stream: &mut impl Read) -> io::Result<Vec<u8>> {
+/// The token a host says first, of `length` bytes, all of it by `deadline`: refused if what
+/// comes first is anything else.
+fn read_ident(
+    stream: &mut UnixStream,
+    length: usize,
+    deadline: std::time::Instant,
+) -> io::Result<Vec<u8>> {
     let mut head = [0; 5];
-    stream.read_exact(&mut head)?;
-    let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
-    if head[0] != IDENT || length > IDENT_MOST {
+    read_by(stream, &mut head, deadline)?;
+    let said = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+    if head[0] != IDENT || said != length || said > IDENT_MOST {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "what answered didn't say it's the host",
         ));
     }
     let mut id = vec![0; length];
-    stream.read_exact(&mut id)?;
+    read_by(stream, &mut id, deadline)?;
     Ok(id)
+}
+
+/// Fills `buffer` from `stream` by `deadline`, however it comes.
+fn read_by(
+    stream: &mut UnixStream,
+    mut buffer: &mut [u8],
+    deadline: std::time::Instant,
+) -> io::Result<()> {
+    while !buffer.is_empty() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "what answered didn't say who it is in time",
+            ));
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(buffer) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(read) => buffer = &mut buffer[read..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn read_frame(stream: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
@@ -128,6 +158,70 @@ struct Notes {
 fn notes_of(socket: &Path) -> io::Result<Notes> {
     let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST)?;
     serde_json::from_slice(&bytes).map_err(io::Error::from)
+}
+
+/// The token the notes beside `socket` name: none only where they have no token at all, as
+/// notes from before tokens have none. A token that's there but isn't one, `null` among them,
+/// is refused, never taken for none.
+fn token_of(socket: &Path) -> io::Result<Option<String>> {
+    let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST)?;
+    let notes: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let refused = |said: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} {said}", socket.with_extension("json").display()),
+        )
+    };
+    match notes
+        .as_object()
+        .ok_or_else(|| refused("aren't notes"))?
+        .get("id")
+    {
+        None => Ok(None),
+        Some(serde_json::Value::String(id)) => Ok(Some(id.clone())),
+        Some(_) => Err(refused("name a token that isn't one")),
+    }
+}
+
+/// Whether the notes beside `socket` are from a Cellix from before tokens: they have none.
+pub fn left_by_earlier(socket: &Path) -> bool {
+    matches!(token_of(socket), Ok(None))
+}
+
+/// What's seen of a socket left by a Cellix from before tokens and of its folder, to tell
+/// whether it may be joined without one.
+struct Unproven {
+    socket: bool,
+    socket_owner: u32,
+    folder: bool,
+    folder_owner: u32,
+    folder_mode: u32,
+}
+
+impl Unproven {
+    fn of(socket: &Path, folder: &Path) -> Option<Self> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let at = std::fs::symlink_metadata(socket).ok()?;
+        let around = std::fs::symlink_metadata(folder).ok()?;
+        Some(Self {
+            socket: at.file_type().is_socket(),
+            socket_owner: at.uid(),
+            folder: around.file_type().is_dir(),
+            folder_owner: around.uid(),
+            folder_mode: around.mode(),
+        })
+    }
+
+    /// Whether `me` may join it without a token: a socket itself, never a link, of `me`'s, in
+    /// a folder itself of `me`'s that nobody else can get into, as Cellix makes its hold
+    /// folders.
+    fn joins(&self, me: u32) -> bool {
+        self.socket
+            && self.socket_owner == me
+            && self.folder
+            && self.folder_owner == me
+            && self.folder_mode & 0o077 == 0
+    }
 }
 
 /// The plain file at `path`, read without waiting and without following a link: a FIFO there,
@@ -177,13 +271,37 @@ fn write_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
+/// Makes `folder` if it isn't there, and makes it private: only a folder itself, of this
+/// user's, never one a link leads to, whose permissions were changed through it (noend
+/// d7a28be9 review, 2).
 fn ensure_private(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(folder)?;
+    if !a_folder_of_mine(folder) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} isn't a folder of this user's itself", folder.display()),
+        ));
+    }
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Whether `path` is a folder itself, never a link, of this user's.
+fn a_folder_of_mine(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid only reads this process's user.
+    let me = unsafe { libc::geteuid() };
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me)
+}
+
+/// Whether `folder`, a workspace's hold folder, is its own: a folder itself of this user's, in
+/// one too. A link there, or at the folder it's in, leads to another workspace's, whose hosts
+/// are genuine and say their tokens, and its Stop then ended them (noend d7a28be9 review, 2).
+fn own_folder(folder: &Path) -> bool {
+    a_folder_of_mine(folder) && folder.parent().is_some_and(a_folder_of_mine)
 }
 
 /// Starts a host for `job`, and connects to it. `program` is Cellix itself.
@@ -249,10 +367,9 @@ pub fn start_named_within(
     });
     match launched {
         Ok((_, started)) => reach(reservation, &started, wait),
-        Err(e) => {
-            reservation.give_up();
-            Err(e)
-        }
+        // The launcher may have failed after its program had started, as when the word of
+        // its pid went missing (noend d7a28be9 review, 3).
+        Err(e) => Err(without_host(reservation, e)),
     }
 }
 
@@ -270,7 +387,7 @@ fn reach(
         let failed = match reservation.connect() {
             Ok(held) => return Ok(held),
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-                return Err(without_host(reservation, false, e.to_string()));
+                return Err(without_host(reservation, e));
             }
             Err(e) => e,
         };
@@ -278,7 +395,7 @@ fn reach(
             // Its socket may have come as it ended.
             return reservation.connect().map_err(|_| {
                 let said = format!("the session's host ended as it started ({failed})");
-                without_host(reservation, true, said)
+                without_host(reservation, io::Error::other(said))
             });
         }
         if began.elapsed() > wait {
@@ -286,28 +403,31 @@ fn reach(
                 "the session's host didn't start in {} s ({failed})",
                 wait.as_secs()
             );
-            return Err(without_host(reservation, false, said));
+            return Err(without_host(reservation, io::Error::other(said)));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-/// How a start that never reached its host ended, said in `said`. Only a host seen to have
-/// `ended`, whose lock says it started nothing, ran nothing; any other end, as a host that
-/// hasn't answered yet or a name that's another's by now, may have run its program, or still
-/// may, and its start is never run again in its place, which ran it twice (noend final
-/// review, 1). Then the person is told so, and chooses. The name is let go only once its host
-/// has ended, which ends what it started first: one still to come would start at it.
-fn without_host(reservation: Reservation, ended: bool, said: String) -> io::Error {
+/// How a start that never reached its host ended, with `error`. Only what proves nothing ran,
+/// or can, gives `error` itself: the start holding its name's lock again, which no host then
+/// holds or can take before the name is let go, and the lock saying nothing started. Any other
+/// end may have run its program, or still may, as a host that hasn't answered, one paused
+/// before it said a word, or a look at whether it runs that couldn't tell, and its start is
+/// never run again in its place, which ran it twice (noend final review, 1; d7a28be9 review,
+/// 3). Then the person is told so, and chooses. The name is let go only once the lock is held
+/// again: its notes go first, so a host that comes after finds nothing to run.
+fn without_host(reservation: Reservation, error: io::Error) -> io::Error {
+    let claimed = reservation.claim();
     let launched = reservation.launched();
-    if ended {
+    if claimed {
         reservation.give_up();
         if launched == Some(false) {
-            return io::Error::other(said);
+            return error;
         }
     }
     io::Error::other(Launched(format!(
-        "{said}. Its program may be running, so it wasn't started again"
+        "{error}. Its program may be running, so it wasn't started again"
     )))
 }
 
@@ -384,6 +504,14 @@ impl Reservation {
                 .lines()
                 .any(|line| line == LAUNCHED),
         )
+    }
+
+    /// Takes the name's lock again, without waiting: only while no host holds it, and while
+    /// the lock there is still this one.
+    fn claim(&self) -> bool {
+        // SAFETY: a lock on the descriptor this owns; it goes with it.
+        let free = unsafe { libc::flock(self.lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        free == 0 && self.ours()
     }
 
     /// Lets go of the name, which came to nothing: its notes and what's beside them, then its
@@ -467,6 +595,9 @@ fn make_lock(path: &Path) -> io::Result<std::fs::File> {
 /// The sessions left running for a project, with what each is called.
 pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
+    if !own_folder(folder) {
+        return found;
+    }
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|e| e != "sock") {
@@ -721,12 +852,52 @@ impl Write for Keys {
 }
 
 impl Held {
-    /// A connection to the host at `socket`, taken for the one its notes beside it name: one
-    /// whose notes can't be read isn't. Notes from before tokens name none, and a host from
-    /// before says none: it's taken as it was.
+    /// A connection to the host at `socket`, taken for the one its notes beside it name, as
+    /// `connect_in` its own folder: one whose notes can't be read isn't.
     pub fn connect(socket: &Path) -> io::Result<Self> {
-        let notes = notes_of(socket)?;
-        Self::connect_as(socket, notes.id.as_deref())
+        let folder = socket.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        Self::connect_in(socket, folder)
+    }
+
+    /// A connection to the host at `socket`, in `folder`, a workspace's own hold folder, taken
+    /// for the one its notes name. A host from before tokens says none, and its notes have
+    /// none at all: refusing it would leave its program, which the person started, with
+    /// nobody to reach it. So it's joined without one, but only where it can be nobody else's:
+    /// a socket itself, of this user's, right in `folder`, itself of this user's and private.
+    /// It's then said to be from an earlier Cellix (`left_by_earlier`), and nothing stops it
+    /// without asking the person.
+    pub fn connect_in(socket: &Path, folder: &Path) -> io::Result<Self> {
+        if socket.parent() != Some(folder) || !own_folder(folder) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} isn't in a hold folder of this user's itself",
+                    socket.display()
+                ),
+            ));
+        }
+        if let Some(id) = token_of(socket)? {
+            return Self::connect_as(socket, Some(&id));
+        }
+        // SAFETY: geteuid only reads this process's user.
+        let me = unsafe { libc::geteuid() };
+        let ours = Unproven::of(socket, folder).is_some_and(|seen| seen.joins(me));
+        if !ours {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} was left by an earlier Cellix, and not where one leaves it",
+                    socket.display()
+                ),
+            ));
+        }
+        Self::connect_as(socket, None)
+    }
+
+    /// Whether its host is from a Cellix from before tokens: joined without one, never
+    /// stopped without asking the person.
+    pub fn left_by_earlier(&self) -> bool {
+        self.id.is_none()
     }
 
     /// A connection to the host at `socket` that says `id` first: only a socket itself, never a
@@ -742,10 +913,12 @@ impl Held {
                 format!("{} isn't a socket", socket.display()),
             ));
         }
+        // One deadline for the connect and all the token, however slowly it comes: a timeout
+        // for each read let one a byte at a time take minutes (noend d7a28be9 review, 7).
+        let deadline = std::time::Instant::now() + IDENT_WAIT;
         let mut stream = connect_within(socket, IDENT_WAIT)?;
         if let Some(id) = id {
-            stream.set_read_timeout(Some(IDENT_WAIT))?;
-            let said = read_ident(&mut stream);
+            let said = read_ident(&mut stream, id.len(), deadline);
             stream.set_read_timeout(None)?;
             if said?.as_slice() != id.as_bytes() {
                 return Err(io::Error::new(
@@ -1612,28 +1785,43 @@ fn bind_quiet(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
 }
 
 /// A socket bound at `path`, not listening yet, and the file it is there, without ever taking
-/// another's place: bound at a name beside it that only this host uses, under its name's lock,
-/// then linked at `path`, which fails if anything is there by then. Bound at `path` itself,
-/// another's endpoint put there between the bind and the look at what it bound was taken for
-/// this host's, and taken away should the host fail (noend final review, 2).
+/// another's place: bound at a name beside it of its own making, which nobody can foresee and
+/// which the bind makes only where nothing is, then linked at `path`, which fails if anything
+/// is there by then. Bound at `path` itself, another's endpoint put there between the bind and
+/// the look at what it bound was taken for this host's, and taken away should the host fail
+/// (noend final review, 2); at a name beside it anyone could foresee, what another had there was
+/// taken away (d7a28be9 review, 4). Only the name it made is taken away, while it's the socket
+/// it bound.
 fn bind_in_place(path: &Path) -> io::Result<(std::os::fd::OwnedFd, (u64, u64))> {
-    let beside = path.with_extension("bind");
-    // Only ever this name's host's, which this is: one left by a host that died.
-    let _ = std::fs::remove_file(&beside);
-    let quiet = bind_quiet(&beside)?;
-    let bound = file_of(&beside).ok_or_else(|| io::Error::other("the socket bound went"));
-    let linked = bound.and_then(|bound| {
-        std::fs::hard_link(&beside, path)
-            .map(|()| bound)
-            .map_err(|e| match e.kind() {
-                io::ErrorKind::AlreadyExists => io::Error::new(
-                    io::ErrorKind::AddrInUse,
-                    format!("{} is another's", path.display()),
-                ),
-                _ => e,
-            })
-    });
-    let _ = std::fs::remove_file(&beside);
+    const TRIES: usize = 8;
+    let mut tried = 0;
+    let (quiet, beside) = loop {
+        let mark = cellix_agent::new_token()?;
+        // Short, as a socket's path has to fit in about a hundred bytes.
+        let beside = path.with_extension(format!("b{}", &mark[..6]));
+        match bind_quiet(&beside) {
+            Ok(quiet) => break (quiet, beside),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse && tried < TRIES => tried += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let bound = file_of(&beside);
+    let linked = bound
+        .ok_or_else(|| io::Error::other("the socket bound went"))
+        .and_then(|bound| {
+            std::fs::hard_link(&beside, path)
+                .map(|()| bound)
+                .map_err(|e| match e.kind() {
+                    io::ErrorKind::AlreadyExists => io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        format!("{} is another's", path.display()),
+                    ),
+                    _ => e,
+                })
+        });
+    if bound.is_some() && file_of(&beside) == bound {
+        let _ = std::fs::remove_file(&beside);
+    }
     Ok((quiet, linked?))
 }
 
@@ -1667,7 +1855,7 @@ fn run(socket: &Path, quiet_socket: std::os::fd::OwnedFd) -> io::Result<()> {
     let reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
     let fd = pair.master.as_raw_fd().ok_or(io::ErrorKind::Unsupported)?;
     let (exit, notify) = UnixStream::pair()?;
-    let writer = Outbox::new(pair.master.take_writer().map_err(io::Error::other)?);
+    let writer = Outbox::try_new(pair.master.take_writer().map_err(io::Error::other)?)?;
     // With the job read, its environment needn't sit on disk.
     let quiet = Job {
         env: Vec::new(),
@@ -1829,43 +2017,55 @@ fn run(socket: &Path, quiet_socket: std::os::fd::OwnedFd) -> io::Result<()> {
     let _ = serving.send(());
     let listener = UnixListener::from(quiet_socket);
 
+    let serving = Serving {
+        shared,
+        writer,
+        master,
+        program,
+        socket: socket.to_path_buf(),
+        id,
+    };
     for stream in listener.incoming().flatten() {
-        let (Ok(outgoing), Ok(ending)) = (stream.try_clone(), stream.try_clone()) else {
-            continue;
-        };
-        let mut visit = 0;
-        if let Ok(mut shared) = shared.lock() {
-            let mut out = Outbox::new(Box::new(outgoing));
-            // Set before what's kept begins, a mode is set again ahead of it; set or taken
-            // back since, what's kept says so after.
-            let modes = shared.head.prelude();
-            let (front, back) = shared.kept.as_slices();
-            // Who it is, first.
-            let sent = id
-                .as_deref()
-                .map_or(Ok(()), |id| send_frame(&mut out, IDENT, id.as_bytes()))
-                .and_then(|()| send_frame(&mut out, OUTPUT, &modes))
-                .and_then(|()| send_frame(&mut out, OUTPUT, front))
-                .and_then(|()| send_frame(&mut out, OUTPUT, back))
-                .and_then(|()| send_frame(&mut out, AT_PROMPT, &[u8::from(shared.at_prompt)]))
-                .and_then(|()| send_frame(&mut out, FOREGROUND, &shared.foreground));
-            if sent.is_err() || (shared.exited && send_frame(&mut out, EXITED, &[]).is_err()) {
-                continue;
-            }
-            shared.visit += 1;
-            visit = shared.visit;
-            shared.clients.push(Client {
-                visit,
-                out,
-                stream: ending,
-                size: None,
-                watching: false,
-            });
-        }
-        let (writer, master, leaving) = (writer.clone(), master.clone(), shared.clone());
-        let place = socket.to_path_buf();
-        let program = program.clone();
-        let served = std::thread::Builder::new().spawn(move || {
+        // One that can't be served is let go, and the host goes on (noend d7a28be9 review, 5).
+        let _ = serving.attach(stream);
+    }
+    Ok(())
+}
+
+/// What a host serves each connection with.
+struct Serving {
+    shared: Arc<Mutex<Shared>>,
+    writer: Outbox,
+    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    program: Arc<Program>,
+    socket: PathBuf,
+    /// The token its start made for it, which it says first.
+    id: Option<String>,
+}
+
+impl Serving {
+    /// Serves a connection: its threads first, each of which may not be had, and only then is
+    /// it told who answered, what's kept and how the program stands. A thread that couldn't be
+    /// had once brought the host down with its program, and a token said before the reader ran
+    /// left a connection that was answered and never served (noend d7a28be9 review, 5).
+    fn attach(&self, stream: UnixStream) -> io::Result<()> {
+        let outgoing = stream.try_clone()?;
+        let ending = stream.try_clone()?;
+        refused(&self.socket, 1)?;
+        let mut out = Outbox::try_new(Box::new(outgoing))?;
+        refused(&self.socket, 2)?;
+        let (go, gone) = std::sync::mpsc::channel::<u64>();
+        let (writer, master, leaving) = (
+            self.writer.clone(),
+            self.master.clone(),
+            self.shared.clone(),
+        );
+        let (place, program) = (self.socket.clone(), self.program.clone());
+        std::thread::Builder::new().spawn(move || {
+            // Only once it's been told who answered; never, where that failed.
+            let Ok(visit) = gone.recv() else {
+                return;
+            };
             serve_client(
                 stream,
                 (&leaving, visit),
@@ -1877,14 +2077,60 @@ fn run(socket: &Path, quiet_socket: std::os::fd::OwnedFd) -> io::Result<()> {
             if let Ok(mut shared) = leaving.lock() {
                 shared.clients.retain(|c| c.visit != visit);
             }
+        })?;
+        let mut shared = self
+            .shared
+            .lock()
+            .map_err(|_| io::Error::other("the host's state was lost"))?;
+        // Set before what's kept begins, a mode is set again ahead of it; set or taken back
+        // since, what's kept says so after.
+        let modes = shared.head.prelude();
+        let (front, back) = shared.kept.as_slices();
+        // Who it is, first.
+        self.id
+            .as_deref()
+            .map_or(Ok(()), |id| send_frame(&mut out, IDENT, id.as_bytes()))
+            .and_then(|()| send_frame(&mut out, OUTPUT, &modes))
+            .and_then(|()| send_frame(&mut out, OUTPUT, front))
+            .and_then(|()| send_frame(&mut out, OUTPUT, back))
+            .and_then(|()| send_frame(&mut out, AT_PROMPT, &[u8::from(shared.at_prompt)]))
+            .and_then(|()| send_frame(&mut out, FOREGROUND, &shared.foreground))?;
+        if shared.exited {
+            send_frame(&mut out, EXITED, &[])?;
+        }
+        shared.visit += 1;
+        let visit = shared.visit;
+        shared.clients.push(Client {
+            visit,
+            out,
+            stream: ending,
+            size: None,
+            watching: false,
         });
-        // One that can't be served is let go.
-        if served.is_err()
-            && let Ok(mut shared) = shared.lock()
+        drop(shared);
+        if go.send(visit).is_err()
+            && let Ok(mut shared) = self.shared.lock()
         {
             shared.clients.retain(|c| c.visit != visit);
         }
+        Ok(())
     }
+}
+
+/// In debug builds, for tests: fails the thread for a connection, `thread` (1 its writer, 2 its
+/// reader), that the file `<name>.refuse` beside the socket names, once.
+fn refused(socket: &Path, thread: u8) -> io::Result<()> {
+    #[cfg(debug_assertions)]
+    {
+        let file = socket.with_extension("refuse");
+        if read_plain(&file, 16)
+            .is_ok_and(|said| said.trim_ascii() == thread.to_string().as_bytes())
+        {
+            let _ = std::fs::remove_file(&file);
+            return Err(io::Error::other("a thread for the connection was refused"));
+        }
+    }
+    let _ = (socket, thread);
     Ok(())
 }
 
@@ -2273,6 +2519,85 @@ mod tests {
     /// A start answers only for the host at a name that's still its own, and lets go only of
     /// its own: once its host failed and the name was let go, another start's host there was
     /// taken for its, and another's reservation there taken away (noend 259c30a9 review, 1).
+    /// A start whose host still holds its name, before it has said it started anything, as
+    /// one paused there, is never said to have run nothing: an inconclusive look at whether
+    /// the host runs once let its start run the program itself (noend d7a28be9 review, 3).
+    #[test]
+    fn a_start_whose_host_holds_its_name_is_never_said_to_have_run_nothing() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        ensure_private(&folder).unwrap();
+        let reservation = reserve(&folder, ["n".to_string()], "token").unwrap();
+        let lock = folder.join("n.lock");
+        // The host, holding the name.
+        let host = std::fs::OpenOptions::new().read(true).open(&lock).unwrap();
+        // SAFETY: a lock on a descriptor this test owns.
+        assert_eq!(
+            unsafe { libc::flock(host.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
+        let said = without_host(reservation, io::Error::other("it ended"));
+        assert!(
+            launched(&said),
+            "a start whose host held its name was said to have run nothing: {said}"
+        );
+        assert!(lock.exists(), "the name was let go while its host held it");
+    }
+
+    /// Only a socket and a folder of one's own, the folder private, are joined without a
+    /// token (noend d7a28be9 review, 1).
+    #[test]
+    fn only_a_private_folder_and_socket_of_ones_own_are_joined_without_a_token() {
+        let ours = Unproven {
+            socket: true,
+            socket_owner: 501,
+            folder: true,
+            folder_owner: 501,
+            folder_mode: 0o40700,
+        };
+        assert!(ours.joins(501));
+        for (what, seen) in [
+            (
+                "another's socket",
+                Unproven {
+                    socket_owner: 0,
+                    ..ours
+                },
+            ),
+            (
+                "another's folder",
+                Unproven {
+                    folder_owner: 0,
+                    ..ours
+                },
+            ),
+            (
+                "a folder others get into",
+                Unproven {
+                    folder_mode: 0o40755,
+                    ..ours
+                },
+            ),
+            (
+                "a link at the socket",
+                Unproven {
+                    socket: false,
+                    ..ours
+                },
+            ),
+            (
+                "a link at the folder",
+                Unproven {
+                    folder: false,
+                    ..ours
+                },
+            ),
+        ] {
+            assert!(!seen.joins(501), "{what} was joined without a token");
+        }
+    }
+
     #[test]
     fn a_start_reaches_and_lets_go_of_only_its_own_name() {
         let dir = tempfile::tempdir().unwrap();
