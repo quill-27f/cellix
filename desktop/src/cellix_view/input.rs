@@ -177,8 +177,10 @@ impl CellixView {
     ) -> Vec<Asked> {
         let mut asked = Vec::new();
         // Nobody saw it before this update painted it: what came in this update wasn't
-        // decided under it (Codex's final recheck, 3).
-        if self.stale || self.welcome.is_none() || self.came_back {
+        // decided under it, so with a dialog up, which takes every key and press, it answers
+        // nothing (Codex's final recheck, 3). Without one it goes, so a letter typed as the
+        // view comes back reaches the editor (the person's call for 0.39).
+        if self.stale || self.welcome.is_none() || (self.came_back && self.dialog_up()) {
             return asked;
         }
         for event in events {

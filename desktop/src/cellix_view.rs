@@ -137,8 +137,8 @@ pub struct CellixView {
     seen_dialog: Option<(u64, Instant)>,
     /// Painted at some time: a view that never was is a test's, or not yet shown.
     ever_painted: bool,
-    /// This update is the first it's painted in since it was behind: its input, sent before
-    /// anyone saw it, is dropped.
+    /// This update is the first it's painted in since it was behind: with a dialog up, its
+    /// input, sent before anyone saw it, is dropped.
     came_back: bool,
     held: ledger::Held,
     paint: GridPaint,
@@ -544,6 +544,15 @@ impl CellixView {
             deflate: self.remote,
             armor,
         }
+    }
+
+    /// Whether the grid it shows has a dialog up: the last frame names its placement, or,
+    /// from a server before 1.27, a region of the grid is one.
+    fn dialog_up(&self) -> bool {
+        self.frame_dialog.is_some()
+            || (self.mirror.seq() != 0
+                && (self.mirror.grid().regions().iter())
+                    .any(|r| r.kind == cellix_render::RegionKind::Dialog))
     }
 
     pub(crate) fn send(&mut self, msg: &ClientMsg) -> bool {
@@ -1464,7 +1473,8 @@ mod tests {
             ["n", "ack 2"],
             "n went after frame 2's acknowledgement"
         );
-        // Behind for an update, then back: the update it's back in drops its input.
+        // Behind for an update, then back: with no dialog up, what's typed in the update it's
+        // back in goes to the editor (the person's call for 0.39).
         view.poll(&ctx);
         view.poll(&ctx);
         paint(&mut view);
@@ -1474,8 +1484,36 @@ mod tests {
         typed(&mut view, "y");
         assert_eq!(
             order(said(&server, Duration::from_secs(5))),
-            ["y"],
-            "the input of the update it came back in went"
+            ["x", "y"],
+            "a letter typed as it came back was lost"
+        );
+        // A dialog up: the update it's back in answers nothing, as nobody saw it yet.
+        let mut dialog = fake::frame(&fake::grid("code"), 3);
+        if let ServerMsg::Frame(frame) = &mut dialog {
+            frame.dialog = Some(7);
+        }
+        server.write_all(&fake::bytes(&[dialog])).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while view.mirror.seq() != 3 {
+            view.poll(&ctx);
+            assert!(Instant::now() < deadline, "frame 3 never came");
+            paint(&mut view);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        view.poll(&ctx);
+        paint(&mut view);
+        said(&server, Duration::from_millis(200));
+        view.poll(&ctx);
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "n");
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "z");
+        assert_eq!(
+            order(said(&server, Duration::from_secs(5))),
+            ["z"],
+            "n answered a dialog as it came back"
         );
     }
 

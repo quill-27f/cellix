@@ -15117,5 +15117,12 @@
     "title": "A resize read with a press starts the dialog's time again, so the press answers nothing that loses work",
     "test": "a_resize_in_the_read_of_a_press_starts_the_dialogs_time_again",
     "passes": true
+  },
+  {
+    "id": "desktop-came-back-keeps-editor-input",
+    "milestone": 17,
+    "title": "A Desktop view back from behind keeps the input of that update for the editor, and drops it only where a dialog is up",
+    "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
+    "passes": true
   }
 ]

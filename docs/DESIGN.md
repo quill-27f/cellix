@@ -4375,7 +4375,8 @@ its input. So a question or a dialog's buttons count as shown only when they are
 and a key decided under the picture before never counts against the new one. Desktop polls
 every tab each update, so a view not painted since its last poll is behind, or its window
 minimised: it takes no keys, acknowledges frames as they come, and is current the moment it's
-shown, and the update it comes back in drops its input, sent before anyone saw it. A frame taken
+shown. Where a dialog is up, the update it comes back in drops its input, sent before anyone
+saw the dialog; with none, a letter typed at that moment goes to the editor. A frame taken
 in at a size the window no longer has, in front or behind, is acknowledged after the resize,
 which leaves it nothing to answer, so its credit comes back. At three outstanding frames the server
 waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
