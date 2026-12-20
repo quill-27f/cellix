@@ -862,6 +862,7 @@ dependencies = [
  "png 0.18.1",
  "portable-pty",
  "rmpv",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -1028,6 +1029,7 @@ dependencies = [
 name = "cellix-review"
 version = "0.38.3"
 dependencies = [
+ "cellix-wire",
  "libc",
  "rustix",
  "serde",

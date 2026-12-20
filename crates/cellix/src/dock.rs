@@ -93,6 +93,7 @@ const AGENTS_WIDTH: u16 = 12;
 const PREVIEW_WIDTH: u16 = 13;
 const LOG_WIDTH: u16 = 9;
 const PROBLEMS_WIDTH: u16 = 14;
+const PORTS_WIDTH: u16 = 11;
 /// Where a tab's parts start, in cells: its mark's box where every tab's is
 /// (`measures::TAB_MARK`), its ink about 18 px in, as far as its ×'s ink is from its other
 /// end (`HUG_CLOSE`), and 8 px past the sheet's line for the first tab, whose sheet starts
@@ -153,15 +154,9 @@ const STATE_COLUMNS: u16 = 2;
 const TAIL: f32 = HUG - TAB_TEXT;
 /// Where the × stands after the last part, in cells: the glyph's own lead and 12 px of air.
 const CLOSE_AIR: f32 = TAIL - HUG_CLOSE;
-/// How much of the air after a tab's × its columns may round away, in cells: 5 px of the 13
-/// past its ink, which leaves the 8 every edge keeps. Rounded up for a sliver, a tab took a
-/// column the row didn't have, and cut its neighbour short (131's Problems).
-const ROUNDING: f32 = 0.3;
-
+use cellix_components::measures::TAB_ROUNDING as ROUNDING;
 /// The columns a tab painted `wide` cells takes.
-pub(crate) fn columns(wide: f32) -> u16 {
-    (wide - ROUNDING).ceil() as u16
-}
+pub(crate) use cellix_components::measures::tab_columns as columns;
 /// What a tab cut short gives its mark, or its state, at either end of its name, in cells:
 /// from its edge to the mark's middle and half its width, and the air before the name.
 const CUT_SIDE: f32 = CUT_ICON + ICON_SIZE;
@@ -744,6 +739,7 @@ fn view_icon(view: Front) -> Icon {
         Front::Comments => Icon::Comment,
         Front::Pdf => Icon::Picture,
         Front::Problems => Icon::CircleX,
+        Front::Ports => Icon::Globe,
         _ => Icon::Log,
     }
 }
@@ -2881,11 +2877,14 @@ impl Session {
             let row = line as i32 - top;
             if (0..i32::from(area.h)).contains(&row) && column < area.w {
                 let wide = columns.min(area.w - column);
+                // On the last row the pane's border is drawn over the row's last pixel, and
+                // took the ring's foot with it (ui-expert, 108-terminal-find-first-short).
+                let last = row == i32::from(area.h) - 1;
                 let shape = Bounds::cells(
                     f32::from(area.x + column),
                     f32::from(area.y) + row as f32,
                     f32::from(wide),
-                    1.0,
+                    if last { 15.0 / 16.0 } else { 1.0 },
                 );
                 grid.panel(shape, 4, None, Some(theme.focus));
             }
@@ -3213,12 +3212,14 @@ pub enum Front {
     Problems,
     /// What can be started, and what's running elsewhere.
     Agents,
+    /// The ports the workspace's programs listen on, and those forwarded here.
+    Ports,
 }
 
 /// How far each view of the pane has scrolled, in its own rows. They're kept in one place and
 /// turned one way, so a view can't be left out of scrolling, or scroll past its end.
 #[derive(Default)]
-pub struct Tops([usize; 6]);
+pub struct Tops([usize; 7]);
 
 impl Tops {
     pub fn of(&self, view: Front) -> usize {
@@ -3278,6 +3279,8 @@ pub struct Dock {
     pub log: Vec<String>,
     /// Whether the problems have a tab.
     pub problems: bool,
+    /// Whether the ports have a tab.
+    pub ports: bool,
     pub log_folder: std::path::PathBuf,
     /// Whether the list of agents has a tab.
     pub agents_tab: bool,
@@ -3369,12 +3372,13 @@ pub fn names_of(sessions: &[Session]) -> Vec<(String, String)> {
 const FAILED_START: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The views' tabs in the order they come in until one is dragged.
-const VIEW_ORDER: [Front; 5] = [
+const VIEW_ORDER: [Front; 6] = [
     Front::Comments,
     Front::Agents,
     Front::Pdf,
     Front::Log,
     Front::Problems,
+    Front::Ports,
 ];
 
 impl Dock {
@@ -3553,6 +3557,7 @@ impl Dock {
             (self.pdf.is_some(), Front::Pdf),
             (!self.log.is_empty(), Front::Log),
             (self.problems, Front::Problems),
+            (self.ports, Front::Ports),
         ];
         let left = standing.into_iter().find(|(open, _)| *open);
         self.front = match (self.active, left) {
@@ -3606,6 +3611,9 @@ impl Dock {
         }
         if self.problems {
             views.push((Front::Problems, "Problems", PROBLEMS_WIDTH));
+        }
+        if self.ports {
+            views.push((Front::Ports, "Ports", PORTS_WIDTH));
         }
         // A sort that keeps ties in place, so views never dragged keep their own order.
         let rank = |front: &Front| self.view_order.iter().position(|v| v == front);
@@ -4403,6 +4411,7 @@ impl Dock {
             }
             Front::Log => self.log.clear(),
             Front::Problems => self.problems = false,
+            Front::Ports => self.ports = false,
             Front::Agents => self.agents_tab = false,
             Front::Comments => self.comments_tab = false,
             Front::Session => {}

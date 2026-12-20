@@ -24,6 +24,8 @@ use crate::App;
 use crate::app::view::{Outgoing, ViewId};
 
 #[cfg(unix)]
+mod files;
+#[cfg(unix)]
 mod headless;
 pub mod input;
 mod profile;
@@ -113,11 +115,24 @@ struct Client {
     conn: ServerConn,
     view: ViewId,
     kind: ClientKind,
+    /// The machine it runs on, where it said, or this one over a local link (#108).
+    machine: Option<String>,
+    /// The window it is, the same through its reconnects, where it said (#108).
+    window: Option<u64>,
     caps: Caps,
+    /// The protocol minor it said in its `Hello`.
+    minor: u16,
+    /// Its link to the workspace is another machine's.
+    link_remote: bool,
+    /// Its files, copied between it and the workspace: one upload and one download at a time (#106).
+    files: files::Files,
     /// The grid it holds: the last one sent, with the number of the frame that made it.
     sender: grid::Sender,
     facts: Option<ViewFacts>,
     acked: u64,
+    /// The workspace's question as a frame sent to it showed it: that frame's number and the
+    /// question's id. Its window has seen the question once it acknowledges that frame.
+    showing: Option<(u64, cellix_wire::state::ObjectId)>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -142,8 +157,6 @@ struct Client {
     reads: u32,
     /// It draws its own grid from the workspace's data (#115): no frames are drawn for it.
     state: Option<state::Link>,
-    /// The protocol's minor it speaks: what's newer is sent as what it reads.
-    minor: u16,
 }
 
 impl Client {
@@ -209,6 +222,8 @@ impl Core {
         let runtime: Option<String> = None;
         // Drawn for clients, whose windows aren't this process's: nothing here blinks.
         app.view.in_front = true;
+        // And a question they're shown is theirs once they've acknowledged the frame.
+        app.shown_on_ack = true;
         // A test's App on the state route is drawn by a state window; a server's draws frames.
         #[cfg(test)]
         app.route.set(false);
@@ -510,6 +525,9 @@ impl Core {
         self.app.with_view(view, |app| {
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
+            app.view.files_to_client =
+                hello.client == ClientKind::Desktop && hello.minor >= cellix_wire::files::SINCE;
+            app.view.files_remote = hello.display.link == cellix_wire::Link::Remote;
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
             app.view.browser_checks = app.view.native_browser && hello.minor >= 22;
@@ -574,6 +592,15 @@ impl Core {
         if recoverable {
             self.waiting_for_remote = false;
         }
+        // A window attaching again replaces its earlier connection, which may not have
+        // closed yet: it isn't counted twice, nor among its own others (#108).
+        if let Some(window) = hello.display.window {
+            for earlier in &mut self.clients {
+                if earlier.window == Some(window) {
+                    earlier.disconnected = true;
+                }
+            }
+        }
         self.clients.push(Client {
             recoverable,
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
@@ -581,10 +608,21 @@ impl Core {
             conn,
             view,
             kind: hello.client,
+            // Only a label crosses to other windows, never a path or an account (#108).
+            machine: (hello.display.machine.as_deref())
+                .and_then(cellix_wire::machine_label)
+                .or_else(|| {
+                    (hello.display.link == cellix_wire::Link::Local).then(crate::app::machine_name)
+                }),
+            window: hello.display.window,
             caps: hello.caps,
+            minor: hello.minor,
+            link_remote: hello.display.link == cellix_wire::Link::Remote,
+            files: files::Files::default(),
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
+            showing: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -598,22 +636,36 @@ impl Core {
             focused: true,
             quit: QuitResult::Idle,
             reads: 0,
-            minor: hello.minor,
             state: link,
         });
         self.tell_showing();
     }
 
-    fn tell_showing(&self) {
+    /// Tells each view which other windows are attached (#108), and the route how many of
+    /// each kind there are.
+    fn tell_showing(&mut self) {
+        let all: Vec<cellix_wire::Elsewhere> = (self.clients.iter())
+            .filter(|client| !client.disconnected)
+            .map(|client| cellix_wire::Elsewhere {
+                view: client.view,
+                kind: client.kind,
+                machine: client.machine.clone(),
+            })
+            .collect();
+        for client in &mut self.clients {
+            let others: Vec<_> = (all.iter())
+                .filter(|other| other.view != client.view)
+                .cloned()
+                .collect();
+            self.app
+                .with_view(client.view, |app| app.view.others = others);
+            client.stale = true;
+        }
         if let Some(showing) = &self.showing
             && let Ok(mut showing) = showing.lock()
         {
-            showing.desktop = self
-                .clients
-                .iter()
-                .filter(|c| c.kind == ClientKind::Desktop)
-                .count();
-            showing.terminal = self.clients.len() - showing.desktop;
+            showing.desktop = all.iter().filter(|c| c.kind == ClientKind::Desktop).count();
+            showing.terminal = all.len() - showing.desktop;
         }
     }
 
@@ -724,6 +776,7 @@ impl Core {
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
+                self.question_acked(index);
                 return;
             }
             ClientMsg::Watch(watch) => {
@@ -890,6 +943,31 @@ impl Core {
             }
             ClientMsg::Transfer(body) => {
                 self.app.with_view(view, |app| app.transfer_message(&body))
+            }
+            // From a client older than the message, never sent: ignored if one is.
+            ClientMsg::Forwards(_) if self.clients[index].minor < cellix_wire::FORWARDS_SINCE => {}
+            ClientMsg::Forwards(forwards) => self.app.with_view(view, |app| {
+                app.view.forwards = forwards.into_iter().map(|f| (f.remote, f.local)).collect();
+            }),
+            // From a client older than the messages, never sent: ignored if one is.
+            ClientMsg::Files(_) if self.clients[index].minor < cellix_wire::files::SINCE => {}
+            ClientMsg::Files(request) => {
+                // An upload lands where the Explorer has a folder chosen, else the workspace's.
+                let dest = match request {
+                    cellix_wire::files::Request::Upload { .. } => {
+                        self.app.with_view(view, |app| app.upload_dir())
+                    }
+                    _ => self.root.clone(),
+                };
+                let client = &mut self.clients[index];
+                let reply = client.files.request(&self.root, &dest, request);
+                let published = client.files.take_published();
+                if let Some(reply) = reply {
+                    client.send(&ServerMsg::Files(reply));
+                }
+                if let Some(path) = published {
+                    self.app.with_view(view, |app| app.uploaded(&path));
+                }
             }
             ClientMsg::Chrome(chrome) => self.app.set_chrome(view, &chrome),
             ClientMsg::Command(command) => self.command(index, command),
@@ -1088,6 +1166,7 @@ impl Core {
             .map(|view| self.app.take_outgoing(view))
             .collect();
         let none = cellix_wire::DisplayChange::default();
+        let root = self.root.clone();
         for (client, out) in self.clients.iter_mut().zip(outs) {
             if out.detach {
                 client.quit = QuitResult::Kept;
@@ -1096,6 +1175,26 @@ impl Core {
                 && client.caps.browser
             {
                 client.send(&ServerMsg::BrowserAction(task));
+            }
+            // Only a client of 1.24 or later reports forwards, so only it can stop one.
+            if let Some(port) = out.stop_forward
+                && client.minor >= cellix_wire::FORWARDS_SINCE
+            {
+                client.send(&ServerMsg::StopForward(port));
+            }
+            if let Some((action, path)) = out.file_offer
+                && client.minor >= cellix_wire::files::SINCE
+            {
+                let reply = if client.link_remote {
+                    client.files.offer(&root, action, path, None)
+                } else {
+                    // Its computer is this one: it opens the path itself.
+                    cellix_wire::files::Reply::Open {
+                        action,
+                        target: path.display().to_string(),
+                    }
+                };
+                client.send(&ServerMsg::Files(reply));
             }
             if let Some((url, driver)) = out.page_request
                 && client.caps.browser
@@ -1237,7 +1336,16 @@ impl Core {
             client.send(&ServerMsg::View(facts.clone()));
             client.facts = Some(facts);
         }
-        let (frame, heads) = client.sender.frame_owned(next, scroll, &mut client.sent)?;
+        let drawn = self.app.question_drawn(view);
+        let client = &mut self.clients[index];
+        let made = client.sender.frame_owned(next, scroll, &mut client.sent);
+        if let Some(id) = drawn {
+            // The frame just made shows it, or, where nothing changed, the last one sent.
+            client.showing = Some((client.sender.seq(), id));
+            self.question_acked(index);
+        }
+        let client = &mut self.clients[index];
+        let (frame, heads) = made?;
         let forget = client.sent.take_forget();
         let mut sent = true;
         if !forget.is_empty() {
@@ -1251,6 +1359,19 @@ impl Core {
             client.last_frame = Some(now);
         }
         None
+    }
+
+    /// Tells the workspace a frame window has seen the question a frame showed it, once the
+    /// window has acknowledged that frame.
+    fn question_acked(&mut self, index: usize) {
+        let client = &mut self.clients[index];
+        let Some((seq, id)) = client.showing else {
+            return;
+        };
+        if client.acked >= seq {
+            client.showing = None;
+            self.app.question_shown(client.view, id);
+        }
     }
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's
@@ -1460,9 +1581,17 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
 }
 
 #[cfg(test)]
+mod state_explorer_tests;
+#[cfg(test)]
 pub(crate) mod state_harness;
 #[cfg(test)]
+mod state_palette_tests;
+#[cfg(test)]
 mod state_program_tests;
+#[cfg(test)]
+mod state_question_tests;
+#[cfg(test)]
+mod state_tabs_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

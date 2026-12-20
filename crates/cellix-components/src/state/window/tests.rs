@@ -74,7 +74,7 @@ fn fixture(text: &str) -> Fixture {
     let mut f = Fixture {
         replica,
         window: Window::default(),
-        grid: Grid::new(1, 1, TEXT),
+        grid: Grid::new(1, 1, Theme::named(None).text),
         seq: 1,
         revision: 1,
         sent: Vec::new(),
@@ -401,15 +401,31 @@ fn the_chrome_is_drawn_in_the_window_s_theme() {
         let (w, h) = f.window.size;
         let row = f.grid.row_text(0);
         let behind = row.find("b.txt").expect("b.txt's tab") as u16;
+        let front = row.find("a.txt").expect("a.txt's tab") as u16;
+        // On cells the tab in front has the accent in its words, as every window's strip.
+        let look = Look {
+            theme: &theme,
+            measure: &CellMeasure,
+        };
+        let (drawn, want) = (f.grid.cell(front, 0).style, crate::tabs::front_style(look));
         assert_eq!(
-            f.grid.cell(1, 0).style,
-            theme.tab_active,
+            (drawn.fg, drawn.bg, drawn.bold),
+            (want.fg, want.bg, want.bold),
             "the tab in front"
         );
-        assert_eq!(f.grid.cell(behind, 0).style, theme.tab, "a tab behind");
+        assert_eq!(drawn.bg, theme.tab_active.bg);
+        let behind = f.grid.cell(behind, 0).style;
         assert_eq!(
-            f.grid.cell(w - 1, 0).style,
-            theme.tab,
+            (behind.fg, behind.bg),
+            (theme.tab_behind(), theme.tab.bg),
+            "a tab behind"
+        );
+        // The strip's row ends on the hairline every strip has under it, so its colours
+        // are compared, not the line the cell carries.
+        let after = f.grid.cell(w - 1, 0).style;
+        assert_eq!(
+            (after.fg, after.bg),
+            (theme.tab.fg, theme.tab.bg),
             "the row after the tabs"
         );
         assert_eq!(f.grid.cell(0, h - 1).style, theme.status, "the status row");
@@ -418,6 +434,31 @@ fn the_chrome_is_drawn_in_the_window_s_theme() {
             theme.status,
             "the status row's end"
         );
+    }
+}
+
+/// A pane's lines, line numbers, selection and the space below the last line take the
+/// window's own theme, as its tabs and status row do, in the dark theme and the light alike.
+#[test]
+fn the_pane_is_drawn_in_the_window_s_theme() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("alpha\nbeta\n");
+        f.window.theme = theme;
+        f.draw();
+        let row = f.grid.row_text(1);
+        let text = row.find("alpha").expect("the first line") as u16;
+        let (_, h) = f.window.size;
+        assert_eq!(f.grid.cell(1, 1).style, theme.gutter, "a line number");
+        assert_eq!(f.grid.cell(text, 1).style, theme.text, "a line's text");
+        assert_eq!(
+            f.grid.cell(text, h - 3).style.bg,
+            theme.text.bg,
+            "below the lines"
+        );
+        f.key(Key::Char('a'), true);
+        let chosen = f.grid.cell(text, 1).style;
+        assert_eq!(chosen.bg, theme.selection, "the selection");
+        assert_eq!(chosen.fg, theme.text.fg, "selected text");
     }
 }
 
@@ -533,6 +574,292 @@ fn copy_takes_text_across_chunks_and_waits_for_lines_not_held() {
     assert_eq!(f.copied, [&short[at(1)..at(8) + 2]]);
 }
 
+const SRC: ObjectId = 30;
+const DEEP: ObjectId = 31;
+
+fn entry(name: &str, dir: bool, id: ObjectId) -> cellix_wire::state::Entry {
+    cellix_wire::state::Entry {
+        name: name.into(),
+        dir,
+        ignored: false,
+        status: None,
+        id,
+    }
+}
+
+fn folder(id: ObjectId, path: &str, entries: Vec<cellix_wire::state::Entry>) -> Change {
+    Change::Folder(cellix_wire::state::Folder {
+        id,
+        path: path.into(),
+        revision: 1,
+        entries,
+    })
+}
+
+/// The tree's watches sent, each with whether it asks for the folder or lets it go.
+fn folder_watches(f: &Fixture) -> Vec<(ObjectId, bool)> {
+    use cellix_wire::state::TREE;
+    (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Watch(w) if [TREE, SRC, DEEP].contains(&w.id) => {
+                Some((w.id, !w.ranges.is_empty()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A window of 80 × 10 from a server that sends the tree: the workspace's folder holds src,
+/// a.txt and b.txt, and a.txt is open.
+fn with_tree() -> Fixture {
+    use cellix_wire::state::TREE;
+    let mut replica = Replica::new(&Start {
+        version: VERSION,
+        epoch: 2,
+        kinds: vec!["Shell".into(), "Document".into(), "Folder".into()],
+    });
+    let applied = replica
+        .snapshot(Snapshot {
+            epoch: 2,
+            seq: 1,
+            objects: vec![
+                Object::Shell(Shell {
+                    revision: 1,
+                    tabs: vec![tab(A, "a.txt", false)],
+                    active: Some(A),
+                    root: "project".into(),
+                    ..Shell::default()
+                }),
+                Object::Document {
+                    id: A,
+                    head: head("one\n", 1),
+                    generation: 0,
+                    chunks: vec![Chunk {
+                        first: 0,
+                        start: 0,
+                        text: "one\n".into(),
+                    }],
+                },
+            ],
+            through: 0,
+        })
+        .unwrap();
+    let mut f = Fixture {
+        replica,
+        window: Window::new((80, 10), 2),
+        grid: Grid::new(1, 1, Theme::named(None).text),
+        seq: 1,
+        revision: 1,
+        sent: Vec::new(),
+        copied: Vec::new(),
+    };
+    let out = f.window.applied(&mut f.replica, &applied);
+    f.take(out);
+    let root = vec![
+        entry("src", true, SRC),
+        entry("a.txt", false, 0),
+        entry("b.txt", false, 0),
+    ];
+    f.batch(0, vec![folder(TREE, "", root)]);
+    f
+}
+
+/// The tree at the left watches the workspace's folder; pressing a folder opens it, watched,
+/// with what it holds under it, and pressing it again closes it and lets go of it and of a
+/// folder open inside it, which comes back open with it.
+#[test]
+fn the_tree_watches_the_folders_it_shows() {
+    use cellix_wire::state::TREE;
+    let mut f = with_tree();
+    assert_eq!(folder_watches(&f), [(TREE, true)]);
+    let tree = f.window.layout().tree.expect("a tree beside the file");
+    assert!(
+        f.window.layout().tabs.x >= tree.right(),
+        "the tabs after it"
+    );
+    assert!(f.row(0).contains("PROJECT"), "{}", f.row(0));
+    assert!(f.row(1).contains("src"), "{}", f.row(1));
+    assert!(f.row(3).contains("b.txt"), "{}", f.row(3));
+
+    f.sent.clear();
+    f.press(4, 1);
+    assert_eq!(folder_watches(&f), [(SRC, true)]);
+    let src = vec![entry("deep", true, DEEP), entry("main.rs", false, 0)];
+    f.batch(0, vec![folder(SRC, "src", src.clone())]);
+    assert!(f.row(2).contains("deep"), "{}", f.row(2));
+    assert!(f.row(3).contains("main.rs"), "{}", f.row(3));
+
+    f.press(4, 2);
+    f.batch(
+        0,
+        vec![folder(DEEP, "src/deep", vec![entry("x.rs", false, 0)])],
+    );
+    assert!(f.row(3).contains("x.rs"), "{}", f.row(3));
+
+    f.sent.clear();
+    f.press(4, 1);
+    assert_eq!(folder_watches(&f), [(SRC, false), (DEEP, false)]);
+    assert!(f.row(2).contains("a.txt"), "{}", f.row(2));
+
+    f.sent.clear();
+    f.press(4, 1);
+    f.batch(0, vec![folder(SRC, "src", src)]);
+    assert_eq!(folder_watches(&f), [(SRC, true), (DEEP, true)]);
+}
+
+/// A file pressed in the tree is asked of the server and put in front once the shell lists
+/// it; one already open comes to the front at once, asking nothing.
+#[test]
+fn a_file_pressed_in_the_tree_opens_in_front() {
+    use cellix_wire::state::SHELL;
+    let mut f = with_tree();
+    f.press(4, 3);
+    let act = *f.acts().last().expect("an act");
+    assert_eq!(
+        (act.target, &act.action),
+        (SHELL, &Action::Open("b.txt".into()))
+    );
+    // The server lists it, still hinting at a.txt.
+    let shell = Shell {
+        revision: 2,
+        tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        active: Some(A),
+        root: "project".into(),
+        ..Shell::default()
+    };
+    f.batch(act.serial, vec![Change::Shell(shell)]);
+    assert_eq!(f.window.active(), Some(B));
+
+    f.sent.clear();
+    f.press(4, 2);
+    assert_eq!(f.window.active(), Some(A));
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
+}
+
+/// A refused open says why, and the file the server lists later isn't put in front for it.
+#[test]
+fn a_refused_open_from_the_tree_says_why() {
+    use cellix_wire::state::Outcome;
+    let mut f = with_tree();
+    f.press(4, 3);
+    let serial = f.acts().last().expect("an act").serial;
+    f.window.reply(
+        &f.replica,
+        &Reply {
+            serial,
+            outcome: Outcome::Rejected,
+            revision: 0,
+            correction: Some("Could not open b.txt".into()),
+            refused: None,
+        },
+    );
+    assert_eq!(f.window.said.as_deref(), Some("Could not open b.txt"));
+    let shell = Shell {
+        revision: 2,
+        tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        active: Some(A),
+        root: "project".into(),
+        ..Shell::default()
+    };
+    f.batch(serial, vec![Change::Shell(shell)]);
+    assert_eq!(f.window.active(), Some(A));
+}
+
+/// Ctrl and Shift choose rows of the tree together and open nothing; Ctrl on the last row
+/// chosen leaves nothing chosen, and a plain press chooses its row alone again.
+#[test]
+fn ctrl_and_shift_choose_rows_in_the_tree_without_opening() {
+    let mut f = with_tree();
+    let press = |f: &mut Fixture, y: u16, ctrl: bool, shift: bool| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: 4.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl,
+                shift,
+                ..Mods::default()
+            },
+        });
+    };
+    let chosen = |f: &Fixture| -> Vec<String> {
+        (f.grid.regions().iter())
+            .filter(|r| r.kind == RegionKind::ListRow && r.state & region::SELECTED != 0)
+            .filter_map(|r| r.label.clone())
+            .collect()
+    };
+    f.sent.clear();
+    // a.txt, then b.txt with Ctrl: both chosen, neither opened.
+    press(&mut f, 2, true, false);
+    press(&mut f, 3, true, false);
+    assert_eq!(chosen(&f), ["a.txt", "b.txt"]);
+    assert_eq!(f.window.tree.selection(), ["a.txt", "b.txt"]);
+    // Ctrl on each again leaves nothing chosen.
+    press(&mut f, 3, true, false);
+    press(&mut f, 2, true, false);
+    assert!(chosen(&f).is_empty(), "{:?}", chosen(&f));
+    // Shift from src, the row last pressed without it, to b.txt.
+    press(&mut f, 1, false, false);
+    f.sent.clear();
+    press(&mut f, 3, false, true);
+    assert_eq!(chosen(&f), ["src", "a.txt", "b.txt"]);
+    assert!(f.acts().is_empty(), "nothing opened: {:?}", f.acts());
+    assert!(folder_watches(&f).is_empty(), "no folder opened");
+    // A plain press chooses one row again.
+    press(&mut f, 2, false, false);
+    assert_eq!(chosen(&f), ["a.txt"]);
+}
+
+/// The workspace's question over the window takes its keys and presses: a letter no answer
+/// starts with edits nothing, a press beside the dialog does nothing, Right and Enter answer
+/// with the second button and Esc with Cancel, each naming the question it answers.
+#[test]
+fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_tree();
+    let button = |label: &str| Button {
+        label: label.into(),
+        destructive: false,
+    };
+    let question = Question {
+        id: 40,
+        title: "Save changes to a.txt?".into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: vec![button("Save"), button("Don't Save"), button("Cancel")],
+        default: None,
+        cancel: None,
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    f.draw();
+    let screen: String = (0..10).map(|y| f.row(y)).collect();
+    assert!(screen.contains("Save changes to a.txt?"), "{screen}");
+    assert!(screen.contains("[Don't Save]"), "{screen}");
+    assert_eq!(f.grid.caret, None, "no caret under the dialog");
+    f.sent.clear();
+
+    f.input(Input::Text("x".into()));
+    f.press(4, 2);
+    assert!(
+        f.acts().is_empty(),
+        "nothing typed or opened: {:?}",
+        f.acts()
+    );
+    assert_eq!(f.window.pending(), 0);
+
+    f.key(Key::Right, false);
+    f.key(Key::Enter, false);
+    f.key(Key::Esc, false);
+    let answers: Vec<_> = (f.acts().iter())
+        .map(|a| (a.target, a.action.clone()))
+        .collect();
+    assert_eq!(
+        answers,
+        [(40, Action::Answer(1)), (40, Action::Answer(2))],
+        "Don't Save, then Cancel"
+    );
+}
+
 /// A restart of the server feels like nothing happened: the window keeps the tab in front, its
 /// scroll, caret and selection, found again by path since a new server gives new ids, and a
 /// file renamed or deleted meanwhile is said where it was shown, not left a blank pane. It
@@ -581,7 +908,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
         })
     };
     let drawn = |client: &mut Client| {
-        let mut grid = Grid::new(1, 1, TEXT);
+        let mut grid = Grid::new(1, 1, Theme::named(None).text);
         client.draw(&mut grid, &CellMeasure);
         (0..grid.height())
             .map(|y| {
@@ -729,7 +1056,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         })
     };
     let status = |client: &mut Client| {
-        let mut grid = Grid::new(1, 1, TEXT);
+        let mut grid = Grid::new(1, 1, Theme::named(None).text);
         client.draw(&mut grid, &CellMeasure);
         let y = grid.height() - 1;
         (0..grid.width())
@@ -1379,6 +1706,98 @@ fn a_line_refused_drops_what_waited_and_says_why() {
     assert!(f.window.waiting.is_empty());
     f.key(Key::Up, false);
     assert_eq!(f.window.panes[0].view().caret, (39, 0), "keys go in again");
+}
+
+/// Ctrl+Shift+P opens the command palette over the window, as a frame window's does: what's
+/// typed goes into its field, not the file, and picks out the commands it fits, the keys
+/// move the pick over the headings, and Enter sends the command picked to the file in front
+/// by its id. Select All is the window's own and sends nothing. Esc and a press outside close
+/// it, and the command run last leads the list the next time, under RECENTLY USED.
+#[test]
+fn the_palette_runs_a_command_on_the_file_in_front() {
+    let mut f = fixture("one\ntwo\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.draw();
+    let open = |f: &mut Fixture| {
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        })
+    };
+    let screen = |f: &Fixture| (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+    let commands = |f: &Fixture| -> Vec<(ObjectId, Action)> {
+        (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect()
+    };
+    open(&mut f);
+    let shown = screen(&f);
+    assert!(f.window.palette.is_open());
+    assert!(shown.contains("Type to search"), "{shown}");
+    assert!(shown.contains("Edit: Duplicate Line"), "{shown}");
+    let menu = region::key((
+        std::mem::discriminant(&RegionKind::Menu),
+        region::key("palette"),
+    ));
+    assert!(
+        (f.grid.regions().iter()).any(|r| r.kind == RegionKind::Menu && r.id == menu),
+        "drawn as the palette"
+    );
+    f.sent.clear();
+
+    f.input(Input::Text("undo".into()));
+    let shown = screen(&f);
+    assert!(
+        shown.contains("Edit: Undo") && shown.contains("Ctrl+Z"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Duplicate Line"), "{shown}");
+    assert_eq!(f.window.pending(), 0, "nothing typed into the file");
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
+    f.key(Key::Enter, false);
+    assert!(!f.window.palette.is_open(), "closed once a command runs");
+    assert_eq!(commands(&f), [(A, Action::Command("undo".into()))]);
+    f.sent.clear();
+
+    open(&mut f);
+    let shown = screen(&f);
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = (lines.iter())
+        .position(|l| l.contains("RECENTLY USED"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(lines[at + 1].contains("Edit: Undo"), "{shown}");
+    assert!(lines[at + 2].contains("OTHER COMMANDS"), "{shown}");
+    // Down steps over the heading to the first of the other commands.
+    f.key(Key::Down, false);
+    f.key(Key::Enter, false);
+    let first = commands(&f);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(
+        matches!(&first[0].1, Action::Command(id) if id != "undo"),
+        "{first:?}"
+    );
+    f.sent.clear();
+
+    open(&mut f);
+    f.input(Input::Text("select all".into()));
+    f.key(Key::Enter, false);
+    assert!(f.acts().is_empty(), "the window selects: {:?}", f.acts());
+    f.key(Key::Char('c'), true);
+    assert_eq!(f.copied, ["one\ntwo\n"], "all of it was selected");
+
+    open(&mut f);
+    f.key(Key::Esc, false);
+    assert!(!f.window.palette.is_open(), "Esc closes it");
+    open(&mut f);
+    f.press(0, 23);
+    assert!(!f.window.palette.is_open(), "a press outside closes it");
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
 }
 
 /// A refusal that says what it's about (1.30) drops only what waited for those lines of that

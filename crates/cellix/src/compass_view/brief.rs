@@ -287,14 +287,19 @@ fn stamp(at: u64) -> String {
 ///
 /// Under it, how it's kept current, in a quiet line with a link to the setting: by itself
 /// up to the person's cap a day, or only when they ask, the default.
-fn keeping(pen: &mut Pen, compass: &Compass, page: &Page, (x, r, right): (u16, u16, u16)) -> u16 {
+fn keeping(
+    pen: &mut Pen,
+    compass: &dyn Source,
+    page: &Page,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
     let quiet = pen.theme.secondary_words();
-    let said = match compass.summaries_a_day {
+    let said = match compass.summaries_a_day() {
         0 => "Updated when you ask.".to_string(),
         1 => "Kept current by itself as work lands, once a day at most.".to_string(),
         n => format!("Kept current by itself as work lands, up to {n} times a day."),
     };
-    let link = if compass.summaries_a_day == 0 {
+    let link = if compass.summaries_a_day() == 0 {
         "Keep it current"
     } else {
         "Change"
@@ -329,7 +334,7 @@ fn keeping(pen: &mut Pen, compass: &Compass, page: &Page, (x, r, right): (u16, u
 
 fn summary(
     pen: &mut Pen,
-    compass: &Compass,
+    compass: &dyn Source,
     page: &Page,
     project: &Project,
     brief: &cellix_review::compass::brief::Brief,
@@ -338,8 +343,8 @@ fn summary(
 ) -> u16 {
     let text = pen.theme.text.fg;
     let quiet = pen.theme.secondary_words();
-    let writing = compass.writing_summary.as_ref() == Some(&project.root);
-    let agent = compass.summary_agent.as_deref();
+    let writing = compass.writing_summary() == Some(project.root.as_path());
+    let agent = compass.summary_agent();
     pen.words((x, r), "Summary", (text, true, 105), right);
     r += 1;
     let ask = |pen: &mut Pen, r: u16, label: &str| -> u16 {
@@ -517,7 +522,7 @@ const ASKED_SHOWN: usize = 2;
 /// or the agent answering it. An answer from evidence that has since moved says so.
 fn ask_compass(
     pen: &mut Pen,
-    compass: &Compass,
+    compass: &dyn Source,
     page: &Page,
     (project, brief): (&Project, &cellix_review::compass::brief::Brief),
     (x, mut r, right): (u16, u16, u16),
@@ -555,7 +560,7 @@ fn ask_compass(
     // The field spans the page, as Refresh's row does; what's read under it keeps to a
     // reading width.
     let right = right.min(x + READING);
-    if compass.summary_agent.is_none() {
+    if compass.summary_agent().is_none() {
         r += pen.para(
             (x, r),
             "Answering needs an agent: Claude Code, Codex or Gemini CLI.",
@@ -572,10 +577,10 @@ fn ask_compass(
             r += 1;
         }
         let Some(answer) = &asked.answer else {
-            let said = if compass.answering.as_ref() == Some(&asked.id) {
+            let said = if compass.answering() == Some(asked.id.as_str()) {
                 format!(
                     "{} is answering from the project's facts and files…",
-                    compass.summary_agent.as_deref().unwrap_or("An agent")
+                    compass.summary_agent().unwrap_or("An agent")
                 )
             } else {
                 "No answer was kept for this one.".to_string()
@@ -648,7 +653,7 @@ pub fn says_a_need(rec: &Recommendation) -> bool {
 
 pub(super) fn project_brief(
     pen: &mut Pen,
-    (compass, side): (&Compass, bool),
+    (compass, side): (&dyn Source, bool),
     page: &Page,
     project: &Project,
     (x, mut r, right): (u16, u16, u16),
@@ -676,19 +681,19 @@ pub(super) fn project_brief(
     let preview = page
         .brief
         .preview
-        .then(|| compass.preview_for(&project.root))
+        .then(|| compass.preview(&project.root))
         .flatten();
-    let local = preview.and_then(|p| p.report.as_ref());
+    let local = preview.and_then(|p| p.report);
     let Some(brief) = local
         .map(|read| &read.brief)
-        .or_else(|| compass.briefs.get(&project.root))
+        .or_else(|| compass.brief(&project.root))
     else {
         return r + pen.para((x, r), "Reading project evidence…", (quiet, NOTE), right);
     };
-    let checked = if preview.map_or(compass.fresh, |p| !p.loading()) {
+    let checked = if preview.map_or(compass.fresh(), |p| !p.loading) {
         local
             .map(|read| read.checked)
-            .or(compass.last_read)
+            .or(compass.last_read())
             .map_or_else(
                 || "Read from workspace files".to_string(),
                 |at| {
@@ -765,7 +770,7 @@ pub(super) fn project_brief(
     }
     let saved = project.brief_synthesis.as_ref();
     let current = local.map_or_else(
-        || compass.current_syntheses.contains(&project.root),
+        || compass.current_synthesis(&project.root),
         |read| read.current_synthesis,
     );
     // A current written summary says where the project stands; the composed headline
@@ -883,7 +888,7 @@ pub(super) fn project_brief(
     let (x, mut r) = if beside { (divide + 2, top) } else { (x, r) };
     pen.words((x, r), "Recommendations", (text, true, 105), right);
     r += 1;
-    if compass.brief_busy.as_ref() == Some(&project.root) {
+    if compass.brief_busy() == Some(project.root.as_path()) {
         r += pen.para((x, r), "Updating recommendations…", (quiet, NOTE), right);
     }
     let recs: Vec<&Recommendation> = brief

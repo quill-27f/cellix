@@ -462,12 +462,12 @@ impl Theme {
     }
 
     /// A warning, beside an error in the deleted colour. Dark, graphite's yellow, quieter than
-    /// its red; light, the attention colour, as it was.
+    /// its red, which what changed wore until it was blue; light, the attention colour.
     pub fn warning(&self) -> Rgb {
         if self.is_light() {
             self.attention
         } else {
-            self.git_modified
+            WARNING_YELLOW
         }
     }
 
@@ -523,8 +523,8 @@ impl Theme {
             tint: mix(base, accent, 0.13),
             accept_tint: mix(base, wash_green, 0.15),
             attention: Rgb(0x8E, 0x5F, 0x00),
-            // Brighter than git_modified's brown, which a news bell wears (the ui-expert's
-            // review of #127), and 4.5 to 1 for white words on it.
+            // Brighter than the brown a news bell wore then (the ui-expert's review of #127),
+            // and 4.5 to 1 for white words on it.
             approval: Rgb(0x9A, 0x67, 0x00),
             keyword: mauve,
             string: green,
@@ -547,7 +547,9 @@ impl Theme {
             scrollbar: surface1,
             error: red,
             heading: text,
-            git_modified: amber,
+            // VS Code's gutter blue, deepened to read as words: the person's pick, since the
+            // brown it was stood all but on the amber of what needs you. 6.3 to 1 on white.
+            git_modified: Rgb(0x2C, 0x5D, 0xB5),
             git_added: green,
             input: white,
             find_match: mix(base, wash_yellow, 0.45),
@@ -656,12 +658,12 @@ impl Default for Theme {
         let accent = Rgb(0xb9, 0xa2, 0xf1);
         let ring = accent;
         // Meaning: done and added, the approval amber for what needs you (#131; herdr's
-        // blocked red until then), graphite's yellow and red for what changed and what's
-        // removed or failed.
+        // blocked red until then), a blue for what changed, graphite's yellow for a warning
+        // and its red for what's removed or failed.
         let green = Rgb(0x4c, 0xc4, 0x8c);
         // herdr's blocked red, now only the wash under a diff's removed lines.
         let blocked = Rgb(0xf0, 0x70, 0x5f);
-        let yellow = Rgb(0xd8, 0xbe, 0x87);
+        let yellow = WARNING_YELLOW;
         let red = Rgb(0xdc, 0x8c, 0x95);
         // Code keeps Catppuccin Mocha's hues: each reads at 7 to 1 or better here.
         let mauve = Rgb(203, 166, 247);
@@ -719,7 +721,9 @@ impl Default for Theme {
             scrollbar: strong(sheet),
             error: red,
             heading: text,
-            git_modified: yellow,
+            // The light theme's blue, raised to read on a picked row in the sidebar (4.7 to 1)
+            // and kept clear of the lavender accent.
+            git_modified: Rgb(0x8c, 0xbf, 0xf8),
             git_added: green,
             input: sunk,
             find_match: mix(sheet, yellow, 0.45),
@@ -744,6 +748,9 @@ impl Default for Theme {
 /// How far apart, as WCAG counts it, a selection stands from the ground it's on, at least:
 /// about what a page's selection is from the sheet (1.78), where it's seen at a glance.
 pub const SELECTION_APART: f32 = 1.8;
+
+/// Graphite's yellow: a warning in the dark theme, and the wash under what Find found.
+const WARNING_YELLOW: Rgb = Rgb(0xd8, 0xbe, 0x87);
 
 /// `by` of the way from `from` to `to`: a wash of one colour over another.
 pub fn mix(from: Rgb, to: Rgb, by: f32) -> Rgb {
@@ -1092,7 +1099,7 @@ mod tests {
             light.attention
         );
         assert_eq!(dark.git_added, Rgb(0x4c, 0xc4, 0x8c), "done, and added");
-        assert_eq!(dark.git_modified, Rgb(0xd8, 0xbe, 0x87), "changed");
+        assert_eq!(dark.git_modified, Rgb(0x8c, 0xbf, 0xf8), "changed");
         assert_eq!(dark.error, Rgb(0xdc, 0x8c, 0x95), "removed or failed");
         // Check the wash strengths independently of the theme constructor.
         let over = |ground: Rgb, share: f32| mix(ground, Rgb(255, 255, 255), share);
@@ -1388,5 +1395,63 @@ mod tests {
             assert!((brightness(theme.text.fg) as i32 - chip).abs() > 120);
             assert!((brightness(theme.activity.fg) as i32 - bg).abs() > 60);
         }
+    }
+
+    /// What changed is a blue in both themes, as VS Code's gutter marks are (the person's
+    /// pick, A): in the light theme its brown was all but the amber of what needs you. It
+    /// reads on every ground its marks stand on, and a warning keeps the yellow it had.
+    #[test]
+    fn what_changed_is_a_blue_apart_from_what_needs_you() {
+        let hue = |Rgb(r, g, b): Rgb| {
+            let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            let h = if max == r {
+                (g - b) / (max - min)
+            } else if max == g {
+                2.0 + (b - r) / (max - min)
+            } else {
+                4.0 + (r - g) / (max - min)
+            };
+            (h * 60.0).rem_euclid(360.0)
+        };
+        let (dark, light) = (Theme::default(), Theme::light());
+        assert_eq!(light.git_modified, Rgb(0x2c, 0x5d, 0xb5), "the pick");
+        for (name, theme) in [("dark", &dark), ("light", &light)] {
+            let changed = hue(theme.git_modified);
+            assert!(
+                (200.0..230.0).contains(&changed),
+                "{name}: what changed is a blue, at {changed:.0}°"
+            );
+            assert!(
+                (hue(theme.accent) - changed).abs() > 30.0,
+                "{name}: apart from the accent"
+            );
+            assert!(
+                (hue(theme.attention) - changed).abs() > 120.0,
+                "{name}: far from what needs you"
+            );
+            let side = theme.on_frame();
+            // A picked row in the light sidebar takes 4 to 1: the pick is 4.34 there, where
+            // the brown it replaces was 4.09 and the added green beside it is 3.76. A picked
+            // row on a sheet, as Review's M on its row, reads at 4.5: dark's #7db4f5 was 4.15
+            // there (claude-review).
+            for (ground, behind, least) in [
+                ("the sheet", theme.text.bg, 4.5),
+                ("a picked row on the sheet", theme.row_active, 4.5),
+                ("the caret's line", theme.line, 4.5),
+                ("the bar", theme.bar.bg, 4.5),
+                ("the sidebar", side.sidebar.bg, 4.5),
+                ("a picked row in the sidebar", side.row_active, 4.0),
+            ] {
+                let ratio = contrast(theme.git_modified, behind);
+                assert!(ratio >= least, "{name}: {ratio:.2} to 1 on {ground}");
+            }
+        }
+        assert_eq!(
+            dark.warning(),
+            Rgb(0xd8, 0xbe, 0x87),
+            "a warning stays yellow"
+        );
+        assert_eq!(light.warning(), light.attention, "and light, amber");
     }
 }

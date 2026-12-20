@@ -6,18 +6,18 @@ use egui::{CursorIcon, FullOutput, Pos2};
 use std::path::Path;
 use std::time::Instant;
 
-const SCREEN: egui::Vec2 = egui::vec2(1230., 720.);
+pub(super) const SCREEN: egui::Vec2 = egui::vec2(1230., 720.);
 
-struct Workspace {
-    term: Terminal,
-    ctx: Context,
-    pointer: Option<Pos2>,
+pub(super) struct Workspace {
+    pub(super) term: Terminal,
+    pub(super) ctx: Context,
+    pub(super) pointer: Option<Pos2>,
 }
 
 /// A workspace on `folder` drawn directly, as Desktop opens one, with `shell` as its Terminal:
 /// on this computer, or on another over SSH, where the far machine is the real CLI with an SSH
 /// server's variable set and the link is compressed as SSH's is.
-fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) -> Workspace {
+pub(super) fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) -> Workspace {
     let executable = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../target/debug/cellix")
         .canonicalize()
@@ -75,7 +75,7 @@ fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) -> Workspac
 
 impl Workspace {
     /// One frame of Desktop's, with `events`.
-    fn frame(&mut self, events: Vec<Event>) -> FullOutput {
+    pub(super) fn frame(&mut self, events: Vec<Event>) -> FullOutput {
         self.term.tick(&self.ctx);
         let mut out = self.ctx.run_ui(
             egui::RawInput {
@@ -89,13 +89,13 @@ impl Workspace {
         out
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         let view = self.term.view.as_ref().unwrap();
         view.grid().map(|g| g.text()).unwrap_or_default()
     }
 
     /// Frames until the grid fills the pane and `done` holds for its text.
-    fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) {
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) {
         let until = Instant::now() + Duration::from_secs(30);
         loop {
             self.frame(Vec::new());
@@ -119,7 +119,7 @@ impl Workspace {
 
     /// The middle of the cell `along` characters into `word`, on the first row whose text has
     /// `row` and then `word`, in points.
-    fn at(&self, row: &str, word: &str, along: usize) -> Pos2 {
+    pub(super) fn at(&self, row: &str, word: &str, along: usize) -> Pos2 {
         let view = self.term.view.as_ref().unwrap();
         let grid = view.grid().unwrap();
         let layout = view.layout().unwrap();
@@ -146,7 +146,7 @@ impl Workspace {
 
     /// Moves the pointer to `to` with `modifiers` held, and frames until Desktop's pointer is
     /// `want`, as the server asks for it.
-    fn hover(&mut self, to: Pos2, modifiers: Modifiers, want: CursorIcon, what: &str) {
+    pub(super) fn hover(&mut self, to: Pos2, modifiers: Modifiers, want: CursorIcon, what: &str) {
         let mut events = vec![Event::ModifiersChanged(modifiers)];
         if self.pointer != Some(to) {
             events.push(Event::PointerMoved(to));
@@ -165,7 +165,7 @@ impl Workspace {
     }
 
     /// A press and release of `button` at `at` with `modifiers` held.
-    fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
+    pub(super) fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
         for pressed in [true, false] {
             self.frame(vec![
                 Event::ModifiersChanged(modifiers),
@@ -341,7 +341,7 @@ fn painted_at(out: &FullOutput, text: &str, along: usize) -> Option<Pos2> {
 
 impl Workspace {
     /// Frames until `text` is painted; where it is, `along` characters in.
-    fn painted(&mut self, what: &str, text: &str, along: usize) -> Pos2 {
+    pub(super) fn painted(&mut self, what: &str, text: &str, along: usize) -> Pos2 {
         let end = Instant::now() + Duration::from_secs(30);
         loop {
             let out = self.frame(Vec::new());
