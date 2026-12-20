@@ -96,7 +96,7 @@ pub fn run_headless(
                 core = Some(workspace);
             }
             if let Some(server) = &mut core {
-                server.connect(Box::new(conn))?;
+                take(server, Box::new(conn))?;
             }
         }
         let look = Duration::from_secs(1);
@@ -117,6 +117,16 @@ pub fn run_headless(
             }
             return Err(error);
         }
+    }
+}
+
+/// Takes `conn` into `server`. One that comes after the server has ended, as a window's beside
+/// the step down that ended it, both taken in one look, is let go: the server ended as it was
+/// asked to, which is no failure. Taken for one, `cellix serve` exited 1 under load.
+pub(super) fn take(server: &mut Core, conn: cellix_wire::ServerConn) -> io::Result<()> {
+    match server.connect(conn) {
+        Err(_) if server.ended() => Ok(()),
+        taken => taken,
     }
 }
 

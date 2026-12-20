@@ -14166,6 +14166,20 @@
     "passes": true
   },
   {
+    "id": "ports-list",
+    "milestone": 17,
+    "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",
+    "test": "a_forwarded_port_shows_where_and_can_be_stopped",
+    "passes": true
+  },
+  {
+    "id": "ports-wire-1-24",
+    "milestone": 17,
+    "title": "A window of 1.24 reports its forwards and is told to stop one; a window before 1.24 is neither listed nor sent the message",
+    "test": "a_window_before_1_24_is_neither_listed_nor_told_to_stop_a_forward",
+    "passes": true
+  },
+  {
     "id": "harness-words-goal-not-steps",
     "milestone": 17,
     "title": "The harness tells its agents the goal, the reasons and what done looks like: delegating is the lead's call, finished work is checked once, and no steps are fixed",
@@ -14439,6 +14453,27 @@
     "passes": true
   },
   {
+    "id": "files-offered-to-window",
+    "milestone": 17,
+    "title": "A window that opens files on its own computer is offered Reveal, Open with Default App and Open in Browser, and a terminal window is not",
+    "test": "a_window_that_opens_files_on_its_own_computer_is_offered_them",
+    "passes": true
+  },
+  {
+    "id": "files-pulled-in-chunks",
+    "milestone": 17,
+    "title": "A file on the server is offered to the window and read a chunk at a time, a folder entry by entry, and only inside the workspace",
+    "test": "a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "files-upload-private-until-commit",
+    "milestone": 17,
+    "title": "A dropped file stays private until Commit; cancelling removes the partial file",
+    "test": "a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file",
+    "passes": true
+  },
+  {
     "id": "state-window-look",
     "milestone": 17,
     "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
@@ -14705,6 +14740,62 @@
     "passes": true
   },
   {
+    "id": "windows-see-each-other",
+    "milestone": 17,
+    "title": "Each window says which others have its workspace open, by kind and machine, in its summary and quietly in its status bar, as they come and go (#108, wire 1.25)",
+    "test": "windows_see_each_other_come_and_go",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-words",
+    "milestone": 17,
+    "title": "The other windows are said in a few words, the same kind on the same machine counted together: \"Also open in 2 terminals on dev-box and Desktop on studio\" (#108)",
+    "test": "the_other_windows_are_said_by_kind_and_machine",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-shortened",
+    "milestone": 17,
+    "title": "Where the status bar has less room, the note of other windows takes a shorter wording whole (the machines alone, then \"Also open elsewhere\") or goes, never cut inside a word, on cells and painted (#108)",
+    "test": "the_note_of_other_windows_shortens_a_phrase_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-pty",
+    "milestone": 17,
+    "title": "Two real terminals on one workspace each say in the status bar that the other has it open, and the note goes with the window that quits (#108)",
+    "test": "pty_each_window_says_another_has_the_workspace_open",
+    "passes": true
+  },
+  {
+    "id": "what-changed-is-blue",
+    "milestone": 17,
+    "title": "What changed is a blue in both themes, apart from the amber of what needs you, in the tree, Changes, the worktree count and the gutter (the person's pick, A: #2C5DB5 light)",
+    "test": "what_changed_is_a_blue_apart_from_what_needs_you",
+    "passes": true
+  },
+  {
+    "id": "context-warning-keeps-yellow",
+    "milestone": 17,
+    "title": "A Context check that warns is marked in the warning colour, not what changed's blue",
+    "test": "a_warning_check_is_marked_in_the_warning_colour",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-zoomed-match-clear-of-bar",
+    "milestone": 17,
+    "title": "A zoomed terminal's match is kept clear of the Find bar by where its row is drawn, not its number, and a press on it lands on its line (Codex, batch 7's review, 9)",
+    "test": "a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-short-screen-match-fits",
+    "milestone": 17,
+    "title": "On a terminal too short for the bar and a row of air above its match, the match is drawn only as much lower as keeps it in sight (Codex, batch 7's review, 9)",
+    "test": "a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits",
+    "passes": true
+  },
+  {
     "id": "browser-geo-edge",
     "milestone": 17,
     "title": "A geolocation at the edge of the integers is refused without overflow",
@@ -14780,6 +14871,97 @@
     "milestone": 17,
     "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
     "test": "a_line_too_long_for_a_batch_is_refused_and_said",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-labels-only",
+    "milestone": 17,
+    "title": "A machine said as a path, an account or several lines never reaches other windows, in their summaries or on their screens: only a label does",
+    "test": "a_machine_said_as_a_path_or_an_account_never_reaches_other_windows",
+    "passes": true
+  },
+  {
+    "id": "machine-label-one-short-line",
+    "milestone": 17,
+    "title": "A machine's label is one short line of letters, digits, spaces and -_.' and never a path, an account, a socket or longer than 32 characters",
+    "test": "a_machine_label_is_one_short_line_never_a_path",
+    "passes": true
+  },
+  {
+    "id": "window-reattached-counted-once",
+    "milestone": 17,
+    "title": "A window attaching again replaces its earlier link, closed yet or not, so it's never counted twice nor among its own others, while two windows on one machine stay two",
+    "test": "a_window_that_attaches_again_is_counted_once",
+    "passes": true
+  },
+  {
+    "id": "note-wide-machine-name-whole",
+    "milestone": 17,
+    "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
+    "test": "a_wide_machine_name_in_the_note_is_never_cut",
+    "passes": true
+  },
+  {
+    "id": "upload-linked-folder-refused",
+    "milestone": 17,
+    "title": "An upload into a folder chosen through a link is refused, whether the link leaves the workspace or not: the folder is opened without following links from the workspace's own",
+    "test": "an_upload_into_a_linked_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "upload-replies-carry-id",
+    "milestone": 17,
+    "title": "A late reply to a cancelled upload is nothing to the next one",
+    "test": "a_late_reply_to_a_cancelled_upload_is_ignored",
+    "passes": true
+  },
+  {
+    "id": "download-folder-skips-unoffered",
+    "milestone": 17,
+    "title": "A folder with a link, a socket and an odd name downloads without them and says how many were left out",
+    "test": "a_folder_with_a_link_a_socket_and_an_odd_name_comes_without_them",
+    "passes": true
+  },
+  {
+    "id": "copy-read-only-marked",
+    "milestone": 17,
+    "title": "A copy opened on this computer is read-only and carries the Mac's quarantine mark; a download is writable; links and installers aren't opened for the person",
+    "test": "a_copy_is_read_only_and_marked_but_a_download_is_writable",
+    "passes": true
+  },
+  {
+    "id": "copy-over-limit-stops",
+    "milestone": 17,
+    "title": "A copy over the limit stops, says the limit and leaves nothing",
+    "test": "a_copy_over_the_limit_stops_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "upload-waits-in-its-own-folder",
+    "milestone": 17,
+    "title": "An upload waits in the folder it lands in, with no name or a hidden one, and is published whole by a link that can't overwrite, in an ordinary file's mode",
+    "test": "an_upload_waits_in_its_own_folder_and_is_published_whole_and_never_over_a_name",
+    "passes": true
+  },
+  {
+    "id": "copy-unreadable-file-says-why",
+    "milestone": 17,
+    "title": "A file the server may not read stops a folder copy with its reason instead of being counted with the links left out",
+    "test": "a_file_the_server_cannot_read_stops_the_copy_with_its_reason",
+    "passes": true
+  },
+  {
+    "id": "upload-stale-written-ignored-by-banner",
+    "milestone": 17,
+    "title": "A late Written for a cancelled upload leaves the next upload's banner alone",
+    "test": "a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone",
+    "passes": true
+  },
+  {
+    "id": "copy-cancel-through-the-view",
+    "milestone": 17,
+    "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
+    "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
     "passes": true
   }
 ]

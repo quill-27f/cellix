@@ -1386,6 +1386,243 @@ fn a_named_file_carries_its_line() {
     assert_eq!(super::named_file(root, "odd:7"), (root.join("odd:7"), None));
 }
 
+fn file_window(core: &mut Core, minor: u16) -> ClientConn {
+    file_window_on(core, minor, cellix_wire::Link::Remote)
+}
+
+fn file_window_on(core: &mut Core, minor: u16, link: cellix_wire::Link) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
+        unreachable!()
+    };
+    greeting.minor = minor;
+    greeting.client = ClientKind::Desktop;
+    greeting.display.link = link;
+    client.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    core.step(Instant::now());
+    Held::default().take(&mut client, true);
+    client
+}
+
+fn exchange(
+    core: &mut Core,
+    client: &mut ClientConn,
+    request: cellix_wire::files::Request,
+) -> Option<cellix_wire::files::Reply> {
+    client.send(&ClientMsg::Files(request)).unwrap();
+    core.step(Instant::now());
+    let mut reply = None;
+    while let Some(msg) = client.try_recv() {
+        // Only the files answer matters here; frames are not applied, so no
+        // mirror has to follow the base across calls.
+        if let ServerMsg::Files(r) = msg {
+            reply = Some(r);
+        }
+    }
+    reply
+}
+
+#[test]
+fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file() {
+    use cellix_wire::files::{MAX_UPLOAD, Reply::*, Request::*};
+    let (dir, mut core) = core();
+    let name = "été 1.txt".to_string();
+    let begin = Upload {
+        id: 5,
+        name: name.clone(),
+        size: 3,
+    };
+    let path = dir.path().join(&name);
+    let mut old = file_window(&mut core, 13);
+    assert_eq!(exchange(&mut core, &mut old, begin.clone()), None);
+    let mut client = file_window(&mut core, 24);
+    let mut send = |r| exchange(&mut core, &mut client, r);
+    for request in [
+        Upload {
+            id: 5,
+            name: "../escape".into(),
+            size: 1,
+        },
+        Upload {
+            id: 5,
+            name: name.clone(),
+            size: MAX_UPLOAD + 1,
+        },
+    ] {
+        assert!(matches!(send(request), Some(UploadFailed { .. })));
+    }
+    let count = || dir.path().read_dir().unwrap().count();
+    let before = count();
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert_eq!(
+        send(Write(vec![0, 255])),
+        Some(Written {
+            id: 5,
+            bytes: 2,
+            to: String::new()
+        })
+    );
+    assert!(!path.exists());
+    // The bytes wait with no name, or a hidden one, in the folder they land in: nothing shows
+    // under the real name while it goes up, and Cancel takes the hidden one away.
+    let waiting: Vec<String> = dir
+        .path()
+        .read_dir()
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".cellix-upload-"))
+        .collect();
+    assert_eq!(count(), before + waiting.len());
+    assert_eq!(send(CancelUpload), None);
+    assert_eq!(count(), before);
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert!(matches!(send(Commit), Some(UploadFailed { .. })));
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert_eq!(
+        send(Write(vec![0, 255, 1])),
+        Some(Written {
+            id: 5,
+            bytes: 3,
+            to: String::new()
+        })
+    );
+    assert!(!path.exists());
+    assert_eq!(send(Commit), Some(Uploaded { id: 5, name }));
+    assert!(matches!(send(begin), Some(UploadFailed { .. })));
+    assert_eq!(std::fs::read(path).unwrap(), [0, 255, 1]);
+}
+
+/// What the workspace's person asked to open on their own computer, as the server sends it: a
+/// file on another machine is offered and read a chunk at a time by the window; on the window's
+/// own machine it's the path to open; a path outside the workspace is refused; a window before
+/// 1.24 is sent nothing (#106).
+#[test]
+fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
+    use cellix_wire::files::{Open, Reply, Request};
+    let (dir, mut core) = core();
+    let notes = dir.path().join("notes.txt");
+    let notes = dunce::canonicalize(notes).unwrap();
+    std::fs::create_dir(dir.path().join("folder")).unwrap();
+    std::fs::write(dir.path().join("folder/a.txt"), "aa").unwrap();
+    let offer = |core: &mut Core, client: &mut ClientConn, path: std::path::PathBuf| {
+        let view = core.clients[0].view;
+        core.app.with_view(view, |app| {
+            app.view.file_offer = Some((Open::Download, path))
+        });
+        core.step(Instant::now());
+        let mut held = Held::default();
+        held.take(client, true);
+        held.said.into_iter().find_map(|m| match m {
+            ServerMsg::Files(reply) => Some(reply),
+            _ => None,
+        })
+    };
+    let mut client = file_window(&mut core, 24);
+    let Some(Reply::Offer { id, action, name }) = offer(&mut core, &mut client, notes.clone())
+    else {
+        panic!("no offer")
+    };
+    assert_eq!((action, name.as_str()), (Open::Download, "notes.txt"));
+    assert_eq!(
+        exchange(&mut core, &mut client, Request::Next { id }),
+        Some(Reply::Entry {
+            id,
+            path: String::new(),
+            size: Some(4)
+        })
+    );
+    assert_eq!(
+        exchange(&mut core, &mut client, Request::Next { id }),
+        Some(Reply::Data {
+            id,
+            bytes: b"one\n".to_vec()
+        })
+    );
+    assert_eq!(
+        exchange(&mut core, &mut client, Request::Next { id }),
+        Some(Reply::Done { id, left_out: 0 })
+    );
+    // A folder comes as its entries, each with its path under the folder.
+    let Some(Reply::Offer { id, .. }) = offer(
+        &mut core,
+        &mut client,
+        notes.parent().unwrap().join("folder"),
+    ) else {
+        panic!("no folder offer")
+    };
+    let mut seen = Vec::new();
+    loop {
+        match exchange(&mut core, &mut client, Request::Next { id }) {
+            Some(Reply::Done { .. }) => break,
+            Some(Reply::Entry { path, size, .. }) => seen.push((path, size)),
+            Some(Reply::Data { bytes, .. }) => seen.push(("data".into(), Some(bytes.len() as u64))),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            (String::new(), None),
+            ("a.txt".to_string(), Some(2)),
+            ("data".to_string(), Some(2))
+        ]
+    );
+    // Outside the workspace: refused, nothing read.
+    let outside = std::path::PathBuf::from("/etc/hosts");
+    assert!(matches!(
+        offer(&mut core, &mut client, outside),
+        Some(Reply::Failed { .. })
+    ));
+    // On the window's own machine it opens the path itself.
+    let (dir2, mut core2) = self::core();
+    let mut local = file_window_on(&mut core2, 24, cellix_wire::Link::Local);
+    let path = dunce::canonicalize(dir2.path()).unwrap().join("notes.txt");
+    let view = core2.clients[0].view;
+    core2.app.with_view(view, |app| {
+        app.view.file_offer = Some((Open::Reveal, path.clone()))
+    });
+    core2.step(Instant::now());
+    let mut held = Held::default();
+    held.take(&mut local, true);
+    assert!(held.said.iter().any(|m| matches!(m,
+        ServerMsg::Files(Reply::Open { action: Open::Reveal, target })
+            if *target == path.display().to_string())));
+    // Before 1.24: nothing.
+    let (dir3, mut core3) = self::core();
+    let mut old = file_window(&mut core3, 13);
+    let view = core3.clients[0].view;
+    let path = dunce::canonicalize(dir3.path()).unwrap().join("notes.txt");
+    core3.app.with_view(view, |app| {
+        app.view.file_offer = Some((Open::Download, path))
+    });
+    core3.step(Instant::now());
+    let mut held = Held::default();
+    held.take(&mut old, true);
+    assert!(!held.said.iter().any(|m| matches!(m, ServerMsg::Files(_))));
+}
+
 /// An agent's question is its own kind from wire 1.21 (#127); a client before that is sent it
 /// as a request for leave, which it already raises as needing the person.
 #[test]
@@ -1423,4 +1660,198 @@ fn a_question_reaches_an_older_client_as_a_request_for_leave() {
     };
     assert_eq!(kinds(&mut new), vec![cellix_wire::InboxKind::Question]);
     assert_eq!(kinds(&mut old), vec![cellix_wire::InboxKind::Permission]);
+}
+
+/// A client of `kind` on `machine`, attached.
+fn attach_from(core: &mut Core, kind: ClientKind, machine: &str) -> ClientConn {
+    attach_window(core, kind, machine, None)
+}
+
+/// A client of `kind` on `machine`, attached as the window `window`.
+fn attach_window(
+    core: &mut Core,
+    kind: ClientKind,
+    machine: &str,
+    window: Option<u64>,
+) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (120, 30));
+    let ClientMsg::Hello(h) = &mut said else {
+        unreachable!()
+    };
+    h.client = kind;
+    h.display.machine = Some(machine.to_string());
+    h.display.window = window;
+    client.send(&said).unwrap();
+    core.connect(server).unwrap();
+    client
+}
+
+/// The other windows the last summary held said.
+fn others_said(held: &Held) -> Option<Vec<cellix_wire::Elsewhere>> {
+    held.said.iter().rev().find_map(|m| match m {
+        ServerMsg::Summary(s) => Some(s.others.clone()),
+        _ => None,
+    })
+}
+
+/// A machine said as a path, an account or several lines never reaches the other windows,
+/// in their summaries or on their screens: only a label does (Codex on #108, 2).
+#[test]
+fn a_machine_said_as_a_path_or_an_account_never_reaches_other_windows() {
+    let (_dir, mut core) = core();
+    let mut here = attach_from(&mut core, ClientKind::Terminal, "dev-box");
+    let raw = [
+        "/Users/alex/private/project",
+        "alex@studio",
+        "studio\nAlso open in Desktop on elsewhere",
+        r"C:\Users\alex",
+    ];
+    let _there: Vec<_> = (raw.iter())
+        .map(|machine| attach_from(&mut core, ClientKind::Desktop, machine))
+        .collect();
+    let mut held = Held::default();
+    core.step(Instant::now() + SUMMARY_GAP);
+    held.take(&mut here, true);
+    let seen = others_said(&held).unwrap();
+    assert_eq!(seen.len(), raw.len());
+    for other in &seen {
+        let machine = other.machine.as_deref().unwrap_or_default();
+        assert!(
+            !machine.contains(['/', '\\', '@', '\n']),
+            "{machine:?} reached another window"
+        );
+    }
+    let text = text_of(held.mirror.grid());
+    assert!(text.contains("Also open"), "{text}");
+    for leak in ["/Users", "alex", "on elsewhere", "C:"] {
+        assert!(!text.contains(leak), "{leak:?} shown:\n{text}");
+    }
+}
+
+/// A window attaching again replaces its earlier connection, whether that one has closed
+/// yet or not: no window is counted twice, none sees itself among the others, and two
+/// windows on one machine are still two (Codex on #108, 3).
+#[test]
+fn a_window_that_attaches_again_is_counted_once() {
+    let (_dir, mut core) = core();
+    let now = Instant::now();
+    let mut here = attach_window(&mut core, ClientKind::Terminal, "dev-box", Some(1));
+    let old = attach_window(&mut core, ClientKind::Desktop, "studio", Some(2));
+    core.step(now);
+    let mut held = Held::default();
+    let mut seen_by_here = |core: &mut Core, at| {
+        core.step(at);
+        held.take(&mut here, true);
+        (others_said(&held).unwrap(), text_of(held.mirror.grid()))
+    };
+    // Its old link still open and silent, the same window attaches again.
+    let mut again = attach_window(&mut core, ClientKind::Desktop, "studio", Some(2));
+    let (seen, text) = seen_by_here(&mut core, now + SUMMARY_GAP);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(text.contains("Also open in Desktop on studio"), "{text}");
+    let mut beside = Held::default();
+    beside.take(&mut again, true);
+    let theirs = others_said(&beside).unwrap();
+    assert_eq!(theirs.len(), 1, "never its own earlier link: {theirs:?}");
+    assert_eq!(theirs[0].kind, ClientKind::Terminal);
+    drop(old);
+    let (seen, _) = seen_by_here(&mut core, now + SUMMARY_GAP * 2);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+
+    // The other order: the link ends, then the window attaches again.
+    drop(again);
+    let (seen, _) = seen_by_here(&mut core, now + SUMMARY_GAP * 3);
+    assert!(seen.is_empty(), "{seen:?}");
+    let _back = attach_window(&mut core, ClientKind::Desktop, "studio", Some(2));
+    let (seen, _) = seen_by_here(&mut core, now + SUMMARY_GAP * 4);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+
+    // Another window on the same machine is a window of its own.
+    let _sibling = attach_window(&mut core, ClientKind::Desktop, "studio", Some(3));
+    let (seen, text) = seen_by_here(&mut core, now + SUMMARY_GAP * 5);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        text.contains("2 Desktops on studio") || text.contains("Also open"),
+        "{text}"
+    );
+}
+
+/// Each window says which others have the workspace open (#108): in its summary, for
+/// Desktop's chrome, and quietly in its status bar, as they come and go.
+#[test]
+fn windows_see_each_other_come_and_go() {
+    let (_dir, mut core) = core();
+    let mut here = attach_from(&mut core, ClientKind::Terminal, "dev-box");
+    let mut held = Held::default();
+    let now = Instant::now();
+    core.step(now);
+    held.take(&mut here, true);
+    assert!(!text_of(held.mirror.grid()).contains("Also open"));
+    let others = |held: &Held| {
+        held.said.iter().rev().find_map(|m| match m {
+            ServerMsg::Summary(s) => Some(s.others.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(others(&held), Some(vec![]));
+
+    let mut there = attach_from(&mut core, ClientKind::Desktop, "studio");
+    let mut beside = Held::default();
+    core.step(now + SUMMARY_GAP);
+    held.take(&mut here, true);
+    beside.take(&mut there, true);
+    let seen = others(&held).unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].kind, ClientKind::Desktop);
+    assert_eq!(seen[0].machine.as_deref(), Some("studio"));
+    assert!(
+        text_of(held.mirror.grid()).contains("Also open in Desktop on studio"),
+        "{}",
+        text_of(held.mirror.grid())
+    );
+    let seen = others(&beside).unwrap();
+    assert_eq!(seen.len(), 1, "a window is never among its own others");
+    assert_eq!(seen[0].kind, ClientKind::Terminal);
+    assert!(text_of(beside.mirror.grid()).contains("Also open in Terminal on dev-box"));
+
+    drop(there);
+    core.step(now + SUMMARY_GAP * 2);
+    held.take(&mut here, true);
+    assert_eq!(others(&held), Some(vec![]));
+    assert!(!text_of(held.mirror.grid()).contains("Also open"));
+}
+
+/// A window's connection that comes beside the step down that ended its server, both taken in
+/// one look, is let go: the server ended as it was asked to, which is no failure. It was
+/// taken for one, and `cellix serve` said "the workspace's server has ended" and exited 1,
+/// which failed `a_terminal_waits_for_restart_workspace_before_replacing_an_older_server`
+/// under load.
+#[test]
+#[cfg(unix)]
+fn a_connection_that_comes_as_its_server_ends_is_let_go_and_fails_nothing() {
+    let (_dir, mut core) = core();
+    // As `cellix server` steps one down: a hello, and the word.
+    let (server, mut client) = Pipe::pair();
+    client
+        .send(&hello(cellix_wire::MAJOR, None, (80, 24)))
+        .unwrap();
+    client
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+        })
+        .unwrap();
+    core.connect(server).unwrap();
+    let (server, mut client) = Pipe::pair();
+    client
+        .send(&hello(cellix_wire::MAJOR, None, (80, 24)))
+        .unwrap();
+    // Asked as its first word, the server ended, or will as it steps.
+    let _ = core.step(Instant::now());
+    assert!(core.ended(), "the step down was heard");
+    let taken = super::headless::take(&mut core, server);
+    assert!(
+        taken.is_ok(),
+        "a connection to a server that had ended failed it: {taken:?}"
+    );
 }
