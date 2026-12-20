@@ -44,9 +44,11 @@ impl Kind {
     pub(crate) fn want(self) -> cellix_components::want::Want {
         use cellix_components::want::Want;
         match self {
-            Self::Permission | Self::Plan | Self::Compass => Want::Approval,
-            Self::Question => Want::Question,
-            Self::TestFailed | Self::Clash => Want::Failed,
+            Self::Permission | Self::Plan => Want::Approval,
+            // A decision, or two agents that will clash and one must move: the person's to
+            // answer, and nothing has failed yet.
+            Self::Question | Self::Compass | Self::Clash => Want::Question,
+            Self::TestFailed => Want::Failed,
             Self::Finished | Self::Reply | Self::Context => Want::Done,
         }
     }

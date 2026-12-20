@@ -306,7 +306,7 @@ mod desk {
                 if job.member.is_none() && !terminal {
                     continue;
                 }
-                let Ok(held) = Held::connect(&socket) else {
+                let Ok(held) = Held::connect_in(&socket, &self.folder) else {
                     continue;
                 };
                 if let Ok(mut session) = Session::watch(&name, held) {

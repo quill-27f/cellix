@@ -42,6 +42,8 @@ pub fn simple_keymap(event: KeyEvent) -> Option<Command> {
         Key::Enter if mods.ctrl => InsertLineBelow,
         Key::Enter => Newline,
         // Where the terminal tells Ctrl+Tab from Tab, it changes tab as in VS Code.
+        // Ctrl+1 to 8 show that tab of the pane, Ctrl+9 its last, as VS Code does on a Mac.
+        Key::Number(n @ 1..=9) if mods.ctrl && !mods.alt && !shift => ShowTab(n),
         Key::Tab if mods.ctrl => NextTab,
         Key::BackTab if mods.ctrl => PreviousTab,
         Key::Tab => Indent,
@@ -315,5 +317,55 @@ mod tests {
             simple_keymap(event),
             Some(Command::Move(Direction::Left, true))
         );
+    }
+
+    /// Ctrl+1 to 8 show a tab and Ctrl+9 the last, as in VS Code on a Mac, but only for the key a
+    /// terminal reports as one: the control bytes that stand for Ctrl+3 and Ctrl+7 (Esc, and
+    /// Ctrl+/) arrive as other keys and keep their meaning.
+    #[test]
+    fn a_reported_ctrl_digit_shows_a_tab_and_the_bytes_that_stand_for_one_do_not() {
+        let ctrl = |key| {
+            simple_keymap(KeyEvent {
+                key,
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            })
+        };
+        for n in 1..=9 {
+            assert_eq!(ctrl(Key::Number(n)), Some(Command::ShowTab(n)));
+        }
+        // The bytes legacy terminals send: Ctrl+\ and Ctrl+/ as Ctrl+4 and Ctrl+7, and Ctrl+3 as
+        // Esc, never a numbered tab.
+        assert_eq!(ctrl(Key::Char('4')), Some(Command::SplitPane));
+        assert_eq!(ctrl(Key::Char('7')), Some(Command::ToggleComment));
+        assert_eq!(ctrl(Key::Char('2')), None);
+        assert_eq!(
+            simple_keymap(KeyEvent::plain(Key::Esc)),
+            Some(Command::Cancel)
+        );
+        for mods in [
+            Mods {
+                alt: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+            Mods {
+                shift: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+            Mods::default(),
+        ] {
+            assert_eq!(
+                simple_keymap(KeyEvent {
+                    key: Key::Number(2),
+                    mods
+                }),
+                None,
+                "{mods:?}"
+            );
+        }
     }
 }
