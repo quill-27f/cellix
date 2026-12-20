@@ -1,6 +1,8 @@
 use super::*;
 use crate::compass_view::{BriefAction, Hit};
 use cellix_review::brief_actions::Action;
+use cellix_review::compass::brief::Recommendation;
+use std::collections::BTreeMap;
 
 /// Resolve a file named by project evidence inside the attached workspace. A source
 /// can include a one-based line after its final colon.
@@ -39,13 +41,28 @@ impl App {
             .compass_page
             .as_ref()
             .is_some_and(|page| self.compass_beside(page));
-        let Some(page) = &mut self.compass_page else {
+        let Some(page) = &self.compass_page else {
             return;
         };
         let Some(root) = page.project.clone() else {
             return;
         };
-        let (project, brief) = if page.brief.preview {
+        let (preview, selected) = (page.brief.preview, page.brief.selected.clone());
+        self.brief_do(root, (preview, &selected), hit, Some(beside));
+    }
+
+    /// Does what a press in the Brief of the project at `root` asks: of its preview, or of
+    /// what Compass read, with these recommendations selected. `own` is whether the sidebar
+    /// shows beside this window's page, for a press on it; a state window's press (None) moves
+    /// nothing of this window's view, which isn't the one it pressed in.
+    pub(super) fn brief_do(
+        &mut self,
+        root: PathBuf,
+        (preview, selected): (bool, &BTreeMap<String, Recommendation>),
+        hit: Hit,
+        own: Option<bool>,
+    ) {
+        let (project, brief) = if preview {
             let Some(preview) = self.compass.preview_for(&root) else {
                 return;
             };
@@ -100,6 +117,9 @@ impl App {
                 self.start_briefing(root, revision);
             }
             Hit::BriefSelect(id) => {
+                let Some(page) = self.compass_page.as_mut().filter(|_| own.is_some()) else {
+                    return;
+                };
                 if let Some(rec) = items.iter().find(|r| r.id == id)
                     && !project.brief_states.contains_key(&id)
                     && page.brief.selected.remove(&id).as_ref() != Some(rec)
@@ -108,6 +128,9 @@ impl App {
                 }
             }
             Hit::BriefSelectAll => {
+                let (Some(page), Some(beside)) = (self.compass_page.as_mut(), own) else {
+                    return;
+                };
                 let all: std::collections::BTreeMap<_, _> = items
                     .iter()
                     .filter(|rec| !project.brief_states.contains_key(&rec.id))
@@ -121,8 +144,15 @@ impl App {
                     page.brief.show_all = true;
                 }
             }
-            Hit::BriefShowAll => page.brief.show_all = !page.brief.show_all,
+            Hit::BriefShowAll => {
+                if let Some(page) = self.compass_page.as_mut().filter(|_| own.is_some()) {
+                    page.brief.show_all = !page.brief.show_all;
+                }
+            }
             Hit::BriefExpand(id) => {
+                let Some(page) = self.compass_page.as_mut().filter(|_| own.is_some()) else {
+                    return;
+                };
                 page.brief.expanded = (page.brief.expanded.as_ref() != Some(&id)).then_some(id);
                 self.reveal_compass_opened();
             }
@@ -214,12 +244,12 @@ impl App {
                 let ids = match hit {
                     Hit::BriefAction(id, _) if items.iter().any(|rec| rec.id == id) => vec![id],
                     Hit::BriefScheduleSelected
-                        if !page.brief.selected.is_empty()
-                            && page.brief.selected.values().all(|rec| {
+                        if !selected.is_empty()
+                            && selected.values().all(|rec| {
                                 items.contains(rec) && !project.brief_states.contains_key(&rec.id)
                             }) =>
                     {
-                        page.brief.selected.keys().cloned().collect()
+                        selected.keys().cloned().collect()
                     }
                     _ => return,
                 };
@@ -245,15 +275,15 @@ impl App {
                         (vec![rec.clone()], action)
                     }
                     _ => {
-                        let selected: Vec<_> = items
+                        let picked: Vec<_> = items
                             .iter()
                             .filter(|r| {
-                                page.brief.selected.get(&r.id) == Some(*r)
+                                selected.get(&r.id) == Some(*r)
                                     && !project.brief_states.contains_key(&r.id)
                             })
                             .cloned()
                             .collect();
-                        if selected.is_empty() || selected.len() != page.brief.selected.len() {
+                        if picked.is_empty() || picked.len() != selected.len() {
                             self.say(
                                 "The selection changed. Select the current recommendations again.",
                             );
@@ -264,7 +294,7 @@ impl App {
                         } else {
                             Action::Request
                         };
-                        (selected, action)
+                        (picked, action)
                     }
                 };
                 if let Err(error) = self.compass.apply_brief(root, recs, action) {

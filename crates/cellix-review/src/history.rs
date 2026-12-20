@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use crate::git::{Change, git, parse_name_status, parse_numstat};
+pub use cellix_wire::review::Turn;
 
 const PREFIX: &str = "refs/cellix/turns/";
 /// Untracked files bigger than this stay out of checkpoints. Hashing a project's data dumps on
@@ -21,14 +22,6 @@ const STALE_LOCK: Duration = Duration::from_secs(10 * 60);
 const LOCK_WAIT: Duration = Duration::from_millis(1500);
 /// How many numbers a checkpoint tries, when others take them first.
 const TRIES: u64 = 16;
-
-/// One checkpoint: the state of the tree when a turn began.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Turn {
-    pub commit: String,
-    pub number: u64,
-    pub label: String,
-}
 
 /// Runs git with a private index, so a snapshot can't disturb what's staged, giving it `input`.
 fn git_with_index_fed(root: &Path, index: &Path, args: &[&str], input: &[u8]) -> Option<String> {

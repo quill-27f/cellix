@@ -5440,13 +5440,35 @@ answers from its own `Compass`; a state window answers from a `Replica` of what 
 Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
 server, where the folders are. Both draw the same cells.
 
+The views themselves live in `cellix_components::compass::view` (with `give`, the split button,
+and `wrap`, how a paragraph breaks into rows), so they draw with nothing of the machine they're
+on: what they say about a project (`since`, `needs_said`, a brief's `revision`) is worked out in
+`cellix-wire::compass` from what was sent. `cellix::compass_view`, `give` and
+`threads::{wrap, wrap_in}` re-export them.
+
+From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
+whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
+comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
+server looks at most every 250 ms and after each press, because projects are read off a thread
+every few seconds anyway. What the person presses that acts on the workspace comes back as
+`Action::Compass(Press)`: tracking, answering an agent's note, catch-ups, a scout, a to-do, a
+run, a preview, adopting a harness, when they looked, and asking for a plan's drift. The server
+runs it through the same handler as its own window's press. What only moves the window's own
+view stays with the window, and a press that reads that view (whether research is picked)
+carries it. A window below 1.32 isn't told of Compass, is never sent it, and has its presses
+refused. A press in a Brief (`Press::Brief`) names its project and whether it's the
+preview, and a press on a selection carries the recommendations as the window saw them, so one
+that changed since does nothing. The window's selection, what's expanded and Show all stay with
+the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
+surfaces of their own, aren't sent yet.
+
 ## Crates (proposed)
 
 | Crate | Role |
 |---|---|
 | `cellix-core` | Buffers, undo, workspace, commands |
 | `cellix-input` | Simple, Vim and Neovim modes |
-| `cellix-components` | Shared client components: console controls, and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
+| `cellix-components` | Shared client components: console controls, Compass's views (`compass::view`), and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
 | `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; since 1.13 the state route's messages (`state`); see `docs/plans/server-client.md` §4 and `docs/plans/client-drawing.md` §3 |
@@ -5538,6 +5560,19 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one question never answers another asked in its place. Esc answers with the button labelled
   Cancel, since a state window has only the question's buttons to send.
   `state_question_tests` checks both routes side by side.
+- Review is a component too (`cellix_components::review::View`): the changed files' column,
+  the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
+  lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it
+  reads the turns, changes and both sides of the file in front off the main thread, stages a
+  hunk, undoes one and commits. What Review shows are values in `cellix_wire::review` (a
+  change, a file's two sides lined up, turns, commits, what agents attached, the reviewer's
+  comments), which cellix-review re-exports from where they were, so cellix-components
+  depends on neither cellix-review nor the highlighter. A `View` is generic over the kind of a
+  highlighted span, with a `colour` that names its colour: the app fills it with
+  `cellix_lang::Token` and the theme's colours. One thing is still read from the machine as
+  it's drawn: whether a hunk is in git's index, through the `index` function the app gives
+  it (`cellix_review::index_text`). A state window's Review will have that, the test runs and
+  the files and diff from its replica, in a later wire minor.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -5569,7 +5604,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
   that grid as it paints a frame, so a held line scrolled to or a typed letter is on screen
   in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
-  last grid shown, stale, until the new link draws.
+  last grid shown, stale, until the new link draws. A program's pictures come as the frame
+  route's bitmaps: both windows put the pixels they hold into the drawn grid by id
+  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame

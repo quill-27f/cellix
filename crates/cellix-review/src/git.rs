@@ -3,12 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// A file that differs from HEAD. `status` is `M`, `A`, `D` or `?`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub path: PathBuf,
-    pub status: char,
-}
+pub use cellix_wire::review::Change;
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
@@ -629,7 +624,7 @@ pub(crate) mod tests {
             .replace("27\n", "twenty-seven\n");
         fs::write(dir.path().join("long.txt"), &new).unwrap();
         let path = Path::new("long.txt");
-        let diff = crate::FileDiff::new(&old, &new);
+        let diff = crate::file_diff(&old, &new);
         let patch = crate::hunk_patch(path, &old, &new, &diff.hunks[0]);
         stage_patch(dir.path(), path, &patch).unwrap();
         let staged = index_text(dir.path(), path);
@@ -650,7 +645,7 @@ pub(crate) mod tests {
         let dir = repo();
         fs::write(dir.path().join("made.txt"), "x\ny\n").unwrap();
         let path = Path::new("made.txt");
-        let diff = crate::FileDiff::new("", "x\ny\n");
+        let diff = crate::file_diff("", "x\ny\n");
         let patch = crate::hunk_patch(path, "", "x\ny\n", &diff.hunks[0]);
         stage_patch(dir.path(), path, &patch).unwrap();
         assert_eq!(index_text(dir.path(), path), "x\ny\n");

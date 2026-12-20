@@ -5,7 +5,7 @@
 
 use super::*;
 
-use crate::review::{Review, Suggested};
+use crate::review::Suggested;
 use crate::roles;
 
 /// What the reviewer is called among the agents here, while the name is free.
@@ -77,7 +77,7 @@ impl App {
     /// changes, as the agent called reviewer. The agent picked is kept for the one-press pass
     /// before a commit or a push.
     pub(super) fn review_with(&mut self, program: &str) {
-        let range = self.review.as_ref().map(Review::agent_range);
+        let range = self.review.as_ref().map(|review| review.agent_range());
         if self.start_reviewer(program, range.as_deref()) {
             let name = self.agent_called(program);
             self.say(format!(
@@ -324,6 +324,7 @@ fn with_range(prompt: &str, range: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::review::Review;
     use cellix_input::{Mods, MouseEvent};
     use std::fs;
 

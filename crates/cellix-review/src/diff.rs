@@ -4,177 +4,128 @@ use std::path::Path;
 use similar::{ChangeTag, DiffOp, TextDiff};
 
 use crate::git::Change;
+pub use cellix_wire::review::{FileDiff, Hunk, LineUndo, Row, RowKind, Side};
 
 const CONTEXT_LINES: usize = 3;
 /// Shorter lines repeat too often for a match to mean they moved.
 const MIN_MOVED_LENGTH: usize = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowKind {
-    Same,
-    Removed,
-    Added,
-    Changed,
-}
-
-/// One side of a row: its 1-based line number and text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Side {
-    pub number: usize,
-    pub text: String,
-    /// Char ranges that differ from the other side of a changed line.
-    pub changed: Vec<(usize, usize)>,
-    /// This line appears on the other side too, somewhere else in the file.
-    pub moved: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Row {
-    /// Starts a hunk, and carries its index in `FileDiff::hunks`.
-    Header(usize),
-    Line {
-        left: Option<Side>,
-        right: Option<Side>,
-        kind: RowKind,
-    },
-}
-
-/// A changed region, in 0-based line ranges, including its context lines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Hunk {
-    pub old_start: usize,
-    pub old_len: usize,
-    pub new_start: usize,
-    pub new_len: usize,
-}
-
-/// Two versions of a file lined up for side-by-side display.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FileDiff {
-    pub rows: Vec<Row>,
-    pub hunks: Vec<Hunk>,
-}
-
 fn clean(line: &str) -> String {
     line.trim_end_matches(['\n', '\r']).to_string()
 }
 
-impl FileDiff {
-    pub fn new(old: &str, new: &str) -> Self {
-        let diff = TextDiff::from_lines(old, new);
-        let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
-        let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
-        let side = |lines: &[&str], i: usize| Side {
-            number: i + 1,
-            text: clean(lines[i]),
-            changed: Vec::new(),
-            moved: false,
+/// Two versions of a file lined up for side-by-side display.
+pub fn file_diff(old: &str, new: &str) -> FileDiff {
+    let diff = TextDiff::from_lines(old, new);
+    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
+    let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
+    let side = |lines: &[&str], i: usize| Side {
+        number: i + 1,
+        text: clean(lines[i]),
+        changed: Vec::new(),
+        moved: false,
+    };
+    let mut out = FileDiff::default();
+    for group in diff.grouped_ops(CONTEXT_LINES) {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
         };
-        let mut out = Self::default();
-        for group in diff.grouped_ops(CONTEXT_LINES) {
-            let (Some(first), Some(last)) = (group.first(), group.last()) else {
-                continue;
-            };
-            let (old_range, new_range) = (first.old_range(), first.new_range());
-            let (old_end, new_end) = (last.old_range().end, last.new_range().end);
-            out.rows.push(Row::Header(out.hunks.len()));
-            out.hunks.push(Hunk {
-                old_start: old_range.start,
-                old_len: old_end - old_range.start,
-                new_start: new_range.start,
-                new_len: new_end - new_range.start,
-            });
-            for op in &group {
-                let (old_at, new_at) = (op.old_range(), op.new_range());
-                match *op {
-                    DiffOp::Equal { len, .. } => {
-                        for i in 0..len {
-                            out.rows.push(Row::Line {
-                                left: Some(side(&old_lines, old_at.start + i)),
-                                right: Some(side(&new_lines, new_at.start + i)),
-                                kind: RowKind::Same,
-                            });
-                        }
-                    }
-                    _ => {
-                        // Changed lines sit beside each other; the shorter side pads.
-                        for i in 0..old_at.len().max(new_at.len()) {
-                            let left =
-                                (i < old_at.len()).then(|| side(&old_lines, old_at.start + i));
-                            let right =
-                                (i < new_at.len()).then(|| side(&new_lines, new_at.start + i));
-                            let kind = match (&left, &right) {
-                                (Some(_), Some(_)) => RowKind::Changed,
-                                (Some(_), None) => RowKind::Removed,
-                                _ => RowKind::Added,
-                            };
-                            let (mut left, mut right) = (left, right);
-                            if let (Some(l), Some(r)) = (&mut left, &mut right) {
-                                (l.changed, r.changed) = changed_words(&l.text, &r.text);
-                            }
-                            out.rows.push(Row::Line { left, right, kind });
-                        }
+        let (old_range, new_range) = (first.old_range(), first.new_range());
+        let (old_end, new_end) = (last.old_range().end, last.new_range().end);
+        out.rows.push(Row::Header(out.hunks.len()));
+        out.hunks.push(Hunk {
+            old_start: old_range.start,
+            old_len: old_end - old_range.start,
+            new_start: new_range.start,
+            new_len: new_end - new_range.start,
+        });
+        for op in &group {
+            let (old_at, new_at) = (op.old_range(), op.new_range());
+            match *op {
+                DiffOp::Equal { len, .. } => {
+                    for i in 0..len {
+                        out.rows.push(Row::Line {
+                            left: Some(side(&old_lines, old_at.start + i)),
+                            right: Some(side(&new_lines, new_at.start + i)),
+                            kind: RowKind::Same,
+                        });
                     }
                 }
-            }
-        }
-        out.mark_moved();
-        out
-    }
-
-    /// Lines removed in one place and added in another are moves, not rewrites.
-    fn mark_moved(&mut self) {
-        let worth = |text: &str| text.trim().len() >= MIN_MOVED_LENGTH;
-        let collect = |rows: &[Row], left: bool| -> HashSet<String> {
-            rows.iter()
-                .filter_map(|row| match row {
-                    Row::Line {
-                        left: l,
-                        right: r,
-                        kind,
-                    } if *kind != RowKind::Same => {
-                        if left {
-                            l.as_ref()
-                        } else {
-                            r.as_ref()
+                _ => {
+                    // Changed lines sit beside each other; the shorter side pads.
+                    for i in 0..old_at.len().max(new_at.len()) {
+                        let left = (i < old_at.len()).then(|| side(&old_lines, old_at.start + i));
+                        let right = (i < new_at.len()).then(|| side(&new_lines, new_at.start + i));
+                        let kind = match (&left, &right) {
+                            (Some(_), Some(_)) => RowKind::Changed,
+                            (Some(_), None) => RowKind::Removed,
+                            _ => RowKind::Added,
+                        };
+                        let (mut left, mut right) = (left, right);
+                        if let (Some(l), Some(r)) = (&mut left, &mut right) {
+                            (l.changed, r.changed) = changed_words(&l.text, &r.text);
                         }
+                        out.rows.push(Row::Line { left, right, kind });
                     }
-                    _ => None,
-                })
-                .map(|side| side.text.trim().to_string())
-                .filter(|text| worth(text))
-                .collect()
-        };
-        let (removed, added) = (collect(&self.rows, true), collect(&self.rows, false));
-        for row in &mut self.rows {
-            if let Row::Line { left, right, kind } = row
-                && *kind != RowKind::Same
-            {
-                if let Some(side) = left {
-                    side.moved = added.contains(side.text.trim());
-                }
-                if let Some(side) = right {
-                    side.moved = removed.contains(side.text.trim());
                 }
             }
         }
     }
+    mark_moved(&mut out);
+    out
+}
 
-    /// Added and removed line counts, for the file list.
-    pub fn stat(old: &str, new: &str) -> (usize, usize) {
-        let diff = TextDiff::from_lines(old, new);
-        let mut stat = (0, 0);
-        for change in diff.iter_all_changes() {
-            match change.tag() {
-                ChangeTag::Insert => stat.0 += 1,
-                ChangeTag::Delete => stat.1 += 1,
-                ChangeTag::Equal => {}
+/// Lines removed in one place and added in another are moves, not rewrites.
+fn mark_moved(diff: &mut FileDiff) {
+    let worth = |text: &str| text.trim().len() >= MIN_MOVED_LENGTH;
+    let collect = |rows: &[Row], left: bool| -> HashSet<String> {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Line {
+                    left: l,
+                    right: r,
+                    kind,
+                } if *kind != RowKind::Same => {
+                    if left {
+                        l.as_ref()
+                    } else {
+                        r.as_ref()
+                    }
+                }
+                _ => None,
+            })
+            .map(|side| side.text.trim().to_string())
+            .filter(|text| worth(text))
+            .collect()
+    };
+    let (removed, added) = (collect(&diff.rows, true), collect(&diff.rows, false));
+    for row in &mut diff.rows {
+        if let Row::Line { left, right, kind } = row
+            && *kind != RowKind::Same
+        {
+            if let Some(side) = left {
+                side.moved = added.contains(side.text.trim());
+            }
+            if let Some(side) = right {
+                side.moved = removed.contains(side.text.trim());
             }
         }
-        stat
     }
 }
 
+/// Added and removed line counts, for the file list.
+pub fn diff_stat(old: &str, new: &str) -> (usize, usize) {
+    let diff = TextDiff::from_lines(old, new);
+    let mut stat = (0, 0);
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            ChangeTag::Insert => stat.0 += 1,
+            ChangeTag::Delete => stat.1 += 1,
+            ChangeTag::Equal => {}
+        }
+    }
+    stat
+}
 /// Splits a line into identifiers and single other characters, so `a.pop_front()` differs
 /// from `a.pop_back()` by one word, not the whole expression.
 fn tokens(line: &str) -> Vec<&str> {
@@ -325,16 +276,6 @@ pub fn reject_hunk(old: &str, new: &str, hunk: &Hunk) -> String {
     out
 }
 
-/// One line of a change to undo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineUndo {
-    /// A line the change added, by its 0-based place in the new text: it goes.
-    Added(usize),
-    /// A line the change took out, by its 0-based place in the old text: it comes back, before
-    /// the new text's line `at`.
-    Removed { old: usize, at: usize },
-}
-
 /// `new` with one line of a change undone, for when most of a hunk is right.
 pub fn reject_line(old: &str, new: &str, undo: LineUndo) -> String {
     let mut lines: Vec<String> = new.split_inclusive('\n').map(str::to_string).collect();
@@ -443,7 +384,7 @@ mod tests {
 
     #[test]
     fn side_by_side_diff_aligns_hunks() {
-        let diff = FileDiff::new("a\nb\nc\n", "a\nB\nnew\nc\n");
+        let diff = file_diff("a\nb\nc\n", "a\nB\nnew\nc\n");
         assert_eq!(
             lines(&diff),
             vec![
@@ -462,7 +403,7 @@ mod tests {
         let new = old
             .replace("\n2\n", "\ntwo\n")
             .replace("27\n", "twenty-seven\n");
-        assert_eq!(FileDiff::new(&old, &new).hunks.len(), 2);
+        assert_eq!(file_diff(&old, &new).hunks.len(), 2);
     }
 
     #[test]
@@ -471,19 +412,19 @@ mod tests {
         let new = old
             .replace("\n2\n", "\ntwo\n")
             .replace("27\n", "twenty-seven\n");
-        let diff = FileDiff::new(&old, &new);
+        let diff = file_diff(&old, &new);
         let result = reject_hunk(&old, &new, &diff.hunks[0]);
         assert!(result.contains("\n2\n"));
         assert!(result.contains("twenty-seven"));
         assert_eq!(
-            reject_hunk(&old, &result, &FileDiff::new(&old, &result).hunks[0]),
+            reject_hunk(&old, &result, &file_diff(&old, &result).hunks[0]),
             old
         );
     }
 
     #[test]
     fn changed_words_are_marked() {
-        let diff = FileDiff::new("let count = 1;\n", "let total = 1;\n");
+        let diff = file_diff("let count = 1;\n", "let total = 1;\n");
         let Row::Line {
             left: Some(l),
             right: Some(r),
@@ -498,7 +439,7 @@ mod tests {
 
     #[test]
     fn identifiers_are_words_inside_an_expression() {
-        let diff = FileDiff::new("    a.pop_front()\n", "    a.pop_back()\n");
+        let diff = file_diff("    a.pop_front()\n", "    a.pop_back()\n");
         let Row::Line {
             left: Some(l),
             right: Some(r),
@@ -513,7 +454,7 @@ mod tests {
 
     #[test]
     fn a_rewritten_line_marks_no_words() {
-        let diff = FileDiff::new("alpha beta gamma\n", "one two three four\n");
+        let diff = file_diff("alpha beta gamma\n", "one two three four\n");
         let Row::Line { left: Some(l), .. } = &diff.rows[1] else {
             panic!();
         };
@@ -524,7 +465,7 @@ mod tests {
     fn moved_lines_are_recognised() {
         let old = "fn first() {}\na\nb\nc\nd\ne\nf\ng\nh\ni\nfn second() {}\n";
         let new = "fn second() {}\na\nb\nc\nd\ne\nf\ng\nh\ni\nfn first() {}\n";
-        let diff = FileDiff::new(old, new);
+        let diff = file_diff(old, new);
         let moved = diff
             .rows
             .iter()
@@ -555,13 +496,13 @@ mod tests {
 
     #[test]
     fn a_new_file_is_all_added() {
-        let diff = FileDiff::new("", "x\ny\n");
+        let diff = file_diff("", "x\ny\n");
         assert!(lines(&diff).iter().all(|l| l.2 == RowKind::Added));
         assert_eq!(reject_hunk("", "x\ny\n", &diff.hunks[0]), "");
     }
 
     #[test]
     fn stat_counts_lines() {
-        assert_eq!(FileDiff::stat("a\nb\n", "a\nc\nd\n"), (2, 1));
+        assert_eq!(diff_stat("a\nb\n", "a\nc\nd\n"), (2, 1));
     }
 }

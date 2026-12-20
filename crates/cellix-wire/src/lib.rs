@@ -21,6 +21,7 @@ mod history;
 pub mod ledger;
 mod msg;
 pub mod profile;
+pub mod review;
 pub mod state;
 
 /// The MessagePack value an unknown state change carries.
@@ -45,7 +46,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 31;
+pub const MINOR: u16 = 32;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
 pub const FORWARDS_SINCE: u16 = 24;
 /// Keep the work a single wheel message can request within a Desktop scroll.
