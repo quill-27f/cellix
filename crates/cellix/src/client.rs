@@ -2087,6 +2087,9 @@ impl Remote {
             | ServerMsg::Snapshot(_)
             | ServerMsg::Delta(_)
             | ServerMsg::Reply(_)
+            // A terminal client forwards no ports of its own, and copies no files.
+            | ServerMsg::StopForward(_)
+            | ServerMsg::Files(_)
             | ServerMsg::Unknown => {}
         }
     }
@@ -2825,10 +2828,11 @@ mod tests {
         let (_dir, _core, mut space) = state_window(&text);
         until_drawn(&mut space, "row 5");
         let wheel = Event::Mouse(MouseEvent {
+            // Over the file, after the tree at the left.
             kind: MouseKind::ScrollDown,
-            x: 20,
+            x: 50,
             y: 8,
-            fine_x: 20.5,
+            fine_x: 50.5,
             fine_y: 8.5,
             mods: Default::default(),
         });

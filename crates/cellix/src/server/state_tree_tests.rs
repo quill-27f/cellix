@@ -834,6 +834,47 @@ fn a_frame_answer_waits_until_the_question_asked_again_is_shown() {
     assert_eq!(labels(&core), ["b.txt"], "a.txt closed once asked and seen");
 }
 
+/// A frame window's two n's come in two inputs with server steps between, and the frame that
+/// shows the question asked again is never delivered or acknowledged: the second n answers
+/// nothing, since its sender hasn't seen that question. Once the window has it, the question
+/// asked again says what changed, so it doesn't read as the one already answered (Codex's
+/// batch 6 review, 4).
+#[test]
+fn a_frame_answer_waits_until_the_window_has_acknowledged_the_question_asked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut frame = super::state_harness::FrameClient::attach(&mut core, (80, 24));
+    let mut a = Raw::attach(&mut core);
+    let (a_txt, _, _) = close_a_beside_b(&mut core, &mut a);
+    frame.settle(&mut core);
+    let first = text(&frame);
+    assert!(first.contains("Save changes to a.txt?"), "asked: {first}");
+    core.app_mut().state_edit(a_txt, 0, 0, "z").unwrap();
+    let n = || ClientMsg::Input(cellix_wire::Input::Text("n".into()));
+    for _ in 0..2 {
+        // Nothing the server draws reaches the window, and it acknowledges nothing.
+        frame.conn.send(&n()).unwrap();
+        for _ in 0..6 {
+            core.step(Instant::now());
+        }
+    }
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "nothing closed unseen");
+    assert_eq!(text_of(&core, a_txt), "zxone\n", "the later edit kept");
+    // The window takes what was drawn for it: the question asked again, in other words.
+    frame.settle(&mut core);
+    let again = text(&frame);
+    assert!(
+        again.contains("Save changes to a.txt?"),
+        "asked again: {again}"
+    );
+    assert!(
+        again.contains("changed since you were asked") && !first.contains("changed since"),
+        "the question asked again says so: {again}"
+    );
+    frame.send(&mut core, cellix_wire::Input::Text("n".into()));
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed once asked and seen");
+}
+
 fn text(frame: &super::state_harness::FrameClient) -> String {
     super::state_harness::text_of(frame.mirror.grid())
 }

@@ -7,6 +7,7 @@ mod chrome;
 mod closing;
 mod credentials;
 mod discovery;
+mod files;
 mod folders;
 mod graphics;
 mod grid_paint;

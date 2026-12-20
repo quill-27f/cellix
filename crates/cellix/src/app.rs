@@ -1,7 +1,10 @@
+mod presence;
 mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
+use cellix_components::{dialog, tabs};
+use cellix_wire::files::Open;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -96,6 +99,7 @@ mod layer;
 pub(crate) mod layouts;
 mod links;
 mod peek;
+mod port_list;
 mod remote;
 mod report;
 mod reviewer;
@@ -135,19 +139,9 @@ const VIEW_INSET: u16 = 1;
 const VIEW_PILL: (f32, f32) = (2.5, 0.89);
 const VIEW_LINE: (f32, f32) = (0.3, 0.06);
 /// How thick the accent's line under the tab in front is, in rows.
-const TAB_LINE: f32 = 0.06;
-/// The chip under the pointer on a file tab's ×, across in columns and down in the rows words
-/// are set for: about 30 by 28 px, round the ×'s 16 px of ink, which leaves a row of 50 px 8
-/// px and more between its foot and the line under the tab in front.
-const CLOSE_CHIP: (f32, f32) = (1.75, 0.78);
-/// How far before the place it's drawn at a glyph's box starts, in columns, as
-/// `Grid::glyph_in` draws it.
-const GLYPH_LEAD: f32 = cellix_render::GLYPH_LEAD;
-/// The dot an unsaved file's tab has where its × is: how far after the ×'s place it starts,
-/// and how wide it is, in columns.
-const DIRTY_DOT: (f32, f32) = (0.45, 0.56);
+const TAB_LINE: f32 = tabs::LINE;
 /// How far into a tab's mark's box its ink starts, in columns: about 2 px.
-const MARK_INK: f32 = 0.12;
+const MARK_INK: f32 = tabs::MARK_INK;
 /// How far down the row the count of changed files starts, at its icon's top right corner.
 const VIEW_BADGE: f32 = 0.02;
 const ACTIVITY_WIDTH_CELLS: u16 = 4;
@@ -302,7 +296,7 @@ const FIND_WIDTH: u16 = 58;
 /// Columns beside the Find bar over the pane narrow enough to be cleared rather than show
 /// the ends of what's under it.
 const FIND_SLIVER: u16 = 4;
-const CONFIRM_WIDTH: u16 = 56;
+const CONFIRM_WIDTH: u16 = dialog::WIDTH;
 /// Rows of the card on a session that stopped without finishing, besides its detail: an
 /// edge, the title, a gap, the buttons and an edge.
 const STOPPED_CARD_ROWS: u16 = 5;
@@ -322,38 +316,20 @@ const SHEET_EDGE: f32 = 0.5;
 /// spinner, the gap after it and the gap after the words.
 const WAIT_ROOM: u16 = 4;
 /// Columns of a tab that aren't its name: margins, the gap and the close button.
-const TAB_PADDING: u16 = 5;
+const TAB_PADDING: u16 = tabs::PADDING;
 /// Columns the Task page's tab keeps for its mark, before its name, and how tall the mark
 /// is, in rows.
-const TASK_TAB_ICON: u16 = 2;
+const TASK_TAB_ICON: u16 = tabs::TASK_ICON;
 /// How tall a file's icon on its tab is, where there are pictures, in rows: 13 pt, smaller
 /// than the tree's, as a tab's × is quieter than a row's. Where it stands is the anatomy
 /// every tab has (`measures::TAB_MARK`).
-const TAB_ICON_SIZE: f32 = cellix_render::SMALL_GLYPH;
-const TASK_TAB_MARK: f32 = 0.6;
+const TAB_ICON_SIZE: f32 = tabs::ICON_SIZE;
 /// The most of a task's name its tab shows, in cells.
 const TASK_TAB_NAME: f32 = 18.0;
 /// A sheet with more rows than this gives the Task page a row of air over its title.
 const TASK_AIR_FROM: u16 = 20;
-const PILL_RADIUS: u8 = 30;
-/// The chip behind anything in the status bar that's under the pointer, from and to as
-/// fractions of its row. The branch, the count of problems, the bell and the button that
-/// quits all have this one. On a row with room it's the height of a workspace's chip beside
-/// it, in the row's middle.
-const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
-/// On the terminal's own line it's 8 px under the edge above, so it doesn't sit against the
-/// editor, and 5 px over the bar's foot, where there's no edge.
-const BELL_CHIP: (f32, f32) = (0.23, 0.86);
-
-/// The status bar's chip on rows of this measure, and the Explorer's branch picker's, the same
-/// control (to-do 122).
-pub(crate) fn status_chip(measure: &dyn Measure) -> (f32, f32) {
-    if crate::measures::roomy(measure) {
-        STATUS_CHIP
-    } else {
-        BELL_CHIP
-    }
-}
+const PILL_RADIUS: u8 = tabs::PILL_RADIUS;
+pub(crate) use cellix_components::measures::{status_chip, status_icon};
 /// The size the mark before the count of problems is set at, of the interface font's: about
 /// the height of the branch's mark. At the words' size it was a quarter taller than that.
 const PROBLEM_MARK: u8 = 74;
@@ -385,12 +361,6 @@ fn cut_at_word(words: &str, room: usize) -> String {
             .map_or(kept.clone(), |(whole, _)| whole.to_string())
     };
     format!("{}…", kept.trim_end())
-}
-/// Keep the same scaled line as other small icons. In a short status chip
-/// leave each edge a sixteenth of that line clear, including on fitted rows.
-pub(crate) fn status_icon(measure: &dyn Measure) -> f32 {
-    let (top, bottom) = status_chip(measure);
-    cellix_render::SMALL_GLYPH.min((bottom - top) * measure.row_air() - 0.13)
 }
 /// Columns the bell has in the bar before its count, which its chip fills.
 const BELL_WIDTH: u16 = 3;
@@ -486,7 +456,7 @@ const RAIL_NAMES: [&str; 7] = [
 /// Below this width, opening the side pane puts the sidebar away, and a view opened there
 /// comes as a drawer over the file.
 const CROWDED_WIDTH: u16 = 120;
-const SIDEBAR_WIDTH: u16 = 29;
+const SIDEBAR_WIDTH: u16 = cellix_components::tree::WIDTH;
 /// The narrowest sidebar whose views' row ends with the button that hides it: every view's
 /// icon and the button, with a column clear at each end. A drawer narrower than this, between
 /// the rail and the side pane, has the button at the start of the tabs, where the one that
@@ -497,6 +467,8 @@ const SIDEBAR_WITH_BUTTON: u16 = VIEW_INSET * 2 + VIEW_STEP * ACTIVITY.len() as 
 /// columns the button stood at the start of the tabs, since a sidebar of 29 for it took
 /// another 50 px from the file.
 const SIDEBAR_MIN_WIDTH: u16 = SIDEBAR_WITH_BUTTON;
+// A state window's tree keeps the same bounds.
+const _: () = assert!(SIDEBAR_MIN_WIDTH == cellix_components::tree::LEAST_WIDTH);
 /// The sidebar's own button, the side pane's mirrored: the window with its left part filled
 /// ends the views' row and hides it, and in outline it starts the tabs and brings it back.
 /// Its columns, as many as a view's.
@@ -506,27 +478,13 @@ const HIDE_SIDEBAR_TIP: &str = "Hide Sidebar  Ctrl+B";
 const SHOW_SIDEBAR_TIP: &str = "Show Sidebar  Ctrl+B";
 /// Below this width the window is a side pane, as beside an agent: chrome gives way to
 /// the code, and the sidebar becomes a drawer that opens over it.
-const COMPACT_WIDTH: u16 = 70;
+const COMPACT_WIDTH: u16 = cellix_components::tree::COMPACT_WIDTH;
 /// Below this a page (Settings, Review, Project setup, Compass) is laid out compact as well:
 /// its own columns need the room a sidebar at a quarter of the window would take, so the
 /// sidebar is a drawer there, as it is beside a file in a window under `COMPACT_WIDTH`.
 const PAGE_COMPACT_WIDTH: u16 = 90;
 /// Columns for the menu button at the start of the tab bar, in the compact layout.
 const MENU_BUTTON: u16 = 3;
-/// Columns either side of the words in a "‹ 2 more" chip at the end of the tabs.
-const MORE_PADDING: u16 = 1;
-/// Where there are pictures: how far the chip at the strip's start stands in from the sheet's
-/// edge, half a column, 8 px; and the air either side of its words inside it, 14 px, the same
-/// at both ends. It stood 3 px from the edge, with 14 px before its words and 24 after.
-const MORE_EDGE: f32 = 0.5;
-const MORE_AIR: f32 = 0.85;
-/// The size its words are set at, a little under the tabs'.
-const MORE_FONT: Font = Font {
-    mono: false,
-    bold: false,
-    italic: false,
-    size: 92,
-};
 /// Below this width the window is laid out to be docked, as beside Claude Code's chat: the
 /// panels' icons move into the pane's header, and long menus fold into submenus.
 const DOCK_WIDTH: u16 = 80;
@@ -955,6 +913,37 @@ enum Choice {
     EndReview(String),
     /// Delete a role's file, the person having said Delete.
     DeleteRole(PathBuf),
+}
+
+impl Choice {
+    /// Whether it throws work away for good, which its button says in the error colour.
+    fn destroys(&self) -> bool {
+        matches!(
+            self,
+            Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
+        )
+    }
+
+    /// Whether it loses nothing and allows nothing, as Cancel, Keep control and OK do, and
+    /// Don't allow where a site asks: what Esc answers, and the button a dialog too narrow
+    /// for all of them keeps.
+    fn is_safe(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(
+            self,
+            Choice::Browser(browser_actions::terminal::Decision::Deny)
+        ) {
+            return true;
+        }
+        matches!(self, Choice::Cancel)
+    }
+}
+
+impl Confirm {
+    /// Its safe answer's index (`Choice::is_safe`), where it has one.
+    fn safe(&self) -> Option<usize> {
+        self.buttons.iter().position(|(_, choice)| choice.is_safe())
+    }
 }
 
 /// The engines behind a keymap. `vim` runs the real Neovim when it's installed, since the
@@ -1763,37 +1752,7 @@ const CODE_PILL: (f32, f32) = (8.0, 4.0);
 /// Where a card's command keeps its spaces while its words are wrapped, so it's one word.
 const HELD_SPACE: char = '\u{1f}';
 
-/// Words set in lines of `width` columns, measured by `wide`: a line takes words until the
-/// next would go past it, and never ends on a one-letter word, which stays with the word
-/// after it ("A comment" reads as one, and a line's end doesn't strand its article).
-pub(crate) fn wrap_words(text: &str, width: f32, wide: &dyn Fn(&str) -> f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let tried = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && wide(&tried) > width {
-            let ending = line.rsplit(' ').next().unwrap_or_default();
-            if ending.chars().count() == 1 && line.len() > ending.len() {
-                // The one-letter word at the line's end goes with the word after it.
-                let kept = line[..line.len() - ending.len() - 1].to_string();
-                lines.push(kept);
-                line = format!("{ending} {word}");
-            } else {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
-            }
-        } else {
-            line = tried;
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
+pub(crate) use cellix_components::measures::wrap_words;
 
 fn wrap_tip(text: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
     if width(text) <= room {
@@ -1847,8 +1806,14 @@ pub struct App {
     /// Who asked the question in `asking`, under what id, and of which file: a state window
     /// answers that question alone, as the window that asked it would.
     raised: Option<answers::Raised>,
-    /// The windows that have drawn the question in `asking` since it was asked.
+    /// The windows that have been shown the question in `asking` since it was asked.
     question_seen: RefCell<Vec<view::ViewId>>,
+    /// Where windows are another process's (the server's App): the question each window's
+    /// last draw showed, by its id, until the server says whether that window has it.
+    question_drawn: RefCell<Vec<(view::ViewId, cellix_wire::state::ObjectId)>>,
+    /// A drawn question counts as shown only once the window acknowledges the frame that
+    /// showed it, as the server's windows do; a window this process draws has it at once.
+    pub(crate) shown_on_ack: bool,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2169,6 +2134,8 @@ pub struct App {
     agent_program: Option<String>,
     /// Where the agents here meet on a port or a file, and the look for it under way.
     clashes: clashes::Watch,
+    /// What listens on a port here, for the Ports tab.
+    ports: port_list::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
@@ -2248,6 +2215,8 @@ impl App {
             asking: None,
             raised: None,
             question_seen: RefCell::new(Vec::new()),
+            question_drawn: RefCell::new(Vec::new()),
+            shown_on_ack: false,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2351,6 +2320,7 @@ impl App {
             #[cfg(test)]
             agent_program: None,
             clashes: clashes::Watch::default(),
+            ports: port_list::Watch::default(),
             #[cfg(test)]
             turn_at: None,
             kept_names: std::collections::BTreeMap::new(),
@@ -4316,7 +4286,7 @@ impl App {
             self.say(error);
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let clashed = self.poll_clashes();
+        let clashed = self.poll_clashes() | self.poll_ports();
         let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
@@ -5826,6 +5796,18 @@ impl App {
         let room = self.view.size.0.saturating_sub(self.frame_width());
         let chosen = self.dock.open && self.dock.under;
         (chosen || self.dock.too_narrow(room)) && self.view.size.1 > STACK_HEIGHT
+    }
+
+    /// Where the strip of file tabs stands, for tests that compare it with a state window's.
+    #[cfg(test)]
+    pub(crate) fn tab_row(&self) -> Rect {
+        self.tabs_area()
+    }
+
+    /// Where the Explorer's tree stands, for tests that compare it with a state window's.
+    #[cfg(test)]
+    pub(crate) fn tree_area(&self) -> Option<Rect> {
+        self.sidebar_area()
     }
 
     fn tabs_area(&self) -> Rect {
@@ -9937,20 +9919,33 @@ impl App {
     }
 
     fn confirm_key(&mut self, mut confirm: Confirm, key: KeyEvent) {
-        let count = confirm.buttons.len();
+        // Keys answer only with the buttons drawn: in a window too narrow for all of them,
+        // the ones left out can't be picked, by an arrow, a letter or Enter.
+        let (shown, pick) = {
+            let lines = self.confirm_lines(&confirm, CONFIRM_WIDTH.min(self.view.size.0));
+            let buttons = Self::confirm_answers(&confirm);
+            let dialog = Self::confirm_dialog(&confirm, &lines, &buttons);
+            let shown = dialog::shown(&*self.view.measure, self.screen(), &dialog);
+            let pick = dialog::picked(&shown, &dialog);
+            (shown, pick)
+        };
+        let at = |i: usize| shown.iter().position(|s| *s == i);
+        let count = shown.len();
         let picked = match key.key {
             Key::Esc => {
                 self.raised = None;
                 self.choose(Choice::Cancel);
                 return;
             }
-            Key::Enter => Some(confirm.selected),
-            Key::Right | Key::Down | Key::Tab => {
-                confirm.selected = (confirm.selected + 1) % count;
+            Key::Enter => pick,
+            Key::Right | Key::Down | Key::Tab if count > 0 => {
+                let next = at(confirm.selected).map_or(0, |a| (a + 1) % count);
+                confirm.selected = shown[next];
                 None
             }
-            Key::Left | Key::Up | Key::BackTab => {
-                confirm.selected = (confirm.selected + count - 1) % count;
+            Key::Left | Key::Up | Key::BackTab if count > 0 => {
+                let next = at(confirm.selected).map_or(count - 1, |a| (a + count - 1) % count);
+                confirm.selected = shown[next];
                 None
             }
             Key::Char('y' | 'Y') => Some(0),
@@ -9958,11 +9953,11 @@ impl App {
             Key::Char(c) => {
                 let letter = c.to_ascii_lowercase();
                 let starts = |label: &str| label.to_lowercase().starts_with(letter);
-                confirm.buttons.iter().position(|(label, _)| starts(label))
+                (shown.iter().copied()).find(|i| starts(confirm.buttons[*i].0))
             }
             _ => None,
         };
-        let picked = picked.filter(|i| *i < count && self.may_answer_here());
+        let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
@@ -9989,21 +9984,44 @@ impl App {
     }
 
     fn confirm_area(&self, confirm: &Confirm) -> Rect {
-        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
-        let width = CONFIRM_WIDTH.min(screen.w);
-        let height = self.confirm_button_row(confirm)
-            + Self::project_choice_row(confirm)
-            + self.dialog_foot();
-        let y = (screen.h / 3).min(screen.h.saturating_sub(height));
-        Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
+        let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let under = Self::project_choice_row(confirm);
+        dialog::area(&*self.view.measure, self.screen(), lines.len(), under)
     }
 
-    /// The row of a dialog's buttons, from its top: the row after its words, as a card's are,
-    /// with a row between only where a button all but fills its row (`card_gap`). A detail
-    /// that doesn't fit one row wraps, and the buttons stand under its last line.
-    fn confirm_button_row(&self, confirm: &Confirm) -> u16 {
-        let width = CONFIRM_WIDTH.min(self.view.size.0);
-        2 + self.confirm_lines(confirm, width).len() as u16 + self.card_gap()
+    /// The whole window, which a dialog stands in the middle of.
+    fn screen(&self) -> Rect {
+        Rect::new(0, 0, self.view.size.0, self.view.size.1)
+    }
+
+    /// The buttons of the question asked, as the dialog draws them.
+    fn confirm_answers(confirm: &Confirm) -> Vec<dialog::Button<'_>> {
+        (confirm.buttons.iter())
+            .map(|(label, choice)| dialog::Button {
+                label,
+                destructive: choice.destroys(),
+            })
+            .collect()
+    }
+
+    /// The question asked as the shared dialog shows it, with its detail as `lines` and its
+    /// buttons as `buttons`.
+    fn confirm_dialog<'a>(
+        confirm: &'a Confirm,
+        lines: &'a [String],
+        buttons: &'a [dialog::Button<'a>],
+    ) -> dialog::Dialog<'a> {
+        dialog::Dialog {
+            title: &confirm.title,
+            lines,
+            buttons,
+            selected: confirm.selected,
+            under: Self::project_choice_row(confirm),
+            // The quit row has tails in Keep Running and Stop and Quit.
+            raised_words: (confirm.buttons.iter())
+                .any(|(_, choice)| matches!(choice, Choice::Stop)),
+            safe: confirm.safe(),
+        }
     }
 
     /// The dialog's detail in the lines it takes in the dialog's width, a row each.
@@ -10036,18 +10054,14 @@ impl App {
             lines.extend(self.wrap(detail, room));
             return lines;
         }
-        self.wrap(&confirm.detail, room)
+        dialog::lines(&*self.view.measure, &confirm.detail, width)
     }
 
     /// The rows a dialog has from its buttons' row to its foot: that row alone where a row
     /// has room, since its parts are raised to share the air round them
     /// (`measures::dialog_lifts`), and an empty row under it on the terminal's line.
     pub(crate) fn dialog_foot(&self) -> u16 {
-        if measures::roomy(&*self.view.measure) && !self.view.measure.in_cells() {
-            1
-        } else {
-            2
-        }
+        dialog::foot(&*self.view.measure)
     }
 
     /// Whether the pointer is on a large button at `(x, y)` that's painted `raised` rows up.
@@ -10056,123 +10070,16 @@ impl App {
         self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
-    /// Each button as (cells, x, y), laid out from the right edge.
-    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(String, u16, u16)> {
-        let area = self.confirm_area(confirm);
-        let mut x = area.right().saturating_sub(2);
-        let mut placed = Vec::new();
-        let y = area.y + self.confirm_button_row(confirm);
-        let mut extra = Self::project_choice_row(confirm);
-        for (label, _) in confirm.buttons.iter().rev() {
-            // The same room in each, which only a measured width gives proportional text.
-            let cells = measures::button_cells(label, &*self.view.measure);
-            x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x, y + extra));
-            if extra > 0 && placed.len() == 2 {
-                x = area.right().saturating_sub(2);
-                extra = 0;
-            } else {
-                x = x.saturating_sub(BUTTON_GAP);
-            }
-        }
-        placed.reverse();
-        placed
-    }
-
     fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
-        let start = grid.painted_so_far();
-        let theme = &self.view.theme;
-        let area = self.confirm_area(confirm);
-        popup(grid, area, theme);
-        let (lift, raise) =
-            measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
-        let words = grid.painted_so_far();
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
+        let look = cellix_components::look::Look {
+            theme: &self.view.theme,
+            measure: self.view.measure.as_ref(),
         };
-        let strong = Style {
-            bold: true,
-            fg: theme.heading,
-            ..base
-        };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        grid.label(
-            area.x + 2,
-            area.y + 1,
-            &confirm.title,
-            strong,
-            area.right().saturating_sub(1),
-        );
-        for (i, line) in self.confirm_lines(confirm, area.w).iter().enumerate() {
-            grid.label(
-                area.x + 2,
-                area.y + 2 + i as u16,
-                line,
-                dim,
-                area.right().saturating_sub(1),
-            );
-        }
-        grid.lift_since(words, lift);
-        let buttons = grid.painted_so_far();
-        for (i, (cells, x, y)) in self.confirm_buttons(confirm).iter().enumerate() {
-            let y = *y;
-            let on = i == confirm.selected;
-            let width = cells.chars().count() as u16;
-            let hovered = self.over_raised_button((*x, y), width, raise);
-            // A quiet button stands a step further off what's behind it when pointed at, as
-            // every one that isn't the main one does.
-            let quiet = theme.quiet_button(theme.popup);
-            let fill = match (on, hovered) {
-                (true, _) => theme.button,
-                (false, true) => theme.quiet_button(quiet),
-                (false, false) => quiet,
-            };
-            // What throws work away for good says so in the error colour, while Cancel is the
-            // one picked: it read as one more grey button.
-            let lost = matches!(
-                confirm.buttons[i].1,
-                Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
-            );
-            let fg = match (on, lost) {
-                (true, _) => theme.button_text,
-                (false, true) => theme.error,
-                (false, false) => theme.text.fg,
-            };
-            let style = Style {
-                fg,
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, confirm.buttons[i].0, fill, style);
-        }
-        // The quit row has tails in Keep Running and Stop and Quit.
-        // Leave the chips and their hit boxes in place. Raise the shared
-        // baseline by the same fraction of a line as text in a field.
-        if measures::roomy(&*self.view.measure)
-            && confirm
-                .buttons
-                .iter()
-                .any(|(_, choice)| matches!(choice, Choice::Stop))
-        {
-            let by = cellix_render::units(measures::FIELD_LIFT / self.view.measure.row_air());
-            for paint in &mut grid.paint[buttons..] {
-                if matches!(paint, Paint::Text { .. }) {
-                    paint.lift(by);
-                }
-            }
-        }
-        grid.lift_since(buttons, raise);
-        grid.tag_since(
-            start,
-            cellix_render::RegionKind::Dialog,
-            Bounds::inset(area, 0., 0.),
-            cellix_render::region::key("confirmation"),
-        );
+        let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let buttons = Self::confirm_answers(confirm);
+        let shown = Self::confirm_dialog(confirm, &lines, &buttons);
+        let pointer = self.view.hover.map(|_| self.view.pointer);
+        dialog::draw(look, self.screen(), &shown, pointer, grid);
     }
 
     fn overlay_key(&mut self, key: KeyEvent) {
@@ -10940,7 +10847,8 @@ impl App {
     /// Code's editor makes room over its first line while its Find is open; a terminal's top
     /// row had nothing to scroll it out from under (#126, 108-terminal-find). Its program
     /// keeps its size, so it isn't told to redraw, and its last rows are out of sight until
-    /// Find moves on or is put away.
+    /// Find moves on or is put away. Where that would put the match out of sight too, it's
+    /// drawn only as much lower as keeps it in sight.
     fn find_lift(&self, screen: Rect) -> u16 {
         if !self.find_on_pane() || self.dock.listing() {
             return 0;
@@ -10951,11 +10859,32 @@ impl App {
         // The bar stands a row under the screen's top, which it leaves in sight.
         let bar = self.find_bar();
         let covered = bar.bottom().saturating_sub(screen.y);
-        let under = row >= i32::from(bar.y.saturating_sub(screen.y)) && row < i32::from(covered);
-        // A row more, so its first row has the row of air under the bar it has over it: right
-        // under, the panel's foot was 7 px over a "$" (ui-expert, 108-terminal-find-first).
-        let lift = covered + 1;
-        if under && lift < screen.h { lift } else { 0 }
+        // Where the match's row is drawn, in the window's rows: zoomed, a program's rows are
+        // smaller or larger than the window's, and compared row for row, one drawn under the
+        // bar was taken to be clear of it (Codex, batch 7's review, 9).
+        let zoom = self.program_zoom();
+        let scale = f32::from(zoom) / 100.0;
+        let (top, foot) = (row as f32 * scale, (row + 1) as f32 * scale);
+        let under = foot > f32::from(bar.y.saturating_sub(screen.y)) && top < f32::from(covered);
+        if !under {
+            return 0;
+        }
+        // Drawn that much lower, whether the match's row is still drawn: the program keeps its
+        // rows, and those past the screen's foot aren't. On a terminal four rows high the bar
+        // and its air left one row, and the match on the second was cut off.
+        let fits = |lift: u16| {
+            lift < screen.h
+                && row < i32::from(Self::program_size((screen.w, screen.h - lift), zoom).1)
+        };
+        // Lower by as much as clears the bar with `air` rows under it.
+        let clear = |air: u16| (f32::from(covered + air) - top).ceil().max(0.0) as u16;
+        // The whole screen under the bar and a row of air: right under, the panel's foot was
+        // 7 px over a "$" (ui-expert, 108-terminal-find-first). Else just the match, with its
+        // air, or, where even that doesn't fit, right under the bar.
+        [covered + 1, clear(1), clear(0)]
+            .into_iter()
+            .find(|&lift| fits(lift))
+            .unwrap_or(0)
     }
 
     /// Where the terminal in front is drawn and pressed: its screen, less the rows Find's
@@ -12328,6 +12257,7 @@ impl App {
             Command::ToggleTerminal => self.toggle_terminal(),
             Command::NewTerminal => self.open_agent(crate::agents::SHELL.1),
             Command::ShowBrowser => self.show_browser(),
+            Command::ShowPorts => self.toggle_ports(),
             Command::ShowInbox => self.ask_above(crate::above::Tab::Notifications),
             Command::ShowWorkspaces => self.ask_above(crate::above::Tab::Workspaces),
             Command::ShowComments if self.dock.showing(Front::Comments) => {
@@ -14502,7 +14432,7 @@ impl App {
     /// line, where a button all but fills its row, and none on a row with room, where it
     /// stands in air of its own. A whole empty row there was 50 px of nothing in a card.
     fn card_gap(&self) -> u16 {
-        u16::from(!measures::roomy(self.view.measure.as_ref()))
+        dialog::gap(self.view.measure.as_ref())
     }
 
     /// A card's row of buttons, the first the one to press, on a card dropped `drop` rows under
@@ -15760,6 +15690,12 @@ impl App {
             self.dock.tops.wheel(view, up, limit);
             return true;
         }
+        if self.dock.front == Front::Ports {
+            if mouse.kind == MouseKind::Left {
+                self.ports_press(x, y);
+            }
+            return true;
+        }
         if self.dock.front == Front::Problems {
             if mouse.kind == MouseKind::Left {
                 match self.problem_ask_at(y) {
@@ -16816,6 +16752,10 @@ impl App {
         }
         if self.dock.front == Front::Problems {
             self.draw_problems(grid, under_strip(screen));
+            return;
+        }
+        if self.dock.front == Front::Ports {
+            self.draw_ports(grid, under_strip(screen));
             return;
         }
         if self.dock.front == Front::Comments {
@@ -22255,15 +22195,10 @@ impl App {
     /// A press on the question about the workspace: a button answers it, anywhere else
     /// leaves it up.
     fn confirm_click(&mut self, confirm: Confirm, mouse: MouseEvent) {
-        let spots = self.confirm_buttons(&confirm);
-        let width = |cells: &String| cells.chars().count() as u16;
-        // Where it's painted, raised in its row.
-        let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
-        let (x, fine) = mouse.at();
-        let at = (x, fine + raise);
-        let on = spots
-            .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
+        let lines = self.confirm_lines(&confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let buttons = Self::confirm_answers(&confirm);
+        let shown = Self::confirm_dialog(&confirm, &lines, &buttons);
+        let on = dialog::pressed(&*self.view.measure, self.screen(), &shown, mouse.at())
             .filter(|_| self.may_answer_here());
         self.asking = Some(confirm);
         if let Some(index) = on
@@ -22382,7 +22317,7 @@ impl App {
                 format!("Cut {n} Files"),
             ),
         };
-        let items = vec![
+        let mut items = vec![
             MenuItem::new("New File", MenuAction::NewFile(dir.clone())),
             MenuItem::new("New Folder", MenuAction::NewFolder(dir.clone())),
             MenuItem::new("Rename", MenuAction::Rename(target.clone()))
@@ -22428,6 +22363,41 @@ impl App {
                 },
             ),
         ];
+        // What opens on the window's own computer is offered to a window that can.
+        if self.view.files_to_client && one {
+            items.push(
+                MenuItem::new(
+                    "Reveal in Finder",
+                    MenuAction::OfferFile(Open::Reveal, target.clone()),
+                )
+                .after_rule()
+                // A folder on another machine isn't copied down to be shown: Download… asks for
+                // that, with its progress and Cancel.
+                .when(entry && !(self.view.files_remote && target.is_dir())),
+            );
+            items.push(
+                MenuItem::new(
+                    "Open with Default App",
+                    MenuAction::OfferFile(Open::DefaultApp, target.clone()),
+                )
+                .when(target.is_file()),
+            );
+            if is_web_page(&target) {
+                items.push(MenuItem::new(
+                    "Open in Browser",
+                    MenuAction::OfferFile(Open::Browser, target.clone()),
+                ));
+            }
+            if self.view.files_remote {
+                items.push(
+                    MenuItem::new(
+                        "Download…",
+                        MenuAction::OfferFile(Open::Download, target.clone()),
+                    )
+                    .when(entry),
+                );
+            }
+        }
         self.show_menu((x, y), items);
     }
 
@@ -22459,7 +22429,7 @@ impl App {
             let fallback = PathBuf::new();
             action(path.clone().unwrap_or(fallback))
         };
-        let items = vec![
+        let mut items = vec![
             MenuItem::new("Close", MenuAction::CloseTab(index)),
             MenuItem::new("Close Others", MenuAction::CloseOtherTabs(index)).when(others),
             MenuItem::new("Close All", MenuAction::CloseAllTabs),
@@ -22473,6 +22443,25 @@ impl App {
                 .when(path.is_some()),
             MenuItem::new("Reveal in Sidebar", on_file(MenuAction::Reveal)).when(path.is_some()),
         ];
+        if let (true, Some(file)) = (self.view.files_to_client, &path) {
+            items.push(
+                MenuItem::new(
+                    "Reveal in Finder",
+                    MenuAction::OfferFile(Open::Reveal, file.clone()),
+                )
+                .after_rule(),
+            );
+            items.push(MenuItem::new(
+                "Open with Default App",
+                MenuAction::OfferFile(Open::DefaultApp, file.clone()),
+            ));
+            if is_web_page(file) {
+                items.push(MenuItem::new(
+                    "Open in Browser",
+                    MenuAction::OfferFile(Open::Browser, file.clone()),
+                ));
+            }
+        }
         self.show_menu((x, y), items);
     }
 
@@ -23065,6 +23054,7 @@ impl App {
             MenuAction::CopyFile { paths, cut } => self.copy_files(paths, cut),
             MenuAction::PasteFiles(dir) => self.paste_files_into_checked(dir),
             MenuAction::Reveal(path) => self.reveal_in_sidebar(&path),
+            MenuAction::OfferFile(action, path) => self.view.file_offer = Some((action, path)),
             MenuAction::OpenLink(address) => {
                 // From peek, where the page may open in the side pane under it.
                 self.peek = None;
@@ -23831,6 +23821,31 @@ impl App {
             .map(|entry| entry.path.clone())
     }
 
+    /// The folder an upload from this window lands in: the one chosen in the Explorer, or the
+    /// folder a chosen file is in, else the workspace's own.
+    pub(crate) fn upload_dir(&self) -> PathBuf {
+        let root = self.workspace.root().to_path_buf();
+        match self.explorer_chosen() {
+            Some(chosen) if chosen.is_dir() && chosen.starts_with(&root) => chosen,
+            Some(chosen) => chosen
+                .parent()
+                .filter(|p| p.starts_with(&root))
+                .map_or(root, Path::to_path_buf),
+            None => root,
+        }
+    }
+
+    /// A file this window uploaded is in the workspace now: say where, and show it.
+    pub(crate) fn uploaded(&mut self, path: &Path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let at = self.relative(path);
+        self.say(format!("Uploaded {name} to {at}"));
+        self.reveal_in_sidebar(path);
+    }
+
     /// Copies or cuts the files selected in the Explorer, to paste into a folder there.
     fn copy_explorer_file(&mut self, cut: bool) {
         let selection = self.explorer.selection();
@@ -24293,73 +24308,53 @@ impl App {
         self.tab_columns(name)
     }
 
-    /// Columns a tab with a name `name` cells wide takes: on cells its letters and the columns
-    /// round them; where there are pictures, its mark, its name, its × and the air every tab
-    /// has, rounded as the side pane's tabs are.
+    /// Columns a tab with a name `name` cells wide takes (`tabs::columns`).
     fn tab_columns(&self, name: f32) -> u16 {
-        if self.view.measure.in_cells() {
-            return name.ceil() as u16 + TAB_PADDING;
-        }
-        crate::dock::columns(crate::measures::tab_painted(name, 0.0))
-    }
-
-    /// The column between two tabs of the file's strip: on cells, where nothing else parts
-    /// them. Where there are pictures they abut, each with its own air, as the side pane's do.
-    fn tab_gap(&self) -> u16 {
-        u16::from(self.view.measure.in_cells())
+        tabs::columns(self.view.measure.as_ref(), name)
     }
 
     /// Tabs that fit, as (index, x, width), starting late enough to show the active one.
     /// Drawing and clicking share this, so a click always lands on what's shown.
     fn visible_tabs(&self) -> Vec<(usize, u16, u16)> {
-        self.tab_strip().0
+        self.strip().tabs
+    }
+
+    /// The index of the tab in front among the strip's: the Task page's while that shows.
+    fn strip_active(&self) -> usize {
+        match self.task_tab() {
+            Some(task) if self.task_shown() => task,
+            _ => self.active().min(self.editors.len().saturating_sub(1)),
+        }
     }
 
     /// Moves the strip of tabs a tab on, or back, when they don't all fit: the tab in front
     /// stays in front, and may go out of view, as it does in VS Code.
     fn turn_tab_strip(&mut self, on: bool) {
-        let (tabs, before, after) = self.tab_strip();
-        let Some(&(first, ..)) = tabs.first() else {
-            return;
-        };
-        let next = match (on, before.is_some(), after.is_some()) {
-            (true, _, true) => first + 1,
-            (false, true, _) => first - 1,
-            _ => return,
-        };
-        let active = match self.task_tab() {
-            Some(task) if self.task_shown() => task,
-            _ => self.active().min(self.editors.len().saturating_sub(1)),
-        };
-        self.view.strip_first.set(Some((next, active)));
-    }
-
-    /// What a "‹ 3 more" or "2 more ›" at the end of the tabs says, for tabs out of view.
-    fn more_label(count: usize, before: bool) -> String {
-        if before {
-            format!("‹ {count} more")
-        } else {
-            format!("{count} more ›")
+        if let Some(turned) = self.strip().turned(on, self.strip_active()) {
+            self.view.strip_first.set(Some(turned));
         }
     }
 
-    /// Columns a "more" chip takes, with its padding and the gap after it: where there are
-    /// pictures, the one at the strip's start has its 8 px from the sheet's edge too.
-    fn more_width(&self, count: usize, before: bool) -> u16 {
-        let text = self
-            .view
-            .measure
-            .width(&Self::more_label(count, before), MORE_FONT);
-        if self.view.measure.in_cells() {
-            return text.ceil() as u16 + MORE_PADDING * 2 + 1;
+    /// The tabs that fit, and where tabs are out of view, a chip at that end saying how many,
+    /// as every window lays them out (`tabs::strip`).
+    fn strip(&self) -> tabs::Strip {
+        let mut widths: Vec<u16> = self.editors.iter().map(|e| self.tab_width(e)).collect();
+        // The Task page's tab comes after every file's.
+        if self.task_tab().is_some() {
+            widths.push(self.task_tab_width());
         }
-        let edge = if before { MORE_EDGE } else { 0.0 };
-        (edge + MORE_AIR * 2.0 + text).ceil() as u16 + 1
+        let turned = self.view.strip_first.get();
+        let measure = self.view.measure.as_ref();
+        tabs::strip(
+            measure,
+            self.tabs_area(),
+            &widths,
+            self.strip_active(),
+            turned,
+        )
     }
 
-    /// The tabs that fit, and where tabs are out of view, a chip at that end saying how many:
-    /// at the start for those scrolled off, at the end for those past it. A tab is shown
-    /// whole or not at all, unless the window can't hold even the active one.
+    /// The strip as (tabs, the chip before them, the chip after them).
     #[allow(clippy::type_complexity)]
     fn tab_strip(
         &self,
@@ -24368,79 +24363,26 @@ impl App {
         Option<(Rect, usize)>,
         Option<(Rect, usize)>,
     ) {
-        let area = self.tabs_area();
-        let gap = self.tab_gap();
-        let mut widths: Vec<u16> = (self.editors.iter())
-            .map(|e| self.tab_width(e) + gap)
-            .collect();
-        // The Task page's tab comes after every file's.
-        if self.task_tab().is_some() {
-            widths.push(self.task_tab_width() + gap);
-        }
-        let count = widths.len();
-        let active = match self.task_tab() {
-            Some(task) if self.task_shown() => task,
-            _ => self.active().min(self.editors.len().saturating_sub(1)),
+        let strip = self.strip();
+        (strip.tabs, strip.before, strip.after)
+    }
+
+    /// Tab `index` of the strip, as the shared strip draws it, named `name`.
+    fn strip_tab<'a>(&self, index: usize, name: &'a str) -> tabs::Tab<'a> {
+        let mark = if self.task_tab() == Some(index) {
+            tabs::Mark::Task
+        } else if self.tab_is_remote(index) {
+            tabs::Mark::Remote
+        } else {
+            tabs::Mark::File
         };
-        let place = |first: usize, last: usize, left: u16| {
-            let mut x = area.x + left;
-            let mut tabs = Vec::new();
-            for (i, width) in widths.iter().enumerate().take(last).skip(first) {
-                tabs.push((i, x, (*width - gap).min(area.right().saturating_sub(x))));
-                x += width;
-            }
-            tabs
-        };
-        if widths.iter().sum::<u16>() <= area.w {
-            return (place(0, count, 0), None, None);
+        tabs::Tab {
+            name,
+            mark,
+            dirty: self.editors.get(index).is_some_and(|e| e.buffer.is_dirty()),
+            front: self.tab_in_front(index),
+            key: tabs::key(index, name),
         }
-        // The strip from its `first` tab on: as many whole tabs as fit, with a chip at each
-        // end for those out of view, and where it ends.
-        let from = |first: usize| {
-            let left = if first > 0 {
-                self.more_width(first, true)
-            } else {
-                0
-            };
-            let mut end = first;
-            let mut used = left;
-            while end < count && used + widths[end] <= area.w {
-                used += widths[end];
-                end += 1;
-            }
-            // Room for the chip at the end, giving up tabs for it if need be.
-            while end < count && end > first && used + self.more_width(count - end, false) > area.w
-            {
-                end -= 1;
-                used -= widths[end];
-            }
-            let tabs = place(first, end, left);
-            let chip = |x: u16, w: u16| Rect::new(x, area.y, w.saturating_sub(1), 1);
-            let before = (first > 0).then(|| (chip(area.x, left), first));
-            let after = (end < count).then(|| {
-                let width = self.more_width(count - end, false);
-                (chip(area.x + used, width), count - end)
-            });
-            ((tabs, before, after), end)
-        };
-        // Turned by the wheel, it stays where it was turned to until another tab is chosen.
-        if let Some((first, then)) = self.view.strip_first.get()
-            && then == active
-            && first < count
-        {
-            let (strip, end) = from(first);
-            if end > first {
-                return strip;
-            }
-        }
-        for first in 0..=active {
-            let (strip, end) = from(first);
-            if end > active {
-                return strip;
-            }
-        }
-        // Too narrow for anything but the tab in front, which gets what there is.
-        (place(active, active + 1, 0), None, None)
     }
 
     /// Lists every tab of the side pane under the chevron of the one in front, when they don't
@@ -26603,48 +26545,15 @@ impl App {
     }
 
     /// Where a file tab named `name`, `width` columns from `x`, has its parts where there are
-    /// pictures, as (its mark, its name, its ×): the anatomy every tab has, a third of its whole
-    /// columns' slack before the mark, a third before the × and a third after it.
+    /// pictures, as (its mark, its name, its ×) (`tabs::places`).
     fn tab_places(&self, name: &str, x: u16, width: u16) -> (f32, f32, f32) {
-        let wide = self.view.measure.width(name, Font::default());
-        let painted = crate::measures::tab_painted(wide, 0.0);
-        let slack = f32::from(width) - painted;
-        let third = if (-1.0..1.0).contains(&slack) {
-            slack / 3.0
-        } else {
-            0.0
-        };
-        let lead = f32::from(x) + third;
-        let close = lead + crate::measures::TAB_NAME + wide + third;
-        let close = (close + crate::measures::TAB_CLOSE_AIR)
-            .min(f32::from(x + width) - crate::measures::TAB_CLOSE_END);
-        (
-            lead + crate::measures::TAB_MARK,
-            lead + crate::measures::TAB_NAME,
-            close,
-        )
+        tabs::places(self.view.measure.as_ref(), name, x, width)
     }
 
-    /// Where what file tab `index` paints ends, to the ink, with its × showing only under the
-    /// pointer: its unsaved dot where its × would be, where that's in view (`shown`), or its
-    /// name's last letter, which its measure runs past. From its measure, the line after it
-    /// stood 37 px after README.md and 32 before PLAN.md (0.11.0's release check,
-    /// m4-tabs-wheel). A tab behind keeps its ×'s room, as VS Code's do, so a line after it
-    /// can't be nearer than about 34 px to either.
-    fn tab_painted_end(
-        &self,
-        index: usize,
-        name: &str,
-        (name_at, close): (f32, f32),
-        shown: bool,
-    ) -> f32 {
-        let dirty = self.editors.get(index).is_some_and(|e| e.buffer.is_dirty());
-        if dirty && shown {
-            return close + DIRTY_DOT.0 + DIRTY_DOT.1;
-        }
-        let wide = self.view.measure.width(name, Font::default());
-        let run_on = measures::words_run_on(self.view.measure.as_ref());
-        (name_at + wide - run_on).min(close)
+    /// Where what tab `index` paints ends, to the ink (`tabs::painted_end`).
+    fn tab_painted_end(&self, index: usize, name: &str, places: (f32, f32), shown: bool) -> f32 {
+        let tab = self.strip_tab(index, name);
+        tabs::painted_end(self.view.measure.as_ref(), &tab, places, shown)
     }
 
     /// The sidebar's button at the start of the tabs, where there is one: the window with its
@@ -26665,7 +26574,6 @@ impl App {
     }
 
     fn draw_tabs(&self, grid: &mut Grid) {
-        use cellix_render::{RegionKind, region};
         let main = self.main_area();
         let theme = &self.view.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
@@ -26675,205 +26583,18 @@ impl App {
             self.draw_plan_banner(grid);
             return;
         }
-        let area = self.tabs_area();
-        let pictures = !self.view.measure.in_cells();
-        // The tab before, where it ended, whether it was in front or under the pointer, and
-        // where what it paints ends, for the line between two behind it side by side, as the
-        // side pane's have.
-        let mut before: Option<(u16, bool, Option<f32>)> = None;
-        for (i, x, width) in self.visible_tabs() {
-            let start = grid.painted_so_far();
-            let active = self.tab_in_front(i);
-            let task = self.task_tab() == Some(i);
-            let hovered = self
-                .view
-                .hover
-                .is_some_and(|h| h.1 == area.y && h.0 >= x && h.0 < x + width);
-            let style = if active {
-                self.front_tab()
-            } else {
-                Style {
-                    fg: theme.tab_behind(),
-                    ..theme.tab
-                }
-            };
-            let tab = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
-            grid.fill(tab, style);
-            if active && pictures {
-                let top = area.y as f32 + 1.0 - TAB_LINE;
-                let edge = Bounds::cells(x as f32, top, tab.w as f32, TAB_LINE);
-                grid.panel(edge, 0, Some(theme.accent), None);
-            }
-            let shut = before.filter(|(end, was, _)| !was && *end == x && !active && pictures);
-            let name = self.tab_title(i);
-            // Where its parts stand: on cells by columns; where there are pictures, the
-            // anatomy every tab has, its whole columns' slack shared by its two ends.
-            let (mark_at, name_at, close) = if pictures {
-                self.tab_places(&name, x, width)
-            } else {
-                let lead = if task { f32::from(TASK_TAB_ICON) } else { 0.0 };
-                let close = f32::from(x + width.saturating_sub(2));
-                (f32::from(x) + 1.0, f32::from(x) + lead + 1.5, close)
-            };
-            // The screen's text has the × in the tab's last column and the name's letters up
-            // to it, as the side pane's tabs do: painted words are narrower than their
-            // letters, and stopped where the × is painted, a name lost its last letters.
-            let close_x = if pictures {
-                (x + width).saturating_sub(1)
-            } else {
-                close.floor() as u16
-            };
-            let dirty = self.editors.get(i).is_some_and(|e| e.buffer.is_dirty());
-            // Between two tabs behind the one in front, a line in the middle of the air between
-            // what the one before paints and this one's mark: at their edge, it stood 55 px
-            // after a name whose × shows only under the pointer and 16 px before the next
-            // mark (0.11.0's release review, m4). Not beside one under the pointer, whose ×
-            // and its chip stand there.
-            if let Some((_, _, Some(end))) = shut {
-                let middle = (end + mark_at + MARK_INK) / 2.0;
-                let line = Bounds::cells(middle, f32::from(area.y) + 0.28, 0.0, 0.44);
-                grid.hairline(line, theme.border);
-            }
-            let shown = close_x < area.right();
-            let painted_end =
-                (!hovered).then(|| self.tab_painted_end(i, &name, (name_at, close), shown));
-            before = Some((x + width, active, painted_end));
-            // The Task page's tab has its mark before its name, in the accent colour, and
-            // a file's has its kind's icon in that kind's; on cells only the Task page's.
-            let mark = if task {
-                Some((Icon::ListTask, TASK_TAB_MARK, theme.accent))
-            } else if pictures && self.tab_is_remote(i) {
-                // A remote doc's cloud, in the accent: where it's from.
-                Some((Icon::Cloud, TAB_ICON_SIZE, theme.accent))
-            } else if pictures {
-                let kind = crate::explorer::file_icon(&name);
-                Some((kind, TAB_ICON_SIZE, crate::explorer::file_color(&name)))
-            } else {
-                None
-            };
-            if let Some((icon, size, color)) = mark.filter(|_| x + 3 < close_x) {
-                // Its box as wide as a file's icon's, whatever its size, centred in that.
-                let across = size * 2.0;
-                let left = mark_at + (TAB_ICON_SIZE * 2.0 - across) / 2.0;
-                let top = f32::from(area.y) + (1.0 - size) / 2.0;
-                grid.paint.push(cellix_render::Paint::Icon {
-                    bounds: Bounds::cells(left, top, across, size),
-                    icon,
-                    color,
-                });
-                let shown = Style {
-                    fg: color,
-                    painted: true,
-                    ..style
-                };
-                let fallback = crate::toolbar::fallback(icon);
-                grid.put_str(x + 1, area.y, fallback, shown, x + 2);
-            }
-            let lead = if task { TASK_TAB_ICON } else { 0 };
-            let at = if pictures { x + 3 } else { x + lead + 2 };
-            grid.label_at(name_at, at, area.y, &name, style, close_x, 100);
-            if close_x < area.right() {
-                let shown = if dirty { "●" } else { "×" };
-                let mark = Style {
-                    painted: true,
-                    ..style
-                };
-                if dirty && !hovered {
-                    grid.put_str(close_x, area.y, shown, mark, area.right());
-                    let (lead, wide) = DIRTY_DOT;
-                    let dot = Bounds::cells(close + lead, area.y as f32 + 0.36, wide, 0.28);
-                    grid.panel(dot, 14, Some(theme.sidebar.fg), None);
-                } else if active || hovered {
-                    let from = close.floor() as u16;
-                    let on_close = self
-                        .view
-                        .hover
-                        .is_some_and(|h| h.1 == area.y && h.0 >= from && h.0 < x + width);
-                    if on_close {
-                        // A chip about the ×, 28 px of a row of 50 and kept at that height
-                        // on a taller row, its middle the ×'s: grown to the row's chip it
-                        // was 37 px with its foot 3 px over the line under the tab in
-                        // front (0.11.0's release review, 29 and 41).
-                        let side = cellix_render::GLYPH
-                            * crate::measures::rows_to_columns(self.view.measure.as_ref())
-                            / self.view.measure.row_air();
-                        let middle = close - GLYPH_LEAD + side / 2.0;
-                        let (wide, high) = CLOSE_CHIP;
-                        let top = area.y as f32 + (1.0 - high) / 2.0;
-                        grid.paint.push(cellix_render::Paint::Panel {
-                            bounds: Bounds::cells(middle - wide / 2.0, top, wide, high),
-                            radius: 16,
-                            fill: Some(theme.row_hover),
-                            border: None,
-                            shadow: false,
-                            dashed: false,
-                            inset: true,
-                        });
-                    }
-                    let color = if hovered { theme.text.fg } else { theme.tab.fg };
-                    let at = (close, close_x);
-                    grid.glyph_in(at, area.y, (Icon::Close, color), shown, style);
-                } else {
-                    let quiet = Style {
-                        painted: true,
-                        ..style
-                    };
-                    grid.put_str(close_x, area.y, shown, quiet, area.right());
-                }
-            }
-            let mut state = 0;
-            if hovered {
-                state |= region::HOVER;
-            }
-            if active {
-                state |= region::SELECTED;
-            }
-            if dirty {
-                state |= region::DIRTY;
-            }
-            grid.tag(
-                start,
-                RegionKind::Tab { closable: true },
-                Bounds::inset(tab, 0., 0.),
-                region::key(("editor", i, &name)),
-                state,
-                Some(&name),
-            );
-        }
-        let (_, before, after) = self.tab_strip();
-        for (chip, side) in [(before, true), (after, false)] {
-            let Some((rect, count)) = chip else {
-                continue;
-            };
-            let hovered = self.view.hover.is_some_and(|h| rect.contains(h.0, h.1));
-            // A chip of its own, so it can't be taken for a tab: as wide as its words and their
-            // air, the one at the strip's start 8 px in from the sheet's edge.
-            let fill = if hovered { theme.tint } else { theme.row_hover };
-            let label = Self::more_label(count, side);
-            let words = self.view.measure.width(&label, MORE_FONT);
-            let left = f32::from(rect.x) + if side { MORE_EDGE } else { 0.15 };
-            // As tall as the row's other chips, the icons' and the sidebar button's.
-            let at = (left, rect.y, words + MORE_AIR * 2.0);
-            measures::bar_chip(grid, at, (PILL_RADIUS, fill), self.view.measure.as_ref());
-            let style = Style {
-                fg: if hovered {
-                    theme.text.fg
-                } else {
-                    theme.status.fg
-                },
-                ..theme.tab
-            };
-            let at = left + MORE_AIR;
-            grid.label_at(
-                at,
-                rect.x + MORE_PADDING,
-                rect.y,
-                &label,
-                style,
-                rect.right(),
-                92,
-            );
-        }
+        let names: Vec<String> = (0..self.editors.len() + usize::from(self.task_tab().is_some()))
+            .map(|i| self.tab_title(i))
+            .collect();
+        let each: Vec<tabs::Tab> = (names.iter().enumerate())
+            .map(|(i, name)| self.strip_tab(i, name))
+            .collect();
+        let look = cellix_components::look::Look {
+            theme,
+            measure: self.view.measure.as_ref(),
+        };
+        let strip = self.strip();
+        tabs::draw(grid, look, self.tabs_area(), &each, &strip, self.view.hover);
     }
 
     /// Whether the plan waiting for review is the tab in view.
@@ -28133,6 +27854,7 @@ impl App {
         let panel = self.dock_panel()?;
         let limit = match self.dock.front {
             Front::Problems => (self.problems_last(), 3),
+            Front::Ports => (self.ports_last(), 3),
             Front::Log => (self.dock.log_last(panel.h), 3),
             Front::Comments => {
                 let (listed, resolved) = self.shown_threads();
@@ -29037,6 +28759,8 @@ impl App {
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty());
         let hints;
+        // Which other windows have it open, longest wording first (`elsewhere_forms`).
+        let elsewhere = self.elsewhere_said_shorter();
         let left = if let Some(landing) = &landing {
             landing.as_str()
         } else if !self.neovim_line.is_empty() {
@@ -29053,6 +28777,12 @@ impl App {
             problem.as_str()
         } else if !proposed.is_empty() {
             proposed.as_str()
+        } else if !reviewing.is_empty() {
+            reviewing.as_str()
+        } else if let Some(said) = elsewhere.first() {
+            // Quietly, when nothing else is said: which other windows have it open, so an
+            // edit arriving from one isn't a surprise (#108).
+            said.as_str()
         } else if self.editors.is_empty() && self.review.is_none() {
             // Hints only help a window with nothing in it yet.
             let count = if self.compact() {
@@ -29446,11 +29176,23 @@ impl App {
         // well before their cells, and end in an ellipsis only where even that's too short.
         // By the cells a message was cut mid-word with a fifth of the bar still free.
         let limit = right_x.saturating_sub(1);
+        // The note of other windows is the quietest thing said here: the file's details keep
+        // their room, and it takes the longest of its wordings that fits whole, or none.
+        let note = elsewhere
+            .first()
+            .is_some_and(|said| std::ptr::eq(said.as_str(), left));
         if self.view.measure.in_cells() {
             // Cut at a word with an ellipsis where the room runs out, as painted words are,
             // never mid-word with Compass's item standing at the cut.
             let room = usize::from(limit.saturating_sub(x));
-            let left = cut_at_word(left, room);
+            let left = if note {
+                // By the cells the grid gives each, so a wide name isn't cut (#108).
+                let fits = (elsewhere.iter())
+                    .find(|said| unicode_width::UnicodeWidthStr::width(said.as_str()) <= room);
+                fits.cloned().unwrap_or_default()
+            } else {
+                cut_at_word(left, room)
+            };
             grid.label_at(x as f32, x, y, &left, said, limit, 90);
         } else {
             let details = if right.is_empty() {
@@ -29460,7 +29202,14 @@ impl App {
             };
             let edge = f32::from(right_end) - details;
             let from = f32::from(x) - sooner;
-            let left = crate::source::clip_as(left, edge - from, status_font, &*self.view.measure);
+            let measure = &*self.view.measure;
+            let left = if note {
+                let fits =
+                    (elsewhere.iter()).find(|said| measure.width(said, status_font) <= edge - from);
+                fits.cloned().unwrap_or_default()
+            } else {
+                crate::source::clip_as(left, edge - from, status_font, measure)
+            };
             let style = Style {
                 painted: true,
                 ..said
@@ -30481,9 +30230,10 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
 }
 
 pub(crate) fn machine_name() -> String {
+    // Only a label, never a path or an account, whatever the setting says (#108).
     if let Some(named) = std::env::var("CELLIX_MACHINE")
         .ok()
-        .filter(|n| !n.is_empty())
+        .and_then(|n| cellix_wire::machine_label(&n))
     {
         return named;
     }
@@ -30495,12 +30245,15 @@ pub(crate) fn machine_name() -> String {
         if ok {
             let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
             let name = String::from_utf8_lossy(&buffer[..end]);
-            if let Some(short) = name.split('.').next().filter(|n| !n.is_empty()) {
-                return short.to_string();
+            if let Some(short) = name.split('.').next().and_then(cellix_wire::machine_label) {
+                return short;
             }
         }
     }
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this machine".to_string())
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+        .unwrap_or_else(|| "this machine".to_string())
 }
 #[cfg(test)]
 mod acp_tests;
@@ -30568,6 +30321,8 @@ mod page_look_tests;
 mod page_numbers_tests;
 #[cfg(test)]
 mod pane_tab_tests;
+#[cfg(test)]
+mod port_tests;
 #[cfg(test)]
 mod remote_tests;
 #[cfg(test)]
@@ -31124,6 +30879,16 @@ impl App {
         grid.lift_since(buttons, raise);
     }
 }
+/// A file a browser shows as it is: a page or a picture it draws itself.
+fn is_web_page(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "html" | "htm" | "xhtml" | "svg"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41817,6 +41582,110 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         runs.collect::<Vec<_>>().join("\n")
     }
 
+    /// The note that another window has the workspace open gives way a phrase at a time,
+    /// never cut inside a word: at 100 columns it read "Also open in Termin…" (ui-expert on
+    /// 323-two-clients-menu-small, #108). It's the quietest thing the bar says, so the file's
+    /// details keep their room and the note takes a shorter wording, or goes.
+    #[test]
+    fn the_note_of_other_windows_shortens_a_phrase_at_a_time() {
+        let forms = [
+            "Also open in Terminal on dev-box",
+            "Also open on dev-box",
+            "Also open elsewhere",
+        ];
+        for painted in [false, true] {
+            let mut shown = Vec::new();
+            for width in [160u16, 120, 100, 90, 80, 70, 60, 50, 40] {
+                let (dir, mut app) = project();
+                if painted {
+                    app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+                }
+                app.open(&dir.path().join("alpha.txt")).unwrap();
+                app.handle(Event::Resize(width, 30));
+                app.view.others = vec![cellix_wire::Elsewhere {
+                    view: 9,
+                    kind: cellix_wire::ClientKind::Terminal,
+                    machine: Some("dev-box".into()),
+                }];
+                let said = if painted {
+                    painted_text(&app)
+                        .lines()
+                        .find(|l| l.contains("Also open"))
+                        .map(str::to_string)
+                } else {
+                    let grid = screen(&app);
+                    (0..grid.height())
+                        .map(|y| grid.row_text(y))
+                        .find(|row| row.contains("Also open"))
+                };
+                let Some(said) = said else {
+                    shown.push((width, None));
+                    continue;
+                };
+                let from = said.find("Also open").unwrap();
+                let rest = &said[from..];
+                let form = forms.iter().find(|form| {
+                    rest.strip_prefix(**form).is_some_and(|after| {
+                        after.is_empty() || after.starts_with(char::is_whitespace)
+                    })
+                });
+                assert!(
+                    form.is_some(),
+                    "{width} columns, painted {painted}: {rest:?} isn't a whole wording"
+                );
+                shown.push((width, form.copied()));
+            }
+            assert_eq!(shown[0], (160, Some(forms[0])), "whole where there's room");
+            assert!(
+                shown.iter().any(|(_, form)| *form != Some(forms[0])),
+                "and shorter somewhere narrower, painted {painted}: {shown:?}"
+            );
+        }
+    }
+
+    /// A machine named in wide letters takes two cells each: the note's wording is chosen by
+    /// the cells it takes, never by its letters, so it's never cut (Codex on #108, 4).
+    #[test]
+    fn a_wide_machine_name_in_the_note_is_never_cut() {
+        let forms = [
+            "Also open in Terminal on 東京",
+            "Also open on 東京",
+            "Also open elsewhere",
+        ];
+        let mut shown = Vec::new();
+        for width in 50u16..=110 {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Resize(width, 30));
+            app.view.others = vec![cellix_wire::Elsewhere {
+                view: 9,
+                kind: cellix_wire::ClientKind::Terminal,
+                machine: Some("東京".into()),
+            }];
+            let grid = screen(&app);
+            let Some(row) = (0..grid.height())
+                .map(|y| grid.row_text(y))
+                .find(|row| row.contains("Also open"))
+            else {
+                continue;
+            };
+            let rest = &row[row.find("Also open").unwrap()..];
+            let form = forms.iter().find(|form| {
+                rest.strip_prefix(**form)
+                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+            });
+            assert!(
+                form.is_some(),
+                "{width} columns: {rest:?} isn't a whole wording"
+            );
+            shown.push(*form.unwrap());
+        }
+        assert!(
+            shown.contains(&forms[0]) && shown.contains(&forms[1]),
+            "{shown:?}"
+        );
+    }
+
     const FLOW: &str = "before\n\n```mermaid\nflowchart LR\n  Alpha --> Beta\n```\n\nafter\n";
 
     #[test]
@@ -43737,6 +43606,137 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let (text, _) = row_chars(&grid, pane, pane.y + 1);
         assert!(text.starts_with("a queue here"), "{text:?}");
+    }
+
+    /// Polls until a line of the terminal in front has `want`: zoomed, its letters are
+    /// painted rather than set in the grid's cells.
+    fn printed(app: &mut App, want: &str) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            app.fit_dock();
+            let rows = app.dock.session().map(Session::rows).unwrap_or_default();
+            if rows.iter().any(|row| row.contains(want)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {want}: {rows:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Where the terminal's match is painted, zoomed, in units.
+    fn match_painted(grid: &Grid, colour: cellix_render::Rgb) -> Option<cellix_render::Bounds> {
+        let fills = grid.paint.iter().filter_map(|p| match p {
+            cellix_render::Paint::Image { bounds, color, .. } if *color == colour => Some(*bounds),
+            _ => None,
+        });
+        fills.min_by_key(|b| (b.y, b.x))
+    }
+
+    /// At half size two of a program's rows stand in a window row, so its rows from the
+    /// bar's second on are drawn under the bar's foot: compared row for row with the window's,
+    /// one was taken to be below it and left hidden (Codex, batch 7's review, 9). What's
+    /// compared is where it's drawn, and a press there still lands on it.
+    #[test]
+    fn a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.view.program_zoom = 50;
+        let lines = "for i in 0 1 2 3 4 5 6 7 8 9; do echo needle$i here; done; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        printed(&mut app, "needle9");
+        app.dock.focused = true;
+        assert_eq!(app.program_zoom(), 50);
+        let pane = app.dock_screen().unwrap();
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        let bar = app.find_bar();
+        // The program's row whose top, at half size, is drawn in the bar's last row: its
+        // own number is past the bar's rows, so row for row it was taken to be clear.
+        let row = (bar.bottom() - 1 - pane.y) * 2;
+        assert!(
+            row >= bar.bottom() - pane.y && row < 10,
+            "row {row}, bar {bar:?}"
+        );
+        typed(&mut app, &format!("needle{row}"));
+        shows(&mut app, "1 of 1");
+        let grid = screen(&app);
+        let unit = cellix_render::UNIT;
+        let current = app.view.theme.current_match();
+        let painted = match_painted(&grid, current).expect("the match is drawn");
+        assert!(
+            painted.y >= i32::from(bar.bottom()) * unit,
+            "the match painted from {} rows, the bar's end at {}",
+            painted.y as f32 / unit as f32,
+            bar.bottom()
+        );
+        assert!(
+            painted.y + painted.h <= i32::from(pane.bottom()) * unit,
+            "and in sight"
+        );
+        let x = (painted.x + painted.w / 2) as f32 / unit as f32;
+        let y = (painted.y + painted.h / 2) as f32 / unit as f32;
+        let size = app.dock.session().unwrap().size();
+        let ((_, line), _) = app.program_pointer(app.shown_screen(pane), size, (x, y));
+        assert_eq!(line, row, "a press on the match lands on its line");
+    }
+
+    /// On a terminal four rows high, the bar's rows and the row of air under them left one
+    /// row, too few for a match on the second: lifted that far it was cut off. It's lifted
+    /// only as far as the match is still in sight (Codex, batch 7's review, 9).
+    #[test]
+    fn a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        let lines = "echo first; echo 'a queue here'; echo third; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        shows(&mut app, "third");
+        let tall = app.dock_screen().unwrap().h;
+        app.handle(Event::Resize(160, 40 - (tall - 4)));
+        app.fit_dock();
+        let pane = app.dock_screen().unwrap();
+        assert_eq!(pane.h, 4, "{pane:?}");
+        app.dock.focused = true;
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        typed(&mut app, "queue");
+        shows(&mut app, "1 of 1");
+        let grid = screen(&app);
+        let bar = app.find_bar();
+        let current = app.view.theme.current_match();
+        let marked = (pane.y..pane.bottom())
+            .find(|y| (pane.x..pane.right()).any(|x| grid.cell(x, *y).style.bg == current))
+            .expect("the match is drawn");
+        assert!(
+            marked >= bar.bottom(),
+            "the match on row {marked}, the bar's rows end at {}",
+            bar.bottom()
+        );
+        let (_, line) = app.session_spot(pane.x + 4, marked);
+        assert_eq!(line, 1, "a press on the match lands on its line");
+        // On the pane's last row its ring ends short of the pane's border, which is drawn
+        // over the row's last pixel: it lost its foot there (ui-expert, the short scene).
+        assert_eq!(marked, pane.bottom() - 1, "on the last row");
+        let focus = app.view.theme.focus;
+        let ring = grid.paint.iter().find_map(|p| match p {
+            cellix_render::Paint::Panel { bounds, border, .. } if *border == Some(focus) => {
+                Some(*bounds)
+            }
+            _ => None,
+        });
+        let ring = ring.expect("the match is ringed");
+        let unit = cellix_render::UNIT;
+        assert!(
+            ring.y + ring.h <= i32::from(pane.bottom()) * unit - unit / 16,
+            "the ring ends at {}, the pane at {}",
+            ring.y + ring.h,
+            i32::from(pane.bottom()) * unit
+        );
     }
 
     /// What the stand-in agent wrote down, once it has `want`.

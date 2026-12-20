@@ -1215,50 +1215,11 @@ pub fn clip(text: &str, room: f32, measure: &dyn Measure) -> String {
     clip_as(text, room, Font::default(), measure)
 }
 
-/// The same for words set in `font`: measured at the full size, a heading's small bold
-/// capitals were cut though they'd have fitted.
-pub fn clip_as(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
-    let wide = |t: &str| measure.width(t, font);
-    if wide(text) <= room {
-        return text.to_string();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let mut keep = chars.len();
-    while keep > 0 {
-        keep -= 1;
-        let cut = format!("{}…", chars[..keep].iter().collect::<String>().trim_end());
-        if wide(&cut) <= room {
-            return cut;
-        }
-    }
-    "…".to_string()
-}
+pub use cellix_components::measures::{clip_as, clip_middle_as};
 
 /// Text cut to `room` cells from the middle, so both ends of a branch's name still show.
 fn clip_middle(text: &str, room: f32, measure: &dyn Measure) -> String {
     clip_middle_as(text, room, Font::default(), measure)
-}
-
-/// The same for words set in `font`.
-pub fn clip_middle_as(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
-    let wide = |t: &str| measure.width(t, font);
-    let chars: Vec<char> = text.chars().collect();
-    if wide(text) <= room || chars.len() < 5 {
-        return text.to_string();
-    }
-    let mut keep = chars.len() - 1;
-    while keep > 2 {
-        let head = keep / 2;
-        let tail = keep - head;
-        let start: String = chars[..head].iter().collect();
-        let end: String = chars[chars.len() - tail..].iter().collect();
-        let cut = format!("{start}…{end}");
-        if wide(&cut) <= room {
-            return cut;
-        }
-        keep -= 1;
-    }
-    clip_as(text, room, font, measure)
 }
 
 fn now() -> i64 {

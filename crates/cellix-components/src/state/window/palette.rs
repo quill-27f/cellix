@@ -1,0 +1,401 @@
+//! The command palette in a state window (#115 step 4): Ctrl+Shift+P or F1 opens it over the
+//! window, drawn with the palette a frame window draws (`crate::palette`), and its field, its
+//! keys and its presses work as a frame window's do. A command picked goes to the server as
+//! `Action::Command` by its id (`commands::IDS`), aimed at the file in front; what the window
+//! does itself, as Select All and the next tab, it does at once.
+//!
+//! It lists the commands whose work a state window shows: what edits or saves the file in
+//! front, and what the window does itself. The rest open surfaces of the server's own view,
+//! which a state window doesn't draw yet, or act on the server's process, as Quit would.
+
+use std::collections::HashMap;
+
+use cellix_input::{Command, Format as F, Key as InputKey, KeyEvent};
+use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::state::{Action, SHELL};
+use cellix_wire::{Input, MouseKind};
+
+use crate::commands::{COMMANDS, id_of};
+use crate::field::TextBox;
+use crate::palette::{self, Row, Shown, command_parts, command_rank};
+use crate::theme::Theme;
+
+use super::super::replica::Replica;
+use super::{Out, Window};
+
+/// How many commands picked lately lead the list, as a frame window's do.
+const RECENT: usize = 6;
+/// The headings over the commands picked lately and the rest.
+pub const RECENTLY_USED: &str = "RECENTLY USED";
+pub const OTHER_COMMANDS: &str = "OTHER COMMANDS";
+
+/// The commands a state window lists.
+fn offered(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        Save | CloseTab
+            | Undo
+            | Redo
+            | SelectAll
+            | NextTab
+            | PreviousTab
+            | ToggleComment
+            | DuplicateLine
+            | MoveLineUp
+            | FormatDocument
+            | AcceptChange
+            | RejectChange
+            | AcceptAllChanges
+            | RejectAllChanges
+            | AcceptCurrent
+            | AcceptIncoming
+            | AcceptBoth
+            | Format(F::Bold | F::Italic | F::Code | F::Heading | F::Bullet | F::Task | F::Quote)
+    )
+}
+
+/// A row of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    Header(&'static str),
+    Command(&'static str, Command),
+}
+
+impl Entry {
+    fn divider(self) -> bool {
+        matches!(self, Self::Header(_))
+    }
+}
+
+/// The palette while it's open: what's typed, the list, what matches it, the picked row and
+/// the first in view.
+#[derive(Debug)]
+struct Open {
+    query: TextBox,
+    items: Vec<Entry>,
+    matches: Vec<usize>,
+    selected: usize,
+    top: usize,
+    /// Each command's keys, shown at its far end.
+    keys: HashMap<Command, String>,
+}
+
+/// What a press on the palette did.
+enum Pressed {
+    Pick,
+    Stay,
+    Outside,
+}
+
+/// The window's command palette, and the commands picked from it lately, the last first.
+#[derive(Debug, Default)]
+pub struct Palette {
+    open: Option<Open>,
+    used: Vec<Command>,
+}
+
+impl Palette {
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Opens it, its field empty: the commands picked lately first, under their heading, and
+    /// every other by name, as VS Code lists them.
+    pub fn open(&mut self) {
+        let listed = |command: &Command| COMMANDS.iter().find(|(_, c)| c == command).copied();
+        let used: Vec<Entry> = (self.used.iter())
+            .filter_map(listed)
+            .map(|(label, command)| Entry::Command(label, command))
+            .collect();
+        let mut rest: Vec<&(&'static str, Command)> = (COMMANDS.iter())
+            .filter(|(_, command)| offered(*command) && !self.used.contains(command))
+            .collect();
+        rest.sort_by_cached_key(|(label, _)| label.to_lowercase());
+        let mut items = Vec::new();
+        if !used.is_empty() {
+            items.push(Entry::Header(RECENTLY_USED));
+            items.extend(used);
+            items.push(Entry::Header(OTHER_COMMANDS));
+        }
+        items.extend(rest.into_iter().map(|(l, c)| Entry::Command(l, *c)));
+        let keys = crate::keys::shortcuts(&HashMap::new()).into_iter();
+        let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
+        let mut open = Open {
+            query: TextBox::default(),
+            items,
+            matches: Vec::new(),
+            selected: 0,
+            top: 0,
+            keys: keys.collect(),
+        };
+        open.filter();
+        self.open = Some(open);
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    /// The command picked, counted among those picked lately.
+    fn picked(&mut self) -> Option<Command> {
+        let open = self.open.take()?;
+        let Entry::Command(_, command) = open.current()? else {
+            return None;
+        };
+        self.used.retain(|used| *used != command);
+        self.used.insert(0, command);
+        self.used.truncate(RECENT);
+        Some(command)
+    }
+
+    /// Draws it, if it's open, centred on `screen`, the row under `hover` lit.
+    pub fn draw(
+        &self,
+        grid: &mut Grid,
+        screen: Rect,
+        hover: Option<(u16, f32)>,
+        (measure, theme): (&dyn Measure, &Theme),
+    ) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let typed = open.query.text();
+        let row = |at: usize, _picked: bool| {
+            let index = open.matches[at];
+            let shown = match open.items[index] {
+                Entry::Header(name) => Row::Header(name.into()),
+                Entry::Command(label, command) => {
+                    let keys = open.keys.get(&command).map(String::as_str);
+                    Row::Pick(command_parts(label, typed, keys))
+                }
+            };
+            (index, shown)
+        };
+        open.shown()
+            .draw(grid, screen, hover, &row, (measure, theme));
+    }
+}
+
+impl Open {
+    fn shown(&self) -> Shown<'_> {
+        Shown {
+            query: &self.query,
+            hint: "Type to search",
+            status: None,
+            icons: false,
+            floating: false,
+            nothing: match self.query.is_empty() {
+                true => "Nothing to list",
+                false => "No matches",
+            },
+            count: self.matches.len(),
+            top: self.top,
+            selected: self.selected,
+        }
+    }
+
+    fn current(&self) -> Option<Entry> {
+        self.items.get(*self.matches.get(self.selected)?).copied()
+    }
+
+    fn divider(&self, row: usize) -> bool {
+        self.items[self.matches[row]].divider()
+    }
+
+    /// Lists what fits what's typed, best first, from the top: with nothing typed, the list
+    /// in its own order, the first command picked.
+    fn filter(&mut self) {
+        let typed = self.query.text().to_string();
+        if typed.is_empty() {
+            self.matches = (0..self.items.len()).collect();
+            self.selected = (0..self.matches.len())
+                .find(|&row| !self.divider(row))
+                .unwrap_or(0);
+        } else {
+            let mut scored: Vec<(i32, usize)> = (self.items.iter().enumerate())
+                .filter_map(|(i, item)| match item {
+                    Entry::Command(label, command) => {
+                        Some((command_rank(&typed, label, *command)?, i))
+                    }
+                    Entry::Header(_) => None,
+                })
+                .collect();
+            scored.sort_by_key(|(score, i)| (-score, *i));
+            self.matches = scored.into_iter().map(|(_, i)| i).collect();
+            self.selected = 0;
+        }
+        self.top = 0;
+        self.show_picked();
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        let len = self.matches.len();
+        self.selected = palette::step(len, self.selected, delta, |row| self.divider(row));
+        self.show_picked();
+    }
+
+    fn show_picked(&mut self) {
+        let len = self.matches.len();
+        self.top = palette::in_view(len, self.selected, self.top, |row| self.divider(row));
+    }
+
+    /// Up, Down and the page keys move the pick; the rest edit what's typed, as in any box.
+    fn key(&mut self, key: KeyEvent) {
+        match key.key {
+            InputKey::Up => self.move_by(-1),
+            InputKey::Down => self.move_by(1),
+            InputKey::PageUp => self.move_by(-palette::PAGE),
+            InputKey::PageDown => self.move_by(palette::PAGE),
+            _ => {
+                let was = self.query.text().to_string();
+                self.query.key(key);
+                if self.query != was {
+                    self.filter();
+                }
+            }
+        }
+    }
+
+    /// A press at `(x, y)`, with its fractions: on a row, picks it, but for a heading; on
+    /// the field, puts the caret there; outside, closes the palette.
+    fn press(&mut self, screen: Rect, (x, y): (f32, f32), measure: &dyn Measure) -> Pressed {
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        let shown = self.shown();
+        if let Some(row) = shown.row_at(screen, (at.0, y), measure) {
+            if self.divider(row) {
+                return Pressed::Stay;
+            }
+            self.selected = row;
+            return Pressed::Pick;
+        }
+        if !shown.shown(screen).contains(at.0, at.1) {
+            return Pressed::Outside;
+        }
+        if at.1 == palette::area(screen).y {
+            let place = shown.field_place(screen, x, measure);
+            self.query.set_caret(place);
+        }
+        Pressed::Stay
+    }
+
+    fn wheel(&mut self, notches: isize) {
+        self.top = palette::wheeled(self.matches.len(), self.top, notches);
+    }
+}
+
+impl Window {
+    /// The screen the palette is centred on: the window's, moved off the panes' outer lines
+    /// where it would stand on one, as a frame window moves it off its sheets'.
+    pub(super) fn palette_screen(&self, measure: &dyn Measure) -> Rect {
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        if measure.in_cells() {
+            return screen;
+        }
+        let layout = self.layout();
+        let lines: Vec<f32> = match (layout.panes.first(), layout.panes.last()) {
+            (Some(first), Some(last)) => vec![f32::from(first.x), f32::from(last.right())],
+            _ => Vec::new(),
+        };
+        palette::screen_clear_of(screen, &lines, measure)
+    }
+
+    /// Input while the palette is open: it has every key and press, as a frame window's
+    /// does. Enter, or a press on a row, runs the command picked; Esc, or a press outside,
+    /// closes it.
+    pub(super) fn palette_input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let screen = self.palette_screen(measure);
+        let keys: Vec<KeyEvent> = match input {
+            Input::Key { key, mods, .. } => vec![cellix_wire::key_event(*key, *mods)],
+            // Typed text is its characters, a line break Enter, as a frame window takes it.
+            Input::Text(text) => (text.chars())
+                .filter_map(|c| {
+                    Some(KeyEvent::plain(match c {
+                        '\n' | '\r' => InputKey::Enter,
+                        '\t' => InputKey::Tab,
+                        c if c.is_control() => return None,
+                        c => InputKey::Char(c),
+                    }))
+                })
+                .collect(),
+            Input::Mouse { kind, x, y, .. } => {
+                return self.palette_mouse(replica, *kind, (*x, *y), screen, measure);
+            }
+        };
+        let mut out = Vec::new();
+        for key in keys {
+            let Some(open) = &mut self.palette.open else {
+                break;
+            };
+            match key.key {
+                InputKey::Esc => self.palette.close(),
+                InputKey::Enter => out.extend(self.run_picked(replica)),
+                _ => open.key(key),
+            }
+        }
+        out
+    }
+
+    fn palette_mouse(
+        &mut self,
+        replica: &mut Replica,
+        kind: MouseKind,
+        (x, y): (f32, f32),
+        screen: Rect,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let Some(open) = &mut self.palette.open else {
+            return Vec::new();
+        };
+        match kind {
+            MouseKind::Move => {
+                self.hover = Some((x.max(0.0) as u16, y.max(0.0) as u16));
+                self.pointer = (x, y);
+            }
+            // The list is the only thing that scrolls while it's open, wherever the pointer is.
+            MouseKind::ScrollUp => open.wheel(-1),
+            MouseKind::ScrollDown => open.wheel(1),
+            MouseKind::Left => match open.press(screen, (x, y), measure) {
+                Pressed::Pick => return self.run_picked(replica),
+                Pressed::Stay => {}
+                Pressed::Outside => self.palette.close(),
+            },
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Closes the palette and runs the command picked: what the window does itself at once,
+    /// the rest as an action on the file in front.
+    fn run_picked(&mut self, replica: &mut Replica) -> Vec<Out> {
+        let Some(command) = self.palette.picked() else {
+            return Vec::new();
+        };
+        match command {
+            Command::SelectAll => {
+                if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
+                    self.panes[self.focus].select_all(&doc);
+                }
+                Vec::new()
+            }
+            Command::NextTab | Command::PreviousTab => {
+                let by = if command == Command::NextTab { 1 } else { -1 };
+                let next = self.chrome.step(self.active(), by);
+                self.set_active(next.or(self.active()));
+                Vec::new()
+            }
+            _ => match id_of(command) {
+                Some(id) => {
+                    let target = self.active().unwrap_or(SHELL);
+                    self.act_on(replica, target, Action::Command(id.into()))
+                }
+                None => Vec::new(),
+            },
+        }
+    }
+}

@@ -14762,6 +14762,83 @@
     "passes": true
   },
   {
+    "id": "state-pane-look",
+    "milestone": 17,
+    "title": "A state window's pane draws its lines, line numbers, selection and the space below them in the window's own theme, dark or light, as its tabs and status row do, with no colours of its own",
+    "test": "the_pane_is_drawn_in_the_window_s_theme",
+    "passes": true
+  },
+  {
+    "id": "reask-shown-on-ack",
+    "milestone": 17,
+    "title": "A question asked again says that what it's about changed, and a server's frame window answers it by key or click only once it has acknowledged the frame showing it: two n's across server steps with that frame never delivered close nothing, and n answers once it's shown",
+    "test": "a_frame_answer_waits_until_the_window_has_acknowledged_the_question_asked_again",
+    "passes": true
+  },
+  {
+    "id": "state-tab-strip",
+    "milestone": 17,
+    "title": "A state window draws its tab strip with the same component as a frame window: with more files than fit, both show the same tabs, chips, regions and hover, and pointing, pressing a tab, turning the strip with the wheel and pressing a tab's × do the same on both, with no grid drawn on the server for the state window",
+    "test": "the_tab_strip_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-tree",
+    "milestone": 17,
+    "title": "A state window draws the Explorer's tree with the same component as a frame window: the same header, rows and regions, and pressing a folder, pointing at a row and pressing a file in it do the same on both, with no grid drawn on the server for the state window",
+    "test": "the_explorer_tree_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-tree-choose",
+    "milestone": 17,
+    "title": "In a state window's tree Ctrl and Shift choose rows together as a frame window's Explorer does, opening nothing: Ctrl puts a row in or out, Shift takes the rows from the last plain press, and Ctrl on the last row chosen leaves none",
+    "test": "ctrl_and_shift_choose_rows_in_the_tree_without_opening",
+    "passes": true
+  },
+  {
+    "id": "state-question-dialog",
+    "milestone": 17,
+    "title": "A state window shows the workspace's question in the frame route's dialog, drawn by one shared component, and answers it as a frame window does: pointing lights a button, the arrows and Tab move the pick, Enter, y, n, a label's letter or a press answers, Esc answers Cancel, and every answer names the question it answers",
+    "test": "the_question_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-palette-parity",
+    "milestone": 17,
+    "title": "A state window opens the command palette with Ctrl+Shift+P, drawn by the frame route's shared palette component: what's typed filters it, the field's caret and the pick move, pointing lights a row, Esc and a press outside close it, a press on a row runs its command on the file in front, and the command leads the list next time under RECENTLY USED, the same as on frames",
+    "test": "the_palette_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-palette-commands",
+    "milestone": 17,
+    "title": "A state window's palette sends the command picked as a Command act by its id to the file in front, does Select All and the next tab itself, takes typing into its field and not the file, and steps the pick over its headings",
+    "test": "the_palette_runs_a_command_on_the_file_in_front",
+    "passes": true
+  },
+  {
+    "id": "state-question-keys",
+    "milestone": 17,
+    "title": "While the workspace asks its question a state window's keys and presses go to the dialog alone: a letter no answer starts with edits nothing, a press beside it opens nothing, and Right, Enter and Esc send Answer acts aimed at the question's id",
+    "test": "the_question_takes_the_window_s_keys_and_answers_by_its_id",
+    "passes": true
+  },
+  {
+    "id": "dialog-narrow-press-is-drawn",
+    "milestone": 17,
+    "title": "In a window too narrow for all of a question's buttons, a frame window and a state window show the same dialog with the safe answer kept, as Cancel: a press on what's drawn answers with that button, and a key for a button left out, as n for Don't Save, answers nothing, so the edit is kept",
+    "test": "at_twenty_columns_a_press_lands_on_the_button_drawn_there",
+    "passes": true
+  },
+  {
+    "id": "dialog-buttons-apart",
+    "milestone": 17,
+    "title": "At every width a dialog's buttons stand apart inside it, the safe one among them, and a press on any cell lands on the button drawn there or on none; with no safe answer known, a row too narrow shows no button",
+    "test": "buttons_never_overlap_and_a_press_lands_on_the_one_drawn",
+    "passes": true
+  },
+  {
     "id": "state-place-carried-from-1-22",
     "milestone": 17,
     "title": "A state window's place goes across a reconnect only between servers that both welcome at 1.22 or later; otherwise it starts afresh",
@@ -14773,6 +14850,20 @@
     "milestone": 17,
     "title": "Typing on the empty line after a file's last line end, once the line before it was let go of, asks for that line too, so the typing goes in rather than waiting for good",
     "test": "typing_on_the_empty_last_line_asks_for_the_line_before_it",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-window-local-scroll-and-echo",
+    "milestone": 17,
+    "title": "A Desktop window offering state (CELLIX_STATE=on) draws a file from the server's data, scrolls the lines it holds and shows a typed letter within one 60 Hz frame over a link 300 ms slow each way, and the server's correction wins where another window deleted the line first (#111)",
+    "test": "desktop_state_window_scrolls_and_echoes_before_its_slow_server_and_takes_its_correction",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-unreadable-back-to-frames",
+    "milestone": 17,
+    "title": "A Desktop state view asks again after one unreadable snapshot and, after a second in a row, tells its holder to connect again and offers frames only (#111)",
+    "test": "desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots",
     "passes": true
   },
   {
@@ -14927,6 +15018,185 @@
     "milestone": 17,
     "title": "A state window's presses in a Brief act on the server's Compass as its own window's do: on a workspace's preview, evidence it presses opens in the workspace, Refresh reads it again, a recommendation's action does nothing as in a preview, and deferring a selection is refused",
     "test": "a_state_windows_brief_presses_act_on_the_servers_compass",
+    "id": "ports-list",
+    "milestone": 17,
+    "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",
+    "test": "a_forwarded_port_shows_where_and_can_be_stopped",
+    "passes": true
+  },
+  {
+    "id": "ports-wire-1-24",
+    "milestone": 17,
+    "title": "A window of 1.24 reports its forwards and is told to stop one; a window before 1.24 is neither listed nor sent the message",
+    "test": "a_window_before_1_24_is_neither_listed_nor_told_to_stop_a_forward",
+    "passes": true
+  },
+  {
+    "id": "files-offered-to-window",
+    "milestone": 17,
+    "title": "A window that opens files on its own computer is offered Reveal, Open with Default App and Open in Browser, and a terminal window is not",
+    "test": "a_window_that_opens_files_on_its_own_computer_is_offered_them",
+    "passes": true
+  },
+  {
+    "id": "files-pulled-in-chunks",
+    "milestone": 17,
+    "title": "A file on the server is offered to the window and read a chunk at a time, a folder entry by entry, and only inside the workspace",
+    "test": "a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "files-upload-private-until-commit",
+    "milestone": 17,
+    "title": "A dropped file stays private until Commit; cancelling removes the partial file",
+    "test": "a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-zoomed-match-clear-of-bar",
+    "milestone": 17,
+    "title": "A zoomed terminal's match is kept clear of the Find bar by where its row is drawn, not its number, and a press on it lands on its line (Codex, batch 7's review, 9)",
+    "test": "a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-short-screen-match-fits",
+    "milestone": 17,
+    "title": "On a terminal too short for the bar and a row of air above its match, the match is drawn only as much lower as keeps it in sight (Codex, batch 7's review, 9)",
+    "test": "a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits",
+    "passes": true
+  },
+  {
+    "id": "upload-linked-folder-refused",
+    "milestone": 17,
+    "title": "An upload into a folder chosen through a link is refused, whether the link leaves the workspace or not: the folder is opened without following links from the workspace's own",
+    "test": "an_upload_into_a_linked_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "upload-replies-carry-id",
+    "milestone": 17,
+    "title": "A late reply to a cancelled upload is nothing to the next one",
+    "test": "a_late_reply_to_a_cancelled_upload_is_ignored",
+    "passes": true
+  },
+  {
+    "id": "download-folder-skips-unoffered",
+    "milestone": 17,
+    "title": "A folder with a link, a socket and an odd name downloads without them and says how many were left out",
+    "test": "a_folder_with_a_link_a_socket_and_an_odd_name_comes_without_them",
+    "passes": true
+  },
+  {
+    "id": "copy-read-only-marked",
+    "milestone": 17,
+    "title": "A copy opened on this computer is read-only and carries the Mac's quarantine mark; a download is writable; links and installers aren't opened for the person",
+    "test": "a_copy_is_read_only_and_marked_but_a_download_is_writable",
+    "passes": true
+  },
+  {
+    "id": "copy-over-limit-stops",
+    "milestone": 17,
+    "title": "A copy over the limit stops, says the limit and leaves nothing",
+    "test": "a_copy_over_the_limit_stops_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "upload-waits-in-its-own-folder",
+    "milestone": 17,
+    "title": "An upload waits in the folder it lands in, with no name or a hidden one, and is published whole by a link that can't overwrite, in an ordinary file's mode",
+    "test": "an_upload_waits_in_its_own_folder_and_is_published_whole_and_never_over_a_name",
+    "passes": true
+  },
+  {
+    "id": "copy-unreadable-file-says-why",
+    "milestone": 17,
+    "title": "A file the server may not read stops a folder copy with its reason instead of being counted with the links left out",
+    "test": "a_file_the_server_cannot_read_stops_the_copy_with_its_reason",
+    "passes": true
+  },
+  {
+    "id": "upload-stale-written-ignored-by-banner",
+    "milestone": 17,
+    "title": "A late Written for a cancelled upload leaves the next upload's banner alone",
+    "test": "a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone",
+    "passes": true
+  },
+  {
+    "id": "copy-cancel-through-the-view",
+    "milestone": 17,
+    "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
+    "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other",
+    "milestone": 17,
+    "title": "Each window says which others have its workspace open, by kind and machine, in its summary and quietly in its status bar, as they come and go (#108, wire 1.25)",
+    "test": "windows_see_each_other_come_and_go",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-words",
+    "milestone": 17,
+    "title": "The other windows are said in a few words, the same kind on the same machine counted together: \"Also open in 2 terminals on dev-box and Desktop on studio\" (#108)",
+    "test": "the_other_windows_are_said_by_kind_and_machine",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-shortened",
+    "milestone": 17,
+    "title": "Where the status bar has less room, the note of other windows takes a shorter wording whole (the machines alone, then \"Also open elsewhere\") or goes, never cut inside a word, on cells and painted (#108)",
+    "test": "the_note_of_other_windows_shortens_a_phrase_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-pty",
+    "milestone": 17,
+    "title": "Two real terminals on one workspace each say in the status bar that the other has it open, and the note goes with the window that quits (#108)",
+    "test": "pty_each_window_says_another_has_the_workspace_open",
+    "passes": true
+  },
+  {
+    "id": "what-changed-is-blue",
+    "milestone": 17,
+    "title": "What changed is a blue in both themes, apart from the amber of what needs you, in the tree, Changes, the worktree count and the gutter (the person's pick, A: #2C5DB5 light)",
+    "test": "what_changed_is_a_blue_apart_from_what_needs_you",
+    "passes": true
+  },
+  {
+    "id": "context-warning-keeps-yellow",
+    "milestone": 17,
+    "title": "A Context check that warns is marked in the warning colour, not what changed's blue",
+    "test": "a_warning_check_is_marked_in_the_warning_colour",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-labels-only",
+    "milestone": 17,
+    "title": "A machine said as a path, an account or several lines never reaches other windows, in their summaries or on their screens: only a label does",
+    "test": "a_machine_said_as_a_path_or_an_account_never_reaches_other_windows",
+    "passes": true
+  },
+  {
+    "id": "machine-label-one-short-line",
+    "milestone": 17,
+    "title": "A machine's label is one short line of letters, digits, spaces and -_.' and never a path, an account, a socket or longer than 32 characters",
+    "test": "a_machine_label_is_one_short_line_never_a_path",
+    "passes": true
+  },
+  {
+    "id": "window-reattached-counted-once",
+    "milestone": 17,
+    "title": "A window attaching again replaces its earlier link, closed yet or not, so it's never counted twice nor among its own others, while two windows on one machine stay two",
+    "test": "a_window_that_attaches_again_is_counted_once",
+    "passes": true
+  },
+  {
+    "id": "note-wide-machine-name-whole",
+    "milestone": 17,
+    "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
+    "test": "a_wide_machine_name_in_the_note_is_never_cut",
     "passes": true
   }
 ]
