@@ -2461,7 +2461,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 // waiting, which were decided under the screen before this one (Codex's final
                 // recheck, 4).
                 if presented && let Some(frame) = spaces.presented_frame() {
-                    if ct::poll(Duration::ZERO).unwrap_or(false) {
+                    // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
+                    if ct::poll(Duration::ZERO).unwrap_or(true) {
                         acknowledge_after_keys = Some(frame);
                     } else {
                         spaces.acknowledge(frame);

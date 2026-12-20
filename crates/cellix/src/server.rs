@@ -871,7 +871,13 @@ impl Core {
                 // cells: what the window took before shows nothing to answer, and its
                 // acknowledgements after this only give their credit back (Codex's final
                 // recheck, 5).
-                self.clients[index].dialogs.clear();
+                // And it shows the dialog again with a whole frame, even where its pixels
+                // are those it had (Codex's recheck of ad643bff, 5).
+                let client = &mut self.clients[index];
+                client.dialogs.clear();
+                client.dialog_question = None;
+                client.sender.restart();
+                client.stale = true;
                 self.app.with_view(view, App::forget_dialog_layouts);
             }
             ClientMsg::Focus(focused) => {
@@ -1343,7 +1349,15 @@ impl Core {
             client.facts = Some(facts);
         }
         let made = client.sender.frame_owned(next, scroll, &mut client.sent);
-        if let Some((question, number)) = self.app.dialog_drawn(view) {
+        let carried = self.app.dialog_drawn(view);
+        if carried.is_none() && made.is_some() {
+            // A frame without the dialog, as under a layer, hides what the window showed of
+            // it: only a frame with it shows it again, and an acknowledgement of this one
+            // shows none before it (Codex's recheck of ad643bff, 3).
+            self.clients[index].dialogs.clear();
+            self.app.with_view(view, App::forget_dialog_layouts);
+        }
+        if let Some((question, number)) = carried {
             let client = &mut self.clients[index];
             if made.is_some() {
                 // The frame just made carries it.

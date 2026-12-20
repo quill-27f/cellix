@@ -15068,5 +15068,33 @@
     "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
     "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
     "passes": true
+  },
+  {
+    "id": "dialog-arm-300ms",
+    "milestone": 17,
+    "title": "An answer that loses work is taken only once its dialog's buttons have stood 300 ms; sooner dims the button, and Escape answers at once",
+    "test": "an_answer_that_loses_work_waits_until_its_dialog_has_stood",
+    "passes": true
+  },
+  {
+    "id": "dialog-arm-binary",
+    "milestone": 17,
+    "title": "The binary waits 300 ms before an answer that loses work: n at once dims Don't Save, n after the wait answers",
+    "test": "an_answer_that_loses_work_waits_300_ms_in_the_binary",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-covered",
+    "milestone": 17,
+    "title": "A frame without the dialog, under a layer, shows none of it, and its acknowledgement lets no key answer",
+    "test": "a_frame_without_the_dialog_shows_none_of_it",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-resize-same-display",
+    "milestone": 17,
+    "title": "A resize to the same display sends a frame that shows the dialog again, so its keys answer once that's acknowledged",
+    "test": "a_resize_to_the_same_display_shows_the_dialog_again",
+    "passes": true
   }
 ]

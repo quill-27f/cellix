@@ -31,6 +31,22 @@ fn core() -> (tempfile::TempDir, Core) {
     (dir, Core::new(app, None))
 }
 
+/// A core whose dialogs wait `DIALOG_ARM` before an answer that loses work, as the binary's
+/// do, on a clock only the test moves (`stand`).
+fn armed_core() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = core();
+    core.app.stop_clock();
+    core.app.arm_dialogs();
+    (dir, core)
+}
+
+/// The dialog the windows show has stood `DIALOG_ARM` and more, as for a person who reads it.
+fn stand(core: &mut Core) {
+    core.app
+        .clock_for_test()
+        .advance(crate::app::DIALOG_ARM * 2);
+}
+
 /// A client of `core` at `size`, attached.
 fn attach(core: &mut Core, size: (u16, u16)) -> ClientConn {
     let (server, mut client) = Pipe::pair();
@@ -1914,6 +1930,121 @@ fn a_resize_in_the_same_cells_leaves_no_layout_to_answer() {
         core.app().asking(),
         "n answered a layout from before the resize"
     );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// A dialog covered by the window's layer, its frame taken but not acknowledged, then a frame
+/// with only the foot: an acknowledgement of that one shows none of the dialog, so n waits
+/// for a frame with it, however long after (Codex's recheck of ad643bff, 3).
+#[test]
+fn a_frame_without_the_dialog_shows_none_of_it() {
+    let (dir, mut core) = armed_core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let take = |core: &mut Core, client: &mut ClientConn, held: &mut Held, now: &mut Instant| {
+        for _ in 0..4 {
+            *now += FRAME_GAP * 2;
+            core.step(*now);
+            held.take(client, false);
+        }
+        held.mirror.seq()
+    };
+    client.send(&ctrl('w', false)).unwrap();
+    take(&mut core, &mut client, &mut held, &mut now);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    // Notifications covers the workspace: the server draws its foot alone.
+    let chrome = |above| {
+        ClientMsg::Chrome(cellix_wire::Chrome {
+            above,
+            front: true,
+            ..Default::default()
+        })
+    };
+    client
+        .send(&chrome(Some(cellix_wire::AboveTab::Notifications)))
+        .unwrap();
+    let foot = take(&mut core, &mut client, &mut held, &mut now);
+    assert!(
+        !text_of(held.mirror.grid()).contains("Save changes"),
+        "only the foot: {}",
+        text_of(held.mirror.grid())
+    );
+    client.send(&ClientMsg::Ack { seq: foot }).unwrap();
+    client.send(&chrome(None)).unwrap();
+    for _ in 0..2 {
+        now += FRAME_GAP * 2;
+        core.step(now);
+    }
+    stand(&mut core);
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    for _ in 0..2 {
+        now += FRAME_GAP * 2;
+        core.step(now);
+    }
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(
+        core.app().asking(),
+        "n answered a dialog the window never showed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// A resize to the very display the window had leaves the dialog where it was, and a frame
+/// comes anyway to show it again, so the window's keys answer it once it's acknowledged; not
+/// Escape alone until some pixel changes (Codex's recheck of ad643bff, 5).
+#[test]
+fn a_resize_to_the_same_display_shows_the_dialog_again() {
+    let (dir, mut core) = armed_core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    let before = held.mirror.seq();
+    client
+        .send(&ClientMsg::Resize(Display {
+            cols: 80,
+            rows: 24,
+            ..Display::default()
+        }))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(held.mirror.seq() > before, "no frame showed it again");
+    stand(&mut core);
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(!core.app().asking(), "n answered");
     assert_eq!(
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
         "one\n"

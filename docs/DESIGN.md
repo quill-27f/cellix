@@ -2335,7 +2335,16 @@ taken back (`Choice::loses_work`, which names every choice so a new one is place
 deleting, discarding, removing, reloading, overwriting or replacing a file, ending a review
 with its drafts, posting, stopping what runs, undoing a turn, dropping a stash, abandoning a
 merge, lasting site access, exporting a PDF over its files, but n's Don't Save, which its button names; those take a press or
-Enter (Codex's review of a8cdda61 and its recheck of b57541d0). With a row
+Enter (Codex's review of a8cdda61 and its recheck of b57541d0). And an answer that loses work
+is taken only once the dialog's buttons have stood on the window, where they are, for 300 ms
+(`DIALOG_ARM`): a key or press sooner does nothing but dim its button until then, and Escape and
+Cancel answer at once. It closes every path by which a key sent before the dialog was seen
+could arrive after its frame was acknowledged (a terminal's input read in slices, a platform
+whose look at waiting keys misses some, Desktop's first frame, a resize and a press in one read)
+without a fix for each; browsers wait the same way on install and download dialogs. A frame
+drawn without the dialog, as under the window's layer, hides what was shown of it, and a resize
+to the same display sends a whole frame so the dialog shows again (Codex's recheck of ad643bff).
+Unit tests run `App` with no wait unless they arm it; the binary always waits. With a row
 empty over the title and one under the buttons it had 65 px over and 54 under, and its buttons
 17 px under its words. A card in the window's corner, the
 logout notice or the offer to install a language's server, and the cards over the side pane

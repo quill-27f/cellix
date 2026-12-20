@@ -1390,6 +1390,32 @@ impl App {
         if let Some((_, number)) = self.dialog_drawn(view) {
             self.dialog_shown(view, number);
         }
+        self.dialog_stood();
+    }
+
+    /// Stops this app's clock where the wall's is now, for a test to move on (`Clock::advance`).
+    pub(crate) fn clock_for_test(&self) -> crate::clock::Clock {
+        self.clock.clone()
+    }
+
+    /// Its dialogs wait `DIALOG_ARM` before an answer that loses work, as the binary's do.
+    pub(crate) fn arm_dialogs(&mut self) {
+        self.dialog_arm = DIALOG_ARM;
+    }
+
+    pub(crate) fn stop_clock(&mut self) -> crate::clock::Clock {
+        self.clock = crate::clock::Clock::stopped();
+        self.clock.clone()
+    }
+
+    /// The dialog this window shows has stood there `DIALOG_ARM`, as it has for a person who
+    /// reads it before answering.
+    pub(crate) fn dialog_stood(&self) {
+        if let Some(drawn) = self.view.dialog_drawn.borrow_mut().as_mut()
+            && let Some(since) = &mut drawn.shown_since
+        {
+            *since = since.checked_sub(DIALOG_ARM).unwrap_or(*since);
+        }
     }
 
     /// Draws this window and presses the dialog's button `label` where it's drawn, as a
@@ -1405,6 +1431,7 @@ impl App {
                 Some((row[..at].chars().count() as u16, y))
             })
             .unwrap_or_else(|| panic!("{cells} not drawn:\n{}", grid.text()));
+        self.dialog_stood();
         self.handle(Event::Mouse(MouseEvent {
             kind: MouseKind::Left,
             x: x + 1,
@@ -1427,7 +1454,51 @@ pub(crate) struct DialogDrawn {
     question: u64,
     drawn: Vec<(u64, DialogLayout)>,
     shown: Option<DialogLayout>,
+    /// Since when the window has shown its buttons where they stand now: an answer that loses
+    /// work is taken only once they've stood there `DIALOG_ARM` (claude-2's rule for Codex's
+    /// recheck of ad643bff).
+    shown_since: Option<std::time::Instant>,
+    /// The button whose answer came too soon: drawn dim until the dialog takes it.
+    refused: Option<usize>,
+    /// This draw drew the dialog: a frame without it carries none of its layouts (Codex's
+    /// recheck of ad643bff, 3).
+    drawn_now: bool,
 }
+
+impl DialogDrawn {
+    /// The window shows `layout`: its time starts again only where the buttons moved, not
+    /// where the pick did, which Enter's own rule looks after.
+    fn show(&mut self, layout: DialogLayout, now: std::time::Instant) {
+        if self
+            .shown
+            .as_ref()
+            .is_none_or(|(placed, _)| *placed != layout.0)
+        {
+            self.shown_since = Some(now);
+        }
+        self.shown = Some(layout);
+    }
+
+    /// Nothing of it stands on the window now.
+    fn forget(&mut self) {
+        self.drawn.clear();
+        self.shown = None;
+        self.shown_since = None;
+    }
+
+    /// Its buttons have stood where they are `arm`, long enough for an answer that loses work.
+    fn armed(&self, now: std::time::Instant, arm: std::time::Duration) -> bool {
+        self.shown_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= arm)
+    }
+}
+
+/// How long a dialog's buttons stand on the window, unmoved, before an answer that loses
+/// work is taken from them: a key or press queued while the dialog was on its way, or in the
+/// read that resized the window, comes before it, whatever the path (Codex's recheck of
+/// ad643bff, 1, 2, 4 and 6). Escape and Cancel answer at once. Browsers wait the same way
+/// before an install or a download is allowed.
+pub(crate) const DIALOG_ARM: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// A dialog's buttons shown, as (index, cells, x, y), with the one picked.
 type DialogLayout = (Vec<(usize, String, u16, u16)>, Option<usize>);
@@ -2347,6 +2418,11 @@ pub struct App {
     /// The time an auto-save's pause and a LaTeX piece's limit are measured by: the wall's,
     /// or in a test one it stops and moves on itself.
     clock: crate::clock::Clock,
+    /// How long a dialog's buttons stand before an answer that loses work is taken:
+    /// `DIALOG_ARM`, and nothing in a unit test that doesn't ask for it (`arm_dialogs`), whose
+    /// dialogs a test answers as soon as it has looked. The binary, and every test of it,
+    /// waits the whole of it.
+    dialog_arm: std::time::Duration,
     /// A page on its way to the browser, and whether it got there.
     browser_result: Option<(String, std::sync::mpsc::Receiver<bool>)>,
     /// terminal-browser's terminal socket, which this window answers for its side pane.
@@ -2505,6 +2581,11 @@ impl App {
             snippets: None,
             snippet_limit: crate::snippets::LIMIT,
             clock: crate::clock::Clock::default(),
+            dialog_arm: if cfg!(test) {
+                std::time::Duration::ZERO
+            } else {
+                DIALOG_ARM
+            },
             system_browser: crate::agents::opener(),
             browser_result: None,
             #[cfg(unix)]
@@ -10112,12 +10193,38 @@ impl App {
             _ => None,
         };
         let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
+        let picked = picked.filter(|i| self.armed_for(&confirm, *i));
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
         {
             self.say(why);
         }
+    }
+
+    /// The dialog takes button `index` now: at once for an answer that keeps work, and for
+    /// one that loses it once its buttons have stood `DIALOG_ARM`; else the button dims.
+    fn armed_for(&self, confirm: &Confirm, index: usize) -> bool {
+        if !confirm.buttons[index].1.loses_work() {
+            return true;
+        }
+        let mut drawn = self.view.dialog_drawn.borrow_mut();
+        let Some(drawn) = drawn.as_mut() else {
+            return false;
+        };
+        if drawn.armed(self.clock.now(), self.dialog_arm) {
+            drawn.refused = None;
+            return true;
+        }
+        drawn.refused = Some(index);
+        false
+    }
+
+    /// A dialog's button dims after a press too soon: whether it does now, so the window is
+    /// drawn again as the dialog takes it.
+    pub(crate) fn dialog_dimmed(&self) -> bool {
+        (self.view.dialog_drawn.borrow().as_ref())
+            .is_some_and(|d| d.refused.is_some() && !d.armed(self.clock.now(), self.dialog_arm))
     }
 
     // Keep both persistent permissions together, including at the narrowest
@@ -10320,8 +10427,12 @@ impl App {
     /// yet, if it drew one: the server keeps it with the frame that carried it.
     pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64)> {
         self.with_view(view, |app| {
-            let drawn = app.view.dialog_drawn.borrow();
-            let drawn = drawn.as_ref()?;
+            let mut drawn = app.view.dialog_drawn.borrow_mut();
+            let drawn = drawn.as_mut()?;
+            // A draw without the dialog, under a layer, carries none of it.
+            if !std::mem::take(&mut drawn.drawn_now) {
+                return None;
+            }
             drawn
                 .drawn
                 .last()
@@ -10333,8 +10444,7 @@ impl App {
     /// presses wait for the dialog drawn and shown again.
     pub(crate) fn forget_dialog_layouts(&mut self) {
         if let Some(drawn) = self.view.dialog_drawn.get_mut() {
-            drawn.drawn.clear();
-            drawn.shown = None;
+            drawn.forget();
         }
     }
 
@@ -10346,7 +10456,8 @@ impl App {
             if let Some(drawn) = drawn.as_mut()
                 && let Some(at) = drawn.drawn.iter().position(|(n, _)| *n == number)
             {
-                drawn.shown = Some(drawn.drawn[at].1.clone());
+                let layout = drawn.drawn[at].1.clone();
+                drawn.show(layout, app.clock.now());
                 drawn.drawn.drain(..=at);
             }
         });
@@ -10413,6 +10524,7 @@ impl App {
                 });
             }
             let drawn = drawn.as_mut().expect("just put");
+            drawn.drawn_now = true;
             let layout = (placed.clone(), pick);
             if self.shown_on_ack {
                 // Shown once the frame drawn with it is acknowledged; a few stay waiting,
@@ -10423,9 +10535,13 @@ impl App {
                     drawn.drawn.remove(0);
                 }
             } else {
-                drawn.shown = Some(layout);
+                drawn.show(layout, self.clock.now());
             }
         }
+        let (armed, refused) = (self.view.dialog_drawn.borrow().as_ref())
+            .map_or((true, None), |d| {
+                (d.armed(self.clock.now(), self.dialog_arm), d.refused)
+            });
         for (i, cells, x, y) in &placed {
             let (i, y) = (*i, *y);
             let on = Some(i) == pick;
@@ -10449,6 +10565,12 @@ impl App {
                 (true, _) => theme.button_text,
                 (false, true) => theme.error,
                 (false, false) => theme.text.fg,
+            };
+            // Pressed too soon, it dims until the dialog takes it.
+            let (fill, fg) = if !armed && refused == Some(i) {
+                (quiet, theme.popup_dim)
+            } else {
+                (fill, fg)
             };
             let style = Style {
                 fg,
@@ -22606,7 +22728,8 @@ impl App {
         let on = (spots.iter())
             .find(|(_, c, x, y)| on_large_button((*x, *y), width(c), at))
             .map(|(i, ..)| *i)
-            .filter(|_| self.may_answer_here());
+            .filter(|_| self.may_answer_here())
+            .filter(|i| self.armed_for(&confirm, *i));
         self.asking = Some(confirm);
         if let Some(index) = on
             && let Err(why) = self.answer(index)
@@ -30543,6 +30666,7 @@ impl App {
         self.comment_pictures.len().hash(&mut mark);
         self.view.rest.map(|rest| rest.2).hash(&mut mark);
         self.view.hover_info.is_some().hash(&mut mark);
+        self.dialog_dimmed().hash(&mut mark);
         std::mem::discriminant(&self.view.overlay).hash(&mut mark);
         self.dock.pan_hint.is_some().hash(&mut mark);
         (self.dock.problems, self.dock.log.len()).hash(&mut mark);
@@ -34487,6 +34611,65 @@ mod tests {
                 "Escape still answers"
             );
         }
+    }
+
+    /// An answer that loses work is taken only once its dialog's buttons have stood on the
+    /// window 300 ms: n sooner does nothing but dim Don't Save; Escape answers at once; and the
+    /// time starts again where the buttons moved (claude-2's rule for Codex's recheck of
+    /// ad643bff, 1, 2, 4 and 6).
+    #[test]
+    fn an_answer_that_loses_work_waits_until_its_dialog_has_stood() {
+        let (dir, mut app) = project();
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        screen(&app);
+        typed(&mut app, "n");
+        assert!(app.overlay_is_open(), "n answered a dialog shown no time");
+        let grid = screen(&app);
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find("Don't Save")?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .expect("Don't Save drawn");
+        assert_eq!(
+            grid.cell(x, y).style.fg,
+            app.view.theme.popup_dim,
+            "Don't Save dims"
+        );
+        clock.advance(DIALOG_ARM - std::time::Duration::from_millis(1));
+        typed(&mut app, "n");
+        assert!(app.overlay_is_open(), "n answered 1 ms early");
+        // Escape needs no time.
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Esc,
+            mods: Mods::default(),
+        }));
+        assert!(!app.overlay_is_open(), "Escape answers at once");
+        // Asked again, at a new size: the buttons moved, so the time starts again.
+        app.run(Command::CloseTab);
+        screen(&app);
+        clock.advance(DIALOG_ARM);
+        app.handle(Event::Resize(app.view.size.0 - 10, app.view.size.1));
+        screen(&app);
+        typed(&mut app, "n");
+        assert!(
+            app.overlay_is_open(),
+            "n answered buttons that had just moved"
+        );
+        clock.advance(DIALOG_ARM);
+        let grid = screen(&app);
+        assert!(grid.text().contains("Don't Save"));
+        typed(&mut app, "n");
+        assert!(!app.overlay_is_open(), "n answers once they've stood");
+        assert!(
+            !std::fs::read_to_string(dir.path().join("alpha.txt"))
+                .unwrap()
+                .starts_with('x')
+        );
     }
 
     /// A letter answers only by itself: Ctrl+N, Alt+N or Ctrl+Y on a drawn Save question
