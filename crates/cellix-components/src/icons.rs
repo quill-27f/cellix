@@ -1,6 +1,6 @@
 //! Which icon stands for what, so every client picks the same one.
 
-use cellix_render::{Icon, Rgb};
+use cellix_render::{Bounds, Grid, Icon, Paint, Rect, Rgb, Style};
 
 /// A file's icon: a mark of its own for the kinds met most, and a page for the rest.
 pub fn file_icon(name: &str) -> Icon {
@@ -195,4 +195,23 @@ pub fn program_icon(name: &str, shell: bool, browser: bool) -> Icon {
         "ACP agent" => Icon::Link,
         _ => Icon::Program,
     }
+}
+
+/// One icon in the middle of `cell`, `side` rows tall, with its letter on the cell tier.
+pub fn draw_icon(grid: &mut Grid, (icon, side): (Icon, f32), cell: Rect, color: Rgb, style: Style) {
+    let middle = cell.x as f32 + cell.w as f32 / 2.0;
+    // A square in pixels: a cell is about twice as tall as it's wide.
+    let across = side * 2.0;
+    let top = cell.y as f32 + (cell.h as f32 - side) / 2.0;
+    grid.paint.push(Paint::Icon {
+        bounds: Bounds::cells(middle - across / 2.0, top, across, side),
+        icon,
+        color,
+    });
+    let shown = Style {
+        fg: color,
+        painted: true,
+        ..style
+    };
+    grid.put_str(cell.x + 1, cell.y, fallback(icon), shown, cell.right());
 }

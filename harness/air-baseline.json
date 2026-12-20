@@ -4207,5 +4207,31 @@
   "108-terminal-find-first-short": {
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
+  },
+  "108-terminal-state-find": {
+    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'if self.items.len() == self.limit {' left of a line": 4,
+    "'if self.items.len() == self.limit {' right of a line": 2,
+    "'items: VecDeque<T>,' left of a line": 2,
+    "'items: VecDeque<T>,' right of a line": 0,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'self.items.push_back(item);' left of a line": 4,
+    "'self.items.push_back(item);' right of a line": 2,
+    "'use std::collections::VecDe' left of a line": 4
+  },
+  "108-terminal-state-find-light": {
+    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'if self.items.len() == self.limit {' left of a line": 4,
+    "'if self.items.len() == self.limit {' right of a line": 2,
+    "'items: VecDeque<T>,' left of a line": 2,
+    "'items: VecDeque<T>,' right of a line": 0,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 3,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'self.items.push_back(item);' left of a line": 3,
+    "'self.items.push_back(item);' right of a line": 2,
+    "'use std::collections::VecDe' left of a line": 6
   }
 }

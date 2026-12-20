@@ -15644,5 +15644,19 @@
     "title": "A state start names the server's minor from 1.33, and one from before reads as 0",
     "test": "a_start_from_before_1_33_reads_as_minor_0",
     "passes": true
+  },
+  {
+    "id": "state-window-find",
+    "milestone": 17,
+    "title": "Ctrl+F in a state window opens the frame route's Find bar over the file, sends the words to the server as a search (wire 1.33), marks the matches it sends and selects the one after the caret, goes round them with Enter and Shift+Enter, flips its switches with Alt, waits out matches of the search before, follows the file in front, and says a server before 1.33 can't",
+    "test": "find_asks_the_server_and_marks_and_goes_round_its_matches",
+    "passes": true
+  },
+  {
+    "id": "state-server-find",
+    "milestone": 17,
+    "title": "The server finds a state window's words through the whole file, past the lines it holds, finds them again after each edit, stops on Esc, and refuses a window before 1.33",
+    "test": "find_in_a_file_is_answered_by_the_server_through_the_whole_file",
+    "passes": true
   }
 ]

@@ -7,6 +7,7 @@ pub mod console;
 pub mod dialog;
 pub mod emoji;
 pub mod field;
+pub mod find;
 pub mod give;
 pub mod icons;
 pub mod keys;

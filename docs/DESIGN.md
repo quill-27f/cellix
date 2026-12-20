@@ -5885,6 +5885,21 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   window the server's minor, 0 from an older one. A window under a server before 1.33 asks
   for the file to open from the workspace's folder (`Action::Open`), without the line, and
   says it can't open links.
+- **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
+  of the pane with the keyboard, holding the selection's words where they're on one line. Its
+  state and drawing are `cellix_components::find`, which the frame route draws through too, so
+  the two bars are one. A state window holds only the lines it shows, so the server finds:
+  the words and switches go as `Action::Search` on the document, and the server answers that
+  window alone with `Change::Matches { revision, matches, invalid }`, each match from a line
+  and column in chars to another, and again after each edit, as the frame route finds again
+  (`Watched.search`). Matches it sent before it took the search are of the one before, so
+  the window waits for a batch that took it. The first at or after the caret is selected and
+  counted, "2 of 3", the others marked in the found colour, the one it's on in the current
+  match's. Enter and Shift+Enter, Down and Up, and the bar's arrows go round them, a match out
+  of view brought to the middle; Alt+C, Alt+W and Alt+R flip the switches. A press in the
+  text gives the file the keyboard with the bar staying, and Esc closes it and stops the
+  server looking. The bar looks through whichever file is in front. It finds and doesn't
+  replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

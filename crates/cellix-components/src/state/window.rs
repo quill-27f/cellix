@@ -8,6 +8,7 @@
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
 mod chrome;
+mod finding;
 mod palette;
 mod pane;
 mod prediction;
@@ -23,6 +24,7 @@ use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, To
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
 pub use chrome::Chrome;
+pub use finding::Finding;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
@@ -77,6 +79,8 @@ pub enum Hit {
     Program(ObjectId),
     /// The line between the editor and the side pane, dragged to size it.
     SideLine,
+    /// The Find bar over the file (1.33).
+    Find,
 }
 
 /// What the window hands its client.
@@ -149,6 +153,8 @@ pub struct Window {
     pub side: Side,
     /// The command palette, over the window while it's open.
     pub palette: Palette,
+    /// Find in the file in front, while its bar shows (1.33).
+    pub finding: Option<Finding>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -231,6 +237,7 @@ impl Window {
             asking: Asking::default(),
             side: Side::default(),
             palette: Palette::default(),
+            finding: None,
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -480,6 +487,7 @@ impl Window {
             self.going = Some(opened);
         }
         self.go(replica);
+        self.found(replica, applied);
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -593,6 +601,8 @@ impl Window {
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
         out.extend(self.watch_programs(replica));
+        // After the watches, so the server has the file when its search comes.
+        out.extend(self.follow_find(replica));
         out
     }
 
@@ -751,7 +761,13 @@ impl Window {
             };
             if let Some(doc) = self.shown(replica, id) {
                 let focused = i == self.focus && !self.side.focused;
-                self.panes[i].draw(look, &doc, *area, focused, grid);
+                let keys = !self.finding.as_ref().is_some_and(|f| f.focused);
+                let finding = self
+                    .finding
+                    .as_ref()
+                    .filter(|f| f.id == id && i == self.focus);
+                let marks = finding.map(|f| (f.matches.as_slice(), f.current));
+                self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
             }
             self.hits.push((
                 *area,
@@ -799,6 +815,11 @@ impl Window {
         let said = said.join("  ");
         self.chrome
             .draw_status(look, &said, &caret, layout.status, grid);
+        // Over the file, as the frame route's, and pressed before what's under it.
+        if let Some(area) = self.find_area() {
+            self.draw_find(look, grid);
+            self.hits.insert(0, (area, Hit::Find));
+        }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -834,6 +855,17 @@ impl Window {
         }
         match self.hit(x, y) {
             Some(Hit::SideLine) => Pointer::EwResize,
+            // The bar's words take a bar, as a box's do; its buttons and switches the arrow,
+            // as the frame route's.
+            Some(Hit::Find) => {
+                let area = self.find_area().unwrap_or_default();
+                let (field, switches, ..) = crate::find::layout(area, false);
+                if field.contains(x, y) && x < switches {
+                    Pointer::Text
+                } else {
+                    Pointer::Default
+                }
+            }
             Some(Hit::Text { .. }) => Pointer::Text,
             Some(_) => Pointer::Pointer,
             None if over(layout.tabs)
@@ -898,6 +930,12 @@ impl Window {
         // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input) {
             self.lay_out();
+            self.clamp(replica);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // The Find bar's, over the file (1.33).
+        if let Some(mut out) = self.find_input(replica, input, measure) {
             self.clamp(replica);
             out.extend(self.watch(replica));
             return out;
@@ -1152,6 +1190,7 @@ impl Window {
                     self.palette.open();
                     Vec::new()
                 }
+                Key::Char('f' | 'F') => self.open_find(replica),
                 Key::Char('s') => self.act(replica, Action::Save),
                 Key::Char('w') => self.act(replica, Action::Close),
                 Key::Char('c') => self.copy(replica).into_iter().collect(),
@@ -1282,8 +1321,9 @@ impl Window {
                     self.panes[pane].place((line, column), mods.shift);
                     Vec::new()
                 }
-                // The side pane's own, which `side_input` took first.
-                Some(Hit::Program(_) | Hit::SideLine) | None => Vec::new(),
+                // The side pane's own, which `side_input` took first, and the bar's, which
+                // `find_input` did.
+                Some(Hit::Program(_) | Hit::SideLine | Hit::Find) | None => Vec::new(),
             },
             MouseKind::Drag => {
                 if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)

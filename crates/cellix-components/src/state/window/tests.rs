@@ -2728,3 +2728,196 @@ fn a_ctrl_press_on_a_path_in_a_programs_output_opens_it_at_its_line() {
     mouse(&mut f, MouseKind::Left, at(12, 1), true);
     assert_eq!(last(&f), (SHELL, Action::Open("src/b.txt".into())));
 }
+
+/// Find in a file (1.33): Ctrl+F opens the bar over the pane with the keyboard, the words
+/// typed go to the server as a search, and the matches it sends are marked, the one after
+/// the caret selected and counted; Enter and Shift+Enter go round them. Matches the server
+/// sent before it took the search are of the last one and wait. A press in the text gives
+/// the keyboard back to the file, Esc closes the bar and stops the search, a selection opens
+/// it with its words, the file in front is the one looked through, and a server before 1.33
+/// says it can't.
+#[test]
+fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
+    use cellix_wire::Pointer;
+    use cellix_wire::state::Match;
+    let mut f = fixture("one fn\ntwo\nfn three fn\nfour");
+    let out = f.window.resize(&mut f.replica, (80, 10));
+    f.take(out);
+    let searches = |f: &Fixture| -> Vec<(ObjectId, String, bool)> {
+        (f.acts().into_iter())
+            .filter_map(|act| match &act.action {
+                Action::Search { query, case, .. } => Some((act.target, query.clone(), *case)),
+                _ => None,
+            })
+            .collect()
+    };
+    let m = |from: (u32, u32), to: (u32, u32)| Match { from, to };
+    let found = vec![m((0, 4), (0, 6)), m((2, 0), (2, 2)), m((2, 9), (2, 11))];
+    let matches = |f: &mut Fixture, through: u64, matches: Vec<Match>| {
+        let revision = f.revision;
+        f.batch(
+            through,
+            vec![Change::Matches {
+                id: A,
+                revision,
+                matches,
+                invalid: None,
+            }],
+        );
+    };
+    let bg = |f: &Fixture, line: u16, column: u16| f.grid.cell(5 + column, 1 + line).style.bg;
+
+    // A server before 1.33 has no Find.
+    f.key(Key::Char('f'), true);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("This server can't find in files")
+    );
+    assert!(f.window.finding.is_none() && searches(&f).is_empty());
+    f.replica.minor = 33;
+
+    f.key(Key::Down, false);
+    f.key(Key::Char('f'), true);
+    assert!(f.window.finding.as_ref().is_some_and(|f| f.focused));
+    assert!(searches(&f).is_empty(), "nothing to look for yet");
+    f.input(Input::Text("fn".into()));
+    assert_eq!(searches(&f), vec![(A, "fn".to_string(), false)]);
+    // The bar has the keyboard, so the caret is in its field, and the caret's line in the
+    // file stays marked, as on the frame route.
+    assert_eq!(bg(&f, 1, 0), f.window.theme.line);
+    assert_ne!(f.grid.cursor, Some((5, 2)), "not at the file's caret");
+    let asked = f.acts().last().unwrap().serial;
+    let bar = f.window.find_area().unwrap();
+    assert_eq!(bar.y, 2, "over the pane's top right");
+    let row = f.row(bar.y);
+    assert!(row.contains("fn") && row.contains("No results"), "{row}");
+
+    // Matches of the search before wait; those of this one come and are marked.
+    matches(&mut f, asked - 1, vec![m((3, 0), (3, 1))]);
+    assert!(f.row(bar.y).contains("No results"));
+    matches(&mut f, asked, found.clone());
+    assert!(f.row(bar.y).contains("2 of 3"), "{}", f.row(bar.y));
+    assert_eq!(f.window.panes[0].selection(), Some(((2, 0), (2, 2))));
+    let theme = f.window.theme;
+    assert_eq!(bg(&f, 2, 0), theme.current_match());
+    assert_eq!(bg(&f, 2, 9), theme.found);
+    assert_eq!(bg(&f, 0, 4), theme.found);
+    assert_ne!(bg(&f, 0, 2), theme.found);
+    // Where there are pixels it's ringed in the focus colour, as the frame route rings it.
+    let rings = |f: &mut Fixture| -> Vec<cellix_render::Bounds> {
+        f.window.draw(&f.replica, &mut f.grid, &Pictures);
+        (f.grid.paint.iter())
+            .filter_map(|p| match p {
+                cellix_render::Paint::Panel {
+                    bounds,
+                    fill: None,
+                    border: Some(ring),
+                    ..
+                } if *ring == theme.focus => Some(*bounds),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        rings(&mut f),
+        [cellix_render::Bounds::cells(5.0, 3.0, 2.0, 1.0)]
+    );
+    f.draw();
+    assert!(f.grid.paint.iter().all(|p| !matches!(p,
+        cellix_render::Paint::Panel { border: Some(ring), fill: None, .. } if *ring == theme.focus)));
+
+    // Enter goes on, Shift+Enter back, and round past the ends.
+    f.key(Key::Enter, false);
+    assert_eq!(f.window.panes[0].selection(), Some(((2, 9), (2, 11))));
+    assert_eq!(bg(&f, 2, 9), theme.current_match());
+    assert_eq!(bg(&f, 2, 0), theme.found);
+    f.key(Key::Enter, false);
+    assert!(f.row(bar.y).contains("1 of 3"));
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert!(f.row(bar.y).contains("3 of 3"));
+
+    // Alt+C asks again with case; found again after an edit, it stays where it was.
+    f.input(Input::Key {
+        key: Key::Char('c'),
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(searches(&f).last(), Some(&(A, "fn".to_string(), true)));
+    let asked = f.acts().last().unwrap().serial;
+    matches(&mut f, asked, found.clone());
+    let on = f.window.finding.as_ref().unwrap().current;
+    matches(&mut f, asked, found[1..].to_vec());
+    assert_eq!(f.window.finding.as_ref().unwrap().current, on.min(1));
+
+    // The pointer: a bar over its words, the arrow over its buttons.
+    let (field, ..) = crate::find::layout(bar, false);
+    f.input(Input::Mouse {
+        kind: MouseKind::Move,
+        steps: 1,
+        x: f32::from(field.x) + 1.5,
+        y: f32::from(bar.y) + 0.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text);
+    f.input(Input::Mouse {
+        kind: MouseKind::Move,
+        steps: 1,
+        x: f32::from(bar.right()) - 1.5,
+        y: f32::from(bar.y) + 0.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Default);
+
+    // A press in the text gives the file the keyboard, the bar staying.
+    let sent = f.acts().len();
+    f.press(5, 4);
+    f.input(Input::Text("x".into()));
+    assert!(f.window.finding.as_ref().is_some_and(|f| !f.focused));
+    assert!(
+        matches!(&f.acts()[sent..], [act] if matches!(act.action, Action::Edit { .. })),
+        "typed into the file"
+    );
+
+    // Esc closes it, and the server stops looking; the marks go with it.
+    f.key(Key::Esc, false);
+    assert!(f.window.finding.is_none());
+    assert_eq!(searches(&f).last(), Some(&(A, String::new(), false)));
+    assert_ne!(bg(&f, 2, 9), theme.found);
+
+    // Opened again on a selection it looks for those words, through the file in front,
+    // which follows the tabs.
+    f.key(Key::Home, false);
+    f.input(Input::Key {
+        key: Key::Right,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    f.key(Key::Char('f'), true);
+    let words = f
+        .window
+        .finding
+        .as_ref()
+        .unwrap()
+        .find
+        .query
+        .text()
+        .to_string();
+    assert_eq!(words, "x", "of the line typed into, now xfour");
+    assert_eq!(searches(&f).last(), Some(&(A, "x".to_string(), false)));
+    f.key(Key::PageDown, true);
+    assert_eq!(f.window.active(), Some(B));
+    assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
+}
