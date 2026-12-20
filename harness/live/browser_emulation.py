@@ -7,8 +7,8 @@ report of what it was told. Run by browser_flow.py (harness/x browser).
 
 import json
 import re
+import time
 import struct
-import subprocess
 import zlib
 from pathlib import Path
 
@@ -53,15 +53,28 @@ def report(text):
     return dict(pair.split("=") for pair in found.group(0).split())
 
 
-def prove(call, project, binary, base):
+def prove(call, project, base, scheme_holds=True):
+    """`call(*words, refuse=False, timeout=...)` runs `cellix browser ...` and returns its output.
+
+    `scheme_holds` is whether the page keeps the colour scheme between actions. The terminal
+    browser's Electron does not: its end of a DevTools session leaves the page light, so there
+    the scheme is proved by what an action's own picture shows, not by reading the page after."""
     page = base + "/Galas/emulate"
     opened = call("open", page)
     tab = re.fullmatch(r"Tab (\d+)", opened).group(1)
 
-    def read():
-        return report(call("--tab", tab, "read"))
+    def read(**want):
+        """What the page says, once it says `want` (a page tells of a change a moment after it
+        happens, so a read at once can be of the page as it was)."""
+        end = time.monotonic() + 4
+        while True:
+            said = report(call("--tab", tab, "read"))
+            if all(said[k] == v for k, v in want.items()) or time.monotonic() > end:
+                return said
+            time.sleep(0.15)
 
     before = read()
+    same = lambda a, b: a == b if scheme_holds else {**a, "dark": 0} == {**b, "dark": 0}
     # The page starts in whatever scheme the host is in: Desktop's own, which may be dark.
     assert before["touch"] == "false" and before["width"] != "390", before
 
@@ -69,11 +82,16 @@ def prove(call, project, binary, base):
     # override has to be the tab's own state for any of this to hold.
     call("--tab", tab, "emulate", "size", "390", "844")
     call("--tab", tab, "emulate", "scheme", "light")
-    assert read()["dark"] == "false", "light is asked for even when the host is dark"
+    if scheme_holds:
+        assert read(dark="false")["dark"] == "false", "light is asked for even when the host is dark"
+    call("--tab", tab, "capture", "full", str(project / "narrow-light.png"))
+    assert max(pixel((project / "narrow-light.png").read_bytes(), 2, 2)) > 150, "a light page"
     call("--tab", tab, "emulate", "scheme", "dark")
+    if scheme_holds:
+        assert read(dark="true")["dark"] == "true", "dark is asked for again after light"
     call("--tab", tab, "scroll", "10")
-    now = read()
-    assert now["width"] == "390" and now["dark"] == "true", now
+    now = read(overflow="true", **({"dark": "true"} if scheme_holds else {}))
+    assert now["width"] == "390" and (now["dark"] == "true" or not scheme_holds), now
     assert now["overflow"] == "true", "the 600 px bar overflows a 390 px page"
 
     # The whole page is as wide as its content: a picture wider than the size is the overflow.
@@ -89,8 +107,9 @@ def prove(call, project, binary, base):
     said = call("--tab", tab, "emulate", "size", "390", "844", "--dpr", "3", "--mobile", "--touch")
     assert "load the page again" in said, said
     call("--tab", tab, "navigate", page)
-    phone = read()
-    assert phone["dpr"] == "3" and phone["touch"] == "true" and phone["dark"] == "true", phone
+    phone = read(touch="true", dpr="3")
+    assert phone["dpr"] == "3" and phone["touch"] == "true", phone
+    assert phone["dark"] == "true" or not scheme_holds, phone
     line = call("--tab", tab, "capture", "full", str(project / "phone-dark.png"))
     assert re.search(r"\b6\d\d × \d+ CSS px", line), line
 
@@ -98,28 +117,22 @@ def prove(call, project, binary, base):
     assert "load the page again" in said, said
     call("--tab", tab, "navigate", page)
     after = read()
-    assert after == before, (before, after)
+    assert same(after, before), (before, after)
     light = project / "after-reset.png"
     call("--tab", tab, "capture", "full", str(light))
-    host_dark = before["dark"] == "true"
-    assert (max(pixel(light.read_bytes(), 2, 2)) < 60) == host_dark, "back to the host's own scheme"
+    if scheme_holds:
+        host_dark = before["dark"] == "true"
+        assert (max(pixel(light.read_bytes(), 2, 2)) < 60) == host_dark, "back to the host's own scheme"
 
     # A refused setting is an error, and leaves the page as it was.
     assert call("--tab", tab, "emulate", "size", "0", "800", refuse=True)
-    assert read() == before
+    assert same(read(), before)
 
     # The sweep: four cells, a manifest, a tab it opened and closed again.
     ids = lambda: sorted(t["id"] for t in json.loads(call("tabs")))
     tabs_before = ids()
     out = project / "sweep"
-    run = subprocess.run(
-        [binary, "browser", "sweep", page, "--out", out, "--sizes", "390x844,1000x700"],
-        cwd=project,
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
-    assert run.returncode == 0, (run.stdout, run.stderr)
+    call("sweep", page, "--out", str(out), "--sizes", "390x844,1000x700", timeout=90)
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["ok"] and len(manifest["cells"]) == 4, manifest
     for cell in manifest["cells"]:
@@ -132,5 +145,5 @@ def prove(call, project, binary, base):
         dark = max(pixel(png, 2, 2)) < 60
         assert dark == (cell["scheme"] == "dark"), cell
     assert ids() == tabs_before, "the sweep's tab is closed"
-    assert read() == before, "the sweep left this tab alone"
+    assert same(read(), before), "the sweep left this tab alone"
     call("--tab", tab, "close")

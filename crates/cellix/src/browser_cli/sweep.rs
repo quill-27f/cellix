@@ -257,18 +257,33 @@ fn picture_width(line: &str) -> Option<u32> {
     rest.split(" × ").next()?.trim().parse().ok()
 }
 
+/// Counts a Ctrl+C or termination request. The first stops the sweep between steps so it can
+/// tidy up; a second means it is stuck in a wait, and ends the command now.
+fn interrupt_again(count: &std::sync::atomic::AtomicU8) -> bool {
+    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1
+}
+
 /// Set by Ctrl+C or a termination request; the sweep stops between steps and tidies up.
 fn interrupt_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     #[cfg(unix)]
-    for signal in [libc::SIGINT, libc::SIGTERM] {
-        let flag = flag.clone();
-        // SAFETY: the handler only stores to an atomic.
-        let _ = unsafe {
-            signal_hook_registry::register(signal, move || {
-                flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            })
-        };
+    {
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            let (flag, count) = (flag.clone(), count.clone());
+            // SAFETY: the handler stores to atomics, and writes and `_exit`s, which are
+            // async-signal-safe.
+            let _ = unsafe {
+                signal_hook_registry::register(signal, move || {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if interrupt_again(&count) {
+                        let said = b"Sweep stopped; its tab may still be emulating or open\n";
+                        libc::write(2, said.as_ptr().cast(), said.len());
+                        libc::_exit(130);
+                    }
+                })
+            };
+        }
     }
     flag
 }
@@ -564,5 +579,13 @@ mod tests {
             3,
             "no partial files left"
         );
+    }
+
+    #[test]
+    fn a_second_ctrl_c_ends_a_sweep_that_is_stuck_in_a_wait() {
+        let count = std::sync::atomic::AtomicU8::new(0);
+        assert!(!interrupt_again(&count), "the first lets the sweep tidy up");
+        assert!(interrupt_again(&count), "the second ends the command");
+        assert!(interrupt_again(&count));
     }
 }

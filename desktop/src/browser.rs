@@ -707,10 +707,15 @@ impl Browser {
             page.min.y = bar.bottom();
         }
         let emulating = web.emulation();
-        if !emulating.is_empty() {
+        let clearing = web.clearing();
+        if clearing {
+            web.retry_clear();
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+        if !emulating.is_empty() || clearing {
             let mut bar = row(pane, page.top());
             bar.set_height(28.);
-            if controls::emulation_bar(&ui, bar, &emulating, web.emulating_phone()) {
+            if controls::emulation_bar(&ui, bar, &emulating, web.emulating_phone(), clearing) {
                 let acting = web.acting();
                 web.clear_emulation();
                 self.cleared(acting);

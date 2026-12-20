@@ -21,4 +21,6 @@ const say = () => {
 addEventListener('resize', say);
 dark.addEventListener('change', say);
 say();
+// A page not being painted may hold its change events back; the text is read on demand.
+setInterval(say, 100);
 </script>

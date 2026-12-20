@@ -736,3 +736,42 @@ fn a_change_of_phone_or_touch_says_the_page_needs_loading_again() {
     let said = computer(tab, set(Emulation::Reset)).unwrap();
     assert!(!said.contains("load the page again"), "{said}");
 }
+
+#[test]
+fn a_clear_that_could_not_start_reads_as_clearing_and_is_retried_until_done() {
+    let (mut tab, kept) = emulating_tab();
+    assert!(!kept.clearing());
+    assert!(kept.clear());
+    assert!(
+        kept.clearing(),
+        "the strip says so, never an emulated page with no strip"
+    );
+    // The page had no channel to reset on: the claim is given back and tried again.
+    assert!(kept.begin_settle());
+    assert!(!kept.begin_settle(), "one worker at a time");
+    kept.end_settle();
+    assert!(kept.clearing(), "still pending");
+    assert!(kept.begin_settle());
+    let held = kept.running();
+    kept.settle(&held, &mut tab, "tab").unwrap();
+    kept.end_settle();
+    assert!(!kept.clearing());
+    assert!(tab.live.is_empty());
+}
+
+#[test]
+fn a_browser_that_does_not_keep_the_scheme_between_actions_does_not_say_it_does() {
+    let e = Emulated {
+        viewport: Some((390, 844, 300, true, true)),
+        scheme: Some(true),
+        reduced_motion: true,
+        cpu: Some(4),
+        ..Default::default()
+    };
+    assert_eq!(e.summary(), "390×844 · dark · reduced motion · CPU ÷4");
+    assert_eq!(
+        e.summary_for(false),
+        "390×844 · dark in actions · reduced motion in actions · CPU ÷4",
+        "size and CPU hold between actions; the media settings do not"
+    );
+}

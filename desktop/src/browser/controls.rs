@@ -908,13 +908,20 @@ impl Browser {
 
 /// The strip shown while the tab is emulating something for a check, so the person never
 /// mistakes a narrowed or darkened page for the real one. True when Clear is pressed.
-pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str, phone: bool) -> bool {
+pub(super) fn emulation_bar(
+    ui: &Ui,
+    bar: Rect,
+    summary: &str,
+    phone: bool,
+    clearing: bool,
+) -> bool {
     ui.painter()
         .rect_filled(bar, 0., colour(ui, 0x25282c, 0xf2f4f8));
     let width = 64.;
     let button = strip(bar, bar.width() - width - 6., width);
-    let cleared = press(ui, button, "Clear emulation", false);
-    if ui.rect_contains_pointer(button) {
+    // While the reset is on its way there is nothing to press.
+    let cleared = !clearing && press(ui, button, "Clear emulation", false);
+    if !clearing && ui.rect_contains_pointer(button) {
         ui.painter().rect_filled(
             button.shrink2(vec2(0., 3.)),
             4.,
@@ -925,9 +932,9 @@ pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str, phone: bool) -> b
     ui.painter().text(
         pos2(bar.right() - 17., button.center().y),
         Align2::RIGHT_CENTER,
-        "Clear",
+        if clearing { "Clearing…" } else { "Clear" },
         FontId::proportional(13.),
-        accent(ui),
+        if clearing { dim(ui) } else { accent(ui) },
     );
     // A small phone outline where the bar above has its star, and the words start where its do.
     if phone {
@@ -936,7 +943,12 @@ pub(super) fn emulation_bar(ui: &Ui, bar: Rect, summary: &str, phone: bool) -> b
             .rect_stroke(outline, 1.5, Stroke::new(1.2, dim(ui)), StrokeKind::Inside);
     }
     let mut space = strip(bar, 30., bar.width() - width - 58.);
-    space.min.x += label(ui, space, "Emulating", dim(ui)) + 5.;
+    let words = if clearing {
+        "Clearing emulation"
+    } else {
+        "Emulating"
+    };
+    space.min.x += label(ui, space, words, dim(ui)) + 5.;
     label(ui, space, summary, text(ui));
     rule(ui, bar, line(ui));
     cleared
@@ -1115,7 +1127,7 @@ mod emulation_tests {
                     events,
                     ..Default::default()
                 },
-                |ui| cleared = emulation_bar(ui, bar, "390×844 · dark", true),
+                |ui| cleared = emulation_bar(ui, bar, "390×844 · dark", true, false),
             );
             out.textures_delta.clear();
             let words: String = out
@@ -1156,5 +1168,55 @@ mod emulation_tests {
         assert!(b.note.is_empty(), "nothing was running");
         b.cleared(true);
         assert_eq!(b.note, "Cleared; the agent's action was stopped");
+    }
+
+    #[test]
+    fn a_strip_that_is_clearing_says_so_and_offers_nothing_to_press() {
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        let bar = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));
+        let at = pos2(bar.right() - 38., 14.);
+        let mut pressed = false;
+        let mut words = String::new();
+        for events in [
+            vec![Event::PointerMoved(at)],
+            vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+            vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ] {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(bar),
+                    events,
+                    ..Default::default()
+                },
+                |ui| pressed |= emulation_bar(ui, bar, "", false, true),
+            );
+            out.textures_delta.clear();
+            words = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("|");
+        }
+        assert!(words.contains("Clearing"), "{words}");
+        assert!(
+            !words.contains("|Clear|") && !words.ends_with("|Clear"),
+            "{words}"
+        );
+        assert!(!pressed, "nothing to press while the reset is on its way");
     }
 }

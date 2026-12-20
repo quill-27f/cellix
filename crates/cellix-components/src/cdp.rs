@@ -45,6 +45,13 @@ impl Emulated {
 
     /// What the person sees on the tab while it is emulated.
     pub fn summary(&self) -> String {
+        self.summary_for(true)
+    }
+
+    /// The same, for a browser whose page-media settings (colour scheme, motion, colours, print)
+    /// do not outlast an action: the terminal browser's Electron ends a DevTools session with
+    /// the page back as it was, so those are said to hold in actions only.
+    pub fn summary_for(&self, media_holds: bool) -> String {
         let mut parts = vec![];
         if let Some((w, h, ..)) = self.viewport {
             parts.push(format!("{w}×{h}"));
@@ -57,7 +64,11 @@ impl Emulated {
             (self.print, "print"),
         ] {
             if on {
-                parts.push(name.into());
+                parts.push(if media_holds {
+                    name.into()
+                } else {
+                    format!("{name} in actions")
+                });
             }
         }
         if let Some(rate) = self.cpu {
@@ -103,6 +114,8 @@ impl Emulated {
 pub struct Kept {
     state: std::sync::Mutex<KeptState>,
     running: std::sync::Mutex<()>,
+    /// A worker is on its way to reset the live session.
+    settling: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -120,6 +133,25 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Kept {
     pub fn summary(&self) -> String {
         lock(&self.state).emulated.summary()
+    }
+
+    /// A Clear has emptied the tab's state but the live session is not reset yet: the strip
+    /// says so, and the host keeps trying until it is.
+    pub fn clearing(&self) -> bool {
+        lock(&self.state).pending.is_some()
+    }
+
+    /// Claim the reset; false if a worker already has it. Pair with `end_settle`.
+    pub fn begin_settle(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.settling
+            .compare_exchange(false, true, SeqCst, SeqCst)
+            .is_ok()
+    }
+
+    pub fn end_settle(&self) {
+        self.settling
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Whether the emulated size is a phone's, for the icon on the tab's strip.

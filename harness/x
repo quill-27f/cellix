@@ -15,6 +15,9 @@
 #   harness/x browser-store    public Store install/update/removal. --actions also tests popup focus
 #                              and dismissal and requires an unlocked Mac
 #   harness/x browser          check the Chromium profile, navigation and actions on macOS 14+
+#   harness/x browser-linux    the terminal browser on Linux, locally and over SSH, in Docker: its
+#                              input and emulation proofs (needs target/linux/debug/cellix, from
+#                              harness/linux/build.sh); logs only, no window on the Mac
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
 #   harness/x mux              real tmux and Zellij tests (slower, ignored by check)
@@ -182,6 +185,8 @@ case $task in
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
     harness/guard.sh --gpu --label browser -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser.py || exit $?
     harness/guard.sh --gpu --label browser-flow -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_flow.py ;;
+  browser-linux)
+    harness/guard.sh --label browser-linux -- harness/linux/browser.sh "$@" ;;
   scenes)
     # Desktop's scenes, each a window of its own that eframe pictures and closes: real
     # processes on an isolated sample project, no network.

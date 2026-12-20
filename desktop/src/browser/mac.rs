@@ -218,10 +218,20 @@ impl Web {
     pub fn emulating_phone(&self) -> bool {
         self.2.mobile()
     }
-    /// Clear: the strip goes now, and the live DevTools session (which lasts as long as the
-    /// tab) is reset behind it. If the browser refuses, the strip comes back.
+    /// Clear: the state goes now, and the live DevTools session (which lasts as long as the
+    /// tab) is reset behind it; see `retry_clear` for when the page has no channel yet.
     pub fn clear_emulation(&self) {
         if self.2.clear() {
+            self.retry_clear();
+        }
+    }
+    /// The strip says Clearing until the session is reset.
+    pub fn clearing(&self) -> bool {
+        self.2.clearing()
+    }
+    /// Called each frame while clearing: a reset that had no channel to go on tries again.
+    pub fn retry_clear(&self) {
+        if self.2.clearing() {
             super::chromium::clear(self.0, self.2.clone());
         }
     }

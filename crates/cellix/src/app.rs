@@ -35048,12 +35048,17 @@ mod tests {
         assert!(!screen(&app).text().contains("Emulating"));
         terminal::pretend_emulating(7);
         terminal::pretend_emulating(8);
-        assert_eq!(terminal::emulation_summary(Some(7)), "390×844 · dark");
+        assert_eq!(
+            terminal::emulation_summary(Some(7)),
+            "390×844 · dark in actions",
+            "the terminal browser holds the scheme in actions only, and the bar says so"
+        );
         app.terminal_driver
             .note_emulation(Some(7), &terminal::emulation_summary(Some(7)));
         let grid = screen(&app);
         assert!(
-            grid.text().contains("Emulating 390×844 · dark · Clear"),
+            grid.text()
+                .contains("Emulating 390×844 · dark in actions · Clear"),
             "{}",
             grid.text()
         );
@@ -35061,8 +35066,9 @@ mod tests {
         app.terminal_driver.pretend_driving();
         let grid = screen(&app);
         assert!(
-            grid.text()
-                .contains("Claude Code is driving · Take over · Emulating 390×844 · dark · Clear"),
+            grid.text().contains(
+                "Claude Code is driving · Take over · Emulating 390×844 · dark in actions · Clear"
+            ),
             "{}",
             grid.text()
         );
@@ -35086,7 +35092,7 @@ mod tests {
         );
         assert_eq!(
             terminal::emulation_summary(Some(8)),
-            "390×844 · dark",
+            "390×844 · dark in actions",
             "another browser's tabs are left alone"
         );
         terminal::clear_emulation(Some(8));
@@ -35115,7 +35121,9 @@ mod tests {
         let on = |app: &App, word: &str| {
             let line = screen(app).text();
             let line = line.lines().last().unwrap().to_owned();
-            u16::try_from(line.find(word).expect(word)).unwrap()
+            // A column of cells, not a byte offset: the bar has words with wider characters.
+            let byte = line.find(word).expect(word);
+            u16::try_from(line[..byte].chars().count()).unwrap()
         };
         let at = on(&app, "Take over");
         assert!(at >= start && at < end);
@@ -35136,7 +35144,10 @@ mod tests {
         terminal::pretend_emulating(9);
         app.terminal_driver
             .note_emulation(Some(9), &terminal::emulation_summary(Some(9)));
-        assert_eq!(terminal::emulation_summary(Some(9)), "390×844 · dark");
+        assert_eq!(
+            terminal::emulation_summary(Some(9)),
+            "390×844 · dark in actions"
+        );
         // No browser session is open any more.
         assert!(app.poll_terminal_action());
         assert_eq!(terminal::emulation_summary(Some(9)), "");

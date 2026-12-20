@@ -96,13 +96,13 @@ try:
     project = Path(ready.read_text())
     assert project.resolve().is_relative_to(home.parent.resolve())
 
-    def call(*args, refuse=False):
+    def call(*args, refuse=False, timeout=12):
         result = subprocess.run(
             [binary, "browser", *args],
             cwd=project,
             capture_output=True,
             text=True,
-            timeout=12,
+            timeout=timeout,
         )
         assert bool(result.returncode) == refuse, (
             args,
@@ -182,7 +182,7 @@ try:
     prove(lambda *args, fail=False: call(*args, refuse=fail), project)
     from browser_emulation import prove as prove_emulation
 
-    prove_emulation(call, project, binary, url)
+    prove_emulation(call, project, url)
     print(
         "Preview, tabs, targeted actions, console, network and PNG passed through Desktop"
     )

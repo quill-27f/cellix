@@ -118,12 +118,17 @@ pub(super) fn command(
     recv
 }
 
-/// The reset that follows a Clear, on the live session of the page the person cleared.
-pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>) {
+/// The reset that follows a Clear, on the live session of the page the person cleared. False if
+/// the page had no channel to reset on: the strip says Clearing and the draw loop tries again.
+pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>) -> bool {
+    if !kept.begin_settle() {
+        return true;
+    }
     // SAFETY: only called from the owning AppKit view's draw callback.
     let handle = unsafe { cellix_page_channel(page) };
     if handle.is_null() {
-        return;
+        kept.end_settle();
+        return false;
     }
     let mut channel = Channel {
         handle,
@@ -133,5 +138,7 @@ pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>) {
     std::thread::spawn(move || {
         let running = kept.running();
         let _ = kept.settle(&running, &mut channel, "tab");
+        kept.end_settle();
     });
+    true
 }

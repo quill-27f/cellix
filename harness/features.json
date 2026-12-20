@@ -15021,5 +15021,40 @@
     "title": "Emulating a phone or putting it back says the page must load again for touch and layout",
     "test": "a_change_of_phone_or_touch_says_the_page_needs_loading_again",
     "passes": true
+  },
+  {
+    "id": "browser-clear-clearing-retry",
+    "milestone": 17,
+    "title": "A Clear with no channel yet reads as Clearing and is retried until the reset goes through",
+    "test": "a_clear_that_could_not_start_reads_as_clearing_and_is_retried_until_done",
+    "passes": true
+  },
+  {
+    "id": "browser-strip-clearing",
+    "milestone": 17,
+    "title": "A strip that is clearing says so and offers nothing to press",
+    "test": "a_strip_that_is_clearing_says_so_and_offers_nothing_to_press",
+    "passes": true
+  },
+  {
+    "id": "browser-sweep-second-ctrl-c",
+    "milestone": 17,
+    "title": "A second Ctrl+C ends a sweep stuck in a wait",
+    "test": "a_second_ctrl_c_ends_a_sweep_that_is_stuck_in_a_wait",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-marker-media-in-actions",
+    "milestone": 17,
+    "title": "The terminal browser's marker says colour scheme and the other media settings hold in actions only",
+    "test": "a_browser_that_does_not_keep_the_scheme_between_actions_does_not_say_it_does",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-kept-survives-loading-tab",
+    "milestone": 17,
+    "title": "A tab list with a tab still loading does not make the other tabs forget their emulation",
+    "test": "a_tab_list_with_a_tab_still_loading_does_not_make_the_others_forget_theirs",
+    "passes": true
   }
 ]
