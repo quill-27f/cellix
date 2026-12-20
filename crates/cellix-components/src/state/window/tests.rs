@@ -185,9 +185,19 @@ impl Fixture {
             .to_string()
     }
 
-    /// What the window shows on text row `n`, after the line numbers' five columns.
+    /// What the window shows on text row `n`, after the line numbers' five columns and
+    /// before the scrollbar's track in the last.
     fn shown(&self, n: u16) -> String {
-        self.row(n + 1).chars().skip(5).collect()
+        let row: String = self
+            .row(n + 1)
+            .chars()
+            .take(usize::from(self.grid.width()) - 1)
+            .collect();
+        row.chars()
+            .skip(5)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     }
 
     fn acts(&self) -> Vec<&Act> {
@@ -448,8 +458,9 @@ fn the_pane_is_drawn_in_the_window_s_theme() {
         let row = f.grid.row_text(1);
         let text = row.find("alpha").expect("the first line") as u16;
         let (_, h) = f.window.size;
-        assert_eq!(f.grid.cell(1, 1).style, theme.gutter, "a line number");
-        assert_eq!(f.grid.cell(text, 1).style, theme.text, "a line's text");
+        // The second line: the caret's, the first, is on the current line's ground.
+        assert_eq!(f.grid.cell(1, 2).style, theme.gutter, "a line number");
+        assert_eq!(f.grid.cell(text, 2).style, theme.text, "a line's text");
         assert_eq!(
             f.grid.cell(text, h - 3).style.bg,
             theme.text.bg,
@@ -1951,12 +1962,22 @@ fn a_panes_body_is_drawn_in_the_windows_theme() {
             .expect("line 0 drawn");
         let x = f.grid.row_text(y).find("line 0").unwrap() as u16;
         assert_eq!(f.grid.cell(x, y).style.bg, theme.selection, "the selection");
-        assert_eq!(f.grid.cell(x + 4, y).style, theme.text, "the text after it");
-        assert_eq!(f.grid.cell(x - 3, y).style, theme.gutter, "the line number");
+        // The caret's line, on the current line's ground with its number emphasised.
+        let ground = Style {
+            bg: theme.line,
+            ..theme.text
+        };
+        assert_eq!(f.grid.cell(x + 4, y).style, ground, "the text after it");
+        let number = Style {
+            fg: theme.number_active,
+            bg: theme.line,
+            ..theme.gutter
+        };
+        assert_eq!(f.grid.cell(x - 3, y).style, number, "the line number");
         assert_eq!(
             f.grid.cell(w - 1, y).style.bg,
-            theme.text.bg,
-            "the row's end"
+            theme.line,
+            "the row's end, under the scrollbar"
         );
         let missing = (0..h)
             .find(|y| f.grid.row_text(*y).contains('…'))
@@ -2002,7 +2023,8 @@ fn a_documents_code_is_coloured_by_the_windows_theme() {
         assert_eq!(f.grid.cell(x, y).style.fg, theme.keyword, "fn");
         assert_eq!(f.grid.cell(x + 3, y).style.fg, theme.function, "main");
         assert_eq!(f.grid.cell(x + 7, y).style.fg, theme.text.fg, "(");
-        assert_eq!(f.grid.cell(x, y).style.bg, theme.text.bg);
+        // The caret's line, on the current line's ground.
+        assert_eq!(f.grid.cell(x, y).style.bg, theme.line);
     }
 }
 
@@ -2262,4 +2284,80 @@ fn ctrl_j_with_no_program_starts_a_terminal_in_the_side_pane() {
     );
     assert!(f.window.layout().side.is_some());
     assert!(f.window.side.focused, "it has the keyboard");
+}
+
+/// The caret's line is drawn on the theme's current-line ground, to the code's last column,
+/// with its number emphasised, as the frame route's editor draws it; only while the pane has
+/// the keyboard.
+#[test]
+fn the_carets_line_is_marked_and_its_number_emphasised() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("one\ntwo\nthree\n");
+        f.window.theme = theme;
+        f.key(Key::Down, false);
+        f.draw();
+        let pane = f.window.layout().panes[0];
+        let (caret, other) = (pane.y + 1, pane.y + 2);
+        assert_eq!(
+            f.grid.cell(pane.x + 5, caret).style.bg,
+            theme.line,
+            "its text"
+        );
+        assert_eq!(
+            f.grid.cell(pane.right() - 1, caret).style.bg,
+            theme.line,
+            "to the end"
+        );
+        assert_eq!(f.grid.cell(pane.x + 2, caret).style.fg, theme.number_active);
+        assert_eq!(f.grid.cell(pane.x + 2, other).style.fg, theme.gutter.fg);
+        assert_eq!(f.grid.cell(pane.x + 5, other).style.bg, theme.text.bg);
+    }
+    // Not where the keyboard is in the side pane.
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    f.press(side.body.x + 2, side.body.y + 1);
+    f.draw();
+    let pane = f.window.layout().panes[0];
+    let theme = f.window.theme;
+    assert_eq!(f.grid.cell(pane.x + 5, pane.y).style.bg, theme.text.bg);
+    assert_eq!(f.grid.cell(pane.x + 2, pane.y).style.fg, theme.gutter.fg);
+}
+
+/// A file longer than its pane shows a thumb in the pane's last column, as long as the pane
+/// is to the file, which the code stops a column short of so it never meets the thumb or the
+/// line beside it, and
+/// which moves down as the pane scrolls. A file that fits shows none.
+#[test]
+fn a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar() {
+    let text: String = (1..=30)
+        .map(|n| format!("line {n} {}\n", "x".repeat(60)))
+        .collect();
+    let mut f = fixture(&text);
+    let pane = f.window.layout().panes[0];
+    let track = pane.right() - 1;
+    let thumb = |f: &Fixture| -> Vec<u16> {
+        (pane.y..pane.bottom())
+            .filter(|y| f.grid.cell(track, *y).symbol.as_str() == "▐")
+            .collect()
+    };
+    let top = thumb(&f);
+    assert_eq!(top.first(), Some(&pane.y), "{top:?}");
+    assert!(top.len() < usize::from(pane.h), "{top:?}");
+    assert_eq!(
+        f.grid.cell(track - 2, pane.y).symbol.as_str(),
+        "x",
+        "the code"
+    );
+    assert_eq!(
+        f.grid.cell(track - 1, pane.y).symbol.as_str(),
+        " ",
+        "a column short of it"
+    );
+    f.wheel(true);
+    f.wheel(true);
+    f.draw();
+    let down = thumb(&f);
+    assert!(down.first() > top.first(), "{top:?} then {down:?}");
+    let f = fixture("hello\n");
+    assert!(thumb(&f).is_empty(), "a file that fits");
 }

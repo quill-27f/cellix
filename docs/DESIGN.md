@@ -5706,6 +5706,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the file in front). The line between them drags. Below the compact width (70 columns) the
   pane takes the whole window while it has the keyboard, and gives it back when it hasn't.
   A question over the window comes first: it takes keys and presses before the pane.
+- **The editor pane's marks.** As the frame route's editor draws them: the caret's line, while
+  the pane has the keyboard, on the theme's current-line ground across the whole pane, under
+  the scrollbar too, with its number emphasised; and, for a file longer than the pane, a
+  scrollbar thumb in the pane's last column, as long against it as the pane is to the file.
+  The code stops a column short of that column, so it never meets the thumb or the line or
+  edge beside the pane. Painted, the thumb stands a quarter row inside its ends and half a
+  column clear of the pane's right.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

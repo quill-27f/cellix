@@ -5,13 +5,14 @@
 
 use std::collections::HashMap;
 
-use cellix_render::{Bounds, Grid, Rect, RegionKind, Style};
+use cellix_render::{Bounds, Grid, Rect, RegionKind, Style, region};
 use cellix_wire::Key;
 use cellix_wire::state::{Lines, ObjectId};
 
 use super::token_colour;
 use crate::look::Look;
 use crate::state::replica::Doc;
+use crate::theme::Theme;
 
 /// A place in a document, by line and column in chars.
 pub type Place = (u32, usize);
@@ -33,9 +34,10 @@ pub struct Pane {
     /// The document it shows.
     pub doc: Option<ObjectId>,
     views: HashMap<ObjectId, DocView>,
-    /// Where it was last drawn, and where its text starts.
+    /// Where it was last drawn, and where its text starts and ends.
     area: Rect,
     text_left: u16,
+    text_right: u16,
     /// The file it showed before the server restarted, by path, and where it stood in it,
     /// while the new server has no tab of that path: renamed or deleted meanwhile, which it
     /// says in its place.
@@ -132,10 +134,17 @@ impl Pane {
             return;
         };
         let view = self.view();
-        let right = area.right();
         let digits = doc.head.lines.max(1).to_string().len().max(3) as u16;
         let gutter = digits + 2;
         self.text_left = area.x + gutter;
+        // The last column is the scrollbar's track, as the frame route's editor keeps it, and
+        // the code stops a column short of it, clear of its thumb and of the line or edge
+        // beside the pane.
+        let track = (area.w > gutter + 3).then(|| Rect::new(area.right() - 1, area.y, 1, area.h));
+        let right = track.map_or(area.right(), |t| t.x - 1);
+        self.text_right = right;
+        // The caret's line, while the pane has the keyboard, as the frame route marks it.
+        let current = focused.then_some(view.caret.0);
         let selection = view.anchor.filter(|a| *a != view.caret).map(|a| {
             if a < view.caret {
                 (a, view.caret)
@@ -160,8 +169,27 @@ impl Pane {
             if line >= doc.head.lines {
                 break;
             }
+            let active = current == Some(line);
+            let ground = if active { theme.line } else { text_style.bg };
+            let line_style = Style {
+                bg: ground,
+                ..text_style
+            };
+            // Across the whole pane, under the scrollbar too, as VS Code marks it.
+            if active {
+                grid.fill(Rect::new(area.x, y, area.w, 1), line_style);
+            }
+            let number_style = Style {
+                fg: if active {
+                    theme.number_active
+                } else {
+                    theme.gutter.fg
+                },
+                bg: if active { ground } else { theme.gutter.bg },
+                ..theme.gutter
+            };
             let number = format!("{:>width$}  ", line + 1, width = digits as usize);
-            grid.put_str(area.x, y, &number, theme.gutter, self.text_left);
+            grid.put_str(area.x, y, &number, number_style, self.text_left);
             match doc.line(line) {
                 Some(text) => {
                     let mut x = self.text_left;
@@ -170,7 +198,7 @@ impl Pane {
                     for (column, (at, c)) in text.char_indices().enumerate() {
                         let chosen = selection
                             .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
-                        let mut s = if chosen { chosen_style } else { text_style };
+                        let mut s = if chosen { chosen_style } else { line_style };
                         let at = at as u32;
                         while runs.next_if(|r| r.end <= at).is_some() {}
                         if let Some(run) = runs.peek().filter(|r| r.start <= at) {
@@ -183,6 +211,10 @@ impl Pane {
                     }
                 }
                 None => {
+                    let missing = Style {
+                        bg: ground,
+                        ..missing
+                    };
                     grid.put_str(self.text_left, y, "…", missing, right);
                 }
             }
@@ -201,6 +233,9 @@ impl Pane {
             ),
             id,
         );
+        if let Some(track) = track {
+            scrollbar(grid, track, (doc.head.lines, view.top), theme, id);
+        }
         let rows = u32::from(area.h);
         if focused && view.caret.0 >= view.top && view.caret.0 < view.top + rows {
             let y = area.y + (view.caret.0 - view.top) as u16;
@@ -215,7 +250,7 @@ impl Pane {
 
     /// The place in the text at a cell of its area, as last drawn.
     pub fn place_at(&self, x: u16, y: u16) -> Option<Place> {
-        if !self.area.contains(x, y) || x < self.text_left {
+        if !self.area.contains(x, y) || x < self.text_left || x >= self.text_right {
             return None;
         }
         let line = self.view().top + u32::from(y - self.area.y);
@@ -354,4 +389,48 @@ impl Pane {
             }
         }
     }
+}
+
+/// A thumb in `track` as long against it as the pane is to the file's `lines`, from `top`,
+/// as the frame route's editor draws its scrollbar: a block of colour on cells, a slim
+/// rounded thumb on the pixel tiers. A file that fits has none.
+fn scrollbar(grid: &mut Grid, track: Rect, (lines, top): (u32, u32), theme: &Theme, id: ObjectId) {
+    let rows = u32::from(track.h);
+    if rows == 0 || lines <= rows {
+        return;
+    }
+    let height = (rows * rows / lines).max(1);
+    let at = (u64::from(top) * u64::from(rows) / u64::from(lines)) as u32;
+    let at = at.min(rows - height);
+    let cells = Rect::new(track.x, track.y + at as u16, 1, height as u16);
+    let thumb = Style {
+        fg: theme.scrollbar,
+        painted: true,
+        ..theme.text
+    };
+    // On the ground it's drawn over, the caret's line's where it crosses it.
+    for y in cells.y..cells.bottom() {
+        let bg = grid.cell(cells.x, y).style.bg;
+        grid.put_str(cells.x, y, "▐", Style { bg, ..thumb }, cells.right());
+    }
+    // Painted, it stands a quarter of a row inside its cells at each end, clear of the line
+    // under the tabs above it and the status row below, and half a column clear of whatever
+    // stands at the pane's right: its edge, or the side pane's line.
+    let inset = (f32::from(cells.h) - 0.5).clamp(0.0, 0.5) / 2.0;
+    let bounds = Bounds::cells(
+        f32::from(cells.x) + 0.1,
+        f32::from(cells.y) + inset,
+        0.4,
+        f32::from(cells.h) - 2.0 * inset,
+    );
+    grid.panel(bounds, 20, Some(theme.scrollbar), None);
+    grid.tag_since(
+        grid.painted_so_far() - 1,
+        RegionKind::ScrollArea {
+            content_rows: lines,
+            top,
+        },
+        Bounds::inset(track, 0., 0.),
+        region::key(("state scrollbar", id)),
+    );
 }

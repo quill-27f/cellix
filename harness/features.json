@@ -15222,5 +15222,19 @@
     "title": "Ctrl+J in a state window with no program starts a terminal on the server and shows it in the side pane with the keyboard",
     "test": "ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane",
     "passes": true
+  },
+  {
+    "id": "state-pane-current-line",
+    "milestone": 17,
+    "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",
+    "test": "the_carets_line_is_marked_and_its_number_emphasised",
+    "passes": true
+  },
+  {
+    "id": "state-pane-scrollbar",
+    "milestone": 17,
+    "title": "A state window's editor shows a scrollbar thumb for a file longer than the pane, which moves as it scrolls, and its code stops short of it",
+    "test": "a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar",
+    "passes": true
   }
 ]
