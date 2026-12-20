@@ -5434,7 +5434,11 @@ run, a preview, adopting a harness, when they looked, and asking for a plan's dr
 runs it through the same handler as its own window's press. What only moves the window's own
 view stays with the window, and a press that reads that view (whether research is picked)
 carries it. A window below 1.32 isn't told of Compass, is never sent it, and has its presses
-refused. The brief's actions, which carry the window's selection, come next.
+refused. A press in a Brief (`Press::Brief`) names its project and whether it's the
+preview, and a press on a selection carries the recommendations as the window saw them, so one
+that changed since does nothing. The window's selection, what's expanded and Show all stay with
+the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
+surfaces of their own, aren't sent yet.
 
 ## Crates (proposed)
 

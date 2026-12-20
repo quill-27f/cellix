@@ -1127,6 +1127,45 @@ pub enum Press {
     },
     /// Take the harness this project's agents keep as its plan.
     AdoptHarness(PathBuf),
+    /// A press in the Brief of the project at `root`: of its preview, or of what was read.
+    Brief {
+        root: PathBuf,
+        preview: bool,
+        press: BriefPress,
+    },
+    /// Ask Compass about the window's project.
+    Ask(String),
     #[serde(untagged)]
     Unknown(rmpv::Value),
+}
+
+/// What a press in a Brief asks of the server (1.32).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum BriefPress {
+    /// Read the project again.
+    Refresh,
+    /// Have an agent write the Brief's summary.
+    Write,
+    /// Open a piece of evidence, by its link, in the workspace.
+    Evidence(String),
+    /// Give a recommendation, by its id, to the default agent.
+    Give(String),
+    /// Do this to one recommendation, by its id.
+    Act(String, BriefAct),
+    /// Do this to the recommendations the window selected, as it saw them: if one has changed
+    /// since, nothing is done.
+    Selected(BriefAct, Vec<brief::Recommendation>),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// What's done to a recommendation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BriefAct {
+    Request,
+    Defer,
+    Ignore,
+    Restore,
+    /// Run by the project's approved harness.
+    Schedule,
 }

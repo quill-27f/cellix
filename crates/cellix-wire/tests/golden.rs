@@ -725,8 +725,8 @@ fn golden_program() -> Vec<Either> {
 /// the window's presses on it.
 fn golden_compass() -> Vec<Either> {
     use cellix_wire::compass::{
-        CatchUps, Drift, Kind, Need, NeedKind, Press, Preview, Project, Running, Shown, Since,
-        Source, SourceKind, Status, TodoCount, Tracked, Waiting,
+        BriefAct, BriefPress, CatchUps, Drift, Kind, Need, NeedKind, Press, Preview, Project,
+        Running, Shown, Since, Source, SourceKind, Status, TodoCount, Tracked, Waiting,
     };
     use cellix_wire::state::{Act, Action, COMPASS, Change, Delta, Object, Snapshot};
     let root = PathBuf::from("/work/sync");
@@ -831,11 +831,28 @@ fn golden_compass() -> Vec<Either> {
         ),
         act(4, Action::Compass(Press::Looked(vec![root.clone()]))),
         act(5, Action::Compass(Press::CatchUpStop)),
+        act(
+            6,
+            Action::Compass(Press::Brief {
+                root: root.clone(),
+                preview: false,
+                press: BriefPress::Act("specify-criteria".into(), BriefAct::Defer),
+            }),
+        ),
+        act(
+            7,
+            Action::Compass(Press::Brief {
+                root: root.clone(),
+                preview: true,
+                press: BriefPress::Evidence("harness.json:3".into()),
+            }),
+        ),
+        act(8, Action::Compass(Press::Ask("Why SQLite?".into()))),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 11,
             base: 1,
             seq: 2,
-            through: 5,
+            through: 8,
             changes: vec![Change::Compass(Box::new(changed))],
         })),
     ]

@@ -169,3 +169,73 @@ fn a_window_from_before_compass_is_never_sent_it() {
     let refused = (client.replies.iter()).find(|r| r.serial == 100);
     assert_eq!(refused.map(|r| r.outcome), Some(Outcome::Rejected));
 }
+
+/// A state window's presses in a Brief act on the server's Compass as its own window's do,
+/// here on a workspace's read-only preview, which acts on nothing tracked: the preview it asks
+/// for is read, a piece of evidence it presses opens in the workspace, Refresh reads it again
+/// as it changed, and a recommendation's action does nothing, as it does in a preview.
+/// Deferring a selection, which no window offers, is refused.
+#[test]
+fn a_state_windows_brief_presses_act_on_the_servers_compass() {
+    use cellix_review::compass::{BriefAct, BriefPress};
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    let mut proposal =
+        crate::harness::preview("Check the first signal", &["engineering"], &[], None).unwrap();
+    crate::harness::save(&root, &proposal).unwrap();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 100, Press::Preview { research: false });
+    let report = |c: &StateClient| {
+        held(c)
+            .and_then(|s| s.preview.as_ref())
+            .filter(|p| p.folder == root && !p.loading)
+            .and_then(|p| p.report.clone())
+    };
+    settle_until(&mut core, &mut [&mut client], |c| report(c[0]).is_some());
+    let read = report(&client).unwrap();
+    let rec = read.brief.recommendations[0].clone();
+    let link = (read.brief.findings.iter())
+        .flat_map(|f| &f.evidence)
+        .find(|e| e.contains(crate::harness::FILE_NAME))
+        .cloned()
+        .expect("the proposal among the evidence");
+    let brief = |press| Press::Brief {
+        root: root.clone(),
+        preview: true,
+        press,
+    };
+
+    press(
+        &mut client,
+        101,
+        brief(BriefPress::Act(rec.id.clone(), BriefAct::Ignore)),
+    );
+    press(&mut client, 102, brief(BriefPress::Evidence(link)));
+    press(
+        &mut client,
+        103,
+        brief(BriefPress::Selected(BriefAct::Defer, vec![rec])),
+    );
+    settle_until(&mut core, &mut [&mut client], |c| {
+        (c[0].state.replica.shell.tabs.iter()).any(|t| t.path.ends_with(crate::harness::FILE_NAME))
+    });
+    assert!(core.app().compass().brief_busy.is_none());
+    assert!(cellix_review::todos::list(&root).is_empty());
+    let refused: Vec<_> = (client.replies.iter())
+        .map(|r| (r.serial, r.outcome))
+        .collect();
+    assert_eq!(refused, vec![(103, Outcome::Rejected)]);
+
+    proposal.contract.objective = "Check the second signal".into();
+    std::fs::write(
+        root.join(crate::harness::FILE_NAME),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    press(&mut client, 104, brief(BriefPress::Refresh));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        report(c[0]).is_some_and(|r| format!("{:?}", r.brief).contains("Check the second signal"))
+    });
+    assert!(core.app().compass().tracking.tracked.is_empty());
+}

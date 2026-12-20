@@ -24,11 +24,11 @@ use serde::{Deserialize, Serialize};
 use crate::git::git;
 use crate::todos;
 pub use cellix_wire::compass::{
-    CatchUp, CatchUpEnd, CatchUps, DRAFT_WORDS, Day, Decision, Drift, Event, EventKind, Flag,
-    FlagKind, HarnessReport, Kind, LocalBrief, MetricInterval, Need, NeedKind, Note, NoteKind,
-    PaperFigure, Press, Preview, Project, Reference, Release, Research, Run, RunStatus, Running,
-    Section, SectionState, Shown, SidePath, Since, Source, SourceKind, Status, TodoCount, Tracked,
-    Waiting, is_false, lower_is_better,
+    BriefAct, BriefPress, CatchUp, CatchUpEnd, CatchUps, DRAFT_WORDS, Day, Decision, Drift, Event,
+    EventKind, Flag, FlagKind, HarnessReport, Kind, LocalBrief, MetricInterval, Need, NeedKind,
+    Note, NoteKind, PaperFigure, Press, Preview, Project, Reference, Release, Research, Run,
+    RunStatus, Running, Section, SectionState, Shown, SidePath, Since, Source, SourceKind, Status,
+    TodoCount, Tracked, Waiting, is_false, lower_is_better,
 };
 
 /// The log of what agents and the person said, one event a line, under the project.

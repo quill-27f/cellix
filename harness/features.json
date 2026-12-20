@@ -14921,5 +14921,12 @@
     "title": "A state window that speaks 1.31 isn't told of Compass, is never sent it in a snapshot or a batch as what's tracked changes, and its Compass press is refused",
     "test": "a_window_from_before_compass_is_never_sent_it",
     "passes": true
+  },
+  {
+    "id": "compass-brief-presses-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window's presses in a Brief act on the server's Compass as its own window's do: on a workspace's preview, evidence it presses opens in the workspace, Refresh reads it again, a recommendation's action does nothing as in a preview, and deferring a selection is refused",
+    "test": "a_state_windows_brief_presses_act_on_the_servers_compass",
+    "passes": true
   }
 ]
