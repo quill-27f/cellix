@@ -5686,7 +5686,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   open the palette takes every key and press, under the question. A command picked goes as
   `Action::Command` by its id to the file in front. Select All and the next or previous tab
   are the window's own and send nothing. A state window lists only the commands whose work it
-  can show: those that edit or save the file in front and those it does itself. The rest open
+  can show: those that edit or save the file in front, those it does itself, and those that
+  work on the workspace (`commands::on_workspace`: the agents and the terminal, whose programs
+  its side pane shows). Those go to the shell, which runs them with or without a file open:
+  sent to the file in front, an empty window had nowhere to send Open Codex. The rest open
   surfaces of the server's own view, or act on its process, as Quit would. It can't know what
   the server can run now, so it lists those commands whether or not the file takes them, and
   the server's refusal is said on the status row. The commands picked lately are the window's

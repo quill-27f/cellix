@@ -5,8 +5,10 @@
 //! does itself, as Select All and the next tab, it does at once.
 //!
 //! It lists the commands whose work a state window shows: what edits or saves the file in
-//! front, and what the window does itself. The rest open surfaces of the server's own view,
-//! which a state window doesn't draw yet, or act on the server's process, as Quit would.
+//! front, what the window does itself, and what works on the workspace (`commands::on_workspace`:
+//! the agents and the terminal, which go to the shell, and whose programs the side pane shows).
+//! The rest open surfaces of the server's own view, which a state window doesn't draw yet, or
+//! act on the server's process, as Quit would.
 
 use std::collections::HashMap;
 
@@ -15,7 +17,7 @@ use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::state::{Action, SHELL};
 use cellix_wire::{Input, MouseKind};
 
-use crate::commands::{COMMANDS, id_of};
+use crate::commands::{COMMANDS, id_of, on_workspace};
 use crate::field::TextBox;
 use crate::palette::{self, Row, Shown, command_parts, command_rank};
 use crate::theme::Theme;
@@ -32,27 +34,30 @@ pub const OTHER_COMMANDS: &str = "OTHER COMMANDS";
 /// The commands a state window lists.
 fn offered(command: Command) -> bool {
     use Command::*;
-    matches!(
-        command,
-        Save | CloseTab
-            | Undo
-            | Redo
-            | SelectAll
-            | NextTab
-            | PreviousTab
-            | ToggleComment
-            | DuplicateLine
-            | MoveLineUp
-            | FormatDocument
-            | AcceptChange
-            | RejectChange
-            | AcceptAllChanges
-            | RejectAllChanges
-            | AcceptCurrent
-            | AcceptIncoming
-            | AcceptBoth
-            | Format(F::Bold | F::Italic | F::Code | F::Heading | F::Bullet | F::Task | F::Quote)
-    )
+    on_workspace(command)
+        || matches!(
+            command,
+            Save | CloseTab
+                | Undo
+                | Redo
+                | SelectAll
+                | NextTab
+                | PreviousTab
+                | ToggleComment
+                | DuplicateLine
+                | MoveLineUp
+                | FormatDocument
+                | AcceptChange
+                | RejectChange
+                | AcceptAllChanges
+                | RejectAllChanges
+                | AcceptCurrent
+                | AcceptIncoming
+                | AcceptBoth
+                | Format(
+                    F::Bold | F::Italic | F::Code | F::Heading | F::Bullet | F::Task | F::Quote
+                )
+        )
 }
 
 /// A row of the list.
@@ -391,7 +396,11 @@ impl Window {
             }
             _ => match id_of(command) {
                 Some(id) => {
-                    let target = self.active().unwrap_or(SHELL);
+                    let target = if on_workspace(command) {
+                        SHELL
+                    } else {
+                        self.active().unwrap_or(SHELL)
+                    };
                     self.act_on(replica, target, Action::Command(id.into()))
                 }
                 None => Vec::new(),

@@ -611,3 +611,41 @@ fn open_from_a_program_puts_the_file_it_names_in_front_at_its_line() {
         Some("Not something this server does")
     );
 }
+
+/// In a window with no file open, the palette offers the agents and the terminal, as a frame
+/// window's does, and New Terminal starts a terminal on the server, which the window shows in
+/// its side pane: they work on the workspace, so they go to the shell, not to a file (Desktop's
+/// restart and reconnect tests typed "Open Codex" and found no match).
+#[test]
+fn the_palette_starts_a_terminal_in_a_window_with_no_file() {
+    let (_dir, mut core) = core_with(&[]);
+    let mut client = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut client]);
+    assert!(core.app().state_shell().tabs.is_empty(), "no file open");
+    let palette = |client: &mut StateClient| {
+        client.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        })
+    };
+    palette(&mut client);
+    client.typed("Open Codex");
+    settle(&mut core, &mut [&mut client]);
+    let shown = text_of(&client.grid);
+    assert!(shown.contains("Agent: Open Codex"), "{shown}");
+    assert!(!shown.contains("No matches"), "{shown}");
+    client.key(Key::Esc, false);
+
+    palette(&mut client);
+    client.typed("New Terminal");
+    client.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.layout().side.is_some()
+    });
+    assert_eq!(core.app().state_shell().programs.len(), 1);
+}

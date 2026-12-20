@@ -6065,3 +6065,21 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Not done: a press on a comment's mention (#12) or an agent's name in the output, which frames also open. On frames only Ctrl opens, not Cmd. No tour: nothing drawn changed but the status row's words.
 - Desktop needs nothing new: it sends the press, and the window acts on it. `Start` gained a field, so Desktop's two `Start` literals in `state_route/tests.rs` gained `minor: 0`.
 - Next: the rest of 1.33, document Find and suggestions on the state route.
+
+## 2026-12-20 · A real program's picture in a Desktop state window, live (#111)
+
+- Closes the last entry's unverified item. `live_desktop_state_window_draws_a_real_programs_picture` runs the CLI built here with `CELLIX_STATE=on` and `SHELL=/bin/sh`, and opens a terminal with `Run("Terminal: New Terminal")`, as Desktop's own controls send commands. The state window's palette lists only what edits a file, so it can't open one yet. The test clicks into the terminal in the side pane and types an echo, then a `printf` of a 2×2 kitty-graphics picture. It waits until the drawn window holds the picture's 16 RGBA bytes, still on the state route.
+- It is ignored by `harness/x desktop` (a real server and shell). The new `harness/x desktop-live [filter]` builds the CLI and runs Desktop's ignored tests named `live_`. It passes 4 of 4 here, in under 4 s. It goes red with `Held::fill` removed ("the picture never came").
+- Found on the way: a state window's keys reach a program only after a press in it. A terminal opened from elsewhere doesn't take them by itself, which may be intended. The state palette has no Terminal commands.
+- `harness/x desktop-state` is new. It runs Desktop's own tests (`desktop/src`, which `test-state` doesn't run) with `CELLIX_STATE=on`, so each view and each CLI a test starts take the state route. `state_gaps.py desktop` writes the failures to `target/desktop-state/gaps.md`, apart from the App list. claude-gate keeps a copy in its `.handover/desktop-state-gaps.md`, beside the App suite's list. First run: 265 passed and 10 failed. The failures are Ctrl+click and the pointer in the shell panel (4), the grid against its snapshot (2), Compass and the lead's Next in the project view (2), a restart rejoining its agent (1), and SSH views restoring their agents (1).
+- Next: those 10, on Desktop's side or with whoever owns the surface.
+
+## 2026-12-20 · A state window's palette opens agents and terminals (#115, claude-dstate's Desktop tests)
+
+- On the state route, Desktop's `restart_saves_before_launch_and_rejoins_the_same_running_agent` and `dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents` typed "Open Codex" into Ctrl+Shift+P and got "No matches". A state window's palette listed only what edits the file in front. And with no file open it sent commands to the shell, which ran none.
+- `commands::on_workspace` names what works on the workspace: Open Claude Code, Open Codex, Open Gemini CLI, New Terminal and Toggle Terminal. A state window's palette lists these and always sends them to the shell, even with a file in front. The server's `state_command` runs them there with or without a file open, as the frame route does. A command on the shell that works on a file is still refused, with the same words.
+- Tests:
+  - `the_palette_sends_the_agents_and_the_terminal_to_the_shell` (components): red, since nothing was sent.
+  - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
+- No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
+- Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.
