@@ -14867,6 +14867,27 @@
     "passes": true
   },
   {
+    "id": "desktop-state-reconnect-keeps-place",
+    "milestone": 17,
+    "title": "A Desktop state window whose slow link drops keeps showing its last grid, stale, and over a new link as slow finds the file and the line it was scrolled to again, never showing the file's top on the way (#111)",
+    "test": "desktop_state_window_keeps_its_place_across_a_slow_reconnect",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-resize-from-held-lines",
+    "milestone": 17,
+    "title": "A Desktop state window resized over a link 300 ms slow each way lays out the lines it holds at the new size within one 60 Hz frame, its place kept, and the lines it lacked come after the round trip, never a wrong one (#111)",
+    "test": "desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-program-pictures",
+    "milestone": 17,
+    "title": "A picture a program placed in a Desktop state window's side pane shows once its bitmap comes, even after its place and with nothing else changed, isn't drawn before, and goes when the server forgets it (#111, 1.30)",
+    "test": "desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes",
+    "passes": true
+  },
+  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",
@@ -14997,6 +15018,34 @@
     "milestone": 17,
     "title": "Compass's views read what Compass read through one Source, so a replica of it, as a server sends a state window, draws the sidebar, a research project's page and All projects cell for cell as the window's own Compass does",
     "test": "compass_draws_a_replica_of_what_it_read_as_it_draws_itself",
+    "passes": true
+  },
+  {
+    "id": "compass-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window that speaks 1.32 is sent what the workspace's Compass read, whole and again as it changes, and its presses act on the server: tracking the workspace from it tracks it there, and an agent's note it answers leaves what needs you on both",
+    "test": "compass_comes_to_a_state_window_and_its_presses_act_here",
+    "passes": true
+  },
+  {
+    "id": "compass-gated-on-1-32",
+    "milestone": 17,
+    "title": "A state window that speaks 1.31 isn't told of Compass, is never sent it in a snapshot or a batch as what's tracked changes, and its Compass press is refused",
+    "test": "a_window_from_before_compass_is_never_sent_it",
+    "passes": true
+  },
+  {
+    "id": "compass-brief-presses-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window's presses in a Brief act on the server's Compass as its own window's do: on a workspace's preview, evidence it presses opens in the workspace, Refresh reads it again, a recommendation's action does nothing as in a preview, and deferring a selection is refused",
+    "test": "a_state_windows_brief_presses_act_on_the_servers_compass",
+    "passes": true
+  },
+  {
+    "id": "compass-views-in-components",
+    "milestone": 17,
+    "title": "Compass's sidebar and page draw in cellix-components from a replica of what a server sent, with nothing read from the machine they're drawn on, so a state window can draw them",
+    "test": "compass_draws_here_from_what_a_server_sent",
     "passes": true
   },
   {
@@ -15179,6 +15228,48 @@
     "milestone": 17,
     "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
     "test": "a_wide_machine_name_in_the_note_is_never_cut",
+    "passes": true
+  },
+  {
+    "id": "state-pane-in-theme",
+    "milestone": 17,
+    "title": "A state window's panes draw their text, line numbers, selection and missing lines in the window's own theme, light as well as dark",
+    "test": "a_panes_body_is_drawn_in_the_windows_theme",
+    "passes": true
+  },
+  {
+    "id": "state-colours",
+    "milestone": 17,
+    "title": "A state window from wire 1.31 is sent the highlighter's colours of the lines it watches, keeps them with their lines across edits, and draws them in its own theme; a 1.30 window is sent none",
+    "test": "a_window_is_sent_its_codes_colours_from_1_31",
+    "passes": true
+  },
+  {
+    "id": "state-colours-large-and-changed",
+    "milestone": 17,
+    "title": "A state window gets a large file's colours a window of its text at a time, and after an edit only the lines whose colours changed; a file no highlighter reads gets none",
+    "test": "an_edit_sends_only_the_colours_that_changed",
+    "passes": true
+  },
+  {
+    "id": "state-colours-large",
+    "milestone": 17,
+    "title": "A state window gets the colours of a file past the highlighter's whole-file limit, a window of its text at a time, at its top and far down",
+    "test": "a_large_files_colours_come_a_window_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "state-side-pane",
+    "milestone": 17,
+    "title": "A state window shows the workspace's program in a side pane beside the editor, which takes the keyboard when pressed, drags at its line, and is brought or put away with Ctrl+J, which starts a terminal when there's none",
+    "test": "a_window_shows_its_side_panes_program_beside_the_editor",
+    "passes": true
+  },
+  {
+    "id": "state-side-pane-terminal",
+    "milestone": 17,
+    "title": "Ctrl+J in a state window with no program starts a terminal on the server and shows it in the side pane with the keyboard",
+    "test": "ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane",
     "passes": true
   }
 ]

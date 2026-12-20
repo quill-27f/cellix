@@ -17,6 +17,7 @@ cellix-input = { path = "../cellix-input", version = "0.38.3" }
 cellix-render = { path = "../cellix-render", version = "0.38.3" }
 unicode-width = "0.2"
 emojis = "0.9"
+unicode-segmentation = "1"
 
 [dev-dependencies]
 tempfile = "3"

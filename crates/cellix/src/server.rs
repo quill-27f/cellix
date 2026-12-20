@@ -32,6 +32,7 @@ mod profile;
 #[cfg(unix)]
 mod serve;
 mod state;
+mod state_compass;
 mod state_program;
 mod state_tree;
 #[cfg(unix)]
@@ -550,10 +551,12 @@ impl Core {
             let mut new = state::Link::new(self.links, self.links);
             new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
             new.refusals_named = hello.minor >= state::PROGRAM_MINOR;
+            new.colours = hello.minor >= state::COLOUR_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,
             );
+            new.compass = state_compass::CompassLink::new(hello.minor >= state::COMPASS_MINOR);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -1580,6 +1583,8 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
     (at(name), line)
 }
 
+#[cfg(test)]
+mod state_compass_tests;
 #[cfg(test)]
 mod state_explorer_tests;
 #[cfg(test)]

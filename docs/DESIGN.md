@@ -5440,13 +5440,35 @@ answers from its own `Compass`; a state window answers from a `Replica` of what 
 Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
 server, where the folders are. Both draw the same cells.
 
+The views themselves live in `cellix_components::compass::view` (with `give`, the split button,
+and `wrap`, how a paragraph breaks into rows), so they draw with nothing of the machine they're
+on: what they say about a project (`since`, `needs_said`, a brief's `revision`) is worked out in
+`cellix-wire::compass` from what was sent. `cellix::compass_view`, `give` and
+`threads::{wrap, wrap_in}` re-export them.
+
+From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
+whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
+comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
+server looks at most every 250 ms and after each press, because projects are read off a thread
+every few seconds anyway. What the person presses that acts on the workspace comes back as
+`Action::Compass(Press)`: tracking, answering an agent's note, catch-ups, a scout, a to-do, a
+run, a preview, adopting a harness, when they looked, and asking for a plan's drift. The server
+runs it through the same handler as its own window's press. What only moves the window's own
+view stays with the window, and a press that reads that view (whether research is picked)
+carries it. A window below 1.32 isn't told of Compass, is never sent it, and has its presses
+refused. A press in a Brief (`Press::Brief`) names its project and whether it's the
+preview, and a press on a selection carries the recommendations as the window saw them, so one
+that changed since does nothing. The window's selection, what's expanded and Show all stay with
+the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
+surfaces of their own, aren't sent yet.
+
 ## Crates (proposed)
 
 | Crate | Role |
 |---|---|
 | `cellix-core` | Buffers, undo, workspace, commands |
 | `cellix-input` | Simple, Vim and Neovim modes |
-| `cellix-components` | Shared client components: console controls, and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
+| `cellix-components` | Shared client components: console controls, Compass's views (`compass::view`), and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
 | `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; since 1.13 the state route's messages (`state`); see `docs/plans/server-client.md` §4 and `docs/plans/client-drawing.md` §3 |
@@ -5606,7 +5628,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
   that grid as it paints a frame, so a held line scrolled to or a typed letter is on screen
   in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
-  last grid shown, stale, until the new link draws.
+  last grid shown, stale, until the new link draws. A program's pictures come as the frame
+  route's bitmaps: both windows put the pixels they hold into the drawn grid by id
+  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
@@ -5710,10 +5734,43 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view back through history and its selection are its own, and what it's typed goes to the
   program as actions, never predicted. A
   peer older than 1.30 is told of no programs.
+- **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
+  frame route's: after a batch's text of a document, a `Colours` change gives lines the
+  window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the
+  revision they were read at. A window keeps colours only of lines it holds: it takes none
+  of a line it doesn't, and they go with the text it lets go. Across a splice it moves them
+  with their lines: those of the lines the splice touched go, those after it move by the
+  lines it added or took away, and where the splice isn't in what it holds, each held line
+  is wholly before or after it by bytes, as its chunk is. So the server, which knows what it
+  sent, knows what the window keeps: per window and document it keeps a hash of each line's
+  runs, moves that record across a revision made by one splice by the same rule (several
+  splices, a snapshot or an invalidate start it again), lets go of lines a watch no longer
+  covers or asks for again, and sends only lines whose runs differ from what the window
+  holds: after a letter typed, that line. A small file is highlighted as the batch is made;
+  a bigger one is asked of the editor's worker; a large one, past the whole-file limit, a
+  window of its text at a time around the lines watched, as the frame route colours it, each
+  line sent once the window holding it is read. A file no highlighter reads is sent none.
+  The window draws colours in its own theme (`token_colour`, the frame route's mapping of
+  tokens to theme colours); an unknown token is drawn as text. A peer older than 1.31 is
+  sent none.
+- **The side pane.** A state window shows the workspace's programs (the shell's
+  `programs`) in a side pane of its own (`state::window::side`), at its right, as the
+  frame route's dock: its width is the frame route's (46% of the window, at least 40
+  columns, leaving the editor 44; dragged, at least 24 each side), taken off the window's
+  right before the editor's area is laid out or split, and the status row runs under both.
+  It opens when a program is first listed, shows the one in front of its tab strip (the
+  shared `tabs` strip, with a program's icon as the tab's mark) and only that one is
+  watched, at the size of the pane's body; the others are let go. A press in it gives it the
+  keyboard: keys and pastes then go to the program and the editor's caret is drawn
+  unfocused. Ctrl+J, as on the frame route, brings the pane with the keyboard or puts it
+  away; with no program it asks the server for a terminal (the `toggle_terminal` command, on
+  the file in front). The line between them drags. Below the compact width (70 columns) the
+  pane takes the whole window while it has the keyboard, and gives it back when it hasn't.
+  A question over the window comes first: it takes keys and presses before the pane.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
-- Not yet on the state route: everything but the tabs and the text of plain documents —
-  highlighting, suggestions, find, splits, the side pane, Review and every other surface,
+- Not yet on the state route: everything but the tabs, the text of plain documents and its
+  colours, and the side pane — suggestions, find, splits, Review and every other surface,
   and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 

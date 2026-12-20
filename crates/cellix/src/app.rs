@@ -85,6 +85,7 @@ mod brief;
 mod checks;
 mod clashes;
 mod comment_undo;
+mod compass_state;
 mod compass_ui;
 mod context_drop;
 mod desktop_page;

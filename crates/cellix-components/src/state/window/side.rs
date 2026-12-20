@@ -1,0 +1,203 @@
+//! The side pane of a state window (1.30's programs): its place at the window's right, the
+//! window's own choice of whether it shows, how wide, and which program is in front, its strip
+//! of program tabs, and the line between it and the editor that's dragged to size it. The
+//! editor's splits divide only what's left of it (claude-surfaces' layout).
+
+use cellix_render::{Bounds, Grid, Rect};
+use cellix_wire::state::{ObjectId, ProgramTab};
+
+use super::Hit;
+use crate::look::Look;
+use crate::state::replica::Replica;
+use crate::tabs;
+
+/// Share of the room right of the tree the pane opens with, in percent, as the frame route's
+/// (`dock.rs`' `SHARE`).
+/// Columns between the side pane's line and its program's text.
+const INSET: u16 = 1;
+const SHARE: u16 = 46;
+/// The pane's least columns at the width it opens, and the editor's beside it (`MIN_WIDTH`,
+/// `MIN_MAIN`).
+const LEAST: u16 = 40;
+const LEAST_EDITOR: u16 = 44;
+/// Columns each side keeps however far the line between them is dragged (`DRAGGED_LEAST`).
+const DRAGGED_LEAST: u16 = 24;
+
+/// Where the side pane stands: the line at its left, its strip of tabs, and its body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SideArea {
+    pub divider: Rect,
+    pub tabs: Rect,
+    pub body: Rect,
+}
+
+/// The window's own side pane: nothing of it goes over the wire.
+#[derive(Debug, Default)]
+pub struct Side {
+    /// Shown: opened when the shell first lists a program, then as the person chooses.
+    pub open: bool,
+    /// The shell has listed a program, which opened it once.
+    listed: bool,
+    /// Columns the person dragged it to.
+    pub width: Option<u16>,
+    /// It has the keyboard, not the editor's pane.
+    pub focused: bool,
+    /// The program in front.
+    pub active: Option<ObjectId>,
+    /// The line between it and the editor is being dragged.
+    pub dragging: bool,
+    strip: tabs::Strip,
+    turned: Option<(usize, usize)>,
+}
+
+impl Side {
+    /// Takes the shell's programs: the pane opens the first time it lists any, and the
+    /// program in front stays, or the first takes its place when it's gone.
+    pub fn take_programs(&mut self, programs: &[ProgramTab]) {
+        if programs.is_empty() {
+            self.active = None;
+            return;
+        }
+        if !self.listed {
+            self.listed = true;
+            self.open = true;
+        }
+        if self
+            .active
+            .is_none_or(|id| !programs.iter().any(|p| p.id == id))
+        {
+            self.active = programs.first().map(|p| p.id);
+        }
+    }
+
+    /// Brings it with the keyboard, for a program on its way.
+    pub fn bring(&mut self) {
+        self.listed = true;
+        self.open = true;
+        self.focused = true;
+    }
+
+    /// Puts it away, as the person chooses: a program listed later doesn't bring it back.
+    pub fn put_away(&mut self) {
+        self.listed = true;
+        self.open = false;
+        self.focused = false;
+    }
+
+    /// Where it stands in a window `size` with `left` columns of tree, or none while it's put
+    /// away or has nothing to show. A window too narrow for it beside the editor shows it
+    /// over the whole of the editor's room while it has the keyboard, and not otherwise.
+    pub fn area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
+        if !self.open || self.active.is_none() {
+            return None;
+        }
+        let (w, h) = size;
+        let room = w.saturating_sub(left);
+        let rows = h.saturating_sub(1);
+        let (x, width) = if compact {
+            if !self.focused {
+                return None;
+            }
+            (left, room)
+        } else {
+            let width = match self.width {
+                Some(width) => width.min(room.saturating_sub(DRAGGED_LEAST + 1)),
+                None => (room * SHARE / 100)
+                    .max(LEAST)
+                    .min(room.saturating_sub(LEAST_EDITOR + 1)),
+            };
+            if width < DRAGGED_LEAST {
+                return None;
+            }
+            (w - width, width)
+        };
+        let divider = if compact {
+            Rect::new(x, 0, 0, rows)
+        } else {
+            Rect::new(x - 1, 0, 1, rows)
+        };
+        // The program's text stands a column off the line, level with its tab's icon, as
+        // the frame route's pane holds it inside its edge.
+        Some(SideArea {
+            divider,
+            tabs: Rect::new(x, 0, width, 1),
+            body: Rect::new(
+                x + INSET,
+                1,
+                width.saturating_sub(INSET),
+                rows.saturating_sub(1),
+            ),
+        })
+    }
+
+    /// The width a drag of its line to column `x` gives it in a window `w` wide with `left`
+    /// columns of tree: each side keeps its least.
+    pub fn drag(&mut self, x: u16, w: u16, left: u16) {
+        let room = w.saturating_sub(left);
+        let width = w.saturating_sub(x + 1);
+        self.width = Some(width.clamp(DRAGGED_LEAST, room.saturating_sub(DRAGGED_LEAST + 1)));
+    }
+
+    /// Draws the line at its left, and its strip of tabs, as every window draws a strip
+    /// (`tabs`), the program in front in front, and says where presses land.
+    pub fn draw_chrome(
+        &mut self,
+        look: Look,
+        replica: &Replica,
+        area: SideArea,
+        hover: Option<(u16, u16)>,
+        grid: &mut Grid,
+        hits: &mut Vec<(Rect, Hit)>,
+    ) {
+        let theme = look.theme;
+        if area.divider.w > 0 {
+            grid.fill(area.divider, theme.tab);
+            let middle = f32::from(area.divider.x) + 0.5;
+            let bounds = Bounds::cells(middle, 0.0, 0.0, f32::from(area.divider.h));
+            grid.hairline(bounds, theme.border);
+            hits.push((area.divider, Hit::SideLine));
+        }
+        let tabs_area = area.tabs;
+        grid.fill(tabs_area, theme.tab);
+        let under = Bounds::cells(
+            f32::from(tabs_area.x),
+            f32::from(tabs_area.y) + 1.0,
+            f32::from(tabs_area.w),
+            0.0,
+        );
+        grid.hairline(under, theme.border);
+        let programs = &replica.shell.programs;
+        let each: Vec<tabs::Tab> = (programs.iter().enumerate())
+            .map(|(i, p)| tabs::Tab {
+                name: &p.label,
+                mark: tabs::Mark::Program(crate::icons::program_icon(&p.name, p.shell, p.browser)),
+                dirty: false,
+                front: Some(p.id) == self.active,
+                key: tabs::key(i, &p.label),
+            })
+            .collect();
+        let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
+        let front = (programs.iter())
+            .position(|p| Some(p.id) == self.active)
+            .unwrap_or(0);
+        let strip = tabs::strip(look.measure, tabs_area, &widths, front, self.turned);
+        tabs::draw(grid, look, tabs_area, &each, &strip, hover);
+        for &(i, x, w) in &strip.tabs {
+            hits.push((
+                Rect::new(x, tabs_area.y, w, 1),
+                Hit::Program(programs[i].id),
+            ));
+        }
+        self.strip = strip;
+    }
+
+    /// Turns its strip a tab on, or back, as the wheel over it does.
+    pub fn turn(&mut self, replica: &Replica, on: bool) {
+        let front = (replica.shell.programs.iter())
+            .position(|p| Some(p.id) == self.active)
+            .unwrap_or(0);
+        if let Some(turned) = self.strip.turned(on, front) {
+            self.turned = Some(turned);
+        }
+    }
+}

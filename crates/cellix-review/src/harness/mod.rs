@@ -330,7 +330,7 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
 
 /// Where a project's harness is kept: in its `.cellix` folder, beside the draft and the roles
 /// the harness writes, which are committed from there too.
-pub const FILE_NAME: &str = ".cellix/harness.json";
+pub const FILE_NAME: &str = cellix_wire::compass::HARNESS_FILE;
 /// Where it was kept before 0.29: the project's root. It's read there while nothing is at
 /// `FILE_NAME`, and the next save moves it.
 pub const LEGACY_FILE_NAME: &str = "cellix-harness.json";

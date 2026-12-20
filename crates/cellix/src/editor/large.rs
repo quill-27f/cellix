@@ -128,7 +128,6 @@ impl Editor {
         path: &std::path::Path,
     ) -> Rc<[super::Span]> {
         let rope = self.buffer.rope();
-        let revision = self.buffer.revision();
         let start = rope.line_to_char(first_line);
         let left = self.left();
         let at = if left > 4096 && self.simple_line(first_line) {
@@ -136,12 +135,24 @@ impl Editor {
         } else {
             start
         };
+        (self.colour_window(at, path)).map_or_else(Rc::default, |(_, spans)| spans)
+    }
+
+    /// The window of a large file's colours that holds char `at`, by the char it starts at,
+    /// once the worker has it; asked of it otherwise, one window at a time.
+    pub(super) fn colour_window(
+        &self,
+        at: usize,
+        path: &std::path::Path,
+    ) -> Option<(usize, Rc<[super::Span]>)> {
+        let rope = self.buffer.rope();
+        let revision = self.buffer.revision();
         let from = (at / 8192).saturating_sub(1) * 8192;
         let colours = self.scan.colours.borrow();
         if colours.0 == revision
             && let Some((_, spans)) = colours.1.iter().find(|(offset, _)| *offset == from)
         {
-            return spans.clone();
+            return Some((from, spans.clone()));
         }
         // One request at a time for this revision. A finished window wakes
         // every view, including one still waiting for its own colours.
@@ -155,7 +166,7 @@ impl Editor {
                 rope.char_to_byte(from),
             );
         }
-        Rc::default()
+        None
     }
 
     pub(crate) fn large_conflicts(&self) -> Rc<Vec<Conflict>> {

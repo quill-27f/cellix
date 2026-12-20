@@ -195,6 +195,8 @@ impl CellixView {
         client.window.theme = theme;
         let mut grid = Grid::new(1, 1, cellix_render::Style::default());
         client.draw(&mut grid, measure);
+        // Its pictures' pixels, sent once as bitmaps, as a frame's are.
+        self.held.fill(&mut grid);
         self.route.drawn = Some(grid);
         self.route.dirty = false;
     }

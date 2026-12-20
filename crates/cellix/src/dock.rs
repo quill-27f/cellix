@@ -712,25 +712,8 @@ const LEADING_WORDS: [&str; 18] = [
     "after", "before", "into", "about",
 ];
 
-/// Cellix's own mark for a program in the side pane, by what the pane calls it. One meaning
-/// each: an agent with no mark of its own is a filled square with its initial, a shell and a
-/// task are a prompt, and nothing is a hollow square, which read as a box to tick.
-pub fn program_icon(name: &str, shell: bool, browser: bool) -> Icon {
-    match name {
-        _ if shell => Icon::Terminal,
-        _ if browser => Icon::Globe,
-        "Claude Code" => Icon::AgentClaude,
-        "Codex" => Icon::AgentCodex,
-        "Gemini CLI" | "Gemini" => Icon::AgentGemini,
-        "OpenCode" => Icon::AgentOpenCode,
-        "Copilot CLI" | "Copilot" => Icon::AgentCopilot,
-        "Cursor CLI" | "Cursor" => Icon::AgentCursor,
-        "Kiro CLI" | "Kiro" => Icon::AgentKiro,
-        // Any agent that speaks the Agent Client Protocol, as a kind: a link, what it is.
-        "ACP agent" => Icon::Link,
-        _ => Icon::Program,
-    }
-}
+// The frame route's callers name it here until they move to the components' own.
+pub use cellix_components::icons::program_icon;
 
 /// The mark a view's tab has before its name.
 fn view_icon(view: Front) -> Icon {

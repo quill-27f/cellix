@@ -96,6 +96,8 @@ EXPECT = {
     "107-folder-create-light": "Create folder",
     "107-folder-cant": "Can't create",
     "108-terminal-ask": "FAILED",
+    "108-terminal-state": "FAILED",
+    "108-terminal-state-light": "FAILED",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -5444,6 +5446,12 @@ with scene_home.tour_root(binary) as made:
     if CELLS:
         selected.append(["until", "Ask"])
     shoot("108-terminal-ask", selected, CODE_FILE, size="150x44", env=in_shell(caches[0]))
+    # The same terminal in a window on the state route (#115): its side pane, drawn by the
+    # window itself from the program's lines, beside the editor, dark and light.
+    for name, light in (("108-terminal-state", {}), ("108-terminal-state-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0]],
+                  CODE_FILE, size="150x44", env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.
