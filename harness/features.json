@@ -14991,5 +14991,19 @@
     "title": "A state window gets the colours of a file past the highlighter's whole-file limit, a window of its text at a time, at its top and far down",
     "test": "a_large_files_colours_come_a_window_at_a_time",
     "passes": true
+  },
+  {
+    "id": "state-side-pane",
+    "milestone": 17,
+    "title": "A state window shows the workspace's program in a side pane beside the editor, which takes the keyboard when pressed, drags at its line, and is brought or put away with Ctrl+J, which starts a terminal when there's none",
+    "test": "a_window_shows_its_side_panes_program_beside_the_editor",
+    "passes": true
+  },
+  {
+    "id": "state-side-pane-terminal",
+    "milestone": 17,
+    "title": "Ctrl+J in a state window with no program starts a terminal on the server and shows it in the side pane with the keyboard",
+    "test": "ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane",
+    "passes": true
   }
 ]

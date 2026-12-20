@@ -5645,13 +5645,27 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   a bigger one is asked of the editor's worker; a large one, past the whole-file limit, a
   window of its text at a time around the lines watched, as the frame route colours it, each
   line sent once the window holding it is read. A file no highlighter reads is sent none.
-  The window draws colours in its own theme (`Ink::token`, the frame route's mapping of
+  The window draws colours in its own theme (`token_colour`, the frame route's mapping of
   tokens to theme colours); an unknown token is drawn as text. A peer older than 1.31 is
   sent none.
+- **The side pane.** A state window shows the workspace's programs (the shell's
+  `programs`) in a side pane of its own (`state::window::side`), at its right, as the
+  frame route's dock: its width is the frame route's (46% of the window, at least 40
+  columns, leaving the editor 44; dragged, at least 24 each side), taken off the window's
+  right before the editor's area is laid out or split, and the status row runs under both.
+  It opens when a program is first listed, shows the one in front of its tab strip (the
+  shared `tabs` strip, with a program's icon as the tab's mark) and only that one is
+  watched, at the size of the pane's body; the others are let go. A press in it gives it the
+  keyboard: keys and pastes then go to the program and the editor's caret is drawn
+  unfocused. Ctrl+J, as on the frame route, brings the pane with the keyboard or puts it
+  away; with no program it asks the server for a terminal (the `toggle_terminal` command, on
+  the file in front). The line between them drags. Below the compact width (70 columns) the
+  pane takes the whole window while it has the keyboard, and gives it back when it hasn't.
+  A question over the window comes first: it takes keys and presses before the pane.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
-  colours — suggestions, find, splits, the side pane, Review and every other surface,
+  colours, and the side pane — suggestions, find, splits, Review and every other surface,
   and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 

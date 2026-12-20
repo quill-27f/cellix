@@ -123,6 +123,16 @@ impl StateClient {
         }
     }
 
+    /// Puts the window's side pane away, as Ctrl+J does, letting go of the program it
+    /// watched, for a test that watches programs by hand. Before a program is listed, none
+    /// brings it back, and none is sized to it.
+    pub(crate) fn side_away(&mut self) {
+        assert!(self.state.started(), "a window to put it away in");
+        self.state.window.side.put_away();
+        let out = self.state.window.watch(&mut self.state.replica);
+        self.out(out);
+    }
+
     pub(crate) fn send(&mut self, msg: &ClientMsg) {
         let [plain, remote] = wire_bytes(msg, &mut self.streams.0);
         self.up[0] += plain;
