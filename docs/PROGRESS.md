@@ -5829,3 +5829,14 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
   - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
 - No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
 - Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.
+
+## 2026-12-20 · The Task page drawn from cellix-components (#115)
+
+- `agent_task.rs`'s drawing is now `cellix_components::agent_task::View`. That covers the timeline, the step's side, the context bar, presses and scrolling, along with `clock`, `took`, `turn_key`, `wrap_name`, and `transcript::tokens`, which is re-exported where it was. The app's `TaskPage` derefs to the view and keeps what reads: the log, each turn's changes from git off the main thread, and the transcript's context. Its `show_task` and `show_latest` read the context after the view's.
+- The values moved to the wire, and their old homes re-export them:
+  - From cellix-review's `tasks` to `cellix_wire::review::tasks`: `Event`, the steps, `Task`, `plan_versions` and `now`. `Event::rank` and `Task::approved` are now pub.
+  - From cellix-agent to `cellix_wire::agent`: `AgentState` and `AgentEvent`.
+  - Components takes `libc` on unix for the local clock, as the app does.
+- Test: `a_task_page_draws_from_what_it_was_given` draws a task made in memory, with no log, git or transcript. It shows the name, the prompt, a changed file and its +12. It went red when the view ignored the changes it was given. The app's 22 Task tests pass unchanged.
+- Pixel-identical: I toured the 8 task scenes before (7908b582) and after. The pictures differ only in the clock times, since the stand-in tasks are stamped from when the tour ran, and in the words after a time on the same row, which shift with its width. The screens' text is the same with times masked. Air: 0 under 8 px in both. ui-expert not run, since nothing drawn changed.
+- Unverified: the Task page on the state route, which needs its values sent over the wire first. Next: todos.rs, now that `give` and `wrap` are in.

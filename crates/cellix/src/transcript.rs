@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub use cellix_components::agent_task::tokens;
+
 /// Where Cellix keeps the pages it makes of transcripts, inside the project's `.cellix`.
 pub const PAGES: &str = ".cellix/transcripts";
 /// A step's output past this many lines is cut to its last ones.
@@ -99,22 +101,6 @@ impl Usage {
             tokens(self.output)
         ));
         text
-    }
-}
-
-/// A count of tokens as a person reads it: 940, 41k, 3.1M.
-pub fn tokens(count: u64) -> String {
-    if count >= 1_000_000 {
-        let tenths = (count + 50_000) / 100_000;
-        if tenths.is_multiple_of(10) {
-            format!("{}M", tenths / 10)
-        } else {
-            format!("{}.{}M", tenths / 10, tenths % 10)
-        }
-    } else if count >= 1_000 {
-        format!("{}k", (count + 500) / 1_000)
-    } else {
-        count.to_string()
     }
 }
 

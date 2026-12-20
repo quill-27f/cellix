@@ -5597,6 +5597,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the language servers and their ways to install (`servers`; installing stays in the app's
   `install`), the agents Cellix knows (`agents`), and the person's own agents, the choices a
   setting can name and which file each setting is saved in (`settings`).
+- The Task page is a component (`cellix_components::agent_task::View`): the timeline, the
+  step's side with its plan, prompt, changed files, tests, comments and decisions, the
+  context bar, where a press lands and how each side scrolls. It draws from values: the tasks
+  (`cellix_wire::review::tasks`, which cellix-review works out from the log and re-exports),
+  what each turn changed and how full each session's context was. The app's `TaskPage` derefs
+  to it and keeps the reading: the log, git off the main thread and the agent's transcript.
+  What an agent is doing (`AgentState`, `AgentEvent`) is in `cellix_wire::agent`, which
+  cellix-agent re-exports.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

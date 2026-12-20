@@ -1,4 +1,5 @@
 //! Layout, drawing and interaction shared by Cellix windows.
+pub mod agent_task;
 pub mod agents;
 pub mod cdp;
 pub mod commands;
