@@ -4997,3 +4997,71 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     assert_eq!(item.state, cellix_review::todos::State::Doing);
     assert_eq!(item.owner, app.dock.session_label(0));
 }
+
+/// Compass draws from what it read, not from its reader (#115 step 5): a replica of what this
+/// window's Compass holds, as a server sends it to a state window, draws the sidebar, a
+/// research project's page and All projects cell for cell as the window's own Compass does.
+#[test]
+fn compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
+    use cellix_components::compass::Source;
+    use cellix_render::Rect;
+
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    track_research(&mut app);
+    open_research(&mut app);
+    let root = app.workspace.root().to_path_buf();
+    let page = app.compass_page.clone().expect("the research page is open");
+    let replica = app.compass.replica(&[root.as_path()]);
+    let surfaces = |source: &dyn Source| {
+        let look = (None, &app.view.theme, &*app.view.measure);
+        let blank = || Grid::new(170, 70, app.background());
+        let mut side = blank();
+        crate::compass_view::side(
+            Some(&mut side),
+            Rect::new(0, 0, 44, 70),
+            (source, &root, &app.compass_side),
+            look,
+        );
+        let mut whole = blank();
+        crate::compass_view::page(
+            Some(&mut whole),
+            Rect::new(0, 0, 170, 70),
+            (source, &page, &root, false),
+            look,
+        );
+        let mut all = blank();
+        let around = crate::compass_view::Around {
+            here: &root,
+            known: 1,
+            untracked: &[],
+        };
+        crate::compass_view::all(
+            Some(&mut all),
+            Rect::new(0, 0, 120, 70),
+            (source, &page, &around),
+            look,
+        );
+        [side, whole, all]
+    };
+    let own = surfaces(&app.compass);
+    for (grid, words) in own
+        .iter()
+        .zip(["THIS PROJECT", "Table 1 · Results", "WHERE EACH ONE IS"])
+    {
+        assert!(
+            grid.text().contains(words),
+            "{words:?} missing:\n{}",
+            grid.text()
+        );
+    }
+    let sent = surfaces(&replica);
+    for (own, sent) in own.iter().zip(&sent) {
+        assert!(
+            own == sent,
+            "the replica draws:\n{}\nthe window:\n{}",
+            sent.text(),
+            own.text()
+        );
+    }
+}

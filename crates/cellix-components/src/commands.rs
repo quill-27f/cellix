@@ -76,7 +76,7 @@ pub fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 181] = [
+pub const COMMANDS: [(&str, Command); 182] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -183,6 +183,7 @@ pub const COMMANDS: [(&str, Command); 181] = [
     ("View: Show Notifications", Command::ShowInbox),
     ("View: Show Workspaces", Command::ShowWorkspaces),
     ("View: Show Browser", Command::ShowBrowser),
+    ("View: Show Ports", Command::ShowPorts),
     ("Agent: List Agents", Command::ListAgents),
     ("Notebook: Run Cell", Command::RunCell),
     ("Notebook: Run All Cells", Command::RunAllCells),
@@ -309,7 +310,7 @@ pub const COMMANDS: [(&str, Command); 181] = [
 /// Each palette command's name on the state route (#115): given once and kept, whatever its
 /// title becomes, so a window and a server of other versions agree on what it names. A new
 /// command takes a new id, and an id is never given to another command.
-pub const IDS: [(&str, Command); 181] = [
+pub const IDS: [(&str, Command); 182] = [
     ("save", Command::Save),
     ("undo", Command::Undo),
     ("redo", Command::Redo),
@@ -491,6 +492,7 @@ pub const IDS: [(&str, Command); 181] = [
     ("previous_conflict", Command::PreviousConflict),
     ("abort_merge", Command::AbortMerge),
     ("quit", Command::Quit),
+    ("show_ports", Command::ShowPorts),
 ];
 
 /// A palette command's id on the state route.

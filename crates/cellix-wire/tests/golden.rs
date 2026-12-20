@@ -84,7 +84,12 @@ fn golden_bytes() -> Vec<u8> {
         version: "0.0.0".into(),
         client: ClientKind::Test,
         runtime: None,
-        display: Display::default(),
+        // The machine it runs on, for the other windows' note (1.25, #108).
+        display: Display {
+            machine: Some("dev-box".into()),
+            window: Some(7),
+            ..Display::default()
+        },
         caps: Caps {
             grid_history: true,
             regions: true,
@@ -115,6 +120,12 @@ fn golden_bytes() -> Vec<u8> {
             folder: "/home/me/api".into(),
             place: "api".into(),
             here: true,
+        }],
+        // Another window on the workspace (1.25, #108).
+        others: vec![cellix_wire::Elsewhere {
+            view: 2,
+            kind: ClientKind::Desktop,
+            machine: Some("studio".into()),
         }],
         ..Summary::default()
     });
@@ -175,6 +186,12 @@ fn golden_bytes() -> Vec<u8> {
     });
     cellix_wire::write(&mut out, &request, false).unwrap();
     cellix_wire::write(&mut out, &reply, false).unwrap();
+    let forwards = ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]);
+    cellix_wire::write(&mut out, &forwards, false).unwrap();
+    cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -198,6 +215,7 @@ fn golden_bytes() -> Vec<u8> {
         .into_iter()
         .chain(golden_tree())
         .chain(golden_program())
+        .chain(golden_files())
         .chain(golden_colours())
     {
         match msg {
@@ -872,7 +890,9 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.5.bin"), true);
     replay(include_bytes!("golden/wire-1.11.bin"), true);
     replay(include_bytes!("golden/wire-1.12.bin"), true);
+    replay(include_bytes!("golden/wire-1.13.bin"), true);
     replay(include_bytes!("golden/wire-1.16.bin"), true);
+    replay(include_bytes!("golden/wire-1.21.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1110,6 +1130,93 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         rmp_serde::to_vec_named(&plain).unwrap(),
         rmp_serde::to_vec_named(&old).unwrap()
     );
+}
+
+#[test]
+fn file_transfers_require_wire_1_24_and_round_trip() {
+    const { assert!(cellix_wire::MINOR >= cellix_wire::files::SINCE) };
+    let mut previous = &include_bytes!("golden/wire-1.13.bin")[..];
+    let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut previous).unwrap() else {
+        panic!()
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode(&bytes).unwrap() else {
+        panic!()
+    };
+    assert!(hello.minor < cellix_wire::files::SINCE);
+    for msg in golden_files() {
+        match msg {
+            Either::Client(m) => assert_eq!(
+                cellix_wire::decode::<ClientMsg>(&cellix_wire::encode(&m).unwrap()).unwrap(),
+                m
+            ),
+            Either::Server(m) => assert_eq!(
+                cellix_wire::decode::<ServerMsg>(&cellix_wire::encode(&m).unwrap()).unwrap(),
+                m
+            ),
+        }
+    }
+}
+
+fn golden_files() -> Vec<Either> {
+    use cellix_wire::files::{Open, Reply, Request};
+    let client = |m| Either::Client(ClientMsg::Files(m));
+    let server = |m| Either::Server(ServerMsg::Files(m));
+    let name = "été 1.txt".to_owned();
+    vec![
+        server(Reply::Open {
+            action: Open::Browser,
+            target: "https://example.org/".into(),
+        }),
+        client(Request::Upload {
+            id: 7,
+            name: name.clone(),
+            size: 2,
+        }),
+        server(Reply::Written {
+            id: 7,
+            bytes: 0,
+            to: "docs".into(),
+        }),
+        client(Request::Write(vec![0, 255])),
+        server(Reply::Written {
+            id: 7,
+            bytes: 2,
+            to: String::new(),
+        }),
+        client(Request::Commit),
+        server(Reply::Uploaded {
+            id: 7,
+            name: name.clone(),
+        }),
+        server(Reply::Offer {
+            id: 1,
+            action: Open::Download,
+            name,
+        }),
+        client(Request::Next { id: 1 }),
+        server(Reply::Entry {
+            id: 1,
+            path: String::new(),
+            size: Some(2),
+        }),
+        client(Request::Next { id: 1 }),
+        server(Reply::Data {
+            id: 1,
+            bytes: vec![0, 255],
+        }),
+        client(Request::Next { id: 1 }),
+        server(Reply::Done { id: 1, left_out: 2 }),
+        client(Request::CancelUpload),
+        client(Request::Cancel { id: 2 }),
+        server(Reply::Failed {
+            id: 3,
+            reason: "missing".into(),
+        }),
+        server(Reply::UploadFailed {
+            id: 7,
+            reason: "full".into(),
+        }),
+    ]
 }
 
 /// A peer from before 1.21 reads an agent's question, a kind it doesn't know, as Unknown

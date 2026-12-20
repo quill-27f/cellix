@@ -8,6 +8,7 @@
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
 mod chrome;
+mod palette;
 mod pane;
 mod prediction;
 mod program;
@@ -22,6 +23,7 @@ use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, To
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
 pub use chrome::Chrome;
+pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use program::{ProgramPart, Said};
@@ -139,6 +141,8 @@ pub struct Window {
     /// The side pane: whether it shows, how wide, which program is in front, and whether it
     /// has the keyboard, all this window's own.
     pub side: Side,
+    /// The command palette, over the window while it's open.
+    pub palette: Palette,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -215,6 +219,7 @@ impl Window {
             opening: None,
             asking: Asking::default(),
             side: Side::default(),
+            palette: Palette::default(),
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -769,6 +774,9 @@ impl Window {
             text.push_str(said);
         }
         self.chrome.draw_status(look, &text, layout.status, grid);
+        let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
+        let screen = self.palette_screen(measure);
+        (self.palette).draw(grid, screen, hover, (measure, &theme));
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
@@ -798,7 +806,12 @@ impl Window {
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
         }
-        // The side pane's, after the question's and before the editor's.
+        if self.palette.is_open() {
+            let mut out = self.palette_input(replica, input, measure);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input) {
             self.lay_out();
             self.clamp(replica);
@@ -1041,6 +1054,10 @@ impl Window {
         let command = mods.ctrl || mods.cmd;
         if command {
             return match key {
+                Key::Char('p' | 'P') if mods.shift => {
+                    self.palette.open();
+                    Vec::new()
+                }
                 Key::Char('s') => self.act(replica, Action::Save),
                 Key::Char('w') => self.act(replica, Action::Close),
                 Key::Char('c') => self.copy(replica).into_iter().collect(),
@@ -1067,6 +1084,10 @@ impl Window {
             };
         }
         match key {
+            Key::F(1) => {
+                self.palette.open();
+                Vec::new()
+            }
             Key::Char(c) => self.type_text(replica, &c.to_string()),
             Key::Enter => self.type_text(replica, "\n"),
             Key::Tab => self.type_text(replica, "    "),

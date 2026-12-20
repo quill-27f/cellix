@@ -188,6 +188,19 @@ pub struct Summary {
     /// Whether the workspace has changes to review. (1.1)
     #[serde(default)]
     pub changes: bool,
+    /// The other windows attached to the workspace, without this one (1.25, #108).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Elsewhere>,
+}
+
+/// Another window attached to the same workspace: its view, what kind of client it is and
+/// the machine it runs on, where it said (1.25, #108).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub view: u32,
+    pub kind: crate::ClientKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 impl Summary {

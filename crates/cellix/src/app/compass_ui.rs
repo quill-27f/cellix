@@ -202,8 +202,17 @@ impl App {
         }
     }
 
+    /// What the views read Compass through.
+    fn compass_source(&self) -> &dyn cellix_components::compass::Source {
+        &self.compass
+    }
+
     pub(super) fn draw_compass_side(&self, grid: &mut Grid, area: Rect, theme: &Theme) {
-        let state = (&self.compass, self.workspace.root(), &self.compass_side);
+        let state = (
+            self.compass_source(),
+            self.workspace.root(),
+            &self.compass_side,
+        );
         view::side(
             Some(grid),
             area,
@@ -218,7 +227,11 @@ impl App {
             return Vec::new();
         };
         let theme = self.view.theme.on_frame();
-        let state = (&self.compass, self.workspace.root(), &self.compass_side);
+        let state = (
+            self.compass_source(),
+            self.workspace.root(),
+            &self.compass_side,
+        );
         view::side(None, area, state, (None, &theme, &*self.view.measure))
     }
 
@@ -1985,7 +1998,7 @@ impl App {
         self.draw_compass_tab(grid, &page.title());
         let area = self.sheet_area();
         let state = (
-            &self.compass,
+            self.compass_source(),
             page,
             self.workspace.root(),
             self.compass_beside(page),
@@ -2065,7 +2078,7 @@ impl App {
         };
         let area = self.sheet_area();
         let state = (
-            &self.compass,
+            self.compass_source(),
             page,
             self.workspace.root(),
             self.compass_beside(page),
@@ -2153,7 +2166,7 @@ impl App {
         };
         let area = self.sheet_area();
         let state = (
-            &self.compass,
+            self.compass_source(),
             page,
             self.workspace.root(),
             self.compass_beside(page),

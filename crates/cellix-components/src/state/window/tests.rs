@@ -1708,6 +1708,98 @@ fn a_line_refused_drops_what_waited_and_says_why() {
     assert_eq!(f.window.panes[0].view().caret, (39, 0), "keys go in again");
 }
 
+/// Ctrl+Shift+P opens the command palette over the window, as a frame window's does: what's
+/// typed goes into its field, not the file, and picks out the commands it fits, the keys
+/// move the pick over the headings, and Enter sends the command picked to the file in front
+/// by its id. Select All is the window's own and sends nothing. Esc and a press outside close
+/// it, and the command run last leads the list the next time, under RECENTLY USED.
+#[test]
+fn the_palette_runs_a_command_on_the_file_in_front() {
+    let mut f = fixture("one\ntwo\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.draw();
+    let open = |f: &mut Fixture| {
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        })
+    };
+    let screen = |f: &Fixture| (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+    let commands = |f: &Fixture| -> Vec<(ObjectId, Action)> {
+        (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect()
+    };
+    open(&mut f);
+    let shown = screen(&f);
+    assert!(f.window.palette.is_open());
+    assert!(shown.contains("Type to search"), "{shown}");
+    assert!(shown.contains("Edit: Duplicate Line"), "{shown}");
+    let menu = region::key((
+        std::mem::discriminant(&RegionKind::Menu),
+        region::key("palette"),
+    ));
+    assert!(
+        (f.grid.regions().iter()).any(|r| r.kind == RegionKind::Menu && r.id == menu),
+        "drawn as the palette"
+    );
+    f.sent.clear();
+
+    f.input(Input::Text("undo".into()));
+    let shown = screen(&f);
+    assert!(
+        shown.contains("Edit: Undo") && shown.contains("Ctrl+Z"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Duplicate Line"), "{shown}");
+    assert_eq!(f.window.pending(), 0, "nothing typed into the file");
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
+    f.key(Key::Enter, false);
+    assert!(!f.window.palette.is_open(), "closed once a command runs");
+    assert_eq!(commands(&f), [(A, Action::Command("undo".into()))]);
+    f.sent.clear();
+
+    open(&mut f);
+    let shown = screen(&f);
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = (lines.iter())
+        .position(|l| l.contains("RECENTLY USED"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(lines[at + 1].contains("Edit: Undo"), "{shown}");
+    assert!(lines[at + 2].contains("OTHER COMMANDS"), "{shown}");
+    // Down steps over the heading to the first of the other commands.
+    f.key(Key::Down, false);
+    f.key(Key::Enter, false);
+    let first = commands(&f);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(
+        matches!(&first[0].1, Action::Command(id) if id != "undo"),
+        "{first:?}"
+    );
+    f.sent.clear();
+
+    open(&mut f);
+    f.input(Input::Text("select all".into()));
+    f.key(Key::Enter, false);
+    assert!(f.acts().is_empty(), "the window selects: {:?}", f.acts());
+    f.key(Key::Char('c'), true);
+    assert_eq!(f.copied, ["one\ntwo\n"], "all of it was selected");
+
+    open(&mut f);
+    f.key(Key::Esc, false);
+    assert!(!f.window.palette.is_open(), "Esc closes it");
+    open(&mut f);
+    f.press(0, 23);
+    assert!(!f.window.palette.is_open(), "a press outside closes it");
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
+}
+
 /// A refusal that says what it's about (1.30) drops only what waited for those lines of that
 /// document under that watch: typing, Save and a copy waiting in another file, or for other
 /// lines, go on once their lines come (Codex's batch 7 review, 5).

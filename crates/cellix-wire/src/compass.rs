@@ -873,6 +873,49 @@ pub fn lower_is_better(metric: &str) -> bool {
     })
 }
 
+/// A catch-up running in this window's side pane: its project, its id in the project's log,
+/// the agent reading the history, and whether that agent is asking the person something.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Running {
+    pub root: PathBuf,
+    pub id: String,
+    pub agent: String,
+    pub asking: bool,
+    /// What it waits on before it's given its work: for the agent to say it's ready, or, once
+    /// it's been waited on that long, for the person or its screen to say it is.
+    pub waiting: Waiting,
+    /// The work went in as the start's own last argument, so it never waits on being ready:
+    /// what's left to wait on is only the start's word.
+    pub task_arg: bool,
+}
+
+/// What a catch-up's agent waits on before it's given its work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Waiting {
+    /// Nothing: it has it, or it's starting as agents do.
+    #[default]
+    No,
+    /// Starting, and it hasn't said it's ready yet.
+    Ready,
+    /// It never said it was ready, as where its hooks don't reach Cellix: it's given the work
+    /// once its screen shows it waiting for input, or the person says to.
+    Told,
+    /// Whether the work reached it is unknown, as where a window took the catch-up on from an
+    /// earlier one, or its start never answered at all: the person sends it, and Cellix never
+    /// does on a guess.
+    Lost,
+}
+
+/// A preview is an explicit, one-time local read. It never joins the tracked projects
+/// or starts the periodic reader used by the status bar and All projects.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalBrief {
+    pub project: Project,
+    pub brief: brief::Brief,
+    pub checked: u64,
+    pub current_synthesis: bool,
+}
+
 /// What cellix-review's `brief_actions` keeps of a project.
 pub mod brief_actions {
     use serde::{Deserialize, Serialize};

@@ -328,7 +328,9 @@ impl CellixView {
     }
 
     fn press(&mut self, input: Input) {
+        // A window drawn from data has the keys itself, as the terminal's does.
         if self.shortcut_actions
+            && !self.drawing_state()
             && let Input::Key { key, mods, .. } = &input
             && let Some(name) = self.bindings.action(cellix_wire::key_event(*key, *mods))
         {
