@@ -5731,3 +5731,23 @@ Done:
   - The old queue tests failed (2 of 2 tried, "never started").
   - An old reap test failed after 120 s.
   - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
+
+## 2026-12-20 · Desktop's tests stop the servers they start before they return (claude-desk)
+
+Two Desktop tests left a server behind under load, and batch 10's guard failed verify on them:
+`bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch` returned while its
+`cellix serve` was still in a git call, and `a_missing_local_runtime_can_be_reopened_from_the_banner`
+left a session host. Every Desktop test that opens a workspace with the real CLI only
+disconnected at its end, so each could. They now hold a `tests::Served`, made once the test's
+folders are named and before its windows, so it's dropped after them and before the folders.
+It stops each folder's server with `cellix server stop --yes`, run with the environment the
+server ran in (a guest's home, a cleared environment, a TMPDIR of the test's own), then waits up
+to 30 s until nothing runs from the folders or their sessions folders (`ps`), and fails the
+test if something still does. `Served::under` does the same for each server running under a
+guest's home, found from `ps`, for the console tests whose picker chooses the folder. 22 tests
+hold one: in `tests.rs`, `closing.rs`, `terminal.rs` and `grid_paint.rs`.
+
+All passed under the guard with no leftovers named. The first try missed the compass test's
+second folder and the console tests' servers, which have no sessions folder; the guard named
+both, which is how they were found. Not shown red: the leftovers depended on load.
+`terminal/lead.rs`'s test is left to claude-harness's own fix (e7e54934), not yet in int-039.
