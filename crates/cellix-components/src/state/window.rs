@@ -18,7 +18,7 @@ mod tree;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
 
@@ -753,27 +753,37 @@ impl Window {
                 part.draw(look, replica, area.body, self.side.focused, grid);
             }
         }
-        let mut text = String::new();
-        if let Some(id) = active {
-            // A tab with no file is named by its label.
-            let path = (replica.shell.tabs.iter())
-                .find(|t| t.id == id)
-                .map_or("", |t| if t.path.is_empty() { &t.label } else { &t.path });
+        // Where there are pictures the file and the side pane are sheets on the frame, as the
+        // frame route draws them: their edges after what's on them, before what floats over.
+        if !measure.in_cells() {
+            sheet_edges(&theme, &layout, w, grid);
+        }
+        // As the frame route's status row: what's said at the left, where the caret is at the
+        // right, and no path, which the tab names.
+        let mut caret = String::new();
+        if active.is_some() {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
-            text = format!(" {path}  Ln {}, Col {}", line + 1, column.saturating_add(1));
+            // An edit the server hasn't answered yet.
             if !self.prediction.is_empty() {
-                text.push_str("  ·");
+                caret.push_str("·  ");
             }
+            caret.push_str(&format!(
+                "Ln {}, Col {}",
+                line + 1,
+                column.saturating_add(1)
+            ));
+        }
+        let mut said = Vec::new();
+        if let Some(words) = &self.said {
+            said.push(words.as_str());
         }
         if !self.waiting.is_empty() {
-            text.push_str("  Waiting for the file's lines…");
+            said.push("Waiting for the file's lines…");
         }
-        if let Some(said) = &self.said {
-            text.push_str("  ");
-            text.push_str(said);
-        }
-        self.chrome.draw_status(look, &text, layout.status, grid);
+        let said = said.join("  ");
+        self.chrome
+            .draw_status(look, &said, &caret, layout.status, grid);
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -1372,3 +1382,34 @@ fn merged(mut ranges: Vec<Lines>) -> Vec<Lines> {
 
 #[cfg(test)]
 mod tests;
+
+/// How round a sheet's corners are, as a percentage of a row: the frame route's.
+const SHEET_RADIUS: u8 = 28;
+
+/// The edges of the file's sheet, from the tree to the side pane's column and down to the
+/// status row, and of the side pane's, half way into its column: their corners cut round in
+/// the frame's colour and the theme's line round each, as the frame route draws its sheets.
+/// A sheet under two cells either way has none.
+fn sheet_edges(theme: &Theme, layout: &Layout, w: u16, grid: &mut Grid) {
+    let rows = f32::from(layout.status.y);
+    let left = f32::from(layout.tabs.x);
+    let right = layout.side.map_or(w, |side| side.divider.x);
+    let main = Bounds::cells(left, 0.0, f32::from(right) - left, rows);
+    let side = layout.side.map(|side| {
+        let x = f32::from(side.divider.x) + if side.divider.w > 0 { 0.5 } else { 0.0 };
+        Bounds::cells(x, 0.0, f32::from(w) - x, rows)
+    });
+    let least = cellix_render::UNIT * 2;
+    for bounds in [Some(main), side].into_iter().flatten() {
+        if bounds.w < least || bounds.h < least {
+            continue;
+        }
+        grid.corners(
+            bounds,
+            SHEET_RADIUS,
+            theme.activity.bg,
+            cellix_render::ALL_CORNERS,
+        );
+        grid.panel(bounds, SHEET_RADIUS, None, Some(theme.border));
+    }
+}

@@ -23,6 +23,8 @@ pub(crate) fn hello(minor: u16, state: u16, size: (u16, u16)) -> ClientMsg {
         caps: Caps {
             regions: true,
             state,
+            // It acknowledges a frame as it takes it, which for a test is as it shows it.
+            acks_shown: true,
             ..Caps::default()
         },
     })
@@ -643,7 +645,7 @@ mod route_tests {
             "a frame-only assertion holds on the state route:\n{state}"
         );
         assert!(
-            state.contains("1  one") && state.contains("notes.txt  Ln 1, Col 1"),
+            state.contains("1  one") && state.contains("Ln 1, Col 1"),
             "{state}"
         );
 

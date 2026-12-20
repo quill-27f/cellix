@@ -2019,6 +2019,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut causes = Causes::default();
     causes.add(Cause::Resize);
     let mut last_present = Instant::now();
+    // A frame presented while keys were waiting: acknowledged once they've gone.
+    let mut acknowledge_after_keys: Option<(usize, u64)> = None;
     // Only the direct tier moves by less than a line, so elsewhere a notch stays short.
     let wheel_lines = if display.placement == Some(Placement::Direct) {
         3
@@ -2384,6 +2386,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 blinking = None;
                 redraw = false;
             } else if frame == Frame::Whole {
+                let mut presented = false;
                 let (width, height) = spaces.size();
                 let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
@@ -2415,6 +2418,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     backend.set_lines(lines.1);
                     let mark = out.total();
                     backend.present(&grid, &mut out)?;
+                    presented = true;
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
                         out.flush()?;
@@ -2453,6 +2457,17 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
+                // On the screen now: the frame it shows is acknowledged, after any keys already
+                // waiting, which were decided under the screen before this one (Codex's final
+                // recheck, 4).
+                if presented && let Some(frame) = spaces.presented_frame() {
+                    // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
+                    if ct::poll(Duration::ZERO).unwrap_or(true) {
+                        acknowledge_after_keys = Some(frame);
+                    } else {
+                        spaces.acknowledge(frame);
+                    }
+                }
                 redraw = false;
             }
             if spaces.quit || STOPPED.load(Ordering::Relaxed) {
@@ -2664,8 +2679,10 @@ pub fn run(options: Options) -> io::Result<()> {
                         break;
                     }
                     match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
-                        // The size check above handles it, and compares against the old size.
-                        Some(Event::Resize(..)) | None => {}
+                        // The size check above handles it, and compares against the old size; a
+                        // dialog's time starts again before anything after it in this read.
+                        Some(Event::Resize(..)) => spaces.resized(),
+                        None => {}
                         Some(event) => {
                             let (cols, rows) = spaces.size();
                             let event = match display.row() {
@@ -2681,6 +2698,11 @@ pub fn run(options: Options) -> io::Result<()> {
                             }
                         }
                     }
+                }
+                // The keys that were waiting have gone: the frame presented before them is
+                // acknowledged now.
+                if let Some(frame) = acknowledge_after_keys.take() {
+                    spaces.acknowledge(frame);
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.
                 if left {
@@ -2900,6 +2922,9 @@ mod tests {
                 .contains("\"quit_result\":\"cancelled\"")
         );
         assert!(quit.intercept(&mut spaces, &desktop_request('q'), true));
+        // The question drawn, as the window draws before the person answers it.
+        let (width, height) = spaces.size();
+        spaces.draw(&mut Grid::new(width, height, spaces.space().background()));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Char('y'))));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Enter)));
         quit.sync(&mut out, &mut spaces).unwrap();

@@ -180,6 +180,11 @@ fn a_host_keeps_the_name_of_the_test_that_started_it() {
         .arg("session-host")
         .arg(&socket)
         .env("CELLIX_TEST_NAME", "desktop::tests::a_leaky_one")
+        // Not the test's own output: a host left running would hold it, and what reads the
+        // run through it, open (claude-review of 99f7baec, 1).
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
     // Serving: its socket answers, so it watches the socket and has written what it keeps.

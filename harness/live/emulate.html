@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Emulation fixture</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{margin:0;font:14px system-ui;background:#fff;color:#111}
+#wide{width:600px;height:24px;background:#c33;color:#fff}
+@media (prefers-color-scheme:dark){body{background:#111;color:#eee}}
+</style>
+<pre id="o"></pre>
+<div id="wide">wider than a phone</div>
+<script>
+// The page says what the browser told it, so an outside check can read it back.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const say = () => {
+  o.textContent = `width=${innerWidth} dark=${dark.matches} ` +
+    `overflow=${document.documentElement.scrollWidth > innerWidth} ` +
+    `dpr=${devicePixelRatio} touch=${navigator.maxTouchPoints > 0}`;
+};
+addEventListener('resize', say);
+dark.addEventListener('change', say);
+say();
+// A page not being painted may hold its change events back; the text is read on demand.
+setInterval(say, 100);
+</script>
