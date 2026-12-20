@@ -23,6 +23,7 @@ use cellix_wire::compass::{
 };
 
 use super::Source;
+use crate::measures::elide_in;
 use crate::theme::{Theme, mix};
 use cellix_wire::compass::Waiting;
 
@@ -5476,21 +5477,6 @@ pub fn nearest(series: &cellix_wire::compass::Series, step: f64) -> Option<usize
         (None, Some(_)) => Some(at - 1),
         (None, None) => None,
     }
-}
-
-// TEMP(b2): claude-panels' `measures::elide_in` (eebaefd5) replaces this once it's in int-040.
-fn elide_in(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
-    if measure.width(text, font) <= room {
-        return text.to_string();
-    }
-    let mut chars: Vec<char> = text.chars().collect();
-    while chars.pop().is_some() {
-        let tried = format!("{}…", chars.iter().collect::<String>().trim_end());
-        if measure.width(&tried, font) <= room {
-            return tried;
-        }
-    }
-    String::new()
 }
 
 #[cfg(test)]

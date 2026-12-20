@@ -3,14 +3,14 @@
 //! sends it the workspace's data in batches and takes its actions, and never draws a grid
 //! for it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use std::time::Instant;
 
 use cellix_core::Buffer;
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused,
-    Reply, Shell, Snapshot, Start, VERSION, Watch,
+    Reply, Run, Shell, Snapshot, Start, Token, VERSION, Watch, break_ends,
 };
 
 use super::state_compass::CompassLink;
@@ -22,6 +22,8 @@ use crate::App;
 pub(super) const TREE_MINOR: u16 = 16;
 /// The first minor whose clients read programs.
 pub(super) const PROGRAM_MINOR: u16 = 30;
+/// The first minor whose clients read the colours of code.
+pub(super) const COLOUR_MINOR: u16 = 31;
 /// The first minor whose clients read Compass.
 pub(super) const COMPASS_MINOR: u16 = 32;
 
@@ -60,6 +62,11 @@ struct Watched {
     need: Vec<Lines>,
     /// The revision the client holds, or none until its head is sent.
     revision: Option<u64>,
+    /// Lines in the document at that revision.
+    lines: u32,
+    /// The colours it holds (1.31): the revision they're of, and a hash of each line's runs,
+    /// moved with the lines across a splice as its replica moves them.
+    coloured: Option<(u64, BTreeMap<u32, u64>)>,
 }
 
 /// The state route of one client.
@@ -87,6 +94,8 @@ pub(super) struct Link {
     pub compass: CompassLink,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
+    /// Its client reads the colours of code (1.31).
+    pub colours: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -187,6 +196,89 @@ fn refuse(
     }
 }
 
+/// The colours of the lines a client watches that it wasn't sent at revision `now`: each
+/// line's runs of the highlighter's spans, by byte within the line, for the lines whose
+/// spans are known. A line with none is sent too, so a window lets go of colours its text no
+/// longer has.
+fn colours(
+    app: &App,
+    id: ObjectId,
+    buffer: &Buffer,
+    watched: &mut Watched,
+    now: u64,
+) -> Vec<(u32, Vec<Run>)> {
+    let rope = buffer.rope();
+    let total = rope.len_lines() as u32;
+    let held = match &mut watched.coloured {
+        Some((revision, held)) if *revision == now => held,
+        coloured => &mut coloured.insert((now, BTreeMap::new())).1,
+    };
+    let owed = |line: u32| (watched.need.iter()).any(|n| n.start <= line && line < n.end);
+    let mut out = Vec::new();
+    let mut spans = Vec::new();
+    for range in &watched.interest {
+        for line in range.start.min(total)..range.end.min(total) {
+            spans.clear();
+            // A window keeps colours only of lines it holds.
+            if owed(line) || !app.state_line_spans(id, line as usize, &mut spans) {
+                continue;
+            }
+            let from = rope.line_to_byte(line as usize);
+            let runs = (spans.iter())
+                .map(|s| Run {
+                    start: (s.start - from) as u32,
+                    end: (s.end - from) as u32,
+                    token: token(s.token),
+                })
+                .collect();
+            let hash = hash_of(&runs);
+            if held.insert(line, hash) != Some(hash) {
+                out.push((line, runs));
+            }
+        }
+    }
+    out
+}
+
+fn hash_of(runs: &Vec<Run>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    runs.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Moves the colours a window holds across a splice at byte `at`, at line `first`, that
+/// takes a document of `before` lines to `after`, inserting `insert`, as its replica moves
+/// them: those of the lines it touched go, those after it move.
+fn move_colours(held: &mut BTreeMap<u32, u64>, first: u32, before: u32, after: u32, insert: &str) {
+    let added = break_ends(insert).count() as i64;
+    let moved = i64::from(after.max(1)) - i64::from(before.max(1));
+    let removed = (added - moved).max(0) as u32;
+    let mut kept = std::mem::take(held);
+    let rest = kept.split_off(&(first + removed + 1));
+    kept.retain(|line, _| *line < first);
+    for (line, hash) in rest {
+        kept.insert((i64::from(line) + moved) as u32, hash);
+    }
+    *held = kept;
+}
+
+/// The wire's name for a kind of code.
+fn token(token: cellix_lang::Token) -> Token {
+    use cellix_lang::Token as T;
+    match token {
+        T::Keyword => Token::Keyword,
+        T::String => Token::String,
+        T::Comment => Token::Comment,
+        T::Function => Token::Function,
+        T::Type => Token::Type,
+        T::Number => Token::Number,
+        T::Constant => Token::Constant,
+        T::Attribute => Token::Attribute,
+        T::Heading => Token::Heading,
+    }
+}
+
 fn head(buffer: &Buffer) -> Head {
     Head {
         revision: buffer.revision(),
@@ -213,6 +305,7 @@ impl Link {
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
             refusals_named: false,
+            colours: false,
         }
     }
 
@@ -249,6 +342,8 @@ impl Link {
                     interest: vec![lines],
                     need: Vec::new(),
                     revision: Some(buffer.revision()),
+                    lines: buffer.rope().len_lines() as u32,
+                    coloured: None,
                 },
             );
         }
@@ -278,6 +373,8 @@ impl Link {
                 continue;
             };
             watched.revision = Some(buffer.revision());
+            watched.lines = buffer.rope().len_lines() as u32;
+            watched.coloured = None;
             watched.need.clear();
             // What doesn't fit goes in the batches after, as asked for.
             let mut sent = Vec::new();
@@ -345,6 +442,8 @@ impl Link {
             interest: Vec::new(),
             need: Vec::new(),
             revision: None,
+            lines: 0,
+            coloured: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -372,6 +471,15 @@ impl Link {
             }
         }
         entry.need = owed;
+        // A window lets go of the colours of lines it lets go of, and has none of lines it
+        // asks for again.
+        if let Some((_, colours)) = &mut entry.coloured {
+            let (interest, need) = (&entry.interest, &entry.need);
+            let within = |ranges: &[Lines], line: u32| {
+                (ranges.iter()).any(|r| r.start <= line && line < r.end)
+            };
+            colours.retain(|line, _| within(interest, *line) && !within(need, *line));
+        }
     }
 
     pub fn applied(&mut self, seq: u64) {
@@ -438,6 +546,26 @@ impl Link {
                 None => resend = true,
                 Some(held) if held != now => match buffer.splices_since(held) {
                     Some(splices) => {
+                        let splices: Vec<_> = splices.collect();
+                        // A window's colours move with its lines as its replica moves them:
+                        // where one edit made the revision, by its line; otherwise they're
+                        // all sent again.
+                        let rope = buffer.rope();
+                        watched.coloured = match (watched.coloured.take(), &splices[..]) {
+                            (Some((revision, mut colours)), [s]) if revision == held => {
+                                let first = rope.byte_to_line(s.at.min(rope.len_bytes())) as u32;
+                                let before = watched.lines;
+                                move_colours(
+                                    &mut colours,
+                                    first,
+                                    before,
+                                    s.lines as u32,
+                                    &s.insert,
+                                );
+                                Some((now, colours))
+                            }
+                            _ => None,
+                        };
                         let mut from = held;
                         for s in splices {
                             let by = match origins.of(*id, s.revision) {
@@ -467,8 +595,10 @@ impl Link {
                     head: head(buffer),
                 });
                 watched.need = watched.interest.clone();
+                watched.coloured = None;
             }
             watched.revision = Some(now);
+            watched.lines = buffer.rope().len_lines() as u32;
             // Lines asked for, within the batch's budget; the rest wait for the next.
             let mut left = Vec::new();
             let mut refused = Vec::new();
@@ -493,6 +623,17 @@ impl Link {
                 buffer,
                 refused,
             );
+            // After the text, so they're of the revision the window holds by then.
+            if self.colours {
+                let lines = colours(app, *id, buffer, watched, now);
+                if !lines.is_empty() {
+                    changes.push(Change::Colours {
+                        id: *id,
+                        revision: now,
+                        lines,
+                    });
+                }
+            }
         }
         for id in gone {
             self.watched.remove(&id);

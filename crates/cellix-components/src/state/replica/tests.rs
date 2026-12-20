@@ -657,3 +657,94 @@ fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
         assert_eq!(doc.line(n), Some(format!("line {n}").as_str()));
     }
 }
+
+/// A document's colours come by line at a revision, and stay with their lines across an
+/// edit: the lines it touched lose theirs until new ones come, those after it move with it,
+/// and colours of a revision the document has moved past aren't taken.
+#[test]
+fn colours_stay_with_their_lines_across_an_edit() {
+    use cellix_wire::state::{Run, Token};
+    let mut replica = holding("fn a\nfn b\nfn c\nfn d\n");
+    let run = |token| {
+        vec![Run {
+            start: 0,
+            end: 2,
+            token,
+        }]
+    };
+    let colours = |revision, lines: &[u32]| Change::Colours {
+        id: DOC,
+        revision,
+        lines: lines.iter().map(|l| (*l, run(Token::Keyword))).collect(),
+    };
+    replica
+        .delta(delta(1, vec![colours(1, &[0, 1, 2, 3])]))
+        .unwrap();
+    let coloured = |replica: &Replica| -> Vec<u32> {
+        let doc = replica.doc(DOC).unwrap();
+        (0..doc.head.lines)
+            .filter(|l| !doc.colours(*l).is_empty())
+            .collect()
+    };
+    assert_eq!(coloured(&replica), [0, 1, 2, 3]);
+    // A new line typed inside line 1: line 1 and the new line 2 wait for theirs, and lines 2
+    // and 3 move down to 3 and 4.
+    replica
+        .delta(delta(2, vec![splice(1, 7, 0, 6, "x\ny")]))
+        .unwrap();
+    assert_eq!(coloured(&replica), [0, 3, 4]);
+    // Colours read at the revision before the edit are of lines that have moved.
+    replica.delta(delta(3, vec![colours(1, &[1, 2])])).unwrap();
+    assert_eq!(coloured(&replica), [0, 3, 4]);
+    replica.delta(delta(4, vec![colours(2, &[1, 2])])).unwrap();
+    assert_eq!(coloured(&replica), [0, 1, 2, 3, 4]);
+    // Two lines joined into one: the joined line waits, the rest move up.
+    replica
+        .delta(delta(5, vec![splice(2, 4, 1, 5, "")]))
+        .unwrap();
+    assert_eq!(coloured(&replica), [1, 2, 3]);
+}
+
+/// A window keeps colours only of the lines it holds, so the server, which knows what it
+/// sent, knows what it keeps: they go with the text let go, colours of a line not held are
+/// passed over, and an edit where nothing is held moves those after it by their bytes rather
+/// than losing them all.
+#[test]
+fn colours_are_kept_only_with_held_lines_and_move_past_an_edit_not_held() {
+    use cellix_wire::state::{Run, Token};
+    let text: String = (0..100).map(|n| format!("fn f{n}\n")).collect();
+    let mut replica = holding(&text);
+    let runs = vec![Run {
+        start: 0,
+        end: 2,
+        token: Token::Keyword,
+    }];
+    let colours = |revision, lines: Vec<u32>| Change::Colours {
+        id: DOC,
+        revision,
+        lines: lines.into_iter().map(|l| (l, runs.clone())).collect(),
+    };
+    replica
+        .delta(delta(1, vec![colours(1, (0..100).collect())]))
+        .unwrap();
+    let coloured = |replica: &Replica| -> Vec<u32> {
+        let doc = replica.doc(DOC).unwrap();
+        (0..doc.head.lines)
+            .filter(|l| !doc.colours(*l).is_empty())
+            .collect()
+    };
+    replica.doc_mut(DOC).unwrap().evict(&[Lines::new(40, 60)]);
+    assert_eq!(coloured(&replica), (40..60).collect::<Vec<_>>());
+    replica.delta(delta(2, vec![colours(1, vec![10])])).unwrap();
+    assert_eq!(
+        coloured(&replica),
+        (40..60).collect::<Vec<_>>(),
+        "line 10 isn't held"
+    );
+    // Two lines put at the top, which isn't held: the held lines and their colours move.
+    replica
+        .delta(delta(3, vec![splice(1, 0, 0, 103, "a\nb\n")]))
+        .unwrap();
+    assert_eq!(replica.doc(DOC).unwrap().line(42), Some("fn f40"));
+    assert_eq!(coloured(&replica), (42..62).collect::<Vec<_>>());
+}

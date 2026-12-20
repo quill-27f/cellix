@@ -99,7 +99,7 @@ impl Edit {
 /// Compute this once, when writing. Keep drawing proportional to the small
 /// preview, even for a generated file or one very long line.
 fn preview(before: &str, after: &str) -> Vec<(char, String)> {
-    use cellix_review::{FileDiff, Row, RowKind};
+    use cellix_review::{Row, RowKind};
     let mut result = Vec::new();
     if [before, after]
         .iter()
@@ -107,7 +107,7 @@ fn preview(before: &str, after: &str) -> Vec<(char, String)> {
     {
         return vec![(' ', "Large edit · Open the file to review".into())];
     }
-    for row in FileDiff::new(before, after).rows {
+    for row in cellix_review::file_diff(before, after).rows {
         if let Row::Line {
             left, right, kind, ..
         } = row

@@ -55,6 +55,9 @@ pub enum Mark {
     Remote,
     /// The Task page: its mark, which it has on cells too.
     Task,
+    /// A program of the side pane: its mark (`icons::program_icon`), in the accent, where
+    /// there are pictures, in a file's mark's room.
+    Program(cellix_render::Icon),
 }
 
 /// One tab, as the window knows it.
@@ -377,6 +380,7 @@ pub fn draw(
             Mark::Task => Some((Icon::ListTask, TASK_MARK, theme.accent)),
             // A remote doc's cloud, in the accent: where it's from.
             Mark::Remote if pictures => Some((Icon::Cloud, ICON_SIZE, theme.accent)),
+            Mark::Program(icon) if pictures => Some((icon, ICON_SIZE, theme.accent)),
             Mark::File if pictures => {
                 let kind = crate::icons::file_icon(name);
                 Some((kind, ICON_SIZE, crate::icons::file_color(name)))

@@ -216,6 +216,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_tree())
         .chain(golden_program())
         .chain(golden_files())
+        .chain(golden_colours())
         .chain(golden_compass())
     {
         match msg {
@@ -739,6 +740,31 @@ fn golden_program() -> Vec<Either> {
     ]
 }
 
+/// The colours of a document's code (1.31): each line's runs, by byte within the line, at a
+/// revision, one line with none.
+fn golden_colours() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, Run, Token};
+    let run = |start, end, token| Run { start, end, token };
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 9,
+        base: 10,
+        seq: 11,
+        through: 0,
+        changes: vec![Change::Colours {
+            id: 7,
+            revision: 5,
+            lines: vec![
+                (
+                    0,
+                    vec![run(0, 2, Token::Keyword), run(3, 7, Token::Function)],
+                ),
+                (1, vec![run(4, 10, Token::Comment)]),
+                (2, Vec::new()),
+            ],
+        }],
+    }))]
+}
+
 /// Compass on the state route (1.32): a snapshot that holds it, a batch that changes it, and
 /// the window's presses on it.
 fn golden_compass() -> Vec<Either> {
@@ -882,6 +908,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .into_iter()
         .chain(golden_tree())
         .chain(golden_program())
+        .chain(golden_colours())
         .chain(golden_compass())
     {
         match msg {
@@ -1006,6 +1033,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.16.bin"), true);
     replay(include_bytes!("golden/wire-1.21.bin"), true);
     replay(include_bytes!("golden/wire-1.30.bin"), true);
+    replay(include_bytes!("golden/wire-1.31.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {

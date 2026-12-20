@@ -6663,6 +6663,77 @@ impl Editor {
         inks
     }
 
+    /// Highlights the text as it is now, if it wasn't: here for a small file, and for a
+    /// bigger one by asking the worker, whose answer `collect_highlights` takes.
+    fn ask_spans(&self, path: &Path, registry: &Registry) {
+        let revision = self.buffer.revision();
+        let rope = self.buffer.rope();
+        let mut cache = self.spans.borrow_mut();
+        if cache.as_ref().is_some_and(|(r, _)| *r == revision) {
+            return;
+        }
+        if rope.len_bytes() <= MAX_INLINE_HIGHLIGHT {
+            *cache = Some((revision, registry.highlight(path, &self.buffer.text())));
+            self.spans_bytes.set(rope.len_bytes());
+        } else if self.asked.get().0 != revision {
+            self.asked.set((revision, 0));
+            (self.worker.get_or_init(Worker::default)).request(path, self.buffer.text(), revision);
+        }
+    }
+
+    /// The highlighter's spans over line `line` of the text as it is now, cut to the line,
+    /// as a state window is sent them (1.31). False while they aren't known: until the worker
+    /// answers for a bigger file, and for a large one, until it has the window of the text that
+    /// holds the line, as the frame route colours it. A line running past its window's end
+    /// waits for none, and a file no highlighter reads has none.
+    pub(crate) fn line_spans(&self, line: usize, out: &mut Vec<Span>) -> bool {
+        // A file no highlighter reads has no colours to send.
+        let Some(path) = self
+            .buffer
+            .path()
+            .filter(|p| Registry::language_name(p).is_some())
+        else {
+            return false;
+        };
+        let rope = self.buffer.rope();
+        if line >= rope.len_lines() {
+            return false;
+        }
+        let (from, to) = (rope.line_to_byte(line), rope.line_to_byte(line + 1));
+        let cut = |spans: &[Span], out: &mut Vec<Span>| {
+            let first = spans.partition_point(|s| s.end <= from);
+            out.extend(
+                (spans[first..].iter())
+                    .take_while(|s| s.start < to)
+                    .map(|s| Span {
+                        start: s.start.max(from),
+                        end: s.end.min(to),
+                        token: s.token,
+                    }),
+            );
+        };
+        if self.large() {
+            let Some((start, spans)) = self.colour_window(rope.line_to_char(line), path) else {
+                return false;
+            };
+            let end = rope.char_to_byte(rope.len_chars().min(start + MAX_INLINE_HIGHLIGHT));
+            if to > end && end < rope.len_bytes() {
+                return false;
+            }
+            cut(&spans, out);
+            return true;
+        }
+        self.ask_spans(path, &self.registry);
+        let revision = self.buffer.revision();
+        match self.spans.borrow().as_ref() {
+            Some((r, spans)) if *r == revision => {
+                cut(spans, out);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn draw_highlights(
         &self,
         grid: &mut Grid,
@@ -6680,25 +6751,15 @@ impl Editor {
             return;
         };
         let revision = self.buffer.revision();
-        let mut cache = self.spans.borrow_mut();
         let window;
+        if !self.large() {
+            self.ask_spans(path, registry);
+        }
+        let cache = self.spans.borrow();
         let (cached, spans): (u64, &[Span]) = if self.large() {
             window = self.large_colours(first_line, path);
             (revision, &window)
         } else {
-            if !cache.as_ref().is_some_and(|(r, _)| *r == revision) {
-                if rope.len_bytes() <= MAX_INLINE_HIGHLIGHT {
-                    *cache = Some((revision, registry.highlight(path, &self.buffer.text())));
-                    self.spans_bytes.set(rope.len_bytes());
-                } else if self.asked.get().0 != revision {
-                    self.asked.set((revision, 0));
-                    self.worker.get_or_init(Worker::default).request(
-                        path,
-                        self.buffer.text(),
-                        revision,
-                    );
-                }
-            }
             let Some((cached, spans)) = cache.as_ref() else {
                 return;
             };

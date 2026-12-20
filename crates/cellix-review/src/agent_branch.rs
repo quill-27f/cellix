@@ -14,6 +14,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{Change, changed_files, current_branch, git};
+pub use cellix_wire::review::Record;
 
 /// Where the project keeps its agents' worktrees, under its own folder.
 const FILE: &str = ".cellix/worktrees.json";
@@ -30,21 +31,6 @@ pub struct Store {
     /// The agents started in a worktree here, oldest first.
     #[serde(default)]
     pub agents: Vec<Record>,
-}
-
-/// One agent's worktree.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Record {
-    /// The agent as its tab names it: "Codex".
-    pub agent: String,
-    /// The command it was started with.
-    pub program: String,
-    /// Its branch: `agent/codex`.
-    pub branch: String,
-    /// Its folder, beside the project's own checkout.
-    pub path: PathBuf,
-    /// The branch the project was on when it started, and so where its work goes back to.
-    pub into: String,
 }
 
 pub fn load(root: &Path) -> Store {

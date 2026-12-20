@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{Turn, checkpoint};
+pub use cellix_wire::review::{Evidence, Waiting, name_from};
 
 /// The log, one event a line, under the project.
 const FILE: &str = ".cellix/tasks.jsonl";
@@ -23,8 +24,6 @@ const EVIDENCE: &str = ".cellix/evidence";
 const PROMPT_LENGTH: usize = 4000;
 /// Longest test output kept, from the end, where failures are.
 const OUTPUT_LENGTH: usize = 8000;
-/// Longest name made from a prompt.
-const NAME_LENGTH: usize = 70;
 /// Set by the prompt hook for `cellix checkpoint`, which logs the prompt with its checkpoint:
 /// the prompt, and the project whose log it goes in.
 pub const EVENT_VAR: &str = "CELLIX_TASK_EVENT";
@@ -481,19 +480,6 @@ impl Task {
     }
 }
 
-/// A name from what was asked: its first line, cut to fit.
-pub fn name_from(text: &str) -> String {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    match line.char_indices().nth(NAME_LENGTH) {
-        Some((at, _)) => format!("{}…", line[..at].trim_end()),
-        None => line.to_string(),
-    }
-}
-
 /// The tasks in a log, oldest first. `plan_title` gives a plan's heading, to name a task that
 /// began with a plan and has no prompt to be named from.
 pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> Vec<Task> {
@@ -714,19 +700,6 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
 /// How many turns back the queue looks: older ones are long reviewed or forgotten.
 const QUEUE_DEPTH: usize = 40;
 
-/// A turn whose changes wait for the person's review: who did it and what they were asked,
-/// when, the checkpoint it began at and the next one (None for the latest turn, which runs to
-/// the tree now), and how many files it changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Waiting {
-    pub at: u64,
-    pub agent: String,
-    pub text: String,
-    pub commit: String,
-    pub until: Option<String>,
-    pub files: usize,
-}
-
 /// The turns whose changes wait for the person's review, oldest first: every prompt with a
 /// checkpoint since the last commit, from it to the next checkpoint taken in the project (the
 /// tree now for the latest), that changed a file and hasn't been opened in Review. A commit
@@ -845,16 +818,6 @@ pub fn agents_since(events: &[Event], head: Option<u64>) -> Vec<String> {
         }
     }
     agents
-}
-
-/// One thing an agent attached as proof of its work: when, who, the kept copy, from the
-/// project's folder, and what it shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Evidence {
-    pub at: u64,
-    pub agent: String,
-    pub file: PathBuf,
-    pub note: String,
 }
 
 /// Keeps a copy of `source` under the project's `.cellix/evidence`, named for when it came, and
