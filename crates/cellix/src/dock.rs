@@ -3312,7 +3312,8 @@ pub struct Polled {
 pub struct Dock {
     /// Tasks' runs whose tabs closed before their end was proven, watched out of sight until
     /// it is: closing a tab proves nothing, and a run beside one still going is never started
-    /// (d810645c review).
+    /// (d810645c review). One whose end can't be seen any more stays until the person says to
+    /// run its task anyway (claude-review of c743ea6c).
     pub ending: Vec<Session>,
     pub splits: crate::app::layouts::Splits,
     pub open: bool,

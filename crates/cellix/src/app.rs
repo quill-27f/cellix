@@ -940,6 +940,9 @@ enum Choice {
     /// Stop and Run Again: the task's last run, in the tab of this id, stops, and the task runs
     /// again once it's seen to end.
     RerunTask(usize, Box<crate::tasks::Task>),
+    /// Run Anyway: the task runs though its last run's end can't be seen any more, and that
+    /// run is forgotten (claude-review of c743ea6c).
+    RunAnyway(Box<crate::tasks::Task>),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
@@ -1359,6 +1362,8 @@ impl Choice {
             | Choice::Stop
             // Stops the task's last run before running it again.
             | Choice::RerunTask(..)
+            // Starts a run beside one that may still be running, and forgets that one.
+            | Choice::RunAnyway(_)
             | Choice::ExportWord(_)
             | Choice::PasteFiles(_, crate::files::Conflict::Replace)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
@@ -10076,6 +10081,7 @@ impl App {
                 }
             }
             Choice::RerunTask(id, task) => self.stop_to_rerun(id, *task),
+            Choice::RunAnyway(task) => self.run_anyway(*task),
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),

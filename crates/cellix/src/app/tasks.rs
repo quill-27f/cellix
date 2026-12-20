@@ -157,17 +157,23 @@ impl App {
         if let Some(label) = &dropped {
             self.say(may_still_run(label));
         }
-        // A run whose tab closed before its end was proven may still be going.
-        if (self.dock.ending.iter()).any(|s| s.name == task.label) {
-            self.say(may_still_run(&task.label));
+        // A run whose tab closed before its end was proven may still be going. While its end
+        // can still be seen nothing runs beside it; once it never can, the person is asked.
+        if let Some(old) = (self.dock.ending.iter()).find(|s| s.name == task.label) {
+            if old.exited {
+                self.ask_run_anyway(task);
+            } else {
+                self.refuse_beside(&task.label, dropped.as_deref());
+            }
             return;
         }
         if let Some(index) = tab_of(&self.dock.sessions) {
             let session = &self.dock.sessions[index];
             if !session.busy() && !session.seen_to_end() {
-                // Its end wasn't seen, as when its host's connection went without a word: it
-                // may still run, and a run beside it is never started (7c26929d review, 1).
-                self.say(may_still_run(&task.label));
+                // Its end wasn't seen, as when its host's connection went without a word, and
+                // never will be: it may still run, and a run beside it is only the person's to
+                // start (7c26929d review, 1; claude-review of c743ea6c).
+                self.ask_run_anyway(task);
                 return;
             }
             if session.busy() {
@@ -216,6 +222,54 @@ impl App {
         if let Some(label) = dropped {
             self.say(may_still_run(&label));
         }
+    }
+
+    /// Refuses to run `label` beside its last run, whose end may still be seen, saying so
+    /// after the rerun `dropped` to ask it, if any, so neither hides the other.
+    fn refuse_beside(&mut self, label: &str, dropped: Option<&str>) {
+        match dropped {
+            Some(dropped) if dropped != label => self.say(format!(
+                "{} {}",
+                may_still_run(dropped),
+                may_still_run(label)
+            )),
+            _ => self.say(may_still_run(label)),
+        }
+    }
+
+    /// Asks whether to run `task` though its last run's end can't be seen any more: Cancel
+    /// first, and what Enter does.
+    fn ask_run_anyway(&mut self, task: Task) {
+        self.put_question(Confirm {
+            title: format!("Run {} anyway?", task.label),
+            detail: format!(
+                "{}'s last run may still be running. Its end can't be seen any more: Run \
+                 Anyway starts it beside that run, which is forgotten.",
+                task.label
+            ),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Run Anyway", Choice::RunAnyway(Box::new(task))),
+            ],
+            selected: 0,
+        });
+    }
+
+    /// Run Anyway: forgets the last run of `task` whose end can't be seen any more, its tab
+    /// closed, and runs it. One whose end can still be seen, or was seen meanwhile, is left
+    /// to `run_task`'s own rules.
+    pub(super) fn run_anyway(&mut self, task: Task) {
+        let tab = (self.workflow.tasks.tabs.iter())
+            .find(|(label, _)| *label == task.label)
+            .and_then(|(_, id)| self.dock.sessions.iter().position(|s| s.local_id == *id));
+        if let Some(index) = tab {
+            let session = &self.dock.sessions[index];
+            if session.exited && !session.seen_to_end() {
+                self.dock.close(index);
+            }
+        }
+        (self.dock.ending).retain(|s| s.name != task.label || !s.exited);
+        self.run_task(task);
     }
 
     /// Stop and Run Again: stops the last run, in the tab `id`, and runs `task` once it's seen
@@ -544,10 +598,11 @@ mod tests {
         assert!(!app.dock.sessions.iter().any(|s| s.name == "watch"));
     }
 
-    /// A task's run in a tab of its own, under a host that answers, then goes without saying
-    /// its program ended: its end is never proven. The tab's id, once it's seen to have gone.
+    /// A task's run in a tab of its own, under a host that answers and keeps its connection
+    /// `open`, then lets it go without saying its program ended, so its end is never proven.
+    /// The tab's id, once it's seen to have gone where `gone`.
     #[cfg(unix)]
-    fn run_whose_end_is_unknown(app: &mut App, root: &std::path::Path) -> usize {
+    fn held_run(app: &mut App, root: &std::path::Path, open: Duration, gone: bool) -> usize {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
         let folder = crate::hold::folder_of(root);
@@ -569,7 +624,7 @@ mod tests {
                 let mut frames = vec![b'o', 0, 0, 0, 7];
                 frames.extend(b"$ ready");
                 let _ = stream.write_all(&frames);
-                std::thread::sleep(Duration::from_millis(300));
+                std::thread::sleep(open);
             }
         });
         let held = crate::hold::Held::connect_in(&folder.join("9-9.sock"), &folder).unwrap();
@@ -579,38 +634,72 @@ mod tests {
         let id = session.local_id;
         app.dock.sessions.push(session);
         app.workflow.tasks.tabs.push(("watch".to_string(), id));
-        wait_for(app, |app| {
-            (app.dock.sessions.iter()).any(|s| s.local_id == id && s.exited)
-        });
+        if gone {
+            wait_for(app, |app| {
+                (app.dock.sessions.iter()).any(|s| s.local_id == id && s.exited)
+            });
+        }
         id
     }
 
-    /// A run whose host's connection went without the host saying its program ended may still
-    /// be running: running the task again starts nothing beside it, and says so (7c26929d
-    /// review, 1).
+    /// A run whose host went without saying its program ended: its end can never be seen.
+    #[cfg(unix)]
+    fn run_whose_end_is_unknown(app: &mut App, root: &std::path::Path) -> usize {
+        held_run(app, root, Duration::from_millis(300), true)
+    }
+
+    /// Asks to run `watch` again, where its last run's end can never be seen: the question,
+    /// with Cancel first and chosen, and the index of Run Anyway.
+    #[cfg(unix)]
+    fn asked_to_run_anyway(app: &mut App, root: &std::path::Path) -> usize {
+        app.run_task(task(root, "watch", "true"));
+        let asking = app
+            .asking
+            .as_ref()
+            .expect("it asks, rather than refuse for good");
+        assert_eq!(asking.title, "Run watch anyway?");
+        assert!(
+            (asking.detail).starts_with("watch's last run may still be running."),
+            "{}",
+            asking.detail
+        );
+        assert_eq!(asking.buttons[0].0, "Cancel");
+        assert!(matches!(asking.buttons[0].1, Choice::Cancel));
+        assert_eq!(asking.selected, 0, "Cancel is what Enter does");
+        (asking.buttons.iter())
+            .position(|(label, _)| *label == "Run Anyway")
+            .expect("Run Anyway")
+    }
+
+    /// A run whose host's connection went without the host saying its program ended can never
+    /// be seen to end: running the task again asks, Cancel first, and starts nothing beside it
+    /// unless the person says Run Anyway, which runs it and forgets the old run (7c26929d
+    /// review, 1; claude-review of c743ea6c).
     #[test]
     #[cfg(unix)]
-    fn a_run_whose_end_is_unknown_is_never_run_beside() {
+    fn a_run_whose_end_is_unknown_is_run_again_only_when_the_person_says() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (120, 36));
         let id = run_whose_end_is_unknown(&mut app, dir.path());
-        app.run_task(task(dir.path(), "watch", "true"));
+        asked_to_run_anyway(&mut app, dir.path());
+        app.answer(0).unwrap();
+        assert!(!ran_again(&app, "watch", id), "Cancel ran it beside");
+        let anyway = asked_to_run_anyway(&mut app, dir.path());
+        app.answer(anyway).unwrap();
+        assert!(ran_again(&app, "watch", id), "Run Anyway ran nothing");
         assert!(
-            !ran_again(&app, "watch", id),
-            "it ran beside a run whose end isn't known"
-        );
-        assert_eq!(
-            app.message.borrow().as_str(),
-            "watch may still be running. Run it again when it has ended."
+            !app.dock.sessions.iter().any(|s| s.local_id == id),
+            "the old run is forgotten"
         );
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 
-    /// Its tab closed, a run whose end is unknown is still never run beside: closing the tab
-    /// proved nothing, and Rerun Last Task ran it again (d810645c review).
+    /// Its tab closed, a run whose end can never be seen is asked about the same way: closing
+    /// the tab proved nothing, and Rerun Last Task ran it again (d810645c review). Run Anyway
+    /// forgets it, so the next run isn't asked about again.
     #[test]
     #[cfg(unix)]
-    fn a_closed_tab_whose_end_is_unknown_is_never_run_beside() {
+    fn a_closed_tab_whose_end_is_unknown_is_run_again_only_when_the_person_says() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (120, 36));
         let id = run_whose_end_is_unknown(&mut app, dir.path());
@@ -622,14 +711,57 @@ mod tests {
             !app.dock.sessions.iter().any(|s| s.local_id == id),
             "its tab closed"
         );
+        asked_to_run_anyway(&mut app, dir.path());
+        app.answer(0).unwrap();
+        assert!(
+            !app.dock.sessions.iter().any(|s| s.name == "watch"),
+            "Cancel ran it beside"
+        );
+        let anyway = asked_to_run_anyway(&mut app, dir.path());
+        app.answer(anyway).unwrap();
+        assert!(
+            app.dock.sessions.iter().any(|s| s.name == "watch"),
+            "Run Anyway ran nothing"
+        );
+        assert!(app.dock.ending.is_empty(), "the old run is forgotten");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Its tab closed while its host still answers, a run's end can still be seen: running
+    /// the task meanwhile is refused plainly, with no question to run it beside, and a rerun
+    /// dropped by asking is still said (claude-review of c743ea6c).
+    #[test]
+    #[cfg(unix)]
+    fn a_closed_tab_whose_end_can_still_be_seen_is_refused_and_a_drop_still_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+        let id = held_run(&mut app, dir.path(), Duration::from_secs(30), false);
+        let index = (app.dock.sessions.iter())
+            .position(|s| s.local_id == id)
+            .unwrap();
+        app.close_session_tab(index);
+        // A running tab asks before it closes.
+        let asking = app.asking.as_ref().expect("closing what runs asks");
+        let close = (asking.buttons.iter())
+            .position(|(_, choice)| matches!(choice, Choice::CloseSession(_)))
+            .expect("its Stop");
+        app.answer(close).unwrap();
+        assert!(!app.dock.ending.is_empty(), "its end is still watched");
+        let build = task(dir.path(), "build", "trap '' HUP; sleep 1");
+        rerun_agreed(&mut app, &build);
         app.run_task(task(dir.path(), "watch", "true"));
+        assert!(
+            app.asking.is_none(),
+            "it asked to run beside what can still be seen"
+        );
         assert!(
             !app.dock.sessions.iter().any(|s| s.name == "watch"),
             "it ran beside a run whose end isn't known"
         );
-        assert_eq!(
-            app.message.borrow().as_str(),
-            "watch may still be running. Run it again when it has ended."
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("build may still be running.") && said.contains("watch may still"),
+            "{said}"
         );
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
