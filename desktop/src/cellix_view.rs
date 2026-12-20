@@ -875,7 +875,6 @@ impl CellixView {
         self.blink_since = Instant::now();
     }
 
-    #[cfg(any(all(test, unix, feature = "cli-smoke"), all(feature = "visual", unix)))]
     pub fn layout(&self) -> Option<Layout> {
         self.layout
     }

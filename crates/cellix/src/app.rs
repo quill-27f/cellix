@@ -17002,7 +17002,11 @@ impl App {
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
             let right = f32::from(screen.right());
-            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
+            // The wash starts as far under the tab row's line as the program's own first row
+            // does (`inset_program`), so it isn't flush with the line: 8 px of air, as every
+            // other thing under a line has.
+            let air = self.program_inset();
+            let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;
@@ -17029,24 +17033,35 @@ impl App {
     /// tier are as they were: the cells don't move, and on the terminal's own line a row has
     /// no air to give.
     fn inset_program(&self, grid: &mut Grid, screen: Rect, from: usize) {
-        let measure = &*self.view.measure;
-        let (Some((_, row)), Some((caps, _))) =
-            (measure.cell_pixels(), measures::words_in_row(measure))
-        else {
-            return;
-        };
-        let line = measures::line_pixels(measure);
-        let band = (line + measures::LINE_AIR).min(caps - 2.0);
-        if !measures::roomy(measure) || band <= line || screen.w == 0 || screen.h == 0 {
+        let air = self.program_inset();
+        if air <= 0.0 || screen.w == 0 || screen.h == 0 {
             return;
         }
         let band = Bounds::cells(
             f32::from(screen.x),
             f32::from(screen.y),
             f32::from(screen.w),
-            band / row as f32,
+            air,
         );
         grid.exact_fill_under(from, band, self.view.theme.sidebar.bg);
+    }
+
+    /// How much of the side pane's first row, as a fraction of it, is the pane's own ground
+    /// under the tabs' line: the line and `LINE_AIR`, kept short of the words' capitals. None
+    /// where a row has no room to give (the cell tier, a tight row).
+    fn program_inset(&self) -> f32 {
+        let measure = &*self.view.measure;
+        let (Some((_, row)), Some((caps, _))) =
+            (measure.cell_pixels(), measures::words_in_row(measure))
+        else {
+            return 0.0;
+        };
+        let line = measures::line_pixels(measure);
+        let band = (line + measures::LINE_AIR).min(caps - 2.0);
+        if !measures::roomy(measure) || band <= line {
+            return 0.0;
+        }
+        band / row as f32
     }
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.

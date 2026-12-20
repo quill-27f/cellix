@@ -1978,6 +1978,17 @@ impl Terminal {
     }
 
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
+        // A notice's buttons are as tall as the pills Open and Stop are in a Cellix list.
+        let pill = self.view.as_ref().and_then(|v| v.layout()).map(|l| {
+            let (top, foot) = cellix_render::button_in_row(l.cell.row as f32, l.cell.line as f32);
+            (foot - top) / l.scale
+        });
+        ui.ctx().data_mut(|d| match pill {
+            Some(h) => {
+                d.insert_temp(egui::Id::unique("notice-pill"), h);
+            }
+            None => d.remove::<f32>(egui::Id::unique("notice-pill")),
+        });
         let login_row = self.connection_state() == State::Connected
             && self.login.as_ref().is_some_and(|login| {
                 self.login_line()
@@ -2125,7 +2136,7 @@ impl Terminal {
                     ui.add_space(8.);
                     // The empty part shows in either theme, so the whole length is seen.
                     ui.visuals_mut().extreme_bg_color =
-                        ui.visuals().hyperlink_color.gamma_multiply(0.22);
+                        ui.visuals().hyperlink_color.gamma_multiply(0.35);
                     ui.add(
                         egui::ProgressBar::new(fraction)
                             .desired_height(6.)
@@ -2153,7 +2164,7 @@ impl Terminal {
                     if let Some(fraction) = fraction {
                         ui.add_space(8.);
                         ui.visuals_mut().extreme_bg_color =
-                            ui.visuals().hyperlink_color.gamma_multiply(0.22);
+                            ui.visuals().hyperlink_color.gamma_multiply(0.35);
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .desired_height(6.)
@@ -2963,6 +2974,14 @@ const BANNER_GAP: f32 = 8.;
 /// keeps the bar's rhythm.
 const BANNER_BUTTON_H: f32 = 24.;
 
+/// The height of a notice's buttons now: a Cellix list's pill where a client is drawn (so
+/// Cancel and Open are one shape), else the bar's tile height.
+fn notice_button_h(ui: &Ui) -> f32 {
+    ui.ctx()
+        .data(|d| d.get_temp::<f32>(egui::Id::unique("notice-pill")))
+        .map_or(BANNER_BUTTON_H, |h| h.max(14.))
+}
+
 /// Padding inside a notice's sides: 16 points, so its words start where
 /// Cellix's first column of icons and headings does under it.
 const BANNER_PAD: i8 = 16;
@@ -2995,8 +3014,10 @@ fn banner_frame(ui: &mut Ui, dark: bool, inset: (f32, f32), add: &mut dyn FnMut(
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().interact_size.y = BANNER_BUTTON_H;
-            ui.spacing_mut().button_padding = vec2(12., 3.);
+            let tall = notice_button_h(ui);
+            ui.spacing_mut().interact_size.y = tall;
+            // A button as tall as a Ports pill (17 points) has no room for 3 above and below.
+            ui.spacing_mut().button_padding = vec2(12., if tall < 22. { 0.5 } else { 3. });
             ui.horizontal(|ui| add(ui));
         });
 }
@@ -3024,7 +3045,7 @@ fn notice(ui: &mut Ui, message: &str, actions: &[&str]) -> Option<usize> {
                     egui::Button::new(*action)
                 };
                 // The pill the Ports tab's Open and Stop are: one button shape in Desktop.
-                let button = button.corner_radius(BANNER_BUTTON_H / 2.);
+                let button = button.corner_radius(notice_button_h(ui) / 2.);
                 if ui.add(button).clicked() {
                     pressed = Some(i);
                 }
