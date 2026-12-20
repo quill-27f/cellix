@@ -5745,4 +5745,4 @@ Done:
 ## 2026-12-20 · A notice's Cancel is a Ports pill from the first frame (claude-ports)
 
 - The pill's height was stored under `egui::Id::unique`, which is a new id each call, so Cancel never got it (a6b8c903 kept it in a thread-local); and it was read from the last paint, so the first frame lacked it. `CellixView::pill_height` now works it out from the cell's size (`lay_out` and `button_in_row`), before any paint. The upload banner's Cancel in `harness/x scenes upload-dark` is about 38 px (Ports pills 34 px; the outline adds the rest), was 46.
-- Unverified: no unit test holds it (the picture does); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).
+- Test `a_notices_buttons_are_the_pill_height_on_the_first_frame` (red first: with the old height the buttons are 24 points, the pill 21.84 at the test's cell size); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).

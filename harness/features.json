@@ -15266,5 +15266,12 @@
     "title": "A cell size the terminal says after Cellix stopped waiting is taken, so a press in pixels after a resize lands by it, not by the guess",
     "test": "pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late",
     "passes": true
+  },
+  {
+    "id": "notice-buttons-pill-height-first-frame",
+    "milestone": 17,
+    "title": "A notice's buttons are the Ports pill's height on the very first frame",
+    "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
+    "passes": true
   }
 ]

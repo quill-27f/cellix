@@ -3602,6 +3602,56 @@ fn paste_over_ssh(direct: bool) {
     term.disconnect();
 }
 
+/// A notice's buttons are the Ports pill from the very first frame, worked out from the
+/// cell's size: before the view has painted once, they were the bar's 24-point tiles, a
+/// Cancel nearly half as tall again as Open and Stop beside it.
+#[test]
+#[cfg(unix)]
+fn a_notices_buttons_are_the_pill_height_on_the_first_frame() {
+    let ctx = Context::default();
+    // A Retina display, as the scenes are taken on.
+    ctx.set_pixels_per_point(2.);
+    let mut term = Terminal::silent_client(
+        r#"{"can_keep":true,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#,
+    );
+    term.offered = Some("text".to_string());
+    term.view = Some(crate::cellix_view::CellixView::new(
+        Some("dark".into()),
+        true,
+    ));
+    let pill = term
+        .view
+        .as_ref()
+        .expect("a client has its view")
+        .pill_height(ctx.pixels_per_point(), cell_size(15.));
+    assert!(pill < BANNER_BUTTON_H - 1., "{pill}");
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 50.), vec2(900., 600.))),
+        ..Default::default()
+    };
+    // The first frame: the view has painted nothing yet.
+    assert!(term.view.as_ref().unwrap().layout().is_none());
+    let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
+    out.textures_delta.clear();
+    let buttons: Vec<f32> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.width() > 40. && r.rect.width() < 300. && r.rect.height() < 40. =>
+            {
+                Some(r.rect.height())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!buttons.is_empty(), "no button was drawn");
+    assert!(
+        buttons.iter().all(|h| *h <= pill + 0.5),
+        "a button is taller than the pill, {pill} points: {buttons:?}"
+    );
+}
+
 #[test]
 #[cfg(unix)]
 fn notice_rows_keep_eight_pixels_and_line_up_with_the_grid() {
