@@ -217,6 +217,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_program())
         .chain(golden_files())
         .chain(golden_colours())
+        .chain(golden_compass())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -764,6 +765,143 @@ fn golden_colours() -> Vec<Either> {
     }))]
 }
 
+/// Compass on the state route (1.32): a snapshot that holds it, a batch that changes it, and
+/// the window's presses on it.
+fn golden_compass() -> Vec<Either> {
+    use cellix_wire::compass::{
+        BriefAct, BriefPress, CatchUps, Drift, Kind, Need, NeedKind, Press, Preview, Project,
+        Running, Shown, Since, Source, SourceKind, Status, TodoCount, Tracked, Waiting,
+    };
+    use cellix_wire::state::{Act, Action, COMPASS, Change, Delta, Object, Snapshot};
+    let root = PathBuf::from("/work/sync");
+    let project = Project {
+        root: root.clone(),
+        name: "sync".into(),
+        kind: Kind::Product,
+        status: Status::Quiet { days: 3 },
+        where_it_stands: "Released 0.2.0: sync works offline.".into(),
+        stands_read: true,
+        needs_you: vec![Need {
+            kind: NeedKind::Confirm,
+            title: "claude noted, for your yes: sync over SSH.".into(),
+            id: "9cf10d60160".into(),
+            at: 1_797_701_509_752,
+            source: Source::new(SourceKind::Note, "9cf10d60160"),
+        }],
+        events: Vec::new(),
+        releases: Vec::new(),
+        decisions: Vec::new(),
+        last_commit: Some(1_795_953_600_000),
+        activity_by_day: Vec::new(),
+        side_paths: Vec::new(),
+        todos: TodoCount { open: 2, urgent: 1 },
+        brief_states: Default::default(),
+        brief_synthesis: None,
+        asked: Vec::new(),
+        flags: Vec::new(),
+        research: None,
+        harness: None,
+        engineering: Default::default(),
+        catch_ups: CatchUps::default(),
+        commit_times: vec![1_795_953_600_000, 1_793_491_200_000],
+    };
+    let tracked = Tracked::new(root.clone(), Kind::Product);
+    let shown = Shown {
+        projects: vec![project],
+        tracked: vec![tracked.clone()],
+        folders: vec![(root.clone(), Some(tracked))],
+        fresh: true,
+        last_read: Some(1_797_701_510_000),
+        summary_agent: Some("Claude".into()),
+        summaries_a_day: 2,
+        drifts: vec![(
+            (root.clone(), Since::Start),
+            Some(Drift {
+                file: "docs/PLAN.md".into(),
+                then: 1_793_491_200_000,
+                kept: vec!["Sync".into()],
+                added: vec!["Offline".into()],
+                gone: Vec::new(),
+                events: Vec::new(),
+                summary: "1 kept, 1 added.".into(),
+            }),
+        )],
+        running: Some(Running {
+            root: root.clone(),
+            id: "c1".into(),
+            agent: "Claude".into(),
+            asking: false,
+            waiting: Waiting::Told,
+            task_arg: false,
+        }),
+        preview: Some(Preview {
+            folder: root.clone(),
+            loading: true,
+            ..Preview::default()
+        }),
+        ..Shown::default()
+    };
+    let mut changed = shown.clone();
+    changed.projects[0].needs_you.clear();
+    changed.running = None;
+    let act = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 11,
+            serial,
+            target: COMPASS,
+            revision: 0,
+            action,
+        }))
+    };
+    vec![
+        Either::Server(ServerMsg::Snapshot(Snapshot {
+            epoch: 11,
+            seq: 1,
+            objects: vec![Object::Compass(Box::new(shown))],
+            through: 0,
+        })),
+        act(1, Action::Compass(Press::Track { research: true })),
+        act(
+            2,
+            Action::Compass(Press::Answer {
+                root: root.clone(),
+                id: "9cf10d60160".into(),
+                yes: true,
+            }),
+        ),
+        act(
+            3,
+            Action::Compass(Press::Drift(root.clone(), Since::Time(42))),
+        ),
+        act(4, Action::Compass(Press::Looked(vec![root.clone()]))),
+        act(5, Action::Compass(Press::CatchUpStop)),
+        act(
+            6,
+            Action::Compass(Press::Brief {
+                root: root.clone(),
+                preview: false,
+                press: BriefPress::Act("specify-criteria".into(), BriefAct::Defer),
+            }),
+        ),
+        act(
+            7,
+            Action::Compass(Press::Brief {
+                root: root.clone(),
+                preview: true,
+                press: BriefPress::Evidence("harness.json:3".into()),
+            }),
+        ),
+        act(8, Action::Compass(Press::Ask("Why SQLite?".into()))),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 11,
+            base: 1,
+            seq: 2,
+            through: 8,
+            changes: vec![Change::Compass(Box::new(changed))],
+        })),
+    ]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
     for msg in golden_state()
@@ -771,6 +909,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_tree())
         .chain(golden_program())
         .chain(golden_colours())
+        .chain(golden_compass())
     {
         match msg {
             Either::Client(msg) => {
@@ -893,6 +1032,8 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.13.bin"), true);
     replay(include_bytes!("golden/wire-1.16.bin"), true);
     replay(include_bytes!("golden/wire-1.21.bin"), true);
+    replay(include_bytes!("golden/wire-1.30.bin"), true);
+    replay(include_bytes!("golden/wire-1.31.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {

@@ -699,10 +699,27 @@ impl cellix_components::compass::Source for Compass {
 }
 
 impl Compass {
-    /// What a state window is sent of this Compass: what it read and is doing, with the
-    /// tracked project of each of the window's `folders`, found here where they are.
-    pub fn replica(&self, folders: &[&Path]) -> cellix_components::compass::Replica {
-        cellix_components::compass::Replica {
+    /// What a state window is sent of this Compass (1.32): what it read and is doing, with
+    /// the tracked project of each of the window's `folders`, found here where they are.
+    /// Kept in an order of its own, so the same Compass is always sent the same.
+    pub fn shown(&self, folders: &[&Path]) -> model::Shown {
+        let mut briefs: Vec<_> = (self.briefs.iter())
+            .map(|(root, brief)| (root.clone(), brief.clone()))
+            .collect();
+        briefs.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut current_syntheses: Vec<_> = self.current_syntheses.iter().cloned().collect();
+        current_syntheses.sort();
+        let mut drifts: Vec<_> = (self.drifts.iter())
+            .map(|(at, found)| (at.clone(), found.clone()))
+            .collect();
+        drifts.sort_by(|a, b| {
+            let since = |s: &Since| match s {
+                Since::Start => 0,
+                Since::Time(at) => at + 1,
+            };
+            (&a.0.0, since(&a.0.1)).cmp(&(&b.0.0, since(&b.0.1)))
+        });
+        model::Shown {
             projects: self.projects.clone(),
             tracked: self.tracking.tracked.clone(),
             folders: folders
@@ -712,20 +729,28 @@ impl Compass {
             fresh: self.fresh,
             last_read: self.last_read,
             brief_busy: self.brief_busy.clone(),
-            briefs: self.briefs.clone(),
-            current_syntheses: self.current_syntheses.clone(),
+            briefs,
+            current_syntheses,
             summary_agent: self.summary_agent.clone(),
             writing_summary: self.writing_summary.clone(),
             answering: self.answering.clone(),
             summaries_a_day: self.summaries_a_day,
-            drifts: self
-                .drifts
-                .iter()
-                .map(|(at, found)| (at.clone(), found.clone()))
-                .collect(),
-            pictures: self
-                .pictures
-                .iter()
+            drifts,
+            running: self.running.clone(),
+            preview: self.preview.as_ref().map(|p| model::Preview {
+                folder: p.scope.folder.clone(),
+                report: p.report.clone(),
+                error: p.error.clone(),
+                loading: p.loading(),
+            }),
+        }
+    }
+
+    /// What a state window holds of this Compass: what it's sent, and the figures' pixels.
+    pub fn replica(&self, folders: &[&Path]) -> cellix_components::compass::Replica {
+        cellix_components::compass::Replica {
+            shown: self.shown(folders),
+            pictures: (self.pictures.iter())
                 .filter_map(|(path, figure)| {
                     let figure = figure.as_ref()?;
                     Some((
@@ -734,16 +759,6 @@ impl Compass {
                     ))
                 })
                 .collect(),
-            running: self.running.clone(),
-            preview: self
-                .preview
-                .as_ref()
-                .map(|p| cellix_components::compass::Preview {
-                    folder: p.scope.folder.clone(),
-                    report: p.report.clone(),
-                    error: p.error.clone(),
-                    loading: p.loading(),
-                }),
         }
     }
 }

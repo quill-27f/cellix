@@ -5440,13 +5440,35 @@ answers from its own `Compass`; a state window answers from a `Replica` of what 
 Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
 server, where the folders are. Both draw the same cells.
 
+The views themselves live in `cellix_components::compass::view` (with `give`, the split button,
+and `wrap`, how a paragraph breaks into rows), so they draw with nothing of the machine they're
+on: what they say about a project (`since`, `needs_said`, a brief's `revision`) is worked out in
+`cellix-wire::compass` from what was sent. `cellix::compass_view`, `give` and
+`threads::{wrap, wrap_in}` re-export them.
+
+From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
+whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
+comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
+server looks at most every 250 ms and after each press, because projects are read off a thread
+every few seconds anyway. What the person presses that acts on the workspace comes back as
+`Action::Compass(Press)`: tracking, answering an agent's note, catch-ups, a scout, a to-do, a
+run, a preview, adopting a harness, when they looked, and asking for a plan's drift. The server
+runs it through the same handler as its own window's press. What only moves the window's own
+view stays with the window, and a press that reads that view (whether research is picked)
+carries it. A window below 1.32 isn't told of Compass, is never sent it, and has its presses
+refused. A press in a Brief (`Press::Brief`) names its project and whether it's the
+preview, and a press on a selection carries the recommendations as the window saw them, so one
+that changed since does nothing. The window's selection, what's expanded and Show all stay with
+the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
+surfaces of their own, aren't sent yet.
+
 ## Crates (proposed)
 
 | Crate | Role |
 |---|---|
 | `cellix-core` | Buffers, undo, workspace, commands |
 | `cellix-input` | Simple, Vim and Neovim modes |
-| `cellix-components` | Shared client components: console controls, and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
+| `cellix-components` | Shared client components: console controls, Compass's views (`compass::view`), and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
 | `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; since 1.13 the state route's messages (`state`); see `docs/plans/server-client.md` §4 and `docs/plans/client-drawing.md` §3 |
