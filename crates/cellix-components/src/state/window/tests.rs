@@ -1932,3 +1932,334 @@ fn a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after() {
     );
     assert_eq!(edits(&f), [(A, 9, 0, "z".to_string())]);
 }
+
+/// A pane's text, line numbers, selection and missing lines are drawn in the window's own
+/// theme, as its tabs are: a light window's panes were dark, a fixed style under a light tab
+/// row (claude-dstate's Desktop scene in the light theme).
+#[test]
+fn a_panes_body_is_drawn_in_the_windows_theme() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+        let mut f = held_in(&text, &[(0, 3)]);
+        f.window.theme = theme;
+        f.window.panes[0].place((0, 0), false);
+        f.window.panes[0].place((0, 4), true);
+        f.draw();
+        let (w, h) = f.window.size;
+        let y = (0..h)
+            .find(|y| f.grid.row_text(*y).contains("line 0"))
+            .expect("line 0 drawn");
+        let x = f.grid.row_text(y).find("line 0").unwrap() as u16;
+        assert_eq!(f.grid.cell(x, y).style.bg, theme.selection, "the selection");
+        assert_eq!(f.grid.cell(x + 4, y).style, theme.text, "the text after it");
+        assert_eq!(f.grid.cell(x - 3, y).style, theme.gutter, "the line number");
+        assert_eq!(
+            f.grid.cell(w - 1, y).style.bg,
+            theme.text.bg,
+            "the row's end"
+        );
+        let missing = (0..h)
+            .find(|y| f.grid.row_text(*y).contains('…'))
+            .expect("a line not here");
+        assert_eq!(f.grid.cell(w - 1, missing).style.bg, theme.text.bg);
+        let _ = w;
+    }
+}
+
+/// A document's lines are drawn in the colours the server's highlighter gave them, through
+/// the window's own theme, in the dark theme and the light alike.
+#[test]
+fn a_documents_code_is_coloured_by_the_windows_theme() {
+    use cellix_wire::state::{Run, Token};
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("fn main() {}\n");
+        f.window.theme = theme;
+        let runs = vec![
+            Run {
+                start: 0,
+                end: 2,
+                token: Token::Keyword,
+            },
+            Run {
+                start: 3,
+                end: 7,
+                token: Token::Function,
+            },
+        ];
+        f.batch(
+            0,
+            vec![Change::Colours {
+                id: A,
+                revision: 1,
+                lines: vec![(0, runs)],
+            }],
+        );
+        f.draw();
+        let y = (0..f.grid.height())
+            .find(|y| f.grid.row_text(*y).contains("fn main"))
+            .expect("the line drawn");
+        let x = f.grid.row_text(y).find("fn main").unwrap() as u16;
+        assert_eq!(f.grid.cell(x, y).style.fg, theme.keyword, "fn");
+        assert_eq!(f.grid.cell(x + 3, y).style.fg, theme.function, "main");
+        assert_eq!(f.grid.cell(x + 7, y).style.fg, theme.text.fg, "(");
+        assert_eq!(f.grid.cell(x, y).style.bg, theme.text.bg);
+    }
+}
+
+const PROGRAM: ObjectId = 9;
+
+/// A window of 120 × 12 holding `hello` as document A, whose shell lists a shell program
+/// with `$ ls` on its screen, as the server sends one once it's watched.
+fn with_program() -> Fixture {
+    use cellix_wire::state::ProgramTab;
+    use cellix_wire::state::program::{Cursor, Head as ProgramHead, Line, Row, Shape, Span};
+    let mut f = fixture("hello\n");
+    let out = f.window.resize(&mut f.replica, (120, 12));
+    f.take(out);
+    f.batch(
+        0,
+        vec![Change::Shell(Shell {
+            revision: 2,
+            tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+            programs: vec![ProgramTab {
+                id: PROGRAM,
+                label: "zsh".into(),
+                shell: true,
+                ..ProgramTab::default()
+            }],
+            ..Shell::default()
+        })],
+    );
+    let generation = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .expect("the program in front is watched");
+    let line = |at, text: &str| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text: text.into(),
+                ..Span::default()
+            }],
+        },
+    };
+    f.batch(
+        0,
+        vec![
+            Change::Program {
+                id: PROGRAM,
+                head: ProgramHead {
+                    columns: 50,
+                    rows: 9,
+                    epoch: 1,
+                    cursor: Some(Cursor {
+                        column: 2,
+                        row: 0,
+                        shape: Shape::Bar,
+                        blinks: false,
+                    }),
+                    ..ProgramHead::default()
+                },
+            },
+            Change::Lines {
+                id: PROGRAM,
+                generation,
+                lines: vec![line(0, "$ ls")],
+            },
+        ],
+    );
+    f
+}
+
+/// The side pane stands at the window's right, beside the editor, as the frame route's does:
+/// its program's tab and screen there, the editor's tabs and text left of the line between
+/// them, the status row under both, and the program sized to the pane's body.
+#[test]
+fn a_window_shows_its_side_panes_program_beside_the_editor() {
+    let f = with_program();
+    let layout = f.window.layout();
+    let side = layout.side.expect("the side pane shows");
+    assert_eq!(side.tabs.right(), 120);
+    assert!(side.body.w >= 40, "{side:?}");
+    assert_eq!(layout.tabs.right(), side.divider.x);
+    assert!(layout.panes.iter().all(|p| p.right() <= side.divider.x));
+    assert_eq!(layout.status.w, 120, "the status row runs under both");
+    let tabs_row = f.row(0);
+    assert!(
+        tabs_row[side.tabs.x as usize..].contains("zsh"),
+        "{tabs_row}"
+    );
+    let screen = f.row(side.body.y);
+    assert!(
+        screen[side.body.x as usize..].starts_with("$ ls"),
+        "{screen}"
+    );
+    assert!(f.row(1)[..side.divider.x as usize].contains("hello"));
+    let sized = f.acts().into_iter().any(|a| {
+        a.target == PROGRAM
+            && a.action
+                == Action::Resize {
+                    columns: side.body.w,
+                    rows: side.body.h,
+                }
+    });
+    assert!(sized, "{:?}", f.acts());
+}
+
+/// A press in the side pane gives it the keyboard: keys go to the program, never into the
+/// file, and the file's caret is drawn as unfocused. A press in the file takes it back.
+/// Ctrl+J puts the pane away from the program and brings it back with the keyboard, as the
+/// frame route's terminal key does.
+#[test]
+fn the_side_pane_takes_the_keyboard_when_pressed_and_ctrl_j_puts_it_away() {
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    f.press(side.body.x + 2, side.body.y + 1);
+    assert!(f.window.side.focused);
+    f.sent.clear();
+    f.key(Key::Char('x'), false);
+    let acts = f.acts();
+    assert!(
+        acts.iter().any(|a| a.target == PROGRAM
+            && matches!(
+                a.action,
+                Action::Key {
+                    key: Key::Char('x'),
+                    ..
+                }
+            )),
+        "{acts:?}"
+    );
+    assert!(
+        acts.iter().all(|a| a.target == PROGRAM),
+        "nothing typed into the file"
+    );
+    assert_eq!(
+        f.grid.cursor, None,
+        "the file's caret is drawn as unfocused"
+    );
+    let cursor = f.grid.term_cursors.first().expect("the program's cursor");
+    assert_eq!(cursor.at, (side.body.x + 2, side.body.y));
+    // Back to the file.
+    f.press(8, 2);
+    assert!(!f.window.side.focused);
+    f.sent.clear();
+    f.key(Key::Char('y'), false);
+    assert!(f.acts().iter().all(|a| a.target == A), "{:?}", f.acts());
+    // Ctrl+J: to the program, then away, its watch let go.
+    f.key(Key::Char('j'), true);
+    assert!(f.window.side.focused);
+    f.sent.clear();
+    f.key(Key::Char('j'), true);
+    assert_eq!(f.window.layout().side, None);
+    assert!(!f.window.side.focused);
+    assert!(
+        (f.sent.iter()).any(|m| matches!(m, ClientMsg::Watch(w) if w.id == PROGRAM)),
+        "{:?}",
+        f.sent
+    );
+    assert!(f.row(0).contains("a.txt"));
+    assert!(!f.row(0).contains("zsh"));
+    f.key(Key::Char('j'), true);
+    assert!(f.window.layout().side.is_some() && f.window.side.focused);
+}
+
+/// The line between the editor and the side pane is dragged to size it, each side keeping
+/// its least, and the program is sized again to fit; a question over the window still takes
+/// the keys before the side pane does.
+#[test]
+fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    let drag = |f: &mut Fixture, kind, x: u16| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: 5.5,
+            mods: Mods::default(),
+        })
+    };
+    drag(&mut f, MouseKind::Left, side.divider.x);
+    drag(&mut f, MouseKind::Drag, 80);
+    drag(&mut f, MouseKind::Up, 80);
+    let dragged = f.window.layout().side.unwrap();
+    assert_eq!(dragged.divider.x, 80);
+    // 39 columns past the line, the first left blank before the program's text.
+    assert_eq!(
+        (dragged.tabs.w, dragged.body.x, dragged.body.w),
+        (39, 82, 38)
+    );
+    assert!(f.acts().iter().any(|a| a.target == PROGRAM
+        && a.action
+            == Action::Resize {
+                columns: 38,
+                rows: dragged.body.h
+            }));
+    drag(&mut f, MouseKind::Left, 80);
+    drag(&mut f, MouseKind::Drag, 2);
+    assert!(
+        f.window.layout().panes[0].w >= 20,
+        "the editor keeps its least"
+    );
+    // A question first.
+    f.press(dragged.body.x + 2, dragged.body.y + 1);
+    f.batch(
+        1,
+        vec![Change::Question(Question {
+            id: 40,
+            title: "Allow this site to read the clipboard?".into(),
+            detail: String::new(),
+            buttons: vec![Button {
+                label: "Allow".into(),
+                destructive: false,
+            }],
+            default: None,
+            cancel: None,
+        })],
+    );
+    f.sent.clear();
+    f.key(Key::Char('x'), false);
+    assert!(
+        f.acts().iter().all(|a| a.target != PROGRAM),
+        "the question takes the key: {:?}",
+        f.acts()
+    );
+}
+
+/// With no program in the side pane, Ctrl+J asks the server for a terminal, as the frame
+/// route's key starts one, and the pane shows it with the keyboard once the shell lists it.
+#[test]
+fn ctrl_j_with_no_program_starts_a_terminal_in_the_side_pane() {
+    use cellix_wire::state::ProgramTab;
+    let mut f = fixture("hello\n");
+    let out = f.window.resize(&mut f.replica, (120, 12));
+    f.take(out);
+    f.sent.clear();
+    f.key(Key::Char('j'), true);
+    let asked = f
+        .acts()
+        .into_iter()
+        .any(|a| a.target == A && a.action == Action::Command("toggle_terminal".into()));
+    assert!(asked, "{:?}", f.acts());
+    assert_eq!(f.window.layout().side, None, "nothing to show yet");
+    f.batch(
+        0,
+        vec![Change::Shell(Shell {
+            revision: 2,
+            tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+            programs: vec![ProgramTab {
+                id: PROGRAM,
+                label: "zsh".into(),
+                shell: true,
+                ..ProgramTab::default()
+            }],
+            ..Shell::default()
+        })],
+    );
+    assert!(f.window.layout().side.is_some());
+    assert!(f.window.side.focused, "it has the keyboard");
+}

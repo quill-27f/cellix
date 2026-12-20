@@ -5673,10 +5673,43 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view back through history and its selection are its own, and what it's typed goes to the
   program as actions, never predicted. A
   peer older than 1.30 is told of no programs.
+- **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
+  frame route's: after a batch's text of a document, a `Colours` change gives lines the
+  window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the
+  revision they were read at. A window keeps colours only of lines it holds: it takes none
+  of a line it doesn't, and they go with the text it lets go. Across a splice it moves them
+  with their lines: those of the lines the splice touched go, those after it move by the
+  lines it added or took away, and where the splice isn't in what it holds, each held line
+  is wholly before or after it by bytes, as its chunk is. So the server, which knows what it
+  sent, knows what the window keeps: per window and document it keeps a hash of each line's
+  runs, moves that record across a revision made by one splice by the same rule (several
+  splices, a snapshot or an invalidate start it again), lets go of lines a watch no longer
+  covers or asks for again, and sends only lines whose runs differ from what the window
+  holds: after a letter typed, that line. A small file is highlighted as the batch is made;
+  a bigger one is asked of the editor's worker; a large one, past the whole-file limit, a
+  window of its text at a time around the lines watched, as the frame route colours it, each
+  line sent once the window holding it is read. A file no highlighter reads is sent none.
+  The window draws colours in its own theme (`token_colour`, the frame route's mapping of
+  tokens to theme colours); an unknown token is drawn as text. A peer older than 1.31 is
+  sent none.
+- **The side pane.** A state window shows the workspace's programs (the shell's
+  `programs`) in a side pane of its own (`state::window::side`), at its right, as the
+  frame route's dock: its width is the frame route's (46% of the window, at least 40
+  columns, leaving the editor 44; dragged, at least 24 each side), taken off the window's
+  right before the editor's area is laid out or split, and the status row runs under both.
+  It opens when a program is first listed, shows the one in front of its tab strip (the
+  shared `tabs` strip, with a program's icon as the tab's mark) and only that one is
+  watched, at the size of the pane's body; the others are let go. A press in it gives it the
+  keyboard: keys and pastes then go to the program and the editor's caret is drawn
+  unfocused. Ctrl+J, as on the frame route, brings the pane with the keyboard or puts it
+  away; with no program it asks the server for a terminal (the `toggle_terminal` command, on
+  the file in front). The line between them drags. Below the compact width (70 columns) the
+  pane takes the whole window while it has the keyboard, and gives it back when it hasn't.
+  A question over the window comes first: it takes keys and presses before the pane.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
-- Not yet on the state route: everything but the tabs and the text of plain documents —
-  highlighting, suggestions, find, splits, the side pane, Review and every other surface,
+- Not yet on the state route: everything but the tabs, the text of plain documents and its
+  colours, and the side pane — suggestions, find, splits, Review and every other surface,
   and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 

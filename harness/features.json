@@ -15194,5 +15194,47 @@
     "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
     "test": "a_wide_machine_name_in_the_note_is_never_cut",
     "passes": true
+  },
+  {
+    "id": "state-pane-in-theme",
+    "milestone": 17,
+    "title": "A state window's panes draw their text, line numbers, selection and missing lines in the window's own theme, light as well as dark",
+    "test": "a_panes_body_is_drawn_in_the_windows_theme",
+    "passes": true
+  },
+  {
+    "id": "state-colours",
+    "milestone": 17,
+    "title": "A state window from wire 1.31 is sent the highlighter's colours of the lines it watches, keeps them with their lines across edits, and draws them in its own theme; a 1.30 window is sent none",
+    "test": "a_window_is_sent_its_codes_colours_from_1_31",
+    "passes": true
+  },
+  {
+    "id": "state-colours-large-and-changed",
+    "milestone": 17,
+    "title": "A state window gets a large file's colours a window of its text at a time, and after an edit only the lines whose colours changed; a file no highlighter reads gets none",
+    "test": "an_edit_sends_only_the_colours_that_changed",
+    "passes": true
+  },
+  {
+    "id": "state-colours-large",
+    "milestone": 17,
+    "title": "A state window gets the colours of a file past the highlighter's whole-file limit, a window of its text at a time, at its top and far down",
+    "test": "a_large_files_colours_come_a_window_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "state-side-pane",
+    "milestone": 17,
+    "title": "A state window shows the workspace's program in a side pane beside the editor, which takes the keyboard when pressed, drags at its line, and is brought or put away with Ctrl+J, which starts a terminal when there's none",
+    "test": "a_window_shows_its_side_panes_program_beside_the_editor",
+    "passes": true
+  },
+  {
+    "id": "state-side-pane-terminal",
+    "milestone": 17,
+    "title": "Ctrl+J in a state window with no program starts a terminal on the server and shows it in the side pane with the keyboard",
+    "test": "ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane",
+    "passes": true
   }
 ]
