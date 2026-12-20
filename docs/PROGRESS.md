@@ -5710,3 +5710,11 @@ Done:
   - The old queue tests failed (2 of 2 tried, "never started").
   - An old reap test failed after 120 s.
   - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
+
+## 2026-12-20 · The Linux check proves Desktop was really checked
+
+Done:
+- claude-dstate found that in the Linux image, cargo took an unchanged desktop tree as fresh, even in a new target folder. So Desktop's test and Clippy steps could pass without checking anything.
+- `harness/linux/check-inner.sh` now touches `desktop/src/main.rs` before each Desktop step. A step whose log has no "Checking cellix-desktop" or "Compiling cellix-desktop" line now fails, naming its log.
+- Where the tree is and where logs go can now be set by the environment, with the container's paths as defaults (`CELLIX_CHECK_SRC`, `CELLIX_CHECK_OUT`), so `test-check.sh` can run it.
+- Red first: `test-check.sh` runs the inner check with a stand-in cargo that prints nothing. It failed against the old script (passed when it should fail) and now fails naming both Desktop steps. A stand-in that says it checked and compiled Desktop passes, and `main.rs` is newer after.

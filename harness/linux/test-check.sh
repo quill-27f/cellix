@@ -41,3 +41,29 @@ grep -qx CARGO_BUILD_JOBS passed
 grep -qx RUST_TEST_THREADS passed
 grep -qx staged target/linux-check-"$tree"/run.*/test.log
 test ! -e target/linux-check-"$tree"/src
+
+# Inside: a Desktop step that never checked Desktop proved nothing. In the check's image an
+# unchanged desktop tree was taken as fresh, so clippy and the tests ran on nothing and passed
+# (claude-dstate). With a cargo that prints nothing, the check fails, naming both steps; with
+# one that says it checked and compiled Desktop, it passes, and Desktop's main.rs was touched
+# first, so cargo can't take it as fresh.
+inner() {
+    local said=$1 src=$work/inner-src out=$work/inner-out bin=$work/inner-bin
+    rm -rf "$src" "$out" "$bin"
+    mkdir -p "$src/desktop/src" "$out" "$bin" "$work/inner-target"
+    echo 'fn main() {}' > "$src/desktop/src/main.rs"
+    touch -t 200001010000 "$src/desktop/src/main.rs"
+    printf '#!/bin/sh\n%s\n' "$said" > "$bin/cargo"
+    printf '#!/bin/sh\n' > "$bin/df"
+    chmod +x "$bin/cargo" "$bin/df"
+    CELLIX_CHECK_SRC=$src CELLIX_CHECK_OUT=$out CARGO_TARGET_DIR=$work/inner-target \
+        CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 PATH="$bin:$PATH" \
+        bash "$runner" --check > "$work/inner.txt" 2>&1
+}
+result=0
+inner ':' || result=$?
+test "$result" != 0
+grep -q 'desktop-test never checked cellix-desktop' "$work/inner.txt"
+grep -q 'desktop-clippy never checked cellix-desktop' "$work/inner.txt"
+inner 'case "$*" in *desktop/Cargo.toml*) case "$1" in clippy) echo "    Checking cellix-desktop v0.0.0 (/src/desktop)" >&2 ;; test) echo "   Compiling cellix-desktop v0.0.0 (/src/desktop)" >&2 ;; esac ;; esac'
+test "$(find "$work/inner-src/desktop/src/main.rs" -newer "$work/passed")" != ""
