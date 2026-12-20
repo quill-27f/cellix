@@ -14,8 +14,11 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 mod page;
+pub(crate) use page::clear_emulation;
+#[cfg(test)]
+pub(crate) use page::{emulation_summary, pretend_emulating};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
     Deny,
     Once,
@@ -25,11 +28,41 @@ pub(crate) enum Decision {
     Reset,
 }
 
+impl Driver {
+    #[cfg(test)]
+    pub(crate) fn pretend_driving(&mut self) {
+        self.status = "Claude Code is driving · Take over".into();
+        self.running = Some(Job {
+            pane: 0,
+            notices: std::sync::mpsc::channel().1,
+            permission: None,
+            previous: String::new(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            reply: std::sync::mpsc::channel().0,
+            deadline: Instant::now() + std::time::Duration::from_secs(60),
+        });
+    }
+
+    /// What the bar says while a tab emulates something for a check.
+    pub(crate) fn note_emulation(&mut self, port: Option<u16>, what: &str) {
+        self.emulating = if what.is_empty() {
+            String::new()
+        } else {
+            format!("Emulating {what} · Clear")
+        };
+        self.emulating_port = port;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Driver {
     running: Option<Job>,
     stopped: bool,
     status: String,
+    /// What the tab is emulating for a check, shown on the bar until it is cleared.
+    emulating: String,
+    /// The browser those tabs belong to; a Clear touches only it.
+    emulating_port: Option<u16>,
     once: Vec<Document>,
 }
 
@@ -54,6 +87,8 @@ use cellix_components::cdp::Document;
 enum Notice {
     Ask(String, bool, Sender<Decision>),
     Driving(String),
+    /// What the browser's tabs are emulating now, once an action has finished with them.
+    Emulating(Option<u16>, String),
     Done(Result<String, String>, Vec<Document>),
 }
 
@@ -256,6 +291,28 @@ impl App {
         }
     }
 
+    /// A press on the emulation words of the bar clears that browser's tabs, and only them.
+    pub(crate) fn clear_terminal_emulation(&mut self) -> bool {
+        let state = &mut self.terminal_driver;
+        if state.emulating.is_empty() {
+            return false;
+        }
+        state.emulating.clear();
+        clear_emulation(state.emulating_port.take());
+        // An action under way keeps its own connection until it ends, so it is not cut short.
+        self.say(if self.terminal_driver.running.is_some() {
+            "Emulation cleared; the agent's action in progress ends first"
+        } else {
+            "Emulation cleared"
+        });
+        true
+    }
+
+    /// How many cells of the bar's end are the emulation's words, where a press clears.
+    pub(crate) fn terminal_emulation_cells(&self) -> usize {
+        self.terminal_driver.emulating.chars().count()
+    }
+
     pub(crate) fn take_terminal_browser(&mut self) -> bool {
         if self.terminal_driver.stopped {
             self.put_question(Confirm {
@@ -284,29 +341,61 @@ impl App {
         true
     }
 
-    pub(crate) fn browser_status(&self) -> Option<&str> {
-        if self
-            .terminal_driver
+    pub(crate) fn browser_status(&self) -> Option<String> {
+        let state = &self.terminal_driver;
+        if state
             .running
             .as_ref()
             .is_some_and(|job| job.permission.is_some())
         {
-            return Some("Waiting for site approval");
+            return Some("Waiting for site approval".into());
         }
-        (!self.terminal_driver.status.is_empty()
-            && (self.terminal_driver.running.is_some()
+        let status = (!state.status.is_empty()
+            && (state.running.is_some()
                 || (self.dock.showing(Front::Session)
                     && self.dock.session().is_some_and(|s| s.browser))))
-        .then_some(self.terminal_driver.status.as_str())
+        .then_some(state.status.as_str());
+        // The emulation has its own words after the status, and its own press.
+        match (status, state.emulating.is_empty()) {
+            (Some(status), false) => Some(format!("{status} · {}", state.emulating)),
+            (Some(status), true) => Some(status.into()),
+            (None, false) => Some(state.emulating.clone()),
+            (None, true) => None,
+        }
+    }
+
+    /// Asks for site access as an agent's browser action does, with a job that takes the
+    /// answer and nothing else: the decision the question's answer sends.
+    #[cfg(test)]
+    pub(crate) fn ask_for_site_access(&mut self, project: bool) -> Receiver<Decision> {
+        let (_, notices) = mpsc::channel();
+        let (reply, _) = mpsc::channel();
+        let (permission, decided) = mpsc::channel();
+        self.terminal_driver.running = Some(Job {
+            pane: 0,
+            reply,
+            notices,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            permission: Some(permission),
+            previous: String::new(),
+            deadline: Instant::now() + Duration::from_secs(600),
+        });
+        let detail = "https://example.com\nAn agent wants to click. “Allow once” lasts until the page changes. “Always allow” saves access to this site on this machine.";
+        self.put_question(site_question(detail.into(), project));
+        decided
     }
 
     pub(crate) fn poll_terminal_action(&mut self) -> bool {
         let state = &mut self.terminal_driver;
         if state.running.is_none() {
             if !state.stopped
-                && (!state.status.is_empty() || !state.once.is_empty())
+                && (!state.status.is_empty()
+                    || !state.once.is_empty()
+                    || !state.emulating.is_empty())
                 && !self.dock.sessions.iter().any(|s| s.browser && !s.exited)
             {
+                // Its tabs are gone with it: nothing of theirs is kept.
+                clear_emulation(state.emulating_port);
                 *state = Driver::default();
                 return true;
             }
@@ -339,25 +428,7 @@ impl App {
                 if self.asking.is_some() {
                     let _ = sender.send(Decision::Deny);
                 } else {
-                    let mut question = Confirm {
-                        title: "Allow browser access?".into(),
-                        detail,
-                        buttons: vec![
-                            ("Allow once", Choice::Browser(Decision::Once)),
-                            ("Don’t allow", Choice::Browser(Decision::Deny)),
-                            ("Always allow", Choice::Browser(Decision::Always)),
-                        ],
-                        selected: 1,
-                    };
-                    if project {
-                        question.buttons.insert(
-                            2,
-                            ("Allow for this project", Choice::Browser(Decision::Project)),
-                        );
-                        question.detail.push_str(
-                            " Project access saves this site and port for this workspace until reset.",
-                        );
-                    }
+                    let question = site_question(detail, project);
                     // Never ask for a decision on a cut-off origin.
                     if self.confirm_area(&question).h > self.view.size.1 || self.view.size.0 < 44 {
                         let _ = sender.send(Decision::Deny);
@@ -369,6 +440,7 @@ impl App {
                 }
             }
             Notice::Driving(status) => state.status = status,
+            Notice::Emulating(port, what) => state.note_emulation(port, &what),
             Notice::Done(result, once) => {
                 if job.permission.is_some()
                     && self.asking.as_ref().is_some_and(|a| {
@@ -390,4 +462,30 @@ impl App {
         }
         true
     }
+}
+
+/// The question an agent's browser action asks before it acts on a site: Allow once, Don't
+/// allow, which is picked, and Always allow, with Allow for this project where the
+/// workspace can keep a grant of its own.
+fn site_question(detail: String, project: bool) -> Confirm {
+    let mut question = Confirm {
+        title: "Allow browser access?".into(),
+        detail,
+        buttons: vec![
+            ("Allow once", Choice::Browser(Decision::Once)),
+            ("Don’t allow", Choice::Browser(Decision::Deny)),
+            ("Always allow", Choice::Browser(Decision::Always)),
+        ],
+        selected: 1,
+    };
+    if project {
+        question.buttons.insert(
+            2,
+            ("Allow for this project", Choice::Browser(Decision::Project)),
+        );
+        question
+            .detail
+            .push_str(" Project access saves this site and port for this workspace until reset.");
+    }
+    question
 }

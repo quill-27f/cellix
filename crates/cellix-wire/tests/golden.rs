@@ -94,6 +94,7 @@ fn golden_bytes() -> Vec<u8> {
             grid_history: true,
             regions: true,
             browser: true,
+            acks_shown: true,
             ..Caps::default()
         },
     });
@@ -199,7 +200,9 @@ fn golden_bytes() -> Vec<u8> {
         Bounds::cells(2., 1., 10., 3.),
         123,
     );
-    let (frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
+    let (mut frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
+    // The dialog placement it draws, which a window times (1.27).
+    frame.dialog = Some(123);
     for head in heads {
         let bytes = head.bytes.clone();
         cellix_wire::write(&mut out, &ServerMsg::Bitmap(head), false).unwrap();
@@ -211,6 +214,12 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
+    // How long that placement had stood as the window read its next input (1.27).
+    let seen = ClientMsg::Seen {
+        dialog: 123,
+        ms: 320,
+    };
+    cellix_wire::write(&mut out, &seen, false).unwrap();
     for msg in golden_state()
         .into_iter()
         .chain(golden_tree())
@@ -998,6 +1007,17 @@ fn a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands() {
         panic!("a hello");
     };
     assert_eq!(hello.caps.state, 0);
+
+    // A 1.22 Hello's caps don't say its window acknowledges only what it shows: they read
+    // as not (1.27).
+    let old = include_bytes!("golden/wire-1.22.bin");
+    let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut &old[..]) else {
+        panic!("a hello");
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode::<ClientMsg>(&payload).unwrap() else {
+        panic!("a hello");
+    };
+    assert!(!hello.caps.acks_shown);
 }
 
 #[test]

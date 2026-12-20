@@ -79,6 +79,11 @@ pub struct Frame {
     pub regions: Option<Vec<cellix_render::Region>>,
     /// None means unchanged.
     pub meta: Option<GridMeta>,
+    /// The dialog placement this frame draws, if it draws one: the same number while its
+    /// buttons stay where they are. A window counts how long it has shown it (`ClientMsg::Seen`)
+    /// (1.27).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<u64>,
 }
 
 /// A picture's header. Its bytes travel after it in a frame of their own (`frame::BYTES`),

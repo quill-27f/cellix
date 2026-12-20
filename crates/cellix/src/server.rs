@@ -134,6 +134,14 @@ struct Client {
     /// The workspace's question as a frame sent to it showed it: that frame's number and the
     /// question's id. Its window has seen the question once it acknowledges that frame.
     showing: Option<(u64, cellix_wire::state::ObjectId)>,
+    /// The dialog layouts frames sent to it drew, as (the frame's number, the layout's): its
+    /// window shows one once it acknowledges that frame (`App::dialog_shown`).
+    dialogs: Vec<(u64, u64)>,
+    /// The question of the last dialog layout a frame carried to it: a new one needs a frame
+    /// of its own, even in the same pixels (Codex's final recheck, 2).
+    dialog_question: Option<u64>,
+    /// What the window said of its next input (`ClientMsg::Seen`).
+    seen: Option<(u64, u32)>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -223,7 +231,8 @@ impl Core {
         let runtime: Option<String> = None;
         // Drawn for clients, whose windows aren't this process's: nothing here blinks.
         app.view.in_front = true;
-        // And a question they're shown is theirs once they've acknowledged the frame.
+        // And what they're drawn, a question or a dialog's placement, is theirs once they've
+        // acknowledged the frame drawn with it.
         app.shown_on_ack = true;
         // A test's App on the state route is drawn by a state window; a server's draws frames.
         #[cfg(test)]
@@ -626,6 +635,9 @@ impl Core {
             facts: None,
             acked: 0,
             showing: None,
+            dialogs: Vec::new(),
+            dialog_question: None,
+            seen: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -640,6 +652,14 @@ impl Core {
             quit: QuitResult::Idle,
             reads: 0,
             state: link,
+        });
+        // A key from a window that acknowledges frames as it takes them may have been decided
+        // under anything: its buttons answer the question, and Escape (Codex's final recheck, 8).
+        let keys = hello.caps.acks_shown || self.clients.last().is_some_and(|c| c.state.is_some());
+        let stamps = hello.caps.acks_shown;
+        self.app.with_view(view, |app| {
+            app.view.keys_answer_dialogs = keys;
+            app.view.stamps_input = stamps;
         });
         self.tell_showing();
     }
@@ -780,6 +800,7 @@ impl Core {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
                 self.question_acked(index);
+                self.dialog_acked(index);
                 return;
             }
             ClientMsg::Watch(watch) => {
@@ -828,6 +849,8 @@ impl Core {
                 client.sender.restart();
                 client.facts = None;
                 client.sent.clear();
+                // Frames it lost show it nothing: only the whole one coming does.
+                client.dialogs.clear();
                 client.acked = client.sender.seq();
                 client.stale = true;
                 return;
@@ -860,16 +883,37 @@ impl Core {
                         ..
                     }
                 );
+                // How long the dialog had stood on the window as it read this input.
+                let seen = self.clients[index].seen.take();
                 for event in input::events(input, size) {
-                    self.app.with_view(view, |app| app.handle(event));
+                    self.app.with_view(view, |app| {
+                        app.view.seen = seen;
+                        app.handle(event);
+                        app.view.seen = None;
+                    });
                 }
                 self.clients[index].echo |= immediate;
+            }
+            ClientMsg::Seen { dialog, ms } => {
+                self.clients[index].seen = Some((dialog, ms));
             }
             ClientMsg::Resize(display) => {
                 self.clients[index]
                     .conn
                     .set_deflate(display.link == cellix_wire::Link::Remote);
                 self.app.set_display(view, &display);
+                // A new size, font or interface size moves what was drawn, even in the same
+                // cells: what the window took before shows nothing to answer, and its
+                // acknowledgements after this only give their credit back (Codex's final
+                // recheck, 5).
+                // And it shows the dialog again with a whole frame, even where its pixels
+                // are those it had (Codex's recheck of ad643bff, 5).
+                let client = &mut self.clients[index];
+                client.dialogs.clear();
+                client.dialog_question = None;
+                client.sender.restart();
+                client.stale = true;
+                self.app.with_view(view, App::forget_dialog_layouts);
             }
             ClientMsg::Focus(focused) => {
                 self.clients[index].focused = focused;
@@ -1341,11 +1385,41 @@ impl Core {
         }
         let drawn = self.app.question_drawn(view);
         let client = &mut self.clients[index];
-        let made = client.sender.frame_owned(next, scroll, &mut client.sent);
+        let mut made = client.sender.frame_owned(next, scroll, &mut client.sent);
         if let Some(id) = drawn {
             // The frame just made shows it, or, where nothing changed, the last one sent.
             client.showing = Some((client.sender.seq(), id));
             self.question_acked(index);
+        }
+        let carried = self.app.dialog_drawn(view);
+        // The frame names the dialog placement it draws, for a window that times it.
+        if let (Some((frame, _)), Some((_, _, placement))) = (&mut made, carried)
+            && self.clients[index].caps.acks_shown
+        {
+            frame.dialog = Some(placement);
+        }
+        if carried.is_none() && made.is_some() {
+            // A frame without the dialog, as under a layer, hides what the window showed of
+            // it: only a frame with it shows it again, and an acknowledgement of this one
+            // shows none before it (Codex's recheck of ad643bff, 3).
+            self.clients[index].dialogs.clear();
+            self.app.with_view(view, App::forget_dialog_layouts);
+        }
+        if let Some((question, number, _)) = carried {
+            let client = &mut self.clients[index];
+            if made.is_some() {
+                // The frame just made carries it.
+                client.dialogs.push((client.sender.seq(), number));
+                client.dialog_question = Some(question);
+            } else if client.dialog_question != Some(question) {
+                // A new question in the pixels already sent: no frame carries it, so a whole
+                // one goes, and it's shown once that's acknowledged.
+                // It answers what changed the question, so it goes at once.
+                client.sender.restart();
+                client.stale = true;
+                client.echo = true;
+            }
+            self.dialog_acked(index);
         }
         let client = &mut self.clients[index];
         let (frame, heads) = made?;
@@ -1375,6 +1449,21 @@ impl Core {
             client.showing = None;
             self.app.question_shown(client.view, id);
         }
+    }
+
+    /// Tells the workspace which dialog layout a frame window shows: the last drawn with a
+    /// frame it has acknowledged. Until then its keys and presses answer nothing (Codex's
+    /// recheck of b57541d0, 2).
+    fn dialog_acked(&mut self, index: usize) {
+        let client = &mut self.clients[index];
+        let acked = client.acked;
+        let Some(at) = client.dialogs.iter().rposition(|(seq, _)| *seq <= acked) else {
+            return;
+        };
+        let (_, number) = client.dialogs[at];
+        client.dialogs.drain(..=at);
+        let view = client.view;
+        self.app.dialog_shown(view, number);
     }
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's

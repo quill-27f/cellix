@@ -21,6 +21,23 @@ class Queue(unittest.TestCase):
         subprocess.run(["git", "init", "-q", self.root], check=True)
         self.order = os.path.join(self.root, "order")
         self.jobs = []
+        # The guard under test sees a quiet machine: plenty of memory free, normal pressure and
+        # no load, so its queue is tested and not the real machine's state, where other jobs
+        # beside it held memory under the second slot's 30% and the first job never got in.
+        self.fakes = os.path.join(self.root, "fakes")
+        os.mkdir(self.fakes)
+        for name, body in (
+            ("memory_pressure", 'echo "System-wide memory free percentage: 80%"'),
+            ("sysctl", 'case "$*" in\n'
+                       '  *kern.memorystatus_vm_pressure_level*) echo 1 ;;\n'
+                       '  *vm.loadavg*) echo "{ 0.10 0.10 0.10 }" ;;\n'
+                       '  *) exec /usr/sbin/sysctl "$@" ;;\n'
+                       'esac'),
+        ):
+            path = os.path.join(self.fakes, name)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(path, 0o755)
 
     def tearDown(self):
         for job in self.jobs:
@@ -35,6 +52,7 @@ class Queue(unittest.TestCase):
         # Pruning only where a test asks for it: the real disk decides otherwise.
         env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
                    CELLIX_GUARD_SLOT_LOAD=slot_load, CELLIX_GUARD_PRUNE_GB="0")
+        env["PATH"] = self.fakes + os.pathsep + env.get("PATH", "")
         env.update(extra)
         job = subprocess.Popen(
             ["bash", GUARD, "--label", name, "--",

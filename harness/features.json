@@ -15271,5 +15271,301 @@
     "title": "Ctrl+J in a state window with no program starts a terminal on the server and shows it in the side pane with the keyboard",
     "test": "ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane",
     "passes": true
+  },
+  {
+    "id": "frame-dialog-narrow-press-is-drawn",
+    "milestone": 17,
+    "title": "In a window too narrow for all of a question's buttons, the dialog shows the safe answer, as Cancel, and leaves others out rather than overlap them: a press on what's drawn answers with that button, and a key for a button left out, as n for Don't Save, answers nothing, so the edit is kept",
+    "test": "a_narrow_dialog_answers_only_with_the_buttons_drawn",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-stale-after-resize",
+    "milestone": 17,
+    "title": "A press or Enter on a dialog after the window is resized does nothing until the dialog is drawn at the new size: a press where Cancel was drawn never lands on Don't Save standing there now, and Enter never answers with a pick moved to but not yet drawn",
+    "test": "a_press_or_enter_after_a_resize_waits_for_the_dialog_drawn_at_the_new_size",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-offscreen-buttons",
+    "milestone": 17,
+    "title": "A dialog whose buttons' row is below a window cut short answers no key: no letter, arrow or Enter picks a button that isn't drawn",
+    "test": "buttons_below_the_window_take_no_keys",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-letter-stable",
+    "milestone": 17,
+    "title": "A letter names the same button of a site's access question at every width: a is Allow once, and never grants Always allow where Allow once was left out of a narrow row",
+    "test": "a_letter_never_grants_more_than_it_names",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-n-means-no",
+    "milestone": 17,
+    "title": "n answers no on every question: Don't Save where there is one, else Cancel, so on Discard changes? it never deletes the file; no letter answers with what loses work for good",
+    "test": "n_never_discards_where_the_question_has_no_dont",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-unseen-no-key",
+    "milestone": 17,
+    "title": "A question a window hasn't drawn answers no key but Escape: Right then Enter never picks Don't Save or Always allow before the dialog is shown",
+    "test": "a_dialog_not_drawn_yet_answers_no_key",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-shown-on-ack",
+    "milestone": 17,
+    "title": "A press on a server's window counts against the dialog as that window shows it, the last drawn with a frame it acknowledged: while a resized dialog's frame is on its way, a press where Cancel was answers nothing",
+    "test": "a_press_counts_against_the_dialog_the_window_has_shown",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-no-irreversible-letter",
+    "milestone": 17,
+    "title": "No letter answers with what can't be taken back: ending a review with drafts, replacing or overwriting a file, posting, stopping, undoing a turn, removing, lasting site access",
+    "test": "no_letter_answers_with_what_cant_be_taken_back",
+    "passes": true
+  },
+  {
+    "id": "frame-ack-after-present",
+    "milestone": 17,
+    "title": "The terminal client acknowledges a frame once it has presented it: a question taken in but not on the screen yet answers no key",
+    "test": "a_question_taken_in_answers_only_once_presented",
+    "passes": true
+  },
+  {
+    "id": "desktop-ack-after-paint",
+    "milestone": 17,
+    "title": "Desktop acknowledges a frame once it has painted it where the view is on the screen; a view behind or minimised acknowledges as frames come, so it's current the moment it's shown",
+    "test": "a_view_acknowledges_a_frame_once_painted_and_one_behind_as_it_comes",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-layout-numbers-unique",
+    "milestone": 17,
+    "title": "A late acknowledgement of one question's frame never shows the next question: dialog layouts are numbered for the server's life",
+    "test": "an_old_acknowledgement_never_shows_a_new_question",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-new-question-own-frame",
+    "milestone": 17,
+    "title": "A question asked again in the same pixels waits for a frame of its own before a key answers it",
+    "test": "a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-resize-same-cells",
+    "milestone": 17,
+    "title": "A resize in the same cells, a font or interface size, leaves no layout for an acknowledgement after it to show",
+    "test": "a_resize_in_the_same_cells_leaves_no_layout_to_answer",
+    "passes": true
+  },
+  {
+    "id": "wire-1-27-acks-shown",
+    "milestone": 17,
+    "title": "A window from before 1.27 answers a dialog by its buttons and Escape alone, and the dialog says so",
+    "test": "an_older_window_answers_a_dialog_by_its_buttons",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-letter-unmodified",
+    "milestone": 17,
+    "title": "A letter answers a dialog only by itself: Ctrl or Alt with it answers nothing",
+    "test": "a_letter_with_a_modifier_answers_nothing",
+    "passes": true
+  },
+  {
+    "id": "terminal-ack-uncovered",
+    "milestone": 17,
+    "title": "The terminal acknowledges no frame taken under a layer that covers the workspace",
+    "test": "a_frame_taken_under_a_layer_isnt_acknowledged",
+    "passes": true
+  },
+  {
+    "id": "terminal-ack-resize-behind",
+    "milestone": 17,
+    "title": "A workspace behind, resized, gives its frames' credit back and gets one at its new size",
+    "test": "a_workspace_behind_resized_gets_a_frame_at_its_new_size",
+    "passes": true
+  },
+  {
+    "id": "desktop-ack-after-input",
+    "milestone": 17,
+    "title": "Desktop's input of an update goes before the acknowledgement of the frame painted in it, and a view back from behind drops that update's input",
+    "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
+    "passes": true
+  },
+  {
+    "id": "dialog-arm-300ms",
+    "milestone": 17,
+    "title": "An answer that loses work is taken only once its dialog's buttons have stood 300 ms; sooner dims the button, and Escape answers at once",
+    "test": "an_answer_that_loses_work_waits_until_its_dialog_has_stood",
+    "passes": true
+  },
+  {
+    "id": "dialog-arm-binary",
+    "milestone": 17,
+    "title": "The binary waits 300 ms before an answer that loses work: n at once dims Don't Save, n after the wait answers",
+    "test": "an_answer_that_loses_work_waits_300_ms_in_the_binary",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-covered",
+    "milestone": 17,
+    "title": "A frame without the dialog, under a layer, shows none of it, and its acknowledgement lets no key answer",
+    "test": "a_frame_without_the_dialog_shows_none_of_it",
+    "passes": true
+  },
+  {
+    "id": "frame-dialog-resize-same-display",
+    "milestone": 17,
+    "title": "A resize to the same display sends a frame that shows the dialog again, so its keys answer once that's acknowledged",
+    "test": "a_resize_to_the_same_display_shows_the_dialog_again",
+    "passes": true
+  },
+  {
+    "id": "dialog-seen-window-clock",
+    "milestone": 17,
+    "title": "An answer that loses work goes by how long the window had shown the dialog as it read the input, not by when it came",
+    "test": "an_answer_goes_by_how_long_the_window_had_shown_the_dialog_as_it_read_it",
+    "passes": true
+  },
+  {
+    "id": "dialog-seen-desktop-paint",
+    "milestone": 17,
+    "title": "Desktop times a dialog from the paint that shows it, and again after it was behind, not from the frame taken in",
+    "test": "a_dialog_stands_seen_only_from_the_paint_that_shows_it",
+    "passes": true
+  },
+  {
+    "id": "dialog-seen-resize-read",
+    "milestone": 17,
+    "title": "A resize read with a press starts the dialog's time again, so the press answers nothing that loses work",
+    "test": "a_resize_in_the_read_of_a_press_starts_the_dialogs_time_again",
+    "passes": true
+  },
+  {
+    "id": "desktop-came-back-keeps-editor-input",
+    "milestone": 17,
+    "title": "A Desktop view back from behind keeps the input of that update for the editor, and drops it only where a dialog is up",
+    "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
+    "passes": true
+  },
+  {
+    "id": "forward-retired-port-rebind",
+    "milestone": 17,
+    "title": "A retired forward's port is kept out of reuse even when its rebind failed, until its pages are gone",
+    "test": "a_retired_port_whose_rebind_failed_is_still_kept_out_of_reuse",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-emulation-marker-desktop",
+    "milestone": 17,
+    "title": "Desktop's browser says a tab is emulating and clears it in one press",
+    "test": "an_emulated_tab_says_so_and_clear_is_one_press",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "browser-emulation-marker-cells",
+    "milestone": 17,
+    "title": "On cells the bar says a browser tab is emulating, and one press clears it",
+    "test": "a_tab_that_is_emulating_says_so_on_the_bar_and_one_press_clears_it",
+    "passes": true
+  },
+  {
+    "id": "browser-cli-emulate-capture",
+    "milestone": 17,
+    "title": "cellix browser emulate and capture reach the page verbs, with paths kept off the wire",
+    "test": "emulate_and_capture_commands_become_the_wire_verbs",
+    "passes": true
+  },
+  {
+    "id": "browser-sweep-plan",
+    "milestone": 17,
+    "title": "A sweep is every size in every scheme, bounded, and needs an output folder",
+    "test": "a_sweep_is_every_size_in_every_scheme_and_needs_somewhere_to_put_them",
+    "passes": true
+  },
+  {
+    "id": "browser-sweep-cell-alone",
+    "milestone": 17,
+    "title": "A sweep reports a failed cell alone, keeps the others, and leaves the tab clean",
+    "test": "a_failed_cell_is_reported_alone_and_the_tab_is_left_clean",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-partial-rollback",
+    "milestone": 17,
+    "title": "A part-failed emulate is taken back from the live session",
+    "test": "an_emulation_that_fails_part_way_is_taken_back_from_the_live_session",
+    "passes": true
+  },
+  {
+    "id": "browser-clear-live-session",
+    "milestone": 17,
+    "title": "Clear resets the live session and wins over an action in flight",
+    "test": "clear_reaches_the_live_session_and_wins_over_an_action_in_flight",
+    "passes": true
+  },
+  {
+    "id": "browser-clear-refused",
+    "milestone": 17,
+    "title": "A Clear the browser refuses leaves the tab marked as emulating",
+    "test": "a_clear_the_browser_refuses_leaves_the_tab_marked_as_emulating",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-exit-forgets",
+    "milestone": 17,
+    "title": "A browser that exits takes its kept emulation with it",
+    "test": "a_browser_that_exits_takes_its_kept_emulation_with_it",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-reload-hint",
+    "milestone": 17,
+    "title": "Emulating a phone or putting it back says the page must load again for touch and layout",
+    "test": "a_change_of_phone_or_touch_says_the_page_needs_loading_again",
+    "passes": true
+  },
+  {
+    "id": "browser-clear-clearing-retry",
+    "milestone": 17,
+    "title": "A Clear with no channel yet reads as Clearing and is retried until the reset goes through",
+    "test": "a_clear_that_could_not_start_reads_as_clearing_and_is_retried_until_done",
+    "passes": true
+  },
+  {
+    "id": "browser-strip-clearing",
+    "milestone": 17,
+    "title": "A strip that is clearing says so and offers nothing to press",
+    "test": "a_strip_that_is_clearing_says_so_and_offers_nothing_to_press",
+    "passes": true
+  },
+  {
+    "id": "browser-sweep-second-ctrl-c",
+    "milestone": 17,
+    "title": "A second Ctrl+C ends a sweep stuck in a wait",
+    "test": "a_second_ctrl_c_ends_a_sweep_that_is_stuck_in_a_wait",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-marker-media-in-actions",
+    "milestone": 17,
+    "title": "The terminal browser's marker says colour scheme and the other media settings hold in actions only",
+    "test": "a_browser_that_does_not_keep_the_scheme_between_actions_does_not_say_it_does",
+    "passes": true
+  },
+  {
+    "id": "browser-terminal-kept-survives-loading-tab",
+    "milestone": 17,
+    "title": "A tab list with a tab still loading does not make the other tabs forget their emulation",
+    "test": "a_tab_list_with_a_tab_still_loading_does_not_make_the_others_forget_theirs",
+    "passes": true
   }
 ]
