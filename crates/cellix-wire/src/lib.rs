@@ -21,6 +21,7 @@ mod history;
 pub mod ledger;
 mod msg;
 pub mod profile;
+pub mod review;
 pub mod state;
 
 /// The MessagePack value an unknown state change carries.
