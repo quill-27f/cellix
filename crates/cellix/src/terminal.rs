@@ -2679,8 +2679,10 @@ pub fn run(options: Options) -> io::Result<()> {
                         break;
                     }
                     match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
-                        // The size check above handles it, and compares against the old size.
-                        Some(Event::Resize(..)) | None => {}
+                        // The size check above handles it, and compares against the old size; a
+                        // dialog's time starts again before anything after it in this read.
+                        Some(Event::Resize(..)) => spaces.resized(),
+                        None => {}
                         Some(event) => {
                             let (cols, rows) = spaces.size();
                             let event = match display.row() {

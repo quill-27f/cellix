@@ -399,11 +399,27 @@ impl Workspaces {
     /// frame): none where a layer covers it, whose frames show nothing till it's put away and
     /// the workspace written again (Codex's final recheck, 4).
     pub fn presented_frame(&mut self) -> Option<(usize, u64)> {
-        if self.choosing || self.layer.is_some() {
-            return None;
+        // A dialog stands seen only on the workspace the screen shows, uncovered: the others'
+        // time starts again once they're shown (Codex's recheck of 0163907a).
+        let front = (!self.choosing && self.layer.is_none()).then_some(self.active);
+        for (index, workspace) in self.list.iter_mut().enumerate() {
+            if Some(index) != front {
+                workspace.space.unseen();
+            }
         }
-        let active = self.active;
-        self.space_mut().take_unacked().map(|seq| (active, seq))
+        let active = front?;
+        let space = self.space_mut();
+        space.shown_now(Instant::now());
+        space.take_unacked().map(|seq| (active, seq))
+    }
+
+    /// The terminal said it changed size in a read the loop hadn't sized for: what each
+    /// workspace showed of a dialog may stand elsewhere now, so its time starts again, and a
+    /// press in the same read answers nothing that loses work (Codex's recheck of 0163907a).
+    pub fn resized(&mut self) {
+        for workspace in &mut self.list {
+            workspace.space.unseen();
+        }
     }
 
     /// Acknowledges a frame `presented_frame` gave.
@@ -4724,6 +4740,81 @@ mod tests {
     /// till the workspace is presented without the layer. A frame is taken in under the
     /// layer and the screen presented: its acknowledgement waits; the layer put away and the
     /// workspace presented, it goes (Codex's final recheck, 4).
+    /// A resize the terminal reads in the same go as a press, after the loop sized the
+    /// screen: the dialog's time starts again at the resize, so n in that read answers nothing
+    /// that loses work, however long the dialog had stood before; n after it has stood again
+    /// at the new size answers (Codex's recheck of 0163907a, 6).
+    #[test]
+    fn a_resize_in_the_read_of_a_press_starts_the_dialogs_time_again() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("api-server");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let cores: Rc<RefCell<Vec<Rc<RefCell<crate::server::Core>>>>> = Rc::default();
+        let kept = cores.clone();
+        let held: Starter = Box::new(move |root, size| {
+            let mut app = App::new(root, size);
+            app.arm_dialogs();
+            let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+            kept.borrow_mut().push(core.clone());
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(core, &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((100, 30), "dev-box".to_string(), held);
+        spaces.open(root.clone());
+        spaces.space_mut().open(&root.join("notes.txt")).unwrap();
+        // Polls a while, drawing and presenting as the terminal does.
+        let settle = |spaces: &mut Workspaces| {
+            for _ in 0..20 {
+                spaces.poll();
+                let (width, height) = spaces.size();
+                let mut grid = Grid::new(width, height, spaces.space().background());
+                spaces.draw(&mut grid);
+                spaces.presented();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        settle(&mut spaces);
+        key(&mut spaces, Key::Char('x'), Mods::default());
+        settle(&mut spaces);
+        key(
+            &mut spaces,
+            Key::Char('w'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
+        settle(&mut spaces);
+        let core = cores.borrow()[0].clone();
+        assert!(core.borrow().app().asking(), "Save changes? asked");
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        // The resize and n in one read.
+        spaces.resized();
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        settle(&mut spaces);
+        assert!(
+            core.borrow().app().asking(),
+            "n answered buttons the resize may have moved"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        settle(&mut spaces);
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        settle(&mut spaces);
+        assert!(!core.borrow().app().asking(), "n answers once it's stood");
+        assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "one\n");
+    }
+
     #[test]
     fn a_frame_taken_under_a_layer_isnt_acknowledged() {
         use std::cell::RefCell;

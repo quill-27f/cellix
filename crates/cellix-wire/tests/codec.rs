@@ -165,6 +165,7 @@ fn client_messages() -> Vec<ClientMsg> {
         ClientMsg::Command(WireCommand::StartAgent("claude".into())),
         ClientMsg::Command(WireCommand::KeepKeysInFile),
         ClientMsg::Ack { seq: 41 },
+        ClientMsg::Seen { dialog: 7, ms: 320 },
         ClientMsg::Redraw,
         ClientMsg::Shutdown {
             keep_sessions: true,

@@ -1387,7 +1387,7 @@ impl App {
         let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
         self.draw(&mut grid);
         let view = self.views.current;
-        if let Some((_, number)) = self.dialog_drawn(view) {
+        if let Some((_, number, _)) = self.dialog_drawn(view) {
             self.dialog_shown(view, number);
         }
         self.dialog_stood();
@@ -1452,8 +1452,16 @@ impl App {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DialogDrawn {
     question: u64,
-    drawn: Vec<(u64, DialogLayout)>,
+    /// Each layout drawn and not yet shown: its number, the layout, and its placement.
+    drawn: Vec<(u64, DialogLayout, u64)>,
     shown: Option<DialogLayout>,
+    /// The placement drawn last: the number of the first layout with its buttons where they
+    /// stand now, which a frame names (`Frame::dialog`) and a window's `Seen` answers to.
+    placement: u64,
+    /// Where the buttons stood in the last layout drawn.
+    placed: Vec<(usize, String, u16, u16)>,
+    /// The placement of the layout the window shows.
+    shown_placement: Option<u64>,
     /// Since when the window has shown its buttons where they stand now: an answer that loses
     /// work is taken only once they've stood there `DIALOG_ARM` (claude-2's rule for Codex's
     /// recheck of ad643bff).
@@ -1484,6 +1492,7 @@ impl DialogDrawn {
         self.drawn.clear();
         self.shown = None;
         self.shown_since = None;
+        self.shown_placement = None;
     }
 
     /// Its buttons have stood where they are `arm`, long enough for an answer that loses work.
@@ -10212,7 +10221,24 @@ impl App {
         let Some(drawn) = drawn.as_mut() else {
             return false;
         };
-        if drawn.armed(self.clock.now(), self.dialog_arm) {
+        let armed = if self.dialog_arm.is_zero() {
+            true
+        } else if self.view.stamps_input {
+            // By the window's clock: this input was read after the placement it shows had
+            // stood there long enough, however long it then took to come (`ClientMsg::Seen`).
+            let armed = self.view.seen.is_some_and(|(placement, ms)| {
+                Some(placement) == drawn.shown_placement
+                    && std::time::Duration::from_millis(u64::from(ms)) >= self.dialog_arm
+            });
+            // Refused, the button dims for the time it still might wait, by this clock.
+            if !armed {
+                drawn.shown_since = Some(self.clock.now());
+            }
+            armed
+        } else {
+            drawn.armed(self.clock.now(), self.dialog_arm)
+        };
+        if armed {
             drawn.refused = None;
             return true;
         }
@@ -10425,7 +10451,7 @@ impl App {
 
     /// The question and the number of the dialog layout `view` drew last and hasn't shown
     /// yet, if it drew one: the server keeps it with the frame that carried it.
-    pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64)> {
+    pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64, u64)> {
         self.with_view(view, |app| {
             let mut drawn = app.view.dialog_drawn.borrow_mut();
             let drawn = drawn.as_mut()?;
@@ -10436,7 +10462,7 @@ impl App {
             drawn
                 .drawn
                 .last()
-                .map(|(number, _)| (drawn.question, *number))
+                .map(|(number, _, placement)| (drawn.question, *number, *placement))
         })
     }
 
@@ -10454,9 +10480,10 @@ impl App {
         self.with_view(view, |app| {
             let mut drawn = app.view.dialog_drawn.borrow_mut();
             if let Some(drawn) = drawn.as_mut()
-                && let Some(at) = drawn.drawn.iter().position(|(n, _)| *n == number)
+                && let Some(at) = drawn.drawn.iter().position(|(n, ..)| *n == number)
             {
-                let layout = drawn.drawn[at].1.clone();
+                let (_, layout, placement) = drawn.drawn[at].clone();
+                drawn.shown_placement = Some(placement);
                 drawn.show(layout, app.clock.now());
                 drawn.drawn.drain(..=at);
             }
@@ -10525,17 +10552,23 @@ impl App {
             }
             let drawn = drawn.as_mut().expect("just put");
             drawn.drawn_now = true;
+            let number = DIALOG_LAYOUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            // A new placement where the buttons moved, or the question's first.
+            if drawn.placement == 0 || drawn.placed != placed {
+                drawn.placement = number;
+                drawn.placed = placed.clone();
+            }
             let layout = (placed.clone(), pick);
             if self.shown_on_ack {
                 // Shown once the frame drawn with it is acknowledged; a few stay waiting,
                 // so a frame drawn after it, and on its way too, doesn't starve it.
-                let number = DIALOG_LAYOUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                drawn.drawn.push((number, layout));
+                drawn.drawn.push((number, layout, drawn.placement));
                 if drawn.drawn.len() > 8 {
                     drawn.drawn.remove(0);
                 }
             } else {
                 drawn.show(layout, self.clock.now());
+                drawn.shown_placement = Some(drawn.placement);
             }
         }
         let (armed, refused) = (self.view.dialog_drawn.borrow().as_ref())

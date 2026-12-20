@@ -128,6 +128,13 @@ pub struct CellixView {
     /// the update it was painted in, which was decided under the picture before it (Codex's
     /// final recheck, 3).
     shown_ack: Option<u64>,
+    /// The dialog placement the last frame taken in draws (`Frame::dialog`).
+    frame_dialog: Option<u64>,
+    /// The dialog placement painted where the person sees it, and since when: from its first
+    /// paint, none while the view is behind or its window minimised, and again from the paint
+    /// after a resize. Each input says how long, by this clock (`ClientMsg::Seen`; Codex's
+    /// recheck of 0163907a).
+    seen_dialog: Option<(u64, Instant)>,
     /// Painted at some time: a view that never was is a test's, or not yet shown.
     ever_painted: bool,
     /// This update is the first it's painted in since it was behind: its input, sent before
@@ -197,6 +204,8 @@ impl CellixView {
             unacked: None,
             painted: false,
             shown_ack: None,
+            frame_dialog: None,
+            seen_dialog: None,
             ever_painted: false,
             came_back: false,
             held: ledger::Held::new(),
@@ -460,6 +469,8 @@ impl CellixView {
         self.painted = false;
         self.shown_ack = None;
         self.came_back = false;
+        self.frame_dialog = None;
+        self.seen_dialog = None;
         self.welcome = None;
         self.shortcut_actions = false;
         self.recording_shortcut = false;
@@ -536,6 +547,15 @@ impl CellixView {
     }
 
     pub(crate) fn send(&mut self, msg: &ClientMsg) -> bool {
+        // Read from the person's system in this update: how long the dialog had stood
+        // painted where they see it.
+        if matches!(msg, ClientMsg::Input(_))
+            && let Some((dialog, since)) = self.seen_dialog
+            && let Some(link) = self.link.as_mut()
+        {
+            let ms = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
+            link.send(&ClientMsg::Seen { dialog, ms });
+        }
         self.link.as_mut().is_some_and(|link| link.send(msg))
     }
 
@@ -606,9 +626,11 @@ impl CellixView {
                         self.send(&ClientMsg::Redraw);
                         continue;
                     }
+                    let dialog = frame.dialog;
                     match self.mirror.apply(frame, &self.held) {
                         Ok(seq) => {
                             self.stale = false;
+                            self.frame_dialog = dialog;
                             ack = Some(seq);
                         }
                         Err(_) => {
@@ -681,6 +703,10 @@ impl CellixView {
         // on the screen, and at once where it isn't: the server sends the next as it is then.
         let shown = std::mem::take(&mut self.painted);
         self.came_back = !shown && self.ever_painted;
+        // Not painted since the last poll: behind, or minimised. Nothing of it is seen.
+        if !shown {
+            self.seen_dialog = None;
+        }
         if let Some(seq) = ack {
             self.unacked = Some(seq);
             ctx.request_repaint();
@@ -833,6 +859,8 @@ impl CellixView {
         if self.welcome().is_some() && self.sent.as_ref() != Some(&display) {
             self.sent = Some(display.clone());
             self.send(&ClientMsg::Resize(display));
+            // Its buttons move, or might: their time starts again from the next paint.
+            self.seen_dialog = None;
         }
         layout
     }
@@ -869,6 +897,12 @@ impl CellixView {
         // update's input has gone.
         self.painted = true;
         self.ever_painted = true;
+        // The dialog painted here stands seen from its first paint; dimmed, nothing does.
+        self.seen_dialog = match (self.frame_dialog.filter(|_| !self.stale), self.seen_dialog) {
+            (Some(dialog), Some((seen, since))) if seen == dialog => Some((seen, since)),
+            (Some(dialog), _) => Some((dialog, Instant::now())),
+            (None, _) => None,
+        };
         if let Some(seq) = self.unacked.take() {
             self.shown_ack = Some(seq);
             ui.ctx().request_repaint();
@@ -1443,6 +1477,132 @@ mod tests {
             ["y"],
             "the input of the update it came back in went"
         );
+    }
+
+    /// A dialog stands seen from the paint that first shows it, not from the frame taken in
+    /// behind: a view painted once, that took Save changes? while behind for 350 ms, says with
+    /// the n typed once it's painted again that the dialog stood under 300 ms;
+    /// painted on for 350 ms, it says 300 and more; and behind again, its time starts again
+    /// from the paint it's back in (Codex's recheck of 0163907a, 4).
+    #[cfg(unix)]
+    #[test]
+    fn a_dialog_stands_seen_only_from_the_paint_that_shows_it() {
+        use crate::wire_link::Link;
+        use std::{io::Write, os::unix::net::UnixStream};
+        let ctx = Context::default();
+        let mut view = CellixView::new(None, false);
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let link = Link::over(
+            client.try_clone().unwrap(),
+            client,
+            1,
+            view.options(false),
+            view.waker(),
+        );
+        view.connect(link, None);
+        let outer = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        let paint = |view: &mut CellixView| {
+            let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, vec2(8., 18.)));
+            out.textures_delta.clear();
+        };
+        let typed = |view: &mut CellixView, text: &str| {
+            view.events(
+                &[egui::Event::Text(text.into())],
+                true,
+                true,
+                (false, egui::Modifiers::NONE),
+            );
+        };
+        let said = |server: &UnixStream, wait: Duration| {
+            server.set_read_timeout(Some(wait)).unwrap();
+            let mut words = Vec::new();
+            while let Ok(cellix_wire::Incoming::Msg(bytes)) = cellix_wire::read(&mut &*server) {
+                words.push(cellix_wire::decode::<ClientMsg>(&bytes).unwrap());
+                server
+                    .set_read_timeout(Some(Duration::from_millis(50)))
+                    .unwrap();
+            }
+            words
+        };
+        // What went with each letter typed: how long the dialog had stood, in words.
+        let stood = |words: Vec<ClientMsg>| -> Vec<String> {
+            let mut out = Vec::new();
+            let mut seen = None;
+            for word in words {
+                match word {
+                    ClientMsg::Seen { dialog, ms } => seen = Some((dialog, ms)),
+                    ClientMsg::Input(cellix_wire::Input::Text(text)) => {
+                        out.push(match seen.take() {
+                            Some((7, ms)) if ms >= 300 => format!("{text} after 300 ms"),
+                            Some((7, _)) => format!("{text} too soon"),
+                            Some((other, _)) => format!("{text} of dialog {other}"),
+                            None => format!("{text} unseen"),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            out
+        };
+        let dialog = |seq| {
+            // Any picture: the frame's dialog placement is what the view times.
+            let mut frame = fake::frame(&fake::grid("code"), seq);
+            if let ServerMsg::Frame(frame) = &mut frame {
+                frame.dialog = Some(7);
+            }
+            frame
+        };
+        // Painted at its size with no dialog, then behind.
+        server
+            .write_all(&fake::bytes(&[
+                fake::welcome(&"a".repeat(32)),
+                fake::frame(&fake::grid("code"), 1),
+            ]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |v, _| !v.stale() && v.mirror.seq() == 1);
+        paint(&mut view);
+        view.poll(&ctx);
+        view.poll(&ctx);
+        // The dialog taken in behind, and behind for 350 ms.
+        server.write_all(&fake::bytes(&[dialog(2)])).unwrap();
+        fake::until(&mut view, &ctx, |v, _| v.mirror.seq() == 2);
+        std::thread::sleep(Duration::from_millis(350));
+        view.poll(&ctx);
+        said(&server, Duration::from_millis(200));
+        // Painted, and n typed in the next update.
+        paint(&mut view);
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "n");
+        assert_eq!(stood(said(&server, Duration::from_secs(5))), ["n too soon"]);
+        // On the screen, painted every update, for 350 ms.
+        let on = Instant::now();
+        while on.elapsed() < Duration::from_millis(350) {
+            view.poll(&ctx);
+            paint(&mut view);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "y");
+        assert_eq!(
+            stood(said(&server, Duration::from_secs(5))),
+            ["y after 300 ms"]
+        );
+        // Behind for 350 ms, then back: the update it's back in drops its input, and the next
+        // counts from the paint it came back in.
+        let behind = Instant::now();
+        while behind.elapsed() < Duration::from_millis(350) {
+            view.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "x");
+        view.poll(&ctx);
+        paint(&mut view);
+        typed(&mut view, "z");
+        assert_eq!(stood(said(&server, Duration::from_secs(5))), ["z too soon"]);
     }
 }
 

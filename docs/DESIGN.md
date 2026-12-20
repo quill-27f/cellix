@@ -2341,7 +2341,15 @@ is taken only once the dialog's buttons have stood on the window, where they are
 Cancel answer at once. It closes every path by which a key sent before the dialog was seen
 could arrive after its frame was acknowledged (a terminal's input read in slices, a platform
 whose look at waiting keys misses some, Desktop's first frame, a resize and a press in one read)
-without a fix for each; browsers wait the same way on install and download dialogs. A frame
+without a fix for each; browsers wait the same way on install and download dialogs. The time
+is the window's: a frame names the dialog placement it draws (`Frame::dialog`, the same number
+while the buttons stay put), the window starts its 300 ms when it has put that placement on the
+screen where the person sees it (presented, not behind another workspace or tab, not under a
+layer, not minimised) and starts again on a resize or a hide, and before each key or press it
+says how long the placement had stood as it read the input from the system (`ClientMsg::Seen`).
+The server takes an answer that loses work only where that placement is the one it shows and
+the time is 300 ms or more, so input held up on its way is never older than what it answers
+(Codex's recheck of 0163907a). A window from before 1.27 keeps the server's clock. A frame
 drawn without the dialog, as under the window's layer, hides what was shown of it, and a resize
 to the same display sends a whole frame so the dialog shows again (Codex's recheck of ad643bff).
 Unit tests run `App` with no wait unless they arm it; the binary always waits. With a row

@@ -186,6 +186,12 @@ pub struct View {
     /// Its keys may answer the workspace's question: false for a window from before 1.27,
     /// which acknowledges frames as it takes them (`Caps::acks_shown`), so its buttons do.
     pub(crate) keys_answer_dialogs: bool,
+    /// Its window says, before each input, how long the dialog had stood on its screen as it
+    /// read it (`ClientMsg::Seen`, 1.27): an answer that loses work goes by that, not by when
+    /// the server took the input.
+    pub(crate) stamps_input: bool,
+    /// What the window said of the input being handled now.
+    pub(crate) seen: Option<(u64, u32)>,
     /// Desktop's bridge has no terminal window to draw its All Projects or
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
@@ -346,6 +352,8 @@ impl View {
             status_zoom: std::cell::Cell::new(None),
             dialog_drawn: std::cell::RefCell::new(None),
             keys_answer_dialogs: true,
+            stamps_input: false,
+            seen: None,
             direct_desktop: false,
             native_browser: false,
             browser_actions: false,

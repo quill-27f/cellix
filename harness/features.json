@@ -15096,5 +15096,26 @@
     "title": "A resize to the same display sends a frame that shows the dialog again, so its keys answer once that's acknowledged",
     "test": "a_resize_to_the_same_display_shows_the_dialog_again",
     "passes": true
+  },
+  {
+    "id": "dialog-seen-window-clock",
+    "milestone": 17,
+    "title": "An answer that loses work goes by how long the window had shown the dialog as it read the input, not by when it came",
+    "test": "an_answer_goes_by_how_long_the_window_had_shown_the_dialog_as_it_read_it",
+    "passes": true
+  },
+  {
+    "id": "dialog-seen-desktop-paint",
+    "milestone": 17,
+    "title": "Desktop times a dialog from the paint that shows it, and again after it was behind, not from the frame taken in",
+    "test": "a_dialog_stands_seen_only_from_the_paint_that_shows_it",
+    "passes": true
+  },
+  {
+    "id": "dialog-seen-resize-read",
+    "milestone": 17,
+    "title": "A resize read with a press starts the dialog's time again, so the press answers nothing that loses work",
+    "test": "a_resize_in_the_read_of_a_press_starts_the_dialogs_time_again",
+    "passes": true
   }
 ]

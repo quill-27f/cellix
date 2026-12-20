@@ -47,6 +47,15 @@ fn stand(core: &mut Core) {
         .advance(crate::app::DIALOG_ARM * 2);
 }
 
+/// What a window says before an input read with the dialog `held` shows on its screen for
+/// `ms` (`ClientMsg::Seen`).
+fn seen(held: &Held, ms: u32) -> ClientMsg {
+    ClientMsg::Seen {
+        dialog: held.dialog.expect("a frame drew the dialog"),
+        ms,
+    }
+}
+
 /// A client of `core` at `size`, attached.
 fn attach(core: &mut Core, size: (u16, u16)) -> ClientConn {
     let (server, mut client) = Pipe::pair();
@@ -63,6 +72,8 @@ struct Held {
     bitmaps: ledger::Held,
     frames: usize,
     said: Vec<ServerMsg>,
+    /// The dialog placement the last frame drew (`Frame::dialog`).
+    dialog: Option<u64>,
 }
 
 impl Held {
@@ -71,6 +82,7 @@ impl Held {
         while let Some(msg) = conn.try_recv() {
             match msg {
                 ServerMsg::Frame(frame) => {
+                    self.dialog = frame.dialog;
                     self.base = frame.base;
                     let seq = self.mirror.apply(frame, &self.bitmaps).unwrap();
                     self.frames += 1;
@@ -1965,6 +1977,7 @@ fn a_frame_without_the_dialog_shows_none_of_it() {
     client.send(&ctrl('w', false)).unwrap();
     take(&mut core, &mut client, &mut held, &mut now);
     assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    let standing = seen(&held, 600);
     // Notifications covers the workspace: the server draws its foot alone.
     let chrome = |above| {
         ClientMsg::Chrome(cellix_wire::Chrome {
@@ -1989,6 +2002,7 @@ fn a_frame_without_the_dialog_shows_none_of_it() {
         core.step(now);
     }
     stand(&mut core);
+    client.send(&standing).unwrap();
     client
         .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
         .unwrap();
@@ -2039,12 +2053,65 @@ fn a_resize_to_the_same_display_shows_the_dialog_again() {
     settle(&mut core, &mut client, &mut held, &mut now);
     assert!(held.mirror.seq() > before, "no frame showed it again");
     stand(&mut core);
+    client.send(&seen(&held, 600)).unwrap();
     client
         .send(&ClientMsg::Input(cellix_wire::Input::Text("n".into())))
         .unwrap();
     settle(&mut core, &mut client, &mut held, &mut now);
     let root = dunce::canonicalize(dir.path()).unwrap();
     assert!(!core.app().asking(), "n answered");
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+/// The window's clock decides, not the server's: n the window read 50 ms after it showed
+/// Save changes?, held up on its way till the dialog had stood 600 ms by the server's clock,
+/// answers nothing; n read once it had stood 400 ms answers; and n said of a placement the
+/// window doesn't show answers nothing (Codex's recheck of 0163907a).
+#[test]
+fn an_answer_goes_by_how_long_the_window_had_shown_the_dialog_as_it_read_it() {
+    let (dir, mut core) = armed_core();
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    stand(&mut core);
+    let n = || ClientMsg::Input(cellix_wire::Input::Text("n".into()));
+    client.send(&seen(&held, 50)).unwrap();
+    client.send(&n()).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().asking(), "n read 50 ms in answered");
+    let other = held.dialog.unwrap() + 1000;
+    client
+        .send(&ClientMsg::Seen {
+            dialog: other,
+            ms: 600,
+        })
+        .unwrap();
+    client.send(&n()).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().asking(), "n of another placement answered");
+    client.send(&n()).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().asking(), "n with nothing said of it answered");
+    client.send(&seen(&held, 400)).unwrap();
+    client.send(&n()).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(!core.app().asking(), "n read 400 ms in answers");
     assert_eq!(
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
         "one\n"

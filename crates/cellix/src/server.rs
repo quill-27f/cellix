@@ -135,6 +135,8 @@ struct Client {
     /// The question of the last dialog layout a frame carried to it: a new one needs a frame
     /// of its own, even in the same pixels (Codex's final recheck, 2).
     dialog_question: Option<u64>,
+    /// What the window said of its next input (`ClientMsg::Seen`).
+    seen: Option<(u64, u32)>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -618,6 +620,7 @@ impl Core {
             acked: 0,
             dialogs: Vec::new(),
             dialog_question: None,
+            seen: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -636,8 +639,11 @@ impl Core {
         // A key from a window that acknowledges frames as it takes them may have been decided
         // under anything: its buttons answer the question, and Escape (Codex's final recheck, 8).
         let keys = hello.caps.acks_shown || self.clients.last().is_some_and(|c| c.state.is_some());
-        self.app
-            .with_view(view, |app| app.view.keys_answer_dialogs = keys);
+        let stamps = hello.caps.acks_shown;
+        self.app.with_view(view, |app| {
+            app.view.keys_answer_dialogs = keys;
+            app.view.stamps_input = stamps;
+        });
         self.tell_showing();
     }
 
@@ -857,10 +863,19 @@ impl Core {
                         ..
                     }
                 );
+                // How long the dialog had stood on the window as it read this input.
+                let seen = self.clients[index].seen.take();
                 for event in input::events(input, size) {
-                    self.app.with_view(view, |app| app.handle(event));
+                    self.app.with_view(view, |app| {
+                        app.view.seen = seen;
+                        app.handle(event);
+                        app.view.seen = None;
+                    });
                 }
                 self.clients[index].echo |= immediate;
+            }
+            ClientMsg::Seen { dialog, ms } => {
+                self.clients[index].seen = Some((dialog, ms));
             }
             ClientMsg::Resize(display) => {
                 self.clients[index]
@@ -1348,8 +1363,14 @@ impl Core {
             client.send(&ServerMsg::View(facts.clone()));
             client.facts = Some(facts);
         }
-        let made = client.sender.frame_owned(next, scroll, &mut client.sent);
+        let mut made = client.sender.frame_owned(next, scroll, &mut client.sent);
         let carried = self.app.dialog_drawn(view);
+        // The frame names the dialog placement it draws, for a window that times it.
+        if let (Some((frame, _)), Some((_, _, placement))) = (&mut made, carried)
+            && self.clients[index].caps.acks_shown
+        {
+            frame.dialog = Some(placement);
+        }
         if carried.is_none() && made.is_some() {
             // A frame without the dialog, as under a layer, hides what the window showed of
             // it: only a frame with it shows it again, and an acknowledgement of this one
@@ -1357,7 +1378,7 @@ impl Core {
             self.clients[index].dialogs.clear();
             self.app.with_view(view, App::forget_dialog_layouts);
         }
-        if let Some((question, number)) = carried {
+        if let Some((question, number, _)) = carried {
             let client = &mut self.clients[index];
             if made.is_some() {
                 // The frame just made carries it.

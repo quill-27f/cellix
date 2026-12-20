@@ -541,6 +541,15 @@ pub enum ClientMsg {
     Shutdown {
         keep_sessions: bool,
     },
+    /// Goes before an input: the dialog placement (`Frame::dialog`) the window had on the
+    /// screen as it read the input from the person's system, and for how long it had stood
+    /// there, seen, unmoved and uncovered. The server takes an answer that loses work only from
+    /// an input that comes after 300 ms of it, by the window's clock, so input queued or held
+    /// up on its way is never older than what it answers (1.27).
+    Seen {
+        dialog: u64,
+        ms: u32,
+    },
     #[serde(other)]
     Unknown,
 }

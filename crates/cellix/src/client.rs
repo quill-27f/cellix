@@ -83,6 +83,21 @@ impl Space {
         }
     }
 
+    /// The screen just written shows this workspace, uncovered (`Remote::shown_now`).
+    pub fn shown_now(&mut self, now: Instant) {
+        if let Self::Remote(remote) = self {
+            remote.shown_now(now);
+        }
+    }
+
+    /// The screen shows none of this workspace now, behind another, covered or resized: no
+    /// dialog of it stands there seen.
+    pub fn unseen(&mut self) {
+        if let Self::Remote(remote) = self {
+            remote.seen_dialog = None;
+        }
+    }
+
     /// Acknowledges frame `seq`, presented.
     pub fn acknowledge(&mut self, seq: u64) {
         if let Self::Remote(remote) = self {
@@ -1064,6 +1079,12 @@ pub struct Remote {
     /// so the server counts what this window shows, not what it has taken in (Codex's batch 8
     /// review, 3).
     unacked: Option<u64>,
+    /// The dialog placement the last frame taken in draws (`Frame::dialog`).
+    frame_dialog: Option<u64>,
+    /// The dialog placement on the screen, and since when it has stood there seen: from its
+    /// first presenting where nothing covers it, and none once it's behind, covered or the
+    /// window resized. Each input says how long, by this clock (`ClientMsg::Seen`).
+    seen_dialog: Option<(u64, Instant)>,
     held: wire::ledger::Held,
     summary: wire::Summary,
     facts: wire::ViewFacts,
@@ -1204,6 +1225,8 @@ impl Remote {
             conn,
             wheel: None,
             unacked: None,
+            frame_dialog: None,
+            seen_dialog: None,
             grid: Grid::new(display.cols, display.rows, theme.activity),
             seq: 0,
             held: wire::ledger::Held::new(),
@@ -1393,8 +1416,25 @@ impl Remote {
         let Some(msg) = self.state_input(msg) else {
             return;
         };
+        // Read from the person's system now: how long the dialog had stood on the screen.
+        if matches!(msg, ClientMsg::Input(_))
+            && let Some((dialog, since)) = self.seen_dialog
+        {
+            let ms = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let _ = self.conn.send(&ClientMsg::Seen { dialog, ms });
+        }
         // A connection that's gone shows as closed at the next poll.
         let _ = self.conn.send(&msg);
+    }
+
+    /// The screen just written shows this workspace, uncovered: the dialog its last frame
+    /// draws has stood there since it was first so, and one new to the screen starts now.
+    fn shown_now(&mut self, now: Instant) {
+        self.seen_dialog = match (self.frame_dialog, self.seen_dialog) {
+            (Some(dialog), Some((seen, since))) if seen == dialog => Some((seen, since)),
+            (Some(dialog), _) => Some((dialog, now)),
+            (None, _) => None,
+        };
     }
 
     /// Whether the window draws from the workspace's data.
@@ -1559,6 +1599,8 @@ impl Remote {
                     self.state_out(out);
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
+                    // Its buttons move, or might: their time starts again once shown.
+                    self.seen_dialog = None;
                     // What it took at the old size won't be presented: after the resize, which
                     // leaves those frames nothing to answer, their credit goes back, so the
                     // server sends one at this size, in front or behind (Codex's final
@@ -1989,6 +2031,8 @@ impl Remote {
         self.state_out(out);
         self.display = display.clone();
         self.send(ClientMsg::Resize(display));
+        // Its buttons move, or might: their time starts again once shown.
+        self.seen_dialog = None;
         // What it took in at the old size won't be presented now: acknowledged, after the
         // resize, so the server forgets what those frames showed and sends one at the new
         // size rather than wait for them.
@@ -2017,6 +2061,7 @@ impl Remote {
                     return;
                 }
                 let seq = frame.seq;
+                let dialog = frame.dialog;
                 if let Some(hint) = &frame.scroll {
                     let area = hint.area;
                     self.scroll = Some((area, hint.rows));
@@ -2025,6 +2070,7 @@ impl Remote {
                 match wire::grid::apply(&mut self.grid, frame, &self.held) {
                     Ok(()) => {
                         self.seq = seq;
+                        self.frame_dialog = dialog;
                         if matches!(self.notice, Some(Notice::Connecting | Notice::Starting)) {
                             self.notice = None;
                         }
