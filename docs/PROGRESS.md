@@ -5699,3 +5699,14 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Found with a raw CDP probe (`harness/live/cdp_probe.py`, `PROBE=1`): in the terminal browser's Electron the end of a DevTools session leaves the page's colour scheme light whatever was set, even after an empty reset. Size, touch, dpr, CPU and network hold between actions; the scheme and the other media settings hold only inside an action, so a picture or a sweep shows them right and a read after does not. The marker on this route now says "dark in actions" (`Emulated::summary_for(false)`), and the prover proves the scheme there by an action's own picture (`scheme_holds=False`).
 - Not supported on the terminal browser: background tabs. Its Electron answers `Target.createTarget` with "Not supported", so a sweep there opens a visible tab; to be named in the release notes.
 - The one-off over SSH (phone step: after `emulate size 390 844 --dpr 3 --mobile --touch` and a navigate the page read dpr 1, touch false, width 390 still held from the earlier plain size; the same run passed in process mode, and the SSH case passed alone on rerun): not reproduced. A cause that fits it: `Browser::tabs()` told the kept store which tabs are open from the tabs that have a target, so a list with a tab the browser had not yet given a target (one loading) made `forget_closed` drop the tab's emulation; the next session then applied nothing, and Electron's sticky size from before showed through. `forget_closed` now ignores a list that is not whole, with a red-first test. Unproven as the cause of that one run; if it recurs, look at the tab list at that moment.
+
+## 2026-12-20 · The guard's own tests run on a quiet machine, disk included
+
+Done:
+- On int-039 7c6456e7, `harness/test_guard_queue.py` failed 12 of 17 tests with "never started", and so did every 0.39 verify. The real disk had 19 GB free, under the guard's 20 GB floor, so each job waited ("waiting: disk free 19 GB"). The tests faked memory and load, but not the disk. claude-desk found it.
+- The fakes are now one checked-in folder, `harness/guard-fakes`: `memory_pressure`, `sysctl` and a `df` that says 500 GB available. Its README says why. The queue tests put it first on the guard's PATH in place of the copies each test wrote.
+- The reap tests now do the same. They had read the real machine for memory, load and disk, so a full disk failed them too: each job waited out `CELLIX_GUARD_WAIT` and exited 75. Their three copies of the guard environment now call `env()`.
+- Red first, with a stand-in `df` saying 5 GB placed ahead of the real one on PATH:
+  - The old queue tests failed (2 of 2 tried, "never started").
+  - An old reap test failed after 120 s.
+  - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
