@@ -590,3 +590,178 @@ fn desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots() {
     };
     assert_eq!(hello.caps.state, 0);
 }
+
+/// A picture a program placed in the side pane shows once its bitmap comes, even when the
+/// bitmap comes after the place and nothing else changes, as a frame's does; until then
+/// nothing is drawn there, and once the server forgets the bitmap the picture goes.
+#[test]
+fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
+    use cellix_render::{Paint, Pixels};
+    use cellix_wire::BitmapHead;
+    use cellix_wire::state::program::{Head, Line, Placed, Row, Span};
+    use cellix_wire::state::{Change, Delta, ProgramTab};
+    use std::os::unix::net::UnixStream;
+    const PROGRAM: u64 = 9;
+    const PICTURE: u64 = 77;
+
+    let ctx = Context::default();
+    let outer = Rect::from_min_size(Pos2::ZERO, vec2(1050., 640.));
+    let frame = |view: &mut CellixView| {
+        let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, vec2(8., 18.)));
+        out.textures_delta.clear();
+    };
+    let mut view = offering();
+    frame(&mut view);
+    let (client, mut server) = UnixStream::pair().unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let link = Link::over(
+        client.try_clone().unwrap(),
+        client,
+        1,
+        view.options(false),
+        view.waker(),
+    );
+    view.connect(link, None);
+    let ClientMsg::Hello(_) = next(&server) else {
+        panic!("no hello");
+    };
+    let send = |server: &mut UnixStream, msgs: &[ServerMsg]| {
+        server.write_all(&fake::bytes(msgs)).unwrap();
+    };
+    // A workspace whose one program is a shell: the window's side pane shows it, and
+    // watches it.
+    send(
+        &mut server,
+        &[
+            fake::welcome("a"),
+            ServerMsg::StateStart(Start {
+                version: cellix_wire::state::VERSION,
+                epoch: 1,
+                kinds: vec!["Shell".into(), "Program".into()],
+            }),
+            ServerMsg::Snapshot(Snapshot {
+                epoch: 1,
+                seq: 1,
+                objects: vec![Object::Shell(Shell {
+                    revision: 1,
+                    programs: vec![ProgramTab {
+                        id: PROGRAM,
+                        label: "zsh".into(),
+                        shell: true,
+                        ..ProgramTab::default()
+                    }],
+                    ..Shell::default()
+                })],
+                through: 0,
+            }),
+        ],
+    );
+    let poll = |view: &mut CellixView| {
+        view.poll(&ctx);
+        frame(view);
+    };
+    // Once the window has taken the shell, what it asked for has been sent.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.route.shown {
+        assert!(Instant::now() < deadline, "the window never drew");
+        poll(&mut view);
+    }
+    let generation = loop {
+        if let ClientMsg::Watch(watch) = next(&server)
+            && watch.id == PROGRAM
+        {
+            break watch.generation;
+        }
+    };
+
+    // Its screen, with a picture placed on its first line, and no bitmap yet.
+    send(
+        &mut server,
+        &[ServerMsg::Delta(Delta {
+            epoch: 1,
+            base: 1,
+            seq: 2,
+            through: 0,
+            changes: vec![
+                Change::Program {
+                    id: PROGRAM,
+                    head: Head {
+                        columns: 40,
+                        rows: 10,
+                        epoch: 1,
+                        ..Head::default()
+                    },
+                },
+                Change::Lines {
+                    id: PROGRAM,
+                    generation,
+                    lines: vec![Line {
+                        at: 0,
+                        row: Row {
+                            spans: vec![Span {
+                                text: "$ show".into(),
+                                ..Span::default()
+                            }],
+                        },
+                    }],
+                },
+                Change::Pictures {
+                    id: PROGRAM,
+                    placed: vec![Placed {
+                        bitmap: PICTURE,
+                        line: 0,
+                        column: 8,
+                        columns: 4.,
+                        rows: 1.,
+                        offset: (0., 0.),
+                        layer: 0,
+                        withheld: None,
+                    }],
+                },
+            ],
+        })],
+    );
+    let picture = |view: &CellixView| {
+        view.grid()?.paint.iter().find_map(|paint| match paint {
+            Paint::Image { bitmap, .. } if bitmap.id == PICTURE => Some(bitmap.pixels.len()),
+            _ => None,
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while find(&view, "$ show").is_none() {
+        assert!(Instant::now() < deadline, "no screen: {:?}", rows(&view));
+        poll(&mut view);
+    }
+    assert_eq!(picture(&view), None, "drawn before its pixels came");
+
+    // Its bitmap, alone, its pixels in the frame after its header: the next poll draws it.
+    let pixels = vec![200; 2 * 2 * 4];
+    send(
+        &mut server,
+        &[ServerMsg::Bitmap(BitmapHead {
+            id: PICTURE,
+            width: 2,
+            height: 2,
+            kind: Pixels::Rgba,
+            deflated: false,
+            bytes: Arc::new(Vec::new()),
+        })],
+    );
+    cellix_wire::write_bytes(&mut server, &pixels).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while picture(&view).is_none() {
+        assert!(Instant::now() < deadline, "the picture never showed");
+        poll(&mut view);
+    }
+    assert_eq!(picture(&view), Some(pixels.len()));
+
+    // The server lets it go: so does the window.
+    send(&mut server, &[ServerMsg::ForgetBitmaps(vec![PICTURE])]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while picture(&view).is_some() {
+        assert!(Instant::now() < deadline, "the picture stayed");
+        poll(&mut view);
+    }
+}

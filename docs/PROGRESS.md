@@ -5802,3 +5802,9 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Not carried yet, and said when pressed: charting a run (the histories are read on the server), opening a project's file from the page, Give's menu, Discuss, a recommendation's to-do, answering every note at once, Manage harness, Settings.
 - b2's note that `elide_in` was a private copy no longer stands: the int-040 merge (bd7f142a) took claude-panels' `measures::elide_in`.
 - Next: the window part itself, a ◈ Compass button on the status row and the page as a window-local tab, once claude-surfaces' status row (cc526f12) is in int-040.
+## 2026-12-20 · A Desktop state window shows a program's pictures (#111, 1.30)
+
+- claude-state's side pane (1afa3df3) places the workspace's programs in a state window, so their pictures reach Desktop as the frame route's bitmaps. Desktop now fills the drawn window with the bitmaps it holds (`Held::fill` after `state.draw`, as the terminal client does). It also draws again when a `Bitmap` or `ForgetBitmaps` comes, because it draws only when something changed.
+- Test: `desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes`, against a fake server. A shell's screen with a picture placed shows nothing there until its bitmap comes alone, then shows its pixels, and drops it once the server forgets it. Red first: the picture was drawn with no pixels before its bitmap. With only the redraw removed, the picture never showed.
+- Merged claude-state at 998cdf66 for this (4d5a469a), which also brings 1.31 highlighting. It is queued for int-040.
+- Unverified: a real program's picture in Desktop's state window. The test's server is a fake, and no scene shows a program with a picture yet.
