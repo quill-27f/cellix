@@ -1226,6 +1226,13 @@ pub fn listener_pid(root: &Path, wait: Duration) -> io::Result<Option<u32>> {
     socket_peer(&crate::socket_path(root), wait)
 }
 
+/// The process at the other end of `stream`, where the system says: of a connection already
+/// made, so it's the one that answered it, whatever is at its path since.
+#[cfg(unix)]
+pub fn stream_peer(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    peer_pid(stream).and_then(|pid| u32::try_from(pid).ok())
+}
+
 /// `listener_pid`, of the socket at `socket`.
 #[cfg(unix)]
 pub fn socket_peer(socket: &Path, wait: Duration) -> io::Result<Option<u32>> {

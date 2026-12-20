@@ -18,7 +18,7 @@ use alacritty_terminal::vte::ansi::{
 };
 use cellix_input::{Key, KeyEvent, MouseKind};
 use cellix_render::{Bitmap, Bounds, Grid, Icon, Paint, Rect, Rgb, Style};
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::hold::Held;
 use crate::kitty::{Delete, Outcome, Piece, Protocol, Scanner, Shown};
@@ -227,12 +227,73 @@ impl Dimensions for Size {
     }
 }
 
+/// A program Cellix started itself, without a host: signalled only while it's held unreaped,
+/// as a host holds its own. Its number, given to a killer of its own that signalled it, was
+/// signalled after the waiter had reaped it, when the number could be another program's by
+/// then, as a tab kept after its program ended was closed (noend final review, 4).
+struct Owned {
+    /// The program, until it's been reaped: looking and signalling take turns here.
+    child: Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>,
+}
+
+impl Owned {
+    /// How often the waiter looks whether the program has ended.
+    const LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
+    /// Watches `child` until it ends, then tells `ended` its code.
+    fn watch(
+        child: Box<dyn portable_pty::Child + Send + Sync>,
+        ended: impl FnOnce(Option<u32>) + Send + 'static,
+    ) -> Self {
+        let child = Arc::new(Mutex::new(Some(child)));
+        let waited = child.clone();
+        std::thread::spawn(move || {
+            let code = loop {
+                {
+                    let mut held = waited.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(child) = held.as_mut() else {
+                        break None;
+                    };
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            // Reaped: nothing is signalled from here on.
+                            *held = None;
+                            break Some(status.exit_code());
+                        }
+                        // Only the system's saying there's no such child is an end; a look
+                        // that failed otherwise is made again (noend final review, 5).
+                        #[cfg(unix)]
+                        Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
+                            *held = None;
+                            break None;
+                        }
+                        Ok(None) | Err(_) => {}
+                    }
+                }
+                std::thread::sleep(Self::LOOK);
+            };
+            ended(code);
+        });
+        Self { child }
+    }
+
+    /// Hangs up on the program, if it hasn't been reaped.
+    fn kill(&mut self) {
+        let held = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = held.as_ref() {
+            // A hang-up, as portable-pty's own killer sends, while the number is still this
+            // program's.
+            let _ = child.clone_killer().kill();
+        }
+    }
+}
+
 /// How a session reaches its program.
 enum Link {
     /// Cellix owns the PTY, so the program ends with Cellix.
     Own {
         master: Box<dyn MasterPty + Send>,
-        killer: Box<dyn ChildKiller + Send + Sync>,
+        killer: Owned,
         /// Read only where a PTY can say what's in front of it.
         #[cfg_attr(not(unix), allow(dead_code))]
         pid: Option<u32>,
@@ -817,9 +878,8 @@ impl Session {
             command.env_remove("TERMINAL_BROWSER_INTEROP_TARGET");
             command.env("TERMINAL_BROWSER_NO_MERGE", "1");
         }
-        let mut child = pair.slave.spawn_command(command).map_err(failed)?;
+        let child = pair.slave.spawn_command(command).map_err(failed)?;
         drop(pair.slave);
-        let killer = child.clone_killer();
         let pid = child.process_id();
         let mut reader = pair.master.try_clone_reader().map_err(failed)?;
         // Written off the loop, so a program that isn't reading can't hold it up.
@@ -835,8 +895,7 @@ impl Session {
             }
         });
         let (done, finished) = crate::wake::channel();
-        std::thread::spawn(move || {
-            let code = child.wait().ok().map(|status| status.exit_code());
+        let killer = Owned::watch(child, move |code| {
             let _ = done.send(code);
         });
         let link = Link::Own {
@@ -2864,9 +2923,7 @@ impl Session {
             tab.acp.stop();
         }
         match &mut self.link {
-            Link::Own { killer, .. } => {
-                let _ = killer.kill();
-            }
+            Link::Own { killer, .. } => killer.kill(),
             Link::Held(held) => held.kill(),
             Link::Gone => {}
         }
@@ -5507,6 +5564,75 @@ pub fn pasteable(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A program that has ended, whose number may be another's by now, and that says whether
+    /// it was signalled since.
+    #[derive(Debug)]
+    struct Ended {
+        signalled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ended: bool,
+    }
+
+    impl portable_pty::ChildKiller for Ended {
+        fn kill(&mut self) -> std::io::Result<()> {
+            // As a program's own handle does once it's reaped: nothing goes out.
+            if !self.ended {
+                self.signalled
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+            // As portable-pty's does: a signal to the number, whatever has it now.
+            Box::new(Self {
+                signalled: self.signalled.clone(),
+                ended: false,
+            })
+        }
+    }
+
+    impl portable_pty::Child for Ended {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            self.ended = true;
+            Ok(Some(portable_pty::ExitStatus::with_exit_code(0)))
+        }
+
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            self.ended = true;
+            Ok(portable_pty::ExitStatus::with_exit_code(0))
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            Some(1)
+        }
+    }
+
+    /// A stop of a program Cellix started itself, once it has ended and been reaped, sends
+    /// nothing: its number may be another program's by then (noend final review, 4).
+    #[test]
+    fn a_program_of_cellix_own_is_never_signalled_once_it_ended() {
+        let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (done, finished) = std::sync::mpsc::channel();
+        let mut owned = super::Owned::watch(
+            Box::new(Ended {
+                signalled: signalled.clone(),
+                ended: false,
+            }),
+            move |code| {
+                let _ = done.send(code);
+            },
+        );
+        assert_eq!(
+            finished.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(Some(0))
+        );
+        owned.kill();
+        assert!(
+            !signalled.load(std::sync::atomic::Ordering::SeqCst),
+            "a program that had ended was signalled by its number"
+        );
+    }
+
     use super::*;
     use cellix_components::terminal::{DARK, LIGHT, indexed};
 

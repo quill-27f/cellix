@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
-#[cfg(unix)]
-pub use host::start_named;
 pub use host::{Held, Keys, keep_to_resume, launched, left_running, serve, start, stopped};
+#[cfg(unix)]
+pub use host::{start_named, start_named_within};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -329,7 +329,12 @@ pub struct Away {
 
 /// The job kept beside a host's socket, which says what it runs and how it stands.
 pub fn job_beside(socket: &Path) -> Option<Job> {
-    serde_json::from_slice(&std::fs::read(socket.with_extension("json")).ok()?).ok()
+    // Read without waiting, as a FIFO there would have it (noend final review, 8).
+    #[cfg(unix)]
+    let notes = host::read_plain(&socket.with_extension("json"), 1 << 20).ok()?;
+    #[cfg(not(unix))]
+    let notes = std::fs::read(socket.with_extension("json")).ok()?;
+    serde_json::from_slice(&notes).ok()
 }
 
 /// Cellix's own program, to start a session's host or a folder's broker with: the file this

@@ -49,6 +49,10 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPast
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSString"] }
 libc = "0.2.191"
 
+# Tests read a session's notes as Cellix does, without waiting and never through a link.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
 [profile.dev]
 debug = 0
 

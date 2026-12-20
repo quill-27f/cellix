@@ -786,6 +786,17 @@ impl StopServer {
     }
 }
 
+/// Takes what a host sends, and keeps none of it.
+#[cfg(unix)]
+struct Unread;
+
+#[cfg(unix)]
+impl cellix::hold::Sink for Unread {
+    fn put(&self, _bytes: Vec<u8>) -> bool {
+        true
+    }
+}
+
 #[cfg(unix)]
 impl Drop for StopServer {
     fn drop(&mut self) {
@@ -838,61 +849,56 @@ impl Drop for StopServer {
                 Ok((out, hung))
             });
         // Held by Cellix itself, as with no server, or left by a server that went. Found
-        // without waiting on any (a look at what runs never waits on a full queue), and never
-        // through a link, which leads elsewhere; each ended through the connection made to it,
-        // and seen to end by that closing, never by what's at its path (noend 259c30a9
-        // review, 3 and 4).
+        // without waiting on any (a look at what runs never waits on a full queue, nor on its
+        // notes), and only in the test's own cache: never through a link, there or above it,
+        // which leads elsewhere (noend final review, 7). Each is reached only where it
+        // says the token its notes name, within a bound, so another at its path never gets the
+        // word to stop; and each is seen to end by that connection closing, never by what's at
+        // its path (noend 259c30a9 review, 3 and 4).
+        let a_folder =
+            |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+        let sessions = cache.join("cellix/sessions");
         let mut held = Vec::new();
-        for folder in std::fs::read_dir(cache.join("cellix/sessions"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+        let folders = if a_folder(&cache.join("cellix")) && a_folder(&sessions) {
+            std::fs::read_dir(&sessions)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for folder in folders {
             if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
             for (_, socket) in cellix::hold::left_running(&folder.path()) {
-                use std::os::unix::fs::FileTypeExt;
-                let a_socket =
-                    std::fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_socket());
-                if !a_socket {
+                let Ok(host) = cellix::hold::Held::connect(&socket) else {
+                    continue;
+                };
+                // Only a host that said who it is.
+                if host.id().is_none() || host.watch().is_err() {
                     continue;
                 }
-                // Bounded, as a connect to a full queue on Linux waits for good; then the frame
-                // `Held::kill` sends.
-                if let Ok(mut host) =
-                    cellix_agent::route::connect_within(&socket, Duration::from_secs(1))
+                let (gone, over) = std::sync::mpsc::channel();
+                if host
+                    .listen(Unread, move || {
+                        let _ = gone.send(());
+                    })
+                    .is_ok()
                 {
-                    use std::io::Write;
-                    let _ = host.set_write_timeout(Some(Duration::from_secs(1)));
-                    if host.write_all(b"k\0\0\0\0").is_ok() {
-                        held.push((socket, host));
-                    }
+                    host.kill();
+                    held.push((socket, host, over));
                 }
             }
         }
         let deadline = Instant::now() + WAIT;
         let mut left = Vec::new();
-        for (socket, mut host) in held {
-            use std::io::Read;
-            let _ = host.set_read_timeout(Some(Duration::from_millis(100)));
-            let mut sent = [0; 4096];
-            let ended = loop {
-                match host.read(&mut sent) {
-                    Ok(0) => break true,
-                    Ok(_) => {}
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) => {}
-                    Err(_) => break true,
-                }
-                if Instant::now() > deadline {
-                    break false;
-                }
-            };
-            if !ended {
+        for (socket, _host, over) in held {
+            if over
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .is_err()
+            {
                 left.push(socket);
             }
         }
@@ -904,6 +910,71 @@ impl Drop for StopServer {
                 String::from_utf8_lossy(&stopped.stderr).contains("no workspace server runs");
             assert!(stopped.status.success() || none, "{stopped:?}");
             assert!(left.is_empty(), "never stopped: {left:?}");
+        }
+    }
+}
+
+/// A test's teardown reaches only a host that says it's the one its notes name, and only in the
+/// test's own cache: another listening at a session's path, or one a link in the cache leads
+/// to, was told to stop (noend final review, 7).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_reaches_only_its_own_hosts() {
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let notes = format!(
+        r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"0123456789abcdef0123456789abcdef"}}"#,
+        folder.display()
+    );
+    let private = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let cache = dir.path().join("cache");
+    let sessions = cache.join("cellix/sessions/0123456789abcdef");
+    private(&sessions);
+    std::fs::write(sessions.join("1-2.json"), &notes).unwrap();
+    let another = UnixListener::bind(sessions.join("1-2.sock")).unwrap();
+    let elsewhere = dir.path().join("elsewhere/0123456789abcdef");
+    private(&elsewhere);
+    std::fs::write(elsewhere.join("3-4.json"), &notes).unwrap();
+    let linked = UnixListener::bind(elsewhere.join("3-4.sock")).unwrap();
+    let linking = dir.path().join("linked");
+    std::fs::create_dir_all(linking.join("cellix")).unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join("elsewhere"),
+        linking.join("cellix/sessions"),
+    )
+    .unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    for cache in [&cache, &linking] {
+        drop(StopServer::new(
+            &folder,
+            &[
+                ("XDG_CACHE_HOME", cache.as_path()),
+                ("HOME", home.as_path()),
+            ],
+        ));
+    }
+    for (listener, what) in [
+        (another, "another at a session's path"),
+        (linked, "a host through a link"),
+    ] {
+        listener.set_nonblocking(true).unwrap();
+        while let Ok((mut stream, _)) = listener.accept() {
+            // Refused on macOS once the other end has gone, which reading then says.
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+            let mut said = Vec::new();
+            let _ = stream.read_to_end(&mut said);
+            assert!(
+                !said.windows(5).any(|frame| frame == b"k\0\0\0\0"),
+                "{what} was told to stop"
+            );
         }
     }
 }

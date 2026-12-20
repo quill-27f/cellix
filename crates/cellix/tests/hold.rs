@@ -923,14 +923,24 @@ fn run_in(held: &Held, seen: &Receiver<Vec<u8>>, line: &str, wanted: &str) -> St
 }
 
 /// Ends what a test was given once dropped, the test done or failed: Cellix ends none of them by
-/// itself, and they'd run on after the test's folder went. Each host is ended through a
-/// connection of its own, made as it was given, which reaches it whatever has become of its
-/// socket since, as when the test is of that and failing (noend fixes' review, 5), and only it:
-/// nothing else at its path, or in its folder, is touched (noend 259c30a9 review, 3). The
-/// connection only watches, and reads all it's sent, so the host neither lets it go for output
-/// left unread nor counts it as one looking at the program (review, 5).
+/// itself, and they'd run on after the test's folder went. Each host is told to stop through the
+/// connection the test was given, which reaches it whatever has become of its socket since, as
+/// when the test is of that and failing (noend fixes' review, 5), and only it: nothing else at
+/// its path, or in its folder, is touched (noend 259c30a9 review, 3), and nothing is reached by
+/// its path to be registered, as what's there by then may be another's (noend final review, 6).
+/// A connection of its own is kept too, where the host it was given answers at its path, saying
+/// the token it was started with, within a bound: it only watches, and reads all it's sent, so
+/// the host neither lets it go for output left unread nor counts it as one looking at the
+/// program (review, 5).
 struct EndHeld {
-    hosts: Vec<(Held, i32, Receiver<()>)>,
+    hosts: Vec<Kept>,
+}
+
+/// A host a test was given: how to tell it to stop, its process, and a connection of its own.
+struct Kept {
+    stop: Box<dyn Fn() + Send>,
+    host: i32,
+    control: Option<(Held, Receiver<()>)>,
 }
 
 /// Takes what a host sends, and keeps none of it.
@@ -947,33 +957,44 @@ impl EndHeld {
         Self { hosts: Vec::new() }
     }
 
-    /// Keeps a connection to `held`'s host, to end it through.
+    /// Keeps what ends `held`'s host.
     fn hold(&mut self, held: &Held) {
-        let host = cellix_agent::route::socket_peer(&held.socket, Duration::from_secs(5))
-            .unwrap()
-            .expect("the host's process") as i32;
-        let control = Held::connect(&held.socket).unwrap();
-        control.watch().unwrap();
-        let (gone, over) = channel();
-        control
-            .listen(Unread, move || {
-                let _ = gone.send(());
-            })
-            .unwrap();
-        self.hosts.push((control, host, over));
+        let host = held.peer_pid().expect("the host's process") as i32;
+        let control = Held::connect_as(&held.socket, held.id())
+            .ok()
+            .and_then(|control| {
+                control.watch().ok()?;
+                let (gone, over) = channel();
+                control
+                    .listen(Unread, move || {
+                        let _ = gone.send(());
+                    })
+                    .ok()?;
+                Some((control, over))
+            });
+        self.hosts.push(Kept {
+            stop: Box::new(held.stopper()),
+            host,
+            control,
+        });
     }
 }
 
 impl Drop for EndHeld {
     fn drop(&mut self) {
-        for (control, _, _) in &self.hosts {
-            control.kill();
+        for kept in &self.hosts {
+            (kept.stop)();
+            if let Some((control, _)) = &kept.control {
+                control.kill();
+            }
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        for (_, host, over) in &self.hosts {
+        for kept in &self.hosts {
             // Its connection ends as it does.
-            let _ = over.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-            while running(*host) && Instant::now() < deadline {
+            if let Some((_, over)) = &kept.control {
+                let _ = over.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            }
+            while running(kept.host) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
@@ -1520,4 +1541,325 @@ fn a_host_answers_only_once_its_programs_pid_is_written() {
             "{pid:?}"
         );
     }
+}
+
+/// A FIFO at `path`, with nobody at either end.
+fn fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a path this test made, as a C string.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
+/// Opens the FIFO at `path` to read, without waiting, and reads what's there: a host held up
+/// writing to it, under the code before, is let go.
+fn drain_fifo(path: &Path) {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(mut reader) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        let mut sink = [0; 4096];
+        let _ = reader.read(&mut sink);
+        std::thread::sleep(Duration::from_millis(500));
+        let _ = reader.read(&mut sink);
+    }
+}
+
+/// A private folder for sessions, as `hold::start` makes one.
+fn sessions(dir: &Path, name: &str) -> std::path::PathBuf {
+    let folder = dir.join(name);
+    std::fs::create_dir(&folder).unwrap();
+    chmod(&folder, 0o700);
+    folder
+}
+
+/// Connects to the host at `socket` once it answers, within ten seconds.
+fn held_at(socket: &Path) -> Held {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(held) = Held::connect(socket) {
+            return held;
+        }
+        assert!(Instant::now() < deadline, "no host at {}", socket.display());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A start that can't tell whether its program ran says so, and is never taken for one that
+/// started nothing, which App runs again in a terminal of its own: a host that answers too late
+/// still starts it, and the job ran twice (noend final review, 1).
+#[test]
+fn a_start_that_gives_up_waiting_says_its_program_may_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let cellix = env!("CARGO_BIN_EXE_cellix");
+    let slow = script(
+        dir.path(),
+        "slow",
+        &format!("sleep 3\nexec '{cellix}' \"$@\""),
+    );
+    let folder = dir.path().join("held");
+    let ran = dir.path().join("ran");
+    let job = job(
+        "Slow",
+        &format!("echo once >> '{}'; echo up; sleep 600", ran.display()),
+        dir.path(),
+    );
+    let mut end = EndHeld::new();
+    let failed = hold::start_named_within(
+        &slow,
+        &folder,
+        &job,
+        ["n".to_string()],
+        Duration::from_secs(1),
+    )
+    .err()
+    .expect("the start gave up");
+    // The host comes all the same, and runs the program, once.
+    let held = held_at(&folder.join("n.sock"));
+    end.hold(&held);
+    assert!(
+        hold::launched(&failed),
+        "a start that gave up waiting was taken for one that started nothing: {failed}"
+    );
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "once\n");
+}
+
+/// A host that can't write its program's number, as at a FIFO nobody reads, never leaves its
+/// start waiting until it gives up and runs the program again: it's said to have run (noend
+/// final review, 1).
+#[test]
+fn a_host_that_cant_write_its_programs_number_says_it_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    let pid = folder.join("n.pid");
+    fifo(&pid);
+    let ran = dir.path().join("ran");
+    let job = job(
+        "Fifo",
+        &format!("echo once >> '{}'; sleep 600", ran.display()),
+        dir.path(),
+    );
+    let mut end = EndHeld::new();
+    let failed = hold::start_named_within(
+        Path::new(env!("CARGO_BIN_EXE_cellix")),
+        &folder,
+        &job,
+        ["n".to_string()],
+        Duration::from_secs(5),
+    )
+    .err();
+    // A host held up on the FIFO, under the code before, is let go, and ended.
+    drain_fifo(&pid);
+    if let Ok(held) = Held::connect(&folder.join("n.sock")) {
+        end.hold(&held);
+    }
+    let failed = failed.expect("a host that can't write its program's number doesn't start");
+    assert!(hold::launched(&failed), "{failed}");
+}
+
+/// A start takes only its own host for its host: another listening at its name, or a link
+/// there to another's socket, while the lock is still its own, was taken for it, and the
+/// program's input and the word to stop went there (noend final review, 2).
+#[test]
+fn a_start_takes_only_its_own_host_at_its_name() {
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let cellix = env!("CARGO_BIN_EXE_cellix");
+    let slow = script(
+        dir.path(),
+        "slow",
+        &format!("sleep 2\nexec '{cellix}' \"$@\""),
+    );
+    let mut end = EndHeld::new();
+    // Another's host, in another folder.
+    let theirs = start(
+        &dir.path().join("theirs"),
+        &job("Theirs", "echo up; sleep 600", dir.path()),
+    );
+    end.hold(&theirs);
+    let theirs_host = theirs.peer_pid().unwrap() as i32;
+    for (name, another) in [("listener", true), ("link", false)] {
+        let folder = sessions(dir.path(), name);
+        let socket = folder.join("n.sock");
+        let lock = folder.join("n.lock");
+        let placed = {
+            let (socket, theirs) = (socket.clone(), theirs.socket.clone());
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !lock.exists() {
+                    assert!(Instant::now() < deadline, "the start never took its name");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if another {
+                    let listener = UnixListener::bind(&socket).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    Some(listener)
+                } else {
+                    std::os::unix::fs::symlink(&theirs, &socket).unwrap();
+                    None
+                }
+            })
+        };
+        let started = hold::start_named_within(
+            &slow,
+            &folder,
+            &job("Mine", "echo up; sleep 600", dir.path()),
+            ["n".to_string()],
+            Duration::from_secs(20),
+        );
+        let _listener = placed.join().unwrap();
+        if let Ok(held) = &started {
+            end.hold(held);
+        }
+        assert!(
+            started.is_err(),
+            "the start took the {name} at its name for its host"
+        );
+    }
+    assert!(running(theirs_host), "the other's host was ended");
+}
+
+/// What runs in a workspace is found only in its own folder, never through a link there to
+/// another workspace's host, which its Stop then ended (noend final review, 3).
+#[test]
+fn a_look_at_what_runs_never_takes_a_host_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut end = EndHeld::new();
+    let theirs = start(
+        &dir.path().join("theirs"),
+        &job("Theirs", "echo up; sleep 600", dir.path()),
+    );
+    end.hold(&theirs);
+    let mine = sessions(dir.path(), "mine");
+    let notes = serde_json::to_vec(&job("Mine", "true", dir.path())).unwrap();
+    std::fs::write(mine.join("9-9.json"), notes).unwrap();
+    std::os::unix::fs::symlink(&theirs.socket, mine.join("9-9.sock")).unwrap();
+    assert!(
+        hold::left_running(&mine).is_empty(),
+        "another workspace's host was found through a link"
+    );
+    assert!(
+        Held::connect(&mine.join("9-9.sock")).is_err(),
+        "another workspace's host was reached through a link"
+    );
+}
+
+/// A host whose log can't be written, as at a FIFO nobody reads, serves all the same: it
+/// answered before it opened the log, and then never served (noend final review, 5).
+#[test]
+fn a_host_whose_log_cant_be_written_serves_all_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    let log = folder.join("n.log");
+    fifo(&log);
+    struct Drain(std::path::PathBuf);
+    impl Drop for Drain {
+        fn drop(&mut self) {
+            drain_fifo(&self.0);
+        }
+    }
+    let mut end = EndHeld::new();
+    let held = hold::start_named(
+        Path::new(env!("CARGO_BIN_EXE_cellix")),
+        &folder,
+        &job("Logged", "echo up; sleep 600", dir.path()),
+        ["n".to_string()],
+    )
+    .unwrap();
+    end.hold(&held);
+    // Dropped first: a host held up on the FIFO is let go, to be ended.
+    let _drain = Drain(log);
+    let (seen, _) = attach(&held);
+    read_until(&seen, "up");
+}
+
+/// A test's teardown registers only the host it was given: what's at its path by then, as
+/// another listener, never gets the word to stop (noend final review, 6).
+#[test]
+fn a_tests_teardown_registers_only_the_host_it_was_given() {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Mine", "echo up; sleep 600", dir.path()));
+    let (seen, _) = attach(&held);
+    read_until(&seen, "up");
+    let host = held.peer_pid().unwrap() as i32;
+    std::fs::remove_file(&held.socket).unwrap();
+    let other = UnixListener::bind(&held.socket).unwrap();
+    other.set_nonblocking(true).unwrap();
+    let mut end = EndHeld::new();
+    end.hold(&held);
+    drop(end);
+    while let Ok((mut stream, _)) = other.accept() {
+        // Refused on macOS once the other end has gone, which reading then says.
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+        let mut said = Vec::new();
+        let _ = stream.read_to_end(&mut said);
+        assert!(
+            !said.windows(5).any(|frame| frame == b"k\0\0\0\0"),
+            "the teardown told another at the host's path to stop"
+        );
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while running(host) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !running(host),
+        "the host it was given outlived the teardown"
+    );
+}
+
+/// A look at what runs never waits on notes that can't be read at once, as a FIFO's, and a
+/// connection to a host whose queue is full gives up in time (noend final review, 8).
+#[test]
+fn a_look_at_what_runs_never_waits_on_its_notes_or_a_full_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = sessions(dir.path(), "held");
+    let socket = folder.join("1-2.sock");
+    let listening = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    fifo(&folder.join("1-2.json"));
+    let (looked, look) = channel();
+    let at = folder.clone();
+    std::thread::spawn(move || {
+        let _ = looked.send(hold::left_running(&at));
+    });
+    let found = look.recv_timeout(Duration::from_secs(5));
+    drain_fifo(&folder.join("1-2.json"));
+    found.expect("the look waited on notes that can't be read");
+    // With notes that can be read, filled, then reached as a rejoin reaches a host.
+    std::fs::remove_file(folder.join("1-2.json")).unwrap();
+    let mut notes = serde_json::to_value(job("Full", "true", dir.path())).unwrap();
+    notes["id"] = "0123456789abcdef0123456789abcdef".into();
+    std::fs::write(folder.join("1-2.json"), notes.to_string()).unwrap();
+    let (made, answered) = channel();
+    for _ in 0..512 {
+        let (socket, made) = (socket.clone(), made.clone());
+        std::thread::spawn(move || {
+            let _ = made.send(std::os::unix::net::UnixStream::connect(socket));
+        });
+    }
+    drop(made);
+    let mut queued = Vec::new();
+    while let Ok(made) = answered.recv_timeout(Duration::from_secs(1)) {
+        queued.extend(made);
+    }
+    let (reached, reach) = channel();
+    let at = socket.clone();
+    std::thread::spawn(move || {
+        let _ = reached.send(Held::connect(&at).is_ok());
+    });
+    let reached = reach
+        .recv_timeout(Duration::from_secs(15))
+        .expect("a connection to a full queue waited for good");
+    assert!(
+        !reached,
+        "a listener that never said who it is was taken for a host"
+    );
+    drop(listening);
 }
