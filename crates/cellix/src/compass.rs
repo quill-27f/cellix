@@ -20,6 +20,8 @@ use cellix_review::compass::{
     self as model, Cache, Drift, Kind, Project, SETTINGS_KEY, Since, Status, Tracked, Tracking,
 };
 
+pub use cellix_review::compass::{LocalBrief, Running, Waiting};
+
 use crate::settings::Settings;
 
 /// The same workspace evidence and approval snapshot used by the native view and CLI.
@@ -188,11 +190,7 @@ pub fn scout_prompt() -> String {
 }
 
 /// Now, in milliseconds since the epoch, as the read model's times are.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
-}
+pub use cellix_components::compass::now_ms;
 
 /// The folder a workspace is tracked as: its repository's root, as `cellix compass track`
 /// takes it.
@@ -521,48 +519,6 @@ fn work(
     }
 }
 
-/// A catch-up running in this window's side pane: its project, its id in the project's log,
-/// the agent reading the history, and whether that agent is asking the person something.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Running {
-    pub root: PathBuf,
-    pub id: String,
-    pub agent: String,
-    pub asking: bool,
-    /// What it waits on before it's given its work: for the agent to say it's ready, or, once
-    /// it's been waited on that long, for the person or its screen to say it is.
-    pub waiting: Waiting,
-    /// The work went in as the start's own last argument, so it never waits on being ready:
-    /// what's left to wait on is only the start's word.
-    pub task_arg: bool,
-}
-
-/// What a catch-up's agent waits on before it's given its work.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Waiting {
-    /// Nothing: it has it, or it's starting as agents do.
-    #[default]
-    No,
-    /// Starting, and it hasn't said it's ready yet.
-    Ready,
-    /// It never said it was ready, as where its hooks don't reach Cellix: it's given the work
-    /// once its screen shows it waiting for input, or the person says to.
-    Told,
-    /// Whether the work reached it is unknown, as where a window took the catch-up on from an
-    /// earlier one, or its start never answered at all: the person sends it, and Cellix never
-    /// does on a guess.
-    Lost,
-}
-
-/// A preview is an explicit, one-time local read. It never joins the tracked projects
-/// or starts the periodic reader used by the status bar and All projects.
-pub struct LocalBrief {
-    pub project: Project,
-    pub brief: model::brief::Brief,
-    pub checked: u64,
-    pub current_synthesis: bool,
-}
-
 pub struct Preview {
     pub scope: Tracked,
     pub report: Option<LocalBrief>,
@@ -652,6 +608,144 @@ pub struct Compass {
     pending: bool,
     /// The settings file, outside tests: tests keep what's tracked to themselves.
     file: Option<PathBuf>,
+}
+
+/// What this window's Compass read and is doing, as the views ask for it; the same answers a
+/// state window has from its replica.
+impl cellix_components::compass::Source for Compass {
+    fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    fn tracked_folders(&self) -> &[Tracked] {
+        &self.tracking.tracked
+    }
+
+    fn tracked(&self, folder: &Path) -> Option<&Tracked> {
+        Compass::tracked(self, folder)
+    }
+
+    fn fresh(&self) -> bool {
+        self.fresh
+    }
+
+    fn last_read(&self) -> Option<u64> {
+        self.last_read
+    }
+
+    fn brief_busy(&self) -> Option<&Path> {
+        self.brief_busy.as_deref()
+    }
+
+    fn brief(&self, root: &Path) -> Option<&model::brief::Brief> {
+        self.briefs.get(root)
+    }
+
+    fn current_synthesis(&self, root: &Path) -> bool {
+        self.current_syntheses.contains(root)
+    }
+
+    fn summary_agent(&self) -> Option<&str> {
+        self.summary_agent.as_deref()
+    }
+
+    fn writing_summary(&self) -> Option<&Path> {
+        self.writing_summary.as_deref()
+    }
+
+    fn answering(&self) -> Option<&str> {
+        self.answering.as_deref()
+    }
+
+    fn summaries_a_day(&self) -> usize {
+        self.summaries_a_day
+    }
+
+    fn drift(&self, root: &Path, since: Since) -> Option<Option<&Drift>> {
+        self.drifts
+            .get(&(root.to_path_buf(), since))
+            .map(Option::as_ref)
+    }
+
+    fn picture(&self, path: &Path) -> Option<cellix_components::compass::Picture<'_>> {
+        let figure = self.pictures.get(path)?.as_ref()?;
+        Some(cellix_components::compass::Picture {
+            bitmap: &figure.bitmap,
+            width: figure.width,
+            height: figure.height,
+        })
+    }
+
+    fn running(&self) -> Option<&Running> {
+        self.running.as_ref()
+    }
+
+    fn preview(&self, root: &Path) -> Option<cellix_components::compass::Previewed<'_>> {
+        self.preview_for(root)
+            .map(|p| cellix_components::compass::Previewed {
+                report: p.report.as_ref(),
+                error: p.error.as_deref(),
+                loading: p.loading(),
+            })
+    }
+
+    fn project(&self, root: &Path) -> Option<&Project> {
+        Compass::project(self, root)
+    }
+
+    fn needs_count(&self) -> usize {
+        Compass::needs_count(self)
+    }
+}
+
+impl Compass {
+    /// What a state window is sent of this Compass: what it read and is doing, with the
+    /// tracked project of each of the window's `folders`, found here where they are.
+    pub fn replica(&self, folders: &[&Path]) -> cellix_components::compass::Replica {
+        cellix_components::compass::Replica {
+            projects: self.projects.clone(),
+            tracked: self.tracking.tracked.clone(),
+            folders: folders
+                .iter()
+                .map(|f| (f.to_path_buf(), self.tracked(f).cloned()))
+                .collect(),
+            fresh: self.fresh,
+            last_read: self.last_read,
+            brief_busy: self.brief_busy.clone(),
+            briefs: self.briefs.clone(),
+            current_syntheses: self.current_syntheses.clone(),
+            summary_agent: self.summary_agent.clone(),
+            writing_summary: self.writing_summary.clone(),
+            answering: self.answering.clone(),
+            summaries_a_day: self.summaries_a_day,
+            drifts: self
+                .drifts
+                .iter()
+                .map(|(at, found)| (at.clone(), found.clone()))
+                .collect(),
+            pictures: self
+                .pictures
+                .iter()
+                .filter_map(|(path, figure)| {
+                    let figure = figure.as_ref()?;
+                    Some((
+                        path.clone(),
+                        (figure.bitmap.clone(), figure.width, figure.height),
+                    ))
+                })
+                .collect(),
+            running: self.running.clone(),
+            preview: self
+                .preview
+                .as_ref()
+                .map(|p| cellix_components::compass::Preview {
+                    folder: p.scope.folder.clone(),
+                    report: p.report.clone(),
+                    error: p.error.clone(),
+                    loading: p.loading(),
+                }),
+        }
+    }
 }
 
 impl Compass {

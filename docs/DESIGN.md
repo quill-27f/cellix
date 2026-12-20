@@ -2104,8 +2104,8 @@ what git ignores. A selection is graphite's #394454. The blue is #76a8ff, the ri
 focused box #96b2d7. Meaning is herdr's, but for one colour: the spinner in the blue while an
 agent works, approval's amber #e3a93e when one needs you (herdr's blocked #f0705f until #131,
 when red came to mean a failure and nothing else), green #4cc48c when one is done and for what's added,
-graphite's yellow #d8be87 for what changed and its red #dc8c95 for what's removed or failed. A
-warning in the problems list is the yellow, beside an error in the red: in #f0705f it read as
+a blue #8cbff8 for what changed and graphite's red #dc8c95 for what's removed or failed. A
+warning in the problems list is graphite's yellow #d8be87, beside an error in the red: in #f0705f it read as
 worse than the error (the light theme keeps its peach and red). A page's Important and Warning
 callouts are graphite's magenta #b5a2ce and the yellow. Only the words at the foot that say an
 agent needs you take the amber; the file's details at the bar's other end stay its quiet colour
@@ -3137,7 +3137,17 @@ their conversations. "Stops", not "ends", which read as ending the conversation.
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
-from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
+from one window ended agents another was showing. Each window also says, quietly in its
+status bar when nothing else is said, which others have the workspace open, "Also open in
+Desktop on studio", by kind and machine as each says it attaches (wire 1.25, #108), so an
+edit arriving from another window isn't a surprise; Desktop's summary carries the same list
+for its chrome. A machine is named only by a label, one short line as a host's name or an
+alias is (`cellix_wire::machine_label`), checked where it's said and again by the server:
+never a path, an account or a socket, which would show one person's files to another's
+window. Each window sends an id it keeps through its reconnects, and one that attaches again
+replaces its earlier link, so a window is never counted twice nor seen among its own others.
+The note takes the longest wording that fits by the cells the grid gives it, so a name in
+wide letters isn't cut. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
 
 ### Work on another machine
@@ -3894,7 +3904,13 @@ News, a finished turn or run that waits without needing the person, wears the ac
 (`Theme::news`): its old yellow, the colour of what changed, was too near the amber to tell
 apart in the light theme. Compass's ▲ for a change of plan is in the quiet words' colour for the
 same reason. A result that didn't beat its bar or didn't hold stays amber: it's a
-finding to look at, not a failure.
+finding to look at, not a failure. What changed is a blue in both themes, as VS Code's gutter marks
+are: the light theme's brown for it, #8A5A00, was all but the amber of what needs you, and
+the person picked VS Code's blue deepened to read as words, #2C5DB5 (6.3 to 1 on white), over
+moving the amber to an orange. The dark theme's #8cbff8 is its match, light enough to read
+at 4.5 to 1 on a picked row, the sidebar's and a sheet's alike (Review's M on its picked row),
+and clear of the lavender accent. A warning, a check in
+Context that warns and the setup page's guess keep the yellow (`Theme::warning`).
 
 ### Several agents' changes, reviewed together
 
@@ -5410,6 +5426,20 @@ Every surface is reached from the command palette too: View: Show Compass, Compa
 projects, Compass: Track this workspace, Compass: Stop tracking this workspace, Compass: Catch
 up with an agent.
 
+Compass's values (a project as it was read, its events, runs, research, brief and drift) live
+in `cellix-wire::compass` from 0.40 (#115 step 5), so a server can send them to a window that
+draws its own grid. cellix-review reads and writes them from a project's files and git and
+re-exports them. What only the server's reading needs stays with cellix-review: scoring
+research (`Weigh`), building a brief, and what a brief is read from (`engineering`, never
+sent). `cellix compass --json` lists projects as before: the commit times and whether where it
+stands was read, which a window is sent, are left out of it.
+
+Compass's views read it through `cellix_components::compass::Source`: what's tracked and read,
+briefs, drifts, figures, the running catch-up and a preview. A window that reads projects itself
+answers from its own `Compass`; a state window answers from a `Replica` of what its server's
+Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
+server, where the folders are. Both draw the same cells.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -5544,10 +5574,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the buttons shown, and Enter on a pick left out answers with the safe one. With no safe
   answer known, a row too narrow shows no button at all.
 - Every client takes the state route through one `state::Client` (replica, window, and the
-  messages they answer with): the terminal window, Desktop next, and the tests' state client.
-  The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
-  once the server starts the route it draws the `Window`, sends it the person's keys, mouse
-  and pasted text, and connects again on frames after a second unreadable snapshot.
+  messages they answer with): the terminal window, Desktop's `CellixView` (#111), and the
+  tests' state client. Both windows offer state with `CELLIX_STATE=on` until step 6 makes it
+  the default; once the server starts the route they draw the `Window`, send it the person's
+  keys, mouse and pasted text, and connect again on frames after a second unreadable
+  snapshot. Desktop draws the window into a grid at its own cell size with its own font
+  measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
+  that grid as it paints a frame, so a held line scrolled to or a typed letter is on screen
+  in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
+  last grid shown, stale, until the new link draws.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
@@ -7487,3 +7522,19 @@ The client reads its own VS Code folder on request. Only converted preferences
 cross the connection. The workspace accepts a fixed list of editor preferences.
 Cursor blink, editing mode and bindings are saved by the client. A changed
 keyboard goes back only to its window, which can update its other tabs.
+
+**Ports.** The Ports tab of the side pane lists what the workspace's programs listen on and
+what this window forwards to its own computer. The server finds the listeners, as the port
+clash check does, and draws the list; a window that forwards over SSH (Desktop) reports its
+forwards with `Forwards`, and Stop forwarding comes back to that window alone as
+`StopForward`, because forwards belong to the window and its machine, not the workspace. Both
+messages are sent only to a peer that has them (1.24). A row is `PortRow` in
+`cellix-components::ports`: the remote port is its id, and a press is (id, action), so a
+client that draws from state sends the same Acts. Open in browser is the browser's own open of
+`http://localhost:PORT`, which the window forwards where it must. Where the whole button
+words don't fit the pane they shorten to Open and Stop, and where even those would cover the
+number they appear only under the pointer.
+
+### Opening happens on your computer (#106)
+
+A file's Open, Reveal and Download run where the person sits: the server offers the file, Desktop pulls it in 512 KiB chunks into a cache it cleans, then hands it to the system. Uploads go the other way, one at a time, private until Commit. The server only reads inside the workspace and never follows a link. Terminal clients are not offered any of it.

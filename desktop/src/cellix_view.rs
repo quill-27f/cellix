@@ -8,6 +8,7 @@
 //! frame of the next link is a whole one, from a blank grid.
 
 mod input;
+mod state_route;
 pub use input::Asked;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -47,6 +48,9 @@ pub enum Heard {
         body: String,
     },
     Said(String),
+    /// The state route spoke what this view can't read, twice: the holder connects again,
+    /// for frames.
+    FramesOnly,
 }
 
 use cellix_desktop::Appearance as Settings;
@@ -111,6 +115,9 @@ fn lay_out(outer: Rect, scale: f32, base: egui::Vec2, settings: &Settings) -> La
 
 pub struct CellixView {
     link: Option<Link>,
+    /// This window, the same through its reconnects, so the server never counts it twice
+    /// among a workspace's windows (#108).
+    window: u64,
     /// The grid as the server last sent it, and the frame it's at.
     mirror: grid::Mirror,
     held: ledger::Held,
@@ -148,6 +155,17 @@ pub struct CellixView {
     /// Desktop's theme setting, said in each Hello.
     theme: Option<String>,
     remote: bool,
+    /// The window drawn from the workspace's data, once a server starts the state route.
+    route: state_route::Route,
+    /// The file the server offered, being copied here to open (#106).
+    pulls: crate::files::Pulls,
+    /// Files going up to the workspace, and how many bytes of the one the server holds.
+    uploads: crate::files::Uploads,
+    uploaded: u64,
+    /// The forwards the server holds for this connection (`ClientMsg::Forwards`, 1.24): none
+    /// before the first report, so an empty list is never sent.
+    #[cfg(target_os = "macos")]
+    forwards_sent: Vec<(u16, u16)>,
     #[cfg(target_os = "macos")]
     pub(crate) browser: crate::browser::Browser,
 }
@@ -163,6 +181,7 @@ impl CellixView {
     pub fn new(theme: Option<String>, remote: bool) -> Self {
         Self {
             link: None,
+            window: window_id(),
             mirror: grid::Mirror::new(),
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
@@ -197,8 +216,166 @@ impl CellixView {
             wake: Arc::new(OnceLock::new()),
             theme,
             remote,
+            route: state_route::Route::new(),
+            #[cfg(target_os = "macos")]
+            forwards_sent: Vec::new(),
+            pulls: crate::files::Pulls::new(crate::files::cache()),
+            uploads: Default::default(),
+            uploaded: 0,
             #[cfg(target_os = "macos")]
             browser: Default::default(),
+        }
+    }
+
+    /// What a reply about files does: a path to open here, on a local link; or a piece of a file
+    /// on another machine, copied into the cache and then revealed, opened or kept.
+    fn files_reply(&mut self, reply: cellix_wire::files::Reply) {
+        use crate::files::{Step, keep, open_locally, risky};
+        use cellix_wire::files::{Open, Reply};
+        if let Reply::Open { action, target } = &reply {
+            // Only this computer's own server names a path of this computer's.
+            if !self.remote && !matches!(action, Open::Download | Open::Unknown) {
+                let path = std::path::Path::new(target);
+                // A page opens as any file does, with the app that shows it.
+                let action = if *action == Open::Browser {
+                    Open::DefaultApp
+                } else {
+                    *action
+                };
+                if path.is_absolute() && !(action == Open::DefaultApp && risky(path)) {
+                    let _ = open_locally(action, path);
+                }
+            }
+            return;
+        }
+        if let Reply::Written { id, bytes, .. } = &reply {
+            // Only the upload that's going up counts its bytes: a late reply to another is not it.
+            if self.uploads.is_going(*id) {
+                self.uploaded = *bytes;
+            }
+        }
+        let steps = self.uploads.reply(&reply);
+        self.apply_uploads(steps);
+        if let Reply::Offer { name, .. } = &reply {
+            self.heard
+                .push(Heard::Said(format!("Copying {name} to this computer…")));
+        }
+        for step in self.pulls.reply(reply) {
+            match step {
+                Step::Send(request) => {
+                    self.send(&ClientMsg::Files(request));
+                }
+                Step::Progress { .. } => {}
+                Step::Note(note) => self.heard.push(Heard::Said(note)),
+                Step::Failed(why) => self.heard.push(Heard::Said(why)),
+                Step::Ready { action, path } => {
+                    let said = match action {
+                        Open::Download => crate::files::downloads()
+                            .and_then(|folder| keep(&path, &folder))
+                            .map(|landed| {
+                                let _ = open_locally(Open::Reveal, &landed);
+                                format!("Downloaded {}", landed.display())
+                            })
+                            .unwrap_or_else(|e| format!("Couldn't keep the download: {e}")),
+                        Open::DefaultApp if risky(&path) => format!(
+                            "Won't open {} automatically: it can run code. Revealed instead",
+                            path.display()
+                        ),
+                        Open::Reveal | Open::DefaultApp => {
+                            let action = if action == Open::DefaultApp && risky(&path) {
+                                Open::Reveal
+                            } else {
+                                action
+                            };
+                            match open_locally(action, &path) {
+                                Ok(()) => copy_notice(&path, action == Open::Reveal),
+                                Err(e) => format!("Couldn't open it: {e}"),
+                            }
+                        }
+                        // A page is shown by the system's browser, the app that opens a
+                        // web page; nothing it carries runs outside it.
+                        Open::Browser => match open_locally(Open::DefaultApp, &path) {
+                            Ok(()) => copy_notice(&path, false),
+                            Err(e) => format!("Couldn't open it: {e}"),
+                        },
+                        Open::Unknown => String::new(),
+                    };
+                    if matches!(action, Open::DefaultApp) && risky(&path) {
+                        let _ = open_locally(Open::Reveal, &path);
+                    }
+                    if !said.is_empty() {
+                        self.heard.push(Heard::Said(said));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the server takes a file in pieces, which a drop of one over 20 MB needs.
+    pub fn uploads_files(&self) -> bool {
+        self.welcome()
+            .is_some_and(|w| w.minor >= cellix_wire::files::SINCE)
+    }
+
+    /// An upload of `size` bytes with `sent` of them held, for a scene to picture.
+    #[cfg(feature = "visual")]
+    pub fn picture_upload(&mut self, name: &str, size: u64, sent: u64) {
+        self.uploads = crate::files::Uploads::picture(name, size);
+        self.uploaded = sent;
+    }
+
+    /// Files dropped to go up to the workspace.
+    pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
+        // One already going up keeps the bytes it has: the banner doesn't fall back to nothing.
+        if !self.uploads.busy() {
+            self.uploaded = 0;
+        }
+        let steps = self.uploads.add(paths);
+        self.apply_uploads(steps);
+    }
+
+    /// The folder the file going up lands in, once the server has said.
+    pub fn upload_to(&self) -> Option<String> {
+        self.uploads.going_to().map(str::to_owned)
+    }
+
+    /// What's being copied down: its name, the bytes here and the whole where it's known.
+    pub fn download_progress(&self) -> Option<(String, u64, Option<u64>)> {
+        self.pulls
+            .progress()
+            .map(|(name, here, whole)| (name.to_owned(), here, whole))
+    }
+
+    /// The person cancelled the copy: what's here is removed and the server told to stop.
+    pub fn cancel_download(&mut self) {
+        if let Some(request) = self.pulls.cancel() {
+            self.send(&ClientMsg::Files(request));
+            self.heard
+                .push(Heard::Said("Cancelled the copy".to_string()));
+        }
+    }
+
+    /// The person cancelled the upload.
+    pub fn cancel_upload(&mut self) {
+        let steps = self.uploads.cancel();
+        self.apply_uploads(steps);
+    }
+
+    /// The file going up, with how much of it the server has and its size, for a progress line.
+    pub fn upload_progress(&self) -> Option<(String, u64, u64)> {
+        self.uploads
+            .progress(self.uploaded)
+            .map(|(name, sent, size)| (name.to_string(), sent, size))
+    }
+
+    fn apply_uploads(&mut self, steps: Vec<crate::files::UpStep>) {
+        for step in steps {
+            match step {
+                crate::files::UpStep::Send(request) => {
+                    self.send(&ClientMsg::Files(request));
+                }
+                crate::files::UpStep::Said(said) => self.heard.push(Heard::Said(said)),
+            }
         }
     }
 
@@ -252,6 +429,8 @@ impl CellixView {
                 Reach::Local
             },
             wheel_lines: 3,
+            machine: Some(machine_name()),
+            window: Some(self.window),
         }
     }
 
@@ -261,6 +440,7 @@ impl CellixView {
         #[cfg(target_os = "macos")]
         self.browser.reset_actions();
         self.restart_blink();
+        self.state_reconnect();
         self.link = Some(link);
         self.welcome = None;
         self.shortcut_actions = false;
@@ -291,7 +471,7 @@ impl CellixView {
                 bitmaps: true,
                 clipboard_read: true,
                 files: true,
-                state: 0,
+                state: self.state_offer(),
             },
         });
         self.sent = Some(self.display());
@@ -337,6 +517,10 @@ impl CellixView {
     }
 
     pub(crate) fn send(&mut self, msg: &ClientMsg) -> bool {
+        // A window drawn from data takes the person's input itself.
+        if self.state_input(msg) {
+            return true;
+        }
         self.link.as_mut().is_some_and(|link| link.send(msg))
     }
 
@@ -359,6 +543,9 @@ impl CellixView {
     }
 
     pub fn grid(&self) -> Option<&Grid> {
+        if self.route.shown {
+            return self.route.drawn.as_ref();
+        }
         (self.mirror.seq() != 0).then(|| self.mirror.grid())
     }
 
@@ -371,6 +558,9 @@ impl CellixView {
         self.wake.get_or_init(|| ctx.clone());
         let mut ack = None;
         while let Some(msg) = self.link.as_mut().and_then(Link::recv) {
+            let Some(msg) = self.take_state(msg) else {
+                continue;
+            };
             match msg {
                 ServerMsg::Welcome(welcome) => {
                     #[cfg(target_os = "macos")]
@@ -406,6 +596,7 @@ impl CellixView {
                     match self.mirror.apply(frame, &self.held) {
                         Ok(seq) => {
                             self.stale = false;
+                            self.route.shown = false;
                             ack = Some(seq);
                         }
                         Err(_) => {
@@ -420,6 +611,7 @@ impl CellixView {
                 ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
                 ServerMsg::Pointer(pointer) => self.pointer = pointer,
                 ServerMsg::Title(title) => self.title = Some(title),
+                ServerMsg::Files(reply) => self.files_reply(reply),
                 #[cfg(target_os = "macos")]
                 ServerMsg::Browser { url, driver } if self.native_browser() => {
                     self.browser.request(url, driver)
@@ -458,7 +650,7 @@ impl CellixView {
                     #[cfg(not(target_os = "macos"))]
                     let _ = reply;
                 }
-                // Desktop doesn't offer state yet (#115 step 4).
+                // Taken by the state route above.
                 ServerMsg::StateStart(_)
                 | ServerMsg::Snapshot(_)
                 | ServerMsg::Delta(_)
@@ -466,8 +658,15 @@ impl CellixView {
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
                 | ServerMsg::Unknown => {}
+                // A Ports row's Stop forwarding: this window's tunnel cancels its route.
+                #[cfg(target_os = "macos")]
+                ServerMsg::StopForward(port) => self.browser.stop_forward(port),
+                #[cfg(not(target_os = "macos"))]
+                ServerMsg::StopForward(_) => {}
             }
         }
+        // What came is drawn now, so the grid read before the next paint is the window's.
+        self.draw_state();
         // The last frame taken is acknowledged: the server sends the next as it is then.
         if let Some(seq) = ack {
             self.send(&ClientMsg::Ack { seq });
@@ -490,6 +689,7 @@ impl CellixView {
         if self.link.as_ref().is_none_or(Link::closed) {
             self.browser.profile_disconnected(ctx);
             self.browser.reset_actions();
+            self.forwards_sent.clear();
         } else {
             if self.remote
                 && let Some(request) = self.browser.sync_profile(ctx)
@@ -500,8 +700,33 @@ impl CellixView {
             for reply in self.browser.replies() {
                 self.send(&ClientMsg::Command(reply));
             }
+            self.report_forwards();
         }
         std::mem::take(&mut self.heard)
+    }
+
+    /// Tells a 1.24 server which remote ports this window forwards, when that changes, for its
+    /// Ports list. An older server is never sent it.
+    #[cfg(target_os = "macos")]
+    fn report_forwards(&mut self) {
+        if !self.remote
+            || self
+                .welcome()
+                .is_none_or(|w| w.minor < cellix_wire::FORWARDS_SINCE)
+        {
+            return;
+        }
+        let forwards = self.browser.forwards();
+        if self.forwards_sent == forwards {
+            return;
+        }
+        let list = forwards
+            .iter()
+            .map(|&(remote, local)| cellix_wire::Forward { remote, local })
+            .collect();
+        if self.send(&ClientMsg::Forwards(list)) {
+            self.forwards_sent = forwards;
+        }
     }
 
     /// The server may be on another machine with completely different
@@ -567,6 +792,7 @@ impl CellixView {
             self.paint.set_family(settings.font.resolved());
         }
         self.theme = Some(theme);
+        self.route.dirty = true;
         // The Settings page covers the workspace. Its live programs still need
         // their new dimensions before this view is painted again.
         if let Some((outer, scale, base)) = self.last_area {
@@ -576,7 +802,9 @@ impl CellixView {
 
     /// Tell the server which display to draw for whenever its size or look changes.
     pub fn arrange(&mut self, ui: &Ui, outer: Rect, base: egui::Vec2) -> Layout {
-        self.light = !ui.visuals().dark_mode;
+        let light = !ui.visuals().dark_mode;
+        self.route.dirty |= self.light != light;
+        self.light = light;
 
         let scale = ui.ctx().pixels_per_point();
         self.fit(outer, scale, base)
@@ -590,6 +818,7 @@ impl CellixView {
         let display = self.display();
         if self.welcome().is_some() && self.sent.as_ref() != Some(&display) {
             self.sent = Some(display.clone());
+            self.state_resize();
             self.send(&ClientMsg::Resize(display));
         }
         layout
@@ -599,7 +828,13 @@ impl CellixView {
         let layout = self.arrange(ui, outer, base);
         let painter = ui.painter_at(outer);
         painter.rect_filled(outer, 0., ui.visuals().panel_fill);
-        let Some(grid) = (self.mirror.seq() != 0).then(|| self.mirror.grid()) else {
+        self.draw_state();
+        let grid = if self.route.shown {
+            self.route.drawn.as_ref()
+        } else {
+            (self.mirror.seq() != 0).then(|| self.mirror.grid())
+        };
+        let Some(grid) = grid else {
             return;
         };
         let shown = self.shown(grid);
@@ -681,6 +916,99 @@ impl CellixView {
 mod tests {
     use super::*;
     use egui::vec2;
+
+    /// What is said to the person since last asked.
+    fn said(view: &mut CellixView) -> Vec<String> {
+        std::mem::take(&mut view.heard)
+            .into_iter()
+            .filter_map(|h| match h {
+                Heard::Said(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A late `Written` for an upload that was cancelled doesn't move the banner of the one
+    /// that took its place.
+    #[test]
+    fn a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone() {
+        use cellix_wire::files::Reply;
+        let dir = tempfile::tempdir().unwrap();
+        let mut view = CellixView::new(None, true);
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, vec![1u8; 1000]).unwrap();
+            path
+        };
+        view.upload(vec![file("one.bin")]);
+        view.cancel_upload();
+        view.upload(vec![file("two.bin")]);
+        // The first was id 1, the one now going up is id 2.
+        view.files_reply(Reply::Written {
+            id: 1,
+            bytes: 900,
+            to: String::new(),
+        });
+        assert_eq!(view.upload_progress(), Some(("two.bin".into(), 0, 1000)));
+        view.files_reply(Reply::Written {
+            id: 2,
+            bytes: 400,
+            to: "docs".into(),
+        });
+        assert_eq!(view.upload_progress(), Some(("two.bin".into(), 400, 1000)));
+    }
+
+    /// Cancel on a copy to this computer stops it, removes what came, and says so; and what
+    /// Reveal shows is said to be shown, not opened.
+    #[test]
+    fn cancelling_a_copy_to_this_computer_removes_it_and_says_so() {
+        use cellix_wire::files::{Open, Reply};
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let mut view = CellixView::new(None, true);
+        view.pulls = crate::files::Pulls::new(cache.clone());
+        view.files_reply(Reply::Offer {
+            id: 9,
+            action: Open::Download,
+            name: "big".into(),
+        });
+        view.files_reply(Reply::Entry {
+            id: 9,
+            path: String::new(),
+            size: Some(100),
+        });
+        view.files_reply(Reply::Data {
+            id: 9,
+            bytes: vec![1; 40],
+        });
+        assert_eq!(
+            view.download_progress(),
+            Some(("big".into(), 40, Some(100)))
+        );
+        assert!(
+            cache.read_dir().unwrap().count() > 0,
+            "a partial copy is in the cache"
+        );
+        said(&mut view);
+        view.cancel_download();
+        assert_eq!(said(&mut view), ["Cancelled the copy"]);
+        assert!(view.download_progress().is_none());
+        assert_eq!(
+            cache.read_dir().unwrap().count(),
+            0,
+            "nothing is left of it"
+        );
+        // Late data for it is nothing.
+        view.files_reply(Reply::Data {
+            id: 9,
+            bytes: vec![1; 10],
+        });
+        assert!(view.download_progress().is_none());
+        assert_eq!(
+            copy_notice(std::path::Path::new("/c/x.txt"), true),
+            "Showing a read-only copy of x.txt: changes made to it don't go back to the server"
+        );
+    }
 
     #[test]
     fn a_pane_is_laid_out_in_whole_device_pixels_at_any_scale() {
@@ -930,9 +1258,14 @@ pub(crate) mod fake {
 
     /// The server's yes, as `runtime`.
     pub fn welcome(runtime: &str) -> ServerMsg {
+        welcome_at(runtime, cellix_wire::MINOR)
+    }
+
+    /// The same, from a server of wire `minor`.
+    pub fn welcome_at(runtime: &str, minor: u16) -> ServerMsg {
         ServerMsg::Welcome(Welcome {
             major: cellix_wire::MAJOR,
-            minor: cellix_wire::MINOR,
+            minor,
             version: "0.38.0".into(),
             runtime: runtime.into(),
             view: 1,
@@ -989,4 +1322,68 @@ pub(crate) mod fake {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+/// The machine Desktop runs on, as the other windows on the workspace name it (#108): what
+/// `CELLIX_MACHINE` says, else the host's name up to its first dot, as the CLI's is.
+fn machine_name() -> String {
+    // Only a label, never a path or an account, whatever the setting says.
+    if let Some(named) = std::env::var("CELLIX_MACHINE")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+    {
+        return named;
+    }
+    #[cfg(unix)]
+    {
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is as long as it says, and the name is cut at its first zero.
+        let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+        if ok {
+            let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+            let name = String::from_utf8_lossy(&buffer[..end]);
+            if let Some(short) = name.split('.').next().and_then(cellix_wire::machine_label) {
+                return short;
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(named) = std::env::var("COMPUTERNAME")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+    {
+        return named;
+    }
+    if cfg!(target_os = "macos") {
+        "this Mac".to_string()
+    } else {
+        "this machine".to_string()
+    }
+}
+
+/// A new window's id, kept through its reconnects.
+fn window_id() -> u64 {
+    let mut random = [0u8; 8];
+    if getrandom::fill(&mut random).is_err() {
+        use std::hash::{BuildHasher, Hasher};
+        let mut hash = std::collections::hash_map::RandomState::new().build_hasher();
+        hash.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+        );
+        return hash.finish();
+    }
+    u64::from_le_bytes(random)
+}
+
+/// What's said once a copy of a remote file is open: that it's a copy, and read-only, since
+/// what's changed in it never goes back to the server.
+fn copy_notice(path: &std::path::Path, shown: bool) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let did = if shown { "Showing" } else { "Opened" };
+    format!("{did} a read-only copy of {name}: changes made to it don't go back to the server")
 }

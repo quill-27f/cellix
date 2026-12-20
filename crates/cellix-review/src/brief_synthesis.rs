@@ -9,7 +9,8 @@
 //! rounded from it. The older forms, plain paragraphs citing facts (2) and a selection of
 //! findings (1), are still accepted.
 use crate::compass::{self, Line, Tracked, brief::Brief};
-use serde::{Deserialize, Serialize};
+pub use cellix_wire::compass::brief_synthesis::{Layout, Saved};
+use serde::Deserialize;
 use std::io;
 use std::path::Path;
 
@@ -103,64 +104,6 @@ pub fn parse(data: &[u8]) -> io::Result<Submission> {
         _ => Err(io::Error::other(
             "Give \"version\": 3 with \"bottom_line\" and \"sections\", as `cellix compass brief prompt` says.",
         )),
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Saved {
-    /// 2 for a written summary; 0 or 1 for a selection of findings.
-    #[serde(default)]
-    pub version: u8,
-    pub revision: String,
-    pub by: String,
-    pub at: u64,
-    pub narrative: Vec<String>,
-    /// For a written summary, the ids of the facts each paragraph cites; for a selection,
-    /// the finding's files and source.
-    pub evidence: Vec<Vec<String>>,
-    /// For a written summary, a digest of the facts each paragraph cites as they read when
-    /// it was written: a paragraph whose facts still read so still holds once other
-    /// evidence moves on.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cited: Vec<String>,
-    /// For a status, how each block stands: the first is the bottom line, and each section
-    /// opens with its heading on its first point.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub layout: Vec<Layout>,
-}
-
-/// How a block of a status is laid out.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Layout {
-    /// The section this block opens, by its heading.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub heading: Option<String>,
-    /// One of its section's points, drawn as one of a list.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub point: bool,
-}
-
-impl Saved {
-    pub fn written(&self) -> bool {
-        self.version >= 2
-    }
-
-    /// A status, laid out in sections, rather than plain paragraphs.
-    pub fn status(&self) -> bool {
-        self.version >= 3
-    }
-
-    /// Each block with how it's laid out: plain paragraphs for a summary before statuses.
-    pub fn blocks(&self) -> Vec<(&str, &Layout)> {
-        static PLAIN: Layout = Layout {
-            heading: None,
-            point: false,
-        };
-        self.narrative
-            .iter()
-            .enumerate()
-            .map(|(i, text)| (text.as_str(), self.layout.get(i).unwrap_or(&PLAIN)))
-            .collect()
     }
 }
 

@@ -18,7 +18,7 @@ from collections import defaultdict
 # owner (TEAM-039.md and the agents' briefs).
 OWNERS = {
     "Agents and conversation": "claude-surfaces",
-    "Compass": "claude-surfaces",
+    "Compass": "claude-gate",
     "Documents and previews": "claude-surfaces",
     "Review and history": "claude-surfaces",
     "Tabs, splits and the side pane": "claude-surfaces",
@@ -68,12 +68,33 @@ NAMES = [
     ("Look and spacing", r"button|wash|pointed|icon|sheet|track|air|edge|colour|color|pointer|hover|press"),
     ("Editor", r"edit|caret|cursor|select|typ|undo|redo|find|search|replace|scroll|wheel|wrap|fold|indent|line|word|paste|copy|cut|save|format|complet|lsp|language|highlight|syntax|minimap|bracket|breadcrumb|problem|f8|reload|enter|symbol|go_to|definition"),
 ]
+# Tests no rule places, placed by reading them.
+PLACED = {
+    "a_section_belongs_to_the_root_that_really_takes_it_in": "Documents and previews",
+    "clicking_a_checkbox_toggles_the_source": "Documents and previews",
+    "the_pan_hint_goes_by_itself": "Documents and previews",
+    "saving_with_open_suggestions_says_they_stay_as_marks": "Documents and previews",
+    "clicking_a_file_collapses_its_results": "Tree",
+    "the_drawer_opens_over_the_code_and_closes_on_a_pick": "Tree",
+    "go_back_returns_from_a_jump_and_go_forward_repeats_it": "Editor",
+    "no_references_says_so": "Editor",
+    "signature_help_shows_the_call_and_follows_the_parameter": "Editor",
+    "opening_a_large_file_shows_progress_and_keeps_input_and_the_unread_tail": "Editor",
+    "opening_what_a_maximized_part_hides_restores_first": "Tabs, splits and the side pane",
+    "keep_running_has_eight_pixels_under_its_tails": "Dialogs, menus and setup",
+    "letting_go_of_the_mouse_keeps_a_message_up": "Workspaces bar and notifications",
+    "messages_outlive_background_ticks": "Workspaces bar and notifications",
+    "what_waits_here_comes_and_goes_with_what_happens": "Workspaces bar and notifications",
+    "the_bars_marks_stand_in_the_middle_of_their_chips_on_a_tall_row": "Workspaces bar and notifications",
+}
 MODULE_RULES = [(name, re.compile(pattern)) for name, pattern in MODULES]
 NAME_RULES = [(name, re.compile(pattern)) for name, pattern in NAMES]
 
 
 def surface(test):
     module, _, short = test.rpartition("::")
+    if short in PLACED:
+        return PLACED[short], OWNERS[PLACED[short]]
     for name, rule in MODULE_RULES:
         if rule.search(module + "::"):
             return name, OWNERS[name]

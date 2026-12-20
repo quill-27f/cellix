@@ -1,17 +1,11 @@
 //! Model figures come only from explicit, directed project configuration.
-use serde::{Deserialize, Serialize};
+pub use cellix_wire::compass::architecture::Figure;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 
 const FILES: [&str; 2] = ["model.json", "config.json"];
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct Figure {
-    pub source: String,
-    /// Every adjacent pair is one declared edge. A single node has no edges.
-    pub paths: Vec<Vec<String>>,
-}
 
 #[derive(Deserialize)]
 struct Config {

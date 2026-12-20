@@ -653,7 +653,7 @@ impl ContextPanel {
                     let warn =
                         *section == Section::Checks && self.checks.iter().any(|c| c.kind.warns());
                     let number = if warn {
-                        theme.git_modified
+                        theme.warning()
                     } else {
                         theme.gutter.fg
                     };
@@ -693,7 +693,7 @@ impl ContextPanel {
                     }
                     if *part == 0 {
                         let (mark, colour) = if check.kind.warns() {
-                            ("▲", theme.git_modified)
+                            ("▲", theme.warning())
                         } else {
                             ("●", theme.accent)
                         };
@@ -881,7 +881,7 @@ impl ContextPanel {
         };
         let tail_look = Style {
             fg: if warn {
-                theme.git_modified
+                theme.warning()
             } else {
                 theme.gutter.fg
             },
@@ -1069,7 +1069,7 @@ fn draw_read(
         _ => String::new(),
     };
     let colour = if stale || file.reads > 2 {
-        theme.git_modified
+        theme.warning()
     } else {
         theme.gutter.fg
     };
@@ -1175,6 +1175,39 @@ mod tests {
         let rows = panel.check_text(&check("CLAUDE.md is 61,000 characters long"));
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert_eq!(rows.join(" "), "CLAUDE.md is 61,000 characters long");
+    }
+
+    /// A check that warns is marked in the warning colour, not in what changed's, which is
+    /// blue now (the person's pick).
+    #[test]
+    fn a_warning_check_is_marked_in_the_warning_colour() {
+        for theme in [Theme::default(), Theme::named(Some("light"))] {
+            let mut panel = ContextPanel::new(Homes::default());
+            panel.checks = vec![Check {
+                kind: cellix_agent::context::CheckKind::CutOff,
+                message: "AGENTS.md is cut off".into(),
+                path: PathBuf::from("AGENTS.md"),
+                line: None,
+                other: None,
+            }];
+            panel.loaded = true;
+            let mut grid = Grid::new(40, 30, theme.sidebar);
+            panel.draw(
+                &mut grid,
+                Rect::new(0, 0, 40, 30),
+                Path::new("/p"),
+                None,
+                &theme,
+            );
+            let marks: Vec<_> = (0..30)
+                .flat_map(|y| (0..40).map(move |x| (x, y)))
+                .map(|(x, y)| grid.cell(x, y))
+                .filter(|c| c.symbol == "▲")
+                .collect();
+            assert_eq!(marks.len(), 1, "one warning mark");
+            assert_eq!(marks[0].style.fg, theme.warning(), "the mark");
+            assert_ne!(theme.warning(), theme.git_modified, "not what changed");
+        }
     }
 
     #[test]
