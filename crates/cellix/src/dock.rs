@@ -3533,7 +3533,13 @@ impl Dock {
         let done = |s: &Session| {
             let agent = !s.shell && !s.browser && !s.task();
             let failed = (agent && s.born.elapsed() < FAILED_START) || s.browser_failure.is_some();
-            s.exited && s.stopped.is_none() && !failed && (agent || s.shell || s.browser)
+            // A task's tab stays whatever it's called: one called Terminal is no shell's
+            // (7c26929d review, 3).
+            s.exited
+                && s.stopped.is_none()
+                && !failed
+                && !s.task()
+                && (agent || s.shell || s.browser)
         };
         while let Some(index) = self.sessions.iter().position(done) {
             let session = &self.sessions[index];

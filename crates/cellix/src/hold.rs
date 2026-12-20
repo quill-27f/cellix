@@ -653,6 +653,11 @@ mod host {
             false
         }
 
+        /// Never said here: no end is proven.
+        pub fn program_ended(&self) -> bool {
+            false
+        }
+
         pub fn keys(&self) -> io::Result<Keys> {
             match *self {}
         }
