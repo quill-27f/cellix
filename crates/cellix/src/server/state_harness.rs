@@ -68,6 +68,8 @@ pub(crate) struct StateClient {
     pub(crate) program_lines: usize,
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
+    /// Lines whose colours came, over every batch (1.31).
+    pub(crate) colour_lines: usize,
 }
 
 /// The bytes a message takes on the wire: plain, and on a remote link through `stream`.
@@ -117,6 +119,7 @@ impl StateClient {
             streams: streams(),
             program_lines: 0,
             replies: Vec::new(),
+            colour_lines: 0,
         }
     }
 
@@ -147,6 +150,14 @@ impl StateClient {
                 continue;
             }
             self.program_lines += program_lines(&msg);
+            if let ServerMsg::Delta(delta) = &msg {
+                self.colour_lines += (delta.changes.iter())
+                    .map(|c| match c {
+                        cellix_wire::state::Change::Colours { lines, .. } => lines.len(),
+                        _ => 0,
+                    })
+                    .sum::<usize>();
+            }
             if let ServerMsg::Reply(reply) = &msg {
                 self.replies.push(reply.clone());
             }

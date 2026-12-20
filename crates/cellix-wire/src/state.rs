@@ -392,7 +392,7 @@ pub enum Change {
 }
 
 /// Bytes `start..end` of a line's text, of one kind of code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Run {
     pub start: u32,
     pub end: u32,
@@ -400,7 +400,7 @@ pub struct Run {
 }
 
 /// A kind of code, as the server's highlighter names it; the window's theme colours it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Token {
     Keyword,
     String,

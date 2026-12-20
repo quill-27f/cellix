@@ -615,3 +615,85 @@ fn a_window_is_sent_its_codes_colours_from_1_31() {
         assert!(client.state.problems.is_empty());
     }
 }
+
+/// A file past the highlighter's whole-file limit is coloured as the frame route colours it,
+/// a window of its text at a time, asked of the worker: the lines at its top, and those far
+/// down once the window is scrolled there.
+#[test]
+fn a_large_files_colours_come_a_window_at_a_time() {
+    use cellix_wire::state::Token;
+    let text: String = (0..200_000).map(|n| format!("fn f{n}() {{}}\n")).collect();
+    assert!(text.len() > cellix_lang::MAX_HIGHLIGHT_BYTES);
+    let (_dir, mut core) = core_with(&[("big.rs", &text)]);
+    let mut client = StateClient::attach(&mut core, (60, 12));
+    let keyword = |c: &StateClient, line: u32| {
+        let doc = c
+            .state
+            .window
+            .active()
+            .and_then(|id| c.state.replica.doc(id));
+        doc.is_some_and(|d| {
+            (d.colours(line).iter()).any(|r| (r.start, r.end, r.token) == (0, 2, Token::Keyword))
+        })
+    };
+    settle_until(&mut core, &mut [&mut client], |c| keyword(&*c[0], 0));
+    for _ in 0..30 {
+        client.input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            steps: 255,
+            x: 10.0,
+            y: 5.0,
+            mods: Mods::default(),
+        });
+        settle(&mut core, &mut [&mut client]);
+    }
+    let top = text_of(&client.grid)
+        .lines()
+        .find_map(|row| {
+            let at = row.find("fn f")?;
+            row[at + 4..].split('(').next()?.parse::<u32>().ok()
+        })
+        .expect("a line drawn");
+    assert!(top > 15_000, "scrolled to {top}");
+    settle_until(&mut core, &mut [&mut client], |c| keyword(&*c[0], top));
+    let theme = cellix_components::theme::Theme::named(None);
+    let y = (0..client.grid.height())
+        .find(|y| client.grid.row_text(*y).contains(&format!("fn f{top}(")))
+        .unwrap();
+    let x = client.grid.row_text(y).find("fn f").unwrap() as u16;
+    assert_eq!(client.grid.cell(x, y).style.fg, theme.keyword);
+}
+
+/// After an edit a window is sent the colours only of the lines whose colours changed, the
+/// rest having moved with their lines in its replica as the server moved its record of them:
+/// a letter typed is one line, and a file no highlighter reads is sent none.
+#[test]
+fn an_edit_sends_only_the_colours_that_changed() {
+    let text: String = (0..40).map(|n| format!("fn f{n}() {{}}\n")).collect();
+    let (_dir, mut core) = core_with(&[("main.rs", &text), ("notes.txt", "one\ntwo\n")]);
+    let mut client = StateClient::attach(&mut core, (60, 12));
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.colour_lines >= 10, "{} lines", client.colour_lines);
+    let before = client.colour_lines;
+    client.key(Key::Char('x'), false);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(client.colour_lines - before, 1, "the line typed in");
+    // A new line put in moves those after it: only the two lines it touched are sent.
+    let before = client.colour_lines;
+    client.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.colour_lines - before <= 2,
+        "{}",
+        client.colour_lines - before
+    );
+    let id = client.state.window.active().unwrap();
+    let doc = client.state.replica.doc(id).unwrap();
+    let keyword = |line| (doc.colours(line).iter()).any(|r| r.start == 0 && r.end == 2);
+    assert!((2..10).all(keyword), "the lines after it keep theirs");
+    assert!(client.state.problems.is_empty());
+    client.press_tab("notes.txt");
+    let before = client.colour_lines;
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(client.colour_lines, before, "plain text has no colours");
+}

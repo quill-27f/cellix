@@ -187,13 +187,14 @@ impl App {
         self.state_index(id).map(|i| &self.editors[i].buffer)
     }
 
-    /// The highlighter's spans of document `id` at its revision now, when it has them.
-    pub(crate) fn state_spans(
+    /// The highlighter's spans over line `line` of document `id` as it is now, when known.
+    pub(crate) fn state_line_spans(
         &self,
         id: ObjectId,
-    ) -> Option<std::cell::Ref<'_, [cellix_lang::Span]>> {
-        self.state_index(id)
-            .and_then(|i| self.editors[i].spans_now())
+        line: usize,
+        out: &mut Vec<cellix_lang::Span>,
+    ) -> bool {
+        (self.state_index(id)).is_some_and(|i| self.editors[i].line_spans(line, out))
     }
 
     pub(super) fn state_index(&self, id: ObjectId) -> Option<usize> {

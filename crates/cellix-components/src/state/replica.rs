@@ -102,7 +102,8 @@ pub struct Doc {
     held: Vec<Held>,
     /// Lines the newest watch asked for that haven't come yet.
     coming: Vec<Lines>,
-    /// How held lines are coloured, by line, as the server's highlighter read them.
+    /// How held lines are coloured, by line, as the server's highlighter read them: only
+    /// lines held, so the server, which knows what it sent, knows what's kept.
     colours: BTreeMap<u32, Vec<Run>>,
 }
 
@@ -130,23 +131,46 @@ impl Doc {
             return;
         }
         for (line, runs) in lines {
-            if line < self.head.lines {
+            if self.line(line).is_some() {
                 self.colours.insert(line, runs);
             }
         }
     }
 
+    /// Lets go of the colours of lines no longer held.
+    fn prune_colours(&mut self) {
+        let held = self.held();
+        (self.colours).retain(|line, _| held.iter().any(|h| h.start <= *line && *line < h.end));
+    }
+
     /// Keeps colours with their lines across a splice at byte `at` that makes the document
     /// `lines` lines long: those of the lines it touched go until new ones come, and those
-    /// after it move by the lines it added or took away. Where the splice's line isn't held
-    /// none can be placed, so all go.
-    fn move_colours(&mut self, at: u64, lines: u32, insert: &str) {
+    /// after it move by the lines it added or took away. Where the splice's line isn't held,
+    /// each held line is wholly before it or after it, by bytes, as its chunk is, and those of
+    /// a chunk it partly covers go with the chunk.
+    fn move_colours(&mut self, at: u64, remove: u64, lines: u32, insert: &str) {
+        let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
         let Some((first, _)) = self.position_of(at) else {
-            self.colours.clear();
+            let end = at + remove;
+            let mut kept = BTreeMap::new();
+            for held in &self.held {
+                let shift = if held.chunk.end() <= at {
+                    0
+                } else if held.chunk.start > end {
+                    moved
+                } else {
+                    continue;
+                };
+                for line in held.chunk.first..held.last() {
+                    if let Some(runs) = self.colours.remove(&line) {
+                        kept.insert((i64::from(line) + shift) as u32, runs);
+                    }
+                }
+            }
+            self.colours = kept;
             return;
         };
         let added = break_ends(insert).count() as i64;
-        let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
         let removed = (added - moved).max(0) as u32;
         let mut kept = std::mem::take(&mut self.colours);
         let after = kept.split_off(&(first + removed + 1));
@@ -309,6 +333,7 @@ impl Doc {
             .collect();
         self.held.sort_by_key(|h| h.chunk.first);
         self.join();
+        self.prune_colours();
     }
 
     fn check_chunk(&self, chunk: &Chunk) -> Result<(), String> {
@@ -394,7 +419,7 @@ impl Doc {
             return Err("a splice past the document's end".into());
         }
         let bytes = self.head.bytes - remove + insert.len() as u64;
-        self.move_colours(at, lines, insert);
+        self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
             self.held.clear();
@@ -455,6 +480,7 @@ impl Doc {
         self.head.bytes = bytes;
         self.head.lines = lines.max(1);
         self.join();
+        self.prune_colours();
         // What's held must still fit the document as the server counts it.
         let fits = |h: &Held| {
             h.last() <= self.head.lines

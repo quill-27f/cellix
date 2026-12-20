@@ -5558,3 +5558,11 @@ Each finding was shown by a test that failed first, then fixed.
 - First run, on int-039 2655add0: 764 passed, 1,271 failed. claude-surfaces 863, claude-panels 274, claude-state 118, 16 not sorted.
 - Test: `the_app_suites_state_mode_draws_and_types_through_a_state_window`. The frame route's Quit and Explorer row aren't on the state route's screen, a typed letter reaches the buffer as the window's action, and back on frames the App draws itself with the edit.
 - Unverified: the CI job hasn't run on GitHub yet (no push). The window's clipboard isn't readable by App tests, so a test of copying fails there whatever the window does.
+
+## 2026-12-20 · 1.31's colours for large files, and only what changed (#115, int-040)
+
+- A file past the highlighter's 2 MiB whole-file limit is coloured on the state route as the frame route colours it: a window of its text at a time around the lines watched, asked of the worker (`Editor::colour_window`, factored out of `large_colours`). Each line is sent once the window holding it is read (`Editor::line_spans`).
+- After an edit the server sends only the lines whose colours changed. It keeps a hash of each line's runs per window and moves that record across a one-splice revision by the replica's own rule. The window now keeps colours only of lines it holds (it takes none of a line it doesn't, and prunes them with the text it lets go). Where a splice isn't in what it holds, it moves them by bytes with their chunks instead of dropping them all, so the server knows exactly what the window keeps. A file no highlighter reads is sent none.
+- Found by `the_trace_on_the_state_route`, whose 10 MB file went from no colours to every watched line resent per letter (468 B plain against its 400) once large files were coloured. It's back to the old figures, since the file is plain text.
+- Tests: `a_large_files_colours_come_a_window_at_a_time` (red before: it never got colours), `an_edit_sends_only_the_colours_that_changed`, `colours_are_kept_only_with_held_lines_and_move_past_an_edit_not_held`.
+- Unverified: a large highlighted file pays one extra batch per letter, the colours that follow the worker's answer. Next: merge int-040 batch 2 (claude-surfaces' tabs, tree and question) and start the side pane on it.
