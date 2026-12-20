@@ -14895,6 +14895,13 @@
     "passes": true
   },
   {
+    "id": "desktop-state-pointer",
+    "milestone": 17,
+    "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
+    "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
+    "passes": true
+  },
+  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",

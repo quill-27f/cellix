@@ -865,3 +865,44 @@ fn draws_a_real_programs_picture() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn desktop_state_window_takes_its_pointer_from_the_window_at_once() {
+    #[cfg(feature = "cli-smoke")]
+    takes_its_pointer_from_the_window();
+}
+
+/// The pointer over a state window is the shape the window says for where the mouse is: text
+/// over the file's words, a hand over its tab and the tree's row. It changes as the mouse
+/// moves, with no round trip, over a link 300 ms slow each way.
+#[cfg(feature = "cli-smoke")]
+fn takes_its_pointer_from_the_window() {
+    use cellix_wire::Pointer;
+    let bench = Bench::new();
+    let mut view = offering();
+    bench.frame(&mut view);
+    let (link, mut child) = bench.slow(&view, 1, Arc::new(AtomicBool::new(false)));
+    view.connect(link, None);
+    bench.open(&mut view);
+    let hover = |view: &mut CellixView, words: &str| {
+        let (y, x) = find(view, words).unwrap();
+        let over = at(view, x, y);
+        Bench::input(view, &[Event::PointerMoved(over)]);
+        view.pointer()
+    };
+    assert_eq!(
+        hover(&mut view, "row 005"),
+        Pointer::Text,
+        "over the file's words"
+    );
+    assert_eq!(
+        hover(&mut view, "notes.txt"),
+        Pointer::Pointer,
+        "over its tab or the tree"
+    );
+    assert_eq!(hover(&mut view, "row 007"), Pointer::Text, "and back");
+    drop(view);
+    let _ = child.kill();
+    let _ = child.wait();
+}

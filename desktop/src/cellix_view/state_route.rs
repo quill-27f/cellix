@@ -140,6 +140,9 @@ impl CellixView {
             return false;
         };
         let out = client.input(&input, measure);
+        // The window takes the mouse's moves itself, so it, not the server, says the
+        // pointer's shape for where the mouse now is.
+        self.pointer = client.pointer();
         self.route.dirty = true;
         self.state_out(out);
         true

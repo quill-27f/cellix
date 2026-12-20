@@ -5606,7 +5606,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
   last grid shown, stale, until the new link draws. A program's pictures come as the frame
   route's bitmaps: both windows put the pixels they hold into the drawn grid by id
-  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of.
+  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of. The pointer's shape
+  is the window's (`Client::pointer`), read after each input it takes, since the server never
+  hears a state window's moves.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
