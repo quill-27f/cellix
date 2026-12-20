@@ -5731,3 +5731,8 @@ Done:
   - The old queue tests failed (2 of 2 tried, "never started").
   - An old reap test failed after 120 s.
   - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
+
+## 2026-12-20 · A dialog test that raced the Timeline (claude-surfaces, for batch 11b)
+
+- `a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own` compared the whole screen before and after a question asked again, and under load the Timeline's git read, off the main thread, finished between the two looks ("Reading…", then "Not committed yet"): it failed a loaded verify of the 0.40 merge and passed alone six times out of six. It now waits for the Timeline to read before the question is asked, so both looks see the same Timeline; what it checks is unchanged. Not reproduced red on demand: the race needs a read slower than the test's steps.
+
