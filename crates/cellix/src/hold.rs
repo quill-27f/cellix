@@ -13,9 +13,11 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
-pub use host::{Held, Keys, keep_to_resume, launched, left_running, serve, start, stopped};
+pub use host::{
+    Held, Keys, bring_back, keep_to_resume, launched, left_running, serve, start, stopped,
+};
 #[cfg(unix)]
-pub use host::{left_by_earlier, start_named, start_named_within};
+pub use host::{UNREAD, left_by_earlier, maybe_earlier, start_named, start_named_within};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -424,11 +426,25 @@ pub fn mark_project(project: &Path) {
     let Some(named) = project.to_str() else {
         return;
     };
-    if std::fs::read_to_string(&file).is_ok_and(|known| known == named) {
-        return;
+    #[cfg(unix)]
+    {
+        // Only into a folder that's this user's own all the way down, never written through
+        // a link (972979ce review, 5), and never to what isn't a plain file.
+        if host::read_plain(&file, 64 * 1024).is_ok_and(|known| known == named.as_bytes()) {
+            return;
+        }
+        if host::ensure_private(&folder).is_ok() {
+            let _ = host::write_plain(&file, named.as_bytes());
+        }
     }
-    if std::fs::create_dir_all(&folder).is_ok() {
-        let _ = std::fs::write(file, named);
+    #[cfg(not(unix))]
+    {
+        if std::fs::read_to_string(&file).is_ok_and(|known| known == named) {
+            return;
+        }
+        if std::fs::create_dir_all(&folder).is_ok() {
+            let _ = std::fs::write(file, named);
+        }
     }
 }
 
@@ -602,6 +618,8 @@ mod host {
     }
 
     pub fn keep_to_resume(_socket: &Path) {}
+
+    pub fn bring_back(_socket: &Path) {}
 
     pub fn serve(_socket: &Path) -> io::Result<()> {
         Err(unsupported())

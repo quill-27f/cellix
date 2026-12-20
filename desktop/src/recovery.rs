@@ -307,15 +307,23 @@ pub(crate) mod test_cache {
     /// it goes (the server's state, mise in the shell), and one removal stops at the first
     /// folder written to meanwhile, leaving the rest: `TempDir` drops that error, so the folder
     /// outlived its test.
-    pub(crate) struct Own(tempfile::TempDir);
+    pub(crate) struct Own(
+        tempfile::TempDir,
+        /// What it held as the test began (`crate::tests::Began`).
+        #[cfg(unix)]
+        Option<crate::tests::Began>,
+    );
 
     impl Own {
         pub(crate) fn new() -> Option<Own> {
-            tempfile::Builder::new()
-                .prefix(".cache")
-                .tempdir()
-                .ok()
-                .map(Own)
+            let dir = tempfile::Builder::new().prefix(".cache").tempdir().ok()?;
+            #[cfg(unix)]
+            let began = crate::tests::Began::now(dir.path());
+            Some(Own(
+                dir,
+                #[cfg(unix)]
+                began,
+            ))
         }
 
         pub(crate) fn path(&self) -> &std::path::Path {
@@ -326,7 +334,7 @@ pub(crate) mod test_cache {
     impl Drop for Own {
         fn drop(&mut self) {
             #[cfg(unix)]
-            crate::tests::stop_held(self.0.path());
+            crate::tests::stop_held(self.0.path(), self.1.as_ref());
             let deadline = Instant::now() + Duration::from_secs(5);
             while let Err(e) = std::fs::remove_dir_all(self.0.path()) {
                 if e.kind() == std::io::ErrorKind::NotFound || Instant::now() > deadline {

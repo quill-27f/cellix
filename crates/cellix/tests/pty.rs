@@ -771,18 +771,109 @@ fn copy_file_reaches_the_terminals_clipboard() {
 struct StopServer {
     folder: std::path::PathBuf,
     env: Vec<(String, std::path::PathBuf)>,
+    /// What the test began with, seen as the guard was made: nothing is stopped unless it's
+    /// all as it was (`Began`).
+    began: Option<Began>,
+}
+
+/// What a test began with: its cache, a folder itself of this user's, by the file it is; its
+/// project folder, as it was found; and the hosts already in the cache, by their tokens, which
+/// are another's. Its teardown ends only what came after, in that very cache: one replaced
+/// since by another folder of this user's, or reached through a parent redirected since, had
+/// its genuine hosts told to stop (972979ce review, 6).
+#[cfg(unix)]
+struct Began {
+    cache: (u64, u64),
+    folder: std::path::PathBuf,
+    before: Vec<String>,
+}
+
+#[cfg(unix)]
+impl Began {
+    /// What `cache` and `folder` are now, if the cache is a folder itself of this user's.
+    fn now(cache: &Path, folder: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid only reads this process's user.
+        let me = unsafe { libc::geteuid() };
+        let seen = std::fs::symlink_metadata(cache).ok()?;
+        if !seen.file_type().is_dir() || seen.uid() != me {
+            return None;
+        }
+        Some(Self {
+            cache: (seen.dev(), seen.ino()),
+            folder: dunce::canonicalize(folder).ok()?,
+            before: tokens_in(cache),
+        })
+    }
+
+    /// Whether `cache` and `folder` are still what the test began with.
+    fn still(&self, cache: &Path, folder: &Path) -> bool {
+        Self::now(cache, folder)
+            .is_some_and(|now| now.cache == self.cache && now.folder == self.folder)
+    }
+}
+
+/// The tokens of the hosts in `cache`, by the notes beside them, read without waiting and never
+/// through a link.
+#[cfg(unix)]
+fn tokens_in(cache: &Path) -> Vec<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut tokens = Vec::new();
+    let sessions = cache.join("cellix/sessions");
+    for folder in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
+        for file in std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = file.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let mut text = String::new();
+            let read = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+                .open(&path)
+                .and_then(|f| f.take(1 << 20).read_to_string(&mut text));
+            let id = read.ok().and_then(|_| {
+                let notes: serde_json::Value = serde_json::from_str(&text).ok()?;
+                notes.get("id")?.as_str().map(str::to_string)
+            });
+            tokens.extend(id);
+        }
+    }
+    tokens
 }
 
 #[cfg(unix)]
 impl StopServer {
     fn new(folder: &Path, env: &[(&str, &Path)]) -> Self {
-        Self {
+        let mut stop = Self {
             folder: folder.to_path_buf(),
             env: env
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.to_path_buf()))
                 .collect(),
-        }
+            began: None,
+        };
+        // Made now if the test hasn't yet, so that what it is is known from the start.
+        let cache = stop.cache();
+        let _ = std::fs::create_dir_all(&cache);
+        stop.began = Began::now(&cache, folder);
+        stop
+    }
+
+    /// The test's cache: the one it named, or its own beside its folder.
+    fn cache(&self) -> std::path::PathBuf {
+        self.env
+            .iter()
+            .find(|(name, _)| name == "XDG_CACHE_HOME")
+            .map_or_else(
+                || std::path::PathBuf::from(test_cache(&self.folder)),
+                |(_, cache)| cache.clone(),
+            )
     }
 }
 
@@ -810,26 +901,18 @@ impl Drop for StopServer {
             .current_dir(&folder)
             .stdin(std::process::Stdio::null());
         let has = |wanted: &str| self.env.iter().any(|(name, _)| name == wanted);
-        let cache = self
-            .env
-            .iter()
-            .find(|(name, _)| name == "XDG_CACHE_HOME")
-            .map_or_else(
-                || std::path::PathBuf::from(test_cache(&self.folder)),
-                |(_, cache)| cache.clone(),
-            );
-        // Only the test's own cache, a folder itself of this user's: one that's a link leads
-        // to another's, whose server and hosts are genuine, and they got the word to stop
-        // (noend d7a28be9 review, 6). Nothing is stopped through one.
-        let anchored = {
-            use std::os::unix::fs::MetadataExt;
-            // SAFETY: geteuid only reads this process's user.
-            let me = unsafe { libc::geteuid() };
-            std::fs::symlink_metadata(&cache).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me)
-        };
-        if !anchored {
+        let cache = self.cache();
+        // Only the cache and folder the test began with, the cache a folder itself of this
+        // user's: one that's a link, or another put in its place since, leads to another's,
+        // whose server and hosts are genuine, and they got the word to stop (noend d7a28be9
+        // review, 6; 972979ce review, 6). Nothing is stopped then.
+        let Some(began) = self
+            .began
+            .as_ref()
+            .filter(|b| b.still(&cache, &self.folder))
+        else {
             return;
-        }
+        };
         if !has("XDG_CACHE_HOME") {
             stop.env("XDG_CACHE_HOME", &cache);
         }
@@ -871,6 +954,7 @@ impl Drop for StopServer {
             |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
         let sessions = cache.join("cellix/sessions");
         let mut held = Vec::new();
+        let answered_by = Instant::now() + Duration::from_secs(5);
         let folders = if a_folder(&cache.join("cellix")) && a_folder(&sessions) {
             std::fs::read_dir(&sessions)
                 .into_iter()
@@ -885,11 +969,19 @@ impl Drop for StopServer {
                 continue;
             }
             for (_, socket) in cellix::hold::left_running(&folder.path()) {
+                // Five seconds for every host to say who it is, all of them together.
+                if Instant::now() >= answered_by {
+                    break;
+                }
                 let Ok(host) = cellix::hold::Held::connect(&socket) else {
                     continue;
                 };
-                // Only a host that said who it is.
-                if host.id().is_none() || host.watch().is_err() {
+                // Only a host that said who it is, and came after the test began.
+                if host
+                    .id()
+                    .is_none_or(|id| began.before.iter().any(|b| b == id))
+                    || host.watch().is_err()
+                {
                     continue;
                 }
                 let (gone, over) = std::sync::mpsc::channel();
@@ -1017,6 +1109,72 @@ fn genuine_stand_in(socket: &Path, token: &str) -> Arc<Mutex<Vec<u8>>> {
         }
     });
     heard
+}
+
+/// A test's teardown ends only what came after the test began, in the very cache it began
+/// with: a host already in the cache as the test began, and one in a cache another folder of
+/// this user's replaced since, both genuine and saying their tokens, were told to stop
+/// (972979ce review, 6).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_ends_only_what_came_after_it_began_in_its_own_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let notes = |token: &str| {
+        format!(
+            r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#,
+            folder.display()
+        )
+    };
+    let private = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    // There as the test begins: another's.
+    let cache = dir.path().join("cache");
+    let sessions = cache.join("cellix/sessions/0123456789abcdef");
+    private(&sessions);
+    let token = "0123456789abcdef0123456789abcdef";
+    std::fs::write(sessions.join("1-1.json"), notes(token)).unwrap();
+    let before = genuine_stand_in(&sessions.join("1-1.sock"), token);
+    drop(StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", cache.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        before.lock().unwrap().is_empty(),
+        "a host there before the test began was told to stop"
+    );
+    // Another folder of this user's in the cache's place, once the test has begun.
+    let second = dir.path().join("second");
+    std::fs::create_dir(&second).unwrap();
+    let stop = StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", second.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    );
+    std::fs::rename(&second, dir.path().join("second-before")).unwrap();
+    let sessions = second.join("cellix/sessions/0123456789abcdef");
+    private(&sessions);
+    let token = "fedcba9876543210fedcba9876543210";
+    std::fs::write(sessions.join("2-2.json"), notes(token)).unwrap();
+    let replaced = genuine_stand_in(&sessions.join("2-2.sock"), token);
+    drop(stop);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        replaced.lock().unwrap().is_empty(),
+        "a host in a cache put in the test's own's place was told to stop"
+    );
 }
 
 /// A test's teardown never goes through a cache that's a link, however genuine what's in it:

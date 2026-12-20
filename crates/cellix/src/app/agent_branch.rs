@@ -264,10 +264,17 @@ impl App {
             return;
         };
         let record = store.agents[at].clone();
-        while let Some(index) = (self.dock.sessions.iter())
-            .position(|s| !s.exited && s.started_in() == Some(record.path.as_path()))
-        {
-            self.dock.close(index);
+        let mut runs_on = false;
+        for index in (0..self.dock.sessions.len()).rev() {
+            let session = &self.dock.sessions[index];
+            if !session.exited && session.started_in() == Some(record.path.as_path()) {
+                runs_on |= !self.dock.close(index);
+            }
+        }
+        // What an earlier Cellix left running there runs on, and its branch stays with it
+        // (`Session::runs_on`), which is said.
+        if runs_on {
+            return;
         }
         match agent_branch::discard(&root, &record) {
             Ok(()) => {

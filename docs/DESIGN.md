@@ -3117,7 +3117,11 @@ greyed for an agent whose conversation Cellix doesn't know.
 
 Moving to another machine (a tab's Move to Machine) asks that machine first, as a plan sent there
 is (folder, branch, agent), and stops nothing until it says yes. The agent then stops here, kept
-to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here; its
+to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here. Its host is
+reached first, as the one its notes name, before anything is kept aside, and the move goes on
+only once that connection is seen to close: one that can't be reached, or doesn't end, runs on
+here with everything put back, and the move says why and doesn't start. What an earlier Cellix
+left running doesn't move at all. Its
 transcript, and for Claude Code the folder beside it with its helpers' transcripts and long tool
 output, goes after the work's header in the same SSH crossing, to where that agent keeps
 conversations there: under its own folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.gemini`) at
@@ -4641,8 +4645,9 @@ and a start takes a host that answers at the name for its own only when it says 
 token, and while the lock there is still that one: anything else at the path, another listening
 there or a link to another's host, is never sent a thing. When it gives up, it runs nothing
 itself only on proof that nothing ran or can: it holds the name's lock again, which no host
-then holds or can take before the name and its notes are let go, and the lock says nothing
-started. Any other end, a start that gave up waiting, a name that's another's by then, a host
+then holds or can take before the name and its notes are let go, the lock says nothing
+started, and its notes, what a host that comes after would run, are seen gone. Any other end,
+notes that couldn't be taken away among them, a start that gave up waiting, a name that's another's by then, a host
 paused before it said a word or a look at whether it runs that couldn't tell, may have run its
 program, or still may, so it says so (`hold::launched`) and Cellix never starts it again itself
 in its place: the person chooses. The host then locks the name, binds its socket at a name
@@ -4659,17 +4664,26 @@ program's pid beside the socket, without waiting or following a link, and only t
 start that reaches it reads that pid at once. If either of those fails, it ends the program
 through its own handle and waits for it before it goes. Only a look at the program that says it
 has ended, or that it's no child of the host's, is its end; a look that fails otherwise is made
-again. A connection to a host (`Held::connect`) is only to a socket itself, never through a link,
-in a hold folder that's a folder itself of this user's, in one too, and is made and told the
+again. Every look at a hold folder, join, start, mark and stopped record keeps to one rule
+(`own_store`): the folder is this user's own all the way down from where the cache starts,
+each folder on the way a folder itself, never a link, and this user's. Where the cache starts
+may be a link the person made; a folder outside the cache, as a test's, starts at the folder
+it's in. A connection to a host (`Held::connect`) is only to a socket itself, never through a
+link, in a hold folder that keeps that rule, the workspace's own for a broker's, and is made and told the
 whole token within five seconds in all, however slowly it comes; the token must be the one the
 notes beside it name. Notes from before tokens (a host an earlier Cellix left running across an
 update) have no token at all, and refusing them would leave a program the person started with
 nobody to reach it, so that host is joined without one, but only where it can be nobody else's:
 a socket itself, of this user's, right in the workspace's own hold folder, private and this
-user's. Notes whose token is there but isn't one, `null` among them, are refused. Such a host is
-never stopped without asking the person, who is told an earlier Cellix left it: closing its tab
-asks though its shell waits at its prompt, `cellix server stop --yes` asks rather than stop it,
-and an agent's Stop or its parent's end never stops it. It signals its program only while it holds it unreaped, as a reaped one's
+user's. Notes whose token is there but isn't one, `null` among them, are refused. Nothing ends
+such a host but the person closing its tab, which asks, saying an earlier Cellix left it,
+though its shell waits at its prompt (`Session::runs_on`). Every other way of stopping keeps
+that one rule, in `Session::stop` and `Dock::close`: `cellix server stop`, with or without
+`--yes`, and Quit's Stop leave it running, an agent's Stop is refused, its parent's end leaves
+it, a task of its name opens a tab of its own, as a task's own tab is found by the id it
+started with, never by its name, and a move doesn't start. Each says it runs on and how to stop
+it, on the status bar or in what `server stop` prints, where a host whose notes can't be read
+is listed as unknown, left by an earlier Cellix, never passed over. It signals its program only while it holds it unreaped, as a reaped one's
 number may be another's, and nothing waits for the program under the lock a signal takes. A
 program Cellix runs itself, with no host, is held the same way: its waiter looks and a stop
 signals in turn, and nothing is signalled once it's reaped. It removes its files only while

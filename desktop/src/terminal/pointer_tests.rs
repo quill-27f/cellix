@@ -19,16 +19,16 @@ pub(super) struct Workspace {
 /// Stops the workspace's server through the CLI with the test's own environment, and then
 /// what's held in its cache (`crate::tests::StopWhatRuns`).
 pub(super) fn stop(home: &Path, folder: &Path) -> crate::tests::StopWhatRuns {
-    crate::tests::StopWhatRuns {
-        program: Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
-        env: vec![
+    crate::tests::StopWhatRuns::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
+        vec![
             ("HOME", home.to_owned()),
             ("XDG_CACHE_HOME", home.to_owned()),
             ("CELLIX_APART", "session".into()),
         ],
-        folders: vec![folder.to_owned()],
-        cache: home.to_owned(),
-    }
+        vec![folder.to_owned()],
+        home.to_owned(),
+    )
 }
 
 /// A workspace on `folder` drawn directly, as Desktop opens one, with `shell` as its Terminal:

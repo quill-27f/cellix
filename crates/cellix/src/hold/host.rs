@@ -188,6 +188,16 @@ pub fn left_by_earlier(socket: &Path) -> bool {
     matches!(token_of(socket), Ok(None))
 }
 
+/// What `left_running` calls a host whose notes can't be read: what it runs, and whose it is,
+/// can't be told, and an earlier Cellix's is taken to be.
+pub const UNREAD: &str = "unknown, left by an earlier Cellix";
+
+/// Whether what's at `socket` may have been left by an earlier Cellix: its notes have no
+/// token, or can't be read to say. Nothing but the person closing its tab stops one.
+pub fn maybe_earlier(socket: &Path) -> bool {
+    !matches!(token_of(socket), Ok(Some(_)))
+}
+
 /// What's seen of a socket left by a Cellix from before tokens and of its folder, to tell
 /// whether it may be joined without one.
 struct Unproven {
@@ -253,7 +263,7 @@ pub(crate) fn read_plain(path: &Path, most: u64) -> io::Result<Vec<u8>> {
 /// Writes `bytes` to the plain file at `path`, made if it isn't there, without waiting and
 /// without following a link: a FIFO at a host's pid, with nobody reading, held the host up
 /// after its program had started (noend final review, 1).
-fn write_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -271,19 +281,22 @@ fn write_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
-/// Makes `folder` if it isn't there, and makes it private: only a folder itself, of this
-/// user's, never one a link leads to, whose permissions were changed through it (noend
-/// d7a28be9 review, 2).
-fn ensure_private(folder: &Path) -> io::Result<()> {
+/// Makes `folder` if it isn't there, and makes it private: only where it's this user's own all
+/// the way down (`own_store`), never through a link, whose permissions were changed through it
+/// (noend d7a28be9 review, 2).
+pub(crate) fn ensure_private(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(folder)?;
-    if !a_folder_of_mine(folder) {
+    if !own_store(folder) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{} isn't a folder of this user's itself", folder.display()),
+            format!(
+                "{} isn't this user's own folder all the way from the cache",
+                folder.display()
+            ),
         ));
     }
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
@@ -297,11 +310,55 @@ fn a_folder_of_mine(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me)
 }
 
-/// Whether `folder`, a workspace's hold folder, is its own: a folder itself of this user's, in
-/// one too. A link there, or at the folder it's in, leads to another workspace's, whose hosts
-/// are genuine and say their tokens, and its Stop then ended them (noend d7a28be9 review, 2).
-fn own_folder(folder: &Path) -> bool {
-    a_folder_of_mine(folder) && folder.parent().is_some_and(a_folder_of_mine)
+/// Whether `folder`, a workspace's hold folder or one in it, is this user's own all the way
+/// down: every folder from where the cache starts to it is a folder itself, never a link, and
+/// this user's. The one rule every look, join, start, mark and stopped record keeps. A link
+/// anywhere on the way, at `cellix` as at the workspace's own folder, leads to another
+/// workspace's, whose hosts are genuine and say their tokens, and its Stop then ended them
+/// (noend d7a28be9 review, 2; 972979ce review, 5). Where the cache starts may be a link the
+/// person made, as `~/.cache` on another disk; what it leads to must be theirs, or the
+/// system's own shared temp folder. A folder outside the cache, as a test's, starts at the
+/// folder it's in.
+pub(crate) fn own_store(folder: &Path) -> bool {
+    let cache = super::sessions_base();
+    let cache = cache
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(Path::new(""));
+    match folder.strip_prefix(cache) {
+        Ok(below) if !cache.as_os_str().is_empty() => own_below(cache, below, true),
+        _ => match (folder.parent(), folder.file_name()) {
+            (Some(start), Some(name)) => own_below(start, Path::new(name), false),
+            _ => false,
+        },
+    }
+}
+
+/// `own_store` from `start`, followed if `followed`, down through `below`.
+fn own_below(start: &Path, below: &Path, followed: bool) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid only reads this process's user.
+    let me = unsafe { libc::geteuid() };
+    let seen = if followed {
+        std::fs::metadata(start)
+    } else {
+        std::fs::symlink_metadata(start)
+    };
+    let shared = |m: &std::fs::Metadata| m.uid() == 0 && m.mode() & 0o1000 != 0;
+    if !seen.is_ok_and(|m| m.is_dir() && (m.uid() == me || shared(&m))) {
+        return false;
+    }
+    let mut at = start.to_path_buf();
+    for part in below.components() {
+        let std::path::Component::Normal(name) = part else {
+            return false;
+        };
+        at.push(name);
+        if !a_folder_of_mine(&at) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Starts a host for `job`, and connects to it. `program` is Cellix itself.
@@ -420,11 +477,11 @@ fn reach(
 fn without_host(reservation: Reservation, error: io::Error) -> io::Error {
     let claimed = reservation.claim();
     let launched = reservation.launched();
-    if claimed {
-        reservation.give_up();
-        if launched == Some(false) {
-            return error;
-        }
+    // Its notes are what a host that comes after runs: only once they're seen gone, while
+    // the lock is held, can nothing run. Left there, as where they couldn't be taken away,
+    // a host that came later ran them (972979ce review, 3).
+    if claimed && reservation.give_up() && launched == Some(false) {
+        return error;
     }
     io::Error::other(Launched(format!(
         "{error}. Its program may be running, so it wasn't started again"
@@ -516,19 +573,23 @@ impl Reservation {
 
     /// Lets go of the name, which came to nothing: its notes and what's beside them, then its
     /// lock, once no host holds that and while it's still this one. A socket there is left as
-    /// it is, to the rules a look at what runs keeps.
-    fn give_up(self) {
+    /// it is, to the rules a look at what runs keeps. Says whether its notes are seen gone,
+    /// so that nothing that comes after can run them: anything less, as notes that couldn't
+    /// be taken away, says nothing of the kind.
+    fn give_up(self) -> bool {
         // SAFETY: a lock on the descriptor this owns; it goes with it.
         let free = unsafe { libc::flock(self.lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if free != 0 || !self.ours() || something_at(&self.socket) {
-            return;
+            return false;
         }
         for extension in BESIDE {
             let _ = std::fs::remove_file(self.socket.with_extension(extension));
         }
+        let gone = !something_at(&self.socket.with_extension("json"));
         if self.ours() {
             let _ = std::fs::remove_file(self.socket.with_extension(LOCK));
         }
+        gone
     }
 }
 
@@ -595,7 +656,7 @@ fn make_lock(path: &Path) -> io::Result<std::fs::File> {
 /// The sessions left running for a project, with what each is called.
 pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
-    if !own_folder(folder) {
+    if !own_store(folder) {
         return found;
     }
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -640,8 +701,11 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
             }
             continue;
         }
-        if let Ok(notes) = notes_of(&path) {
-            found.push((notes.job.name, path));
+        // One whose notes can't be read runs all the same, and is listed as unknown, never
+        // passed over: a look that skipped it asked nobody about it (972979ce review, 1).
+        match notes_of(&path) {
+            Ok(notes) => found.push((notes.job.name, path)),
+            Err(_) => found.push((UNREAD.to_string(), path)),
         }
     }
     found.sort();
@@ -761,10 +825,13 @@ fn put_aside(socket: &Path) {
 /// as it does after a restart. Marked as stopped by quitting. The host, ending, takes away
 /// only what's left beside its socket.
 pub fn keep_to_resume(socket: &Path) {
-    put_aside(socket);
     let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
         return;
     };
+    if !own_store(folder) {
+        return;
+    }
+    put_aside(socket);
     let kept = folder
         .join(super::STOPPED)
         .join(name)
@@ -774,6 +841,26 @@ pub fn keep_to_resume(socket: &Path) {
     }
 }
 
+/// Puts back beside `socket` what `keep_to_resume` kept aside, for a host that didn't end as
+/// it was told: it runs on, and nothing is offered to resume it in its place.
+pub fn bring_back(socket: &Path) {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return;
+    };
+    let aside = folder.join(super::STOPPED);
+    if !own_store(folder) || !own_store(&aside) {
+        return;
+    }
+    let kept = aside.join(name);
+    for extension in BESIDE {
+        let to = socket.with_extension(extension);
+        if !something_at(&to) {
+            let _ = std::fs::rename(kept.with_extension(extension), to);
+        }
+    }
+    let _ = std::fs::remove_file(kept.with_extension(super::QUIT));
+}
+
 /// What stopped without finishing, as when the machine restarted, oldest first. Each has the
 /// job it ran, what it last showed, and how to resume it if an agent left word.
 pub fn stopped(folder: &Path) -> Vec<Stopped> {
@@ -781,6 +868,11 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
     // Anything still in the folder whose host is gone is put aside first.
     left_running(folder);
     let mut found = Vec::new();
+    // Nothing is read, nor taken away, but in a folder that's this user's own all the way
+    // down: one through a link is another workspace's (972979ce review, 5).
+    if !own_store(folder) || !own_store(&aside) {
+        return Vec::new();
+    }
     for entry in std::fs::read_dir(&aside).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|e| e != "json") {
@@ -867,7 +959,7 @@ impl Held {
     /// It's then said to be from an earlier Cellix (`left_by_earlier`), and nothing stops it
     /// without asking the person.
     pub fn connect_in(socket: &Path, folder: &Path) -> io::Result<Self> {
-        if socket.parent() != Some(folder) || !own_folder(folder) {
+        if socket.parent() != Some(folder) || !own_store(folder) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
@@ -927,7 +1019,9 @@ impl Held {
                 ));
             }
         }
-        let out = Outbox::new(Box::new(stream.try_clone()?));
+        // Had as anything else here is, without panicking: a joining side that couldn't have
+        // its writer brought the workspace down with what it holds (972979ce review, 5).
+        let out = Outbox::try_new(Box::new(stream.try_clone()?))?;
         Ok(Self {
             stream,
             socket: socket.to_path_buf(),
@@ -999,7 +1093,7 @@ impl Held {
         let replayed = self.replayed.clone();
         let mut replies = self.out.clone();
         let mut trace = PtyTrace::start(&self.socket, "received");
-        std::thread::spawn(move || {
+        std::thread::Builder::new().spawn(move || {
             let mut past = true;
             while let Ok((kind, payload)) = read_frame(&mut stream) {
                 match kind {
@@ -1043,7 +1137,7 @@ impl Held {
             }
             // It ended, or the host went away and took the program with it.
             ended();
-        });
+        })?;
         Ok(())
     }
 
@@ -2543,6 +2637,32 @@ mod tests {
             "a start whose host held its name was said to have run nothing: {said}"
         );
         assert!(lock.exists(), "the name was let go while its host held it");
+    }
+
+    /// A start that couldn't take its notes away is never said to have run nothing, though it
+    /// holds its name's lock and the lock says nothing started: a host that comes later, its
+    /// launcher only slow, takes the name and runs what the notes say, and App ran it again
+    /// itself (972979ce review, 3).
+    #[test]
+    fn a_start_whose_notes_cant_be_taken_away_is_never_said_to_have_run_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        ensure_private(&folder).unwrap();
+        let reservation = reserve(&folder, ["n".to_string()], "token").unwrap();
+        let notes = folder.join("n.json");
+        std::fs::write(&notes, "{}").unwrap();
+        let private = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        private(0o500);
+        let said = without_host(reservation, io::Error::other("it never answered"));
+        private(0o700);
+        assert!(notes.exists(), "the notes were taken away all the same");
+        assert!(
+            launched(&said),
+            "a start whose notes stayed was said to have run nothing: {said}"
+        );
     }
 
     /// Only a socket and a folder of one's own, the folder private, are joined without a

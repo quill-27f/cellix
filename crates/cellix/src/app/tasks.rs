@@ -19,6 +19,9 @@ const EXITED: &str = "exited with code ";
 pub struct State {
     /// Each task started, by its label, and whether its end was taken in.
     runs: Vec<(Task, bool)>,
+    /// The tab each task by its label last started in, by the id it started with: a tab is
+    /// never found by its name, which another's can have too (972979ce review, 2).
+    tabs: Vec<(String, usize)>,
     /// Labels run, newest first, for the top of the picker.
     pub recently: Vec<String>,
     /// The problems each task printed, by its label.
@@ -126,23 +129,38 @@ impl App {
         }
     }
 
-    /// Runs a task in a terminal tab named for it. Running it again replaces its tab.
+    /// Runs a task in a terminal tab named for it. Running it again replaces its own tab, found
+    /// by the id it started with, and closed as the person closes it: asked first where it
+    /// still runs, and then it runs again only once they've said. A tab of another's called the
+    /// same, as a Terminal an earlier Cellix left running, was closed in its place, unasked
+    /// (972979ce review, 2); it stays, and the task opens a tab of its own.
     pub(super) fn run_task(&mut self, task: Task) {
-        if let Some(index) = self.dock.sessions.iter().position(|s| s.name == task.label) {
-            self.dock.close(index);
+        let before = (self.workflow.tasks.tabs.iter())
+            .find(|(label, _)| *label == task.label)
+            .map(|(_, id)| *id);
+        let tab_of = |sessions: &[crate::dock::Session]| {
+            before.and_then(|id| sessions.iter().position(|s| s.local_id == id))
+        };
+        if let Some(index) = tab_of(&self.dock.sessions) {
+            self.close_session_tab(index);
+            if tab_of(&self.dock.sessions).is_some() {
+                return;
+            }
         }
         let argv = task_argv(&task);
+        let count = self.dock.sessions.len();
         self.start_session(&task.label, &argv, &[], &task.folder);
-        let Some(session) = self
-            .dock
-            .sessions
-            .last_mut()
-            .filter(|s| s.name == task.label)
-        else {
+        if self.dock.sessions.len() <= count {
+            return;
+        }
+        let Some(session) = self.dock.sessions.last_mut() else {
             return;
         };
         session.printed = Some(Vec::new());
+        let id = session.local_id;
         let state = &mut self.workflow.tasks;
+        state.tabs.retain(|(label, _)| *label != task.label);
+        state.tabs.push((task.label.clone(), id));
         state.runs.retain(|(t, _)| t.label != task.label);
         state.recently.retain(|l| *l != task.label);
         state.recently.insert(0, task.label.clone());
@@ -159,7 +177,10 @@ impl App {
             if *taken {
                 continue;
             }
-            let session = self.dock.sessions.iter().find(|s| s.name == task.label);
+            let id = (self.workflow.tasks.tabs.iter())
+                .find(|(label, _)| *label == task.label)
+                .map(|(_, id)| *id);
+            let session = (self.dock.sessions.iter()).find(|s| Some(s.local_id) == id);
             match session {
                 Some(session) if session.exited => {
                     *taken = true;

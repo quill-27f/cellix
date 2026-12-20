@@ -4406,6 +4406,9 @@ impl App {
         for name in std::mem::take(&mut self.dock.ended) {
             self.say(format!("{name} ended, so its tab closed"));
         }
+        for name in self.dock.take_ran_on() {
+            self.say(crate::dock::runs_on_said(&name));
+        }
         if let Some(text) = self.dock.take_copied() {
             self.copy_text(text, "Copied");
         }
@@ -9823,6 +9826,8 @@ impl App {
             }
             Choice::CloseSession(id) => {
                 if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
+                    // The person agreed: the one way what an earlier Cellix left is stopped.
+                    self.dock.sessions[at].agreed = true;
                     self.dock.close(at);
                 }
             }
@@ -38125,6 +38130,247 @@ chmod +x terminal-browser"#,
         app.answer(stop).unwrap();
         assert!(killed(&heard), "Stop didn't stop it");
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A host from before tokens in `dir`'s hold folder, as `9-9`, holding `job`: it says
+    /// nothing of who it is, shows a prompt and says the shell waits at it. What it's sent is
+    /// kept, and the word to stop is looked for in it (`killed`).
+    #[cfg(unix)]
+    fn earlier_host(dir: &Path, job: &crate::hold::Job) -> Arc<std::sync::Mutex<Vec<u8>>> {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let folder = crate::hold::folder_of(dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(job).unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                frames.extend([b'p', 0, 0, 0, 1, 1]);
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = stream.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+            }
+        });
+        heard
+    }
+
+    /// Whether the host whose words are `heard` was told to stop, given a moment to hear it.
+    #[cfg(unix)]
+    fn killed(heard: &Arc<std::sync::Mutex<Vec<u8>>>) -> bool {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+    }
+
+    /// Nothing ends what an earlier Cellix left running but the person closing its tab, which
+    /// asks: not `cellix server stop`, with or without `--yes`, nor Quit's Stop (both
+    /// `stop_sessions`), a task of its name run again, nor a move. Each says it runs on, in
+    /// words the person sees. Before, the server's Stop ended it though the CLI's look had
+    /// missed it, and a task named Terminal closed the Terminal tab (972979ce review, 1, 2
+    /// and 4).
+    #[test]
+    #[cfg(unix)]
+    fn what_an_earlier_cellix_left_runs_on_through_every_stop_but_the_persons() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let left = |app: &App| {
+            (app.dock.sessions.iter())
+                .position(|s| s.socket().is_some_and(|s| s.ends_with("9-9.sock")))
+        };
+        assert!(left(&app).is_some(), "the terminal left running is joined");
+
+        // As `cellix server stop` ends the server's sessions, and Quit's Stop.
+        app.stop_sessions();
+        assert!(!killed(&heard), "the server's Stop ended it");
+        shows(&mut app, "Terminal runs on");
+
+        // A task called the same opens a tab of its own.
+        let tabs = app.dock.sessions.len();
+        app.run_task(crate::tasks::Task {
+            label: crate::agents::SHELL.0.to_string(),
+            command: "true".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        });
+        assert!(!killed(&heard), "a task of its name ended it");
+        assert!(left(&app).is_some(), "a task of its name closed its tab");
+        assert_eq!(
+            app.dock.sessions.len(),
+            tabs + 1,
+            "the task has a tab of its own"
+        );
+
+        // A move would stop it here, so it doesn't.
+        app.move_to_machine(left(&app).unwrap(), "elsewhere");
+        assert!(!killed(&heard), "a move ended it");
+        let text = screen(&app).text();
+        assert!(text.contains("left running by an earlier Cellix"), "{text}");
+
+        // The person closing its tab is asked, and only then is it stopped.
+        app.close_session_tab(left(&app).unwrap());
+        let stop = (app
+            .asking
+            .as_ref()
+            .expect("closing it asks first")
+            .buttons
+            .iter())
+        .position(|(label, _)| *label == "Stop")
+        .expect("a Stop button");
+        assert!(!killed(&heard), "it was stopped before the person said");
+        app.answer(stop).unwrap();
+        assert!(killed(&heard), "the person's Stop didn't stop it");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// An agent an earlier Cellix left running runs on when the agent that started it ends,
+    /// and when an agent asks to stop it, and both say so (972979ce review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_an_earlier_cellix_left_runs_on_its_parents_end_and_an_agents_stop() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "old".to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: "old".to_string(),
+                kind: "command".to_string(),
+                parent: Some("gone".to_string()),
+                outlive: false,
+                away: None,
+            }),
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        // Its parent is gone, and it isn't ended with it.
+        shows(&mut app, "old runs on");
+        assert!(!killed(&heard), "it ended with the agent that started it");
+        let (reply, answer) = std::sync::mpsc::channel();
+        app.team_call(
+            cellix_agent::team::Asked {
+                from: cellix_agent::team::Caller::default(),
+                call: cellix_agent::team::Call::Stop {
+                    name: "old".to_string(),
+                },
+            },
+            reply,
+        );
+        app.poll();
+        let said = answer
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(said.contains("left running by an earlier Cellix"), "{said}");
+        assert!(!killed(&heard), "an agent's Stop ended it");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A move stops its agent here through the host that holds it, reached first as the one its
+    /// notes name, before anything is kept aside, and goes on only once it's seen to end; one
+    /// that can't be reached, or doesn't end, runs on with everything as it was. Kept aside
+    /// first, the notes that prove the host weren't there, so it was never told, and ran on
+    /// while the move started it again elsewhere (972979ce review, 4).
+    #[test]
+    #[cfg(unix)]
+    fn a_move_goes_on_only_once_its_agent_is_seen_to_end_here() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        let notes = |name: &str| {
+            let job = serde_json::json!({
+                "name": "Codex", "argv": ["codex"], "env": [], "folder": dir.path(),
+                "size": [80, 24], "pixels": [0, 0], "member": null, "id": token,
+            });
+            fs::write(folder.join(format!("{name}.json")), job.to_string()).unwrap();
+        };
+        // A host that says its token, and ends as it's told to, or doesn't.
+        let host = |name: &str, ends: bool| {
+            let listener =
+                std::os::unix::net::UnixListener::bind(folder.join(format!("{name}.sock")))
+                    .unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        let mut frame = vec![b'n'];
+                        frame.extend((token.len() as u32).to_be_bytes());
+                        frame.extend(token.as_bytes());
+                        let _ = stream.write_all(&frame);
+                        let mut heard: Vec<u8> = Vec::new();
+                        let mut buffer = [0; 256];
+                        while let Ok(read) = stream.read(&mut buffer) {
+                            if read == 0 {
+                                break;
+                            }
+                            heard.extend(&buffer[..read]);
+                            if ends && heard.windows(5).any(|f| f == b"k\0\0\0\0") {
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+        };
+        notes("1-1");
+        host("1-1", true);
+        let moved = super::handoff_ui::stop_kept(&folder.join("1-1.sock"), &folder);
+        assert!(
+            moved.is_ok(),
+            "an agent that ended here didn't move: {moved:?}"
+        );
+        assert!(
+            folder.join("stopped/1-1.json").exists(),
+            "what it ran wasn't kept to resume"
+        );
+
+        // No host to reach: nothing is stopped, nor kept aside.
+        notes("2-2");
+        let moved = super::handoff_ui::stop_kept(&folder.join("2-2.sock"), &folder);
+        assert!(moved.is_err(), "a move went on with its agent unreached");
+        assert!(
+            folder.join("2-2.json").exists(),
+            "what it runs was kept aside though it runs on"
+        );
+
+        // A host that doesn't end: it runs on, and what was kept aside is put back.
+        notes("3-3");
+        host("3-3", false);
+        let moved = super::handoff_ui::stop_kept(&folder.join("3-3.sock"), &folder);
+        assert!(moved.is_err(), "a move went on though its agent ran on");
+        assert!(
+            folder.join("3-3.json").exists() && !folder.join("stopped/3-3.json").exists(),
+            "what it runs wasn't put back"
+        );
     }
 
     /// One kept by Stop and Quit says so, rather than "without finishing", and closed, its

@@ -425,6 +425,12 @@ pub struct Session {
     link: Link,
     /// Left running if Cellix goes without saying otherwise, as when a connection drops.
     keep: bool,
+    /// The person agreed to stop it, closing its tab: what an earlier Cellix left running is
+    /// stopped only then (`runs_on`).
+    pub agreed: bool,
+    /// Something here would have stopped it, which only the person may, so it ran on: for the
+    /// status bar to say (`Dock::take_ran_on`).
+    ran_on: bool,
     output: crate::wake::Fed,
     output_trace: Option<crate::prof::PtyTrace>,
     finished: Receiver<Option<u32>>,
@@ -992,6 +998,8 @@ impl Session {
             writer,
             link,
             keep: false,
+            agreed: false,
+            ran_on: false,
             output,
             output_trace: None,
             finished,
@@ -1806,6 +1814,15 @@ impl Session {
     /// without proof that it's this workspace's: never stopped without asking the person.
     pub fn left_by_earlier(&self) -> bool {
         matches!(&self.link, Link::Held(held) if held.left_by_earlier())
+    }
+
+    /// Whether it runs on whatever here would stop it: what an earlier Cellix left running,
+    /// until the person agrees to stop it by closing its tab. The one rule every way of
+    /// stopping keeps (`stop`, `Dock::close`), so none, `cellix server stop`, quitting, an
+    /// agent's Stop, its parent's end, a task run again or a move, ends it unasked (972979ce
+    /// review, 1, 2 and 4).
+    pub fn runs_on(&self) -> bool {
+        !self.exited && !self.agreed && self.left_by_earlier()
     }
 
     /// Whether the program in front is the shell itself, waiting for a command.
@@ -2930,7 +2947,13 @@ impl Session {
         grid.label(row.x + 1, row.y, &text, note, row.right());
     }
 
-    pub fn stop(&mut self) {
+    /// Stops what it runs, and says whether it did: what runs on (`runs_on`) isn't, and is
+    /// marked to be said.
+    pub fn stop(&mut self) -> bool {
+        if self.runs_on() {
+            self.ran_on = true;
+            return false;
+        }
         if let Some(tab) = &mut self.acp {
             tab.acp.stop();
         }
@@ -2939,15 +2962,22 @@ impl Session {
             Link::Held(held) => held.kill(),
             Link::Gone => {}
         }
+        true
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         if !self.keep {
-            self.stop();
+            let _ = self.stop();
         }
     }
+}
+
+/// What's said of `name` when something here would have stopped it, though an earlier Cellix
+/// left it running and only the person stops that (`Session::runs_on`).
+pub fn runs_on_said(name: &str) -> String {
+    format!("{name} runs on: an earlier Cellix left it running, so only closing its tab stops it")
 }
 
 /// A colour as the program named it, for the window to draw in its theme.
@@ -3513,15 +3543,30 @@ impl Dock {
             .min()
     }
 
+    /// Stops everything here that may be stopped: what runs on (`Session::runs_on`) is left,
+    /// and said.
     pub fn stop_all(&mut self) {
         for session in &mut self.sessions {
-            session.stop();
+            let _ = session.stop();
         }
     }
 
-    pub fn close(&mut self, index: usize) {
+    /// The names of what ran on as something here would have stopped it, each said once.
+    pub fn take_ran_on(&mut self) -> Vec<String> {
+        (self.sessions.iter_mut())
+            .filter_map(|s| std::mem::take(&mut s.ran_on).then(|| s.name.clone()))
+            .collect()
+    }
+
+    /// Closes the tab `index` and stops what it runs. Says whether it did: what runs on
+    /// (`Session::runs_on`) keeps its tab, and is said.
+    pub fn close(&mut self, index: usize) -> bool {
         if index >= self.sessions.len() {
-            return;
+            return false;
+        }
+        if self.sessions[index].runs_on() {
+            self.sessions[index].ran_on = true;
+            return false;
         }
         let mut session = self.sessions.remove(index);
         self.splits.remove(&session);
@@ -3539,7 +3584,7 @@ impl Dock {
                 exited: session.exited,
             });
         }
-        session.stop();
+        let _ = session.stop();
         self.active = match self.active {
             _ if self.sessions.is_empty() => None,
             Some(active) if active >= index => Some(active.saturating_sub(1)),
@@ -3555,6 +3600,7 @@ impl Dock {
         if self.front == Front::Session && self.active.is_none() && !self.splits.keeps_slots() {
             self.next_tab();
         }
+        true
     }
 
     /// Goes to what's left in the pane, which closes when that's nothing.

@@ -899,15 +899,16 @@ impl Team {
                 answer(&reply, not_yours(&name));
             }
             Call::Stop { name } => match member_index(sessions, &name) {
-                // Left by an earlier Cellix: only the person stops it, asked first.
-                Some(index) if sessions[index].left_by_earlier() => {
-                    answer(&reply, left_earlier(&name));
-                }
                 Some(index) => {
-                    sessions[index].stop();
-                    let by = caller.as_deref().unwrap_or("an agent");
-                    self.say(format!("{name} was stopped by {by}"));
-                    answer(&reply, Answer::ok(json!({"stopped": name})));
+                    // Left by an earlier Cellix, it runs on: only the person stops it,
+                    // closing its tab (`Session::runs_on`).
+                    if sessions[index].stop() {
+                        let by = caller.as_deref().unwrap_or("an agent");
+                        self.say(format!("{name} was stopped by {by}"));
+                        answer(&reply, Answer::ok(json!({"stopped": name})));
+                    } else {
+                        answer(&reply, left_earlier(&name));
+                    }
                 }
                 None => answer(&reply, not_found(&name)),
             },
@@ -1809,20 +1810,14 @@ impl Team {
                 continue;
             }
             let session = &mut sessions[index];
-            // Left by an earlier Cellix: only the person stops it, asked first.
-            let left_by_earlier = session.left_by_earlier();
-            match &mut session.member {
-                // On its own now, it has a tab of its own.
-                Some(member) if member.outlive => {
-                    member.parent = None;
-                    session.tabbed = true;
-                }
-                _ if !session.exited && !left_by_earlier => {
-                    session.stop();
-                    let name = session.called().unwrap_or_default().to_string();
-                    self.say(format!("{name} ended with {parent}, which started it"));
-                }
-                _ => {}
+            // On its own now, it has a tab of its own.
+            if let Some(member) = session.member.as_mut().filter(|m| m.outlive) {
+                member.parent = None;
+                session.tabbed = true;
+            // Left by an earlier Cellix, it runs on, and that's said (`Session::runs_on`).
+            } else if !session.exited && session.stop() {
+                let name = session.called().unwrap_or_default().to_string();
+                self.say(format!("{name} ended with {parent}, which started it"));
             }
         }
     }

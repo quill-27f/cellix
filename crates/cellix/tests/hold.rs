@@ -2091,3 +2091,77 @@ fn a_host_that_says_who_it_is_too_slowly_is_given_up_in_five_seconds() {
     );
     assert!(joined.is_err());
 }
+
+/// Every look at a workspace's hold folder, join, stopped record and mark keeps to one rule:
+/// the folder is this user's own all the way down from the cache. A link at `cellix` itself,
+/// to another cache's, passed the check of the folder and the one it's in, and the workspace
+/// found, joined and could stop the other's genuine host, took its records away and marked its
+/// folder (972979ce review, 5). Run in a child of its own, as the cache is the process's.
+#[test]
+fn nothing_goes_through_a_link_anywhere_below_the_cache() {
+    const CHILD: &str = "CELLIX_TEST_LINKED_STORE";
+    let Some(cache) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        std::fs::create_dir(&cache).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "nothing_goes_through_a_link_anywhere_below_the_cache",
+                "--nocapture",
+            ])
+            .env(CHILD, &cache)
+            .env("XDG_CACHE_HOME", &cache)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "a look went through a link below the cache"
+        );
+        return;
+    };
+    let cache = Path::new(&cache);
+    let dir = cache.parent().unwrap();
+    let project = dir.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let folder = hold::folder_of(&project);
+    assert!(folder.starts_with(cache));
+    // Another cache's, with a genuine host of the same project and a record it keeps.
+    let other = dir.join("other");
+    let theirs = other
+        .join("cellix/sessions")
+        .join(folder.file_name().unwrap());
+    std::fs::create_dir_all(theirs.join("stopped")).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::os::unix::fs::symlink(other.join("cellix"), cache.join("cellix")).unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    notes_with(&theirs, "1-1", Some(token.into()));
+    let heard = stand_in_host(&theirs.join("1-1.sock"), ident(token), Duration::ZERO);
+    std::fs::write(theirs.join("stopped/2-2.json"), "not notes").unwrap();
+    assert!(
+        hold::left_running(&folder).is_empty(),
+        "found another's host through a link at the cache's cellix"
+    );
+    let socket = folder.join("1-1.sock");
+    assert!(
+        Held::connect_in(&socket, &folder).is_err() && Held::connect(&socket).is_err(),
+        "joined another's host through a link at the cache's cellix"
+    );
+    let _ = hold::stopped(&folder);
+    assert!(
+        theirs.join("stopped/2-2.json").exists(),
+        "took another's record away through a link"
+    );
+    hold::mark_project(&project);
+    assert!(
+        !theirs.join("project").exists(),
+        "marked another's folder through a link"
+    );
+    assert!(
+        heard.lock().unwrap().is_empty(),
+        "another's host was told something"
+    );
+}
