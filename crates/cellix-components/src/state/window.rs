@@ -675,27 +675,32 @@ impl Window {
                 },
             ));
         }
-        let mut text = String::new();
-        if let Some(id) = active {
-            // A tab with no file is named by its label.
-            let path = (replica.shell.tabs.iter())
-                .find(|t| t.id == id)
-                .map_or("", |t| if t.path.is_empty() { &t.label } else { &t.path });
+        // As the frame route's status row: what's said at the left, where the caret is at the
+        // right, and no path, which the tab names.
+        let mut caret = String::new();
+        if active.is_some() {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
-            text = format!(" {path}  Ln {}, Col {}", line + 1, column.saturating_add(1));
+            // An edit the server hasn't answered yet.
             if !self.prediction.is_empty() {
-                text.push_str("  ·");
+                caret.push_str("·  ");
             }
+            caret.push_str(&format!(
+                "Ln {}, Col {}",
+                line + 1,
+                column.saturating_add(1)
+            ));
+        }
+        let mut said = Vec::new();
+        if let Some(words) = &self.said {
+            said.push(words.as_str());
         }
         if !self.waiting.is_empty() {
-            text.push_str("  Waiting for the file's lines…");
+            said.push("Waiting for the file's lines…");
         }
-        if let Some(said) = &self.said {
-            text.push_str("  ");
-            text.push_str(said);
-        }
-        self.chrome.draw_status(look, &text, layout.status, grid);
+        let said = said.join("  ");
+        self.chrome
+            .draw_status(look, &said, &caret, layout.status, grid);
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));

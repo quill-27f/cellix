@@ -15187,5 +15187,12 @@
     "title": "On the state route the status row's words keep clear of the terminal's workspace chips, as the frame route's do",
     "test": "the_status_row_leaves_the_workspace_chips_their_room",
     "passes": true
+  },
+  {
+    "id": "state-status-ui-font",
+    "milestone": 17,
+    "title": "On the state route the status row is in the interface font, with what's said at the left and the caret's place at the right, as the frame route's",
+    "test": "the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font",
+    "passes": true
   }
 ]

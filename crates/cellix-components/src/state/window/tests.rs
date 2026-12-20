@@ -207,7 +207,7 @@ fn the_tabs_and_lines_are_drawn_from_the_replica() {
     assert!(f.row(0).contains("b.txt"), "{}", f.row(0));
     assert_eq!(f.shown(0), "alpha");
     assert_eq!(f.shown(1), "beta");
-    assert!(f.row(7).contains("a.txt  Ln 1, Col 1"), "{}", f.row(7));
+    assert!(f.row(7).contains("Ln 1, Col 1"), "{}", f.row(7));
     let tabs: Vec<_> = (f.grid.regions().iter())
         .filter(|r| matches!(r.kind, RegionKind::Tab { .. }))
         .map(|r| (r.label.clone(), r.state))
@@ -221,6 +221,49 @@ fn the_tabs_and_lines_are_drawn_from_the_replica() {
     );
 }
 
+/// The status row is the frame route's: its words in the interface's font, not the code's,
+/// what's said at the left and where the caret is at the right, and no path, which the tab
+/// already names (VS Code's status bar).
+#[test]
+fn the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.window.said = Some("Saved a.txt".into());
+    f.draw();
+    let width = f.grid.width();
+    let row = f.row(7);
+    assert!(
+        !row.contains("a.txt  Ln"),
+        "no path before the caret: {row:?}"
+    );
+    let said = row.find("Saved a.txt").expect("said");
+    let caret = row.find("Ln 1, Col 1").expect("caret");
+    assert!(said < caret, "said left of the caret: {row:?}");
+    assert!(
+        row.trim_end().ends_with("Ln 1, Col 1"),
+        "the caret at the right: {row:?}"
+    );
+    assert!(
+        usize::from(width) - row.trim_end().chars().count() >= 1,
+        "a column after it: {row:?}"
+    );
+    let words: Vec<_> = (f.grid.paint.iter())
+        .filter_map(|p| match p {
+            cellix_render::Paint::Text { y, text, font, .. } if *y == 7 * cellix_render::UNIT => {
+                Some((text.clone(), font.mono))
+            }
+            _ => None,
+        })
+        .collect();
+    for wanted in ["Saved a.txt", "Ln 1, Col 1"] {
+        assert!(
+            words
+                .iter()
+                .any(|(text, mono)| text.contains(wanted) && !mono),
+            "{wanted} not in the interface font: {words:?}"
+        );
+    }
+}
+
 /// The status row shares the window's foot with the terminal's workspace chips: its words
 /// start after the room the chips take on the left and stop short of what they take on the
 /// right, as the frame route's do (claude-panels' finding on the state route).
@@ -228,7 +271,8 @@ fn the_tabs_and_lines_are_drawn_from_the_replica() {
 fn the_status_row_leaves_the_workspace_chips_their_room() {
     let mut f = fixture("alpha\nbeta\n");
     let width = f.grid.width();
-    f.window.chrome.room = (12, 20);
+    f.window.chrome.room = (12, 6);
+    f.window.said = Some("Saved".into());
     f.draw();
     let row = f.row(7);
     let chars: Vec<char> = row.chars().collect();
@@ -236,9 +280,12 @@ fn the_status_row_leaves_the_workspace_chips_their_room() {
         chars.iter().take(13).all(|c| *c == ' '),
         "words under the left chips: {row:?}"
     );
-    assert!(row.contains("a.txt"), "{row:?}");
     assert!(
-        chars.len() <= usize::from(width - 20),
+        row.contains("Saved") && row.contains("Ln 1, Col 1"),
+        "{row:?}"
+    );
+    assert!(
+        chars.len() < usize::from(width - 6),
         "words under the right chips: {row:?}"
     );
 }
@@ -1112,9 +1159,9 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         client.input(&key(Key::Down, false), &CellMeasure);
     }
     assert_eq!(client.window.panes[0].view().caret, (5, 0));
-    // With no path, the status row names it by its label.
+    // The status row says where the caret is; the tab names it, by its label with no path.
     assert!(
-        status(&mut client).contains(" untitled  Ln 6, Col 1"),
+        status(&mut client).contains("Ln 6, Col 1"),
         "{}",
         status(&mut client)
     );

@@ -622,7 +622,7 @@ mod route_tests {
             "a frame-only assertion holds on the state route:\n{state}"
         );
         assert!(
-            state.contains("1  one") && state.contains("notes.txt  Ln 1, Col 1"),
+            state.contains("1  one") && state.contains("Ln 1, Col 1"),
             "{state}"
         );
 

@@ -2,7 +2,7 @@
 //! order, and the status row. The parts around the panes go here (#115 step 4's tabs,
 //! status and their kin).
 
-use cellix_render::{Bounds, Grid, Rect};
+use cellix_render::{Bounds, Font, Grid, Rect};
 use cellix_wire::state::{ObjectId, Tab};
 
 use super::Hit;
@@ -134,18 +134,29 @@ impl Chrome {
         self.strip = strip;
     }
 
-    /// Draws the status row in `area`: `text` from its left, clear of the workspace chips'
-    /// room at either end, with a column between them and the words.
-    pub fn draw_status(&self, look: Look, text: &str, area: Rect, grid: &mut Grid) {
+    /// Draws the status row in `area` in the interface's font: `said` from its left and
+    /// `caret` ending a column short of its right, clear of the workspace chips' room at either
+    /// end with a column between them and the words. What's said gives way to the caret.
+    pub fn draw_status(&self, look: Look, said: &str, caret: &str, area: Rect, grid: &mut Grid) {
         let (w, status) = (area.x + area.w, look.theme.status);
-        for x in area.x..w {
-            grid.put_str(x, area.y, " ", status, w);
-        }
+        grid.fill(Rect::new(area.x, area.y, area.w, 1), status);
         let (left, right) = self.room;
-        let from = if left > 0 { area.x + left + 1 } else { area.x };
-        let to = w.saturating_sub(right);
-        if from < to {
-            grid.put_str(from, area.y, text, status, to);
+        let from = area.x + if left > 0 { left + 1 } else { 1 };
+        let to = w.saturating_sub(right + 1);
+        if from >= to {
+            return;
+        }
+        let mut end = to;
+        if !caret.is_empty() {
+            let wide = look.measure.width(caret, Font::default()).ceil() as u16;
+            if wide <= to - from {
+                grid.label_right(to, area.y, caret, status, 100);
+                // Two columns between what's said and the caret.
+                end = to.saturating_sub(wide + 2);
+            }
+        }
+        if !said.is_empty() && from < end {
+            grid.label(from, area.y, said, status, end);
         }
     }
 }

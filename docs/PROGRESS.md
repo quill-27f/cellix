@@ -5732,3 +5732,9 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Test, red first: `the_status_row_leaves_the_workspace_chips_their_room`. Tour: 09-commands-state and its cells tier, air clean (2 known).
 - Next on 0.40: the UI font on the state route's tab and status rows, status details on the right, and the editor's right padding at claude-state's side divider once it lands.
 
+## 2026-12-20 · The state route's status row in the interface font, the caret at the right (0.40)
+
+- The state window wrote its status row in cells, so in the code's font, as one run: the path, then Ln and Col, then what it had to say. It now draws it as the frame route does, after VS Code's status bar: what's said at the left and where the caret is at the right, a column short of the right-hand chips, both in the interface's font (`Grid::label`), and no path, which the tab names. An edit the server hasn't answered yet shows as a dot before the caret's place.
+- Test, red first: `the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font`. Tests changed with the layout: `the_status_row_leaves_the_workspace_chips_their_room` now finds what's said and the caret between the chips; `a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file` read the label of a tab with no path from the status row, which no longer names it, and the state harness's first screen read the path before Ln.
+- Tour: 09-commands-state and its cells tier, air clean (2 known). ui-expert: font, centring and spacing right on both tiers. It noted the workspace bar's thin rule after the + chip stands with nothing after it when nothing is said; the terminal's bar draws it, on the frame route too, so it isn't this change's (left for the bar's owner).
+
