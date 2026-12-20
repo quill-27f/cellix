@@ -100,3 +100,111 @@ fn compass_draws_here_from_what_a_server_sent() {
     assert!(text.contains("Released 0.2.0"), "{text}");
     assert!(text.contains("Quiet for 3 days"), "{text}");
 }
+
+fn recommendation(id: &str) -> cellix_wire::compass::brief::Recommendation {
+    cellix_wire::compass::brief::Recommendation {
+        id: id.into(),
+        title: format!("Do {id}"),
+        reason: "Because.".into(),
+        evidence: vec!["docs/PLAN.md".into()],
+        benefit: "It helps.".into(),
+        priority: "high".into(),
+        effort: None,
+        dependencies: Vec::new(),
+        acceptance: Vec::new(),
+        status: "open".into(),
+    }
+}
+
+/// A press on Compass in a state window: what's the window's own (the page, the sidebar, a
+/// selection) changes there, what acts on the workspace is sent as `Press`es with what it
+/// needs, and what this route doesn't carry yet is said, never dropped.
+#[test]
+fn a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server() {
+    use super::press::take;
+    use cellix_wire::compass::{BriefAct, BriefPress, Press, brief::Brief};
+
+    let (mut shown, root) = shown();
+    shown.seen = vec![(root.clone(), 1_797_000_000_000)];
+    shown.briefs = vec![(
+        root.clone(),
+        Brief {
+            recommendations: vec![recommendation("a"), recommendation("b")],
+            ..Brief::default()
+        },
+    )];
+    let replica = Replica::new(shown);
+    let mut page = None;
+    let mut side = Side::default();
+    let here = (root.as_path(), &replica as &dyn super::Source);
+
+    // The sidebar's research box is the window's own, and Track sends what it says.
+    assert_eq!(take(Hit::Research, here, &mut page, &mut side).send, []);
+    assert_eq!(
+        take(Hit::Track, here, &mut page, &mut side).send,
+        [Press::Track { research: true }]
+    );
+
+    // Opening a tracked project's page is the window's, and the look is the server's.
+    let then = take(
+        Hit::Open(root.clone(), View::Brief, None),
+        here,
+        &mut page,
+        &mut side,
+    );
+    assert_eq!(then.send, [Press::Looked(vec![root.clone()])]);
+    let opened = page.as_ref().expect("the page opened");
+    assert_eq!(opened.project.as_deref(), Some(root.as_path()));
+    assert_eq!(
+        opened.seen_before.get(&root),
+        Some(&Some(1_797_000_000_000))
+    );
+
+    // Picking a recommendation stays here; acting on the picks sends them, and clears them.
+    take(Hit::BriefSelect("b".into()), here, &mut page, &mut side);
+    let then = take(Hit::BriefRequestSelected, here, &mut page, &mut side);
+    assert_eq!(
+        then.send,
+        [Press::Brief {
+            root: root.clone(),
+            preview: false,
+            press: BriefPress::Selected(BriefAct::Request, vec![recommendation("b")]),
+        }]
+    );
+    assert!(page.as_ref().unwrap().brief.selected.is_empty());
+
+    // Changing the view is the window's; answering a note is the server's.
+    take(Hit::View(View::Map), here, &mut page, &mut side);
+    assert_eq!(page.as_ref().unwrap().view, View::Map);
+    assert_eq!(
+        take(
+            Hit::Confirm(root.clone(), "n1".into()),
+            here,
+            &mut page,
+            &mut side
+        )
+        .send,
+        [Press::Answer {
+            root: root.clone(),
+            id: "n1".into(),
+            yes: true,
+        }]
+    );
+
+    // What isn't carried yet says so.
+    let then = take(
+        Hit::OpenAt("docs/PLAN.md".into(), None),
+        here,
+        &mut page,
+        &mut side,
+    );
+    assert!(then.send.is_empty());
+    assert!(
+        then.say
+            .is_some_and(|s| s.contains("isn't in this window yet"))
+    );
+
+    // Back is All projects, on the same page.
+    take(Hit::Back, here, &mut page, &mut side);
+    assert_eq!(page.as_ref().unwrap().project, None);
+}

@@ -15049,6 +15049,13 @@
     "passes": true
   },
   {
+    "id": "compass-presses-in-a-drawn-window",
+    "milestone": 17,
+    "title": "In a window that draws Compass from what its server sent, a press changes the window's own page, sidebar or selection there, sends what acts on the workspace as Compass presses (tracking, the look on opening a project, answers, a selection's action with what was picked), and says what the window doesn't carry yet",
+    "test": "a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server",
+    "passes": true
+  },
+  {
     "id": "ports-list",
     "milestone": 17,
     "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",

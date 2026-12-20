@@ -848,6 +848,7 @@ fn golden_compass() -> Vec<Either> {
             loading: true,
             ..Preview::default()
         }),
+        seen: vec![(root.clone(), 1_797_701_000_000)],
         ..Shown::default()
     };
     let mut changed = shown.clone();

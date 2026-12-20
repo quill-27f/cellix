@@ -2,6 +2,7 @@
 //! [`Source`]: a window that reads projects itself answers from its own reader, and a state
 //! window from a [`Replica`] of what its server read, so both draw the same cells.
 
+pub mod press;
 #[cfg(test)]
 mod tests;
 pub mod view;
@@ -50,6 +51,8 @@ pub trait Source {
     fn fresh(&self) -> bool;
     /// When the latest read reached the window.
     fn last_read(&self) -> Option<u64>;
+    /// When the person last looked at a tracked project, where they have.
+    fn seen(&self, folder: &Path) -> Option<u64>;
     /// The project whose brief is being made now.
     fn brief_busy(&self) -> Option<&Path>;
     fn brief(&self, root: &Path) -> Option<&Brief>;
@@ -125,6 +128,12 @@ impl Source for Replica {
 
     fn fresh(&self) -> bool {
         self.shown.fresh
+    }
+
+    fn seen(&self, folder: &Path) -> Option<u64> {
+        (self.shown.seen.iter())
+            .find(|(f, _)| f == folder)
+            .map(|(_, at)| *at)
     }
 
     fn last_read(&self) -> Option<u64> {
