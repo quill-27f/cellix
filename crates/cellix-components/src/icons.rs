@@ -1,6 +1,6 @@
 //! Which icon stands for what, so every client picks the same one.
 
-use cellix_render::Icon;
+use cellix_render::{Icon, Rgb};
 
 /// A file's icon: a mark of its own for the kinds met most, and a page for the rest.
 pub fn file_icon(name: &str) -> Icon {
@@ -28,5 +28,151 @@ pub fn file_icon(name: &str) -> Icon {
         | "css" | "scss" | "c" | "h" | "cpp" | "cc" | "hpp" | "java" | "rb" | "sql" | "tf"
         | "tfvars" | "hcl" | "swift" | "kt" | "lua" => Icon::FileCode,
         _ => Icon::File,
+    }
+}
+
+/// A file's colour, standing in for the logo a full icon theme would draw.
+pub fn file_color(name: &str) -> Rgb {
+    let lower = name.to_lowercase();
+    if lower == "cargo.toml" || lower == "cargo.lock" {
+        return Rgb(235, 140, 90);
+    }
+    if lower.starts_with(".env") {
+        return Rgb(235, 200, 90);
+    }
+    if lower.starts_with("dockerfile") {
+        return Rgb(90, 170, 235);
+    }
+    if lower.starts_with("license") {
+        return Rgb(220, 190, 110);
+    }
+    match lower.rsplit('.').next().unwrap_or("") {
+        "rs" => Rgb(235, 140, 90),
+        "md" | "markdown" | "mdx" => Rgb(100, 170, 240),
+        "json" | "jsonc" => Rgb(235, 200, 90),
+        "toml" | "ini" | "cfg" | "conf" => Rgb(170, 170, 190),
+        "yml" | "yaml" => Rgb(225, 110, 130),
+        "tf" | "tfvars" | "hcl" => Rgb(165, 140, 235),
+        "py" => Rgb(90, 165, 225),
+        "ts" | "tsx" => Rgb(80, 150, 235),
+        "js" | "jsx" | "mjs" => Rgb(240, 215, 100),
+        "go" => Rgb(90, 200, 225),
+        "sh" | "bash" | "zsh" => Rgb(140, 205, 110),
+        "html" | "htm" => Rgb(235, 120, 80),
+        "css" | "scss" => Rgb(110, 150, 240),
+        "c" | "h" | "cpp" | "cc" | "hpp" => Rgb(110, 160, 220),
+        "java" => Rgb(225, 120, 90),
+        "rb" => Rgb(225, 90, 90),
+        "sql" => Rgb(235, 180, 110),
+        "lock" => Rgb(135, 135, 155),
+        "gitignore" | "dockerignore" => Rgb(235, 130, 110),
+        _ => Rgb(150, 150, 172),
+    }
+}
+
+/// The letter an icon is drawn as where there are no pictures.
+pub fn fallback(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Code => "`",
+        Icon::Link => "@",
+        Icon::ListBullet => "•",
+        Icon::ListNumber => "1",
+        Icon::ListTask => "☐",
+        Icon::ListTodo => "☐",
+        Icon::Quote => "▌",
+        Icon::Sigma => "Σ",
+        Icon::Table => "▦",
+        Icon::Diagram => "D",
+        Icon::Track => "T",
+        Icon::PlayAll => "A",
+        Icon::Stop => "X",
+        Icon::Restart => "R",
+        Icon::AddCell => "+",
+        Icon::AddText => "T",
+        Icon::Layout => "▥",
+        Icon::MarkApproval => "◉",
+        Icon::MarkQuestion => "?",
+        Icon::MarkFailed => "✗",
+        Icon::MarkDone => "✓",
+        Icon::Picture => "▣",
+        Icon::Rule => "─",
+        Icon::Comment => "◆",
+        Icon::Export => "↓",
+        Icon::More => "…",
+        Icon::Cite => "[",
+        Icon::Play => "▶",
+        Icon::Terminal => ">",
+        Icon::Git => "⎇",
+        Icon::AgentClaude => "✻",
+        Icon::AgentCodex => "⬡",
+        Icon::AgentGemini => "✦",
+        // An agent with no mark of its own is its initial, as its square has it cut out; any
+        // other program's letter is its own name's, put there where it's drawn.
+        Icon::AgentOpenCode => "O",
+        Icon::AgentCopilot => "C",
+        Icon::AgentKiro => "K",
+        Icon::Log => "≣",
+        Icon::AgentCursor => "↖",
+        Icon::Program => "■",
+        Icon::Diff => "±",
+        Icon::Replace => "⇄",
+        Icon::ArrowUp => "↑",
+        Icon::ArrowDown => "↓",
+        Icon::Maximize => "⤢",
+        Icon::Minimize => "⤡",
+        Icon::Close => "×",
+        Icon::HidePane => "◨",
+        Icon::HidePaneLeft => "◧",
+        Icon::ShowPaneLeft => "◫",
+
+        Icon::ShowPane => "◫",
+        Icon::HideSidebar => "◧",
+        Icon::ShowSidebar => "◫",
+        Icon::HidePanel => "⬓",
+        Icon::ReplaceAll => "⇉",
+        Icon::ChevronRight => "›",
+        Icon::ChevronLeft => "‹",
+        Icon::ChevronDown => "⌄",
+        Icon::Globe => "◍",
+        Icon::Cloud => "☁",
+        Icon::Send => "➤",
+        Icon::Copy => "⧉",
+        Icon::Harness => "◇",
+        Icon::Radio => "○",
+        Icon::RadioOn => "●",
+        Icon::Agents => "◎",
+        Icon::Panel => "▭",
+        Icon::Bell => "◬",
+        Icon::Settings => "⚙",
+        Icon::Layers => "#",
+        Icon::Question => "?",
+        Icon::CircleCheck | Icon::Check => "✓",
+        Icon::CircleX => "✗",
+        Icon::FolderFilled => "▸",
+        Icon::File
+        | Icon::FileRust
+        | Icon::FilePython
+        | Icon::FileMarkdown
+        | Icon::FileGit
+        | Icon::FileJson
+        | Icon::FileConfig
+        | Icon::FileCode => "▪",
+        _ => "?",
+    }
+}
+
+/// A folder's colour, for the names that mean something, as VS Code's icon themes do.
+pub fn folder_color(name: &str) -> Rgb {
+    match name {
+        "src" | "lib" | "app" | "crates" | "packages" => Rgb(120, 170, 240),
+        "test" | "tests" | "spec" | "__tests__" => Rgb(120, 200, 150),
+        "docs" | "doc" => Rgb(110, 190, 220),
+        ".github" | ".git" | ".gitlab" => Rgb(235, 130, 110),
+        ".claude" | ".codex" | ".cursor" => Rgb(230, 150, 110),
+        "target" | "dist" | "build" | "out" | "node_modules" | ".venv" => Rgb(135, 135, 155),
+        "scripts" | "harness" | "bin" | "tools" => Rgb(170, 200, 110),
+        "terraform" | "infra" | "deploy" | "k8s" => Rgb(165, 140, 235),
+        "assets" | "public" | "static" | "images" => Rgb(230, 190, 100),
+        _ => Rgb(143, 168, 205),
     }
 }

@@ -5,11 +5,12 @@
 
 use std::collections::HashMap;
 
-use cellix_render::{Bounds, Grid, Rect, RegionKind};
+use cellix_render::{Bounds, Grid, Rect, RegionKind, Style};
 use cellix_wire::Key;
 use cellix_wire::state::{Lines, ObjectId};
 
-use super::Ink;
+use super::token_colour;
+use crate::look::Look;
 use crate::state::replica::Doc;
 
 /// A place in a document, by line and column in chars.
@@ -123,8 +124,9 @@ impl Pane {
         }
     }
 
-    /// Draws `doc` in `area`, with the caret if the pane has the keyboard.
-    pub fn draw(&mut self, doc: &Doc, area: Rect, focused: bool, ink: Ink, grid: &mut Grid) {
+    /// Draws `doc` in `area` in the window's `look`, with the caret if the pane has the
+    /// keyboard.
+    pub fn draw(&mut self, look: Look, doc: &Doc, area: Rect, focused: bool, grid: &mut Grid) {
         self.area = area;
         let Some(id) = self.doc else {
             return;
@@ -141,6 +143,16 @@ impl Pane {
                 (view.caret, a)
             }
         });
+        let theme = look.theme;
+        let text_style = theme.text;
+        let chosen_style = Style {
+            bg: theme.selection,
+            ..text_style
+        };
+        let missing = Style {
+            fg: theme.disabled,
+            ..text_style
+        };
         let from = grid.paint.len();
         for row in 0..area.h {
             let line = view.top + u32::from(row);
@@ -149,7 +161,7 @@ impl Pane {
                 break;
             }
             let number = format!("{:>width$}  ", line + 1, width = digits as usize);
-            grid.put_str(area.x, y, &number, ink.gutter, self.text_left);
+            grid.put_str(area.x, y, &number, theme.gutter, self.text_left);
             match doc.line(line) {
                 Some(text) => {
                     let mut x = self.text_left;
@@ -158,11 +170,11 @@ impl Pane {
                     for (column, (at, c)) in text.char_indices().enumerate() {
                         let chosen = selection
                             .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
-                        let mut s = if chosen { ink.selected } else { ink.text };
+                        let mut s = if chosen { chosen_style } else { text_style };
                         let at = at as u32;
                         while runs.next_if(|r| r.end <= at).is_some() {}
                         if let Some(run) = runs.peek().filter(|r| r.start <= at) {
-                            s.fg = ink.token(run.token);
+                            s.fg = token_colour(theme, run.token);
                         }
                         x = grid.put_str(x, y, c.encode_utf8(&mut [0; 4]), s, right);
                         if x >= right {
@@ -171,7 +183,7 @@ impl Pane {
                     }
                 }
                 None => {
-                    grid.put_str(self.text_left, y, "…", ink.missing, right);
+                    grid.put_str(self.text_left, y, "…", missing, right);
                 }
             }
         }

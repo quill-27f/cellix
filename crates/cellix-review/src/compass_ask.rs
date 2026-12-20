@@ -11,7 +11,8 @@
 //! it and submit again.
 use crate::brief_synthesis::{self, Paragraph};
 use crate::compass::{self, Line, brief::Brief};
-use serde::{Deserialize, Serialize};
+pub use cellix_wire::compass::compass_ask::{Answered, Asked};
+use serde::Deserialize;
 use std::io;
 use std::path::Path;
 
@@ -35,29 +36,6 @@ pub fn task(id: &str) -> String {
         "Answer the person's question about this project for Compass: run `cellix compass ask \
          --question {id}` and do exactly what it says."
     )
-}
-
-/// An answer as it's kept.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Answered {
-    pub by: String,
-    pub at: u64,
-    /// The evidence revision it was written from: an answer from an older one says so.
-    pub revision: String,
-    pub points: Vec<String>,
-    /// What each point cites: fact ids or the project's files.
-    pub evidence: Vec<Vec<String>>,
-}
-
-/// A question asked of Compass, with its answer once one is kept.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Asked {
-    pub id: String,
-    pub question: String,
-    pub by: String,
-    pub at: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub answer: Option<Answered>,
 }
 
 /// What an agent submits.

@@ -41,13 +41,46 @@ impl App {
             reasked: false,
         });
         self.question_seen.borrow_mut().clear();
+        self.question_drawn.borrow_mut().clear();
     }
 
-    /// This window has drawn the question being asked.
+    /// This window has drawn the question being asked. A window this process draws has it
+    /// now; a server's window has it once its client acknowledges the frame drawn with it,
+    /// which `question_drawn` and `question_shown` carry (Codex's batch 6 review, 4).
     pub(super) fn saw_question(&self) {
+        let view = self.views.current;
+        if !self.shown_on_ack {
+            self.mark_seen(view);
+            return;
+        }
+        let Some(id) = self.raised.as_ref().map(|r| r.id) else {
+            return;
+        };
+        let mut drawn = self.question_drawn.borrow_mut();
+        drawn.retain(|(v, _)| *v != view);
+        drawn.push((view, id));
+    }
+
+    fn mark_seen(&self, view: ViewId) {
         let mut seen = self.question_seen.borrow_mut();
-        if !seen.contains(&self.views.current) {
-            seen.push(self.views.current);
+        if !seen.contains(&view) {
+            seen.push(view);
+        }
+    }
+
+    /// The question `view`'s last draw showed, by its id, if it showed one: the server keeps
+    /// it with the frame that carried it.
+    pub(crate) fn question_drawn(&self, view: ViewId) -> Option<ObjectId> {
+        let mut drawn = self.question_drawn.borrow_mut();
+        let at = drawn.iter().position(|(v, _)| *v == view)?;
+        Some(drawn.remove(at).1)
+    }
+
+    /// `view`'s window has acknowledged a frame showing question `id`: it has seen it, if
+    /// that question is still the one asked.
+    pub(crate) fn question_shown(&self, view: ViewId, id: ObjectId) {
+        if self.raised.as_ref().is_some_and(|r| r.id == id) {
+            self.mark_seen(view);
         }
     }
 
@@ -116,6 +149,11 @@ impl App {
                 }
                 if let Some(raised) = app.raised.as_mut() {
                     raised.reasked = true;
+                }
+                // In words of its own, so it doesn't read as the question already answered.
+                if let Some(confirm) = app.asking.as_mut() {
+                    confirm.detail =
+                        format!("This changed since you were asked. {}", confirm.detail);
                 }
                 Err("The files changed since this was asked: asked again".into())
             } else {

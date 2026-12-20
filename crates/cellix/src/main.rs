@@ -1214,6 +1214,11 @@ fn compass(args: &[&str]) -> ExitCode {
                     .iter()
                     .map(|project| {
                         let mut value = serde_json::to_value(project).unwrap_or_default();
+                        // What a window is sent beside the project isn't part of the listing.
+                        if let Some(fields) = value.as_object_mut() {
+                            fields.remove("commit_times");
+                            fields.remove("stands_read");
+                        }
                         let since = tracking
                             .seen(&project.root)
                             .map(|seen| compass::since(project, seen));
