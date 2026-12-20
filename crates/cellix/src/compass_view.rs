@@ -22,8 +22,9 @@ use cellix_review::compass::{
     RunStatus, Section, SectionState, Since, SourceKind, Status, lower_is_better,
 };
 
-use crate::compass::{Compass, Waiting};
+use crate::compass::Waiting;
 use crate::theme::{Theme, mix};
+use cellix_components::compass::Source;
 
 /// Words that explain, smaller than a row's own.
 const NOTE: u8 = 90;
@@ -1194,7 +1195,7 @@ fn draw_lane(
 pub fn side(
     grid: Option<&mut Grid>,
     area: Rect,
-    (compass, root, state): (&Compass, &Path, &Side),
+    (compass, root, state): (&dyn Source, &Path, &Side),
     (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> Vec<(Rect, Hit)> {
     let mut grid = grid;
@@ -1221,7 +1222,7 @@ pub fn side(
 }
 
 /// The sidebar's view, laid out by `pen` under its title.
-fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path, &Side)) {
+fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&dyn Source, &Path, &Side)) {
     let (theme, measure) = (pen.theme, pen.measure);
     let x = area.x + 2;
     let right = area.right().saturating_sub(1);
@@ -1263,8 +1264,8 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
             Hit::PreviewBrief,
         );
         r += 2;
-        if !compass.tracking.tracked.is_empty() {
-            let tracked = count(compass.tracking.tracked.len(), "tracked", "tracked");
+        if !compass.tracked_folders().is_empty() {
+            let tracked = count(compass.tracked_folders().len(), "tracked", "tracked");
             side_link(pen, (x, r, right), ("All projects", &tracked), Hit::All);
         }
         return;
@@ -1483,7 +1484,7 @@ fn upper_first(text: &str) -> String {
 /// How many rows the sidebar's view takes, for scrolling: laid out without drawing.
 pub fn side_rows(
     area: Rect,
-    compass: &Compass,
+    compass: &dyn Source,
     root: &Path,
     measure: &dyn Measure,
     theme: &Theme,
@@ -1799,12 +1800,12 @@ fn card(pen: &mut Pen, (left, r, right): (u16, u16, u16), card: &Card) -> u16 {
 /// The catch-up's card, where there's one to show: the offer, one running here, one that
 /// stopped, or one that just finished with nothing to note. Waiting notes are a need, and
 /// shown with what needs the person.
-fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<Card> {
+fn catch_up_card(compass: &dyn Source, project: &Project, theme: &Theme) -> Option<Card> {
     let runs = &project.catch_ups;
     let quiet = theme.secondary_words();
     let root = project.root.clone();
     let now = crate::compass::now_ms();
-    if let Some(running) = compass.running.as_ref().filter(|r| r.root == project.root) {
+    if let Some(running) = compass.running().filter(|r| r.root == project.root) {
         let so_far = runs
             .runs
             .iter()
@@ -1981,12 +1982,8 @@ fn review_card(project: &Project, id: &str, theme: &Theme) -> Card {
 
 /// The catch-up's row under This project: start one, or again since the last, or, while one
 /// runs here, its tab.
-fn catch_up_link(compass: &Compass, project: &Project) -> (String, String, Hit) {
-    if compass
-        .running
-        .as_ref()
-        .is_some_and(|r| r.root == project.root)
-    {
+fn catch_up_link(compass: &dyn Source, project: &Project) -> (String, String, Hit) {
+    if compass.running().is_some_and(|r| r.root == project.root) {
         return ("Catching up…".to_string(), String::new(), Hit::CatchUpTab);
     }
     let name = match project.catch_ups.last_finished() {
@@ -2011,7 +2008,7 @@ fn column(area: Rect) -> (u16, u16) {
 pub fn page(
     grid: Option<&mut Grid>,
     area: Rect,
-    state: (&Compass, &Page, &Path, bool),
+    state: (&dyn Source, &Page, &Path, bool),
     look: (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> (Vec<(Rect, Hit)>, u16) {
     let (spots, rows, _) = lay_page(grid, area, state, look);
@@ -2022,7 +2019,7 @@ pub fn page(
 /// first to the row after it, as it's laid out with the page scrolled as it is now.
 pub fn opened(
     area: Rect,
-    state: (&Compass, &Page, &Path, bool),
+    state: (&dyn Source, &Page, &Path, bool),
     (theme, measure): (&Theme, &dyn Measure),
 ) -> Option<(u16, u16)> {
     lay_page(None, area, state, (None, theme, measure)).2
@@ -2048,7 +2045,7 @@ type Laid = (Vec<(Rect, Hit)>, u16, Option<(u16, u16)>);
 fn lay_page(
     grid: Option<&mut Grid>,
     area: Rect,
-    (compass, page, here, side): (&Compass, &Page, &Path, bool),
+    (compass, page, here, side): (&dyn Source, &Page, &Path, bool),
     (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> Laid {
     let mut grid = grid;
@@ -2082,12 +2079,12 @@ fn lay_page(
             (theme.secondary_words(), false, NOTE),
             right,
         );
-        let preview = compass.preview_for(root);
-        if let Some(error) = preview.and_then(|p| p.error.as_ref()) {
+        let preview = compass.preview(root);
+        if let Some(error) = preview.and_then(|p| p.error) {
             let end = 4 + pen.para((x, 4), error, (theme.text.fg, NOTE), right);
             pen.button((x, end), "Refresh", false, Hit::BriefRefresh);
             end + 1
-        } else if let Some(local) = preview.and_then(|p| p.report.as_ref()) {
+        } else if let Some(local) = preview.and_then(|p| p.report) {
             project_brief(
                 &mut pen,
                 (compass, false),
@@ -2154,7 +2151,7 @@ pub struct Around<'a> {
 pub fn all(
     grid: Option<&mut Grid>,
     area: Rect,
-    (compass, page, around): (&Compass, &Page, &Around),
+    (compass, page, around): (&dyn Source, &Page, &Around),
     (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> (Vec<(Rect, Hit)>, u16) {
     let from = grid.as_deref().map(Grid::painted_so_far);
@@ -2177,13 +2174,13 @@ pub fn all(
 /// All projects: its title with how many workspaces are tracked, what changed since the
 /// person last looked, then a row for each project beside its lane over one span of weeks,
 /// and the workspaces not tracked at the foot.
-fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) -> u16 {
+fn all_projects(pen: &mut Pen, compass: &dyn Source, page: &Page, around: &Around) -> u16 {
     let theme = pen.theme;
     let (x, right) = (pen.area.x, pen.area.right());
     let text = theme.text.fg;
     let quiet = theme.secondary_words();
     let mut r = 0;
-    let tracked = compass.tracking.tracked.len();
+    let tracked = compass.tracked_folders().len();
     let end = pen.words((x, r), "All projects", (theme.heading, true, TITLE), right);
     let managing = "Manage";
     let manage_wide = pen.button_width(managing);
@@ -2230,7 +2227,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
     if page.managing {
         r = manage(pen, compass, (x, r, right), around.here);
     }
-    if compass.projects.is_empty() || !compass.fresh && compass.projects.len() != tracked {
+    if compass.projects().is_empty() || !compass.fresh() && compass.projects().len() != tracked {
         pen.words((x, r), "Reading each project…", (quiet, false, 100), right);
         return r + 1;
     }
@@ -2241,7 +2238,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
         bold: true,
         ..Font::default()
     };
-    let names = (compass.projects.iter())
+    let names = (compass.projects().iter())
         .map(|p| pen.measure.width(&p.name, bold).ceil() as u16 + 3)
         .max()
         .unwrap_or(SINCE_NAMES)
@@ -2249,7 +2246,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
     pen.heading((x, r), "Since you last looked", None, right);
     r += 1;
     let mut any = false;
-    for project in &compass.projects {
+    for project in compass.projects() {
         let Some(Some(seen)) = page.seen_before.get(&project.root) else {
             continue;
         };
@@ -2283,7 +2280,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
         0
     };
     let lane_right = right.saturating_sub(if next > 0 { next + 3 } else { 0 });
-    let projects: Vec<&Project> = compass.projects.iter().collect();
+    let projects: Vec<&Project> = compass.projects().iter().collect();
     let now = crate::compass::now_ms();
     let span = Span::over(&projects, now, (x + NAMES, lane_right));
     draw_axis(pen, r, span);
@@ -2515,12 +2512,12 @@ fn side_paths(pen: &mut Pen, r: u16, span: Span, project: &Project) {
 
 /// Manage, under All projects' title: each project with its kind and a way to stop tracking
 /// it, and this workspace's own way in when it isn't tracked. Gives the row after it.
-fn manage(pen: &mut Pen, compass: &Compass, (x, r, right): (u16, u16, u16), here: &Path) -> u16 {
+fn manage(pen: &mut Pen, compass: &dyn Source, (x, r, right): (u16, u16, u16), here: &Path) -> u16 {
     let theme = pen.theme;
     let mut r = r;
     pen.heading((x, r), "Tracked", None, right);
     r += 1;
-    for tracked in &compass.tracking.tracked {
+    for tracked in compass.tracked_folders() {
         let name = folder_name(&tracked.folder);
         pen.words((x, r), &name, (theme.text.fg, true, 100), x + 24);
         let (kind, other) = match tracked.kind {
@@ -2568,7 +2565,7 @@ fn manage(pen: &mut Pen, compass: &Compass, (x, r, right): (u16, u16, u16), here
 /// and the view.
 fn project_page(
     pen: &mut Pen,
-    (compass, side): (&Compass, bool),
+    (compass, side): (&dyn Source, bool),
     page: &Page,
     project: &Project,
 ) -> u16 {
@@ -3308,7 +3305,7 @@ fn detail_body(
 /// headings kept, added and gone, and the changes between with their reasons.
 fn plan(
     pen: &mut Pen,
-    compass: &Compass,
+    compass: &dyn Source,
     page: &Page,
     project: &Project,
     (x, r, right): (u16, u16, u16),
@@ -3417,7 +3414,7 @@ fn plan(
     }
     pen.words((at, r), "with now", (quiet, false, NOTE), right);
     r += 2;
-    let Some(found) = compass.drifts.get(&(project.root.clone(), page.since)) else {
+    let Some(found) = compass.drift(&project.root, page.since) else {
         pen.words((x, r), "Reading the plan…", (quiet, false, 100), right);
         return r + 1;
     };
@@ -3618,7 +3615,7 @@ fn boxed(pen: &mut Pen, (x, r, right): (u16, u16, u16), body: Body) -> u16 {
 /// manuscript's sections and its figures.
 fn research(
     pen: &mut Pen,
-    compass: &Compass,
+    compass: &dyn Source,
     page: &Page,
     project: &Project,
     (x, r, right): (u16, u16, u16),
@@ -4209,7 +4206,7 @@ fn architecture_figure(
 /// open it, and its caption under it either way.
 fn figures(
     pen: &mut Pen,
-    compass: &Compass,
+    compass: &dyn Source,
     project: &Project,
     research: &Research,
     (x, r, right): (u16, u16, u16),
@@ -4250,9 +4247,7 @@ fn figures(
             continue;
         };
         let picture = compass
-            .pictures
-            .get(&project.root.join(path))
-            .and_then(Option::as_ref)
+            .picture(&project.root.join(path))
             .filter(|_| !pen.cells());
         match picture {
             Some(picture) => {

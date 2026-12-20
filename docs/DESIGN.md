@@ -5418,6 +5418,12 @@ research (`Weigh`), building a brief, and what a brief is read from (`engineerin
 sent). `cellix compass --json` lists projects as before: the commit times and whether where it
 stands was read, which a window is sent, are left out of it.
 
+Compass's views read it through `cellix_components::compass::Source`: what's tracked and read,
+briefs, drifts, figures, the running catch-up and a preview. A window that reads projects itself
+answers from its own `Compass`; a state window answers from a `Replica` of what its server's
+Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
+server, where the folders are. Both draw the same cells.
+
 ## Crates (proposed)
 
 | Crate | Role |

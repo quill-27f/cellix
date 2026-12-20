@@ -14900,5 +14900,12 @@
     "title": "Compass's values live in cellix-wire, so a server can send a project as it was read to a window that draws its own grid: a research product with a paper, runs, a published row and a note waiting, with its brief and its drift, comes back from the wire's encoding as it went, and cellix compass --json lists projects as before",
     "test": "a_projects_values_cross_the_wire_unchanged",
     "passes": true
+  },
+  {
+    "id": "compass-draws-from-a-source",
+    "milestone": 17,
+    "title": "Compass's views read what Compass read through one Source, so a replica of it, as a server sends a state window, draws the sidebar, a research project's page and All projects cell for cell as the window's own Compass does",
+    "test": "compass_draws_a_replica_of_what_it_read_as_it_draws_itself",
+    "passes": true
   }
 ]

@@ -1,6 +1,7 @@
 //! Layout, drawing and interaction shared by Cellix windows.
 pub mod cdp;
 pub mod commands;
+pub mod compass;
 pub mod console;
 pub mod field;
 pub mod icons;

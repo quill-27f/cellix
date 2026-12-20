@@ -5554,3 +5554,10 @@ Each finding was shown by a test that failed first, then fixed.
 - Test: `a_projects_values_cross_the_wire_unchanged`, a research product with a paper, runs, a published row and a note waiting, with its brief and its drift, through the wire's own encode and decode. Red first: the commit times and `stands_read` came back empty.
 - The 16 tests nobody's list placed are placed by reading them (`harness/state_gaps.py`'s `PLACED`), and Compass's 79 list under claude-gate.
 - Next: (b) the view into cellix-components, frame route pixel-identical; (c) `Object::Compass` and its actions on 1.32, and the state window's Compass.
+
+## 2026-12-20 · Compass's views read through a Source (#115 step 5, Compass (b1))
+
+- `cellix_components::compass::Source` is what Compass's views (sidebar, page, All projects) ask of it: projects and what's tracked, the tracked project of a folder, briefs, drifts, figures, the running catch-up, a preview, and its agents' state. The window's `Compass` implements it. A `Replica` holds what a server sends a state window, built by `Compass::replica`, which finds each folder's tracked project on the server. `Running`, `Waiting` and `LocalBrief` moved to `cellix-wire::compass` with the rest, and `now_ms` to components.
+- The view's code is unchanged apart from reading methods for fields, so the frame route draws as before: the 99 Compass tests pass unchanged.
+- Test: `compass_draws_a_replica_of_what_it_read_as_it_draws_itself`, a tracked research project whose sidebar, page (with its research table) and All projects draw equal grids from the Compass and from its replica. Red first: it didn't compile before `Source` and `Replica` existed.
+- Not yet: the view's files are still in cellix. They move to cellix-components (b2) once claude-panels' palette pieces (a0fd2c20) and threads::wrap_in reach int-040; `give.rs` and `elide` move then too. No tour for this one: it draws nothing new, and b2's move is toured before and after.
