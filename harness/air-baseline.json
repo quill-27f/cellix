@@ -128,6 +128,10 @@
     "'assertion failed: queue.push(4).is_err()' right of a line": 2,
     "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
     "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
+    "'queue.push(4).is_err()\\n' left of a line": 4,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
     "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
     "'thread panicked at src/queue.rs:16:9:' right of a line": 2
   },
@@ -394,6 +398,15 @@
     "'on papers/scanned-figure.pdf, page 1' left of a line": 2,
     "'on papers/scanned-figure.pdf, page 1' right of a line": 2,
     "ink at 576x2400 above a line": 1
+  },
+  "175-ports-wide": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-hover": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-light": {
+    "'Stop forwarding' above a line": 3
   },
   "176-review-suggested": {
     "'/// Returned when the queue is full.' left of a line": 0,
@@ -3870,9 +3883,18 @@
     "ink at 1984x192 left of a line": 5
   },
   "desktop-native-menu": {
-    "ink at 1344x384 right of a line": 2,
-    "ink at 1344x448 right of a line": 2,
-    "ink at 1344x480 right of a line": 2
+    "ink at 1408x224 right of a line": 3,
+    "ink at 1408x320 right of a line": 2,
+    "ink at 1408x384 right of a line": 2,
+    "ink at 1408x480 right of a line": 2,
+    "ink at 1408x672 right of a line": 2
+  },
+  "desktop-native-menu-light": {
+    "ink at 1408x224 right of a line": 3,
+    "ink at 1408x320 right of a line": 2,
+    "ink at 1408x384 right of a line": 2,
+    "ink at 1408x480 right of a line": 2,
+    "ink at 1408x672 right of a line": 2
   },
   "desktop-native-palette": {
     "ink at 672x288 left of a line": 0,
@@ -3881,6 +3903,14 @@
   "desktop-offline-browser": {
     "ink at 1024x224 above a line": 1,
     "ink at 960x192 right of a line": 0
+  },
+  "desktop-ports-dark": {
+    "ink at 1920x896 above a line": 3,
+    "ink at 1920x960 above a line": 3
+  },
+  "desktop-ports-light": {
+    "ink at 1920x896 above a line": 3,
+    "ink at 1920x960 above a line": 3
   },
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
@@ -4167,5 +4197,9 @@
   },
   "scale-wide-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
+  },
+  "108-terminal-find-first-short": {
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
   }
 }

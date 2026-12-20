@@ -332,6 +332,70 @@ fn copy_path_on_the_selection_copies_a_path_a_line() {
     assert_eq!(app.view.outgoing_clipboard.take(), Some(whole));
 }
 
+/// A window that opens files on its own computer offers Reveal in Finder and Open with Default
+/// App on a file, and Download only where the workspace is on another machine; each asks the
+/// window for that file, and a window that can't is offered none of them (#106).
+#[test]
+fn a_window_that_opens_files_on_its_own_computer_is_offered_them() {
+    use cellix_wire::files::Open;
+    let (_dir, mut app) = project();
+    right(&mut app, "alpha.txt");
+    let text = screen(&app).text();
+    assert!(
+        !text.contains("Reveal in Finder") && !text.contains("Download"),
+        "{text}"
+    );
+    press(&mut app, "box", Mods::default());
+
+    app.view.files_to_client = true;
+    right(&mut app, "alpha.txt");
+    let text = screen(&app).text();
+    assert!(text.contains("Reveal in Finder"), "{text}");
+    assert!(text.contains("Open with Default App"), "{text}");
+    assert!(
+        !text.contains("Download…"),
+        "local: nothing to download: {text}"
+    );
+    assert!(
+        !text.contains("Open in Browser"),
+        "a text file isn't a page: {text}"
+    );
+    choose_from_menu(&mut app, "Open with Default App");
+    let alpha = root(&app).join("alpha.txt");
+    assert_eq!(
+        app.take_outgoing(0).file_offer,
+        Some((Open::DefaultApp, alpha.clone()))
+    );
+
+    // A page is offered to the window's browser.
+    std::fs::write(root(&app).join("page.html"), "<p>hi").unwrap();
+    app.refresh_tree();
+    right(&mut app, "page.html");
+    assert!(screen(&app).text().contains("Open in Browser"));
+    choose_from_menu(&mut app, "Open in Browser");
+    assert_eq!(
+        app.take_outgoing(0).file_offer,
+        Some((Open::Browser, root(&app).join("page.html")))
+    );
+
+    app.view.files_remote = true;
+    right(&mut app, "alpha.txt");
+    assert!(screen(&app).text().contains("Download…"));
+    choose_from_menu(&mut app, "Download…");
+    assert_eq!(
+        app.take_outgoing(0).file_offer,
+        Some((Open::Download, alpha))
+    );
+    // A folder on another machine isn't copied down just to be shown: Download… asks for it,
+    // with progress and Cancel; Reveal in Finder is dimmed on a folder there.
+    right(&mut app, "box");
+    let text = screen(&app).text();
+    assert!(text.contains("Download…"), "{text}");
+    // Reveal is there but unavailable: choosing it asks the window for nothing.
+    choose_from_menu(&mut app, "Reveal in Finder");
+    assert_eq!(app.take_outgoing(0).file_offer, None);
+}
+
 /// Cut File on the selection and Paste Files on a folder moves every file chosen into it.
 #[test]
 fn cut_and_paste_moves_every_selected_file_into_a_folder() {

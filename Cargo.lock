@@ -862,6 +862,7 @@ dependencies = [
  "png 0.18.1",
  "portable-pty",
  "rmpv",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

@@ -9,10 +9,11 @@ use cellix_render::{
 };
 use cellix_wire::{
     AboveTab, AgentRow, BarPlace, BitmapHead, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Conn,
-    Display, DisplayChange, Dropped, FileItem, Hello, InboxItem, InboxKind, InboxTarget, Incoming,
-    Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pipe, Pointer, QuitResult,
-    QuitState, RefuseReason, Refused, ServerMsg, StatusItems, StatusRoom, Stream, StreamOptions,
-    Summary, Tier, TileState, Urgency, ViewFacts, Welcome, WireCommand, WorkspaceAsk, armor, frame,
+    Display, DisplayChange, Dropped, FileItem, Forward, Hello, InboxItem, InboxKind, InboxTarget,
+    Incoming, Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pipe, Pointer,
+    QuitResult, QuitState, RefuseReason, Refused, ServerMsg, StatusItems, StatusRoom, Stream,
+    StreamOptions, Summary, Tier, TileState, Urgency, ViewFacts, Welcome, WireCommand,
+    WorkspaceAsk, armor, frame,
 };
 use serde::Serialize;
 
@@ -135,6 +136,10 @@ fn client_messages() -> Vec<ClientMsg> {
             picture: None,
         },
         ClientMsg::Transfer("\x1b]5113;ac=send\x1b\\".into()),
+        ClientMsg::Forwards(vec![Forward {
+            remote: 5173,
+            local: 51001,
+        }]),
         ClientMsg::Chrome(Chrome {
             bar: BarPlace::SharedRow { left: 2, right: 30 },
             above: Some(AboveTab::Notifications),
@@ -243,6 +248,7 @@ fn server_messages() -> Vec<ServerMsg> {
         },
         ServerMsg::Summary(summary()),
         ServerMsg::Transfer("packet".into()),
+        ServerMsg::StopForward(5173),
         ServerMsg::Said("Saved".into()),
         ServerMsg::Workspace(WorkspaceAsk::ScheduleBrief(
             "/home/me/api".into(),

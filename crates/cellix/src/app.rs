@@ -3,6 +3,7 @@ mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
+use cellix_wire::files::Open;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -96,6 +97,7 @@ mod layer;
 pub(crate) mod layouts;
 mod links;
 mod peek;
+mod port_list;
 mod remote;
 mod report;
 mod reviewer;
@@ -2169,6 +2171,8 @@ pub struct App {
     agent_program: Option<String>,
     /// Where the agents here meet on a port or a file, and the look for it under way.
     clashes: clashes::Watch,
+    /// What listens on a port here, for the Ports tab.
+    ports: port_list::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
@@ -2347,6 +2351,7 @@ impl App {
             #[cfg(test)]
             agent_program: None,
             clashes: clashes::Watch::default(),
+            ports: port_list::Watch::default(),
             #[cfg(test)]
             turn_at: None,
             kept_names: std::collections::BTreeMap::new(),
@@ -4310,7 +4315,7 @@ impl App {
             self.say(error);
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let clashed = self.poll_clashes();
+        let clashed = self.poll_clashes() | self.poll_ports();
         let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
@@ -10925,7 +10930,8 @@ impl App {
     /// Code's editor makes room over its first line while its Find is open; a terminal's top
     /// row had nothing to scroll it out from under (#126, 108-terminal-find). Its program
     /// keeps its size, so it isn't told to redraw, and its last rows are out of sight until
-    /// Find moves on or is put away.
+    /// Find moves on or is put away. Where that would put the match out of sight too, it's
+    /// drawn only as much lower as keeps it in sight.
     fn find_lift(&self, screen: Rect) -> u16 {
         if !self.find_on_pane() || self.dock.listing() {
             return 0;
@@ -10936,11 +10942,32 @@ impl App {
         // The bar stands a row under the screen's top, which it leaves in sight.
         let bar = self.find_bar();
         let covered = bar.bottom().saturating_sub(screen.y);
-        let under = row >= i32::from(bar.y.saturating_sub(screen.y)) && row < i32::from(covered);
-        // A row more, so its first row has the row of air under the bar it has over it: right
-        // under, the panel's foot was 7 px over a "$" (ui-expert, 108-terminal-find-first).
-        let lift = covered + 1;
-        if under && lift < screen.h { lift } else { 0 }
+        // Where the match's row is drawn, in the window's rows: zoomed, a program's rows are
+        // smaller or larger than the window's, and compared row for row, one drawn under the
+        // bar was taken to be clear of it (Codex, batch 7's review, 9).
+        let zoom = self.program_zoom();
+        let scale = f32::from(zoom) / 100.0;
+        let (top, foot) = (row as f32 * scale, (row + 1) as f32 * scale);
+        let under = foot > f32::from(bar.y.saturating_sub(screen.y)) && top < f32::from(covered);
+        if !under {
+            return 0;
+        }
+        // Drawn that much lower, whether the match's row is still drawn: the program keeps its
+        // rows, and those past the screen's foot aren't. On a terminal four rows high the bar
+        // and its air left one row, and the match on the second was cut off.
+        let fits = |lift: u16| {
+            lift < screen.h
+                && row < i32::from(Self::program_size((screen.w, screen.h - lift), zoom).1)
+        };
+        // Lower by as much as clears the bar with `air` rows under it.
+        let clear = |air: u16| (f32::from(covered + air) - top).ceil().max(0.0) as u16;
+        // The whole screen under the bar and a row of air: right under, the panel's foot was
+        // 7 px over a "$" (ui-expert, 108-terminal-find-first). Else just the match, with its
+        // air, or, where even that doesn't fit, right under the bar.
+        [covered + 1, clear(1), clear(0)]
+            .into_iter()
+            .find(|&lift| fits(lift))
+            .unwrap_or(0)
     }
 
     /// Where the terminal in front is drawn and pressed: its screen, less the rows Find's
@@ -12313,6 +12340,7 @@ impl App {
             Command::ToggleTerminal => self.toggle_terminal(),
             Command::NewTerminal => self.open_agent(crate::agents::SHELL.1),
             Command::ShowBrowser => self.show_browser(),
+            Command::ShowPorts => self.toggle_ports(),
             Command::ShowInbox => self.ask_above(crate::above::Tab::Notifications),
             Command::ShowWorkspaces => self.ask_above(crate::above::Tab::Workspaces),
             Command::ShowComments if self.dock.showing(Front::Comments) => {
@@ -15744,6 +15772,12 @@ impl App {
             self.dock.tops.wheel(view, up, limit);
             return true;
         }
+        if self.dock.front == Front::Ports {
+            if mouse.kind == MouseKind::Left {
+                self.ports_press(x, y);
+            }
+            return true;
+        }
         if self.dock.front == Front::Problems {
             if mouse.kind == MouseKind::Left {
                 match self.problem_ask_at(y) {
@@ -16800,6 +16834,10 @@ impl App {
         }
         if self.dock.front == Front::Problems {
             self.draw_problems(grid, under_strip(screen));
+            return;
+        }
+        if self.dock.front == Front::Ports {
+            self.draw_ports(grid, under_strip(screen));
             return;
         }
         if self.dock.front == Front::Comments {
@@ -22366,7 +22404,7 @@ impl App {
                 format!("Cut {n} Files"),
             ),
         };
-        let items = vec![
+        let mut items = vec![
             MenuItem::new("New File", MenuAction::NewFile(dir.clone())),
             MenuItem::new("New Folder", MenuAction::NewFolder(dir.clone())),
             MenuItem::new("Rename", MenuAction::Rename(target.clone()))
@@ -22412,6 +22450,41 @@ impl App {
                 },
             ),
         ];
+        // What opens on the window's own computer is offered to a window that can.
+        if self.view.files_to_client && one {
+            items.push(
+                MenuItem::new(
+                    "Reveal in Finder",
+                    MenuAction::OfferFile(Open::Reveal, target.clone()),
+                )
+                .after_rule()
+                // A folder on another machine isn't copied down to be shown: Download… asks for
+                // that, with its progress and Cancel.
+                .when(entry && !(self.view.files_remote && target.is_dir())),
+            );
+            items.push(
+                MenuItem::new(
+                    "Open with Default App",
+                    MenuAction::OfferFile(Open::DefaultApp, target.clone()),
+                )
+                .when(target.is_file()),
+            );
+            if is_web_page(&target) {
+                items.push(MenuItem::new(
+                    "Open in Browser",
+                    MenuAction::OfferFile(Open::Browser, target.clone()),
+                ));
+            }
+            if self.view.files_remote {
+                items.push(
+                    MenuItem::new(
+                        "Download…",
+                        MenuAction::OfferFile(Open::Download, target.clone()),
+                    )
+                    .when(entry),
+                );
+            }
+        }
         self.show_menu((x, y), items);
     }
 
@@ -22443,7 +22516,7 @@ impl App {
             let fallback = PathBuf::new();
             action(path.clone().unwrap_or(fallback))
         };
-        let items = vec![
+        let mut items = vec![
             MenuItem::new("Close", MenuAction::CloseTab(index)),
             MenuItem::new("Close Others", MenuAction::CloseOtherTabs(index)).when(others),
             MenuItem::new("Close All", MenuAction::CloseAllTabs),
@@ -22457,6 +22530,25 @@ impl App {
                 .when(path.is_some()),
             MenuItem::new("Reveal in Sidebar", on_file(MenuAction::Reveal)).when(path.is_some()),
         ];
+        if let (true, Some(file)) = (self.view.files_to_client, &path) {
+            items.push(
+                MenuItem::new(
+                    "Reveal in Finder",
+                    MenuAction::OfferFile(Open::Reveal, file.clone()),
+                )
+                .after_rule(),
+            );
+            items.push(MenuItem::new(
+                "Open with Default App",
+                MenuAction::OfferFile(Open::DefaultApp, file.clone()),
+            ));
+            if is_web_page(file) {
+                items.push(MenuItem::new(
+                    "Open in Browser",
+                    MenuAction::OfferFile(Open::Browser, file.clone()),
+                ));
+            }
+        }
         self.show_menu((x, y), items);
     }
 
@@ -23049,6 +23141,7 @@ impl App {
             MenuAction::CopyFile { paths, cut } => self.copy_files(paths, cut),
             MenuAction::PasteFiles(dir) => self.paste_files_into_checked(dir),
             MenuAction::Reveal(path) => self.reveal_in_sidebar(&path),
+            MenuAction::OfferFile(action, path) => self.view.file_offer = Some((action, path)),
             MenuAction::OpenLink(address) => {
                 // From peek, where the page may open in the side pane under it.
                 self.peek = None;
@@ -23813,6 +23906,31 @@ impl App {
             .selected
             .and_then(|index| self.explorer.entries.get(index))
             .map(|entry| entry.path.clone())
+    }
+
+    /// The folder an upload from this window lands in: the one chosen in the Explorer, or the
+    /// folder a chosen file is in, else the workspace's own.
+    pub(crate) fn upload_dir(&self) -> PathBuf {
+        let root = self.workspace.root().to_path_buf();
+        match self.explorer_chosen() {
+            Some(chosen) if chosen.is_dir() && chosen.starts_with(&root) => chosen,
+            Some(chosen) => chosen
+                .parent()
+                .filter(|p| p.starts_with(&root))
+                .map_or(root, Path::to_path_buf),
+            None => root,
+        }
+    }
+
+    /// A file this window uploaded is in the workspace now: say where, and show it.
+    pub(crate) fn uploaded(&mut self, path: &Path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let at = self.relative(path);
+        self.say(format!("Uploaded {name} to {at}"));
+        self.reveal_in_sidebar(path);
     }
 
     /// Copies or cuts the files selected in the Explorer, to paste into a folder there.
@@ -28113,6 +28231,7 @@ impl App {
         let panel = self.dock_panel()?;
         let limit = match self.dock.front {
             Front::Problems => (self.problems_last(), 3),
+            Front::Ports => (self.ports_last(), 3),
             Front::Log => (self.dock.log_last(panel.h), 3),
             Front::Comments => {
                 let (listed, resolved) = self.shown_threads();
@@ -30580,6 +30699,8 @@ mod page_numbers_tests;
 #[cfg(test)]
 mod pane_tab_tests;
 #[cfg(test)]
+mod port_tests;
+#[cfg(test)]
 mod remote_tests;
 #[cfg(test)]
 mod reply_tests;
@@ -31135,6 +31256,16 @@ impl App {
         grid.lift_since(buttons, raise);
     }
 }
+/// A file a browser shows as it is: a page or a picture it draws itself.
+fn is_web_page(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "html" | "htm" | "xhtml" | "svg"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -43852,6 +43983,137 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let grid = screen(&app);
         let (text, _) = row_chars(&grid, pane, pane.y + 1);
         assert!(text.starts_with("a queue here"), "{text:?}");
+    }
+
+    /// Polls until a line of the terminal in front has `want`: zoomed, its letters are
+    /// painted rather than set in the grid's cells.
+    fn printed(app: &mut App, want: &str) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            app.fit_dock();
+            let rows = app.dock.session().map(Session::rows).unwrap_or_default();
+            if rows.iter().any(|row| row.contains(want)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {want}: {rows:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Where the terminal's match is painted, zoomed, in units.
+    fn match_painted(grid: &Grid, colour: cellix_render::Rgb) -> Option<cellix_render::Bounds> {
+        let fills = grid.paint.iter().filter_map(|p| match p {
+            cellix_render::Paint::Image { bounds, color, .. } if *color == colour => Some(*bounds),
+            _ => None,
+        });
+        fills.min_by_key(|b| (b.y, b.x))
+    }
+
+    /// At half size two of a program's rows stand in a window row, so its rows from the
+    /// bar's second on are drawn under the bar's foot: compared row for row with the window's,
+    /// one was taken to be below it and left hidden (Codex, batch 7's review, 9). What's
+    /// compared is where it's drawn, and a press there still lands on it.
+    #[test]
+    fn a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.view.program_zoom = 50;
+        let lines = "for i in 0 1 2 3 4 5 6 7 8 9; do echo needle$i here; done; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        printed(&mut app, "needle9");
+        app.dock.focused = true;
+        assert_eq!(app.program_zoom(), 50);
+        let pane = app.dock_screen().unwrap();
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        let bar = app.find_bar();
+        // The program's row whose top, at half size, is drawn in the bar's last row: its
+        // own number is past the bar's rows, so row for row it was taken to be clear.
+        let row = (bar.bottom() - 1 - pane.y) * 2;
+        assert!(
+            row >= bar.bottom() - pane.y && row < 10,
+            "row {row}, bar {bar:?}"
+        );
+        typed(&mut app, &format!("needle{row}"));
+        shows(&mut app, "1 of 1");
+        let grid = screen(&app);
+        let unit = cellix_render::UNIT;
+        let current = app.view.theme.current_match();
+        let painted = match_painted(&grid, current).expect("the match is drawn");
+        assert!(
+            painted.y >= i32::from(bar.bottom()) * unit,
+            "the match painted from {} rows, the bar's end at {}",
+            painted.y as f32 / unit as f32,
+            bar.bottom()
+        );
+        assert!(
+            painted.y + painted.h <= i32::from(pane.bottom()) * unit,
+            "and in sight"
+        );
+        let x = (painted.x + painted.w / 2) as f32 / unit as f32;
+        let y = (painted.y + painted.h / 2) as f32 / unit as f32;
+        let size = app.dock.session().unwrap().size();
+        let ((_, line), _) = app.program_pointer(app.shown_screen(pane), size, (x, y));
+        assert_eq!(line, row, "a press on the match lands on its line");
+    }
+
+    /// On a terminal four rows high, the bar's rows and the row of air under them left one
+    /// row, too few for a match on the second: lifted that far it was cut off. It's lifted
+    /// only as far as the match is still in sight (Codex, batch 7's review, 9).
+    #[test]
+    fn a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        let lines = "echo first; echo 'a queue here'; echo third; cat";
+        let argv = ["sh".to_string(), "-c".to_string(), lines.to_string()];
+        let root = app.workspace.root().to_path_buf();
+        app.start_session("Stand-in", &argv, &[], &root);
+        shows(&mut app, "third");
+        let tall = app.dock_screen().unwrap().h;
+        app.handle(Event::Resize(160, 40 - (tall - 4)));
+        app.fit_dock();
+        let pane = app.dock_screen().unwrap();
+        assert_eq!(pane.h, 4, "{pane:?}");
+        app.dock.focused = true;
+
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        typed(&mut app, "queue");
+        shows(&mut app, "1 of 1");
+        let grid = screen(&app);
+        let bar = app.find_bar();
+        let current = app.view.theme.current_match();
+        let marked = (pane.y..pane.bottom())
+            .find(|y| (pane.x..pane.right()).any(|x| grid.cell(x, *y).style.bg == current))
+            .expect("the match is drawn");
+        assert!(
+            marked >= bar.bottom(),
+            "the match on row {marked}, the bar's rows end at {}",
+            bar.bottom()
+        );
+        let (_, line) = app.session_spot(pane.x + 4, marked);
+        assert_eq!(line, 1, "a press on the match lands on its line");
+        // On the pane's last row its ring ends short of the pane's border, which is drawn
+        // over the row's last pixel: it lost its foot there (ui-expert, the short scene).
+        assert_eq!(marked, pane.bottom() - 1, "on the last row");
+        let focus = app.view.theme.focus;
+        let ring = grid.paint.iter().find_map(|p| match p {
+            cellix_render::Paint::Panel { bounds, border, .. } if *border == Some(focus) => {
+                Some(*bounds)
+            }
+            _ => None,
+        });
+        let ring = ring.expect("the match is ringed");
+        let unit = cellix_render::UNIT;
+        assert!(
+            ring.y + ring.h <= i32::from(pane.bottom()) * unit - unit / 16,
+            "the ring ends at {}, the pane at {}",
+            ring.y + ring.h,
+            i32::from(pane.bottom()) * unit
+        );
     }
 
     /// What the stand-in agent wrote down, once it has `want`.

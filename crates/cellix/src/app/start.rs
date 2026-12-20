@@ -399,7 +399,9 @@ pub(super) mod tests {
         let Overlay::Menu(menu) = &app.view.overlay else {
             unreachable!()
         };
-        let x = menu.area().x + 2;
+        // The menu now holds its longest item whole and can reach past the pane's left edge:
+        // the place is on the pane's rows, inside the menu.
+        let x = (menu.area().x + 2).max(app.dock_area().unwrap().x + 2);
         let y = others
             .iter()
             .map(|program| place_of(&list, crate::agents::display_name(program)).1)
