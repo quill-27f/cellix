@@ -5508,6 +5508,19 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one question never answers another asked in its place. Esc answers with the button labelled
   Cancel, since a state window has only the question's buttons to send.
   `state_question_tests` checks both routes side by side.
+- Review is a component too (`cellix_components::review::View`): the changed files' column,
+  the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
+  lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it
+  reads the turns, changes and both sides of the file in front off the main thread, stages a
+  hunk, undoes one and commits. What Review shows are values in `cellix_wire::review` (a
+  change, a file's two sides lined up, turns, commits, what agents attached, the reviewer's
+  comments), which cellix-review re-exports from where they were, so cellix-components
+  depends on neither cellix-review nor the highlighter. A `View` is generic over the kind of a
+  highlighted span, with a `colour` that names its colour: the app fills it with
+  `cellix_lang::Token` and the theme's colours. One thing is still read from the machine as
+  it's drawn: whether a hunk is in git's index, through the `index` function the app gives
+  it (`cellix_review::index_text`). A state window's Review will have that, the test runs and
+  the files and diff from its replica, in a later wire minor.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

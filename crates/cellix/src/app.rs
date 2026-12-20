@@ -4618,7 +4618,11 @@ impl App {
         if editor != Some(path) {
             return Ok(());
         }
-        if !self.review.as_ref().is_some_and(Review::is_proposal) {
+        if !self
+            .review
+            .as_ref()
+            .is_some_and(|review| review.is_proposal())
+        {
             self.review = None;
         }
         if self.view.maximized == Some(Maximized::Pane) {
@@ -4634,7 +4638,11 @@ impl App {
     /// What an agent that asked for `path` is told: that it's on screen, or why not.
     fn shown_for_agent(&self, path: &Path) -> String {
         let file = self.relative(path);
-        if self.review.as_ref().is_some_and(Review::is_proposal) {
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|review| review.is_proposal())
+        {
             format!("Opened {file}, behind the proposed change the reviewer has in front")
         } else if !self.view.in_front {
             let name = self.workspace.root().file_name().unwrap_or_default();
@@ -17136,7 +17144,7 @@ impl App {
 
     fn new_review(&self, root: PathBuf) -> Review {
         let mut review = Review::new(root, self.registry.clone());
-        review.tests.clone_from(&self.tests);
+        review.tests = crate::review::test_runs(&self.tests);
         review.list_width.set(self.sidebar_width() - 1);
         review.measure = Some(self.view.measure.clone());
         review
@@ -19415,7 +19423,7 @@ impl App {
                 self.say(text);
                 self.tests.push(run);
                 if let Some(review) = &mut self.review {
-                    review.tests.clone_from(&self.tests);
+                    review.tests = crate::review::test_runs(&self.tests);
                 }
             }
             // Another agent's plan waits its turn; a new version of the open one replaces it,
