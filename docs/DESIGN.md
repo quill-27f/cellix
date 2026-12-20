@@ -5535,9 +5535,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   filled and one that loses work in the error colour. A state window draws the first question
   the server sent over everything and, while it's up, gives it every key and press, as a frame
   window does. Each answer is an `Answer` act aimed at the question's id, so a press meant for
-  one question never answers another asked in its place. Esc answers with the button labelled
-  Cancel, since a state window has only the question's buttons to send.
-  `state_question_tests` checks both routes side by side.
+  one question never answers another asked in its place. Its pick starts at the question's
+  `default`, the frame dialog's own starting pick, and Esc answers with its `cancel`, the button
+  that loses and allows nothing (Cancel, Keep control, OK, Don't allow); from a server before
+  1.30, which names neither, Enter waits for a pick the keys made and Esc takes only a Cancel.
+  Keys and presses answer only the question the client has put on the screen, at the size it
+  was drawn: one that came since, drawn but not yet presented, or a layout a resize moved,
+  takes the input and answers nothing. A paste is never an answer (Codex's batch 8 review, 4
+  and 6). `state_question_tests` checks both routes side by side.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

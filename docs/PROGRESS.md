@@ -5738,3 +5738,22 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Test, red first: `the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font`. Tests changed with the layout: `the_status_row_leaves_the_workspace_chips_their_room` now finds what's said and the caret between the chips; `a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file` read the label of a tab with no path from the status row, which no longer names it, and the state harness's first screen read the path before Ln.
 - Tour: 09-commands-state and its cells tier, air clean (2 known). ui-expert: font, centring and spacing right on both tiers. It noted the workspace bar's thin rule after the + chip stands with nothing after it when nothing is said; the terminal's bar draws it, on the frame route too, so it isn't this change's (left for the bar's owner).
 
+## 2026-12-20 · A question asked again gets its own frame, and says so once (Codex's batch 8 review, 1)
+
+- A question asked again because its file changed can look just as the last one did, and the frame sender skips a frame with no pixel changed. Its id then took the last frame's number, and that frame's earlier acknowledgement let a frame window's n answer a question it never saw, discarding the later edit. The server now sends the first frame drawn with a question new to that window whole (`Client::question_sent`, a sender restart), ties the id only to a frame really made, and keeps the earliest frame that showed that id, so a later redraw doesn't overwrite it and refuse a real answer.
+- Reload Theirs asked again put "This changed since you were asked." in front of the detail each time; it's put there once.
+- Tests, red first: `a_question_asked_again_in_the_same_pixels_waits_for_its_own_frame` (two n's with no acknowledgement close nothing and keep the later edit; the frame window answers once it has the re-ask's own frame), `a_question_asked_again_twice_says_it_changed_once`.
+
+## 2026-12-20 · A state window's Enter and Esc answer as the frame's do (Codex's batch 8 review, 4)
+
+- A question reached a state window with its labels and nothing else, and its pick started at the first button: Enter on Delete deleted where the frame window's dialog starts at Cancel, and Don't allow and Keep control turned into Allow once and Let agent drive. Esc looked for a button labelled Cancel, so it missed Keep control and OK.
+- The server now fills 1.30's `Question::default` with the frame dialog's starting pick and `cancel` with the first button that loses and allows nothing (`Choice::is_safe`: Cancel, Keep control, OK, Don't allow). The state window starts its pick at `default` and answers Esc with `cancel`. From a server that names no default, Enter answers only once the keys have moved the pick, and Esc only a Cancel.
+- Tests, red first: `enter_and_esc_answer_with_the_question_s_default_and_cancel` (window: Delete's Enter is Cancel, Keep control's Esc, OK's Esc; an older server's Enter waits for a pick), `a_question_carries_its_default_and_cancel` (server: Save changes? starts at Save, Esc is Cancel).
+
+## 2026-12-20 · A state window answers only the question on its screen (Codex's batch 8 review, 6)
+
+- Keys and presses looked at the latest replica before what was drawn: with Q1 drawn, Q2 put in its place and not yet drawn, an n carried Q2's id, which the server's check can't catch. The question now keeps what it drew and the screen it drew it on, and the client says when that is on the screen (`Window::presented`: the terminal after it flushes a frame, the workspace in front and uncovered; Desktop after it paints the state grid, not dimmed). Keys and presses answer only that question at that size; meanwhile they're taken and answer nothing.
+- A paste reached the window as typed text, so pasting "n" under Save changes? answered Don't Save; the frame route takes no paste in a dialog. Pastes go through `Window::paste`, which a question ignores.
+- The window tests' `batch` now only draws, as a client draws what came, and the state harness's client presents what it draws.
+- Test, red first: `only_the_question_on_the_screen_is_answered` (an n for Q2 not drawn, then drawn and not presented, answers nothing; a pasted n types nothing and answers nothing; after a resize nothing until drawn again; then n answers Q2).
+

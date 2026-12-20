@@ -740,6 +740,21 @@ fn close_a_beside_b(core: &mut Core, a: &mut Raw) -> (ObjectId, ObjectId, Questi
     (a_txt, b_txt, question)
 }
 
+/// A question reaches a state window with the answer Enter gives and Esc's: the frame
+/// window's starting pick and its Cancel, so Enter there answers as it does here (Codex's
+/// batch 8 review, 4).
+#[test]
+fn a_question_carries_its_default_and_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut a = Raw::attach(&mut core);
+    let (_, _, question) = close_a_beside_b(&mut core, &mut a);
+    let labels: Vec<&str> = question.buttons.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["Save", "Don't Save", "Cancel"]);
+    assert_eq!(question.default, Some(0), "the frame's pick is Save");
+    assert_eq!(question.cancel, Some(2), "Esc is Cancel");
+}
+
 fn labels(core: &Core) -> Vec<String> {
     (core.app().state_shell().tabs.into_iter())
         .map(|t| t.label)
@@ -871,6 +886,52 @@ fn a_frame_answer_waits_until_the_window_has_acknowledged_the_question_asked_aga
         again.contains("changed since you were asked") && !first.contains("changed since"),
         "the question asked again says so: {again}"
     );
+    frame.send(&mut core, cellix_wire::Input::Text("n".into()));
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed once asked and seen");
+}
+
+/// A question asked again looks just as the one before it did, where the same words are
+/// asked about a file behind another: no pixel differs, yet it's a new question, and the
+/// window has seen it only once it acknowledges a frame sent after it was asked. The
+/// acknowledgement of the frame that showed the last one doesn't count (Codex's batch 8
+/// review, 1).
+#[test]
+fn a_question_asked_again_in_the_same_pixels_waits_for_its_own_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let mut frame = super::state_harness::FrameClient::attach(&mut core, (80, 24));
+    let mut a = Raw::attach(&mut core);
+    let (a_txt, _, _) = close_a_beside_b(&mut core, &mut a);
+    frame.settle(&mut core);
+    core.app_mut().state_edit(a_txt, 0, 0, "z").unwrap();
+    frame.send(&mut core, cellix_wire::Input::Text("n".into()));
+    let again = text(&frame);
+    assert!(again.contains("changed since you were asked"), "{again}");
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "asked again, seen");
+    core.app_mut().state_edit(a_txt, 0, 0, "w").unwrap();
+    let n = || ClientMsg::Input(cellix_wire::Input::Text("n".into()));
+    for _ in 0..2 {
+        // Nothing the server draws reaches the window, and it acknowledges nothing.
+        frame.conn.send(&n()).unwrap();
+        for _ in 0..6 {
+            core.step(Instant::now());
+        }
+    }
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "nothing closed unseen");
+    assert_eq!(text_of(&core, a_txt), "wzxone\n", "the later edit kept");
+    frame.settle(&mut core);
+    let now = text(&frame);
+    let dialog = |line: &&str| {
+        ["Save changes", "changed since you were asked", "[Cancel]"]
+            .iter()
+            .any(|w| line.contains(w))
+    };
+    for line in again.lines().filter(dialog) {
+        assert!(
+            now.contains(line),
+            "asked again in the very same words: {line:?} in {now}"
+        );
+    }
     frame.send(&mut core, cellix_wire::Input::Text("n".into()));
     assert_eq!(labels(&core), ["b.txt"], "a.txt closed once asked and seen");
 }

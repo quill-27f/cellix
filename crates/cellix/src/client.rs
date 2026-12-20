@@ -818,6 +818,16 @@ impl Space {
         }
     }
 
+    /// The screen just written shows this workspace's window, uncovered: a state window's
+    /// question in it can be answered now.
+    pub fn presented_state(&mut self) {
+        if let Self::Remote(remote) = self
+            && let Some(state) = remote.state.get_mut()
+        {
+            state.presented();
+        }
+    }
+
     /// What goes to the terminal as it is: kitty's file transfer, a clipboard read.
     pub fn take_terminal(&mut self) -> Vec<String> {
         match self {
@@ -1414,17 +1424,15 @@ impl Remote {
         if !self.drawing_state() {
             return Some(msg);
         }
-        let input = match msg {
-            ClientMsg::Input(input) => input,
-            ClientMsg::Paste(wire::Paste::Text(text)) => wire::Input::Text(text),
-            other => return Some(other),
-        };
         let measure = self.measure.clone();
-        let out = self
-            .state
-            .get_mut()
-            .as_mut()
-            .map(|state| state.input(&input, measure.as_ref()))
+        let out =
+            match msg {
+                ClientMsg::Input(input) => (self.state.get_mut().as_mut())
+                    .map(|state| state.input(&input, measure.as_ref())),
+                ClientMsg::Paste(wire::Paste::Text(text)) => (self.state.get_mut().as_mut())
+                    .map(|state| state.paste(&text, measure.as_ref())),
+                other => return Some(other),
+            }
             .unwrap_or_default();
         self.state_out(out);
         self.changed = true;

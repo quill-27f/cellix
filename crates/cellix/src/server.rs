@@ -133,6 +133,10 @@ struct Client {
     /// The workspace's question as a frame sent to it showed it: that frame's number and the
     /// question's id. Its window has seen the question once it acknowledges that frame.
     showing: Option<(u64, cellix_wire::state::ObjectId)>,
+    /// The question the last frame sent to it showed, by its id. One asked again can look
+    /// just as the last did, so the first frame drawn with it is sent whole, never skipped
+    /// as unchanged: only its own frame's acknowledgement says the window has it.
+    question_sent: Option<cellix_wire::state::ObjectId>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -623,6 +627,7 @@ impl Core {
             facts: None,
             acked: 0,
             showing: None,
+            question_sent: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -1338,10 +1343,22 @@ impl Core {
         }
         let drawn = self.app.question_drawn(view);
         let client = &mut self.clients[index];
+        if drawn.is_some() && drawn != client.question_sent {
+            // A question new to this window gets a frame of its own, though no pixel differs
+            // from the last question's (Codex's batch 8 review, 1).
+            client.sender.restart();
+        }
         let made = client.sender.frame_owned(next, scroll, &mut client.sent);
-        if let Some(id) = drawn {
-            // The frame just made shows it, or, where nothing changed, the last one sent.
-            client.showing = Some((client.sender.seq(), id));
+        if let Some(id) = drawn
+            && made.is_some()
+        {
+            // The earliest frame that showed it: the window has it once it acknowledges that.
+            if client.showing.is_none_or(|(_, showing)| showing != id) {
+                client.showing = Some((client.sender.seq(), id));
+            }
+            client.question_sent = Some(id);
+        }
+        if drawn.is_some() {
             self.question_acked(index);
         }
         let client = &mut self.clients[index];

@@ -127,9 +127,9 @@ impl CellixView {
         if !self.drawing_state() {
             return false;
         }
-        let input = match msg {
-            ClientMsg::Input(input) => input.clone(),
-            ClientMsg::Paste(Paste::Text(text)) => Input::Text(text.clone()),
+        let (input, pasted) = match msg {
+            ClientMsg::Input(input) => (input.clone(), None),
+            ClientMsg::Paste(Paste::Text(text)) => (Input::Text(text.clone()), Some(text)),
             _ => return false,
         };
         // Presses land where the window last drew, so it has drawn what's shown.
@@ -139,7 +139,10 @@ impl CellixView {
         let (Some((_, measure)), Some(client)) = (measure, client) else {
             return false;
         };
-        let out = client.input(&input, measure);
+        let out = match pasted {
+            Some(text) => client.paste(text, measure),
+            None => client.input(&input, measure),
+        };
         self.route.dirty = true;
         self.state_out(out);
         true
@@ -175,6 +178,15 @@ impl CellixView {
 
     /// Draws the window into its grid where something changed, in the person's theme and
     /// with Desktop's measure.
+    /// The state window's grid is painted where the person sees it.
+    pub(super) fn state_presented(&mut self) {
+        if self.route.shown
+            && let Some(client) = &mut self.route.client
+        {
+            client.presented();
+        }
+    }
+
     pub(super) fn draw_state(&mut self) {
         // A view on frames never makes a measure.
         if !self.drawing_state() {

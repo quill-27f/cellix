@@ -12,6 +12,10 @@ pub(crate) struct Asked {
     pub title: String,
     pub detail: String,
     pub buttons: Vec<Button>,
+    /// The button the frame window's dialog starts at, which Enter answers with.
+    pub default: u32,
+    /// The answer Esc gives, the first that loses and allows nothing, if any.
+    pub cancel: Option<u32>,
 }
 
 impl App {
@@ -34,6 +38,10 @@ impl App {
                     destructive: choice.destroys(),
                 })
                 .collect(),
+            default: confirm.selected as u32,
+            cancel: (confirm.buttons.iter())
+                .position(|(_, choice)| choice.is_safe())
+                .map(|at| at as u32),
         })
     }
 

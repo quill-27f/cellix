@@ -2453,6 +2453,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
+                spaces.presented_state();
                 redraw = false;
             }
             if spaces.quit || STOPPED.load(Ordering::Relaxed) {

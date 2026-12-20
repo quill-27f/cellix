@@ -159,13 +159,19 @@ impl StateClient {
                 other => self.said.push(other),
             }
         }
+        self.draw();
+    }
+
+    /// Draws the window and puts it on the screen, as a client does.
+    fn draw(&mut self) {
         self.state.draw(&mut self.grid, &CellMeasure);
+        self.state.presented();
     }
 
     pub(crate) fn input(&mut self, input: Input) {
         let out = self.state.input(&input, &CellMeasure);
         self.out(out);
-        self.state.draw(&mut self.grid, &CellMeasure);
+        self.draw();
     }
 
     pub(crate) fn key(&mut self, key: Key, ctrl: bool) {

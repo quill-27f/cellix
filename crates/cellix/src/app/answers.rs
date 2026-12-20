@@ -150,10 +150,13 @@ impl App {
                 if let Some(raised) = app.raised.as_mut() {
                     raised.reasked = true;
                 }
-                // In words of its own, so it doesn't read as the question already answered.
-                if let Some(confirm) = app.asking.as_mut() {
-                    confirm.detail =
-                        format!("This changed since you were asked. {}", confirm.detail);
+                // In words of its own, so it doesn't read as the question already answered;
+                // once, though it's asked again and again (Codex's batch 8 review, 1).
+                const AGAIN: &str = "This changed since you were asked. ";
+                if let Some(confirm) = app.asking.as_mut()
+                    && !confirm.detail.starts_with(AGAIN)
+                {
+                    confirm.detail = format!("{AGAIN}{}", confirm.detail);
                 }
                 Err("The files changed since this was asked: asked again".into())
             } else {
